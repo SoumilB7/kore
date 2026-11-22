@@ -179,10 +179,25 @@ package struct HostUpdate {
     /// older release keeps its old rules otherwise) and restarted; an on-demand daemon stops and
     /// starts on the new one when Kore connects. The lines to print.
     package static func restart(
-        paths: HostPaths, home: URL, executable: String = HostService.executable(), user: String = HostService.user(), run: HostRunner = HostService.system
+        paths: HostPaths, home: URL, executable: String = HostService.executable(), user: String = HostService.user(), run: HostRunner = HostService.system,
+        environment: [String: String] = ProcessInfo.processInfo.environment, signal: (pid_t) -> Bool = { kill($0, SIGTERM) == 0 }
     ) -> String {
         // The running daemon tells its links it's coming straight back.
         if HostLock.held(paths.lock) { try? HostPaths.privateFile(Data(), to: paths.restarting) }
+        if byExit(paths: paths, home: home, environment: environment) {
+            // From inside the unit (the daemon's own update or upgrade): `systemctl restart` here
+            // waits on a stop that waits on this very process, until systemd's SIGKILL 90 s on
+            // (0.3.10b U5). The unit is written again and reloaded, and the daemon exits:
+            // `Restart=always` starts the new binary 2 s later.
+            let lines: [String]
+            do {
+                lines = try HostService.install(executable: executable, home: home, user: user, restart: false, run: run)
+            } catch {
+                return "restart it: kore-host install-service (\(error))"
+            }
+            guard let pid = daemonPid(paths), signal(pid) else { return "restart it: systemctl --user restart kore-host" }
+            return (lines + ["kore-host restarts on the new one (its service starts it again)"]).joined(separator: "\n")
+        }
         switch HostService.installed(paths) {
         case nil, .systemd?:
             if FileManager.default.fileExists(atPath: HostService.unitFile(home: home).path) {
@@ -205,6 +220,20 @@ package struct HostUpdate {
             HostService.stopOnDemand(paths)
             return "kore-host stopped: it starts on the new one when Kore connects"
         }
+    }
+
+    /// Whether this process runs inside kore-host's own systemd unit (spawned by its daemon: its
+    /// `INVOCATION_ID`), with the daemon running and the unit there: then a restart is the
+    /// daemon's exit, never `systemctl restart` from within.
+    package static func byExit(paths: HostPaths, home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        let kind = HostService.installed(paths)
+        guard environment["INVOCATION_ID"] != nil, kind == nil || kind == .systemd else { return false }
+        return HostLock.held(paths.lock) && FileManager.default.fileExists(atPath: HostService.unitFile(home: home).path)
+    }
+
+    /// The running daemon's pid, as it wrote it.
+    static func daemonPid(_ paths: HostPaths) -> pid_t? {
+        (try? String(contentsOf: paths.pid, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.flatMap { $0 > 1 ? $0 : nil }
     }
 
     /// `xz -dc`, its output straight into the file.

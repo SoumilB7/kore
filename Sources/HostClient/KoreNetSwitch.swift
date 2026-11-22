@@ -973,7 +973,8 @@ package final class KoreNetSwitch: NetRouter {
         }
     }
 
-    private func heard(_ event: TailnetEvent) {
+    private func heard(_ said: TailnetEvent) {
+        let event = named(said)
         let before = status?.backendState
         note(event)
         signedInAgain()
@@ -1039,6 +1040,21 @@ package final class KoreNetSwitch: NetRouter {
         default:
             break
         }
+    }
+
+    /// A bus patch names its peer by node id, with its key only when the key changed: an Online
+    /// flip carries none (0.3.10b R2/Z1: the box's node back after its restart went unheard, and
+    /// its link waited out its backoff, 60 s and more). Its key comes from the status; a node not
+    /// in it yet coming online is read for. A node said offline is read for too (gone from the
+    /// tailnet, or only offline, the read says).
+    private func named(_ event: TailnetEvent) -> TailnetEvent {
+        guard case .peer(let id, nil, let online?) = event else { return event }
+        guard let key = status?.peers.first(where: { $0.nodeID == id })?.publicKey else {
+            if online { readStatus() }
+            return event
+        }
+        if !online { readStatus() }
+        return .peer(nodeID: id, key: key, online: online)
     }
 
     /// The tailnet runs: links waiting to dial dial now (from the shortest wait), links up on SSH

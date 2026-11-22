@@ -174,6 +174,33 @@ struct BoxOwnTailnetTests {
         #expect(rig.host.ownTailnet == .signedIn("me@x.com"))
     }
 
+    /// 0.3.10b (R3, live): Kore's own tailnet (kore-host's kore-tailnet child) killed under a
+    /// listening box: nothing started it again, and the box stayed off KoreNet until kore-host
+    /// restarted. Its listen ending says so: it starts again after its first wait, and listens.
+    @Test func killedKoresOwnStartsAgainAndListens() async throws {
+        let starts = Mutex<[HandoffTailnet]>([])
+        let box = BoxTailnet(
+            installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
+            start: { _, _ in
+                let own = try HandoffTailnet()
+                starts.withLock { $0.append(own) }
+                return (own, { !own.dead }, {})
+            }, key: { Data(repeating: 7, count: 32) })
+        let rig = try rig(box)
+        defer { rig.finish() }
+        try rig.host.start()
+        await until("listening on Kore's own") { rig.host.net?.listening == true && rig.host.net?.userspace == true }
+        let first = try #require(starts.withLock { $0.first })
+        first.die()
+        // Its first wait is a second: bounded here at 5.
+        let end = ContinuousClock.now + .seconds(5)
+        while !(starts.withLock({ $0.count }) == 2 && rig.host.net?.listening == true), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(starts.withLock { $0.count } == 2, "Kore's own wasn't started again")
+        #expect(rig.host.net?.listening == true && rig.host.net?.userspace == true)
+    }
+
     /// A signed-in node's key running out is a sign-out, said when it happens (no polling).
     @Test func anExpiringKeyIsSaidWhenItRunsOut() async throws {
         let rig = try rig(BoxTailnetTests.box(.state(.running)))

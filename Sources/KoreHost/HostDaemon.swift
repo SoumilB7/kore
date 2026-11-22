@@ -272,6 +272,8 @@ package final class HostDaemon {
     }
 
     package func stop(restarting: Bool = false) {
+        ownRestart?.cancel()
+        ownRestart = nil
         let told = connections.count
         for connection in connections { connection.end(restarting ? .restart : .quit) }
         net?.stop()
@@ -691,6 +693,50 @@ package final class HostDaemon {
         startNet()
     }
 
+    /// Kore's own tailnet ended by itself (its helper killed or crashed: its listen went from
+    /// under the port): started again after each of these, journaled (0.3.10b R3: the box stayed off
+    /// KoreNet until kore-host restarted). The steps start over once it has run 5 minutes.
+    package var ownRestartWaits: [TimeInterval] = [1, 2, 5, 10, 30, 60]
+    private var ownRestarts = 0
+    private var ownRestartedAt: Date?
+    private var ownRestart: DispatchWorkItem?
+
+    package func ownTailnetEnded(lookedAgain: Bool = false) {
+        guard config.netOn, let net, net.tailnet != nil, net.userspace, let kore = koreTailnet else { return }
+        // Its listen went with the helper still running (a sign-out there may close it): its own
+        // news says what comes next. A helper just killed can read as running for a moment, until
+        // it's reaped: looked at once more, shortly.
+        if kore.alive() {
+            if !lookedAgain {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    MainActor.assumeIsolated { self?.ownTailnetEnded(lookedAgain: true) }
+                }
+            }
+            return
+        }
+        if let at = ownRestartedAt, Date().timeIntervalSince(at) > 300 { ownRestarts = 0 }
+        let wait = ownRestartWaits[min(ownRestarts, ownRestartWaits.count - 1)]
+        ownRestarts += 1
+        ownRestartedAt = Date()
+        HostJournal.note("korenet own ended", ["restart": "\(ownRestarts)", "in": "\(Int(wait.rounded(.up)))s"])
+        // Links on it went with it: ended as a restart, so Macs and phones dial again soon.
+        for connection in connections where connection.route == .tailnet && connection.peer != nil { connection.end(.restart) }
+        net.leave()
+        stopKoreTailnet()
+        ownRestart?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.ownRestart = nil
+                guard self.config.netOn, self.net?.tailnet == nil else { return }
+                HostJournal.note("korenet own restarting", ["restart": "\(self.ownRestarts)"])
+                self.startNet()
+            }
+        }
+        ownRestart = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+    }
+
     /// Kore's own tailnets still stopping, off the main thread.
     let koreStopping = DispatchGroup()
     /// The last stop's wait for the links' byes (`SocketEnd.settle`), for its journal line.
@@ -725,6 +771,8 @@ package final class HostDaemon {
     /// own tailnet stops.
     private func stopNet() {
         tailnetChoices += 1
+        ownRestart?.cancel()
+        ownRestart = nil
         guard let net, net.tailnet != nil else {
             // Off while choosing, or after Kore's own couldn't start: nothing listens, nothing to say.
             try? FileManager.default.removeItem(at: paths.netState)

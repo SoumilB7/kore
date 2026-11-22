@@ -253,10 +253,22 @@ extension HostDaemon {
         }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 1, out.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        // The daemon ignores SIGTERM, SIGINT, SIGHUP, SIGUSR1 and SIGPIPE (it handles them itself),
+        // and an ignored signal stays ignored across exec: the update, and the systemctl it runs,
+        // would outlive systemd's stop of the unit until its SIGKILL (0.3.10b U5). Defaults again,
+        // none blocked.
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        for signal: Int32 in 1..<32 where signal != SIGKILL && signal != SIGSTOP { sigaddset(&defaults, signal) }
+        posix_spawnattr_setsigdefault(&attr, &defaults)
+        var unblocked = sigset_t()
+        sigemptyset(&unblocked)
+        posix_spawnattr_setsigmask(&attr, &unblocked)
+        let signals = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
         #if canImport(Darwin)
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID))
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | signals))
         #else
-        posix_spawnattr_setflags(&attr, 0x80)  // POSIX_SPAWN_SETSID, glibc's and musl's
+        posix_spawnattr_setflags(&attr, Int16(0x80 | signals))  // POSIX_SPAWN_SETSID, glibc's and musl's
         #endif
         let argv = ([executable] + arguments).map { strdup($0) } + [nil]
         let envp = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]

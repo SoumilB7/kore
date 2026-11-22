@@ -453,7 +453,17 @@ package final class HostNet {
         Thread.detachNewThread { [weak self] in
             defer { Sockets.closeFD(socket.fd) }
             while handoff.open {
-                guard let (fd, remote) = try? socket.accept() else { return }
+                guard let (fd, remote) = try? socket.accept() else {
+                    // Ended by the helper's side, not closed here: said, so the daemon starts
+                    // Kore's own again if the helper is gone (0.3.10b R3: it never did).
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, handoff.open, self.handoffs.contains(where: { $0 === handoff }) else { return }
+                            self.host.ownTailnetEnded()
+                        }
+                    }
+                    return
+                }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, handoff.open, self.handoffs.contains(where: { $0 === handoff }) else { return Sockets.closeFD(fd) }

@@ -402,6 +402,14 @@ final class HandoffTailnet: Tailnet, @unchecked Sendable {
     }
     func dial(_ address: String, port: UInt16) throws -> Int32 { throw TailnetError.notTailnet(address) }
 
+    /// The helper killed: its end of every listen goes.
+    private let gone = Mutex(false)
+    var dead: Bool { gone.withLock { $0 } }
+    func die() {
+        gone.withLock { $0 = true }
+        Sockets.shutdownBoth(mine)
+    }
+
     /// One connection from `remote`, handed over.
     func hand(remote: String) throws {
         let (a, b) = try Sockets.pair()

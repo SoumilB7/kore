@@ -140,18 +140,20 @@ package enum HostService {
 
     /// Writes the unit, turns linger on (so the service outlives the last login), enables it and
     /// (re)starts it, which takes a new binary. The lines to print.
-    package static func install(executable: String, home: URL, user: String, run: HostRunner = system) throws -> [String] {
+    /// `restart` false: written, reloaded and enabled only (the daemon's own update, from inside the
+    /// unit: it exits, and `Restart=always` brings it back on the new binary).
+    package static func install(executable: String, home: URL, user: String, restart: Bool = true, run: HostRunner = system) throws -> [String] {
         guard run(["systemctl", "--version"]).status != 127 else { throw HostServiceError.noSystemd }
         let file = unitFile(home: home)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(unit(executable: executable).utf8).write(to: file, options: .atomic)
         var lines = ["installed \(file.path)"]
         if let note = linger(user: user, run: run) { lines.append(note) }
-        for step in [["daemon-reload"], ["enable", unitName], ["restart", unitName]] {
+        for step in [["daemon-reload"], ["enable", unitName]] + (restart ? [["restart", unitName]] : []) {
             let ran = run(["systemctl", "--user"] + step)
             guard ran.ok else { throw HostServiceError.failed("systemctl --user " + step.joined(separator: " "), ran.lastLine) }
         }
-        lines.append("kore-host is running (\(executable))")
+        if restart { lines.append("kore-host is running (\(executable))") }
         return lines
     }
 

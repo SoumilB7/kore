@@ -410,7 +410,11 @@ case "update":
         scratch: scratch, tty: isatty(1) == 1, say: { print($0) }, chats: { HostUpdate.chats(paths) },
         restart: {
             let wasRunning = HostLock.held(paths.lock)
+            let byExit = HostUpdate.byExit(paths: paths, home: home)
             let said = HostUpdate.restart(paths: paths, home: home)
+            // The daemon's own update: it exits and its unit starts the new one. This process is
+            // in that unit too, so it ends here, waiting on nothing.
+            if byExit { return (false, said.split(separator: "\n").last.map(String.init) ?? said) }
             let kind = HostService.installed(paths)
             if kind == .onDemand { return (false, "kore-host starts on the new one when Kore connects") }
             // No service and no daemon: nothing to wait for.

@@ -203,9 +203,11 @@ package struct TailnetStatus: Decodable, Sendable, Equatable {
         package var lastSeen: Date?
         /// Shared in from another tailnet.
         package var shared: Bool
+        /// Its node id: how the bus's patches name it (an Online flip carries no key).
+        package var nodeID: Int64?
 
         enum CodingKeys: String, CodingKey {
-            case publicKey = "PublicKey", tailscaleIPs = "TailscaleIPs", online = "Online", userID = "UserID", tags = "Tags"
+            case publicKey = "PublicKey", tailscaleIPs = "TailscaleIPs", online = "Online", userID = "UserID", tags = "Tags", nodeID = "NodeID"
             case hostName = "HostName", os = "OS", relay = "Relay", curAddr = "CurAddr", keyExpiry = "KeyExpiry", lastSeen = "LastSeen"
             case shareeNode = "ShareeNode"
         }
@@ -225,6 +227,7 @@ package struct TailnetStatus: Decodable, Sendable, Equatable {
             keyExpiry = TailnetTime.date(try c.decodeIfPresent(String.self, forKey: .keyExpiry))
             lastSeen = TailnetTime.date(try c.decodeIfPresent(String.self, forKey: .lastSeen))
             shared = try c.decodeIfPresent(Bool.self, forKey: .shareeNode) ?? false
+            nodeID = try c.decodeIfPresent(Int64.self, forKey: .nodeID)
         }
     }
 
