@@ -28,7 +28,8 @@ package enum AgentBoxCalls {
         // and as kore-host does for the calls it answers itself (`ArsenalRules`).
         let channel = AgentChannel.current
         let given = (try? call.args?.encoded()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] ?? [:]
-        if let (code, text) = ArsenalRules.refusal(tool: call.tool, tier: channel == nil ? .off : tier, box: true, folder: given["folder"] != nil) {
+        // A reminder's at Off: the channel tells whether it names the chat's own.
+        if let (code, text) = ArsenalRules.refusal(tool: call.tool, tier: channel == nil ? .off : tier, box: true, folder: given["folder"] != nil, own: channel != nil) {
             return refused(code, text)
         }
         guard let channel, let tool = AgentTools.tool(call.tool, box: true) else { return refused(.denied, AgentTools.offLine(box: true)) }

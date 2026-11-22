@@ -71,6 +71,8 @@ package enum AgentGrants {
         external = .off
         AgentChannel.current?.close(.stopped)
         UILog.event("agent-stop-all")
+        // Every caller cut off; a chat's own reminder still reaches Kore afresh.
+        if ownReminders { AgentChannel.sync() }
     }
 
     /// Grants of chats no window holds any more are dropped.
@@ -79,5 +81,10 @@ package enum AgentGrants {
     }
 
     /// Some grant is live, and the switch is on: the socket should exist.
-    package static var wanted: Bool { enabled && (!tiers.isEmpty || external != .off) }
+    package static var wanted: Bool { enabled && (!tiers.isEmpty || external != .off || ownReminders) }
+
+    /// A chat sets its own reminder at Off (`AgentCommand.atOff`), so the socket stays while the
+    /// switch is on, every chat Off or not: Kore sets it at launch (`main.swift`). Off in tests and
+    /// storylines unless one asks.
+    package static var ownReminders = false
 }

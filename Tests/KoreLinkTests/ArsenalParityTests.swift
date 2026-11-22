@@ -62,6 +62,9 @@ extension AgentChannelTests {
             let connection: HostConnection
             let binding: BoxBinding
             let socket: String
+            /// Every chat's reminders, on a clock that moves by hand.
+            let clock = RemindClock()
+            lazy var reminders = Reminders(clock: clock)
 
             init(_ cli: String) throws {
                 socket = AgentChannelTests.socket(AgentChannelTests.reset())
@@ -100,6 +103,8 @@ extension AgentChannelTests {
                     return window
                 }
                 AgentPasses.shared.register(macCaller.agentPass, pid: getppid())
+                // A reminder's line says its time: one clock for both sides.
+                for chat in [macCaller, macTarget, boxCaller, boxTarget] { chat.reminders = reminders }
             }
 
             /// The channel opened afresh (its limits new), the callers at `tier`, the chats they act on
@@ -154,6 +159,9 @@ extension AgentChannelTests {
             Call(tool: "kore_open_chat", args: ["session": "no-such-session"]), Call(tool: "kore_fork", args: ["chat": "."]),
             Call(tool: "kore_new_chat", args: [:]), Call(tool: "kore_send", args: ["chat": "{target}", "text": "hello"]),
             Call(tool: "kore_arrange", args: ["tabs": ["zzzzzzzz"], "to": "end"]),
+            Call(tool: "kore_remind", args: ["after": "45m", "note": "look"]), Call(tool: "kore_reminders", args: [:]),
+            Call(tool: "kore_remind", args: ["chat": "{target}", "after": "2h"]), Call(tool: "kore_remind_clear", args: ["chat": "{target}"]),
+            Call(tool: "kore_remind_clear", args: [:]),
         ]
 
         /// Fills in a side's tokens.
@@ -210,7 +218,10 @@ extension AgentChannelTests {
                 let allowed = welcome["commands"] as? [String] ?? []
                 return calls.enumerated().map { n, call in
                     guard let tool = AgentTools.tool(call.tool) else { return (false, "No such tool") }
-                    guard allowed.contains(tool.command) else { return (false, AgentTools.tierLine(tool.command, has: welcome["tier"] as? String ?? "off")) }
+                    guard allowed.contains(tool.command) else {
+                        let tier = welcome["tier"] as? String ?? "off"
+                        return (false, tier == "off" ? AgentTools.offLine() : AgentTools.tierLine(tool.command, has: tier))
+                    }
                     guard let line = client.command("\(n)", tool.command, AgentTools.arguments(tool, call.args)) else { return (false, "no answer") }
                     let said = AgentTools.answer(line.object, box: false)
                     return (said.ok, said.text)
@@ -402,7 +413,9 @@ extension AgentChannelTests {
                     let command = try #require(AgentTools.tool(call.tool)).command
                     let needed = try #require(AgentTier(rawValue: AgentTools.tierNeeded(command)))
                     let byTier = onBox[n].text.hasPrefix("This needs Arsenal's")
-                    #expect(tier == .off ? onBox[n].text == "{off}" : byTier == (tier < needed), "\(cli) \(tier.rawValue) \(call.tool): \(onBox[n])")
+                    // At Off, all but a chat's own reminder (`AgentCommand.atOff`).
+                    let ownAtOff = AgentCommand.atOff.contains { $0.name == command } && ArsenalRules.namesOwn(call.args)
+                    #expect(tier == .off ? (onBox[n].text == "{off}") != ownAtOff : byTier == (tier < needed), "\(cli) \(tier.rawValue) \(call.tool): \(onBox[n])")
                 }
             }
         }

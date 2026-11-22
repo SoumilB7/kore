@@ -118,6 +118,20 @@ enum AgentReads {
             rows: chat.transcript.entries.count, pending: cards(chat))
     }
 
+    /// A chat's reminder, if it has one, as `reminders.list` gives it.
+    static func reminder(_ chat: Chat) -> AgentReminders.Reminder? {
+        guard let r = chat.reminder else { return nil }
+        let id = chat.id.uuidString
+        let now = chat.reminders.clock.now
+        let by: String? = switch r.setBy {
+        case .user: nil
+        case .chat(let name): name
+        }
+        return AgentReminders.Reminder(
+            chat: id, short: short(id), title: title(chat.title), at: ISO8601DateFormatter().string(from: r.at),
+            shown: Chat.remindShown(r.at, now: now), due: chat.reminderDue ? "due" : Chat.remindIn(r.at, now: now), note: r.note, by: by)
+    }
+
     static func cards(_ chat: Chat) -> [AgentCard] {
         let id = chat.id.uuidString
         return LinkSnapshot.cards(chat).map { card in

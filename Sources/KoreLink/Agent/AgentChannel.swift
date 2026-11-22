@@ -376,13 +376,13 @@ package final class AgentChannel {
             guard let chat = AgentReads.chatsByID().values.first(where: { $0.agentPass == pass }) else {
                 return refuse(client, .denied, "That chat isn't open in Kore.")
             }
+            // Off: welcomed for its own reminder alone (`AgentCommand.atOff`); anything else is refused.
             client.chat = chat.id.uuidString
-            guard tier(client) != .off else { return refuse(client, .denied, AgentChannel.offLine) }
             client.named = true
         }
         let tier = tier(client)
         log("agent-hello", client, ["caller": client.callerClass, "chat": client.chat, "tier": tier.rawValue])
-        send(client, AgentWelcome(caller: callerInfo(client), tier: tier, commands: AgentCommand.allowed(tier).map(\.name)))
+        send(client, AgentWelcome(caller: callerInfo(client), tier: tier, commands: Self.allowed(tier).map(\.name)))
     }
 
     private func tier(_ client: Client) -> AgentTier {
@@ -400,12 +400,20 @@ package final class AgentChannel {
     private func command(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) {
         lastResult = "ok"
         var target: String?
+        // A chat at Off: its own reminder only; a reminder's command on another chat is refused as
+        // Off, the connection kept; anything else as before the welcome, and the connection closed.
+        let atOff = tier(client) == .off && client.chat != nil
         let code: AgentCode? = {
             let tier = tier(client)
-            guard tier != .off else { return .stopped }
+            guard tier != .off else {
+                guard client.chat != nil, AgentCommand.atOff.contains(where: { $0.name == name }) else { return .stopped }
+                return ownAtOff(name, args, client) ? nil : .denied
+            }
             return AgentCommand.refusal(name, tier: tier, among: Self.commands)
         }()
-        if code == .tier, name == AgentCommand.new.name, args.folder != nil {
+        if atOff, code == .stopped || code == .denied {
+            fail(client, id, .denied, Self.offLine)
+        } else if code == .tier, name == AgentCommand.new.name, args.folder != nil {
             fail(client, id, .tier, AgentTools.folderTierLine(has: tier(client).rawValue))
         } else if let code {
             fail(client, id, code, Self.message(code))
@@ -416,7 +424,18 @@ package final class AgentChannel {
         // A command's name only if it's one of Kore's: what a caller typed isn't logged.
         let known = Self.commands.contains { $0.name == name } ? name : "unknown"
         log("agent-cmd", client, ["caller": client.callerClass, "chat": client.chat, "cmd": known, "target": target, "result": lastResult])
-        if code == .stopped { refuse(client, .stopped, Self.message(.stopped)) }
+        if code == .stopped { atOff ? refuse(client, .denied, Self.offLine) : refuse(client, .stopped, Self.message(.stopped)) }
+    }
+
+    /// What a welcome lists at `tier`: at Off, a chat's own reminder's commands.
+    static func allowed(_ tier: AgentTier) -> [AgentCommand] { tier == .off ? AgentCommand.atOff : AgentCommand.allowed(tier) }
+
+    /// An Off chat's call names its own chat: none named, `.`, or a ref that finds it (the list
+    /// is its own).
+    private func ownAtOff(_ name: String, _ args: AgentArgs, _ client: Client) -> Bool {
+        guard name != AgentCommand.reminders.name, let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref != "." else { return true }
+        guard case .chat(let found) = lookup(ref, client, in: nil).found else { return false }
+        return found == client.chat
     }
 
     /// The last command's outcome, for its log line.
@@ -519,6 +538,23 @@ package final class AgentChannel {
             }
             done(chat.arsenalAutoCompact(point), chat, client, id)
             return chat.id.uuidString
+        case AgentCommand.remind.name:
+            guard let chat = remindable(args, client, id) else { return nil }
+            if [args.after, args.at, args.note].contains(where: { ($0?.utf8.count ?? 0) > 1024 }) {
+                fail(client, id, .invalid, "Too long: say when, and a note of \(Chat.remindNoteMax) characters at most.")
+                return chat.id.uuidString
+            }
+            let by = callerChat(client).map { AgentReads.title($0.title) } ?? "an agent"
+            done(chat.arsenalRemind(after: args.after, at: args.at, note: args.note, by: by, mine: chat.id.uuidString == client.chat), chat, client, id)
+            return chat.id.uuidString
+        case AgentCommand.unremind.name:
+            guard let chat = remindable(args, client, id) else { return nil }
+            done(chat.arsenalUnremind(mine: chat.id.uuidString == client.chat), chat, client, id)
+            return chat.id.uuidString
+        case AgentCommand.reminders.name:
+            // At Off, only its own.
+            let chats = tier(client) == .off ? callerChat(client).map { [$0] } ?? [] : AgentReads.readable(own: own)
+            send(client, AgentResult(id: id, ok: true, data: AgentReminders(reminders: chats.compactMap(AgentReads.reminder))))
         case AgentCommand.new.name:
             return newChat(args, client, id)
         case AgentCommand.fork.name:
@@ -1120,6 +1156,24 @@ package final class AgentChannel {
         return chat
     }
 
+    /// The chat a reminder is for: the caller's own (any tier), another it drives (Act unlimited,
+    /// at or below its mode), and one on another device than the caller's (a box's chat for a Mac's,
+    /// the Mac's or another box's for a box's) with Act device (the owner via Kore-main, 2026-11-30).
+    private func remindable(_ args: AgentArgs, _ client: Client, _ id: String) -> Chat? {
+        guard let chat = resolve(args.chat ?? ".", client, id) else { return nil }
+        if chat.id.uuidString == client.chat { return chat }
+        guard tier(client) >= .drive else {
+            fail(client, id, .tier, "Another chat's reminder needs Arsenal's \(AgentTools.tierName("drive")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+            return nil
+        }
+        guard let chat = drivable(chat, client, id), let own = callerChat(client) else { return nil }
+        guard tier(client) >= .device || chat.boxPlace?.connection === own.boxPlace?.connection else {
+            fail(client, id, .tier, "A chat on another device needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+            return nil
+        }
+        return chat
+    }
+
     /// The chat a message's sender is, to be told once the work it sent ends; none with `report: false`.
     private func reportTo(_ args: AgentArgs, _ client: Client) -> UUID? {
         args.report == false ? nil : callerChat(client)?.id
@@ -1636,8 +1690,8 @@ package final class AgentChannel {
                 done.resume(returning: line)
             }
             clients[token] = client
-            // A chat whose access went off since the call was made.
-            guard tier(client) != .off else { return refuse(client, .denied, Self.offLine) }
+            // A chat whose access went off since the call was made: only its own reminder goes on.
+            guard tier(client) != .off || AgentCommand.atOff.contains(where: { $0.name == name }) else { return refuse(client, .denied, Self.offLine) }
             let line = (try? JSONSerialization.data(withJSONObject: ["type": "cmd", "id": Self.boxCallID, "cmd": name, "args": args])) ?? Data()
             received([line], token)
             // A result to come (a wait, a fork) holds its client; one that never comes isn't left

@@ -23,6 +23,7 @@ package enum Reads {
         }
         if let wanted = Own.usage[name], !Own.fits(name, options.positional) { return fail("kore \(name) \(wanted)", code: 2) }
         if let wanted = Drive.usage[name], !Drive.fits(name, options) { return fail("kore \(name) \(wanted)", code: 2) }
+        if name == "remind", !Remind.fits(options) { return fail("kore remind \(Remind.usage)", code: 2) }
         do {
             let client = try connect()
             switch name {
@@ -34,6 +35,7 @@ package enum Reads {
             case "pending": try pending(client, options)
             case "history": try history(client, options)
             case "options": try Own.options(client, options)
+            case "remind": try Remind.run(client, options)
             case "fast", "compact", "autocompact", "rename", "model", "effort", "mode": try Own.set(name, client, options)
             case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "ask", "reply", "fetch": try Drive.run(name, client, options)
             default: return fail("no such command: \(name)", code: 2)
@@ -70,6 +72,11 @@ package enum Reads {
                kore compact          compact it, once this turn ends
                kore autocompact <50..90|off>
                                      set its auto-compact point
+               kore remind [<chat>] --in 45m | --at 17:30 [--note "…"]
+                                     a dot on its tab then, for you (1 min to 7 days; one a chat)
+               kore remind [<chat>] --clear
+                                     clear the reminder an agent set
+               kore remind           the chats' reminders
                kore new [--claude|--codex] [--model M] [--mode X] [--folder F] [--silent] ["message"]
                                      a new chat in this window, in front (Act unlimited); --folder:
                                      another folder's window, opened if none is (path or device:path,
@@ -111,7 +118,7 @@ package enum Reads {
 
     /// The commands that go to Kore (`run`), by name.
     package static let names: Set = [
-        "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "mode", "compact", "autocompact", "new", "fork",
+        "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "mode", "compact", "autocompact", "remind", "new", "fork",
         "send", "stop", "tab", "answer", "wait", "open", "close", "ask", "reply", "fetch",
     ]
 
@@ -145,6 +152,10 @@ package enum Reads {
         /// `fork --at`, `wait --timeout`.
         var at: String?
         var timeout: Int?
+        /// `remind --in`, `--note`, `--clear`.
+        var after: String?
+        var note: String?
+        var clear = false
         var positional: [String] = []
         var problem: String?
 
@@ -184,6 +195,13 @@ package enum Reads {
                 case "--ask":
                     guard let a = rest.popFirst() else { problem = "--ask takes an ask's id"; return }
                     ask = a
+                case "--in":
+                    guard let m = rest.popFirst() else { problem = "--in takes a span (45m, 2h)"; return }
+                    after = m
+                case "--note":
+                    guard let m = rest.popFirst() else { problem = "--note takes words"; return }
+                    note = m
+                case "--clear": clear = true
                 case "--timeout":
                     guard let n = rest.popFirst().flatMap({ Int($0) }), n > 0 else { problem = "--timeout takes seconds"; return }
                     timeout = n

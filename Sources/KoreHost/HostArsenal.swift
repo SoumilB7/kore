@@ -52,8 +52,9 @@ extension HostDaemon {
     /// is connected that the box can answer (a refusal included). `mac`: a Mac is connected now.
     func answersHere(_ hc: HostChat, _ name: String, _ args: AgentTools.Object, mac: Bool) -> Bool {
         let tier = tier(hc)
-        // Off here: the Mac decides while it's connected (its tier may be newer); else refused here.
-        guard tier != .off else { return !mac }
+        // Off here: the Mac decides while it's connected (its tier may be newer); else refused here,
+        // but for a reminder on the chat itself, the Mac's to set (it isn't connected).
+        guard tier != .off else { return !mac && !(AgentCommand.atOff.contains { $0.name == AgentTools.tool(name, box: true)?.command } && ArsenalRules.namesOwn(args)) }
         guard let tool = AgentTools.tool(name, box: true) else { return true }
         // Above the tier: refused here, in the same words.
         if ArsenalRules.refusal(tool: name, tier: tier, box: true) != nil { return true }

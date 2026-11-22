@@ -116,10 +116,10 @@ struct AgentGrantTests {
     @Test func tiersAddUpAndOffHasNothing() {
         #expect(AgentCommand.allowed(.off).isEmpty)
         #expect(AgentCommand.allowed(.drive).map(\.name) == AgentCommand.all.map(\.name))
-        #expect(AgentCommand.allowed(.own).allSatisfy { $0.tier <= .own } && AgentCommand.allowed(.own).count == 19)
+        #expect(AgentCommand.allowed(.own).allSatisfy { $0.tier <= .own } && AgentCommand.allowed(.own).count == 22)
         // Watch reads (and waits on a chat's turn); every change is Own's.
-        #expect(AgentCommand.allowed(.watch).allSatisfy { !$0.name.hasPrefix("chat.") || ["chat.show", "chat.wait"].contains($0.name) })
-        #expect(AgentCommand.allowed(.watch).count == 10)
+        #expect(AgentCommand.allowed(.watch).allSatisfy { !$0.name.hasPrefix("chat.") || ["chat.show", "chat.wait", "chat.remind", "chat.unremind"].contains($0.name) })
+        #expect(AgentCommand.allowed(.watch).count == 13)
         #expect(AgentTier.off < .watch && .watch < .own && .own < .drive && .drive < .full)
         for tier in AgentTier.allCases where tier != .off {
             #expect(AgentCommand.allowed(tier).allSatisfy { $0.tier <= tier })

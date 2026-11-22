@@ -36,10 +36,12 @@ enum MCPServer {
             let client = try AgentClient()
             // As long as a box chat's call waits, less its link: a wait, a fork, a file.
             client.timeout(AgentTools.answerWait(tool.command, args))
-            // Kore checks the tier too: this only says it in the agent's terms.
+            // Kore checks the tier too: this only says it in the agent's terms. At Off a chat is
+            // welcomed for its own reminder alone; anything else says how Arsenal goes on.
             let allowed = client.welcome["commands"] as? [String] ?? []
             if !allowed.contains(tool.command) {
-                return MCPStdio.failure(AgentTools.tierLine(tool.command, has: client.welcome["tier"] as? String ?? "off"))
+                let tier = client.welcome["tier"] as? String ?? "off"
+                return MCPStdio.failure(tier == "off" ? AgentTools.offLine() : AgentTools.tierLine(tool.command, has: tier))
             }
             return MCPStdio.success(AgentTools.text(try client.run(tool.command, args)))
         } catch .unreachable {

@@ -20,6 +20,11 @@ package enum AgentTools {
     /// Own's tools: this chat, or with Drive another chat it reaches.
     static let ownChatArg = ("chat", "string", "Default: this chat. With Act unlimited, another chat at or below this chat's mode (title, short id).")
 
+    /// The chat a reminder is for: Own's reach, and Act device's for another device's chat.
+    static let remindChatArg = (
+        "chat", "string", "Default: this chat (works with Arsenal off). With Act unlimited, another chat at or below this chat's mode (title, short id); a chat on another device needs Act device."
+    )
+
     /// A message's sender told once that chat's work on it ends, unless false (`arsenalReportDone`).
     static let reportArg = (
         "report", "boolean",
@@ -80,6 +85,9 @@ package enum AgentTools {
                 ("archived", "boolean", "Archived chats instead."), ("offset", "integer", "Skip this many (pages of 50)."),
             ], required: []),
         Tool(
+            name: "kore_reminders", command: "reminders.list",
+            description: "The open chats' reminders: when, what for, and who set it (a chat, or the user). With Arsenal off, this chat's only.", args: [], required: []),
+        Tool(
             name: "kore_options", command: "chat.options",
             description: "A chat's models, efforts and modes, and which modes it may lower to (Act limited; another chat with Act unlimited).", args: [ownChatArg], required: []),
         Tool(name: "kore_rename", command: "chat.rename", description: "Rename this chat, or another with Act unlimited (Act limited).", args: [ownChatArg, ("to", "string", "The new name.")], required: ["to"]),
@@ -101,6 +109,18 @@ package enum AgentTools {
             name: "kore_set_compact", command: "chat.autocompact",
             description: "Set a chat's auto-compact point, as its context wheel does: this chat (Act limited), or another it reaches (Act unlimited).",
             args: [ownChatArg, ("point", "string", "50, 60, 70, 80 or 90 (percent of the context), or off.")], required: ["point"]),
+        Tool(
+            name: "kore_remind", command: "chat.remind",
+            description: "Set a chat's reminder (a timer): when it's due, its tab shows a dot for the user to come and check it. Nothing is sent to the chat and no agent wakes. When the user asks for a timer on this chat, pick when from your own ETA for the work: the time you expect it to need them next. One per chat: a new one replaces the one an agent set; the user's own stays. 1 min to 7 days off. This chat at any tier, Arsenal off too; another it reaches (Act unlimited); one on another device (Act device).",
+            args: [
+                remindChatArg, ("after", "string", "How long from now: 45m, 2h, 1h30m, 1d."),
+                ("at", "string", "Or when: a time on this Mac's clock (17:30, 5pm: the next one), or an ISO time (2026-12-01T09:00)."),
+                ("note", "string", "What it's for, one line (200 characters at most); its tip shows it."),
+            ], required: []),
+        Tool(
+            name: "kore_remind_clear", command: "chat.unremind",
+            description: "Clear the reminder an agent set on a chat; the user's own stays. This chat at any tier, Arsenal off too; another it reaches (Act unlimited); one on another device (Act device).",
+            args: [remindChatArg], required: []),
         Tool(name: "kore_compact", command: "chat.compact", description: "Compact this chat once the current turn ends, or another it reaches with Act unlimited (Act limited).", args: [ownChatArg], required: []),
         Tool(
             name: "kore_new_chat", command: "chat.new",
@@ -189,6 +209,7 @@ package enum AgentTools {
         Kore's own controls, for when the user asks for something in Kore: open a tab with a new claude or codex \
         chat (kore_new_chat), message another chat (kore_send), list and read chats, change this chat's model. \
         They act only while the user has Arsenal on for this chat; a tool says so when it's off. \
+        One works with it off: kore_remind on this chat, a timer for the user to come back to it. \
         kore_new_chat, kore_open_chat and kore_send take silent: \(silentGuide) Several opened together can share a tab group (group).
         """
 
@@ -198,6 +219,10 @@ package enum AgentTools {
         if ownCommands.contains(command) || command == "tabs.arrange" { return "own" }
         return "watch"
     }
+
+    /// A reminder's: the chat's own at any tier, another's at Act unlimited; always the Mac's to
+    /// answer, where the dot shows (a box only passes them on).
+    package static let remindCommands = ["chat.remind", "chat.unremind"]
 
     package static let ownCommands = ["chat.options", "chat.rename", "chat.model", "chat.effort", "chat.fast", "chat.mode", "chat.compact", "chat.autocompact"]
 
@@ -246,7 +271,7 @@ package enum AgentTools {
     /// the chat this runs in unless one is named.
     package static func arguments(_ tool: Tool, _ given: Object) -> Object {
         var args = given.filter { key, _ in tool.args.contains { $0.0 == key } }
-        if ownCommands.contains(tool.command) { args["chat"] = args["chat"] ?? "." }
+        if ownCommands.contains(tool.command) || remindCommands.contains(tool.command) { args["chat"] = args["chat"] ?? "." }
         // A point given as a number (50) is the same as "50".
         if let point = args["point"] as? NSNumber { args["point"] = point.stringValue }
         return args

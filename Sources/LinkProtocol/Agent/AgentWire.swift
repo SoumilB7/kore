@@ -41,6 +41,8 @@ package struct AgentCommand: Sendable, Equatable {
     package static let history = Self(name: "history.list", tier: .watch)
     /// Until a chat's turn ends or a card asks: its answer and state.
     package static let wait = Self(name: "chat.wait", tier: .watch)
+    /// The chats' pending reminders, as their tabs show them.
+    package static let reminders = Self(name: "reminders.list", tier: .watch)
 
     // Own: the caller's own chat. Each changes it as its composer would; a mode only downwards.
     package static let options = Self(name: "chat.options", tier: .own)
@@ -52,6 +54,10 @@ package struct AgentCommand: Sendable, Equatable {
     package static let compact = Self(name: "chat.compact", tier: .own)
     /// Its auto-compact point, as the context wheel sets it: 50, 60, 70, 80, 90 or off.
     package static let autoCompact = Self(name: "chat.autocompact", tier: .own)
+    /// A chat's one reminder, set or cleared: the caller's own at any tier (Off too, `atOff`);
+    /// another it drives with Act unlimited, on another device with Act device (`remindable`).
+    package static let remind = Self(name: "chat.remind", tier: .watch)
+    package static let unremind = Self(name: "chat.unremind", tier: .watch)
 
     // Drive: the caller's window, at or below its own mode. Own's changes reach those chats too.
     package static let new = Self(name: "chat.new", tier: .drive)
@@ -75,8 +81,8 @@ package struct AgentCommand: Sendable, Equatable {
     package static let arrange = Self(name: "tabs.arrange", tier: .own)
 
     package static let all: [Self] = [
-        whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, options, rename, model, effort, fast, mode, compact,
-        autoCompact, arrange, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
+        whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, reminders, options, rename, model, effort, fast, mode, compact,
+        autoCompact, remind, unremind, arrange, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
     ]
 
     /// Why `tier` may not run `name`; nil when it may.
@@ -84,6 +90,10 @@ package struct AgentCommand: Sendable, Equatable {
         guard let command = commands.first(where: { $0.name == name }) else { return .unknownCommand }
         return command.tier <= tier ? nil : .tier
     }
+
+    /// What a chat at Off may run (the owner via Kore-main, 2026-11-30): its own reminder set,
+    /// cleared or read, and nothing else; on another chat each is Off's refusal.
+    package static let atOff: [Self] = [reminders, remind, unremind]
 
     /// What `tier` may run, in the order above.
     package static func allowed(_ tier: AgentTier) -> [Self] { tier == .off ? [] : all.filter { $0.tier <= tier } }
@@ -190,6 +200,9 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var window: String?
     /// `chat.send` and `chat.new`: false, no report back once that chat's work on the message ends.
     package var report: Bool?
+    /// `chat.remind`: when, as a span from now ("45m", "2h") or (`at`) a clock or ISO time; its note.
+    package var after: String?
+    package var note: String?
 
     package init(
         chat: String? = nil, last: Int? = nil, before: String? = nil, folder: String? = nil, query: String? = nil,
@@ -220,6 +233,8 @@ package struct AgentArgs: Codable, Sendable, Equatable {
         self.asked = nil
         self.window = nil
         self.report = nil
+        self.after = nil
+        self.note = nil
         self.chat = chat
         self.last = last
         self.before = before
@@ -694,6 +709,29 @@ package struct AgentFetched: Encodable, Sendable {
         self.file = file
         self.message = message
     }
+}
+
+/// `reminders.list`: each readable chat's pending reminder.
+package struct AgentReminders: Encodable, Sendable {
+    package struct Reminder: Encodable, Sendable {
+        package var chat: String
+        package var short: String
+        package var title: String
+        /// ISO 8601, and as a person reads it ("17:30", "in 45 min" or "due").
+        package var at: String
+        package var shown: String
+        package var due: String
+        package var note: String?
+        /// The chat that set it; nil: the user.
+        package var by: String?
+
+        package init(chat: String, short: String, title: String, at: String, shown: String, due: String, note: String?, by: String?) {
+            (self.chat, self.short, self.title, self.at, self.shown, self.due, self.note, self.by) = (chat, short, title, at, shown, due, note, by)
+        }
+    }
+
+    package var reminders: [Reminder]
+    package init(reminders: [Reminder]) { self.reminders = reminders }
 }
 
 package struct AgentDone: Encodable, Sendable {

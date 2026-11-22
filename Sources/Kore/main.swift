@@ -20,4 +20,7 @@ MacNetSwitch.install()
 MacNetDevices.install()
 // Arsenal's way to the agent channel; no chat has it at launch, so nothing opens.
 AgentGrants.install()
+// A chat's own reminder reaches Kore with its Arsenal off: the socket stays while the switch is on.
+AgentGrants.ownReminders = true
+AgentChannel.sync()
 KoreApp.main()

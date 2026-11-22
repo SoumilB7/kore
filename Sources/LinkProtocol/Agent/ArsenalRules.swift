@@ -8,7 +8,10 @@ package enum ArsenalRules {
     /// A box chat's call before its command runs: why not, in the agent's terms (as `kore mcp`
     /// says it on the Mac); nil when its tier covers the tool.
     /// `folder`: a `chat.new` for another folder's window, which names Act device as the tier it needs.
-    package static func refusal(tool name: String, tier: AgentTier, box: Bool, folder: Bool = false) -> (code: AgentCode, text: String)? {
+    /// `own`: the call is on the caller's own chat, which a reminder's (`AgentCommand.atOff`) needs
+    /// no tier for.
+    package static func refusal(tool name: String, tier: AgentTier, box: Bool, folder: Bool = false, own: Bool = false) -> (code: AgentCode, text: String)? {
+        if tier == .off, own, let tool = AgentTools.tool(name, box: box), AgentCommand.atOff.contains(where: { $0.name == tool.command }) { return nil }
         guard tier != .off else { return (.denied, AgentTools.offLine(box: box)) }
         guard let tool = AgentTools.tool(name, box: box) else { return (.unknownCommand, "No such tool: \(name.prefix(64)).") }
         guard AgentCommand.allowed(tier).contains(where: { $0.name == tool.command }) else {
@@ -19,6 +22,12 @@ package enum ArsenalRules {
     }
 
     /// Commands a caller may run a minute, and lines past that, each answered, before it's cut off.
+    /// A call names the caller's own chat as a box can tell without the Mac: none, or `.`.
+    package static func namesOwn(_ args: [String: Any]) -> Bool {
+        guard let chat = args["chat"] else { return true }
+        return (chat as? String).map { $0.trimmingCharacters(in: .whitespaces) == "." } ?? false
+    }
+
     package static let perMinute = 30
     package static let strikes = 30
     /// Drive's limits per caller: messages a minute, new chats an hour, and the chats it made
