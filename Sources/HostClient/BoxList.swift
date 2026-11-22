@@ -257,7 +257,8 @@ package final class BoxList {
         return (defaults?.stringArray(forKey: Self.listedKey) ?? []).filter { key in
             // A KoreNet id is one when its box is in this list's directory and its alias, if it
             // still has one (its SSH route forgotten, KoreNet carries it), is.
-            let valid = NodeDirectory.isNodeKey(key) ? directory.all[key.lowercased()].map { $0.ssh.map(BoxAddress.valid) ?? $0.rekeyed } == true : BoxAddress.valid(key)
+            // One claimed over KoreNet (enrolled there, no alias at all) is listed by its id too.
+            let valid = NodeDirectory.isNodeKey(key) ? directory.all[key.lowercased()].map { $0.ssh.map(BoxAddress.valid) ?? ($0.rekeyed || $0.enrolled) } == true : BoxAddress.valid(key)
             return valid && seen.insert(key).inserted
         }
     }
@@ -318,6 +319,13 @@ package final class BoxList {
 
     /// Add a box…: listed from now on (in Kore's own list, not the SSH config), answered or not.
     package func add(_ typed: String) {
+        // A box known on KoreNet only (no SSH alias to name it by): listed by its id.
+        if NodeDirectory.isNodeKey(typed), directory().sshAlias(forKey: typed) == nil, let entry = directory().all[typed.lowercased()] {
+            let id = entry.id.raw
+            if !listed.contains(id) { defaults?.set(listed + [id], forKey: Self.listedKey) }
+            if box(id) == nil { boxes.append(Box(alias: id)) }
+            return
+        }
         guard let alias = Self.alias(typed) else { return }
         if !listed.contains(alias) { defaults?.set(listed + [alias], forKey: Self.listedKey) }
         if box(alias) == nil { boxes.append(Box(alias: alias)) }
@@ -404,7 +412,7 @@ package final class BoxList {
         // The machine, once per box (kept after): on KoreNet, by the link once it's up (never SSH
         // beside a live link); else beside the link, over its own SSH session.
         let wantsMachine = box(alias)?.machine == nil
-        let finding = wantsMachine && netLink(alias) == nil ? Task { await detect(alias, beside: true) } : nil
+        let finding = wantsMachine && netLink(alias) == nil && hasSSH(alias) ? Task { await detect(alias, beside: true) } : nil
         let found: (folders: [BoxFolder], older: Bool)? = await linked(alias) { (await $0.listFolders(), $0.hostOlder) }
         if let found {
             update(alias) {
@@ -416,7 +424,8 @@ package final class BoxList {
         // U0: reached over SSH, it moves to KoreNet when it isn't there yet (KoreNet on).
         if found != nil || box(alias)?.status == .stale { KoreNetSwitch.shared?.upgrades?.reached(alias, fresh: true) }
         _ = await finding?.value
-        if wantsMachine, finding == nil, box(alias)?.machine == nil { await detect(alias, beside: true) }
+        // A box reached over KoreNet only is looked at once its link is up (never waited on here).
+        if wantsMachine, finding == nil, box(alias)?.machine == nil, netJobs(alias) != nil || hasSSH(alias) { await detect(alias, beside: true) }
     }
 
     // MARK: Over KoreNet first
@@ -443,14 +452,43 @@ package final class BoxList {
     /// first setup, or a fallback while the link is down). A box whose kore-host takes no jobs
     /// says it needs an update, which goes over KoreNet too.
     private func route(_ alias: String, _ ask: JobWire.Ask) async -> JobRoute {
-        guard let jobs = netJobs(alias) else { return .ssh }
         let name = NodeNames.name(alias)
+        var linked = netJobs(alias)
+        if linked == nil {
+            // Reached over KoreNet only (no SSH alias: claimed there): never SSH, whose host would be
+            // the box's id (0.3.10b: `ssh <id>` while its link was down). It waits for the link.
+            guard !hasSSH(alias) else { return .ssh }
+            linked = await waitForLink(alias)
+        }
+        guard let jobs = linked else {
+            return .failed(BoxSetup.Failure(message: Self.netOnlyLine(name), fix: .tryAgain))
+        }
         guard jobs.caps.contains(JobWire.cap) else {
             return .failed(BoxSetup.Failure(message: "\(name) needs a kore-host update to do this over KoreNet", fix: .update))
         }
         guard let result = await jobs.run(ask) else { return .failed(BoxSetup.Failure(message: "\(name) didn't answer over KoreNet", fix: .tryAgain)) }
         return .net(BoxRan(status: result.status, output: result.output))
     }
+
+    /// The box goes by an SSH alias (its own, or a rekeyed box's): SSH may be its fallback. A box
+    /// claimed over KoreNet has none, and nothing of it goes over SSH.
+    private func hasSSH(_ alias: String) -> Bool { directory().sshAlias(forKey: alias) != nil }
+
+    /// How long a job on a box reached over KoreNet only waits for its link to come back.
+    @ObservationIgnored package var linkWait: Duration = .seconds(20)
+
+    /// The box's link up on KoreNet within `linkWait`, or nil.
+    private func waitForLink(_ alias: String) async -> NetJobs? {
+        let clock = ContinuousClock()
+        let until = clock.now + linkWait
+        while clock.now < until {
+            try? await Task.sleep(for: .milliseconds(250))
+            if let jobs = netJobs(alias) { return jobs }
+        }
+        return nil
+    }
+
+    package static func netOnlyLine(_ name: String) -> String { "\(name) isn't connected · it's reached over KoreNet only, and its link is down" }
 
     // MARK: The machine
 
@@ -596,7 +634,10 @@ package final class BoxList {
     /// install a tool, or install Swift's Linux kit and set up again. Set up agents, Fix, Copy and
     /// Show log are the view's.
     package func act(_ action: Action, on key: String) async {
-        // Devices names a box by its KoreNet id, the Welcome by its alias: the listed one.
+        // Devices names a box by its KoreNet id, the Welcome by its alias: the listed one. One
+        // known on KoreNet but not listed (claimed there) is listed now, so its card says how it went
+        // (0.3.10b: Check again over KoreNet left the card blank).
+        if listedAlias(key) == nil, NodeDirectory.isNodeKey(key), directory().all[key.lowercased()] != nil { add(key) }
         let alias = listedAlias(key) ?? key
         switch action {
         case .setUp, .update:
@@ -653,6 +694,11 @@ package final class BoxList {
         guard box(alias) != nil else {
             // Nothing listed by that key: nothing to show a line on, so it's in the log.
             return HostLog.note(alias, "setup", "not listed here")
+        }
+        // Set up, Start and Update over SSH: a box reached over KoreNet only has none to go by.
+        guard hasSSH(alias) else {
+            HostLog.note(alias, "setup", "no SSH: reached over KoreNet only")
+            return update(alias) { $0.status = .failed(Self.netOnlyLine(NodeNames.name(alias)), .tryAgain) }
         }
         guard !busy.contains(alias) else {
             // Pressed again while it runs: the line says so, with the step it's on.
@@ -920,7 +966,7 @@ package final class BoxList {
     /// The key the box shows, captured by ssh: the line then shows its fingerprint and Trust.
     /// While ssh can't get it, the line stays as it was (Copy, Check again).
     private func lookForKey(_ alias: String, line: String) {
-        guard let scanKey, scanning.insert(alias).inserted else { return }
+        guard hasSSH(alias), let scanKey, scanning.insert(alias).inserted else { return }
         let ssh = directory().sshAlias(forKey: alias) ?? alias
         let shell = makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell
         let keygen = keygen

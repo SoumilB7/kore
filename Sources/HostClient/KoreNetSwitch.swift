@@ -864,8 +864,8 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     /// A bus that ended by itself while held (Tailscale restarted, its LocalAPI went away) is
-    /// held again after each of these; past them, the next hold does it (the phones' listener
-    /// looks, and so holds, on wake, a network change and its own retries). Never a poll.
+    /// held again after each of these, then at the last apart for as long as something holds it
+    /// (0.3.10b: never deaf for good, its Running and peers online are what redial the links).
     package static let busRetrySteps: [TimeInterval] = [1, 5, 30, 120]
     @ObservationIgnored private var busRetry = 0
     @ObservationIgnored private var busRetryCancel: (() -> Void)?
@@ -902,8 +902,8 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     private func busEnded(_ mine: Int) {
-        guard mine == generation, !holders.isEmpty, tailnet != nil, busRetry < Self.busRetrySteps.count else { return }
-        let seconds = Self.busRetrySteps[busRetry]
+        guard mine == generation, !holders.isEmpty, tailnet != nil else { return }
+        let seconds = Self.busRetrySteps[min(busRetry, Self.busRetrySteps.count - 1)]
         busRetry += 1
         HostLog.note("korenet", "bus ended", "retry-\(Int(seconds))s")
         busRetryCancel = schedule(seconds) { [weak self] in
@@ -950,6 +950,7 @@ package final class KoreNetSwitch: NetRouter {
                 self.signedInAgain()
                 // A read is as good as the bus: Tailscale stopped or signed out shows without one.
                 self.follow(read.backendState)
+                if read.backendState == .running { self.wakeLinks() }
             }
         }
     }
@@ -958,6 +959,14 @@ package final class KoreNetSwitch: NetRouter {
         let before = status?.backendState
         note(event)
         signedInAgain()
+        // The tailnet runs (its initial state or status, or a change to Running), whatever this Mac
+        // knew before: every link not up dials now (0.3.10b: after KoreNet off and on, the sidecar's
+        // status read said Running before the bus did, so nothing redialled until Devices opened).
+        switch event {
+        case .state(.running): wakeLinks()
+        case .status(let read) where read.backendState == .running: wakeLinks()
+        default: break
+        }
         switch event {
         case .peer(_, let key?, let online?) where online:
             for connection in connections() {
@@ -1002,13 +1011,18 @@ package final class KoreNetSwitch: NetRouter {
             // Kore's own tailnet signed in (its addresses and peers), or waiting for its sign-in
             // (the page): either comes with a fresh read.
             if backend != .running || before != .running { readStatus() }
-            // Just signed in: links waiting on SSH move now, not at their next retry.
-            if backend == .running, before != .running { for connection in connections() { connection.peerOnline() } }
         case .state(let backend):
             follow(backend)
         default:
             break
         }
+    }
+
+    /// The tailnet runs: links waiting to dial dial now (from the shortest wait), links up on SSH
+    /// move to KoreNet; links up on KoreNet are left as they are.
+    private func wakeLinks() {
+        guard state.reaches else { return }
+        for connection in connections() where !(connection.isOnline && connection.route == .net) { connection.peerOnline() }
     }
 
     /// The installed Tailscale's backend now (the bus, or a read): KoreNet's state follows.
@@ -1212,6 +1226,19 @@ package final class KoreNetSwitch: NetRouter {
     private func held(parked: Bool) -> [HostConnection] { connections().filter { $0.inUse && $0.parked == parked && !$0.isOnline } }
 
     private func peerOnline(_ key: String) -> Bool { status?.peers.first { $0.publicKey == key }?.online ?? false }
+
+    /// Says in hosts.log how a link reaches its box's node now, from a fresh read: direct, or
+    /// over a relay (DERP), which is what a slow copy over KoreNet usually is (0.3.10b: 0.8 MB/s
+    /// on a LAN, while the pipe itself carries 38 MB/s on loopback).
+    package func notePath(_ connection: HostConnection, why: String) {
+        guard let tailnet, let key = linkNode[connection.alias] ?? directory.entry(forKey: connection.alias)?.nodeKey else { return }
+        let alias = connection.alias
+        offMain {
+            let peer = (try? tailnet.status())?.peers.first { $0.publicKey == key }
+            let said = peer.map { $0.relayed ? "relayed (DERP), not direct" : "direct" } ?? "its node isn't in the status"
+            await MainActor.run { HostLog.note(alias, why, said) }
+        }
+    }
 
     package func otherNodeOnline(_ connection: HostConnection) -> Bool {
         guard let entry = directory.entry(forKey: connection.alias) else { return false }

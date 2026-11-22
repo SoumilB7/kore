@@ -198,6 +198,9 @@ package final class NetSession {
     package private(set) var nodeKeyAppend: DeviceBook.NodeKeyAppend?
     /// A learning client (`Client.learn`): the device and identity key the challenge named.
     package private(set) var learned: (device: UUID, identityKey: Data)?
+    /// A learning client the box welcomed (it trusts this side already: allowed there): what it
+    /// learned is the box's, to be pinned and proved by the next dial. The session still ends here.
+    package private(set) var welcomedWhileLearning = false
     /// Server side: the device came in through its enroll (a record made now).
     package private(set) var enrolled = false
     /// Server side: a stranger's proven hello waiting for the owner (`Stranger.hold`).
@@ -623,10 +626,16 @@ package final class NetSession {
         // welcome's proof decides within `clientWindow`). A learning client trusts nothing: it
         // stays on pre-auth frames for the box's one `bye`.
         decoder.preAuth = client.learn
-        if client.learn { decoder.expectAnotherPreAuthFrame() }
+        if client.learn {
+            decoder.expectAnotherPreAuthFrame()
+            // A box that trusts this Mac already welcomes it, and its service's frames follow at
+            // once (E1, mybox: they ended the session as "limit" before the welcome was read).
+            decoder.holdAfterOne = true
+        }
     }
 
     private func clientWelcome(_ client: Client, _ welcome: NetControl.Welcome) {
+        if client.learn, learned != nil { welcomedWhileLearning = true }
         guard let binding, let record = serverRecord else { return fail(NetControl.Reason.protocolError) }
         guard welcome.v == NetControl.version else { return fail(NetControl.Reason.version) }
         guard let peer = IdentityProof.verify(welcome.sig, binding: binding, side: .server, record: record),

@@ -67,6 +67,7 @@ package enum BoxPipe {
         }
         broker.start()
         HostLog.note(alias, "pipe", "rsync over KoreNet")
+        KoreNetSwitch.shared?.notePath(connection, why: "pipe path")
         return broker.eCommand(helper: helper.path)
     }
 

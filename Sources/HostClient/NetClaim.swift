@@ -93,6 +93,14 @@ package enum NetClaim {
             session.close(NetControl.Reason.refused)
             return .failure(.unreachable("handshake"))
         }
+        // It welcomed the learning hello: it trusts this Mac already (allowed there once this Mac's
+        // dial left it pending). Its device and key as its challenge named them; the next dial
+        // (finish) checks its proof against them.
+        if session.welcomedWhileLearning, let learned = session.learned {
+            return .success(BoxClaim(
+                device: learned.device, identityKey: learned.identityKey, nodeKey: facts.who.node.key, userId: facts.who.userId, name: name,
+                fqdn: facts.who.node.name, address: facts.address))
+        }
         switch reason {
         case "bye " + NetControl.Reason.claim:
             guard let learned = session.learned else { return .failure(.unreachable("no identity key")) }

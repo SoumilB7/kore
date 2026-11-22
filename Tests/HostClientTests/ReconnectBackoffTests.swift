@@ -76,6 +76,31 @@ struct ReconnectBackoffTests {
         connection.release()
     }
 
+    /// 0.3.10b (the owner: mybox sat 1.5 h after a timed-out hello at its reboot): parked, a link
+    /// still held is tried again every `parkedRetry`, never left waiting for an event alone.
+    @Test func aParkedLinkIsTriedAgainByItself() async throws {
+        let dials = Dials()
+        let connection = HostConnection(alias: "mybox", cache: HostCache(alias: "mybox", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            host.close()
+            return client
+        }
+        connection.backoff = [.milliseconds(5), .milliseconds(10)]
+        connection.parkedRetry = .milliseconds(80)
+        connection.retain()
+        let tries = 2 + HostConnection.triesAtLongest
+        #expect(await until { connection.parked })
+        #expect(dials.hosts.count == tries)
+        // No event: it dials again after `parkedRetry`, and again after that.
+        #expect(await until { dials.hosts.count >= tries + 2 })
+        #expect(connection.gaveUp)
+        connection.release()
+        let after = dials.hosts.count
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(dials.hosts.count <= after + 1, "a released link kept dialling")
+    }
+
     @Test func aLinkThatStayedUpDialsAgainFromTheShortestWait() async throws {
         let dials = Dials()
         let clock = VirtualClock()

@@ -167,8 +167,11 @@ package final class HostConnection {
     package private(set) static var netUps = 0
     @ObservationIgnored package var netRetryAfter: Duration = .seconds(30)
     @ObservationIgnored private var redialNow = false
-    /// Done backing off (`triesAtLongest` at the longest wait): only an event dials again.
+    /// Done backing off (`triesAtLongest` at the longest wait): an event dials again at once, and
+    /// with none it's tried again every `parkedRetry` (0.3.10b, the owner: never waiting for ever;
+    /// mybox sat 1.5 h after a timed-out hello at its reboot until Check again).
     @ObservationIgnored package private(set) var parked = false
+    @ObservationIgnored package var parkedRetry: Duration = .seconds(120)
     package static let triesAtLongest = 3
     /// The route being dialled while the link is down (the reconnect card says which).
     package private(set) var trying: HostRoute?
@@ -914,14 +917,21 @@ package final class HostConnection {
             return
         }
         if now, failedDials < Self.giveUpDials { return dial() }
-        // Tried at the longest wait a few times: no timer any more; a wake, a network change or
-        // the box coming online on the tailnet (`probe`, `peerOnline`) dials it again.
+        // Tried at the longest wait a few times: a wake, a network change or the box coming online
+        // on the tailnet (`probe`, `peerOnline`) dials it again at once; with none, one dial every
+        // `parkedRetry` while something holds the link.
         if attempts >= backoff.count - 1 + Self.triesAtLongest || failedDials >= Self.giveUpDials {
             parked = true
             failedDials = 0
             if trying != nil { trying = nil }
             if !gaveUp { gaveUp = true }
-            HostLog.note(alias, "waiting", "for a wake, a network change or the box online")
+            HostLog.note(alias, "waiting", "for a wake, a network change or the box online · tried again in \(parkedRetry.components.seconds) s")
+            let (sleep, wait) = (sleep, parkedRetry)
+            redial = Task { [weak self] in
+                await sleep(wait)
+                guard !Task.isCancelled else { return }
+                self?.dial()
+            }
             return
         }
         let wait = backoff[min(attempts, backoff.count - 1)]

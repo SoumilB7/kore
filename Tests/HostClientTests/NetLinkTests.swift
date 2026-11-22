@@ -483,6 +483,50 @@ struct NetLinkTests {
         switcher.set(false)
     }
 
+    /// 0.3.10b (L4/K1, the owner too): after KoreNet off and on, a status read said Running before
+    /// the bus did, so a waiting link never heard of it and sat until Devices opened. The tailnet
+    /// running, said by the bus whatever was known before, redials every link that waits.
+    @Test func theTailnetRunningRedialsAWaitingLinkWhateverWasKnownBefore() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = suite()
+        let local = FakeTailnet()
+        let directory = NodeDirectory(defaults: defaults)
+        directory.upsert(.init(device: UUID(), name: "box-1", ssh: "peer-box", nodeKey: "nodekey:peer", identityKey: Data([1])))
+        let clock = VirtualClock()
+        let dials = Dials()
+        let mine = Box<[HostConnection]>([])
+        let (switcher, settled) = netSwitch(defaults, root: root, directory: directory, connections: { mine.value }) {
+            fakeEnv(.state(.running), local: local, root: root, defaults: defaults, calls: EnvCalls())
+        }
+        switcher.set(true)
+        await settled.next { $0 == "chose" }
+        let connection = link("peer-box", router: FakeRouter(), dials: dials, clock: clock, root: root)
+        connection.router = switcher
+        mine.value = [connection]
+        let up = links(connection)
+        connection.retain()
+        let first = await dials.next()
+        await welcome112(first)
+        #expect(await up.next())
+        first.close()
+        #expect(await up.next() == false)
+        // Waiting its backoff: Running again (already known as Running) dials it now.
+        await clock.pending(Self.backoff[0])
+        local.push(.state(.running))
+        #expect(await until(5) { dials.hosts.count == 2 }, "Running didn't redial the waiting link")
+        // A whole status that says Running does too.
+        guard dials.hosts.count == 2 else { return connection.release() }
+        dials.hosts[1].close()
+        await clock.pending(Self.backoff[0])
+        var running = local.held.withLock { $0.status }
+        running.backendState = .running
+        local.push(.status(running))
+        #expect(await until(5) { dials.hosts.count == 3 }, "a Running status didn't redial the waiting link")
+        connection.release()
+        switcher.set(false)
+    }
+
     @Test func anEnrolledBoxIsReachedOverSSHWithThisMacsProofKoreNetOnOrOff() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }

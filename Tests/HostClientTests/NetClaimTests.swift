@@ -69,6 +69,20 @@ struct NetClaimTests {
         #expect(owner.owner && owner.kind == .mac)
     }
 
+    /// A box that already trusts this Mac (allowed there by `kore-host devices allow` once the
+    /// Mac's dial left it pending) answers the learning hello with its welcome: that's the box's
+    /// device and key, and its pin follows (mybox, 2026-11-29: "unreachable(protocol)" instead).
+    @Test func aBoxThatAllowedThisMacIsLearnedAndPinned() throws {
+        let rig = Rig(window: nil)
+        defer { rig.finish() }
+        try rig.box.allow(mac: rig.mac.device, key: rig.mac.signer.publicKey)
+        let claim = try NetClaim.learn(rig.mac, nodeKey: "nodekey:box", name: "box-1").get()
+        #expect(claim.device == rig.box.device && claim.identityKey == rig.box.identity.publicKey && claim.nodeKey == "nodekey:box")
+        try NetClaim.finish(rig.mac, claim).get()
+        let pinned = try #require(try rig.mac.book.record(rig.box.device))
+        #expect(pinned.kind == .box && pinned.identityKey == rig.box.identity.publicKey)
+    }
+
     @Test func aClaimThatDoesntTakeLeavesTheBookAsItWas() throws {
         let rig = Rig(window: true)
         defer { rig.finish() }

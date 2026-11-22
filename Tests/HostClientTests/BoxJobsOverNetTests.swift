@@ -17,6 +17,7 @@ struct BoxJobsOverNetTests {
         var asks: [JobWire.Ask] = []
         var answer: (JobWire.Ask) -> JobWire.Result? = { JobWire.Result(id: $0.id, status: 0, output: "") }
         var caps = [JobWire.cap]
+        var up = true
 
         func jobs() -> BoxList.NetJobs {
             BoxList.NetJobs(caps: caps) { [self] ask in
@@ -161,6 +162,77 @@ struct BoxJobsOverNetTests {
         // Lines that aren't SSH's own stay while linked.
         linked.injectStatus("mybox", .failed("mybox didn't update · no room", .update))
         #expect(linked.box("mybox")?.status == .failed("mybox didn't update · no room", .update))
+        #expect(fake.calls.isEmpty, "\(fake.calls)")
+    }
+
+    /// A list whose only box is one claimed over KoreNet (no SSH alias: its id is its only name),
+    /// its link up while `jobs.up`.
+    private func netOnly(_ fake: FakeSSH, _ jobs: FakeJobs) throws -> (BoxList, String) {
+        let defaults = try #require(UserDefaults(suiteName: "boxjobs-\(UUID().uuidString)"))
+        let directory = NodeDirectory(defaults: defaults)
+        let device = UUID()
+        directory.upsert(NodeDirectory.Entry(device: device, name: "mybox", ssh: nil, nodeKey: "nodekey:box", identityKey: Data([1]), enrolled: true))
+        let list = BoxList(defaults: defaults, hosts: { [] }, cacheRoot: fake.root.appendingPathComponent("cache"), connection: { alias in
+            HostConnection(alias: alias, cache: HostCache(alias: alias, root: fake.root.appendingPathComponent("conn"))) { FakeHost.pair().client }
+        }) { alias, grant in BoxSetup(alias: alias, grant: grant, shell: fake.shell, binary: fake.binary()) }
+        list.directory = { directory }
+        list.findMac = { nil }
+        list.netJobs = { _ in jobs.up ? jobs.jobs() : nil }
+        list.onNet = { _ in jobs.up }
+        list.netBox = { _ in nil }
+        list.linkWait = .milliseconds(300)
+        list.patience = .milliseconds(200)
+        return (list, device.uuidString.lowercased())
+    }
+
+    /// 0.3.10b (NS2/NS4): with a KoreNet-only box's link down, its look and git went to SSH with
+    /// its id as the alias. Never now: they wait for the link, then say it's down; Set up, Start and
+    /// Update say the same. Once the link is back, all of it goes over the link (claude and codex).
+    @Test(arguments: [BoxAgent.claude, .codex])
+    func aBoxReachedOverKoreNetOnlyNeverGoesToSSH(_ agent: BoxAgent) async throws {
+        let fake = try deadSSH()
+        defer { fake.finish() }
+        let jobs = FakeJobs()
+        jobs.up = false
+        var installed = false
+        jobs.answer = { ask in
+            if ask.job == .agent { installed = true }
+            return JobWire.Result(id: ask.id, status: 0, output: ask.job == .detect ? Self.detected(installed ? ["has.\(agent.rawValue)=/home/me/.local/bin/\(agent.rawValue)"] : []) : "")
+        }
+        let (list, id) = try netOnly(fake, jobs)
+        list.add(id)
+        #expect(list.box(id) != nil, "a KoreNet-only box isn't listed")
+        let down = BoxList.netOnlyLine(NodeNames.name(id))
+        if case .failure(let why) = await list.look(id) { #expect(why.message == down) } else { Issue.record("a look with the link down found it") }
+        #expect(await list.setGitIdentity(name: "S", email: "s@example.com", on: id)?.message == down)
+        await list.act(.updateAnyway, on: id)
+        #expect(list.box(id)?.status == .failed(down, .tryAgain))
+        await list.act(.start, on: id)
+        #expect(list.box(id)?.status == .failed(down, .tryAgain))
+        #expect(fake.calls.isEmpty, "SSH to a KoreNet-only box: \(fake.calls)")
+        // The link back while a look waits for it: the look goes over it, then the install.
+        let looking = Task { await list.look(id) }
+        try await Task.sleep(for: .milliseconds(100))
+        jobs.up = true
+        _ = try await looking.value.get()
+        #expect(await list.install(agent, on: id) == nil)
+        #expect(jobs.asks.map(\.job) == [.detect, .agent, .detect])
+        #expect(fake.calls.isEmpty, "\(fake.calls)")
+    }
+
+    /// 0.3.10b (L2): Check again on a box Devices names by its KoreNet id, claimed there and not
+    /// listed yet: it's listed, and its card says how it went (it was blank).
+    @Test func checkAgainOnAKoreNetBoxGivesItsCardALine() async throws {
+        let fake = try deadSSH()
+        defer { fake.finish() }
+        let jobs = FakeJobs()
+        jobs.answer = { JobWire.Result(id: $0.id, status: 0, output: Self.detected()) }
+        let (list, id) = try netOnly(fake, jobs)
+        #expect(list.box(id) == nil)
+        await list.act(.checkAgain, on: id)
+        let box = try #require(list.box(id), "Check again left no card")
+        #expect(box.status != .unknown || box.machine != nil, "\(box.status)")
+        #expect(box.machine?.hostname == "mybox")
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
