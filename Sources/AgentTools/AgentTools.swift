@@ -20,6 +20,11 @@ package enum AgentTools {
     /// Own's tools: this chat, or with Drive another chat it reaches.
     static let ownChatArg = ("chat", "string", "Default: this chat. With Act unlimited, another chat at or below this chat's mode (title, short id).")
 
+    /// A message's sender told once that chat's work on it ends, unless false (`arsenalReportDone`).
+    static let reportArg = (
+        "report", "boolean",
+        "false: no message from Kore once that chat finishes this one (default: one, when its work on it ends, if nothing was sent to it after)."
+    )
     /// A tab made or opened without coming to the front (`--silent`).
     static let silentArg = (
         "silent", "boolean",
@@ -105,7 +110,7 @@ package enum AgentTools {
                 ("model", "string", "A model the CLI lists, by id or name, written loosely (\"gpt 6 sol\" is gpt-6-sol). Default: the CLI's."),
                 ("mode", "string", "A mode at or below this chat's (default: the CLI's usual one, capped)."), ("text", "string", "The first message."),
                 ("folder", "string", "Another folder's window, opened if none is: an existing folder on this chat's device (~ and links resolved), or device:path on a connected box Kore has (Act device)."),
-                silentArg, groupArg,
+                silentArg, groupArg, reportArg,
             ], required: []),
         Tool(
             name: "kore_fork", command: "chat.fork",
@@ -131,7 +136,7 @@ package enum AgentTools {
                 ("chat", "string", "The chat: its title (any part only it has), its short id, its CLI session id (or the start of it), or a past chat's id from kore_history."),
                 ("text", "string", "The message. A \"/\" command that chat's CLI has goes too, except sign-in, account, permission and settings ones (mode and model: their own tools); never a \"!\" line."),
                 ("folder", "string", "Look only in this folder's window, as kore_history names one (default: open chats anywhere, then this chat's window's History). Past chats wake only in this chat's own folder."),
-                silentArg,
+                silentArg, reportArg,
             ], required: ["chat", "text"]),
         Tool(name: "kore_stop", command: "chat.stop", description: "Stop another chat's turn (Act unlimited).", args: [chatArg], required: ["chat"]),
         Tool(

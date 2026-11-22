@@ -120,6 +120,12 @@ package final class AgentChannel {
 
     /// Opens or closes the socket to match the switch and the grants.
     package static func sync() {
+        // A chat's work for another ends: that chat told, open and with its Arsenal on (`arsenalReportDone`).
+        Chat.arsenalReportSend = { to, _, line in
+            let id = to.uuidString
+            guard AgentGrants.tier(chat: id) != .off, let sender = AgentReads.chatsByID()[id], sender.arsenal != nil else { return }
+            sender.arsenalReport(line)
+        }
         if AgentGrants.wanted {
             guard current == nil else { return }
             do {
@@ -638,7 +644,7 @@ package final class AgentChannel {
             return chat.id.uuidString
         }
         // Spent only by a message the chat takes.
-        let outcome = chat.arsenalSend(text, from: callerName(client))
+        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: reportTo(args, client))
         if case .success = outcome { _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take() }
         done(outcome, chat, client, id)
         return chat.id.uuidString
@@ -757,7 +763,7 @@ package final class AgentChannel {
                     client, id, .notOwn,
                     "\(title) is in History in \(place), another folder: opened from here its Arsenal is off, so this chat couldn't reach it. Nothing was opened or sent.")
             }
-            self.wakeAndSend(summary, in: window, text: text, quiet: args.silent == true, client, id)
+            self.wakeAndSend(summary, in: window, text: text, quiet: args.silent == true, report: args.report != false, client, id)
         }
         wakeLookups[lookups] = (token, lookup)
         return nil
@@ -767,7 +773,7 @@ package final class AgentChannel {
     private var wakeLookups: [ObjectIdentifier: (token: UUID, task: Task<Void, Never>)] = [:]
 
     /// Opens the past chat (once, however many sends wait for it) and sends it this caller's message.
-    private func wakeAndSend(_ summary: SessionSummary, in window: Workspace, text: String, quiet: Bool, _ client: Client, _ id: String) {
+    private func wakeAndSend(_ summary: SessionSummary, in window: Workspace, text: String, quiet: Bool, report: Bool, _ client: Client, _ id: String) {
         let key = WakeKey(window: ObjectIdentifier(window), session: summary.id)
         let first = waking[key] == nil
         guard let own = callerChat(client) else { return fail(client, id, .noWindow, "This chat closed.") }
@@ -778,7 +784,7 @@ package final class AgentChannel {
                 self.fail(client, id, .refused, refusal.message)
             case .success(let (chat, opened)):
                 if opened && first { self.spentNew(chat, client) }
-                self.sendWoken(chat, opened: opened && first, text: text, client, id)
+                self.sendWoken(chat, opened: opened && first, text: text, report: report, client, id)
             }
         }
         guard first else { return }
@@ -793,7 +799,7 @@ package final class AgentChannel {
     /// The woken chat's message, under `chat.send`'s rules for this caller now (its reach, its
     /// limit), answered when the CLI has it: a CLI that didn't start says why, and the message
     /// is back in the chat's composer, never lost without a word.
-    private func sendWoken(_ chat: Chat, opened: Bool, text: String, _ client: Client, _ id: String) {
+    private func sendWoken(_ chat: Chat, opened: Bool, text: String, report: Bool, _ client: Client, _ id: String) {
         let chatId = chat.id.uuidString
         let short = AgentReads.short(chatId)
         let title = "\u{201C}\(AgentReads.title(chat.title))\u{201D}"
@@ -818,7 +824,7 @@ package final class AgentChannel {
             case .failure(let refusal): self.fail(client, id, refusal.code, lead + refusal.text)
             }
         }
-        let outcome = chat.arsenalSend(text, from: callerName(client)) { taken in
+        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: report ? callerChat(client)?.id : nil) { taken in
             switch taken {
             case .success: answer(.success(queued ? "Queued: it goes when the turn running there ends." : "Sent."))
             case .failure(let error):
@@ -937,7 +943,10 @@ package final class AgentChannel {
         }
         guard let ask = shared.asks[askId] else { return nil }
         guard let path = args.path, !path.isEmpty else {
-            if let done = shared.answer(askId, text: text, file: nil) { shared.answered(done) }
+            if let done = shared.answer(askId, text: text, file: nil) {
+                shared.answered(done)
+                AgentReads.chatsByID()[ask.asker]?.arsenalReportTo = replier.id
+            }
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: ask.asker, message: "Answered “\(ask.askerName)”.")))
             return ask.asker
         }
@@ -974,6 +983,7 @@ package final class AgentChannel {
                     return self.refuseLine(replier, client, id, "answered", shared.replyRefusal(askId, from: replier.id.uuidString) ?? "that ask ended")
                 }
                 shared.answered(done, file: .init(name: landed.name, where: ArsenalFetch.inbox + "/" + landed.name))
+                AgentReads.chatsByID()[ask.asker]?.arsenalReportTo = replier.id
                 self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: ask.asker, message: "Answered “\(ask.askerName)”, with \(landed.name).")))
             }
         }
@@ -1101,6 +1111,11 @@ package final class AgentChannel {
         return chat
     }
 
+    /// The chat a message's sender is, to be told once the work it sent ends; none with `report: false`.
+    private func reportTo(_ args: AgentArgs, _ client: Client) -> UUID? {
+        args.report == false ? nil : callerChat(client)?.id
+    }
+
     /// The caller as the receiving chat names it: its title in quotes, and its short id, which
     /// no title can be or fake ("sent by you" can't be made).
     private func callerName(_ client: Client) -> String {
@@ -1150,7 +1165,7 @@ package final class AgentChannel {
         spentNew(chat, client)
         var message = lead + grouped(chat, args, client)
         if let text = args.text, !text.isEmpty {
-            switch chat.arsenalSend(text, from: callerName(client)) {
+            switch chat.arsenalSend(text, from: callerName(client), reportTo: reportTo(args, client)) {
             case .success: message += " Sent."
             case .failure(let refusal): message += " " + refusal.message
             }
@@ -1326,7 +1341,7 @@ package final class AgentChannel {
                 self.spentNew(fork, client)
                 var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.grouped(fork, args, client)
                 if let message {
-                    switch fork.arsenalSend(message, from: self.callerName(client)) {
+                    switch fork.arsenalSend(message, from: self.callerName(client), reportTo: self.reportTo(args, client)) {
                     case .success: said += " Sent."
                     case .failure(let refusal): said += " " + refusal.message
                     }

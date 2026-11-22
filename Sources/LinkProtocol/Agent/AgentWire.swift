@@ -188,6 +188,8 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var show: Bool?
     package var asked: Bool?
     package var window: String?
+    /// `chat.send` and `chat.new`: false, no report back once that chat's work on the message ends.
+    package var report: Bool?
 
     package init(
         chat: String? = nil, last: Int? = nil, before: String? = nil, folder: String? = nil, query: String? = nil,
@@ -217,6 +219,7 @@ package struct AgentArgs: Codable, Sendable, Equatable {
         self.show = nil
         self.asked = nil
         self.window = nil
+        self.report = nil
         self.chat = chat
         self.last = last
         self.before = before

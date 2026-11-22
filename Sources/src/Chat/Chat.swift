@@ -146,6 +146,9 @@ package final class Chat: Identifiable {
     /// The user said Always allow in this chat since Kore opened it: the CLI keeps a rule Arsenal
     /// can't see, so a chat without one doesn't drive it (`noFreer(than:)`).
     @ObservationIgnored package var alwaysAllowed = false
+    /// The chat whose message this one took last, told once its work on it ends (`arsenalReportDone`):
+    /// nil after a message from the owner, or from a chat that asked for no report.
+    @ObservationIgnored package var arsenalReportTo: UUID?
     @ObservationIgnored private var compactedInTurn = false
     /// Stop came while a compaction ran: however it ends short of done is said as stopped, not
     /// failed. Both CLIs report the cancel as a failure (`compactionFailed`).
@@ -178,7 +181,7 @@ package final class Chat: Identifiable {
     /// Stay awake was turned on for that message; it goes off again once it's sent or cancelled.
     @ObservationIgnored private var awakeForReset = false
     /// Its tab closed: nothing of it counts as running any more.
-    private var closed = false
+    package private(set) var closed = false
 
     /// `fork` makes this chat a fork of `session` that its CLI creates; it has no session of its
     /// own until then. `forkedFrom` names the original chat.
@@ -372,6 +375,8 @@ package final class Chat: Identifiable {
     /// Every event goes to every store; each takes what it shows. `own`: the chat made it, not its backend.
     private func dispatch(_ event: ChatEvent, own: Bool = true) {
         let event = stoppedCompaction(sleptOutcome(event))
+        let wasRunning = status.isRunning
+        defer { arsenalReportDone(event, wasRunning: wasRunning) }
         if own { ownTap?(event) }
         if case .historyReplaced(let events) = event {
             replaceHistory(events)
@@ -1071,6 +1076,8 @@ package final class Chat: Identifiable {
         let text = Self.message(command: command, draft: draft)
         let sent = attachments
         guard !text.isEmpty || !sent.isEmpty else { return }
+        // The owner's message: what this chat does next is theirs, not another chat's to hear of.
+        arsenalReportTo = nil
         // Without a name the composer keeps the command, ready for the name: its chip, or
         // "/rename " with the caret after it.
         if let name = typedRename(text, files: !sent.isEmpty) {
@@ -1129,6 +1136,8 @@ package final class Chat: Identifiable {
         _ text: String, files: [URL] = [], note: String? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) -> Bool {
         guard !closed, !accountRestartPending else { return false }
+        // From the owner's phone, or another chat's agent (`arsenalSend` says which chat after).
+        arsenalReportTo = nil
         if let name = typedRename(text, files: !files.isEmpty) {
             renameTyped(name)
             done?(.success(false))

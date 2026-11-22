@@ -21,6 +21,8 @@ final class WakeBackend: ChatBackend {
     let provider: String
     let resumed: String?
     var sent: [String] = []
+    /// The ids messages sent mid-turn went under (`.queuedMessage`).
+    var queuedIDs: [String] = []
     var held: CheckedContinuation<Void, Error>?
     let events: AsyncStream<ChatEvent>
     let sink: AsyncStream<ChatEvent>.Continuation
@@ -46,6 +48,7 @@ final class WakeBackend: ChatBackend {
 
     func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool {
         sent.append(text)
+        if let queued { queuedIDs.append(queued) }
         return true
     }
 

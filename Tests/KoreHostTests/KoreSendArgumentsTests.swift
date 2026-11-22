@@ -31,9 +31,10 @@ struct KoreSendArgumentsTests {
         #expect(Reads.run("send", ["work", "hi", "--folder"], unreachable: "") { Recorder() } == 2)
         // The tool takes the same, and passes folder through.
         let tool = AgentTools.tool("kore_send")!
-        #expect(tool.args.map { $0.0 } == ["chat", "text", "folder", "silent"] && tool.required == ["chat", "text"])
+        #expect(tool.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report"] && tool.required == ["chat", "text"])
         #expect(AgentTools.arguments(tool, ["chat": "x", "text": "y", "folder": "z", "other": 1]).keys.sorted() == ["chat", "folder", "text"])
-        #expect(AgentTools.tool("kore_send", box: true)!.args.map { $0.0 } == ["chat", "text", "folder", "silent"])
+        #expect(AgentTools.arguments(tool, ["chat": "x", "text": "y", "report": false])["report"] as? Bool == false)
+        #expect(AgentTools.tool("kore_send", box: true)!.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report"])
     }
 
     /// `kore new --folder F --silent`, `kore open --silent` and `kore send --silent`: each sent only
@@ -60,8 +61,8 @@ struct KoreSendArgumentsTests {
         #expect(Reads.run("new", ["--folder"], unreachable: "") { Recorder() } == 2)
         #expect(Reads.run("new", ["--silent", "a", "b"], unreachable: "") { Recorder() } == 2)
         // The tools take the same.
-        #expect(AgentTools.tool("kore_new_chat")!.args.map { $0.0 } == ["provider", "model", "mode", "text", "folder", "silent", "group"])
-        #expect(AgentTools.tool("kore_new_chat", box: true)!.args.map { $0.0 } == ["provider", "model", "mode", "text", "folder", "silent", "group", "place"])
+        #expect(AgentTools.tool("kore_new_chat")!.args.map { $0.0 } == ["provider", "model", "mode", "text", "folder", "silent", "group", "report"])
+        #expect(AgentTools.tool("kore_new_chat", box: true)!.args.map { $0.0 } == ["provider", "model", "mode", "text", "folder", "silent", "group", "report", "place"])
         #expect(AgentTools.tool("kore_open_chat")!.args.map { $0.0 } == ["session", "folder", "silent", "group"])
         #expect(Reads.usage.contains("kore new [--claude|--codex] [--model M] [--mode X] [--folder F] [--silent]"))
     }
