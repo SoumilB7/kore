@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import KoreNet
 import KoreTrust
@@ -119,6 +120,101 @@ struct HostUpdatePushTests {
         try dialled.send(UpdateWire.Update(id: "m2", version: HostVersion.string, by: "mac", from: UpdateWire.fromMac))
         try await dialled.until { results(dialled).count == 3 }
         #expect(results(dialled).last?.outcome == .current)
+    }
+
+    // MARK: A Mac's own build (0.3.10, the owner's OK)
+
+    /// Serves `file` to every `host.update.get` for `id` until the box spawns its update (or
+    /// answers instead); the first piece carries `sha` unless `noSum`.
+    func serve(_ dialled: Dialled, id: String, _ file: Data, sha: String, noSum: Bool = false, until done: () -> Bool) async throws -> Int {
+        var served = 0
+        while !done() {
+            try await dialled.until { dialled.decoded(UpdateWire.Get.self).filter { $0.t == UpdateWire.get }.count > served || done() || results(dialled).count > 1 }
+            if done() || results(dialled).count > 1 { break }
+            let get = dialled.decoded(UpdateWire.Get.self).filter { $0.t == UpdateWire.get }[served]
+            served += 1
+            let piece = file.subdata(in: get.offset..<min(file.count, get.offset + UpdateWire.pieceSize))
+            try dialled.send(UpdateWire.Piece(
+                id: id, name: get.name, offset: get.offset, total: file.count, data: piece.base64EncodedString(), sha256: get.offset == 0 && !noSum ? sha : nil))
+        }
+        return served
+    }
+
+    @Test func aFullMacPushesItsOwnBuildAndTheBoxChecksAndRunsIt() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let host = rig.rig.host
+        let inbox = FileManager.default.temporaryDirectory.appendingPathComponent("kh-inbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: inbox) }
+        host.updateInbox = inbox
+        var spawned: [[String]] = []
+        var landed: Data?
+        let name = "kore-host-\(HostUpdate.platform)"
+        host.updateSpawn = { arguments, out in
+            spawned.append(arguments)
+            landed = try? Data(contentsOf: inbox.appendingPathComponent(name))
+            return HostDaemon.spawnDetached("/bin/sh", ["-c", "echo \"error: Soumil's MacBook Air's build doesn't run here as 99.0.0\"; exit 1"], out: out)
+        }
+        let mac = Device("mac")
+        try rig.allow(mac)
+        let dialled = try await up(rig, mac)
+        #expect(host.welcome(control: .full).caps.contains(UpdateWire.pushCap))
+        #expect(!host.welcome(control: .act).caps.contains(UpdateWire.pushCap))
+        let build = Data((0..<(UpdateWire.pieceSize + 10)).map { UInt8($0 % 251) })
+        let sha = SHA256.hash(data: build).map { String(format: "%02x", $0) }.joined()
+        try dialled.send(UpdateWire.Push(id: "p1", version: "99.0.0", commit: String(repeating: "c", count: 40), by: "Soumil's MacBook Air"))
+        let served = try await serve(dialled, id: "p1", build, sha: sha) { !spawned.isEmpty }
+        #expect(served == 2)
+        #expect(dialled.decoded(UpdateWire.Get.self).filter { $0.t == UpdateWire.get }.allSatisfy { $0.name == name })
+        #expect(spawned == [["update", "--unsigned", inbox.appendingPathComponent(name).path, "--want", "99.0.0", "--sha256", sha, "--by", "Soumil's MacBook Air", "--commit", String(repeating: "c", count: 40)]])
+        #expect(landed == build)
+        try await dialled.until { results(dialled).count == 2 }
+        #expect(results(dialled).map(\.outcome) == [.started, .failed])
+        #expect(results(dialled).last?.line == "Soumil's MacBook Air's build doesn't run here as 99.0.0")
+    }
+
+    @Test func aPushedBuildOlderThanTheBoxsGoesOnlyWhenPicked() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let host = rig.rig.host
+        host.updateInbox = FileManager.default.temporaryDirectory.appendingPathComponent("kh-inbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: host.updateInbox) }
+        host.updateSpawn = { _, _ in nil }
+        let mac = Device("mac")
+        try rig.allow(mac)
+        let dialled = try await up(rig, mac)
+        try dialled.send(UpdateWire.Push(id: "p1", version: "0.0.1", commit: nil, by: "mac"))
+        try await dialled.until { !results(dialled).isEmpty }
+        #expect(results(dialled).first == UpdateWire.Result(id: "p1", outcome: .older, line: "kore-host \(HostVersion.string) here is newer than 0.0.1"))
+        #expect(!dialled.types.contains(UpdateWire.get))
+        try dialled.send(UpdateWire.Push(id: "p2", version: "0.0.1", commit: nil, by: "mac", downgrade: true))
+        try await dialled.until { dialled.types.contains(UpdateWire.get) }
+        #expect(results(dialled).last == UpdateWire.Result(id: "p2", outcome: .started, line: "updating to 0.0.1 from mac"))
+        // Its first piece without a checksum: it stops, and the inbox goes.
+        try dialled.send(UpdateWire.Piece(id: "p2", name: "kore-host-\(HostUpdate.platform)", offset: 0, total: 4, data: Data("abcd".utf8).base64EncodedString()))
+        try await dialled.until { results(dialled).count == 3 }
+        #expect(results(dialled).last == UpdateWire.Result(id: "p2", outcome: .failed, line: "mac sent no checksum for its build"))
+        #expect(!FileManager.default.fileExists(atPath: host.updateInbox.path))
+    }
+
+    @Test func aPhoneOrALesserGrantMayNotPushABuild() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        rig.rig.host.updateSpawn = { _, _ in Issue.record("spawned"); return nil }
+        // A phone, and a Mac lowered to act after it linked (a Mac without run can't link at all).
+        for device in [Device("pixel", kind: .phone), Device("other-mac")] {
+            try rig.allow(device, owner: false)
+            let dialled = try await up(rig, device)
+            if device.kind == .mac {
+                try rig.store.book.update { book in
+                    for i in book.indices where book[i].id == device.id { book[i].abilities = [.read, .ask] }
+                }
+            }
+            try dialled.send(UpdateWire.Push(id: "p1", version: "99.0.0", commit: nil, by: device.name))
+            try await dialled.until { !results(dialled).isEmpty }
+            #expect(results(dialled).first == UpdateWire.Result(id: "p1", outcome: .failed, line: "Putting a build on this box needs a Mac with full control."), "\(device.name)")
+            #expect(!dialled.types.contains(UpdateWire.get))
+        }
     }
 
     @Test func aPhoneMayNotUpdateTheBox() async throws {

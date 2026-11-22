@@ -159,6 +159,8 @@ package enum BoxFix: Equatable, Sendable {
     case update
     /// The same while chats there are working (their turns end with the restart).
     case setUpAnyway, updateAnyway
+    /// Put this Mac's kore-host (the version) on a box that has a newer one: the owner's pick.
+    case updateOlder(String)
     /// Install the CLIs there and sign them in.
     case setUpAgents
     /// What's different from this Mac.
@@ -190,6 +192,7 @@ package enum BoxFix: Equatable, Sendable {
         case .update: "Update"
         case .setUpAnyway: "Set up anyway"
         case .updateAnyway: "Update anyway"
+        case .updateOlder(let version): "Put \(version) there"
         case .setUpAgents: "Set up agents"
         case .differences: "Fix"
         case .tryAgain: "Try again"
@@ -425,6 +428,12 @@ package struct BoxSetup: Sendable {
         let why = sshFailure(name, ran.status == BoxRan.timedOut ? "" : ran.output)
         guard why.fix == .tryAgain, HostConnection.live(alias)?.isOnline == true else { return why }
         return Failure(message: "\(NodeNames.name(alias)) is connected, but this goes over SSH, and SSH doesn't answer", fix: .tryAgain)
+    }
+
+    /// A line that says SSH didn't answer (the box out of reach over it, or reached on KoreNet only).
+    package static func sshUnanswered(_ line: String) -> Bool {
+        let l = line.lowercased()
+        return l.contains("ssh doesn't answer") || l.hasPrefix("can't reach") || l.contains("refused ssh") || l.hasPrefix("can't find")
     }
 
     /// A new host key's line before its fingerprint is known (the box list then looks for it).

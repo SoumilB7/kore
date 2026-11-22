@@ -424,6 +424,13 @@ case "update":
             }
             return (false, said.split(separator: "\n").last.map(String.init) ?? "restart it: kore-host start")
         })
+    if let file = value("--unsigned") {
+        // A full-grant Mac's own build, pushed over the link (the daemon runs this).
+        guard let want = value("--want"), let sha = value("--sha256"), let by = value("--by") else { fail(usage) }
+        let code = flow.updateUnsigned(file: URL(fileURLWithPath: file), want: want, sha256: sha, commit: value("--commit"), by: by, downgrade: arguments.contains("--downgrade"))
+        try? FileManager.default.removeItem(at: scratch)
+        exit(code)
+    }
     let code = arguments.contains("--check")
         ? flow.check()
         : flow.update(file: value("--file").map { URL(fileURLWithPath: $0) }, now: arguments.contains("--now"), force: arguments.contains("--force"), by: value("--by"))

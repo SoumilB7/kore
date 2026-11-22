@@ -14,6 +14,9 @@ import Foundation
 /// answered by a `host.update.piece`, and updates from them with the same checks.
 package enum UpdateWire {
     package static let cap = "update"
+    /// 0.3.10: a full-grant Mac may push its own kore-host build (`host.update.push`), unsigned.
+    package static let pushCap = "updatePush"
+    package static let push = "host.update.push"
     package static let keep = "host.keep"
     package static let update = "host.update"
     package static let result = "host.update.result"
@@ -53,6 +56,29 @@ package enum UpdateWire {
         }
     }
 
+    /// Mac → box (a full grant, never a phone): put this Mac's own kore-host `version` here,
+    /// unsigned, from `by` (its `commit`, as the Mac knows it, for the audit). The box asks for
+    /// `kore-host-<its platform>` piece by piece (`host.update.get`), checks the bytes against the
+    /// first piece's `sha256`, runs it (`--version` must say `version`) before the swap, keeps
+    /// the old one beside it (`kore-host.prev`) and restarts. Older than the box's: refused
+    /// (`older`) unless `downgrade`, the owner's pick.
+    package struct Push: Codable, Equatable, Sendable {
+        package var t = UpdateWire.push
+        package var id: String
+        package var version: String
+        package var commit: String?
+        package var by: String
+        package var downgrade: Bool?
+
+        package init(id: String, version: String, commit: String?, by: String, downgrade: Bool? = nil) {
+            self.id = id
+            self.version = version
+            self.commit = commit
+            self.by = by
+            self.downgrade = downgrade
+        }
+    }
+
     /// Box → Mac: the piece of `name` from `offset`, for the update `id`.
     package struct Get: Codable, Equatable, Sendable {
         package var t = UpdateWire.get
@@ -76,20 +102,24 @@ package enum UpdateWire {
         package var offset: Int
         package var total: Int
         package var data: String
+        /// A pushed build's (`Push`): the whole file's SHA-256, lowercase hex, on its first piece.
+        package var sha256: String?
 
-        package init(id: String, name: String, offset: Int, total: Int, data: String) {
+        package init(id: String, name: String, offset: Int, total: Int, data: String, sha256: String? = nil) {
             self.id = id
             self.name = name
             self.offset = offset
             self.total = total
             self.data = data
+            self.sha256 = sha256
         }
     }
 
     /// Box → Mac: why it didn't update. `started` is sent once the update runs; the restart
     /// follows. `offline`: GitHub can't be reached from the box; `asset` names the file it runs.
     package struct Result: Codable, Equatable, Sendable {
-        package enum Outcome: String, LenientEnum { case started, busy, current, failed, offline, unknown }
+        /// `older`: a pushed build older than the box's, refused until the owner picks it.
+        package enum Outcome: String, LenientEnum { case started, busy, current, failed, offline, older, unknown }
         package var t = UpdateWire.result
         package var id: String
         package var outcome: Outcome

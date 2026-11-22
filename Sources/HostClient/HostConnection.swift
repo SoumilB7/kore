@@ -1076,7 +1076,17 @@ package final class HostConnection {
             if let result = try? JSONDecoder().decode(UpdateWire.Result.self, from: raw) { BoxUpdates.shared.answered(alias, result) }
         case .unknown(let type) where type == UpdateWire.get:
             // The box pulls the release this Mac holds for it, a piece at a time.
-            if let get = try? JSONDecoder().decode(UpdateWire.Get.self, from: raw) { post(StreamWire.encode(BoxUpdates.shared.piece(get))) }
+            // Or this Mac's own build it pushes, got once (it may be built first).
+            if let get = try? JSONDecoder().decode(UpdateWire.Get.self, from: raw) {
+                if BoxUpdates.shared.isPush(get.id) {
+                    Task { [weak self] in
+                        let piece = await BoxUpdates.shared.pushPiece(get)
+                        self?.post(StreamWire.encode(piece))
+                    }
+                } else {
+                    post(StreamWire.encode(BoxUpdates.shared.piece(get)))
+                }
+            }
         case .unknown(let type) where type == UsageWire.page:
             if let page = try? JSONDecoder().decode(UsageWire.Page.self, from: raw) { usageWaits.removeValue(forKey: page.id)?.resume(returning: page) }
         case .unknown(let type) where type == NetNodeWire.type:

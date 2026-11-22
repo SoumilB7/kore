@@ -132,6 +132,38 @@ package struct HostUpdate {
         return .updated(from: current, to: manifest.version)
     }
 
+    /// Beside the binary: the one a pushed build replaced, for a hand rollback.
+    package var previous: URL { target.deletingLastPathComponent().appendingPathComponent(target.lastPathComponent + ".prev") }
+
+    /// A full-grant Mac's own build (`host.update.push`), unsigned: its bytes must be what the
+    /// Mac said (`sha256`), it mustn't be older than this one unless `downgrade`, and it must run
+    /// here saying `want` before it replaces anything. The one it replaces stays as `previous`.
+    /// Nothing changes on a failure.
+    package func applyUnsigned(_ file: URL, want: String, sha256: String, downgrade: Bool) throws -> Outcome {
+        guard try ReleaseManifest.sha256(file) == sha256.lowercased() else { throw ReleaseError.mismatch(file.lastPathComponent) }
+        if !downgrade, ReleaseManifest.newer(current, than: want) { throw ReleaseError.downgrade(want, current) }
+        let staged = target.deletingLastPathComponent().appendingPathComponent(".kore-host.new-\(getpid())")
+        try? FileManager.default.removeItem(at: staged)
+        do {
+            if file.pathExtension == "xz" {
+                try unpack(file, staged)
+            } else {
+                try FileManager.default.copyItem(at: file, to: staged)
+            }
+            guard chmod(staged.path, 0o755) == 0 else { throw HostUpdateError.failed("chmod", String(cString: strerror(errno))) }
+            // It runs here, and says it's the build it was said to be, before anything is replaced.
+            let said = run([staged.path, "--version"])
+            guard said.ok, said.output.hasPrefix("kore-host \(want) ") else { throw ReleaseError.wrongBinary(said.lastLine) }
+            try? FileManager.default.removeItem(at: previous)
+            if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.copyItem(at: target, to: previous) }
+            guard rename(staged.path, target.path) == 0 else { throw HostUpdateError.failed("rename", String(cString: strerror(errno))) }
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+        return .updated(from: current, to: want)
+    }
+
     /// The latest release's `SHA256SUMS`, its `.sig` and this platform's asset, into `folder`
     /// (`KORE_RELEASE_URL` in place of GitHub's). The asset's file.
     package func download(into folder: URL, from base: String = ProcessInfo.processInfo.environment["KORE_RELEASE_URL"] ?? HostUpdate.latest) throws -> URL {

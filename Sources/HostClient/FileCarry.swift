@@ -808,7 +808,7 @@ package final class FileCarry {
         return why.map { said in
             guard said != "Cancelled" else { return .interrupted(said) }
             HostLog.note(ssh.alias, "carry stopped", "exit \(spawn.lastStatus): " + said)
-            return .interrupted(BoxCopyWords.line(status: spawn.lastStatus, said: said, box: NodeNames.name(ssh.alias)))
+            return .interrupted(ssh.stopped(status: spawn.lastStatus, said: said))
         }
     }
 

@@ -169,12 +169,16 @@ package struct SyncBox: Sendable {
         package var eCommand: @MainActor @Sendable () -> String?
         /// Why nothing can be copied with it now, for a box with no SSH; nil: it can, or will be.
         package var noWay: @MainActor @Sendable () -> String?
+        /// Why its link, up on KoreNet, can't carry a copy now (the box's kore-host serves no
+        /// pipes): said in place of SSH's failure, the way a copy took instead.
+        package var needs: @MainActor @Sendable () -> String?
 
         package init(
             usable: @escaping @MainActor @Sendable () -> Bool, eCommand: @escaping @MainActor @Sendable () -> String?,
-            noWay: @escaping @MainActor @Sendable () -> String? = { nil }
+            noWay: @escaping @MainActor @Sendable () -> String? = { nil }, needs: @escaping @MainActor @Sendable () -> String? = { nil }
         ) {
             self.noWay = noWay
+            self.needs = needs
             self.usable = usable
             self.eCommand = eCommand
         }
@@ -195,7 +199,8 @@ package struct SyncBox: Sendable {
     @MainActor package static func box(_ connection: HostConnection) -> SyncBox? {
         let link = PipeLink(
             usable: { [weak connection] in connection.map(BoxPipe.usable) ?? false },
-            eCommand: { [weak connection] in connection.flatMap(BoxPipe.eCommand) })
+            eCommand: { [weak connection] in connection.flatMap(BoxPipe.eCommand) },
+            needs: { [weak connection] in connection.flatMap(BoxPipe.needsUpdate) })
         let sshAlias = NodeDirectory.isNodeKey(connection.alias) ? NodeDirectory.shared.sshAlias(forKey: connection.alias) : connection.alias
         if let sshAlias, var box = ssh(sshAlias) {
             box.pipe = link
@@ -210,6 +215,15 @@ package struct SyncBox: Sendable {
 
     /// Why a box with no SSH can't be copied with now (its kore-host or rsync serves no pipes).
     @MainActor package var noWay: String? { pipe?.noWay() }
+
+    /// A stopped copy's one line: SSH that didn't answer on a box linked over KoreNet whose
+    /// kore-host serves no pipes says what would carry it (0.3.10: "can't be reached over SSH"
+    /// with the box linked); anything else as `BoxCopyWords` says it.
+    @MainActor package func stopped(status: Int32, said: String) -> String {
+        let why = BoxCopyWords.why(status: status, said: said)
+        if why == .unreachable || why == .keyRefused || why == .hostKey, let needs = pipe?.needs() { return needs }
+        return BoxCopyWords.line(why, box: NodeNames.name(alias))
+    }
 
     /// Whether this spawn would go over a pipe: no SSH master, shell or alias is needed then.
     @MainActor package var overPipe: Bool { pipe?.usable() ?? false }
@@ -1071,7 +1085,7 @@ package final class HostSync {
     private func paused(status: Int32, said: String) {
         let why = BoxCopyWords.why(status: status, said: said)
         HostLog.note(pair.alias, "sync paused", "exit \(status): " + said)
-        notice = "Sync paused · " + BoxCopyWords.line(why, box: NodeNames.name(pair.alias))
+        notice = "Sync paused · " + box.stopped(status: status, said: said)
         guard BoxCopyWords.waitsForRoute(why) else { return }
         waitingRoute = true
         routeRetryTask?.cancel()

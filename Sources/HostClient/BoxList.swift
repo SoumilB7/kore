@@ -167,6 +167,23 @@ package final class BoxList {
 
     /// The box's link on KoreNet, for Check again (a test's own: now and after its probe alike).
     @ObservationIgnored package var onNet: (@MainActor (String) -> Bool)?
+    /// The box as its link knows it while that link is up on KoreNet, for Update (tests: theirs).
+    @ObservationIgnored package var netBox: @MainActor (String) -> BoxUpdates.Box? = { alias in
+        guard let link = HostConnection.live(alias), link.isOnline, link.route?.isNet == true else { return nil }
+        return BoxUpdates.Box(link)
+    }
+    /// Box updates over the link (Kore: the shared one).
+    @ObservationIgnored package var updates: @MainActor () -> BoxUpdates = { .shared }
+    /// This Kore's version (tests: theirs).
+    @ObservationIgnored package var appVersion: () -> String? = { HostWire.appVersion }
+    /// This Kore's source commit, for the push's audit (tests: theirs).
+    @ObservationIgnored package var buildCommit: () -> String? = { BoxHostBuild.here.commit }
+    /// This Mac's kore-host for a box's platform, to push over the link (tests: theirs).
+    @ObservationIgnored package var pushBinary: @Sendable (String) async throws -> (url: URL, temporary: Bool) = { platform in
+        try await BoxBinary.local(BoxBinary.Request(platform: platform))
+    }
+    /// How often an update over KoreNet is looked at while it runs.
+    @ObservationIgnored package var updateTick: Duration = .seconds(1)
 
     /// The box's link on KoreNet: up there now, or asleep and last up there (`before`: the up it
     /// was last). Nil when it isn't.
@@ -514,7 +531,8 @@ package final class BoxList {
             await act(action == .setUp ? .setUpAnyway : .updateAnyway, on: alias)
         case .setUpAnyway: await setUp(alias)
         case .start: await perform(alias, grant: nil, retry: .start) { setup, _ in try await setup.start(); return nil }
-        case .updateAnyway: await perform(alias, grant: nil, retry: .update) { setup, step in try await setup.run(allow: false, step: step) }
+        case .updateAnyway: await updateBox(alias)
+        case .updateOlder: await updateBox(alias, downgrade: true)
         case .trust(let offer): await trust(offer, on: alias)
         case .tryAgain, .checkAgain:
             let said = box(alias)?.status
@@ -615,6 +633,76 @@ package final class BoxList {
             update(alias) { $0.fresh = true }
             await compare(alias)
         }
+    }
+
+    // MARK: Updating a box
+
+    /// Update, over the box's link while it's on KoreNet (0.3.10: it went over SSH, which said
+    /// "this goes over SSH, and SSH doesn't answer" with the box linked): the latest release when
+    /// one is as new as this Kore (`host.update`: the box fetches it, or takes this Mac's checked
+    /// copy); else this Mac's own build, pushed (`host.update.push`, a full grant's, the owner's
+    /// OK). An older build than the box's goes only when picked (`downgrade`). SSH only when the
+    /// link can do neither; one that doesn't answer then says so plainly.
+    private func updateBox(_ alias: String, downgrade: Bool = false) async {
+        let name = NodeNames.name(alias)
+        var unreleased: String??
+        if let box = netBox(alias) {
+            let updates = updates(), mine = appVersion()
+            let released = updates.latest.map { latest in
+                ReleaseManifest.newer(latest, than: box.version) && !(mine.map { ReleaseManifest.newer($0, than: latest) } ?? false)
+            } ?? false
+            if !downgrade, released, box.caps.contains(UpdateWire.cap), case .asked(let version) = updates.askNow(box, mine: mine) {
+                return await followUpdate(alias, box: box.alias, to: version)
+            }
+            if box.caps.contains(UpdateWire.pushCap), let mine {
+                if !downgrade, ReleaseManifest.newer(box.version, than: mine) {
+                    return update(alias) { $0.status = .failed("\(name) has kore-host \(box.version), newer than this Mac's \(mine)", .updateOlder(mine)) }
+                }
+                if updates.push(box, version: mine, commit: buildCommit(), downgrade: downgrade, binary: pushBinary) {
+                    return await followUpdate(alias, box: box.alias, to: mine)
+                }
+            }
+            // A box that takes no push: the latest release even when this Kore is newer, else why not.
+            if !downgrade, box.caps.contains(UpdateWire.cap) {
+                switch updates.askNow(box, mine: mine) {
+                case .asked(let version): return await followUpdate(alias, box: box.alias, to: version)
+                case .notReleased(let mine): unreleased = .some(mine)
+                case .unsent: break
+                }
+            }
+        }
+        await perform(alias, grant: nil, retry: .update) { setup, step in try await setup.run(allow: false, step: step) }
+        guard let unreleased, case .failed(let line, _)? = box(alias)?.status, BoxSetup.sshUnanswered(line) else { return }
+        let words = unreleased.map { "\(name) updates over KoreNet once Kore \($0) is released · SSH, the way to it before then, doesn't answer" }
+            ?? "\(name) has the latest release · a newer build goes over SSH, which doesn't answer"
+        HostLog.note(alias, "update", words)
+        update(alias) { $0.status = .failed(words, .tryAgain) }
+    }
+
+    /// An update asked for over KoreNet, on the box's line until the box restarts on it (then
+    /// looked at as after Set up), or says why not.
+    private func followUpdate(_ alias: String, box key: String, to version: String) async {
+        let name = NodeNames.name(alias)
+        update(alias) { $0.status = .working("Updating \(name) to \(version)…") }
+        let updates = updates()
+        let started = ContinuousClock.now
+        while ContinuousClock.now - started < .seconds(BoxUpdates.workingFor) {
+            try? await Task.sleep(for: updateTick)
+            if let work = updates.work[key] {
+                guard work.done != nil else { continue }
+                update(alias) { $0.status = .working("Connecting…") }
+                await probe(alias)
+                if box(alias)?.status == .ready { update(alias) { $0.fresh = true } }
+                return
+            }
+            // Its answer ended it: busy, current, or failed, in the box's own words.
+            let said = updates.said[key]
+            let line = said.map { $0.line.isEmpty ? "\(name) didn't update (\($0.outcome.rawValue))" : "\(name) didn't update · \($0.line)" }
+                ?? "\(name) didn't update"
+            update(alias) { $0.status = said?.outcome == .current ? .ready : .failed(line, .update) }
+            return
+        }
+        update(alias) { $0.status = .failed("\(name) didn't come back on \(version) · check again", .tryAgain) }
     }
 
     // MARK: Reaching a box

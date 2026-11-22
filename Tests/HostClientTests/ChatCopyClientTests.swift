@@ -33,7 +33,7 @@ struct ChatCopyClientTests {
 
     /// `pipe`: the copy's rsync over KoreNet (`kore pipe` to this kore-host's `HostPipes`), no SSH.
     /// `drop`: the link this Mac dials it on, which a test ends partway.
-    func box(pipe: Bool = false, drop: DropLink? = nil) async throws -> Box {
+    func box(pipe: Bool = false, drop: DropLink? = nil, syncBox: ((URL) throws -> SyncBox)? = nil) async throws -> Box {
         let rig = try BoxRig()
         rig.host.sessionEnv = ["CLAUDE_CONFIG_DIR": rig.root.appendingPathComponent("boxclaude").path, "HOME": rig.root.path]
         let connection = drop.map { $0.connection(rig) } ?? rig.connection()
@@ -48,7 +48,7 @@ struct ChatCopyClientTests {
             piped = made
         }
         let moves = ChatMoves(
-            connection: connection, box: try piped?.syncBox() ?? fakeSSH(rig.root), staging: rig.root.appendingPathComponent("staging"), name: "MacBook",
+            connection: connection, box: try piped?.syncBox() ?? syncBox?(rig.root) ?? fakeSSH(rig.root), staging: rig.root.appendingPathComponent("staging"), name: "MacBook",
             store: MovedChats(root: rig.root.appendingPathComponent("cache")))
         return Box(rig: rig, connection: connection, moves: moves, pipe: piped)
     }
@@ -385,6 +385,32 @@ struct ChatCopyClientTests {
         #expect(throws: MoveFailure("Couldn't copy the session: local can't be reached over SSH right now", nil)) { try said.get() }
         #expect(!b.connection.isOnline)
         await expectLeft(b, m, files: files, folder: folder, chats: 0)
+    }
+
+    /// 0.3.10: a box linked on KoreNet whose kore-host serves no pipes, its SSH alias dead (a
+    /// stale tunnel): the copy took SSH and said "can't be reached over SSH right now" with the
+    /// box linked. It says what carries it: a kore-host update, over KoreNet.
+    @Test(arguments: ["claude", "codex"])
+    func aCopyToABoxOnKoreNetWithoutPipesAndSSHDeadSaysToUpdate(_ provider: String) async throws {
+        let b = try await box(syncBox: { root in
+            let ssh = root.appendingPathComponent("dead-ssh")
+            try Data("#!/bin/sh\necho 'ssh: connect to host 100.91.66.71 port 22: Operation timed out' >&2\nexit 255\n".utf8).write(to: ssh)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
+            var box = SyncBox.via(ssh.path, alias: "box", base: nil)
+            box.pipe = SyncBox.PipeLink(usable: { false }, eCommand: { nil }, needs: { BoxPipe.needsUpdateLine("box") })
+            return box
+        })
+        let m = try mac()
+        defer { b.finish(); m.finish() }
+        let folder = try m.folder("app"), real = SessionFiles.real(folder)
+        if provider == "claude" {
+            try write(Self.rows(real), m.projects(folder).appendingPathComponent("\(Self.session).jsonl"))
+        } else {
+            try write(Self.codexRows(real, Self.session), SessionFiles.codexSessions(m.env).appendingPathComponent("2026/11/10/rollout-2026-11-10T06-29-00-\(Self.session).jsonl"))
+        }
+        let said = await m.copies.copy(CopySource(end: .mac(folder), id: Self.session, provider: provider, title: "Repos"), to: b.end)
+        #expect(throws: MoveFailure("Couldn't copy the session: " + BoxPipe.needsUpdateLine("box"), nil)) { try said.get() }
+        #expect(b.rig.host.chats.isEmpty)
     }
 
     /// A chat copied to a box has its wheel in the box window here: its CLI resumes the copy and
