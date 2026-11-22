@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 
 @testable import KoreUI
@@ -96,5 +97,16 @@ import Testing
         #expect(reading.index == 3)
         reading.moved("r4", 20)
         #expect(reading.index == 4)
+    }
+
+    /// The transcript's side room is never less than the rail takes, at any window width: no
+    /// row runs under it (560 pt windows had 36 pt, 2 short), and wide ones keep their formula.
+    @Test func theRailNeverCoversTheTranscript() {
+        for width in stride(from: CGFloat(300), through: 3000, by: 10) {
+            let column = ChatColumn.fitting(width)
+            #expect(column.padding >= Size.railWidth + Size.railInset, "at \(width) pt")
+            #expect(column.composerPadding == min(max(24 + (width - 800) * 0.04, 24), 48).rounded())
+        }
+        #expect(ChatColumn.fitting(560).padding == 38 && ChatColumn.fitting(1000).padding == 44 && ChatColumn.fitting(1600).padding == 60)
     }
 }

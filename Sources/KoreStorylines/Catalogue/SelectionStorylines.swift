@@ -549,8 +549,16 @@ struct Spot: CustomStringConvertible {
                 try await Spot.holdStill(story)
             }
         }
-        let p = try await story.wait("\(self) on screen") {
-            try story.activeChat().storyTranscript.textPoint(id, path, offset: offset).flatMap { Spot.visible($0, story) ? $0 : nil }
+        let p: CGPoint
+        do {
+            p = try await story.wait("\(self) on screen") {
+                try story.activeChat().storyTranscript.textPoint(id, path, offset: offset).flatMap { Spot.visible($0, story) ? $0 : nil }
+            }
+        } catch StoryFailure.timedOut {
+            let t = try story.activeChat().storyTranscript
+            let clip = t.scrollView.map { "clip \(Int($0.contentView.bounds.minY)) of \(Int($0.documentView?.bounds.height ?? 0))" } ?? "no clip"
+            throw StoryFailure.expectation(
+                "\(self) on screen: built \(t.isBuilt(id)), at \(t.textPoint(id, path, offset: offset).map { "\(Int($0.x)),\(Int($0.y))" } ?? "none"), \(clip), \(t.reportedPlaces(id))")
         }
         guard let window = story.window else { throw StoryFailure.other("no window") }
         return (window, p)

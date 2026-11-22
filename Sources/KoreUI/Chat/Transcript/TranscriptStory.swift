@@ -136,6 +136,14 @@ extension StoryTranscript {
     /// The selection's view, which takes the presses on text: none, and no text can be selected.
     package var selectionResponder: NSView? { store.selection.responder }
 
+    /// An entry's row and texts as reported (content space tops), for a check's failure.
+    package func reportedPlaces(_ entry: UUID) -> String {
+        let selection = store.selection
+        let row = selection.rows[entry].map { "row \(Int($0.minY))–\(Int($0.maxY))" } ?? "no row"
+        let texts = (selection.slots[entry] ?? [:]).sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { "\($0.key)@\(Int($0.value.frame.minY))" }
+        return "\(row), texts \(texts.joined(separator: " "))"
+    }
+
     /// The texts reported and where (a check's failure says).
     package func slotsDescription(near point: CGPoint) -> String {
         let selection = store.selection
