@@ -397,7 +397,7 @@ struct TabBar: View {
             }
             HStack(spacing: Size.tabGap) {
                 if strip.name > 0 {
-                    ActiveTabName(tab: workspace.activeTab, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files)).frame(width: strip.name, alignment: .leading)
+                    ActiveTabName(tab: workspace.activeTab, workspace: workspace, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files)).frame(width: strip.name, alignment: .leading)
                 }
                 tabs(strip, layout)
                 if strip.overflows {
@@ -468,7 +468,7 @@ struct TabBar: View {
         .overlay(alignment: .topLeading) {
             if let place = list.value {
                 HiddenTabsList(
-                    allTabs: layout.tabs, files: workspace.files, shown: shown.value, groups: workspace.tabGroups,
+                    allTabs: layout.tabs, workspace: workspace, files: workspace.files, shown: shown.value, groups: workspace.tabGroups,
                     width: place.width, room: place.room, anchor: { overflowFrame.value }, pick: pick,
                     close: { list.value = nil }
                 )
@@ -1044,6 +1044,7 @@ private struct TabStripFade: View {
 /// The active tab's name before the strip, while the tabs are too narrow for theirs.
 private struct ActiveTabName: View {
     let tab: ChatTab
+    let workspace: Workspace
     let tint: Color?
 
     var body: some View {
@@ -1053,7 +1054,11 @@ private struct ActiveTabName: View {
             .lineLimit(1)
             .truncationMode(Workspace.forkBase(tab.title) != nil ? .middle : .tail)
             .padding(.leading, Space.sm)
+            // The whole of its room takes a right-click, not just the text.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .tip(tab.title)
+            // The chat's own menu, as its tab's.
+            .koreContextMenu("tab") { TabMenu.items(for: tab, in: workspace) }
             .storyID(StoryID.Titlebar.tabName)
     }
 }
@@ -1093,6 +1098,7 @@ private struct OverflowButton: View {
 /// Esc, a pick or a click anywhere else closes it, and that click still does what it was aimed at.
 private struct HiddenTabsList: View {
     let allTabs: [ChatTab]
+    let workspace: Workspace
     let files: FilesStore?
     @ObservedObject var shown: Local<TabStrip.Shown>
     /// A grouped tab's row carries its group's colour.
@@ -1166,6 +1172,8 @@ private struct HiddenTabsList: View {
         }
         .buttonStyle(.plain)
         .hoverFill(lit, Theme.Row.selected(.surface))
+        // The tab's own menu, as in the strip; over the chat the list covers.
+        .koreContextMenu("tab", modal: true) { TabMenu.items(for: tab, in: workspace) }
         .storyID(StoryID.Titlebar.hiddenTab(tab.id))
     }
 
@@ -1322,10 +1330,7 @@ private struct TabItem: View {
         }
         .onHover { hovered.value = $0 }
         .tip(workspace.asking(tab) ? "Closing the tab stops its turn" : help)
-        .koreContextMenu("tab") {
-            let many = workspace.menuTabs(for: tab)
-            return many.count > 1 ? TabMenu.items(many, in: workspace, at: tab) : TabMenu.items(tab, in: workspace) { startRename() }
-        }
+        .koreContextMenu("tab") { TabMenu.items(for: tab, in: workspace) }
     }
 
     /// Closing a running chat's tab asks first, in the tab, as a command's Stop does: Cancel where
@@ -1467,15 +1472,6 @@ private struct TabItem: View {
         .tip("Close tab")
         // Hidden on an inactive tab until hover: pressed by its action.
         .storyID(storyKey.part(.close), press: { workspace.requestClose(tab) })
-    }
-
-    /// Kore's own question with the name in its field (`KoreAsk.name`), over this tab's window.
-    private func startRename() {
-        guard let chat = tab.chat else { return }
-        let window = workspace.window
-        Task { @MainActor in
-            if let name = await KoreAsk.name("Rename chat", current: tab.title, key: "rename-chat", in: window) { chat.rename(name) }
-        }
     }
 }
 
@@ -1884,6 +1880,22 @@ package enum TitleBarReach {
 
 @MainActor
 enum TabMenu {
+    /// A chat's right-click wherever it shows: its tab, the active chat's name before a narrow
+    /// strip, its row in `»N`'s list. With other tabs picked, what suits them all.
+    static func items(for tab: ChatTab, in workspace: Workspace) -> [OptionItem] {
+        let many = workspace.menuTabs(for: tab)
+        return many.count > 1 ? items(many, in: workspace, at: tab) : items(tab, in: workspace) { rename(tab, in: workspace) }
+    }
+
+    /// Kore's own question with the name in its field (`KoreAsk.name`), over the tab's window.
+    static func rename(_ tab: ChatTab, in workspace: Workspace) {
+        guard let chat = tab.chat else { return }
+        let window = workspace.window
+        Task { @MainActor in
+            if let name = await KoreAsk.name("Rename chat", current: tab.title, key: "rename-chat", in: window) { chat.rename(name) }
+        }
+    }
+
     /// The tab's right-click: the same for a box's chat as for a Mac's (its operations go to the
     /// box through the chat).
     static func items(_ tab: ChatTab, in workspace: Workspace, rename startRename: @escaping () -> Void) -> [OptionItem] {
