@@ -63,8 +63,10 @@ private struct WelcomeRecentBox: Step {
     }
 }
 
+/// The Welcome back on This Mac (it keeps its place between shows), then the box gone.
 private final class WelcomeRecentReset: StoryFinishing {
     func finish() {
+        if let welcome = DevicesFromWelcome.welcome { StoryRegistry.entry(StoryID.Boxes.place("mac").raw, in: welcome)?.press?() }
         BoxList.shared.remove(WelcomeRecentRemove.box)
         UserDefaults.standard.removeObject(forKey: "boxRecents." + WelcomeRecentRemove.box)
         UserDefaults.standard.removeObject(forKey: "boxRecentsForgotten." + WelcomeRecentRemove.box)

@@ -37,7 +37,7 @@ final class DriveBoxPairingAsk: Storyline {
             WaitForElement(.id(StoryID.Boxes.pairing("files"))),
             Press(.id(StoryID.Boxes.pairing("files"))),
             Expect("Files pairs them, files only", found: state) { story in
-                pair()?.mac == driveRealFolder(story.folder.appendingPathComponent("mac-ask")).path && pair()?.syncsChats == false
+                driveSameFolder(pair()?.mac, story.folder.appendingPathComponent("mac-ask")) && pair()?.syncsChats == false
             },
             Do("Unpaired again") { _ in SyncPairList.shared.unpair(alias: spec.alias, box: spec.folder) },
             Press(.id(StoryID.Titlebar.boxSync)),
@@ -173,7 +173,7 @@ final class DriveBoxMoveSheetPair: Storyline {
             },
             Press(.id(StoryID.Boxes.moveAnswer)),
             Expect("Merge paired them and the sheet checks the sync", found: sheet) { story in
-                SyncPairList.shared.pair(alias: spec.alias, box: folder)?.mac == driveRealFolder(story.folder.appendingPathComponent("mac-trip")).path
+                driveSameFolder(SyncPairList.shared.pair(alias: spec.alias, box: folder)?.mac, story.folder.appendingPathComponent("mac-trip"))
                     && (try? box(story).workspace().storyMoveSheet)?.last != "No synced folder on this Mac"
             },
             ExpectElement(.id(StoryID.Boxes.moveAnswer), .absent),

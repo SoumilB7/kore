@@ -40,14 +40,17 @@ final class ArsenalLogoTint: ChatStoryline {
             }
         }
 
-        /// Pixels close to Arsenal's blue (#6AB1E7, allowing for antialiasing) in `rect`.
+        /// Pixels close to Arsenal's blue (#6AB1E7, allowing for antialiasing) in `rect` (window
+        /// base coordinates). Only `rect` is drawn: a PNG of the whole window at every read held
+        /// the main thread over 3 s in a large window, so the wait ran out on one stale read.
         @MainActor static func blue(in rect: CGRect, _ story: StoryContext) -> Int? {
-            guard let window = story.window, let png = snapshot(window), let picture = NSBitmapImageRep(data: png) else { return nil }
-            let scale = CGFloat(picture.pixelsWide) / window.frame.width
+            guard let frame = story.window?.contentView?.superview else { return nil }
+            let crop = frame.convert(rect, from: nil).intersection(frame.bounds)
+            guard !crop.isEmpty, let picture = frame.bitmapImageRepForCachingDisplay(in: crop) else { return nil }
+            frame.cacheDisplay(in: crop, to: picture)
             var n = 0
-            for py in Int((window.frame.height - rect.maxY) * scale)..<Int((window.frame.height - rect.minY) * scale) {
-                for px in Int(rect.minX * scale)..<Int(rect.maxX * scale)
-                where px >= 0 && py >= 0 && px < picture.pixelsWide && py < picture.pixelsHigh {
+            for py in 0..<picture.pixelsHigh {
+                for px in 0..<picture.pixelsWide {
                     guard let c = picture.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
                     if c.blueComponent > 0.5 && c.blueComponent - c.redComponent > 0.2 && c.greenComponent > c.redComponent { n += 1 }
                 }

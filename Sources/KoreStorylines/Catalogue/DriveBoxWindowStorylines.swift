@@ -248,6 +248,13 @@ func driveRealFolder(_ url: URL) -> URL {
     return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
 }
 
+/// A pair's Mac folder is this folder on disk. Kore keeps a pair's path standardized
+/// (`/var/folders/…`, not `/private/var/folders/…`), so the paths are compared resolved.
+func driveSameFolder(_ path: String?, _ url: URL) -> Bool {
+    guard let path else { return false }
+    return driveRealFolder(URL(fileURLWithPath: path, isDirectory: true)).path == driveRealFolder(url).path
+}
+
 /// No sync runs for the storyline's pairs, and every pair of its box goes after it.
 @MainActor
 final class DrivePairReset: StoryFinishing {
