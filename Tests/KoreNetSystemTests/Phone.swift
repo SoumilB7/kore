@@ -283,6 +283,11 @@ final class PhoneEmu {
         var parked = false
         /// The last dial's book: a node key its welcome appended is kept from it.
         var book: DeviceBook?
+        /// The node's windows as its last snapshot or delta listed them (a delta's list replaces
+        /// the whole, as the app's `NodeClient.merge`), as sent: never put right here.
+        var windows: [[String: JSONValue]] = []
+        /// Its answers to this phone's commands, by id.
+        var results: [String: [String: JSONValue]] = [:]
         init(_ record: DeviceRecord) {
             self.record = record
             machine.box = record.kind == .box
@@ -625,6 +630,15 @@ final class PhoneEmu {
         case .message(let m):
             if case .string("welcome")? = m["t"], case .object(let host)? = m["host"], case .string(let n)? = host["name"] { c.hostName = n }
             if case .string("snapshot")? = m["t"], case .int(let rev)? = m["rev"] { c.rev = Int(rev) }
+            // A snapshot is the whole state (no windows: none); a delta's list, when it has one.
+            if case .string(let t)? = m["t"], t == "snapshot" || t == "delta" {
+                if case .array(let list)? = m["windows"] {
+                    c.windows = list.compactMap { if case .object(let w) = $0 { w } else { nil } }
+                } else if t == "snapshot" {
+                    c.windows = []
+                }
+            }
+            if case .string("result")? = m["t"], case .string(let id)? = m["id"] { c.results[id] = m }
             if c.record.kind == .mac, case .string("paused")? = m["t"], c.wire != nil {
                 c.parked = true
                 c.machine.on(.ended("paused"), now: now)
@@ -688,6 +702,40 @@ final class PhoneEmu {
     }
 
     func state(of id: UUID) -> NodeMachine.State? { clients[id]?.machine.state }
+
+    /// The Mac's node, as this phone keeps it.
+    var macClient: Client? { clients.values.first { $0.record.kind == .mac } }
+
+    /// The Mac's windows as this phone has them: each one's id and name, in the order sent.
+    var macWindows: [(id: String, name: String)] {
+        (macClient?.windows ?? []).map { w in
+            let text = { (k: String) -> String in if case .string(let v)? = w[k] { v } else { "" } }
+            return (text("id"), text("name"))
+        }
+    }
+
+    /// A window's tabs' titles as this phone has them.
+    func macTabs(_ windowId: String) -> [String] {
+        guard let window = macClient?.windows.first(where: { $0["id"] == .string(windowId) }), case .array(let tabs)? = window["tabs"] else { return [] }
+        return tabs.compactMap { if case .object(let t) = $0, case .string(let title)? = t["title"] { title } else { nil } }
+    }
+
+    /// A command to the Mac as the app sends one (`{"t":"cmd"}`, `NodeClient.call`): its id, nil
+    /// with no link up.
+    @discardableResult
+    func command(_ cmd: String) -> String? {
+        guard let wire = macClient?.wire else { return nil }
+        let id = UUID().uuidString
+        wire.send(#"{"t":"cmd","id":"\#(id)","cmd":\#(cmd)}"#)
+        return id
+    }
+
+    /// The Mac's answer to a command: ok, else its code and its words, as the app says them.
+    func answer(_ id: String?) -> (ok: Bool, code: String?, message: String?)? {
+        guard let id, let m = macClient?.results[id] else { return nil }
+        let text = { (k: String) -> String? in if case .string(let v)? = m[k] { v } else { nil } }
+        return (m["ok"] == .bool(true), text("code"), text("message"))
+    }
     /// A node as this phone keeps it (its node keys among it).
     func record(of id: UUID) -> DeviceRecord? { clients[id]?.record }
 }

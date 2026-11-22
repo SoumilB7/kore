@@ -23,8 +23,8 @@ enum Known {
 @Suite("korenet whole system", .serialized, .timeLimit(.minutes(2)))
 struct KoreNetSystemTests {
     /// Runs `body` in a fresh world; its failures are one issue, known when `known` isn't empty.
-    func play(_ name: String, known: [Known] = [], _ body: (World) async throws -> Void) async throws {
-        let world = World(name)
+    func play(_ name: String, known: [Known] = [], windows: Bool = false, _ body: (World) async throws -> Void) async throws {
+        let world = World(name, windows: windows)
         defer { world.finish() }
         try await body(world)
         let failures = world.failures

@@ -34,10 +34,15 @@ enum LinkSnapshot {
 
     // MARK: Windows
 
-    /// The folder windows open now.
+    /// The folder windows open now, once each, in the order they opened. A closed window's
+    /// workspace can outlive it, its NSWindow kept (0.3.10: the phone showed a folder's window
+    /// twice once it was opened again); a folder's window has one id, so one workspace per id
+    /// goes, the newest.
     static func workspaces() -> [Workspace] {
-        // A closed window's workspace can outlive it (and its folder's next window has its id).
-        Workspace.all.allObjects.filter { !$0.isClosed && $0.window != nil }
+        let open = Workspace.all.allObjects.filter { !$0.isClosed && $0.window != nil }.sorted { $0.openedOrder < $1.openedOrder }
+        var newest: [String: Workspace] = [:]
+        for workspace in open { newest[windowID(workspace)] = workspace }
+        return open.filter { newest[windowID($0)] === $0 }
     }
 
     static func windowID(_ workspace: Workspace) -> String { StableID.of(workspace.folder.path, prefix: "w_") }

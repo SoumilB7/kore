@@ -324,6 +324,8 @@ package final class Workspace {
         if box != nil { explorerOpen = true }
         bindTabs(previous: [])
         trimDrafts()
+        Self.made += 1
+        openedOrder = Self.made
         Self.all.add(self)
         // Restored file tabs follow the disk too.
         if tabs.contains(where: { $0.file != nil }) { _ = filesStore() }
@@ -1185,6 +1187,11 @@ package final class Workspace {
 
     /// Every open folder window's workspace, for the quit check.
     package static let all = NSHashTable<Workspace>.weakObjects()
+
+    /// Workspaces made so far: each one's place in the order its window opened.
+    private static var made = 0
+    /// Its place in the order windows opened (a phone lists them so, not in `all`'s hash order).
+    @ObservationIgnored package private(set) var openedOrder = 0
 
     func remember(_ path: String) {
         recentFiles.removeAll { $0 == path }

@@ -111,8 +111,13 @@ final class MacNode {
     private var paths: PathChanges?
     private var interfaces = 0
 
-    init(root: URL, net: SharedTailnet, pulse: Pulse, clock: VirtualClock) {
+    /// Its link feed reads this process's Kore windows (`LinkSnapshot`, with Kore's taps) rather
+    /// than none: the window cases' phone sees them and acts on them.
+    let feedsWindows: Bool
+
+    init(root: URL, net: SharedTailnet, pulse: Pulse, clock: VirtualClock, feedsWindows: Bool = false) {
         self.root = root
+        self.feedsWindows = feedsWindows
         support = root.appendingPathComponent("Kore", isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         self.net = net
@@ -204,8 +209,16 @@ final class MacNode {
         // time (its pre-auth limit of 3 a minute per address counts the world's minutes).
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         MacNetSwitch.install()
-        macNet = MacNetSwitch.follow(switcher, feed: LinkFeed(source: EmptySource(), taps: false), asks: asks) {
+        macNet = MacNetSwitch.follow(switcher, feed: feedsWindows ? LinkFeed(source: WindowsSource(), taps: true) : LinkFeed(source: EmptySource(), taps: false), asks: asks) {
             base.addingTimeInterval(Double(clock.nowMS) / 1000)
+        }
+        // Its feed's tick at once on the main queue, which the world drains, rather than on a
+        // run-loop timer the test's main thread never runs.
+        if feedsWindows {
+            let feed = macNet.feed
+            feed.onScheduled = { [weak feed] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { if feed?.due == true { feed?.tick() } } }
+            }
         }
         // Traced (KNS_DEBUG): box links' catch-ups and the holds for a push.
         let catchUp = HostConnection.devicesCatchUp

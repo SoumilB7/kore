@@ -114,7 +114,7 @@ final class World {
     /// Each step's name and how long it took (wall).
     private(set) var steps: [(String, Duration)] = []
 
-    init(_ name: String) {
+    init(_ name: String, windows: Bool = false) {
         self.name = name
         // Kore's settings in this process's own domain (`KoreTestDefaults`), never one another test
         // process shares: `cleanDefaults` empties only this world's.
@@ -126,7 +126,7 @@ final class World {
         net = SharedTailnet { pulse.beat() }
         // The boxes' work off the main thread (status reads, WhoIs, the tailnet's choice), counted.
         HostNet.counting = { $0 ? pulse.began() : pulse.ended() }
-        mac = MacNode(root: root.appendingPathComponent("mac"), net: net, pulse: pulse, clock: clock)
+        mac = MacNode(root: root.appendingPathComponent("mac"), net: net, pulse: pulse, clock: clock, feedsWindows: windows)
         mac.launch()
     }
 

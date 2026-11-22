@@ -271,6 +271,17 @@ final class EmptySource: LinkFeedSource {
     func extras(_ chats: [Chat]) -> LinkExtras { LinkExtras(mac: nil, clis: nil) }
 }
 
+/// Kore's windows and their chats in this process, as the app's feed reads them; no CLIs' extras
+/// (those read the machine's own accounts).
+@MainActor
+final class WindowsSource: LinkFeedSource {
+    private let real = LinkSnapshotSource()
+    func chats() -> [String: Chat] { real.chats() }
+    func windows(view: LinkFeed.View) -> [LinkWindow] { real.windows(view: view) }
+    func meta(_ chat: Chat, view: LinkFeed.View) -> ChatMeta { real.meta(chat, view: view) }
+    func extras(_ chats: [Chat]) -> LinkExtras { LinkExtras(mac: nil, clis: nil) }
+}
+
 /// A scratch folder short enough for Unix socket paths.
 func scratch(_ tag: String) -> URL {
     let url = URL(fileURLWithPath: "/tmp/kns-\(tag)-\(UUID().uuidString.prefix(6).lowercased())")
