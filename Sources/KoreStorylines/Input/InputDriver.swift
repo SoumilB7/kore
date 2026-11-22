@@ -89,10 +89,21 @@ package final class InputDriver {
         guard let down = mouseEvent(downType, at: point, in: window, clickCount: clickCount, modifiers: modifiers),
             let up = mouseEvent(upType, at: point, in: window, clickCount: clickCount, modifiers: modifiers)
         else { return }
-        Self.enqueue(up)
-        let mask: NSEvent.EventTypeMask = upType == .rightMouseUp ? .rightMouseUp : .leftMouseUp
         let hit = window.contentView?.hitTest(point)
         Self.lastRoute = "\(downType == .rightMouseDown ? "right" : "left") at \(point) on \(hit.map { String(describing: Swift.type(of: $0)) } ?? "nothing")"
+        // A host outside the event loop (a test runner) with a SwiftUI view under the click: the
+        // release straight after the press, nothing queued. A SwiftUI view never reads the queue
+        // in its press, and reading it (`nextEvent`) sets AppKit pulling the window server's
+        // events, each handed over with a stop of the main run loop, which can land in the
+        // runner's own loop later and end the process mid-run.
+        if !NSApp.isRunning, let view = hit, Self.isSwiftUI(view) {
+            Self.lastRoute += ", released straight after"
+            NSApp.sendEvent(down)
+            NSApp.sendEvent(up)
+            return
+        }
+        Self.enqueue(up)
+        let mask: NSEvent.EventTypeMask = upType == .rightMouseUp ? .rightMouseUp : .leftMouseUp
         // A right-click never activates a window first: the app's dispatch (its monitors, the
         // context menus' routing) sees it as it sees a real one.
         if let view = hit, downType == .leftMouseDown, !window.isKeyWindow, !Self.isSwiftUI(view), !view.acceptsFirstMouse(for: down) {

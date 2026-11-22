@@ -23,6 +23,10 @@ struct HitTargetTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // No ordering animation: AppKit runs one on a thread of its own, whose stop of the main run
+        // loop can land after the run meant to take it and end the test runner's own loop, so the
+        // process exits mid-run (the target's later tests never ran; a gate saw it hang at exit).
+        window.animationBehavior = .none
         // Ordered in, off every screen: controls track the mouse only in a window that's shown.
         window.orderFront(nil)
         defer { window.orderOut(nil) }
