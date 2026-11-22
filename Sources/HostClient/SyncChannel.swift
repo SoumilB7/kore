@@ -126,7 +126,7 @@ package final class SyncChannel {
         try? pipe.fileHandleForReading.close()
         master = process
         awaited = false
-        feed = pipe.fileHandleForWriting
+        feed = pipe.fileHandleForWriting.noSigPipe()
         dials += 1
     }
 

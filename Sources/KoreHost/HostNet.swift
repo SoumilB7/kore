@@ -962,14 +962,6 @@ package final class HostNet {
         return !grant.expired(at: now) && !all.contains { $0.device == device }
     }
 
-    /// A peer that went mid-write is an error to read, never SIGPIPE (macOS has no MSG_NOSIGNAL).
-    nonisolated static func noSigPipe(_ fd: Int32) {
-        #if canImport(Darwin)
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        #endif
-    }
-
     /// Equal secrets, compared in constant time.
     static func same(_ a: String, _ b: String) -> Bool {
         let x = Array(a.utf8), y = Array(b.utf8)
@@ -1006,7 +998,6 @@ package final class HostNet {
                         close(client)
                         continue
                     }
-                    Self.noSigPipe(client)
                     guard self.handshaking(.ssh) < Self.maxSSHHandshakes else {
                         if self.sshWaiting.count < Self.maxSSHWaiting { self.sshWaiting.append(client) } else { close(client) }
                         continue

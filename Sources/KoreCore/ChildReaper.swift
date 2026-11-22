@@ -62,7 +62,7 @@ package final class ChildReaper: @unchecked Sendable {
         do {
             try process.run()
             reaper = process
-            input = pipe.fileHandleForWriting
+            input = pipe.fileHandleForWriting.noSigPipe()
         } catch {
             failed = true
         }

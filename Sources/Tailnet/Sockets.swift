@@ -92,6 +92,8 @@ package enum Sockets {
         let fd = socket(AF_UNIX, streamType, 0)
         guard fd >= 0 else { throw SocketError.failed("socket", errno) }
         closeOnExec(fd)
+        // Before connecting: it can't be set once a peer that answered has gone.
+        noSigPipe(fd)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -111,7 +113,6 @@ package enum Sockets {
             close(fd)
             throw SocketError.failed("connect \(path)", code)
         }
-        noSigPipe(fd)
         return fd
     }
 
@@ -152,6 +153,8 @@ package enum Sockets {
         let fd = socket(host.isV4 ? AF_INET : AF_INET6, streamType, 0)
         guard fd >= 0 else { throw SocketError.failed("socket", errno) }
         closeOnExec(fd)
+        // Before connecting: it can't be set once a peer that answered has gone.
+        noSigPipe(fd)
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         let started = withSockaddr(host, port) { Glue.connect(fd, $0, $1) }
@@ -173,7 +176,6 @@ package enum Sockets {
             }
         }
         _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
-        noSigPipe(fd)
         return fd
     }
 
@@ -200,13 +202,19 @@ package enum Sockets {
         return fd
     }
 
-    /// The next connection on a listening socket (close-on-exec), or -1.
+    /// The next connection on a listening socket (close-on-exec), or -1. One whose peer already
+    /// left (it connected and went before it was taken) is closed and the next one taken.
     package static func accept(_ fd: Int32) -> Int32 {
-        let client = Glue.accept(fd)
-        guard client >= 0 else { return client }
-        _ = fcntl(client, F_SETFD, FD_CLOEXEC)
-        noSigPipe(client)
-        return client
+        while true {
+            let client = Glue.accept(fd)
+            guard client >= 0 else { return client }
+            _ = fcntl(client, F_SETFD, FD_CLOEXEC)
+            guard noSigPipe(client) else {
+                close(client)
+                continue
+            }
+            return client
+        }
     }
 
     /// The local port a socket got (for port 0 in tests).
@@ -370,11 +378,16 @@ package enum Sockets {
         let inode: UInt64
     }
 
-    /// A closed peer is an error, not SIGPIPE (Linux writes pass MSG_NOSIGNAL instead).
-    private static func noSigPipe(_ fd: Int32) {
+    /// A closed peer is an error, not SIGPIPE (Linux writes pass MSG_NOSIGNAL instead). False when
+    /// it couldn't be set: macOS refuses (EINVAL) once the peer has gone, so a socket taken after
+    /// its peer left has none, and its first write was SIGPIPE. Such a socket is closed, never used.
+    @discardableResult
+    package static func noSigPipe(_ fd: Int32) -> Bool {
         #if canImport(Darwin)
         var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) == 0
+        #else
+        return true
         #endif
     }
 

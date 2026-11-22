@@ -73,7 +73,7 @@ package final class StdioProcess: @unchecked Sendable {
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        stdin = stdinPipe.fileHandleForWriting
+        stdin = stdinPipe.fileHandleForWriting.noSigPipe()
         let track = Self.recorder.value?.begin(executable: executable, arguments: arguments, cwd: cwd)
         self.track = track
 

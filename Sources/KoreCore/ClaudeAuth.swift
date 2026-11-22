@@ -223,6 +223,7 @@ public enum ClaudeAuth {
             process.standardOutput = stdout
             process.standardError = stderr
             process.standardInput = input
+            input.fileHandleForWriting.noSigPipe()
             stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 guard let data = handle.readNow().chunk else { return }
                 if data.isEmpty { handle.readabilityHandler = nil } else { self?.said(data, error: false) }

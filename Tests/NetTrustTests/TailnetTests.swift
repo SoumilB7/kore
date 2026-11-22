@@ -369,6 +369,38 @@ struct SidecarTests {
         #expect(throws: TailnetError.notTailnet("10.0.0.1")) { try TailnetSidecar(path: car.path).dial("10.0.0.1", port: 1) }
     }
 
+    /// The real sidecar's sockets are made in Go, without SO_NOSIGPIPE: a connection it hands
+    /// over whose peer goes answers a write with an error, not SIGPIPE ending this process; one
+    /// whose peer had gone already (it can't be set then) is no connection.
+    @Test func aHandedOverConnectionsGonePeerIsAnErrorNotSIGPIPE() throws {
+        let folder = try TestKit.scratch("car")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let car = try FakeSidecar(folder)
+        defer { car.stop() }
+        // As Go makes them: no option set on either end.
+        var fds: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        let (mine, theirs) = (fds[0], fds[1])
+        car.serveOnce { fd, _ in try SidecarWire.send(fd, Data(#"{"ok":true}"#.utf8), attach: mine) }
+        let conn = try TailnetSidecar(path: car.path).dial("100.104.65.22", port: 47470)
+        defer { Sockets.closeFD(conn) }
+        var on: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        #expect(getsockopt(conn, SOL_SOCKET, SO_NOSIGPIPE, &on, &size) == 0 && on != 0, "no SO_NOSIGPIPE on the handed-over socket")
+        // The peer goes; this write would have been SIGPIPE.
+        Sockets.closeFD(mine)
+        Sockets.closeFD(theirs)
+        #expect(throws: SocketError.closed) { try Sockets.writeAll(conn, Data(repeating: 7, count: 1 << 16)) }
+
+        // Its peer gone before it's handed over.
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        let (dead, left) = (fds[0], fds[1])
+        defer { Sockets.closeFD(dead) }
+        Sockets.closeFD(left)
+        car.serveOnce { fd, _ in try SidecarWire.send(fd, Data(#"{"ok":true}"#.utf8), attach: dead) }
+        #expect(throws: SocketError.closed) { try TailnetSidecar(path: car.path).dial("100.104.65.22", port: 47470) }
+    }
+
     @Test func listenHandsOffEachConnectionWithItsAddress() throws {
         let folder = try TestKit.scratch("car")
         defer { try? FileManager.default.removeItem(at: folder) }

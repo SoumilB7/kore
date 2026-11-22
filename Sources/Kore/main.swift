@@ -7,6 +7,10 @@ import KoreUI
 Disclaim.execIfAsked()
 // `--locate-cli claude|codex` (`kore setup`): the binary Kore would run, printed, with no window.
 if let status = CLIExecutable.headless(CommandLine.arguments) { exit(status) }
+// A write to a closed socket or pipe fails with EPIPE, never SIGPIPE ending Kore outright (each
+// socket and pipe Kore writes to says so too). Children don't inherit it: Process, Disclaim's
+// spawn and the terminal's reset every signal to its default.
+signal(SIGPIPE, SIG_IGN)
 Disclaim.trampoline = Bundle.main.executablePath
 // Kore's own NSApp, before anything makes AppKit's: an exception out of a Swift job ends Kore there.
 KoreApplication.install()

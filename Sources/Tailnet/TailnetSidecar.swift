@@ -129,6 +129,11 @@ package final class TailnetSidecar: Tailnet {
         guard let ip = IPAddress(address), ip.isTailnet else { throw TailnetError.notTailnet(address) }
         let (_, fd) = try ask(["op": .string("dial"), "addr": .string(ip.description), "port": .int(Int64(port))])
         guard let fd else { throw TailnetError.sidecar("dial gave no connection") }
+        // Made in Go, without SO_NOSIGPIPE; it can't be set once the peer has gone.
+        guard Sockets.noSigPipe(fd) else {
+            Sockets.closeFD(fd)
+            throw SocketError.closed
+        }
         return fd
     }
 
@@ -285,7 +290,8 @@ extension TailnetListenSocket {
                 guard let passed else { continue }
                 // The server holds its copy until this ack.
                 try? SidecarWire.send(socket, TailnetSidecar.request(["op": .string("ack")]))
-                guard let conn = reply.conn else {
+                // Made in Go, without SO_NOSIGPIPE; one whose peer has already gone is nothing.
+                guard let conn = reply.conn, Sockets.noSigPipe(passed) else {
                     Sockets.closeFD(passed)
                     continue
                 }
