@@ -123,6 +123,22 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
+    /// 0.3.10b (O1, live): a box linked on KoreNet whose kore-host takes no jobs (0.3.10), never
+    /// looked at (its look needs jobs too): an install said "Check mybox first", which can only fail
+    /// the same way. It says the update it needs; nothing runs, over the link or SSH.
+    @Test(arguments: [BoxAgent.claude, .codex])
+    func anInstallOnAnOlderLinkedBoxNeverLookedAtSaysItNeedsAnUpdate(_ agent: BoxAgent) async throws {
+        let fake = try deadSSH()
+        defer { fake.finish() }
+        let jobs = FakeJobs()
+        jobs.caps = []
+        let list = try list(fake, jobs: jobs)
+        #expect(list.box("mybox")?.machine == nil)
+        let said = await list.install(agent, on: "mybox")
+        #expect(said == BoxSetup.Failure(message: "mybox needs a kore-host update to do this over KoreNet", fix: .update), "\(said?.message ?? "")")
+        #expect(jobs.asks.isEmpty && fake.calls.isEmpty, "\(jobs.asks) \(fake.calls)")
+    }
+
     @Test func aToolAndTheGitIdentityGoOverKoreNet() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }
@@ -209,6 +225,8 @@ struct BoxJobsOverNetTests {
         #expect(list.box(id)?.status == .failed(down, .tryAgain))
         await list.act(.start, on: id)
         #expect(list.box(id)?.status == .failed(down, .tryAgain))
+        // An install with nothing looked at says the same at once.
+        #expect(await list.install(agent, on: id)?.message == down)
         #expect(fake.calls.isEmpty, "SSH to a KoreNet-only box: \(fake.calls)")
         // The link back while a look waits for it: the look goes over it, then the install.
         let looking = Task { await list.look(id) }

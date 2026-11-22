@@ -102,7 +102,7 @@ package enum TailnetChooser {
                     switch event {
                     case .state(let s): state = s
                     case .status(let status): state = status.backendState
-                    case .peer, .error, .loginFinished: continue
+                    case .peer, .error, .loginFinished, .peersChanged: continue
                     }
                     let next = choose(.state(state))
                     if next != last {

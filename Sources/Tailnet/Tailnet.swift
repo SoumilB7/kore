@@ -344,6 +344,11 @@ package enum TailnetEvent: Equatable, Sendable {
     /// A sign-in finished (`LoginFinished`): a node that never left Running (its key ran out at
     /// its control server, then signed in again) says nothing else, so its status is read again.
     case loginFinished
+    /// A peer added or its whole node sent again (`PeersChanged`), or this node's own changed
+    /// (`SelfChange`): the bus carries no status with them, so the status is read again. After a
+    /// restart the netmap's peers come this way, just after Running (0.3.10b L4: a read at Running
+    /// had no box, and nothing said it came).
+    case peersChanged
 }
 
 extension TailnetEvent {
@@ -391,6 +396,9 @@ struct BusNotify: Decodable {
     var browseToURL: String?
     /// `LoginFinished`: present (an empty object) once a sign-in succeeded.
     var loginFinished: JSONValue?
+    /// `PeersChanged` (peers added or sent whole) and `SelfChange`: only that they came is read.
+    var peersChanged: [JSONValue]?
+    var selfChange: JSONValue?
 
     struct PeerChange: Decodable {
         var nodeID: Int64
@@ -401,7 +409,8 @@ struct BusNotify: Decodable {
 
     enum CodingKeys: String, CodingKey {
         case state = "State", initialStatus = "InitialStatus", peerChanges = "PeerChangedPatch", errMessage = "ErrMessage",
-            browseToURL = "BrowseToURL", peersRemoved = "PeersRemoved", loginFinished = "LoginFinished"
+            browseToURL = "BrowseToURL", peersRemoved = "PeersRemoved", loginFinished = "LoginFinished", peersChanged = "PeersChanged",
+            selfChange = "SelfChange"
     }
 
     /// The bus's watch mask: initial state + initial status + peer patches, never engine updates
@@ -414,7 +423,8 @@ struct BusNotify: Decodable {
         keys.contains { key in line.withUnsafeBufferPointer { contains($0, key) } }
     }
 
-    private static let keys: [[UInt8]] = ["\"State\"", "\"InitialStatus\"", "\"PeerChangedPatch\"", "\"ErrMessage\"", "\"BrowseToURL\"", "\"PeersRemoved\"", "\"LoginFinished\""].map {
+    private static let keys: [[UInt8]] = ["\"State\"", "\"InitialStatus\"", "\"PeerChangedPatch\"", "\"ErrMessage\"", "\"BrowseToURL\"", "\"PeersRemoved\"", "\"LoginFinished\"",
+        "\"PeersChanged\"", "\"SelfChange\""].map {
         Array($0.utf8)
     }
 
@@ -444,6 +454,7 @@ struct BusNotify: Decodable {
         for id in peersRemoved ?? [] { out.append(.peer(nodeID: id, key: nil, online: false)) }
         if let errMessage, !errMessage.isEmpty { out.append(.error(errMessage)) }
         if loginFinished != nil { out.append(.loginFinished) }
+        if !(peersChanged ?? []).isEmpty || selfChange != nil { out.append(.peersChanged) }
         return out
     }
 }

@@ -463,9 +463,7 @@ package final class BoxList {
         guard let jobs = linked else {
             return .failed(BoxSetup.Failure(message: Self.netOnlyLine(name), fix: .tryAgain))
         }
-        guard jobs.caps.contains(JobWire.cap) else {
-            return .failed(BoxSetup.Failure(message: "\(name) needs a kore-host update to do this over KoreNet", fix: .update))
-        }
+        guard jobs.caps.contains(JobWire.cap) else { return .failed(Self.needsUpdate(name)) }
         guard let result = await jobs.run(ask) else { return .failed(BoxSetup.Failure(message: "\(name) didn't answer over KoreNet", fix: .tryAgain)) }
         return .net(BoxRan(status: result.status, output: result.output))
     }
@@ -486,6 +484,25 @@ package final class BoxList {
             if let jobs = netJobs(alias) { return jobs }
         }
         return nil
+    }
+
+    /// A box linked on KoreNet whose kore-host takes no jobs (0.3.10): its update goes over KoreNet too.
+    package static func needsUpdate(_ name: String) -> BoxSetup.Failure {
+        BoxSetup.Failure(message: "\(name) needs a kore-host update to do this over KoreNet", fix: .update)
+    }
+
+    /// No machine known yet, so nothing to install from: why, from the link, with nothing run
+    /// (0.3.10b O1: a linked 0.3.10 box said "Check mybox first", and its check can only fail the
+    /// same way). Linked with no jobs: it needs an update; reached over KoreNet only with its link
+    /// down: that; else check it first.
+    private func unlooked(_ alias: String) -> BoxSetup.Failure {
+        let name = NodeNames.name(alias)
+        if let jobs = netJobs(alias) {
+            if !jobs.caps.contains(JobWire.cap) { return Self.needsUpdate(name) }
+        } else if !hasSSH(alias) {
+            return BoxSetup.Failure(message: Self.netOnlyLine(name), fix: .tryAgain)
+        }
+        return BoxSetup.Failure(message: "Check \(name) first", fix: .tryAgain)
     }
 
     package static func netOnlyLine(_ name: String) -> String { "\(name) isn't connected · it's reached over KoreNet only, and its link is down" }
@@ -558,7 +575,7 @@ package final class BoxList {
     /// when the CLI is there and not older than this Mac's; else the failure's one line (the
     /// script's own last line, a timeout, a look afterwards that failed, a version unchanged).
     package func install(_ agent: BoxAgent, on alias: String) async -> BoxSetup.Failure? {
-        guard let machine = box(alias)?.machine else { return BoxSetup.Failure(message: "Check \(NodeNames.name(alias)) first", fix: .tryAgain) }
+        guard let machine = box(alias)?.machine else { return unlooked(alias) }
         let name = NodeNames.name(alias)
         switch agent.install(on: machine, name: alias) {
         case .failure(let why): return why

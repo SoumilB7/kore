@@ -72,6 +72,19 @@ struct LocalAPITests {
         #expect(try JSONDecoder().decode(BusNotify.self, from: Data(finished.utf8)).events == [.loginFinished])
     }
 
+    /// 0.3.10b (L4): a peer added or sent whole (`PeersChanged`) and this node's own change
+    /// (`SelfChange`) carry no status, so they say to read it again; kore-tailnet's lines as a
+    /// restarted node sent them (tailscale 1.104.7, after its Running).
+    @Test func aPeerOrSelfChangeSaysToReadTheStatusAgain() throws {
+        let running = #"{"Version":"1.104.7","ErrMessage":null,"LoginFinished":null,"State":6,"Prefs":null,"Engine":null,"BrowseToURL":null,"DriveShares":null}"#
+        let peers = #"{"Version":"1.104.7","ErrMessage":null,"LoginFinished":null,"State":null,"Prefs":null,"PeersChanged":[{"ID":1,"StableID":"n1","Name":"box.t.ts.net.","Key":"nodekey:1"}]}"#
+        let me = #"{"Version":"1.104.7","ErrMessage":null,"LoginFinished":null,"State":null,"Prefs":null,"SelfChange":{"ID":2,"Name":"mac.t.ts.net.","Key":"nodekey:2"}}"#
+        for line in [running, peers, me] { #expect(BusNotify.mayCarry(Array(line.utf8)), "\(line)") }
+        #expect(try JSONDecoder().decode(BusNotify.self, from: Data(running.utf8)).events == [.state(.running)])
+        #expect(try JSONDecoder().decode(BusNotify.self, from: Data(peers.utf8)).events == [.peersChanged])
+        #expect(try JSONDecoder().decode(BusNotify.self, from: Data(me.utf8)).events == [.peersChanged])
+    }
+
     /// After a finished sign-in: Starting as someone, or Running, with no page asked, is signed in.
     @Test func aFinishedSignInIsSignedInOnceItSaysWho() {
         let me = TailnetStatus.SelfNode(publicKey: "nodekey:1", tailscaleIPs: [], userID: 3)

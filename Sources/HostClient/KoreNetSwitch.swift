@@ -828,6 +828,7 @@ package final class KoreNetSwitch: NetRouter {
         bus?.cancel()
         bus = nil
         cancelBusRetry()
+        holders.remove(Self.startHold)
         tailnet = nil
         status = nil
         env = nil
@@ -860,6 +861,22 @@ package final class KoreNetSwitch: NetRouter {
             cancelBusRetry()
         } else {
             holdBus()
+        }
+    }
+
+    /// The bus while the tailnet comes up (0.3.10b K1): a read that finds it still starting
+    /// (Kore's own just started, Tailscale at login) holds the bus, window or none, until a state
+    /// or status says it runs or waits on its user. So its Running reaches the links and the
+    /// status without a read; never a timer.
+    package static let startHold = "korenet.start"
+
+    /// The tailnet still coming up (no state yet, or starting): its bus is held for it.
+    private func holdWhileStarting(_ backend: BackendState) {
+        let starting = backend == .noState || backend == .starting
+        if starting, state.reaches, !holders.contains(Self.startHold) {
+            hold(Self.startHold, true)
+        } else if !starting, holders.contains(Self.startHold) {
+            hold(Self.startHold, false)
         }
     }
 
@@ -951,6 +968,7 @@ package final class KoreNetSwitch: NetRouter {
                 // A read is as good as the bus: Tailscale stopped or signed out shows without one.
                 self.follow(read.backendState)
                 if read.backendState == .running { self.wakeLinks() }
+                self.holdWhileStarting(read.backendState)
             }
         }
     }
@@ -965,6 +983,11 @@ package final class KoreNetSwitch: NetRouter {
         switch event {
         case .state(.running): wakeLinks()
         case .status(let read) where read.backendState == .running: wakeLinks()
+        default: break
+        }
+        switch event {
+        case .state(let backend): holdWhileStarting(backend)
+        case .status(let read): holdWhileStarting(read.backendState)
         default: break
         }
         switch event {
@@ -989,7 +1012,7 @@ package final class KoreNetSwitch: NetRouter {
                     connection.probe("node offline")
                 }
             }
-        case .loginFinished:
+        case .loginFinished, .peersChanged:
             readStatus()
         case .peer(_, nil, false?):
             // A node removed from the tailnet (deleted in the admin console): the bus doesn't say
