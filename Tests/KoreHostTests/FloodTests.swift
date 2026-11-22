@@ -80,6 +80,59 @@ private func instructions() -> UInt64 {
     #endif
 }
 
+#if canImport(Darwin)
+/// The calling thread's own counts so far (`THSC_CPI`: instructions, then cycles).
+@_silgen_name("thread_selfcounts")
+private func thread_selfcounts(_ type: Int32, _ buf: UnsafeMutableRawPointer, _ size: Int) -> Int32
+#endif
+
+/// Work the calling thread alone has done so far: its instructions retired (its CPU time where
+/// the counter isn't there, in ns). Another thread's work, a busy Mac's, isn't in it.
+private func threadWork() -> UInt64 {
+    #if canImport(Darwin)
+    var counts: (UInt64, UInt64) = (0, 0)
+    if withUnsafeMutableBytes(of: &counts, { thread_selfcounts(1, $0.baseAddress!, $0.count) }) == 0 { return counts.0 }
+    #endif
+    var now = timespec()
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)
+    return UInt64(now.tv_sec) * 1_000_000_000 + UInt64(now.tv_nsec)
+}
+
+/// What the chat's own thread spends on each piece of one output: the work between one piece
+/// reaching the chat and the next (its log, its row, its projection, the pieces of other outputs
+/// in between), as its backend's events come in on the main thread.
+@MainActor
+final class PieceCost {
+    private var marks: [UInt64] = []
+    private let id: String
+
+    init(_ chat: Chat, output id: String) {
+        self.id = id
+        let inner = chat.backendTap
+        chat.backendTap = { [weak self] event in
+            if let self, case .toolOutput(let tool, _, _) = event, tool == self.id { self.marks.append(threadWork()) }
+            inner?(event)
+        }
+    }
+
+    /// Each piece's cost, in order (the last piece's isn't known: nothing came after it).
+    var costs: [UInt64] { zip(marks.dropFirst(), marks).map { $0 - $1 } }
+    /// The pieces the chat has had.
+    var count: Int { marks.count }
+    /// The median cost of the last 64 pieces (nil before there are that many).
+    var recent: UInt64? { marks.count > 64 ? median(marks.count - 65..<marks.count - 1) : nil }
+
+    /// The median of `costs[range]`: other work the main thread took between two pieces (another
+    /// test's, at a suspension) adds to a few of them only, so it never moves this. Nil when the
+    /// chat didn't get that far.
+    func median(_ range: Range<Int>) -> UInt64? {
+        let all = costs
+        guard range.upperBound <= all.count else { return nil }
+        let some = all[range].sorted()
+        return some[some.count / 2]
+    }
+}
+
 private func cpu() -> Duration {
     var usage = rusage()
     getrusage(RUSAGE_SELF, &usage)
@@ -91,6 +144,15 @@ private func cpu() -> Duration {
 @Suite("kore-host, floods", .serialized)
 @MainActor
 struct FloodTests {
+    /// What a 4 KB piece of a flood may cost the chat's thread, in instructions (it costs 3 million).
+    static let pieceBound: UInt64 = 10_000_000
+    /// The wait ends early on pieces past it where they're counted in instructions.
+    #if canImport(Darwin)
+    static let waitBound = pieceBound
+    #else
+    static let waitBound = UInt64.max
+    #endif
+
     /// 50 MB printed by a running tool (Codex's streamed output) and by a command row, in 4 KB
     /// pieces, while another chat answers: the flood costs what it carries, its log stays
     /// bounded, and the other chat's events keep coming. Cost and fairness are counted in work
@@ -110,6 +172,7 @@ struct FloodTests {
         // A watch client follows the loud chat's transcript too: its projection runs per change.
         loud.txFollowed = true
         let loudBackend = try #require(loud.chat?.connect() as? FloodStandIn)
+        let meter = PieceCost(try #require(loud.chat), output: "tool1")
         let quietBackend = try #require(quiet.chat?.connect() as? FloodStandIn)
 
         loudBackend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
@@ -150,38 +213,58 @@ struct FloodTests {
         }
         loudBackend.sink.yield(.toolFinished(id: "tool1", output: nil, isError: false))
         loudBackend.sink.yield(.turnFinished("t1", .completed, duration: .seconds(1)))
-        // The client has the tool's end (its frames read as they come, once each).
-        let finishBy = ContinuousClock.now + .seconds(120)
+        // The client has the tool's end (its frames read as they come, once each). It's waited
+        // for as long as the flood moves on, however slowly a busy Mac takes it (2 minutes ran
+        // out at a load of 150); pieces costing past the bound end the wait at once, and a minute
+        // with nothing new is a flood that stopped.
         var read = 0
         var finished = false
-        while !finished, ContinuousClock.now < finishBy {
+        var seen = (meter.count, client.frames.count)
+        var moved = ContinuousClock.now
+        while !finished, ContinuousClock.now - moved < .seconds(60), (meter.recent ?? 0) < Self.waitBound {
             for frame in client.frames[read...] where frame.range(of: Data("\"toolFinished\"".utf8)) != nil { finished = true }
             read = client.frames.count
+            if (meter.count, read) != seen { (seen, moved) = ((meter.count, read), .now) }
             if !finished { try await Task.sleep(for: .milliseconds(20)) }
         }
         #expect(finished)
         let took = clock.now - start
         let spent = cpu() - cpu0
         gaps.stop()
-        let logBytes = (try? FileManager.default.attributesOfItem(atPath: loud.stream.url.path)[.size] as? Int) ?? 0
+        // The log's lines: the tails written once a second (marked cut) apart from the rest, so
+        // the check counts what the flood carried, not how many seconds a busy Mac took.
+        let logLines = try Data(contentsOf: loud.stream.url).split(separator: 0x0A)
+        let tails = logLines.filter { $0.range(of: Data("(output cut)".utf8)) != nil }
+        let logBytes = logLines.reduce(0) { $0 + $1.count + 1 }
+        let wholeBytes = logBytes - tails.reduce(0) { $0 + $1.count + 1 }
         let work = instructions() - work0
-        print("FLOOD ahead \(ahead.max() ?? 0) instructions \(work)")
-        print("FLOOD wall \(took) cpu \(spent) main-gap \(gaps.longest) worst-latency \(latencies.max() ?? .zero) log \(logBytes)")
+        // Pieces past the output's first megabyte (logged whole): at 2 to 6 MB, and the last ones.
+        let early = meter.median(512..<1536)
+        let late = meter.median(pieces - 1025..<pieces - 1)
+        print("FLOOD ahead \(ahead.max() ?? 0) instructions \(work) piece-early \(early ?? 0) piece-late \(late ?? 0)")
+        print("FLOOD wall \(took) cpu \(spent) main-gap \(gaps.longest) worst-latency \(latencies.max() ?? .zero) log \(logBytes) whole \(wholeBytes) tails \(tails.count)")
 
-        // What the flood cost, counted in instructions (the whole process's): about 28 billion
-        // alone and 51 billion with the target's other suites alongside, however busy the Mac (its
-        // CPU time went from 4 to 9 s). Copying all so far at each piece took 20 s for 8 MB, about
-        // 13 minutes for this: thousands of billions.
+        // What the flood cost, counted on the chat's own thread for each 4 KB piece (with the
+        // command's piece beside it): 3.0 million instructions, at 2 MB as at 50 MB, however busy
+        // the Mac and whatever else the process runs (its own count took in the suites beside it).
+        // Copying all so far at each piece made one cost 84 million already at 2 to 6 MB, and
+        // more with each piece: the flood didn't end in 2 minutes.
+        // Pieces the chat never got to cost without end.
+        let (first, last) = (early ?? .max, late ?? .max)
+        let reached = "the chat got to piece \(meter.costs.count) of \(pieces)"
+        #expect(last / 2 < first, "piece at 2-6 MB \(first), at 50 MB \(last); \(reached)")
         #if canImport(Darwin)
-        #expect(work < 100_000_000_000, "instructions \(work), cpu \(spent)")
+        #expect(first < Self.pieceBound && last < Self.pieceBound, "pieces at 2-6 MB \(first), at 50 MB \(last) instructions; \(reached); process \(work)")
         #else
         #expect(spent < .seconds(30), "cpu \(spent)")
         #endif
         // The other chat waits for no more than what was already in flight (about 100 of the
         // loud chat's events; behind the whole backlog would be up to 2,000), however long that took.
         #expect((ahead.max() ?? 0) < 1000, "ahead \(ahead.max() ?? 0), latency \(latencies.max() ?? .zero)")
-        // Each output's first megabyte is logged whole, then its tail once a second.
-        #expect(logBytes < 8 * 1024 * 1024, "log \(logBytes)")
+        // Each output's first megabyte is logged whole, then only its tail, once a second: the
+        // rest of the 100 MB never goes in, and no tail is more than the last 64 KB.
+        #expect(wholeBytes < 3 * 1024 * 1024, "log \(logBytes), \(tails.count) tails")
+        #expect(tails.allSatisfy { $0.count < 2 * StreamLog.heldKept }, "longest tail \(tails.map(\.count).max() ?? 0)")
         // The running row keeps a bounded tail, and its end is the output's end.
         let kept = try #require(loud.chat?.transcriptView.log.entries.last { $0.kind == .tool }?.result)
         #expect(kept.utf8.count <= TranscriptLog.streamedKept * 2 + 64)
