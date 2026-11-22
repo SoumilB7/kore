@@ -29,7 +29,7 @@ package final class ScriptedBackend: ChatBackend {
     private var started = false
     /// A full reset used: the account reads as `afterReset` from then on.
     private var reset = false
-    private var closed = false
+    package private(set) var closed = false
     private var sends = 0
     /// A rename before the fork was made: the name it's listed under once it is.
     private var forkTitle: String?

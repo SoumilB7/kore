@@ -36,7 +36,8 @@ enum LinkSnapshot {
 
     /// The folder windows open now.
     static func workspaces() -> [Workspace] {
-        Workspace.all.allObjects.filter { $0.window != nil }
+        // A closed window's workspace can outlive it (and its folder's next window has its id).
+        Workspace.all.allObjects.filter { !$0.isClosed && $0.window != nil }
     }
 
     static func windowID(_ workspace: Workspace) -> String { StableID.of(workspace.folder.path, prefix: "w_") }

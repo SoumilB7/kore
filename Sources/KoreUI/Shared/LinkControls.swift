@@ -301,13 +301,28 @@ extension Workspace {
         return true
     }
 
-    /// Closes the window as its close button does, unless a chat in it works and `force` isn't set.
-    package func linkCloseWindow(force: Bool) -> LinkClose {
-        guard let window else { return .gone }
-        if !force, tabs.contains(where: { $0.chat?.isBusy == true || $0.board?.orderedChats.contains(where: \.isBusy) == true }) { return .asks }
-        window.performClose(nil)
-        return .closed
+    package enum LinkWindowClose { case closed, asks, gone, unsaved, refused }
+
+    /// Closes the window as its close button does (its guard, then SwiftUI's), unless a chat or a
+    /// terminal in it works and `force` isn't set (force answers the terminals' question). Files
+    /// with unsaved edits aren't settled from afar. `.closed` only once the window has closed.
+    package func linkCloseWindow(force: Bool) -> LinkWindowClose {
+        guard let window, !isClosed else { return .gone }
+        let working = terminals.workingCount > 0
+            || tabs.contains(where: { $0.chat?.isBusy == true || $0.board?.orderedChats.contains(where: \.isBusy) == true })
+        if !force, working { return .asks }
+        flushAutoSaves()
+        guard unsavedFiles.isEmpty else { return .unsaved }
+        let closed = Closed()
+        let watch = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: nil) { _ in
+            closed.value = true
+        }
+        UnsavedGuard.confirmed(window) { window.performClose(nil) }
+        NotificationCenter.default.removeObserver(watch)
+        return closed.value || isClosed ? .closed : .refused
     }
+
+    private final class Closed: @unchecked Sendable { var value = false }
 }
 
 extension AppModel {

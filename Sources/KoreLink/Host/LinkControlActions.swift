@@ -194,8 +194,10 @@ enum LinkControlActions {
         case .windowClose:
             switch workspace.linkCloseWindow(force: args.force == true) {
             case .closed: return .done
-            case .asks: return .failed(.confirmClose, "A chat in it is working; closing stops it. Send again with force.")
+            case .asks: return .failed(.confirmClose, "A chat or terminal in it is working; closing stops it. Send again with force.")
             case .gone: return .failed(.goneWindow, "That window isn't open in Kore any more.")
+            case .unsaved: return .failed(.busy, "A file in it has unsaved edits: save or discard them on the Mac.")
+            case .refused: return .failed(.busy, "The window didn't close.")
             }
         case .tabMove:
             guard let tab = args.tabId.flatMap({ tabs[$0] }) else { return .failed(.goneTab, "That tab is gone.") }
