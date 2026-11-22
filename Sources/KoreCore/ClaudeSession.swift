@@ -113,6 +113,9 @@ public actor ClaudeSession {
     private let sink: AsyncStream<ClaudeEvent>.Continuation
     private let options: Options
     private var io: StdioProcess?
+    /// The login's account file it started with (`$CLAUDE_CONFIG_DIR/.claude.json`, else
+    /// `~/.claude.json`): who it runs as, read but never written.
+    public private(set) var accountFile: URL?
     private var pending: [String: CheckedContinuation<JSONValue, Error>] = [:]
     private var running = false
     /// What it wrote before it was up (stderr, and stdout that isn't a message): why it ended,
@@ -347,16 +350,27 @@ public actor ClaudeSession {
     /// Kore asked it to end (`close()`), so its exit was expected.
     public private(set) var closeAsked = false
 
+    /// Where Claude keeps the account it runs as, for this environment.
+    static func accountFile(_ environment: [String: String]) -> URL {
+        if let dir = environment["CLAUDE_CONFIG_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir).appendingPathComponent(".claude.json")
+        }
+        let home = environment["HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent(".claude.json")
+    }
+
     // MARK: - Process lifecycle
 
     private func launch() async throws {
         let resolved = try await CLIExecutable.resolve("claude", override: options.executable)
         try Task.checkCancellation()
+        let environment = KoreReach.environment(resolved.environment, options.environment, pathFirst: options.pathFirst)
+        accountFile = Self.accountFile(environment)
         let io = try StdioProcess(
             executable: resolved.url,
             arguments: options.arguments,
             cwd: options.cwd,
-            environment: KoreReach.environment(resolved.environment, options.environment, pathFirst: options.pathFirst))
+            environment: environment)
         self.io = io
         running = true
 

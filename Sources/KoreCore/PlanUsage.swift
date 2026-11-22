@@ -179,10 +179,16 @@ extension PlanReading {
     static let claudeUsage = URL(string: "https://claude.ai/settings/usage")
     static let claudeAdminUsage = URL(string: "https://claude.ai/admin-settings/usage")
 
-    /// From `initialize`'s `account` and `get_usage`'s answer. Rows and labels as the CLI's own
-    /// panel has them: the session and the week, one weekly model limit for max, team and
-    /// unknown plans, then each `model_scoped` week; rows without a utilization are left out.
-    public static func claude(account: JSONValue?, usage: JSONValue, locale: Locale = .current) -> PlanReading {
+    /// From `initialize`'s `account` and `get_usage`'s answer: exactly the windows the answer
+    /// gives this account, labelled as the CLI's own panel labels them. Newer CLIs list them
+    /// (`rate_limits.limits`), and the list says which exist; the older fields fill in values
+    /// (and the week's split by surface). Without the list, each field with a utilization is a
+    /// row. Plans differ (an Ultra plan has no session), so no row comes from the plan's name.
+    ///
+    /// `hadSession`: whether this account has shown a session before (`PlanWindowBook`). Only
+    /// an answer without the list needs it: there `five_hour: null` is a session not begun for
+    /// an account that has one, and nothing for one that never has.
+    public static func claude(account: JSONValue?, usage: JSONValue, hadSession: Bool? = nil, locale: Locale = .current) -> PlanReading {
         let subscription = usage["subscription_type"]?.string
         var reading = PlanReading(account: claudeAccount(account, subscription: subscription), limits: nil)
         if usage["rate_limits_available"]?.bool == false {
@@ -195,53 +201,71 @@ extension PlanReading {
         var bars: [PlanLimit] = []
         func add(_ title: String, _ window: JSONValue?, hours: Double = 7 * 24, scope: String? = nil, breakdown: JSONValue? = nil) {
             guard let used = window?["utilization"]?.double else { return }
+            let resets = date(window?["resets_at"])
             bars.append(
                 PlanLimit(
-                    title: title, used: used, resetsAt: date(window?["resets_at"]), window: hours * 3600, scope: scope,
-                    surfaces: UsageAttribution.surfaces(breakdown, used: used)))
+                    title: title, used: used, resetsAt: resets, window: hours * 3600, scope: scope,
+                    surfaces: UsageAttribution.surfaces(breakdown, used: used),
+                    // Named with nothing used and no reset yet: it starts with the next message.
+                    idle: hours == 5 && used == 0 && resets == nil ? true : nil))
         }
-        // The structured list newer CLIs add (`rate_limits.limits`): each limit's kind, percent and
-        // scope. The older fields come first; the list fills in what they leave out.
-        let listed = limits?["limits"]?.array ?? []
-        func fromList(_ match: (JSONValue) -> Bool) -> JSONValue? {
-            guard let entry = listed.first(where: match), let percent = entry["percent"]?.double else { return Optional<JSONValue>.none }
-            return .object(["utilization": .number(percent), "resets_at": entry["resets_at"] ?? .null])
-        }
-        func listedName(_ entry: JSONValue) -> String? { entry["scope"]?["model"]?["display_name"]?.string }
         // A window with a utilization, else none (`JSONValue` takes `nil` as its own `.null`, so
         // this never says nil through a literal).
         func measured(_ window: JSONValue?) -> JSONValue? {
             guard let window, window["utilization"]?.double != nil else { return Optional<JSONValue>.none }
             return window
         }
-        let session = measured(limits?["five_hour"])
-            ?? fromList { ($0["group"]?.string == "session") || ($0["kind"]?.string ?? "").hasPrefix("session") }
-        if let session {
-            add("Session (5hr)", session, hours: 5)
-        } else if Self.notBegun(limits?["five_hour"]) {
-            // The plan has a session window, not begun yet (`five_hour: null`): the row stays, at 0%.
-            bars.append(PlanLimit(title: "Session (5hr)", used: 0, resetsAt: nil, window: 5 * 3600, idle: true))
+        // A listed limit as a window: its percent (0 when it has none yet) and reset.
+        func window(_ entry: JSONValue) -> JSONValue {
+            .object(["utilization": .number(entry["percent"]?.double ?? 0), "resets_at": entry["resets_at"] ?? .null])
         }
-        let week = measured(limits?["seven_day"])
-            ?? fromList { $0["kind"]?.string == "weekly_all" }
-        add("Weekly (7 day)", week, breakdown: limits?["seven_day_breakdown"])
-        if subscription == nil || subscription == "max" || subscription == "team" {
-            add("Weekly Sonnet", limits?["seven_day_sonnet"], scope: "Sonnet")
-        }
-        var scopedNames = Set(bars.compactMap(\.scope))
-        for scoped in limits?["model_scoped"]?.array ?? [] {
-            if let name = scoped["display_name"]?.string, !name.isEmpty, !scopedNames.contains(name) {
+        func listedName(_ entry: JSONValue) -> String? { entry["scope"]?["model"]?["display_name"]?.string }
+        let scopedFields = (limits?["model_scoped"]?.array ?? []).filter { !($0["display_name"]?.string ?? "").isEmpty }
+        if let listed = limits?["limits"]?.array {
+            var scopedNames: Set<String> = []
+            if let entry = listed.first(where: isSession) {
+                add("Session (5hr)", measured(limits?["five_hour"]) ?? window(entry), hours: 5)
+            }
+            if let entry = listed.first(where: { $0["kind"]?.string == "weekly_all" }) {
+                add("Weekly (7 day)", measured(limits?["seven_day"]) ?? window(entry), breakdown: limits?["seven_day_breakdown"])
+            }
+            for entry in listed where entry["kind"]?.string == "weekly_scoped" {
+                guard let name = listedName(entry), !name.isEmpty, !scopedNames.contains(name) else { continue }
+                let field = name == "Sonnet" ? measured(limits?["seven_day_sonnet"]) : nil
+                let scoped = field ?? measured(scopedFields.first { $0["display_name"]?.string == name })
+                add("Weekly \(name)", scoped ?? window(entry), scope: name)
+                scopedNames.insert(name)
+            }
+        } else {
+            if let session = measured(limits?["five_hour"]) {
+                add("Session (5hr)", session, hours: 5)
+            } else if hadSession == true, Self.notBegun(limits?["five_hour"]) {
+                bars.append(PlanLimit(title: "Session (5hr)", used: 0, resetsAt: nil, window: 5 * 3600, idle: true))
+            }
+            add("Weekly (7 day)", measured(limits?["seven_day"]), breakdown: limits?["seven_day_breakdown"])
+            add("Weekly Sonnet", measured(limits?["seven_day_sonnet"]), scope: "Sonnet")
+            var scopedNames = Set(bars.compactMap(\.scope))
+            for scoped in scopedFields {
+                guard let name = scoped["display_name"]?.string, !scopedNames.contains(name) else { continue }
                 add("Weekly \(name)", scoped, scope: name)
                 scopedNames.insert(name)
             }
         }
-        for entry in listed where entry["kind"]?.string == "weekly_scoped" {
-            guard let name = listedName(entry), !name.isEmpty, !scopedNames.contains(name) else { continue }
-            add("Weekly \(name)", fromList { $0 == entry }, scope: name)
-            scopedNames.insert(name)
-        }
         reading.limits = PlanLimits(bars: bars, extras: extraUsage(limits?["extra_usage"], locale: locale).map { [$0] } ?? [])
         return reading
+    }
+
+    private static func isSession(_ entry: JSONValue) -> Bool {
+        entry["group"]?.string == "session" || (entry["kind"]?.string ?? "").hasPrefix("session")
+    }
+
+    /// Whether `get_usage`'s answer says this account has a session window: true or false when
+    /// it says (the list, or a measured `five_hour`), nil when it can't tell (`five_hour: null`
+    /// without the list, an unavailable reading).
+    public static func claudeHasSession(_ usage: JSONValue) -> Bool? {
+        guard usage["rate_limits_available"]?.bool != false, let limits = usage["rate_limits"] else { return nil }
+        if let listed = limits["limits"]?.array { return listed.contains(where: isSession) }
+        return limits["five_hour"]?["utilization"]?.double != nil ? true : nil
     }
 
     /// A window the answer names but hasn't measured: `null` itself, or one whose utilization is
@@ -484,7 +508,7 @@ public enum PlanUsage {
                 return PlanReading(account: .signedOut, limits: nil)
             }
             PlanSnapshotLog.shared.append(PlanSnapshot.claude(usage: usage, account: PlanSnapshot.account(email: account?["email"]?.string)))
-            return PlanReading.claude(account: account, usage: usage)
+            return reading(account: account, usage: usage, accountFile: await session.accountFile)
         } catch ClaudeSession.Failure.notRunning {
             throw ClaudeSession.Failure.notRunning
         } catch {
@@ -494,6 +518,14 @@ public enum PlanUsage {
             let message = if case ClaudeSession.Failure.controlError(let text) = error { text } else { "\(error)" }
             return PlanReading.claude(account: account, failure: message)
         }
+    }
+
+    /// The reading, with what this account's answers have said about its session
+    /// (`PlanWindowBook`): noted when this one says, asked when it can't tell.
+    static func reading(account: JSONValue?, usage: JSONValue, accountFile: URL?, book: PlanWindowBook = .shared) -> PlanReading {
+        let key = PlanWindowBook.key(accountFile: accountFile, email: account?["email"]?.string)
+        if let key, let said = PlanReading.claudeHasSession(usage) { book.note(key, session: said) }
+        return PlanReading.claude(account: account, usage: usage, hadSession: key.flatMap(book.hasSession))
     }
 
     /// From a short-lived `claude -p` that is never sent a message.
