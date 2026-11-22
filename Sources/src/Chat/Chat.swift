@@ -182,6 +182,12 @@ package final class Chat: Identifiable {
     @ObservationIgnored private var awakeForReset = false
     /// Its tab closed: nothing of it counts as running any more.
     package private(set) var closed = false
+    /// Its reminder, and whether it came (`ChatReminder.swift`).
+    package internal(set) var reminderState: ReminderState?
+    /// Its reminder was set or cleared: its window keeps it with the tab.
+    @ObservationIgnored package var onReminderChanged: (() -> Void)?
+    /// The one timer every chat's reminder is on (tests: their own).
+    @ObservationIgnored package var reminders = Reminders.shared
 
     /// `fork` makes this chat a fork of `session` that its CLI creates; it has no session of its
     /// own until then. `forkedFrom` names the original chat.
@@ -1019,6 +1025,8 @@ package final class Chat: Identifiable {
         if let networkObserver { NotificationCenter.default.removeObserver(networkObserver) }
         networkObserver = nil
         closed = true
+        onReminderChanged = nil
+        reminders.changed(self)
         restTimer?.cancel()
         restTimer = nil
         engine.close()
@@ -1078,6 +1086,8 @@ package final class Chat: Identifiable {
         guard !text.isEmpty || !sent.isEmpty else { return }
         // The owner's message: what this chat does next is theirs, not another chat's to hear of.
         arsenalReportTo = nil
+        // The owner came back to it: its reminder is done.
+        clearReminder()
         // Without a name the composer keeps the command, ready for the name: its chip, or
         // "/rename " with the caret after it.
         if let name = typedRename(text, files: !sent.isEmpty) {
