@@ -107,11 +107,20 @@ final class MessageRailTracksReader: ChatStoryline {
             }
             chat.storySend(MessageRailMarks.text(count))
             try await story.until("its mark in") { transcript().railMarks.count == count + 1 }
+            // The glide's 2 s, its landing 0.05 s after (`TranscriptTimeline.landGlide`) and the
+            // passes that lay the end out: at 2.05 s the reader's move and the landing's jump came
+            // in the same passes, as a reader's hardly ever does.
             if let sent = transcript().sentAt {
-                try await story.until("the send's glide over", timeout: .seconds(3)) { Date() >= sent + 2.05 }
+                try await story.until("the send's glide landed", timeout: .seconds(4)) { Date() >= sent + 2.4 }
             }
             guard finished() == before else { throw StoryFailure.other("the answer finished before the glide did") }
             if away > 0 {
+                // Once the answer is under way: its message's row so far past the read line that,
+                // `away` above the end, it's still past it (or gone on up, off the top).
+                try await story.until("the answer under way", timeout: .seconds(30)) {
+                    finished() != before || MessageRailMaps.rowTops(story).first { $0.index == count }.map { $0.top <= 40 + 8 - away } ?? true
+                }
+                guard finished() == before else { throw StoryFailure.other("the answer finished before it was under way") }
                 transcript().readerScrolled()
                 transcript().scrollContent(by: -away)
             }
@@ -134,3 +143,4 @@ final class MessageRailTracksReader: ChatStoryline {
         }
     }
 }
+

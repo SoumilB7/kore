@@ -119,15 +119,23 @@ struct ChatView: View {
                 }
             }
             // A come reminder's dot at the top of the right side, by the message rail; one still to
-            // come says when, over the transcript's top, taking no clicks but its Clear's.
+            // come says when, over the transcript's top, taking no clicks but its Clear's. Over the
+            // transcript, never in it: each fades on its own, and nothing of the transcript's
+            // layout or scroll moves as they come and go (an animation over the whole of it moved
+            // a reader's place by thousands of points mid-answer, MessageRailTracksReader).
             .overlay(alignment: .topTrailing) {
-                if let active { ReminderDot(chat: active).padding(.top, Space.sm).padding(.trailing, Space.sm) }
+                if let active {
+                    ReminderDot(chat: active).padding(.top, Space.sm).padding(.trailing, Space.sm)
+                        .animation(Motion.fade, value: active.reminderDue)
+                }
             }
             .overlay(alignment: .top) {
-                if let active { ReminderBanner(chat: active).padding(.top, Space.sm) }
+                if let active {
+                    ReminderBanner(chat: active).padding(.top, Space.sm)
+                        .animation(Motion.fade, value: active.reminder == nil)
+                        .animation(Motion.fade, value: active.reminderDue)
+                }
             }
-            .animation(Motion.fade, value: active?.reminderDue)
-            .animation(Motion.fade, value: active?.reminder == nil)
             .onDrop(of: [.fileURL], delegate: ImportDrop(state: chat.importer, offered: Self.offersImport(chat)) { openImport(chat, file: $0) })
             VStack(spacing: Space.lg) {
                 ApprovalsView(chat: chat, maxHeight: height.value > 0 ? height.value / 2 : .infinity) { composerFocused = $0 }
@@ -138,9 +146,6 @@ struct ChatView: View {
                 }
                 if chat.controls.planning {
                     PlanAllowLine(chat: chat)
-                }
-                if chat.timerOffered, ChatPlaces.shared.replica(chat) == nil {
-                    SetTimerLine(chat: chat, window: window)
                 }
                 if let line = chat.rollbackOrphansLine {
                     RollbackOrphansLine(chat: chat, line: line)
@@ -154,6 +159,17 @@ struct ChatView: View {
                         // Hidden under another tab, it takes no focus.
                         .disabled(active == nil)
                 }
+            }
+            // The offer to set a timer, just over the composer's lines: over the transcript's foot,
+            // so the transcript keeps its size as it comes and goes.
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .bottomLeading) {
+                    if chat.timerOffered, ChatPlaces.shared.replica(chat) == nil {
+                        SetTimerLine(chat: chat, window: window)
+                    }
+                }
+                .alignmentGuide(.top) { $0[.bottom] + Space.lg }
+                .animation(Motion.fade, value: chat.timerOffered)
             }
             .padding(.horizontal, column.composerPadding)
             .padding(.bottom, Space.xxxl)
