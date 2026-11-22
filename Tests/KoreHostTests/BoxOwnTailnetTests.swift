@@ -88,8 +88,10 @@ struct BoxOwnTailnetTests {
         return rig
     }
 
-    func until(_ what: String, _ condition: () -> Bool) async {
-        let end = ContinuousClock.now + .seconds(5)
+    /// Waits for `condition` (yielding, never sleeping); the bound only ends a wait that never
+    /// would, so a busy machine's slowness never fails it.
+    func until(_ what: String, within: Duration = .seconds(60), _ condition: () -> Bool) async {
+        let end = ContinuousClock.now + within
         while !condition(), ContinuousClock.now < end { await Task.yield() }
         #expect(condition(), "\(what)")
     }
@@ -217,6 +219,38 @@ struct BoxOwnTailnetTests {
         }
         #expect(starts.withLock { $0.count } == 2, "Kore's own wasn't started again")
         #expect(rig.host.net?.listening == true && rig.host.net?.userspace == true)
+    }
+
+    /// A listen its helper ended is closed by its thread; the daemon leaving after it never shuts
+    /// that number down: by then it can be any other socket's (another suite's links ended with no
+    /// `bye` while this one ran beside them, more often the busier the machine).
+    @Test func aListenItsHelperEndedIsNeverShutAfterItsClose() async throws {
+        let calls = Mutex<[ObjectIdentifier: [String]]>([:])
+        HostNet.handoffCalls = { listen, call in calls.withLock { $0[listen, default: []].append(call) } }
+        defer { HostNet.handoffCalls = { _, _ in } }
+        let starts = Mutex<[HandoffTailnet]>([])
+        let box = BoxTailnet(
+            installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
+            start: { _, _ in
+                let own = try HandoffTailnet()
+                starts.withLock { $0.append(own) }
+                return (own, { !own.dead }, {})
+            }, key: { Data(repeating: 7, count: 32) })
+        let rig = try rig(box)
+        defer { rig.finish() }
+        rig.host.ownRestartWaits = [0]
+        try rig.host.start()
+        await until("listening on Kore's own") { rig.host.net?.listening == true && rig.host.net?.userspace == true }
+        // The helper gone: its listen ends on its thread, the daemon leaves it and starts another.
+        try #require(starts.withLock { $0.first }).die()
+        await until("started again after leaving the first") {
+            starts.withLock { $0.count } == 2 && calls.withLock { $0.values.contains { $0.contains("close") } }
+        }
+        let made = calls.withLock { $0 }
+        for (_, seq) in made {
+            let shutAfterClose = seq.firstIndex(of: "close").map { seq[$0...].contains("shutdown") } ?? false
+            #expect(!shutAfterClose, "\(seq)")
+        }
     }
 
     /// A signed-in node's key running out is a sign-out, said when it happens (no polling).

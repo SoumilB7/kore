@@ -24,9 +24,15 @@ package final class PipeBroker: @unchecked Sendable {
     package let path: String
     package let token: String
     private let listener: Int32
+    /// Its listening socket's descriptor (tests).
+    package var descriptor: Int32 { listener }
     private let open: Open
     private let lock = NSLock()
     private var closed = false
+    /// Its thread polls and accepts on `listener`: the thread closes it as it ends, never `close`
+    /// beside it (that number could be another socket's by the thread's next poll).
+    private var serving = false
+    private var released = false
 
     /// The reply's size at most, and the request's.
     static let replyMax = 4096
@@ -61,28 +67,49 @@ package final class PipeBroker: @unchecked Sendable {
 
     /// Serves asks on its own thread, one at a time, until `close` or `idle` without one.
     package func start(idle: TimeInterval = 60) {
+        let go = lock.withLock { () -> Bool in
+            guard !closed else { return false }
+            serving = true
+            return true
+        }
+        guard go else { return }
         let thread = Thread { [self] in serve(idle: idle) }
         thread.name = "kore.pipe.broker"
         thread.start()
     }
 
+    /// No more asks: the socket file goes now; the listener with its thread (within its poll), or
+    /// now when none serves it.
     package func close() {
         let first = lock.withLock { () -> Bool in
             defer { closed = true }
             return !closed
         }
         guard first else { return }
-        _ = Glibcish.close(listener)
         unlink(path)
+        if lock.withLock({ !serving }) { release() }
+    }
+
+    /// The listener closes once.
+    private func release() {
+        let now = lock.withLock { () -> Bool in
+            defer { released = true }
+            return !released
+        }
+        if now { _ = Glibcish.close(listener) }
     }
 
     private func serve(idle: TimeInterval) {
-        defer { close() }
+        defer {
+            close()
+            release()
+        }
         var end = Date().addingTimeInterval(idle)
         while Date() < end {
             if lock.withLock({ closed }) { return }
             var fd = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
             guard poll(&fd, 1, 500) > 0 else { continue }
+            if lock.withLock({ closed }) { return }
             let client = Sockets.accept(listener)
             guard client >= 0 else { continue }
             // Another user's process never gets as far as asking.

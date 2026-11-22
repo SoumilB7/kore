@@ -265,7 +265,9 @@ struct BoxTailnetDaemonTests {
         return rig
     }
 
-    func until(_ what: String, within: Duration = .seconds(5), _ condition: () -> Bool) async {
+    /// Waits for `condition` (yielding, never sleeping); the bound only ends a wait that never
+    /// would, so a busy machine's slowness never fails it.
+    func until(_ what: String, within: Duration = .seconds(60), _ condition: () -> Bool) async {
         let end = ContinuousClock.now + within
         while !condition(), ContinuousClock.now < end { await Task.yield() }
         #expect(condition(), "\(what)")
@@ -316,7 +318,7 @@ struct BoxTailnetDaemonTests {
         SocketEnd.start(mine, owed: Data("bye quit".utf8), wait: .seconds(30))
         try rig.host.setNet(false)
         try rig.host.setNet(true)
-        await until("stopped and started again", within: .seconds(10)) { order.withLock { $0.count } == 3 }
+        await until("stopped and started again") { order.withLock { $0.count } == 3 }
         #expect(order.withLock { $0 } == ["start", "stop", "start"])
     }
 
