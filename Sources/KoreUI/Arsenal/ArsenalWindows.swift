@@ -43,7 +43,9 @@ package enum ArsenalWindows {
     }
 
     /// The folder `path` names on the box (`~` and `~/x` as its home), or why a chat can't open
-    /// there now: not connected, not a folder it serves (or one inside), not there, a file.
+    /// there now: not connected, not there, a file, not a folder it serves. Only a served folder
+    /// itself, as the box's `chat.new` takes one (a folder inside one opened a window whose chat
+    /// could never start: "that folder isn't on <box>", 2026-11-29).
     /// Answered by one-level looks, never a walk of the folder (`fs.count` tallied a whole home:
     /// past `chat.new`'s wait).
     package static var boxReady: @MainActor (_ alias: String, _ path: String) async -> Result<String, ArsenalRefusal> = { alias, path in
@@ -63,13 +65,23 @@ package enum ArsenalWindows {
             guard case .success(let home) = await box.list(nil, hidden: false), home.path.hasPrefix("/") else { return .failure(missing) }
             path = LinkFiles.normalised(home.path + path.dropFirst())
         }
-        // As the box takes a chat's folder: one it serves, or inside one.
-        guard await box.listFolders().contains(where: { LinkFiles.inside(path, $0.path) }) else { return .failure(missing) }
-        switch await box.list(path, hidden: false) {
-        case .success: return .success(path)
-        case .failure(let why) where why.message == LinkFiles.notFolder: return .failure(.init("\(given) on \(name) is a file, not a folder."))
-        case .failure: return .failure(missing)
+        let folders = await box.listFolders()
+        // Inside a served one it's listed (or said to be a file); anywhere else, not there for Kore.
+        if folders.contains(where: { LinkFiles.inside(path, $0.path) }) {
+            switch await box.list(path, hidden: false) {
+            case .success: break
+            case .failure(let why) where why.message == LinkFiles.notFolder: return .failure(.init("\(given) on \(name) is a file, not a folder."))
+            case .failure: return .failure(missing)
+            }
         }
+        // As the box takes a chat's folder: one it serves, that very folder.
+        guard folders.contains(where: { LinkFiles.normalised($0.path) == path }) else { return .failure(notServed(given, name)) }
+        return .success(path)
+    }
+
+    /// A folder the box doesn't serve itself: its chats can't start there.
+    package static func notServed(_ given: String, _ name: String) -> ArsenalRefusal {
+        .init("\(given) isn't a folder \(name) serves.")
     }
 
     /// The line a box chat's tools give when the Mac isn't there, said here of a box.

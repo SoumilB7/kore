@@ -35,13 +35,18 @@ enum AgentReads {
     }
 
     /// The open chats a caller may read, window by window, tab order: those in the folder of the
-    /// caller's own chat, and those whose own access is above Off. A caller outside Kore's chats
-    /// has no folder, so only the second.
+    /// caller's own chat, those it opened (or its chats did) in another folder's window, a box's
+    /// too (`kore new --folder`: its Arsenal is off, but it's the caller's to follow; they were
+    /// in no list, 2026-11-29), and those whose own access is above Off. A caller outside Kore's
+    /// chats has no folder and opened none, so only the last.
     static func readable(own: String?) -> [Chat] {
-        let home = own.flatMap { chatsByID()[$0] }.flatMap(workspace(of:))?.folder.standardizedFileURL.path
+        let caller = own.flatMap { chatsByID()[$0] }
+        let home = caller.flatMap(workspace(of:))?.folder.standardizedFileURL.path
         return workspaces().flatMap { w -> [Chat] in
             let same = w.folder.standardizedFileURL.path == home
-            return LinkSnapshot.chats(w).filter { same || AgentGrants.tier(chat: $0.id.uuidString) != .off }
+            return LinkSnapshot.chats(w).filter { chat in
+                same || AgentGrants.tier(chat: chat.id.uuidString) != .off || caller.map { chat !== $0 && chat.arsenalStarted(by: $0) } == true
+            }
         }
     }
 

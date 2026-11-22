@@ -1133,7 +1133,8 @@ package final class Chat: Identifiable {
     /// compaction, or a /compact, is done at once.
     @discardableResult
     package func sendFromLink(
-        _ text: String, files: [URL] = [], note: String? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
+        _ text: String, files: [URL] = [], note: String? = nil, giveBack: Bool = true,
+        started: (@MainActor (Error?) -> Void)? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) -> Bool {
         guard !closed, !accountRestartPending else { return false }
         // From the owner's phone, or another chat's agent (`arsenalSend` says which chat after).
@@ -1164,7 +1165,7 @@ package final class Chat: Identifiable {
             return true
         }
         cancelContinue()
-        deliver(text, sent, note: note, done: done)
+        deliver(text, sent, note: note, giveBack: giveBack, started: started, done: done)
         return true
     }
 
@@ -1199,10 +1200,12 @@ package final class Chat: Identifiable {
     /// Messages waiting while a turn runs.
     package var queuedCount: Int { waitingOrder.count }
 
-    /// Sends a message the composer has given up (or Kore's own "Continue").
+    /// Sends a message the composer has given up (or Kore's own "Continue"). `giveBack` false: one
+    /// that doesn't go isn't put in the composer (another chat's agent sent it, and is told why:
+    /// the owner never finds an agent's text waiting there for him to send).
     private func deliver(
         _ text: String, _ sent: [Attachment], id given: String? = nil, queued forced: String?? = nil, note: String? = nil,
-        done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
+        giveBack: Bool = true, started: (@MainActor (Error?) -> Void)? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) {
         let done = done.map(CallOnce.init)
         guard !closed, !accountRestartPending else {
@@ -1252,19 +1255,23 @@ package final class Chat: Identifiable {
         engine.chain(after: engine.sending, epoch) { [self] in
             do {
                 if let error = await launchCLI() {
+                    started?(error)
                     done?(.failure(error))
                     guard currentWork(epoch), !Task.isCancelled else { return }
-                    // Never sent: the message goes back to the composer, for a send that tries again.
+                    // Never sent: the message goes back to the composer, for a send that tries again
+                    // (an agent's: to its sender, as the refusal).
                     if let queued {
                         dispatch(.queuedMessage(id: queued, .dropped))
                     } else {
                         transcriptView.sending(false)
                         status.setRunning(false)
-                        giveBackToComposer(text, sent, id: id)
+                        if giveBack { giveBackToComposer(text, sent, id: id) }
                     }
-                    fail("Not sent: \(provider.name) didn't start (\(Self.reason(error))). The message is back in the composer.")
+                    fail("Not sent: \(provider.name) didn't start (\(Self.reason(error))). " + (giveBack ? "The message is back in the composer." : "The chat that sent it was told."))
                     return
                 }
+                // Its CLI is up: the message goes now (or when the network's back).
+                started?(nil)
                 guard currentWork(epoch), !Task.isCancelled else { return }
                 if queued == nil, !services.isOnline {
                     dispatch(.notice("Offline: this sends when the network is back"))
@@ -1306,8 +1313,8 @@ package final class Chat: Identifiable {
                 } else {
                     transcriptView.sending(false)
                     status.setRunning(false)
-                    giveBackToComposer(text, sent, id: id)
-                    fail("Not sent: \(Self.reason(error)). The message is back in the composer.")
+                    if giveBack { giveBackToComposer(text, sent, id: id) }
+                    fail("Not sent: \(Self.reason(error)). " + (giveBack ? "The message is back in the composer." : "The chat that sent it was told."))
                 }
             }
         }
@@ -2323,7 +2330,7 @@ package struct CallRefusal: LocalizedError, CustomStringConvertible {
 
 /// A forwarded send's answer, given once: a send whose work ended without one (its chat started
 /// again, or closed) answers that it didn't go.
-private final class CallOnce: @unchecked Sendable {
+final class CallOnce: @unchecked Sendable {
     private var done: (@MainActor (Result<Bool, Error>) -> Void)?
 
     init(_ done: @escaping @MainActor (Result<Bool, Error>) -> Void) { self.done = done }

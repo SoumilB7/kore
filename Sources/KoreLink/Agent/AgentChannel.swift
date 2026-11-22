@@ -643,10 +643,7 @@ package final class AgentChannel {
             fail(client, id, .limit, "\(Self.sendsPerMinute) messages a minute at most: " + Self.freesUp(free))
             return chat.id.uuidString
         }
-        // Spent only by a message the chat takes.
-        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: reportTo(args, client))
-        if case .success = outcome { _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take() }
-        done(outcome, chat, client, id)
+        delivered(chat, text, lead: "", spend: true, named: false, reportTo: reportTo(args, client), client, id)
         return chat.id.uuidString
     }
 
@@ -797,11 +794,8 @@ package final class AgentChannel {
     }
 
     /// The woken chat's message, under `chat.send`'s rules for this caller now (its reach, its
-    /// limit), answered when the CLI has it: a CLI that didn't start says why, and the message
-    /// is back in the chat's composer, never lost without a word.
+    /// limit), answered when the CLI has it: a CLI that didn't start says why (`delivered`).
     private func sendWoken(_ chat: Chat, opened: Bool, text: String, report: Bool, _ client: Client, _ id: String) {
-        let chatId = chat.id.uuidString
-        let short = AgentReads.short(chatId)
         let title = "\u{201C}\(AgentReads.title(chat.title))\u{201D}"
         let lead = opened ? "Opened \(title). " : ""
         // Opened, it must be one this caller reads and drives, as `chat.send` would find it.
@@ -812,6 +806,20 @@ package final class AgentChannel {
         if let free = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].nextFree() {
             return fail(client, id, .limit, lead + "\(Self.sendsPerMinute) messages a minute at most: " + Self.freesUp(free))
         }
+        delivered(chat, text, lead: lead, spend: true, reportTo: report ? callerChat(client)?.id : nil, client, id)
+    }
+
+    /// `text` sent to `chat` as the composer sends it, answered once its CLI has it, or with why
+    /// it didn't go (a CLI that couldn't start: its refusal, the message never left in the chat's
+    /// composer), or at `wakePatience` that it's still starting. `spend`: a taken one counts
+    /// against the caller's sends a minute.
+    /// `named`: the answer carries the chat's short id (a chat it opened or woke; not one that was open).
+    /// `reportTo`: the chat told once this one's work on it ends (`arsenalReportDone`).
+    private func delivered(
+        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, reportTo: UUID?, _ client: Client, _ id: String
+    ) {
+        let chatId = chat.id.uuidString
+        let short = AgentReads.short(chatId)
         let queued = chat.status.isRunning
         let once = WakeAnswer()
         let answer: @MainActor (Result<String, WakeRefusal>) -> Void = { [weak self, weak client] outcome in
@@ -820,19 +828,20 @@ package final class AgentChannel {
             once.patience?.cancel()
             guard let self, let client else { return }
             switch outcome {
-            case .success(let said): self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: lead + said, short: short)))
-            case .failure(let refusal): self.fail(client, id, refusal.code, lead + refusal.text)
+            case .success(let said): self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: lead + said, short: named ? short : nil)))
+            case .failure(let refusal):
+                // A chat it just opened stays open: its id, to close it.
+                self.fail(client, id, refusal.code, lead + refusal.text + (opened && refusal.code != .noChat ? " It's open as \(short) (kore_close closes it)." : ""))
             }
         }
-        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: report ? callerChat(client)?.id : nil) { taken in
+        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: reportTo) { taken in
             switch taken {
             case .success: answer(.success(queued ? "Queued: it goes when the turn running there ends." : "Sent."))
             case .failure(let error):
                 if AgentReads.chatsByID()[chatId] == nil {
                     answer(.failure(WakeRefusal(code: .noChat, text: "It closed before its CLI took the message: not sent.")))
                 } else {
-                    let back = queued ? "" : " The message is back in its composer."
-                    answer(.failure(WakeRefusal(code: .refused, text: "Not sent: \(chat.provider.name) couldn't take it (\(Chat.reason(error))).\(back)")))
+                    answer(.failure(WakeRefusal(code: .refused, text: "Not sent: \(chat.provider.name) couldn't take it (\(Chat.reason(error))).")))
                 }
             }
         }
@@ -841,7 +850,7 @@ package final class AgentChannel {
             answer(.failure(WakeRefusal(code: .refused, text: refusal.message)))
         case .success:
             // Spent only by a message the chat takes.
-            _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take()
+            if spend { _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take() }
             guard !once.answered else { return }
             once.patience = Task { @MainActor in
                 try? await Task.sleep(for: Self.wakePatience)
@@ -1163,14 +1172,14 @@ package final class AgentChannel {
     /// A new chat's answer: counted, its first message sent, its short id back.
     private func made(_ chat: Chat, _ lead: String, _ args: AgentArgs, _ client: Client, _ id: String) -> String {
         spentNew(chat, client)
-        var message = lead + grouped(chat, args, client)
-        if let text = args.text, !text.isEmpty {
-            switch chat.arsenalSend(text, from: callerName(client), reportTo: reportTo(args, client)) {
-            case .success: message += " Sent."
-            case .failure(let refusal): message += " " + refusal.message
-            }
-        }
+        let message = lead + grouped(chat, args, client)
         let chatId = chat.id.uuidString
+        // Its first message: answered once its CLI has it, or with why not (a box that won't
+        // start it), never "Sent." before it went.
+        if let text = args.text, !text.isEmpty {
+            delivered(chat, text, lead: message + " ", spend: false, opened: true, reportTo: reportTo(args, client), client, id)
+            return chatId
+        }
         send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: message, short: AgentReads.short(chatId))))
         return chatId
     }

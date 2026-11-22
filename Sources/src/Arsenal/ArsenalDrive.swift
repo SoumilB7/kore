@@ -52,9 +52,9 @@ extension Chat {
         arsenalSend(text, from: caller, reportTo: reportTo, done: nil)
     }
 
-    /// `arsenalSend`, and `done` once the CLI has the message or with why it didn't go (`sendFromLink`):
-    /// a chat just woken from History answers its caller only then, so a CLI that doesn't start is
-    /// said, not lost.
+    /// `arsenalSend`, and `done` once its CLI is up to take the message (or the chat took it
+    /// another way), or with why it didn't go: the caller is answered only then, so a CLI that
+    /// doesn't start is said, not lost.
     /// `reportTo`: the chat sending it, told once this chat's work on it ends (`arsenalReportDone`).
     package func arsenalSend(
         _ text: String, from caller: String, reportTo: UUID? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)?
@@ -67,7 +67,20 @@ extension Chat {
         }
         let queued = status.isRunning
         note("Arsenal · sent by \(caller)")
-        guard sendFromLink(text, done: done) else { return .failure(.init("This chat can't take a message right now.")) }
+        // Not taken, it's its sender's to know, never left in this chat's composer for the user.
+        var started: (@MainActor (Error?) -> Void)?
+        var taken: (@MainActor (Result<Bool, Error>) -> Void)?
+        if let done {
+            // Whichever comes first: its CLI up (or not), or the chat taking it another way.
+            let once = CallOnce(done)
+            started = { (error: Error?) in
+                if let error { once(.failure(error)) } else { once(.success(true)) }
+            }
+            taken = { (result: Result<Bool, Error>) in once(result) }
+        }
+        guard sendFromLink(text, giveBack: false, started: started, done: taken) else {
+            return .failure(.init("This chat can't take a message right now."))
+        }
         arsenalReportTo = reportTo
         return .success(queued ? "Queued: it goes when the turn running there ends." : "Sent.")
     }
