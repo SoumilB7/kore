@@ -377,7 +377,9 @@ extension AgentChannelTests.ArsenalParityTests {
         let rows = [rig.macCaller, rig.macTarget].map(\.transcript.entries.count)
         #expect(await call(rig, mac: true, "kore_remind", ["after": "10m", "note": "look"]).ok)
         #expect(await call(rig, mac: true, "kore_remind", ["chat": short(rig.macTarget), "after": "20m"]).ok)
-        #expect(rig.reminders.waiting && rig.reminders.waitsUntil == Self.six.addingTimeInterval(600))
+        // The scheduler still waits, at or before the first one's time (a tab's label may change first).
+        let until = try #require(rig.reminders.waitsUntil)
+        #expect(rig.reminders.waiting && until > Self.six && until <= Self.six.addingTimeInterval(600), "\(until)")
         rig.clock.advance(by: 25 * 60)
         #expect(rig.macCaller.reminderDue && rig.macTarget.reminderDue)
         let listed = data(await call(rig, mac: true, "kore_reminders").text)["reminders"] as? [[String: Any]] ?? []
