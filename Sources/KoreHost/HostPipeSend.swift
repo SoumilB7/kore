@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import KoreNet
 import KoreTrust
 import LinkProtocol
@@ -93,7 +94,7 @@ enum HostPipeProcess {
         process.standardError = errors
         let said = SaidTail()
         errors.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
+            guard let chunk = handle.readNow().chunk else { return }
             if chunk.isEmpty { handle.readabilityHandler = nil } else { said.add(chunk) }
         }
         let status: Int32 = await withCheckedContinuation { done in

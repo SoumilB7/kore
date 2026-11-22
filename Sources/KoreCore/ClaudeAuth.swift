@@ -126,8 +126,8 @@ public enum ClaudeAuth {
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(30), execute: killer)
             // Both pipes drained at once, so a full stderr can't stall the CLI.
-            let errors = Task.detached { err.fileHandleForReading.readDataToEndOfFile() }
-            let output = out.fileHandleForReading.readDataToEndOfFile()
+            let errors = Task.detached { err.fileHandleForReading.readAll().data }
+            let output = out.fileHandleForReading.readAll().data
             let said = await errors.value
             process.waitUntilExit()
             killer.cancel()
@@ -224,11 +224,11 @@ public enum ClaudeAuth {
             process.standardError = stderr
             process.standardInput = input
             stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
+                guard let data = handle.readNow().chunk else { return }
                 if data.isEmpty { handle.readabilityHandler = nil } else { self?.said(data, error: false) }
             }
             stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
+                guard let data = handle.readNow().chunk else { return }
                 if data.isEmpty { handle.readabilityHandler = nil } else { self?.said(data, error: true) }
             }
             process.terminationHandler = { [weak self] process in self?.exited(process.terminationStatus) }

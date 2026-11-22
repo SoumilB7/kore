@@ -35,7 +35,7 @@ enum Git {
             do { try process.run() } catch { return nil }
             ChildReaper.shared.watch(process.processIdentifier)
             // Read before waiting, so a large diff can't fill the pipe and stall git.
-            let data = out.fileHandleForReading.readDataToEndOfFile()
+            let data = out.fileHandleForReading.readAll().data
             process.waitUntilExit()
             ChildReaper.shared.forget(process.processIdentifier)
             return (process.terminationStatus, data)

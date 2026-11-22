@@ -163,7 +163,7 @@ package enum SSHTailnetRoute {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let data = out.fileHandleForReading.readAll().data
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { return nil }
         var host: String?

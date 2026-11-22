@@ -385,7 +385,7 @@ package enum HostService {
         process.standardError = out
         process.standardInput = FileHandle.nullDevice
         do { try process.run() } catch { return HostRan(status: 127, output: "\(error)") }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let data = out.fileHandleForReading.readAll().data
         process.waitUntilExit()
         return HostRan(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
     }

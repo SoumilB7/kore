@@ -98,7 +98,7 @@ package final class ShellRun: @unchecked Sendable {
         let stderr = Pipe()
         process.standardError = stderr
         stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
+            guard let data = handle.readNow().chunk else { return }
             if data.isEmpty { handle.readabilityHandler = nil } else { self?.said(data) }
         }
         process.terminationHandler = { [weak self] process in self?.exited(process.terminationStatus) }

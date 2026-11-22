@@ -280,7 +280,7 @@ private final class Search: @unchecked Sendable {
         let reader = RipgrepReader(search: self)
         let errors = ErrorText()
         err.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
+            guard let data = handle.readNow().chunk else { return }
             if data.isEmpty { handle.readabilityHandler = nil } else { errors.append(data) }
         }
         lock.withLock { self.process = process }
@@ -295,11 +295,8 @@ private final class Search: @unchecked Sendable {
         // One reader, in order, off the concurrency pool (the reads block).
         DispatchQueue.global(qos: .userInitiated).async {
             let output = out.fileHandleForReading
-            while true {
-                let data = output.availableData
-                if data.isEmpty { break }
-                reader.feed(data)
-            }
+            // Its end, or a read that failed, ends the search's output.
+            while case .data(let data) = output.readNow() { reader.feed(data) }
             reader.flush()
             process.waitUntilExit()
             ChildReaper.shared.forget(process.processIdentifier)

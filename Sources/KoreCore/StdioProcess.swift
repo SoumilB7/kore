@@ -86,7 +86,7 @@ package final class StdioProcess: @unchecked Sendable {
         // as long as anything kept this process's objects (two per CLI that had ended, on a box).
         let closedEnds = ends
         stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
+            guard let data = handle.readNow().chunk else { return }
             if data.isEmpty {
                 handle.readabilityHandler = nil
                 Self.closeAfterHandler(handle) { closedEnds.bump() }
@@ -97,7 +97,7 @@ package final class StdioProcess: @unchecked Sendable {
         }
         let (stderrEnded, stderrEnd) = AsyncStream<Void>.makeStream()
         stderrPipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
+            guard let data = handle.readNow().chunk else { return }
             if data.isEmpty {
                 handle.readabilityHandler = nil
                 Self.closeAfterHandler(handle) { closedEnds.bump() }

@@ -313,8 +313,8 @@ extension HostFiles {
                 more = true
                 break
             }
-            let chunk = handle.availableData
-            if chunk.isEmpty { break }
+            // Its end, or a read that failed, ends the search.
+            guard case .data(let chunk) = handle.readNow() else { break }
             pending.append(chunk)
             while let newline = pending.firstIndex(of: 0x0A) {
                 let line = String(decoding: pending[pending.startIndex..<newline], as: UTF8.self)
