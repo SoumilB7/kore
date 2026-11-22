@@ -34,11 +34,10 @@ static int preferences(char *out, size_t size) {
     return snprintf(out, size, "%s/Library/Preferences", user->pw_dir) < (int)size;
 }
 
+/// Its file goes at exit, and nothing else: no call to cfprefsd, which a busy Mac's exit waited
+/// on (the 0.3.11 gate's test run that never reported). One cfprefsd writes later is swept by the
+/// next test process, as a killed one's is.
 static void removeOwn(void) {
-    CFStringRef domain = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
-    ((void (*)(id, SEL, id))objc_msgSend)(own, sel_registerName("removePersistentDomainForName:"), (id)domain);
-    CFRelease(domain);
-    // Emptied, its file stays: it goes too.
     char folder[1024], file[1200];
     if (preferences(folder, sizeof folder) && snprintf(file, sizeof file, "%s/%s.plist", folder, name) < (int)sizeof file) unlink(file);
 }

@@ -476,6 +476,8 @@ package final class HostChat {
     private var waitingFrom: Int?
     private var waitingReset = false
     private var waitingQueued = false
+    /// Streaming text clients were sent that isn't on disk yet (it goes there once done).
+    private var unwritten: Set<String> = []
 
     private func changed(_ chat: Chat, from: Int, reset: Bool) {
         if txFollowed { return project(chat, from: from, reset: reset) }
@@ -526,6 +528,11 @@ package final class HostChat {
         // Messages still waiting die with the CLI: dropped, each back to whoever sent it.
         chat.dropQueued()
         projectWaiting(chat)
+        // Text still streaming goes to the log as clients were last sent it: a stop mid-answer
+        // (an update's restart) never loses what was shown.
+        let open = stored.filter { unwritten.contains($0.id) }
+        if !open.isEmpty { write(open.map { LogLine(e: $0, files: storedFiles[$0.id]) }, reset: false) }
+        unwritten = []
         // A turn its CLI takes along ends here, so no client keeps it running.
         if chat.isBusy { stream.add(.turnFinished(nil, .interrupted, duration: nil), by: nil) }
         // Its background commands end with it, as a CLI's exit ends them: none shows running for
@@ -925,7 +932,7 @@ package final class HostChat {
         var removed: [String] = []
         var order: [String]?
         if reset {
-            (stored, index, storedFiles) = ([], [:], files)
+            (stored, index, storedFiles, unwritten) = ([], [:], files, [])
             for e in made { upsert(e) }
             upserts = made
             lines = [LogLine(reset: true)] + made.map(line)
@@ -942,7 +949,12 @@ package final class HostChat {
                 upserts.append(e)
                 // Streaming text goes to disk once it's done (the event log has every piece).
                 if let kept = files[e.id] { storedFiles[e.id] = kept }
-                if e.done || ![.answer, .thinking, .plan].contains(e.kind) { lines.append(line(e)) }
+                if e.done || ![.answer, .thinking, .plan].contains(e.kind) {
+                    lines.append(line(e))
+                    unwritten.remove(e.id)
+                } else {
+                    unwritten.insert(e.id)
+                }
             }
             if stored[kept...].map(\.id) != ids {
                 // Something went in above the end (a peer's message, a mode line): the order again.

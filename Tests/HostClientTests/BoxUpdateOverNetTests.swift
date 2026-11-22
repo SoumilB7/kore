@@ -16,8 +16,10 @@ struct BoxUpdateOverNetTests {
 
     private func defaults() throws -> UserDefaults { try #require(UserDefaults(suiteName: "boxupdnet-\(UUID().uuidString)")) }
 
+    // Its own box name: another suite's live link to "mybox" (HostConnection.live, process-wide)
+    // words a dead SSH as "connected" (0.3.11 gate-like runs).
     private func linked(version: String, caps: [String], sent: Sent) -> BoxUpdates.Box {
-        BoxUpdates.Box(alias: "mybox", version: version, caps: caps, working: false, send: { data in
+        BoxUpdates.Box(alias: "upnet-box", version: version, caps: caps, working: false, send: { data in
             if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { sent.messages.append(object) }
             return true
         })
@@ -38,7 +40,7 @@ struct BoxUpdateOverNetTests {
         list.appVersion = { mine }
         list.updateTick = .milliseconds(10)
         list.patience = .milliseconds(200)
-        list.add("mybox")
+        list.add("upnet-box")
         return list
     }
 
@@ -52,17 +54,17 @@ struct BoxUpdateOverNetTests {
         updates.latest = "0.3.10"
         let box = linked(version: "0.3.9", caps: [UpdateWire.cap], sent: sent)
         let list = try list(fake, box: box, updates: updates)
-        let pressed = Task { await list.act(.updateAnyway, on: "mybox") }
+        let pressed = Task { await list.act(.updateAnyway, on: "upnet-box") }
         #expect(await until { sent.messages.contains { $0["t"] as? String == UpdateWire.update } })
         let asked = try #require(sent.messages.first { $0["t"] as? String == UpdateWire.update })
         #expect(asked["version"] as? String == "0.3.10")
-        #expect(list.box("mybox")?.status == .working("Updating mybox to 0.3.10…"))
+        #expect(list.box("upnet-box")?.status == .working("Updating upnet-box to 0.3.10…"))
         // The box takes it and comes back on 0.3.10: the line moves on, and SSH was never tried.
-        updates.answered("mybox", UpdateWire.Result(id: asked["id"] as? String ?? "", outcome: .started, line: "updating"))
+        updates.answered("upnet-box", UpdateWire.Result(id: asked["id"] as? String ?? "", outcome: .started, line: "updating"))
         updates.linkedUp(linked(version: "0.3.10", caps: [UpdateWire.cap], sent: sent))
         #expect(fake.calls.isEmpty, "the update over KoreNet tried SSH: \(fake.calls)")
         await pressed.value
-        #expect(list.box("mybox")?.status != .working("Updating mybox to 0.3.10…"))
+        #expect(list.box("upnet-box")?.status != .working("Updating upnet-box to 0.3.10…"))
         // Nor the look after it: linked on KoreNet, nothing goes over SSH.
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
@@ -74,16 +76,16 @@ struct BoxUpdateOverNetTests {
         let updates = BoxUpdates(defaults: try defaults())
         updates.latest = "0.3.10"
         let list = try list(fake, box: linked(version: "0.3.9", caps: [UpdateWire.cap], sent: sent), updates: updates)
-        let pressed = Task { await list.act(.updateAnyway, on: "mybox") }
+        let pressed = Task { await list.act(.updateAnyway, on: "upnet-box") }
         #expect(await until { sent.messages.contains { $0["t"] as? String == UpdateWire.update } })
-        updates.answered("mybox", UpdateWire.Result(id: "x", outcome: .failed, line: "no room for it"))
+        updates.answered("upnet-box", UpdateWire.Result(id: "x", outcome: .failed, line: "no room for it"))
         await pressed.value
-        #expect(list.box("mybox")?.status == .failed("mybox didn't update · no room for it", .update))
+        #expect(list.box("upnet-box")?.status == .failed("upnet-box didn't update · no room for it", .update))
         #expect(fake.calls.isEmpty)
     }
 
     /// This Kore before its release, the box taking no push: nothing to take over KoreNet, and
-    /// linked there it never goes over SSH: one plain line, never "Can't reach mybox".
+    /// linked there it never goes over SSH: one plain line, never "Can't reach upnet-box".
     @Test func beforeTheReleaseALinkedBoxSaysWhyPlainly() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }
@@ -91,10 +93,10 @@ struct BoxUpdateOverNetTests {
         let updates = BoxUpdates(defaults: try defaults())
         updates.latest = "0.3.9"
         let list = try list(fake, box: linked(version: "0.3.9", caps: [UpdateWire.cap], sent: sent), updates: updates)
-        await list.act(.updateAnyway, on: "mybox")
+        await list.act(.updateAnyway, on: "upnet-box")
         #expect(!sent.messages.contains { $0["t"] as? String == UpdateWire.update })
         #expect(fake.calls.isEmpty, "linked on KoreNet, SSH was tried: \(fake.calls)")
-        #expect(list.box("mybox")?.status == .failed("mybox updates over KoreNet once Kore 0.3.10 is released", .tryAgain))
+        #expect(list.box("upnet-box")?.status == .failed("upnet-box updates over KoreNet once Kore 0.3.10 is released", .tryAgain))
     }
 
     /// A box that isn't linked on KoreNet: SSH, the fallback, as before. One linked there whose
@@ -106,14 +108,14 @@ struct BoxUpdateOverNetTests {
         let updates = BoxUpdates(defaults: try defaults())
         updates.latest = "0.3.10"
         let apart = try list(fake, box: nil, updates: updates)
-        await apart.act(.updateAnyway, on: "mybox")
+        await apart.act(.updateAnyway, on: "upnet-box")
         #expect(!fake.calls.isEmpty)
-        if case .failed(let line, _)? = apart.box("mybox")?.status { #expect(line.hasPrefix("Can't reach mybox"), "\(line)") } else { Issue.record("not failed") }
+        if case .failed(let line, _)? = apart.box("upnet-box")?.status { #expect(line.hasPrefix("Can't reach upnet-box"), "\(line)") } else { Issue.record("not failed") }
         let before = fake.calls.count
         let linkedList = try list(fake, box: linked(version: "0.3.9", caps: [], sent: sent), updates: updates)
-        await linkedList.act(.updateAnyway, on: "mybox")
+        await linkedList.act(.updateAnyway, on: "upnet-box")
         #expect(fake.calls.count == before, "\(fake.calls)")
-        #expect(linkedList.box("mybox")?.status == .failed("mybox's kore-host is too old to update over KoreNet", .tryAgain))
+        #expect(linkedList.box("upnet-box")?.status == .failed("upnet-box's kore-host is too old to update over KoreNet", .tryAgain))
         #expect(sent.messages.isEmpty)
     }
 
@@ -181,12 +183,12 @@ struct BoxUpdateOverNetTests {
             #expect(platform == "linux-x86_64")
             return (build, true)
         }
-        let pressed = Task { await list.act(.updateAnyway, on: "mybox") }
+        let pressed = Task { await list.act(.updateAnyway, on: "upnet-box") }
         #expect(await until { sent.messages.contains { $0["t"] as? String == UpdateWire.push } })
         let push = try #require(sent.messages.first { $0["t"] as? String == UpdateWire.push })
         #expect(push["version"] as? String == "0.3.10" && push["commit"] as? String == String(repeating: "c", count: 40) && push["downgrade"] == nil)
         #expect(!sent.messages.contains { $0["t"] as? String == UpdateWire.update })
-        #expect(list.box("mybox")?.status == .working("Updating mybox to 0.3.10…"))
+        #expect(list.box("upnet-box")?.status == .working("Updating upnet-box to 0.3.10…"))
         let id = try #require(push["id"] as? String)
         // The box asks for its platform's build: two pieces, the first with the file's SHA-256.
         let first = await updates.pushPiece(UpdateWire.Get(id: id, name: "kore-host-linux-x86_64", offset: 0))
@@ -200,7 +202,7 @@ struct BoxUpdateOverNetTests {
         #expect(await updates.pushPiece(UpdateWire.Get(id: "other", name: "kore-host-linux-x86_64", offset: 0)).total == 0)
         #expect(fake.calls.isEmpty, "the push tried SSH: \(fake.calls)")
         // It restarts on 0.3.10: the line moves on, the build got for it goes.
-        updates.answered("mybox", UpdateWire.Result(id: id, outcome: .started, line: "updating to 0.3.10"))
+        updates.answered("upnet-box", UpdateWire.Result(id: id, outcome: .started, line: "updating to 0.3.10"))
         updates.linkedUp(linked(version: "0.3.10", caps: [UpdateWire.cap, UpdateWire.pushCap], sent: sent))
         await pressed.value
         #expect(!FileManager.default.fileExists(atPath: build.path))
@@ -217,29 +219,29 @@ struct BoxUpdateOverNetTests {
         updates.latest = "0.3.9"
         let list = try list(fake, box: linked(version: "0.3.11", caps: [UpdateWire.cap, UpdateWire.pushCap], sent: sent), updates: updates)
         list.pushBinary = { _ in throw CocoaError(.fileNoSuchFile) }
-        await list.act(.updateAnyway, on: "mybox")
+        await list.act(.updateAnyway, on: "upnet-box")
         #expect(sent.messages.isEmpty)
-        #expect(list.box("mybox")?.status == .failed("mybox has kore-host 0.3.11, newer than this Mac's 0.3.10", .updateOlder("0.3.10")))
+        #expect(list.box("upnet-box")?.status == .failed("upnet-box has kore-host 0.3.11, newer than this Mac's 0.3.10", .updateOlder("0.3.10")))
         #expect(BoxFix.updateOlder("0.3.10").title == "Put 0.3.10 there")
-        let picked = Task { await list.act(.updateOlder("0.3.10"), on: "mybox") }
+        let picked = Task { await list.act(.updateOlder("0.3.10"), on: "upnet-box") }
         #expect(await until { sent.messages.contains { $0["t"] as? String == UpdateWire.push } })
         #expect(sent.messages.first { $0["t"] as? String == UpdateWire.push }?["downgrade"] as? Bool == true)
-        updates.answered("mybox", UpdateWire.Result(id: "x", outcome: .failed, line: "no room"))
+        updates.answered("upnet-box", UpdateWire.Result(id: "x", outcome: .failed, line: "no room"))
         await picked.value
         #expect(fake.calls.isEmpty)
     }
 
     @Test func aStoppedCopyOnKoreNetWithoutPipesSaysToUpdate() {
-        var box = SyncBox.via("/usr/bin/false", alias: "mybox", base: nil)
-        box.pipe = SyncBox.PipeLink(usable: { false }, eCommand: { nil }, needs: { BoxPipe.needsUpdateLine("mybox") })
-        #expect(box.stopped(status: 255, said: "ssh: connect to host 100.91.66.71 port 22: Operation timed out") == BoxPipe.needsUpdateLine("mybox"))
-        #expect(box.stopped(status: 255, said: "Host key verification failed.") == BoxPipe.needsUpdateLine("mybox"))
+        var box = SyncBox.via("/usr/bin/false", alias: "upnet-box", base: nil)
+        box.pipe = SyncBox.PipeLink(usable: { false }, eCommand: { nil }, needs: { BoxPipe.needsUpdateLine("upnet-box") })
+        #expect(box.stopped(status: 255, said: "ssh: connect to host 100.91.66.71 port 22: Operation timed out") == BoxPipe.needsUpdateLine("upnet-box"))
+        #expect(box.stopped(status: 255, said: "Host key verification failed.") == BoxPipe.needsUpdateLine("upnet-box"))
         // Linked on KoreNet without pipes, rsync never gets an SSH: its `-e` ends at once.
         #expect(box.rsyncOptions(false) == ["-e", "/usr/bin/false"])
         // Linked with pipes, or not on KoreNet: as before.
         box.pipe?.needs = { nil }
-        #expect(box.stopped(status: 255, said: "ssh: connect to host 100.91.66.71 port 22: Operation timed out") == "mybox can't be reached over SSH right now")
-        #expect(box.stopped(status: 23, said: "rsync: open \"/x\" failed: Permission denied (13)") == BoxCopyWords.line(.permission, box: "mybox"))
+        #expect(box.stopped(status: 255, said: "ssh: connect to host 100.91.66.71 port 22: Operation timed out") == "upnet-box can't be reached over SSH right now")
+        #expect(box.stopped(status: 23, said: "rsync: open \"/x\" failed: Permission denied (13)") == BoxCopyWords.line(.permission, box: "upnet-box"))
         #expect(box.rsyncOptions(false).first == "-e" && box.rsyncOptions(false) != ["-e", "/usr/bin/false"])
     }
 }
