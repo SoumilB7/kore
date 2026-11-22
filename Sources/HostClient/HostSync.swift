@@ -197,9 +197,12 @@ package struct SyncBox: Sendable {
     /// then always, even where SSH would work), else over its SSH alias. A box with no SSH alias
     /// (claimed over the tailnet) copies only over a pipe. Nil: neither could ever reach it.
     @MainActor package static func box(_ connection: HostConnection) -> SyncBox? {
+        // Linked on KoreNet without pipes, nothing is copied over SSH (the owner, 0.3.10: SSH only
+        // while the link is down): the copy says the box needs an update, and Update goes over KoreNet.
         let link = PipeLink(
             usable: { [weak connection] in connection.map(BoxPipe.usable) ?? false },
             eCommand: { [weak connection] in connection.flatMap(BoxPipe.eCommand) },
+            noWay: { [weak connection] in connection.flatMap(BoxPipe.needsUpdate) },
             needs: { [weak connection] in connection.flatMap(BoxPipe.needsUpdate) })
         let sshAlias = NodeDirectory.isNodeKey(connection.alias) ? NodeDirectory.shared.sshAlias(forKey: connection.alias) : connection.alias
         if let sshAlias, var box = ssh(sshAlias) {
@@ -209,20 +212,19 @@ package struct SyncBox: Sendable {
         guard NodeDirectory.isNodeKey(connection.alias), BoxPipe.missing(connection) == nil else { return nil }
         var box = SyncBox(alias: connection.alias, base: nil, routed: false, program: ["/usr/bin/false"], extra: [])
         box.pipe = link
-        box.pipe?.noWay = { [weak connection] in connection.flatMap(BoxPipe.missing) }
+        box.pipe?.noWay = { [weak connection] in connection.flatMap(BoxPipe.needsUpdate) ?? connection.flatMap(BoxPipe.missing) }
         return box
     }
 
     /// Why a box with no SSH can't be copied with now (its kore-host or rsync serves no pipes).
     @MainActor package var noWay: String? { pipe?.noWay() }
 
-    /// A stopped copy's one line: SSH that didn't answer on a box linked over KoreNet whose
-    /// kore-host serves no pipes says what would carry it (0.3.10: "can't be reached over SSH"
-    /// with the box linked); anything else as `BoxCopyWords` says it.
+    /// A stopped copy's one line: on a box linked over KoreNet whose kore-host serves no pipes
+    /// nothing went (never SSH then), so what would carry it (0.3.10: "can't be reached over
+    /// SSH" with the box linked); anything else as `BoxCopyWords` says it.
     @MainActor package func stopped(status: Int32, said: String) -> String {
-        let why = BoxCopyWords.why(status: status, said: said)
-        if why == .unreachable || why == .keyRefused || why == .hostKey, let needs = pipe?.needs() { return needs }
-        return BoxCopyWords.line(why, box: NodeNames.name(alias))
+        if let needs = pipe?.needs() { return needs }
+        return BoxCopyWords.line(BoxCopyWords.why(status: status, said: said), box: NodeNames.name(alias))
     }
 
     /// Whether this spawn would go over a pipe: no SSH master, shell or alias is needed then.
@@ -256,6 +258,8 @@ package struct SyncBox: Sendable {
     @MainActor package func rsyncOptions(_ low: Bool, remoteTimeout: Int? = nil) -> [String] {
         // A pipe that can't be had ends at once: never SSH instead (its alias may name a dead address).
         if let pipe, pipe.usable() { return ["-e", pipe.eCommand() ?? "/usr/bin/false"] }
+        // Linked on KoreNet without pipes: never SSH either (`stopped` says it needs an update).
+        if pipe?.needs() != nil { return ["-e", "/usr/bin/false"] }
         let path = (low ? "nice -n 10 " : "") + "rsync" + (remoteTimeout.map { " --timeout=\($0)" } ?? "")
         return ["-e", sshCommand] + (low || remoteTimeout != nil ? ["--rsync-path=" + path] : [])
     }
@@ -704,7 +708,7 @@ package final class HostSync {
             self.gathered()
         }
         // Over a pipe there's no SSH to hold (and an alias may lead nowhere while KoreNet is up).
-        if heldConnection, !box.overPipe { channel = SyncChannel.open(box, folder: channelFolder) }
+        if heldConnection, !box.overPipe, box.noWay == nil { channel = SyncChannel.open(box, folder: channelFolder) }
         connection.onSync(pair.box) { [weak self] raw in self?.received(raw) }
         connection.onSnapshot(key) { [weak self] in
             // The link came (back): a held connection from before a drop may be dead.

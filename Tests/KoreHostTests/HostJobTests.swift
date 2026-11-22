@@ -133,7 +133,45 @@ struct HostJobTests {
         let env = ["HOME": NSTemporaryDirectory(), "PATH": "/usr/bin:/bin"]
         let said = await HostJobs.script("echo one; echo two >&2; exit 3\n", limit: .seconds(10), environment: env, run: HostJobs.process)
         #expect(said.status == 3 && said.output == "one\ntwo\n")
+        let clock = ContinuousClock()
+        let start = clock.now
         let late = await HostJobs.script("sleep 5\n", limit: .milliseconds(300), environment: env, run: HostJobs.process)
         #expect(late.status == HostJobs.timedOut && late.output.hasSuffix("ran past 1 s"))
+        // Its group went at SIGTERM: no wait for the SIGKILL grace (5 s).
+        #expect(clock.now - start < .seconds(3), "\(clock.now - start)")
+    }
+
+    /// An install's children (here one that ignores SIGTERM and holds stdout) don't keep a job
+    /// past its bound: its whole group goes, 124, the child with it after the grace.
+    @Test func aJobsChildrenGoWithItAtItsBound() async throws {
+        let env = ["HOME": NSTemporaryDirectory(), "PATH": "/usr/bin:/bin"]
+        let clock = ContinuousClock()
+        let start = clock.now
+        let said = await Task.detached {
+            HostJobs.group("/bin/sh", ["-c", "(trap '' TERM; exec sleep 30) & echo child $!; sleep 30"], limit: .milliseconds(300), grace: .milliseconds(300), environment: env)
+        }.value
+        let took = clock.now - start
+        #expect(said.status == HostJobs.timedOut && said.output.hasSuffix("ran past 1 s"), "\(said)")
+        #expect(took < .seconds(3), "\(took)")
+        let child = try #require(said.output.split(separator: "\n").first.flatMap { $0.hasPrefix("child ") ? pid_t($0.dropFirst(6)) : nil })
+        var alive = true
+        for _ in 0..<40 where alive {
+            alive = kill(child, 0) == 0
+            if alive { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        #expect(!alive, "the child outlived its job")
+    }
+
+    /// A job that ends while a child it left holds the pipe: answered then, not when the child ends.
+    @Test func aJobThatEndsIsAnsweredWhileAChildHoldsThePipe() async throws {
+        let env = ["HOME": NSTemporaryDirectory(), "PATH": "/usr/bin:/bin"]
+        let clock = ContinuousClock()
+        let start = clock.now
+        let said = await Task.detached {
+            HostJobs.group("/bin/sh", ["-c", "sleep 30 & echo child $!; exit 0"], limit: .seconds(10), grace: .seconds(5), environment: env)
+        }.value
+        #expect(said.status == 0 && said.output.hasPrefix("child "), "\(said)")
+        #expect(clock.now - start < .seconds(3))
+        if let child = said.output.split(separator: "\n").first.flatMap({ pid_t($0.dropFirst(6)) }) { kill(child, SIGKILL) }
     }
 }

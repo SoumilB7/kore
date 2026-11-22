@@ -394,7 +394,7 @@ struct ChatCopyClientTests {
     func aCopyToABoxOnKoreNetWithoutPipesAndSSHDeadSaysToUpdate(_ provider: String) async throws {
         let b = try await box(syncBox: { root in
             let ssh = root.appendingPathComponent("dead-ssh")
-            try Data("#!/bin/sh\necho 'ssh: connect to host 100.91.66.71 port 22: Operation timed out' >&2\nexit 255\n".utf8).write(to: ssh)
+            try Data("#!/bin/sh\necho \"$@\" >> \"$0.calls\"\necho 'ssh: connect to host 100.91.66.71 port 22: Operation timed out' >&2\nexit 255\n".utf8).write(to: ssh)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
             var box = SyncBox.via(ssh.path, alias: "box", base: nil)
             box.pipe = SyncBox.PipeLink(usable: { false }, eCommand: { nil }, needs: { BoxPipe.needsUpdateLine("box") })
@@ -411,6 +411,9 @@ struct ChatCopyClientTests {
         let said = await m.copies.copy(CopySource(end: .mac(folder), id: Self.session, provider: provider, title: "Repos"), to: b.end)
         #expect(throws: MoveFailure("Couldn't copy the session: " + BoxPipe.needsUpdateLine("box"), nil)) { try said.get() }
         #expect(b.rig.host.chats.isEmpty)
+        // Linked on KoreNet, SSH was never tried (its alias is dead anyway).
+        let calls = (try? String(contentsOf: b.rig.root.appendingPathComponent("dead-ssh.calls"), encoding: .utf8)) ?? ""
+        #expect(calls.isEmpty, "SSH tried beside a live KoreNet link: \(calls)")
     }
 
     /// A chat copied to a box has its wheel in the box window here: its CLI resumes the copy and

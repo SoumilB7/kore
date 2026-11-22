@@ -234,10 +234,12 @@ struct BoxUpdateOverNetTests {
         box.pipe = SyncBox.PipeLink(usable: { false }, eCommand: { nil }, needs: { BoxPipe.needsUpdateLine("mybox") })
         #expect(box.stopped(status: 255, said: "ssh: connect to host 100.91.66.71 port 22: Operation timed out") == BoxPipe.needsUpdateLine("mybox"))
         #expect(box.stopped(status: 255, said: "Host key verification failed.") == BoxPipe.needsUpdateLine("mybox"))
-        // Not SSH's failure: as before.
-        #expect(box.stopped(status: 23, said: "rsync: open \"/x\" failed: Permission denied (13)") == BoxCopyWords.line(.permission, box: "mybox"))
+        // Linked on KoreNet without pipes, rsync never gets an SSH: its `-e` ends at once.
+        #expect(box.rsyncOptions(false) == ["-e", "/usr/bin/false"])
         // Linked with pipes, or not on KoreNet: as before.
         box.pipe?.needs = { nil }
         #expect(box.stopped(status: 255, said: "ssh: connect to host 100.91.66.71 port 22: Operation timed out") == "mybox can't be reached over SSH right now")
+        #expect(box.stopped(status: 23, said: "rsync: open \"/x\" failed: Permission denied (13)") == BoxCopyWords.line(.permission, box: "mybox"))
+        #expect(box.rsyncOptions(false).first == "-e" && box.rsyncOptions(false) != ["-e", "/usr/bin/false"])
     }
 }
