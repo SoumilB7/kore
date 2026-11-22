@@ -697,7 +697,9 @@ package final class HostConnection {
 
     // MARK: The link
 
-    private func dial() {
+    /// `quietly`: a parked link's own try (`parkedRetry`), with no event behind it: the card keeps
+    /// "Can't reach" through it (it said "Reconnecting" for each, every 2 min, once).
+    private func dial(quietly: Bool = false) {
         guard users > 0, transport == nil, !forgotten else { return }
         redial = nil
         parked = false
@@ -721,7 +723,7 @@ package final class HostConnection {
             transport = sshRouter?.sshTransport(for: self) ?? makeTransport?() ?? SSHTransport(alias: alias, grant: grant, command: command)
             route = .ssh(alias: sshAlias, grant: grant)
         }
-        if !ready, phase != .online {
+        if !ready, phase != .online, !quietly {
             let word = route == .net ? "net" : "ssh"
             if trying != route { trying = route }
             if tried.last != word, !tried.contains(word) { tried.append(word) }
@@ -930,7 +932,7 @@ package final class HostConnection {
             redial = Task { [weak self] in
                 await sleep(wait)
                 guard !Task.isCancelled else { return }
-                self?.dial()
+                self?.dial(quietly: true)
             }
             return
         }

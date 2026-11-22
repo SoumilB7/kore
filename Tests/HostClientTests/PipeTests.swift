@@ -42,13 +42,8 @@ final class PipeRig: @unchecked Sendable {
 
     func finish() { try? FileManager.default.removeItem(at: root) }
 
-    /// The built `kore pipe` (`kore-command`, beside the test bundle).
-    static let helper: String? = {
-        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        for _ in 0..<2 { dir = dir.deletingLastPathComponent() }
-        let built = [".build/debug/kore-command", ".build/out/Products/Debug/kore-command"].map { dir.appendingPathComponent($0).path }
-        return built.first { FileManager.default.isExecutableFile(atPath: $0) }
-    }()
+    /// The built `kore pipe` (`kore-command`, beside the test bundle, whatever its scratch path).
+    static let helper: String? = BuiltProducts.path("kore-command")
 
     /// A pipe session to the box, this Mac's end fresh (its handshake to come): the box's end is
     /// proven and served on a thread of its own, as `HostNet` hands it to `HostPipes`.

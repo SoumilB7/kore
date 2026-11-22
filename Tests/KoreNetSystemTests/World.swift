@@ -6,6 +6,7 @@ import KoreTrust
 import LinkProtocol
 import Tailnet
 import Testing
+import KoreTestDefaults
 
 @testable import KoreLink
 @testable import KoreUI
@@ -115,6 +116,9 @@ final class World {
 
     init(_ name: String) {
         self.name = name
+        // Kore's settings in this process's own domain (`KoreTestDefaults`), never one another test
+        // process shares: `cleanDefaults` empties only this world's.
+        precondition(String(cString: kore_test_defaults()).hasPrefix("kore-tests-"), "the test process's defaults are shared")
         Self.cleanDefaults()
         root = scratch(String(name.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(8)))
         clock = VirtualClock(pulse: pulse)
