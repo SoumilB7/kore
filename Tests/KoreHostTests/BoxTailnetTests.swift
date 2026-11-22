@@ -134,6 +134,9 @@ struct BoxTailnetTests {
         #expect(BoxTailnet.arguments(["KORE_HOST_TAILNET_NAME": "kore-test-1731", "KORE_HOST_TAILNET_EPHEMERAL": "1"]) == ["-hostname", "kore-test-1731", "-ephemeral"])
         #expect(BoxTailnet.arguments(["KORE_HOST_TAILNET_NAME": "bad name;rm"], host: "mybox.lan") == ["-hostname", "mybox-kore"])
         #expect(BoxTailnet.arguments([:], host: "Soumil's MacBook Air.local") == ["-hostname", "soumil-s-macbook-air-kore"])
+        // A test daemon's own KoreNet port is the only other one its helper takes.
+        #expect(BoxTailnet.arguments(["KORE_NET_PORT": "50111"], host: "box") == ["-hostname", "box-kore", "-port", "50111"])
+        #expect(BoxTailnet.arguments(["KORE_NET_PORT": "47470"], host: "box") == ["-hostname", "box-kore"])
         #expect(BoxTailnet.forced(["KORE_HOST_TAILNET": "kore"]) && !BoxTailnet.forced([:]))
     }
 
@@ -396,7 +399,10 @@ final class HandoffTailnet: Tailnet, @unchecked Sendable {
     func events() -> AsyncStream<TailnetEvent> { AsyncStream { _ in } }
     /// A copy per listen, as the helper hands a socket of its own each time: the daemon closes
     /// what it was given when that listen ends, and a rebind's listen is never one closed already.
+    /// Every port a listen asked for, in order.
+    let listened = Mutex<[UInt16]>([])
     func listen(port: UInt16) throws -> [TailnetListenSocket] {
+        listened.withLock { $0.append(port) }
         guard let copy = Sockets.duplicate(theirs) else { throw TailnetError.notTailnet("no descriptor left") }
         return [.handoff(copy)]
     }

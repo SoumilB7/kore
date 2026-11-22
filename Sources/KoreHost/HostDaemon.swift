@@ -129,9 +129,6 @@ package final class HostDaemon {
     var ownStandby: (@Sendable () -> Void)?
     var ownStandbyWatch: Task<Void, Never>?
     var ownPreparing = false
-    /// Port 22 on Kore's own node while it carries the box (`OwnSSHForward`); tests: none.
-    var ownSSH: OwnSSHForward?
-    package var forwardsSSH = !KoreLog.isTestProcess
     /// Tests: each choice applied, and each Kore's own tailnet stopped.
     nonisolated(unsafe) package static var tailnetChosen: ((String) -> Void)?
     /// KoreNet's port (tests take the kernel's pick, 0).
@@ -631,11 +628,7 @@ package final class HostDaemon {
         case .kore(let tailnet, let alive, let stop, let beside):
             koreTailnet = (alive, stop)
             net.join(tailnet, userspace: true)
-            if forwardsSSH {
-                let forward = OwnSSHForward(tailnet: tailnet)
-                ownSSH = forward
-                forward.start()
-            }
+            // Nothing but KoreNet's port on it: no SSH forward, proxy or relay (owner, 0.3.10b).
             HostJournal.note("korenet on", ["tailnet": "kore", "beside": beside == nil ? "no" : "tailscale"])
             Self.tailnetChosen?("kore")
             // Beside a stopped Tailscale its bus and socket; with none installed its socket's
@@ -744,8 +737,6 @@ package final class HostDaemon {
 
     /// Kore's own tailnet ends (off the main thread: its stop is a round trip on its socket).
     private func stopKoreTailnet(wait: Bool = false) {
-        ownSSH?.stop()
-        ownSSH = nil
         guard let kore = koreTailnet else { return }
         koreTailnet = nil
         // The links' last words (their `bye`) still travel on it: they go first, a second at most.

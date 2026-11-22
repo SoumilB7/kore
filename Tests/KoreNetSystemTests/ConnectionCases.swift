@@ -187,9 +187,10 @@ extension KoreNetSystemTests {
             await w.step("a mybox window opens", .event("window"), until: { w.mac.link(box)?.isOnline == true }) { w.mac.openWindow(box) }
             await w.step("mybox-kore removed in the admin console", .event("admin remove")) { box.removeOwnInAdmin() }
             w.mac.closeWindow(box)
-            // Heard at the box's next tailnet session (no bus is held while it listens).
+            // Heard at the box's next tailnet session (no bus is held while it listens); the sign-in
+            // is on the page its new node waits on, so that page first.
             await w.step("a mybox window opens again", .event("window"), until: {
-                box.ownTailnet?.why == .loggedOut && Self.entry(w, box)?.own?.why == .loggedOut
+                box.ownTailnet?.why == .loggedOut && Self.entry(w, box)?.own?.why == .loggedOut && box.ownTailnet?.page != nil
             }) { w.mac.openWindow(box) }
             await w.step("signed in again", .event("box signed in"), until: { box.ownTailnet?.signedIn == true && Self.entry(w, box)?.own?.signedIn == true }) {
                 box.signInOwn()
@@ -198,13 +199,12 @@ extension KoreNetSystemTests {
         }
     }
 
-    /// C13 · the Mac on Kore's own (Tailscale quit): SSH to a box's tailnet address rides Kore's
-    /// own tailnet (`SSHTailnetRoute`, `kore-tailnet nc`), so it's a route like any other. A box
-    /// with no tailnet of its own whose Tailscale stops has no node at all: the card tries the
-    /// tailnet and SSH and gives up clearly (never "SSH needs Tailscale on this Mac": it has a
-    /// route); its Tailscale back, the link is back.
-    @Test func c13SSHOverTailnetRidesKoresOwnOnTheMac() async throws {
-        try await play("C13 Mac on Kore's own: SSH to a tailnet address rides Kore's own") { w in
+    /// C13 · the Mac on Kore's own (Tailscale quit): KoreNet carries Kore's traffic only (owner,
+    /// 0.3.10b), so SSH to a box's tailnet address never rides it; the link stays on KoreNet. A
+    /// box with no tailnet of its own whose Tailscale stops has no node at all: the card gives up
+    /// and says SSH needs Tailscale on this Mac; its Tailscale back, the link is back.
+    @Test func c13SSHNeverRidesKoresOwnOnTheMac() async throws {
+        try await play("C13 Mac on Kore's own: SSH to a tailnet address never rides it") { w in
             var opened: [URL] = []
             let openURL = Devices.shared.openURL
             Devices.shared.openURL = { opened.append($0) }
@@ -221,11 +221,14 @@ extension KoreNetSystemTests {
             await w.step("Tailscale quit on the Mac", .event("Tailscale quit"), until: {
                 w.mac.switcher.state == .sidecar && w.mac.link(box)?.route == .net && w.mac.link(box)?.isOnline == true
             }) { w.net.setState(w.mac.installedIP, .stopped) }
+            let dialsBefore = w.mac.ssh.dialled.withLock { $0.count }
             await w.step("Tailscale stopped on mybox", .event("tailscale down"), budget: .seconds(900), until: {
                 w.mac.link(box)?.gaveUp == true
             }) { box.stopTailscaled() }
             let line = w.mac.link(box)?.reconnectLine ?? ""
-            #expect(line == "Can't reach mybox · tried the tailnet and SSH", "\(line)")
+            #expect(line == "Can't reach mybox · tried the tailnet · SSH needs Tailscale on this Mac", "\(line)")
+            let after = w.mac.ssh.dialled.withLock { Array($0.dropFirst(dialsBefore)) }
+            #expect(!after.contains { $0.hasPrefix("100.") }, "SSH went to a tailnet address over Kore's own: \(after)")
             await w.step("Tailscale back on mybox", .event("tailscale up"), budget: .seconds(120), until: {
                 w.mac.link(box)?.isOnline == true && w.mac.link(box)?.route == .net
             }) { box.startTailscaled() }

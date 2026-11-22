@@ -523,3 +523,31 @@ func TestHelperHoldsEachDescriptorUntilTheClientHasIt(t *testing.T) {
 		t.Fatal("listen: the helper's copy stayed open after the ack")
 	}
 }
+
+// KoreNet carries Kore's traffic only (owner, 0.3.10b): the helper listens on and dials 47470
+// alone. SSH's port 22 (kore-host's old forward), a proxy's or any other is refused, so no
+// SSH, forward or relay rides the tailnet.
+func TestOnlyKoresPortIsListenedOnOrDialled(t *testing.T) {
+	h := serveFake(t, os.Getuid(), nil)
+	h.start()
+	for _, port := range []int{22, 80, 443, 1080, 3128, 8080, 47471} {
+		if _, m, _ := h.ask(map[string]any{"op": "listen", "port": port}); m["error"] != "not Kore's port" {
+			t.Errorf("listen %d: %v", port, m)
+		}
+		if _, m, _ := h.ask(map[string]any{"op": "dial", "addr": "100.104.65.22", "port": port}); m["error"] != "not Kore's port" {
+			t.Errorf("dial %d: %v", port, m)
+		}
+	}
+	// 47470 itself: TestListenHandsOffEachConnectionUntilAcked, TestDialHandsOverAWorkingConnection.
+}
+
+// A test daemon's own port (`-port`, KORE_NET_PORT) is allowed beside 47470, and only that one.
+func TestATestDaemonsPortIsAllowedToo(t *testing.T) {
+	s := newServer(os.Getuid(), nil, 50001)
+	if !s.ports[47470] || !s.ports[50001] || len(s.ports) != 2 {
+		t.Fatalf("ports %v", s.ports)
+	}
+	if s := newServer(os.Getuid(), nil, 0); len(s.ports) != 1 {
+		t.Fatalf("no -port: %v", s.ports)
+	}
+}

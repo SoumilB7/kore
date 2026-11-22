@@ -1,4 +1,5 @@
 import Foundation
+import KoreNet
 import KoreTrust
 import Tailnet
 #if canImport(Darwin)
@@ -195,7 +196,8 @@ package struct BoxTailnet: Sendable {
             out += ["-hostname", NetSidecar.nodeName(host)]
         }
         if environment["KORE_HOST_TAILNET_EPHEMERAL"] == "1" { out.append("-ephemeral") }
-        return out
+        // Kore's port only on the tailnet: a test daemon's own (`KORE_NET_PORT`) handed over.
+        return out + NetListener.helperArguments(NetListener.configured(environment))
     }
 
     /// The state key: 32 random bytes in a 0600 file, made on first use.

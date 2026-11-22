@@ -102,6 +102,10 @@ final class LinkClient {
     /// A phone never does, whatever its grant.
     var mayFullAccess: Bool { control == .full && device?.kind != .phone }
 
+    /// A phone: whatever its grant, never a box's terminal, pipe, raw chat call, update or jobs
+    /// (KoreNet's hardening, owner 0.3.10b: one device's compromise mustn't reach the others').
+    var isPhone: Bool { device?.kind == .phone }
+
     /// An owner Mac proven over KoreNet: may set the box's devices.
     var ownerMac: Bool { peer != nil && device?.kind == .mac && device?.owner == true }
 
@@ -387,7 +391,7 @@ final class LinkClient {
         if type == JobWire.ask { return host.job(data, from: self) }
         if type == UpdateWire.piece { return host.updatePiece(data, from: self) }
         guard let control = current() else { return }
-        guard control == .full else {
+        guard control == .full, !(isPhone && type == "chat.call") else {
             denied(type)
             if type == "chat.call" {
                 sendRaw(StreamWire.encode(ChatCallResult(id: "", ok: false, code: .deniedControl, message: "Driving a chat needs a grant with full control.")))
@@ -789,6 +793,10 @@ final class LinkClient {
         }
         guard let device = deviceId, peer != nil else {
             return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Copies over KoreNet need this device on KoreNet.")))
+        }
+        guard !isPhone else {
+            denied(kind.rawValue)
+            return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Copies go from a Mac with full control.")))
         }
         let who = device.uuidString.lowercased()
         switch kind {

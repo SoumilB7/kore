@@ -96,7 +96,7 @@ package struct NetEnvironment: @unchecked Sendable {
                 }
                 let sidecar = try NetSidecar.start(
                     helper: helper, folder: support.appendingPathComponent("net/tailnet", isDirectory: true), key: key,
-                    arguments: ["-hostname", NetSidecar.nodeName(ProcessInfo.processInfo.hostName)])
+                    arguments: ["-hostname", NetSidecar.nodeName(ProcessInfo.processInfo.hostName)] + NetListener.helperArguments(NetListener.macPort))
                 return (sidecar.tailnet, { sidecar.stop() })
             },
             secrets: FileSecrets(folder: FileSecrets.folder(support: support)), defaults: defaults, support: support,
@@ -362,10 +362,8 @@ package final class KoreNetSwitch: NetRouter {
     /// the key still doesn't open (another Kore process's key won the race) goes once more and the
     /// start is tried again. `resealed`: a node's sign-in went with it.
     private static func routeSSH(_ tailnet: (any Tailnet)?) {
-        SSHTailnetRoute.set(tailnet.map { chosen in
-            let own = (chosen as? TailnetSidecar).flatMap { sidecar in NetSidecar.helper().map { (helper: $0.path, socket: sidecar.path) } }
-            return SSHTailnetRoute.Current(tailnet: chosen, own: own)
-        })
+        // Installed Tailscale's nodes only: SSH never rides Kore's own tailnet.
+        SSHTailnetRoute.set(tailnet.map { SSHTailnetRoute.Current(tailnet: $0) })
     }
 
     package nonisolated static func startSidecar(_ env: NetEnvironment) throws -> (sidecar: (tailnet: any Tailnet, stop: @Sendable () -> Void), resealed: Bool) {
@@ -1431,12 +1429,11 @@ package final class KoreNetSwitch: NetRouter {
         let identities = identities
         let (alias, grant, command, server) = (connection.sshAlias, connection.grant, connection.sshCommand, entry.device)
         // The box's nodes now, for an alias whose host is a tailnet address (`SSHTailnetRoute`,
-        // the one rule): its node offline, another of the box's; this Mac on Kore's own tailnet,
-        // through it. Only with neither installed Tailscale nor Kore's own carrying this Mac is an
-        // alias whose host is a tailnet address out of reach, said at once.
-        let routes = state == .installed || state == .sidecar
+        // the one rule): its node offline, another of the box's. Only installed Tailscale routes
+        // this Mac's SSH there: KoreNet carries Kore's traffic only (owner, 0.3.10b), so with Kore's
+        // own carrying this Mac an alias whose host is a tailnet address is out of reach, said at once.
+        let routes = state == .installed
         let tailnet = routes ? self.tailnet : nil
-        let own = state == .sidecar ? (self.tailnet as? TailnetSidecar).flatMap { sidecar in NetSidecar.helper().map { (helper: $0.path, socket: sidecar.path) } } : nil
         let noRoute = on && !routes
         let (keys, names, others) = (boxKeys(entry, book: book), boxNames(entry), otherKeys(entry, book: book))
         let key = connection.alias
@@ -1447,7 +1444,7 @@ package final class KoreNetSwitch: NetRouter {
                 throw TailnetError.sidecar(Self.sshNeedsTailscale)
             }
             Task { @MainActor in self?.sshNoRoute.remove(key) }
-            let via = tailnet.flatMap { Self.sshHost(alias: alias, env: env, tailnet: $0, keys: keys, names: names, others: others, own: own) }
+            let via = tailnet.flatMap { Self.sshHost(alias: alias, env: env, tailnet: $0, keys: keys, names: names, others: others) }
             Task { @MainActor in self?.sshVia[key] = via }
             let (fd, onClose) = try via.map { try env.upgradeDialVia(alias, grant, command, $0) } ?? env.upgradeDial(alias, grant, command)
             var setup = NetSession.Client(
@@ -1464,13 +1461,12 @@ package final class KoreNetSwitch: NetRouter {
     /// address whose node is offline (or gone) and the box is online on another node of this
     /// Mac's tailnet: that node's address (`ssh -o HostName=`). Nil: the alias as it is.
     nonisolated static func sshHost(
-        alias: String, env: NetEnvironment, tailnet: any Tailnet, keys: [String], names: [String], others: Set<String>,
-        own: (helper: String, socket: String)? = nil
+        alias: String, env: NetEnvironment, tailnet: any Tailnet, keys: [String], names: [String], others: Set<String>
     ) -> String? {
         guard let host = env.hostOf(alias), BoxNodes.overTailnet(host), let status = try? tailnet.status(), status.backendState == .running else { return nil }
         let known = BoxNodes.candidates(keys: keys, names: names, status: status, others: others)
         // `jump` and `keyAlias` don't move the target: SSHTransport's own options carry them.
-        return SSHTailnetRoute.route(host: host, jump: false, keyAlias: true, status: status, own: own, known: known).target
+        return SSHTailnetRoute.route(host: host, jump: false, keyAlias: true, status: status, known: known).target
     }
 
     /// Why SSH to a box can't go now: its alias's host is on the tailnet, and only installed

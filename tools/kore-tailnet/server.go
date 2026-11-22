@@ -42,6 +42,9 @@ type request struct {
 type server struct {
 	uid   int
 	start func(key []byte) (node, error)
+	// ports: the only ports listened on or dialled over the tailnet. KoreNet carries Kore's
+	// traffic only (owner, 0.3.10b): 47470, and a test daemon's own port given with -port.
+	ports map[int]bool
 
 	mu      sync.Mutex
 	node    node
@@ -50,9 +53,21 @@ type server struct {
 	once    sync.Once
 }
 
-func newServer(uid int, start func(key []byte) (node, error)) *server {
-	return &server{uid: uid, start: start, exit: make(chan int, 1)}
+// korePort is KoreNet's port (Sources/KoreNet/NetListener.swift): every link and pipe rides it.
+const korePort = 47470
+
+func newServer(uid int, start func(key []byte) (node, error), more ...int) *server {
+	ports := map[int]bool{korePort: true}
+	for _, p := range more {
+		if p >= 1 && p <= 65535 {
+			ports[p] = true
+		}
+	}
+	return &server{uid: uid, start: start, ports: ports, exit: make(chan int, 1)}
 }
+
+// notKores is the refusal for any other port: no SSH, proxy or forward rides the tailnet.
+const notKores = "not Kore's port"
 
 // finish asks main to end with code; the first ask wins.
 func (s *server) finish(code int) {
@@ -262,6 +277,10 @@ func (s *server) handleListen(c *net.UnixConn, n node, port int) {
 		writeMsg(c, refusal("bad port"), -1)
 		return
 	}
+	if !s.ports[port] {
+		writeMsg(c, refusal(notKores), -1)
+		return
+	}
 	ln, err := n.Listen(port)
 	if err != nil {
 		writeMsg(c, refusal(err.Error()), -1)
@@ -301,6 +320,10 @@ func (s *server) handleDial(c *net.UnixConn, n node, addr string, port int) {
 	}
 	if port < 1 || port > 65535 {
 		writeMsg(c, refusal("bad port"), -1)
+		return
+	}
+	if !s.ports[port] {
+		writeMsg(c, refusal(notKores), -1)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

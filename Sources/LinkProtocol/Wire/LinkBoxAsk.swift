@@ -36,6 +36,14 @@ package enum BoxAsk: Sendable, Equatable {
         }
     }
 
+    /// A terminal's (`pty.*`): a shell on the box.
+    package var isPty: Bool {
+        switch self {
+        case .ptyOpen, .ptyAttach, .ptyInput, .ptyResize, .ptyClose: true
+        case .gitStatus, .gitDiff, .gitLineChanges, .gitUnwatch: false
+        }
+    }
+
     /// The id its answer carries; nil for those that get none.
     package var id: String? {
         switch self {

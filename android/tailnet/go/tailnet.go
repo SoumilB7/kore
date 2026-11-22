@@ -269,6 +269,10 @@ func current() *tsnet.Server {
 // to the caller (Kotlin: ParcelFileDescriptor.adoptFd). Blocks until the node runs and the peer
 // answers, at most 20 s: never call it on the main thread.
 func Dial(addr string) (int, error) {
+	// KoreNet carries Kore's traffic only (owner, 0.3.10b): the phone dials Kore's port, nothing else.
+	if _, port, err := net.SplitHostPort(addr); err != nil || port != korePort {
+		return -1, errNotKores
+	}
 	s := current()
 	if s == nil {
 		return -1, errors.New("tailnet: not started")
@@ -281,6 +285,11 @@ func Dial(addr string) (int, error) {
 	}
 	return bridge(tc)
 }
+
+// korePort is KoreNet's port (Sources/KoreNet/NetListener.swift): a phone's every link rides it.
+const korePort = "47470"
+
+var errNotKores = errors.New("tailnet: not Kore's port")
 
 // bridge hands tc to the caller as one end of a socketpair.
 func bridge(tc net.Conn) (int, error) {

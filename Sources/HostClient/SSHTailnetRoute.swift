@@ -4,26 +4,20 @@ import KoreTrust
 import Synchronization
 import Tailnet
 
-/// SSH to a box at a tailnet address follows the tailnet, whatever its state (KoreNet review
-/// item 3). An alias whose host is a tailnet address (`100.x`, `fd7a:115c:a1e0::`, or a MagicDNS
-/// name) rides one node of the box: when that node is offline (the box's Tailscale stopped, so
-/// its own node carries it) the same box's other node is used, the one online now, named
-/// `<name>` or `<name>-kore` for the same user; and while Kore's own tailnet carries this Mac
-/// (installed Tailscale quit or gone, so no route for the address), ssh goes through it
-/// (`kore-tailnet nc`). The box's known host key is kept (`HostKeyAlias`); sshd still
+/// SSH to a box at a tailnet address follows the box's own Tailscale nodes (KoreNet review item
+/// 3). An alias whose host is a tailnet address (`100.x`, `fd7a:115c:a1e0::`, or a MagicDNS name)
+/// rides one node of the box: when that node is offline, the same box's other Tailscale node
+/// online now is used. Never Kore's own tailnet: KoreNet carries Kore's traffic only (owner,
+/// 0.3.10b), so SSH never goes through `kore-tailnet` nor to a box's Kore node (`<name>-kore`,
+/// which answers 47470 alone). The box's known host key is kept (`HostKeyAlias`); sshd still
 /// authenticates. A host that isn't a tailnet address, or a jump host's route, is left as the
 /// user set it. Read fresh off the main actor (a local socket's answer); on it, the last answer.
 package enum SSHTailnetRoute {
-    /// This Mac's tailnet now, as KoreNet chose it: its client, and Kore's own helper and socket
-    /// when it's Kore's own.
+    /// This Mac's tailnet now, as KoreNet chose it: its client (read for the box's nodes).
     package struct Current: @unchecked Sendable {
         package var tailnet: any Tailnet
-        package var own: (helper: String, socket: String)?
 
-        package init(tailnet: any Tailnet, own: (helper: String, socket: String)?) {
-            self.tailnet = tailnet
-            self.own = own
-        }
+        package init(tailnet: any Tailnet) { self.tailnet = tailnet }
     }
 
     private static let current = Mutex<Current?>(nil)
@@ -73,7 +67,7 @@ package enum SSHTailnetRoute {
         guard resolves, let now = current.withLock({ $0 }), let found = resolve(alias) else { return [] }
         let status = Thread.isMainThread ? lastStatus.withLock({ $0 }) : (try? now.tailnet.status()) ?? lastStatus.withLock({ $0 })
         let made = decide(
-            host: found.host, jump: found.jump, keyAlias: found.keyAlias, status: status, own: now.own, live: live.withLock { $0[alias] })
+            host: found.host, jump: found.jump, keyAlias: found.keyAlias, status: status, live: live.withLock { $0[alias] })
         // Said when it changes: a sync spawns ssh many times a round.
         let line = made.filter { !$0.hasPrefix("-") }.joined(separator: " ")
         if !made.isEmpty, said.withLock({ $0.updateValue(line, forKey: alias) }) != line { HostLog.note(alias, "ssh route", line) }
@@ -96,22 +90,19 @@ package enum SSHTailnetRoute {
     /// The decision, as a pure function of the alias's host, the tailnet's status and the box's
     /// known nodes online now (`known`, `BoxNodes.candidates`, for an enrolled box): the one rule
     /// every SSH to a box follows. The alias's node online: as it is. Offline: the box's other
-    /// node, installed Tailscale's first (sshd on its kernel interface), then Kore's own (its
-    /// port 22 is the box's sshd, `OwnSSHForward`), then one found by name. This Mac on Kore's
-    /// own tailnet: through it (`kore-tailnet nc`).
+    /// Tailscale node, then one found by name. A box's Kore node (`<name>-kore`) never: it takes
+    /// no SSH.
     package static func route(
-        host: String, jump: Bool, keyAlias: Bool, status: TailnetStatus?, own: (helper: String, socket: String)?, known: [BoxNodes.Candidate] = [],
-        live: String? = nil
+        host: String, jump: Bool, keyAlias: Bool, status: TailnetStatus?, known: [BoxNodes.Candidate] = [], live: String? = nil
     ) -> Route {
-        let options = decide(host: host, jump: jump, keyAlias: keyAlias, status: status, own: own, known: known, live: live)
+        let options = decide(host: host, jump: jump, keyAlias: keyAlias, status: status, known: known, live: live)
         let target = zip(options, options.dropFirst()).first { $0.0 == "-o" && $0.1.hasPrefix("HostName=") }.map { String($0.1.dropFirst(9)) }
         return Route(target: target == IPAddress(host)?.description || target == host ? nil : target, options: options)
     }
 
     /// `live`: the node key the box's KoreNet link is up on now, which beats any online flag.
     package static func decide(
-        host: String, jump: Bool, keyAlias: Bool, status: TailnetStatus?, own: (helper: String, socket: String)?, known: [BoxNodes.Candidate] = [],
-        live: String? = nil
+        host: String, jump: Bool, keyAlias: Bool, status: TailnetStatus?, known: [BoxNodes.Candidate] = [], live: String? = nil
     ) -> [String] {
         guard !jump, let status else { return [] }
         let ip = IPAddress(host)
@@ -120,19 +111,19 @@ package enum SSHTailnetRoute {
         let suffix = status.selfNode.map { $0.dnsName.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")).split(separator: ".").dropFirst().joined(separator: ".") } ?? ""
         let magic = ip == nil && (name.hasSuffix(".ts.net") || (!suffix.isEmpty && name.hasSuffix("." + suffix)))
         guard ip?.isTailnet == true || magic else { return [] }
-        // The box's node the alias names, and its sibling (same owner, `<name>` / `<name>-kore`).
+        // The box's node the alias names, and its sibling (same owner and name, a Tailscale node).
         let named = status.peers.first { peer in
             if let ip { return peer.tailscaleIPs.contains { IPAddress($0) == ip } }
             return sameName(peer.hostName, host)
         }
         var target = ip.map(\.description) ?? host
         let namedOnline = named?.online == true
-        // An enrolled box's own known nodes come first: installed Tailscale's, then Kore's own.
-        let ranked = known.filter { !BoxNodes.isOwnNode($0.name) } + known.filter { BoxNodes.isOwnNode($0.name) }
-        // The box's link is up on one of its nodes this moment: that node, as it's proven reachable
-        // (its own node's port 22 is the box's sshd).
-        let linkedAt = live.flatMap { key in status.peers.first { $0.publicKey == key } }?.tailscaleIPs.compactMap(IPAddress.init)
-            .sorted { $0.isV4 && !$1.isV4 }.first
+        // An enrolled box's known Tailscale nodes; its Kore node takes no SSH.
+        let ranked = known.filter { !BoxNodes.isOwnNode($0.name) }
+        // The box's link is up on one of its Tailscale nodes this moment: that node, as it's
+        // proven reachable.
+        let linkedAt = live.flatMap { key in status.peers.first { $0.publicKey == key && !BoxNodes.isOwnNode($0.hostName) } }?.tailscaleIPs
+            .compactMap(IPAddress.init).sorted { $0.isV4 && !$1.isV4 }.first
         if let linkedAt {
             target = linkedAt.description
         } else if !namedOnline, let first = ranked.first(where: { $0.address != target }) {
@@ -141,20 +132,15 @@ package enum SSHTailnetRoute {
             let base = named.hostName.lowercased().hasSuffix("-kore") ? String(named.hostName.dropLast(5)) : named.hostName
             let sibling = status.peers.first { peer in
                 peer.online && peer.publicKey != named.publicKey && peer.userID == named.userID && (peer.tags.isEmpty == named.tags.isEmpty)
-                    && [base.lowercased(), base.lowercased() + "-kore"].contains(peer.hostName.lowercased())
+                    && peer.hostName.lowercased() == base.lowercased()
             }
             if let address = sibling?.tailscaleIPs.compactMap(IPAddress.init).sorted(by: { $0.isV4 && !$1.isV4 }).first { target = address.description }
         }
         var options: [String] = []
         let moved = target != (ip?.description ?? host)
-        if moved || own != nil {
+        if moved {
             options += ["-o", "HostName=\(target)"]
             if !keyAlias { options += ["-o", "HostKeyAlias=\(host)"] }
-        }
-        if let own {
-            // Double quotes: sh reads them as ssh runs it, and rsync's `-e` keeps them inside the
-            // single quotes it takes a word with spaces in (`SyncBox.sshCommand`).
-            options += ["-o", "ProxyCommand=\"\(own.helper)\" nc -socket \"\(own.socket)\" %h %p"]
         }
         return options
     }

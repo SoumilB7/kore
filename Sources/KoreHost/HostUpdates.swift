@@ -45,7 +45,7 @@ extension HostDaemon {
     /// `host.keep{on, by}`: the Mac whose setting keeps this box current, or none.
     func updateKeep(_ data: Data, from client: LinkClient) {
         guard let keep = try? JSONDecoder().decode(UpdateWire.Keep.self, from: data) else { return }
-        guard client.current() == .full else { return client.denied(UpdateWire.keep) }
+        guard client.current() == .full, !client.isPhone else { return client.denied(UpdateWire.keep) }
         var state = UpdateState.load(paths)
         if keep.on {
             state.keptBy = Self.oneLine(keep.by)
@@ -66,9 +66,9 @@ extension HostDaemon {
         func answer(_ outcome: UpdateWire.Result.Outcome, _ line: String) {
             client.sendRaw(StreamWire.encode(UpdateWire.Result(id: ask.id, outcome: outcome, line: line)))
         }
-        guard client.current() == .full else {
+        guard client.current() == .full, !client.isPhone else {
             client.denied(UpdateWire.update)
-            return answer(.failed, "Updating this box needs a grant with full control.")
+            return answer(.failed, "Updating this box needs a Mac with full control.")
         }
         let working = chats.filter(\.running).count
         if working > 0 { return answer(.busy, working == 1 ? "1 chat is working" : "\(working) chats are working") }

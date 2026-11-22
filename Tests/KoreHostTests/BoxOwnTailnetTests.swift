@@ -174,6 +174,24 @@ struct BoxOwnTailnetTests {
         #expect(rig.host.ownTailnet == .signedIn("me@x.com"))
     }
 
+    /// KoreNet carries Kore's traffic only (owner, 0.3.10b): on Kore's own tailnet the box listens
+    /// on its KoreNet port alone. No SSH forward (`OwnSSHForward`'s port 22, gone), no other port.
+    @Test func onKoresOwnTheBoxListensOnItsKoreNetPortAlone() async throws {
+        let own = try HandoffTailnet()
+        let box = BoxTailnet(
+            installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
+            start: { _, _ in (own, { true }, {}) }, key: { Data(repeating: 7, count: 32) })
+        let rig = try rig(box)
+        defer { rig.finish() }
+        try rig.host.start()
+        await until("listening on Kore's own") { rig.host.net?.listening == true && rig.host.net?.userspace == true }
+        // A moment for anything else that would listen beside it.
+        try await Task.sleep(for: .milliseconds(200))
+        let ports = own.listened.withLock { $0 }
+        #expect(!ports.isEmpty && ports.allSatisfy { $0 == rig.host.netPort }, "\(ports)")
+        #expect(!ports.contains(22))
+    }
+
     /// 0.3.10b (R3, live): Kore's own tailnet (kore-host's kore-tailnet child) killed under a
     /// listening box: nothing started it again, and the box stayed off KoreNet until kore-host
     /// restarted. Its listen ending says so: it starts again after its first wait, and listens.

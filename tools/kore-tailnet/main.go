@@ -2,8 +2,7 @@
 // usable installed Tailscale exists (phase 18 §1). It serves the TailnetSidecar protocol on a
 // Unix socket for this user alone and hands tailnet connections over as descriptors.
 //
-//	kore-tailnet -socket <path> -state <dir> [-hostname <name>] [-ephemeral] [-v]
-//	kore-tailnet nc -socket <path> <addr> <port>     (ssh's ProxyCommand over the running one)
+//	kore-tailnet -socket <path> -state <dir> [-hostname <name>] [-ephemeral] [-port <n>] [-v]
 //
 // It prints "ready" once the socket listens, waits for a `start` carrying the 32-byte state key
 // (never argv or env), and ends when the connection that sent it closes or on `stop`; on
@@ -30,9 +29,6 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "nc" {
-		os.Exit(runNC(os.Args[2:]))
-	}
 	socket := flag.String("socket", "", "control socket path (its folder should be 0700)")
 	state := flag.String("state", "", "state folder")
 	hostname := flag.String("hostname", "", "tailnet node name (default: this machine's)")
@@ -40,6 +36,7 @@ func main() {
 	within := flag.Duration("start-within", 30*time.Second, "give up when no start comes this soon")
 	verbose := flag.Bool("v", false, "tsnet logs on stderr, auth URL left out")
 	ephemeral := flag.Bool("ephemeral", false, "register as an ephemeral node (tests: gone from the tailnet once it logs out or stays offline)")
+	port := flag.Int("port", 0, "a test daemon's KoreNet port, allowed beside 47470 (nothing else is listened on or dialled)")
 	flag.Parse()
 	if *socket == "" || *state == "" {
 		fmt.Fprintln(os.Stderr, "usage: kore-tailnet -socket <path> -state <dir>")
@@ -70,7 +67,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	srv := newServer(*uid, func(key []byte) (node, error) { return startTSNet(*state, name, *ephemeral, key, logf) })
+	srv := newServer(*uid, func(key []byte) (node, error) { return startTSNet(*state, name, *ephemeral, key, logf) }, *port)
 	go srv.serve(ln)
 	deadline := time.AfterFunc(*within, func() {
 		srv.mu.Lock()
