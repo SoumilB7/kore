@@ -475,9 +475,14 @@ package final class AgentChannel {
                 modes: o.modes.map { .init(id: $0.id, label: $0.label, allowed: $0.allowed) }, mode: o.mode, fast: o.fast)))
             return chat.id.uuidString
         case AgentCommand.rename.name, AgentCommand.model.name, AgentCommand.effort.name, AgentCommand.mode.name:
-            guard let chat = changeable(args, client, id) else { return nil }
+            // A lower mode takes power away: it reaches a chat freer than the caller too, a raise never.
+            guard let chat = changeable(args, client, id, takesAway: name == AgentCommand.mode.name) else { return nil }
             guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else {
                 fail(client, id, .invalid, "Say what to set it to.")
+                return chat.id.uuidString
+            }
+            if name == AgentCommand.mode.name, chat.id.uuidString != client.chat, let own = callerChat(client), !chat.noFreer(than: own), !chat.arsenalLowers(to: value) {
+                fail(client, id, .notOwn, chat.freerLine(than: own))
                 return chat.id.uuidString
             }
             let outcome = switch name {
@@ -517,7 +522,7 @@ package final class AgentChannel {
         case AgentCommand.send.name:
             return sendChat(args, client, id)
         case AgentCommand.stop.name:
-            guard let chat = other(args, client, id) else { return nil }
+            guard let chat = other(args, client, id, takesAway: true) else { return nil }
             let running = chat.isBusy
             chat.stop()
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chat.id.uuidString, message: running ? "Stopped." : "Nothing was running.")))
@@ -590,7 +595,7 @@ package final class AgentChannel {
             fail(client, id, .refused, "A chat never closes itself.")
             return chatId
         }
-        guard drivable(chat, client, id) != nil else { return chatId }
+        guard drivable(chat, client, id, takesAway: true) != nil else { return chatId }
         guard let window = AgentReads.workspace(of: chat) else {
             fail(client, id, .noWindow, "That chat has no window.")
             return chatId
@@ -1058,36 +1063,38 @@ package final class AgentChannel {
     static let textMax = ArsenalRules.textMax
 
     /// The chat a change names (`.` when none is named): the caller's own, or with Drive one it may drive.
-    private func changeable(_ args: AgentArgs, _ client: Client, _ id: String) -> Chat? {
+    private func changeable(_ args: AgentArgs, _ client: Client, _ id: String, takesAway: Bool = false) -> Chat? {
         guard let chat = resolve(args.chat ?? ".", client, id) else { return nil }
         if chat.id.uuidString == client.chat { return chat }
-        return drivable(chat, client, id)
+        return drivable(chat, client, id, takesAway: takesAway)
     }
 
     /// A chat other than the caller's own, that it may drive: a message, a stop or an answer to
     /// itself would come from inside its own turn.
-    private func other(_ args: AgentArgs, _ client: Client, _ id: String, in scope: Workspace? = nil) -> Chat? {
+    private func other(_ args: AgentArgs, _ client: Client, _ id: String, in scope: Workspace? = nil, takesAway: Bool = false) -> Chat? {
         guard let chat = resolve(args.chat, client, id, in: scope) else { return nil }
-        return otherThan(client, chat, id)
+        return otherThan(client, chat, id, takesAway: takesAway)
     }
 
     /// `chat` when it isn't the caller's own and the caller drives it (`other`'s checks).
-    private func otherThan(_ client: Client, _ chat: Chat, _ id: String) -> Chat? {
+    private func otherThan(_ client: Client, _ chat: Chat, _ id: String, takesAway: Bool = false) -> Chat? {
         guard chat.id.uuidString != client.chat else {
             fail(client, id, .refused, "Not this chat: it's the one asking.")
             return nil
         }
-        return drivable(chat, client, id)
+        return drivable(chat, client, id, takesAway: takesAway)
     }
 
     /// Act unlimited (`drive`) reaches any chat it can read whose mode is at or below its own (the
     /// owner's rule, 2026-11-08: "any chat at its level"). What it can read is Read's (`watch`) limit.
-    private func drivable(_ chat: Chat, _ client: Client, _ id: String) -> Chat? {
+    /// `takesAway`: a stop, a close or a lower mode only takes power away, so it reaches a chat
+    /// freer than the caller too (the owner, 2026-11-28).
+    private func drivable(_ chat: Chat, _ client: Client, _ id: String, takesAway: Bool = false) -> Chat? {
         guard tier(client) >= .drive, let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }) else {
             fail(client, id, .notOwn, "Act limited changes only this chat.")
             return nil
         }
-        guard chat.noFreer(than: own) else {
+        guard takesAway || chat.noFreer(than: own) else {
             fail(client, id, .notOwn, chat.freerLine(than: own))
             return nil
         }

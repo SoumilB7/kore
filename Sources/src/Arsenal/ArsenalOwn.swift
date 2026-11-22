@@ -90,6 +90,18 @@ extension Chat {
         return true
     }
 
+    /// Whether moving to the mode `said` names (its id or label) only takes power away: another
+    /// mode, no freer than the one it's in. What reaches a chat freer than the caller (a stop, a
+    /// close, a lower mode: the owner, 2026-11-28); a raise never does.
+    package func arsenalLowers(to said: String) -> Bool {
+        let said = said.lowercased()
+        guard let mode = arsenalOptions(under: nil).modes.first(where: { $0.id.lowercased() == said || $0.label.lowercased() == said }) else { return false }
+        let planning = mode.id == "plan" || provider.planToggle?.id == mode.id
+        let rankId = provider.planToggle?.id == mode.id ? controls.permissionsMode.id : mode.id
+        let now = arsenalRank
+        return rankId != now.id && Self.noFreer(rankId, unreviewed: planning && controls.planAllow, than: now.id, unreviewed: now.unreviewed)
+    }
+
     /// A chat at `id` can do on its own no more than one at `other` can: lower on the ladder, with
     /// an unreviewed Plan above all but the top (and under only Plan or another unreviewed one no
     /// higher), and Edit automatically not under Auto (it accepts edits Auto would review). Ids as
