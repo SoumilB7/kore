@@ -275,14 +275,14 @@ extension AgentChannelTests {
             let unknown = try await call(rig, "chat.new", ["folder": "nobox:~/x"])
             #expect(!unknown.ok && unknown.message == "Kore has no box named nobox.", "\(unknown)")
             ArsenalWindows.boxNames = { ["mybox": "mybox"] }
-            ArsenalWindows.boxReady = { alias, _ in ArsenalWindows.notConnected(alias) }
+            ArsenalWindows.boxReady = { alias, _ in .failure(ArsenalWindows.notConnected(alias)) }
             let down = try await call(rig, "chat.new", ["folder": "mybox:~/x"])
             #expect(!down.ok && down.message == ArsenalWindows.notConnected("mybox").message && down.message.hasPrefix("Kore isn't connected to "), "\(down)")
             #expect(seen.opened.isEmpty)
             // Connected, the folder there: its window opens, quietly when asked.
             ArsenalWindows.boxReady = { _, path in
                 seen.checked.append(path)
-                return nil
+                return .success(path)
             }
             let opening = try await call(rig, "chat.new", ["folder": "mybox:~/x/../y", "silent": true])
             #expect(!opening.ok && opening.message.hasSuffix("isn't ready yet: ask again in a moment."), "\(opening)")

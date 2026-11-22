@@ -691,7 +691,7 @@ final class LinkClient {
             if code == .deniedControl { denied(kind.rawValue) }
             return sendRaw(StreamWire.encode(FilesResult.refused(id, code, message)))
         }
-        let home = HostPaths.home().path
+        let home = HostPaths.home(host.sessionEnv).path
         let files = HostFiles(home: home, served: host.config.folders)
         if kind == .fsWatch { return sendRaw(StreamWire.encode(watch(args.folders ?? [], files: files, id: id))) }
         if kind == .pipeOpen || kind == .pipeExpect || kind == .pipeSend { return pipe(kind, args, id: id) }

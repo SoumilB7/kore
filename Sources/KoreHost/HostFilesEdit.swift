@@ -157,7 +157,7 @@ extension HostFiles {
         case .failure(let refusal): return .refused(id, refusal.code, refusal.message)
         case .success(let found): place = found
         }
-        guard Self.look(place.real)?.kind == .dir else { return .refused(id, .invalid, "Not a folder.") }
+        guard Self.look(place.real)?.kind == .dir else { return .refused(id, .invalid, LinkFiles.notFolder) }
         let cap = Swift.min(Swift.max(max ?? 200, 1), LinkFiles.searchMax)
         let deadline = Date().addingTimeInterval(LinkFiles.searchSeconds)
         func absolute(_ relative: String) -> String { place.path + "/" + relative }

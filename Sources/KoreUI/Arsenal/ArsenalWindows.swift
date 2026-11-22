@@ -1,6 +1,7 @@
 import AppKit
 import HostClient
 import KoreCore
+import LinkProtocol
 import src
 
 /// Another folder's window for an agent's new chat (`kore new --folder`, Act device): the open one,
@@ -41,16 +42,33 @@ package enum ArsenalWindows {
         return names
     }
 
-    /// Why a chat can't open in `path` on the box now: not connected, or no folder there.
-    package static var boxReady: @MainActor (_ alias: String, _ path: String) async -> ArsenalRefusal? = { alias, path in
-        guard HostConnection.existing(alias)?.phase == .online else { return notConnected(alias) }
-        let held = Workspace.arsenalBoxes([alias])
-        defer { held.release() }
-        guard let box = held.boxes[alias] else { return notConnected(alias) }
-        switch await box.files.count(path) {
-        case .success(let count) where count.dir: return nil
-        case .success: return .init("\(path) on \(NodeNames.name(alias)) is a file, not a folder.")
-        case .failure: return .init("\(path) isn't a folder on \(NodeNames.name(alias)).")
+    /// The folder `path` names on the box (`~` and `~/x` as its home), or why a chat can't open
+    /// there now: not connected, not a folder it serves (or one inside), not there, a file.
+    /// Answered by one-level looks, never a walk of the folder (`fs.count` tallied a whole home:
+    /// past `chat.new`'s wait).
+    package static var boxReady: @MainActor (_ alias: String, _ path: String) async -> Result<String, ArsenalRefusal> = { alias, path in
+        guard let connection = HostConnection.existing(alias), connection.phase == .online else { return .failure(notConnected(alias)) }
+        connection.retain()
+        defer { connection.release() }
+        return await boxFolder(path, on: connection)
+    }
+
+    /// `boxReady`'s looks, on a connected box.
+    static func boxFolder(_ given: String, on box: HostConnection) async -> Result<String, ArsenalRefusal> {
+        let name = NodeNames.name(box.alias)
+        let missing = ArsenalRefusal("\(given) isn't a folder on \(name).")
+        var path = given
+        if path == "~" || path.hasPrefix("~/") {
+            // The box's home, as its folder browser learns it: a listing of the home.
+            guard case .success(let home) = await box.list(nil, hidden: false), home.path.hasPrefix("/") else { return .failure(missing) }
+            path = LinkFiles.normalised(home.path + path.dropFirst())
+        }
+        // As the box takes a chat's folder: one it serves, or inside one.
+        guard await box.listFolders().contains(where: { LinkFiles.inside(path, $0.path) }) else { return .failure(missing) }
+        switch await box.list(path, hidden: false) {
+        case .success: return .success(path)
+        case .failure(let why) where why.message == LinkFiles.notFolder: return .failure(.init("\(given) on \(name) is a file, not a folder."))
+        case .failure: return .failure(missing)
         }
     }
 
@@ -77,9 +95,10 @@ package enum ArsenalWindows {
             guard isDir.boolValue else { return .failure(.init("\(given) is a file, not a folder.")) }
             place = .mac(real)
         case .success(.box(let alias, let path)):
-            let path = ArsenalFetch.normalized(path)
-            if let refusal = await boxReady(alias, path) { return .failure(refusal) }
-            place = .box(alias: alias, path: path)
+            switch await boxReady(alias, ArsenalFetch.normalized(path)) {
+            case .failure(let refusal): return .failure(refusal)
+            case .success(let folder): place = .box(alias: alias, path: folder)
+            }
         }
         if let found = shown(place) { return .success((found, false)) }
         open(place, quiet)
