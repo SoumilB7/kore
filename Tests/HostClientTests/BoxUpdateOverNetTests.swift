@@ -32,6 +32,8 @@ struct BoxUpdateOverNetTests {
         }) { alias, grant in BoxSetup(alias: alias, grant: grant, shell: fake.shell, binary: fake.binary()) }
         list.findMac = { nil }
         list.netBox = { _ in box }
+        // Its setup jobs go by the same link (one that takes none: the look after says so, never SSH).
+        list.netJobs = { _ in box.map { BoxList.NetJobs(caps: $0.caps) { _ in nil } } }
         list.updates = { updates }
         list.appVersion = { mine }
         list.updateTick = .milliseconds(10)
@@ -61,8 +63,8 @@ struct BoxUpdateOverNetTests {
         #expect(fake.calls.isEmpty, "the update over KoreNet tried SSH: \(fake.calls)")
         await pressed.value
         #expect(list.box("mybox")?.status != .working("Updating mybox to 0.3.10…"))
-        // Only the look after it (the probe's machine facts, beside the link) may try SSH.
-        #expect(fake.calls.allSatisfy { $0.hasSuffix("# kore: detect") }, "\(fake.calls)")
+        // Nor the look after it: linked on KoreNet, nothing goes over SSH.
+        #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
     @Test func aRefusedUpdateOverKoreNetSaysTheBoxsWords() async throws {
@@ -80,9 +82,9 @@ struct BoxUpdateOverNetTests {
         #expect(fake.calls.isEmpty)
     }
 
-    /// This Kore before its release: nothing newer to take over KoreNet, so SSH is the way, and
-    /// it's dead: one plain line, never "Can't reach mybox" with the box linked.
-    @Test func beforeTheReleaseADeadSSHSaysWhyPlainly() async throws {
+    /// This Kore before its release, the box taking no push: nothing to take over KoreNet, and
+    /// linked there it never goes over SSH: one plain line, never "Can't reach mybox".
+    @Test func beforeTheReleaseALinkedBoxSaysWhyPlainly() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }
         let sent = Sent()
@@ -91,25 +93,73 @@ struct BoxUpdateOverNetTests {
         let list = try list(fake, box: linked(version: "0.3.9", caps: [UpdateWire.cap], sent: sent), updates: updates)
         await list.act(.updateAnyway, on: "mybox")
         #expect(!sent.messages.contains { $0["t"] as? String == UpdateWire.update })
-        #expect(!fake.calls.isEmpty, "SSH tried as the fallback")
-        #expect(list.box("mybox")?.status == .failed("mybox updates over KoreNet once Kore 0.3.10 is released · SSH, the way to it before then, doesn't answer", .tryAgain))
+        #expect(fake.calls.isEmpty, "linked on KoreNet, SSH was tried: \(fake.calls)")
+        #expect(list.box("mybox")?.status == .failed("mybox updates over KoreNet once Kore 0.3.10 is released", .tryAgain))
     }
 
-    /// A box whose kore-host can't take an update over its link (or that isn't linked on KoreNet):
-    /// SSH, as before.
-    @Test func noUpdateOverTheLinkFallsBackToSSH() async throws {
+    /// A box that isn't linked on KoreNet: SSH, the fallback, as before. One linked there whose
+    /// kore-host can't take an update over the link says so, and SSH isn't tried.
+    @Test func onlyABoxNotLinkedOnKoreNetFallsBackToSSH() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }
         let sent = Sent()
         let updates = BoxUpdates(defaults: try defaults())
         updates.latest = "0.3.10"
-        for box in [linked(version: "0.3.9", caps: [], sent: sent), nil] {
-            let list = try list(fake, box: box, updates: updates)
-            await list.act(.updateAnyway, on: "mybox")
-            #expect(!fake.calls.isEmpty)
-            if case .failed(let line, _)? = list.box("mybox")?.status { #expect(line.hasPrefix("Can't reach mybox"), "\(line)") } else { Issue.record("not failed") }
-        }
+        let apart = try list(fake, box: nil, updates: updates)
+        await apart.act(.updateAnyway, on: "mybox")
+        #expect(!fake.calls.isEmpty)
+        if case .failed(let line, _)? = apart.box("mybox")?.status { #expect(line.hasPrefix("Can't reach mybox"), "\(line)") } else { Issue.record("not failed") }
+        let before = fake.calls.count
+        let linkedList = try list(fake, box: linked(version: "0.3.9", caps: [], sent: sent), updates: updates)
+        await linkedList.act(.updateAnyway, on: "mybox")
+        #expect(fake.calls.count == before, "\(fake.calls)")
+        #expect(linkedList.box("mybox")?.status == .failed("mybox's kore-host is too old to update over KoreNet", .tryAgain))
         #expect(sent.messages.isEmpty)
+    }
+
+    /// "Update boxes automatically": over the link only, the latest release when one is as new
+    /// as this Kore, else this Mac's own build to a box that takes it; never an older one.
+    @Test func theSettingUpdatesOverKoreNetAndPushesWhenNothingReleasedIsAsNew() async throws {
+        let sent = Sent()
+        let updates = BoxUpdates(defaults: try defaults())
+        updates.keep = true
+        updates.mine = { "0.3.11" }
+        updates.mineCommit = { "abc" }
+        updates.mineBinary = { _ in throw CocoaError(.fileNoSuchFile) }
+        let both = [UpdateWire.cap, UpdateWire.pushCap]
+        // Released 0.3.10 only: this Mac's 0.3.11 goes as a push.
+        updates.latest = "0.3.10"
+        updates.linkedUp(linked(version: "0.3.10", caps: both, sent: sent))
+        let push = try #require(sent.messages.first { $0["t"] as? String == UpdateWire.push })
+        #expect(push["version"] as? String == "0.3.11" && push["commit"] as? String == "abc" && push["downgrade"] == nil)
+        // Asked a moment ago: not again.
+        updates.consider(linked(version: "0.3.10", caps: both, sent: sent))
+        #expect(sent.messages.filter { $0["t"] as? String == UpdateWire.push }.count == 1)
+        // A release as new as this Kore goes signed, not pushed.
+        let signed = Sent()
+        let fresh = BoxUpdates(defaults: try defaults())
+        fresh.keep = true
+        fresh.mine = { "0.3.11" }
+        fresh.latest = "0.3.11"
+        fresh.linkedUp(BoxUpdates.Box(alias: "b2", version: "0.3.10", caps: both, working: false, send: { data in
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { signed.messages.append(object) }
+            return true
+        }))
+        #expect(signed.messages.contains { $0["t"] as? String == UpdateWire.update && $0["version"] as? String == "0.3.11" })
+        #expect(!signed.messages.contains { $0["t"] as? String == UpdateWire.push })
+        // Never older, never to a box that takes no push, never with the setting off.
+        for (version, caps, keep) in [("0.3.12", both, true), ("0.3.9", [UpdateWire.cap], true), ("0.3.9", both, false)] {
+            let quiet = Sent()
+            let other = BoxUpdates(defaults: try defaults())
+            other.keep = keep
+            other.mine = { "0.3.11" }
+            other.latest = "0.3.9"
+            other.linkedUp(BoxUpdates.Box(alias: "b3", version: version, caps: caps, working: false, send: { data in
+                if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { quiet.messages.append(object) }
+                return true
+            }))
+            #expect(!quiet.messages.contains { [UpdateWire.push, UpdateWire.update].contains($0["t"] as? String) }, "\(version) \(caps) \(keep)")
+        }
     }
 
     // MARK: This Mac's own build, pushed (the owner's OK, 2026-11-28)
@@ -155,7 +205,7 @@ struct BoxUpdateOverNetTests {
         await pressed.value
         #expect(!FileManager.default.fileExists(atPath: build.path))
         #expect(!updates.isPush(id))
-        #expect(fake.calls.allSatisfy { $0.hasSuffix("# kore: detect") }, "\(fake.calls)")
+        #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
     /// A box on a newer kore-host than this Mac's: nothing goes until the owner picks the older one.

@@ -2,6 +2,7 @@ import Foundation
 import HostClient
 import KoreCore
 import KoreTrust
+import LinkProtocol
 import Synchronization
 import Tailnet
 import Testing

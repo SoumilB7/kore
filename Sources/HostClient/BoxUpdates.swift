@@ -35,6 +35,13 @@ package final class BoxUpdates {
     @ObservationIgnored package var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// What this Mac is called on a box ("Soumil's MacBook Air").
     @ObservationIgnored package var macName: () -> String = { BoxUpdates.computerName() }
+    /// This Kore's version and source commit, and its kore-host for a box's platform: what the
+    /// setting pushes when nothing released is as new (tests: theirs).
+    @ObservationIgnored package var mine: () -> String? = { HostWire.appVersion }
+    @ObservationIgnored package var mineCommit: () -> String? = { BoxHostBuild.here.commit }
+    @ObservationIgnored package var mineBinary: @Sendable (String) async throws -> (url: URL, temporary: Bool) = { platform in
+        try await BoxBinary.local(BoxBinary.Request(platform: platform))
+    }
     /// Downloads a release file to a local file (tests: a fake).
     @ObservationIgnored package var download: @Sendable (URL, URL) async throws -> Void = BoxUpdates.fetch
     /// A release's folder online, by version (KORE_RELEASE_URL for a rehearsal's).
@@ -121,9 +128,14 @@ package final class BoxUpdates {
         consider(box)
     }
 
-    /// The box's chats changed (a turn ended): asked when it should be.
+    /// The box's chats changed (a turn ended): asked when it should be, over the link: the
+    /// latest release, or this Mac's own build when nothing released is as new (the owner,
+    /// 0.3.10: never SSH).
     package func consider(_ box: Box) {
-        guard let version = due(box) else { return }
+        guard let version = due(box) else {
+            if let version = pushDue(box) { _ = push(box, version: version, commit: mineCommit(), binary: mineBinary) }
+            return
+        }
         guard box.send(StreamWire.encode(UpdateWire.Update(id: "upd-\(UUID().uuidString.prefix(8))", version: version, by: macName()))) else { return }
         asked[box.alias] = (version, now())
         HostLog.note(box.alias, "update asked", "\(box.version) → \(version)")
@@ -140,9 +152,20 @@ package final class BoxUpdates {
         return latest
     }
 
+    /// The version to push `box` now, or nil: the setting is on, the box takes a pushed build, is
+    /// older than this Kore, nothing released is as new as this Kore (that goes as a release),
+    /// no chat works there, no update runs there, and it wasn't just pushed. Never older.
+    package func pushDue(_ box: Box) -> String? {
+        guard keep, box.caps.contains(UpdateWire.pushCap), !box.working, let mine = mine(), ReleaseManifest.newer(mine, than: box.version) else { return nil }
+        if let latest, !ReleaseManifest.newer(mine, than: latest) { return nil }
+        if let running = work[box.alias], running.done == nil { return nil }
+        if let last = asked[box.alias], last.version == mine, now().timeIntervalSince(last.at) < Self.retryAfter { return nil }
+        return mine
+    }
+
     /// What Update pressed on a box linked over KoreNet did: asked for `version` (the latest
     /// release), or nothing newer is released than the box has (`mine`: this Kore's, which
-    /// only SSH can put there before its release), or the link didn't take the ask.
+    /// goes as a push before its release), or the link didn't take the ask.
     package enum Asked: Equatable, Sendable {
         case asked(String)
         case notReleased(mine: String?)

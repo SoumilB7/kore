@@ -192,6 +192,7 @@ package final class HostConnection {
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var usageWaits: [String: CheckedContinuation<UsageWire.Page?, Never>] = [:]
     @ObservationIgnored private var netSwitchWaits: [String: CheckedContinuation<NetSwitchWire.Result?, Never>] = [:]
+    @ObservationIgnored private var jobWaits: [String: CheckedContinuation<JobWire.Result?, Never>] = [:]
     @ObservationIgnored private var usageCursor: Int?
     @ObservationIgnored private var usagePull: Task<Void, Never>?
     /// Writes to the copy wait while its folder moves (a rekey).
@@ -796,6 +797,8 @@ package final class HostConnection {
         usageWaits = [:]
         for (_, wait) in netSwitchWaits { wait.resume(returning: nil) }
         netSwitchWaits = [:]
+        for (_, wait) in jobWaits { wait.resume(returning: nil) }
+        jobWaits = [:]
         let was = ready
         ready = false
         if was { for follower in liveFollowers { follower.linked(false) } }
@@ -1087,6 +1090,8 @@ package final class HostConnection {
                     post(StreamWire.encode(BoxUpdates.shared.piece(get)))
                 }
             }
+        case .unknown(let type) where type == JobWire.result:
+            if let result = try? JSONDecoder().decode(JobWire.Result.self, from: raw) { jobWaits.removeValue(forKey: result.id)?.resume(returning: result) }
         case .unknown(let type) where type == UsageWire.page:
             if let page = try? JSONDecoder().decode(UsageWire.Page.self, from: raw) { usageWaits.removeValue(forKey: page.id)?.resume(returning: page) }
         case .unknown(let type) where type == NetNodeWire.type:
@@ -1459,6 +1464,26 @@ package final class HostConnection {
         await withTaskGroup(of: Void.self) { group in
             for connection in linked where !connection.forgotten { group.addTask { await connection.catchUpUsage() } }
         }
+    }
+
+    /// A setup job on the box over this link (`host.job`): its end, or nil when the link isn't
+    /// up, went down meanwhile, or the box never answered within the job's own bound.
+    package func job(_ ask: JobWire.Ask) async -> JobWire.Result? {
+        guard ready, let transport, caps.contains(JobWire.cap) else { return nil }
+        serial += 1
+        let id = "j\(serial).\(tag)"
+        var ask = ask
+        ask.id = id
+        transport.send(StreamWire.encode(ask))
+        let (sleep, wait) = (sleep, JobWire.limit(ask.job) + .seconds(30))
+        let timeout = Task { [weak self] in
+            await sleep(wait)
+            guard !Task.isCancelled else { return }
+            self?.jobWaits.removeValue(forKey: id)?.resume(returning: nil)
+        }
+        let result = await withCheckedContinuation { jobWaits[id] = $0 }
+        timeout.cancel()
+        return result
     }
 
     private func usagePage(after cursor: Int?) async -> UsageWire.Page? {

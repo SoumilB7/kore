@@ -384,6 +384,7 @@ final class LinkClient {
         if type == UpdateWire.keep { return host.updateKeep(data, from: self) }
         if type == UpdateWire.update { return host.updateNow(data, from: self) }
         if type == UpdateWire.push { return host.updatePush(data, from: self) }
+        if type == JobWire.ask { return host.job(data, from: self) }
         if type == UpdateWire.piece { return host.updatePiece(data, from: self) }
         guard let control = current() else { return }
         guard control == .full else {
