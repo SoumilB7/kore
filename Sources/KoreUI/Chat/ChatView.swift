@@ -118,6 +118,16 @@ struct ChatView: View {
                         .accessibilityHidden(!shown)
                 }
             }
+            // A come reminder's dot at the top of the right side, by the message rail; one still to
+            // come says when, over the transcript's top, taking no clicks but its Clear's.
+            .overlay(alignment: .topTrailing) {
+                if let active { ReminderDot(chat: active).padding(.top, Space.sm).padding(.trailing, Space.sm) }
+            }
+            .overlay(alignment: .top) {
+                if let active { ReminderBanner(chat: active).padding(.top, Space.sm) }
+            }
+            .animation(Motion.fade, value: active?.reminderDue)
+            .animation(Motion.fade, value: active?.reminder == nil)
             .onDrop(of: [.fileURL], delegate: ImportDrop(state: chat.importer, offered: Self.offersImport(chat)) { openImport(chat, file: $0) })
             VStack(spacing: Space.lg) {
                 ApprovalsView(chat: chat, maxHeight: height.value > 0 ? height.value / 2 : .infinity) { composerFocused = $0 }
@@ -128,6 +138,9 @@ struct ChatView: View {
                 }
                 if chat.controls.planning {
                     PlanAllowLine(chat: chat)
+                }
+                if chat.timerOffered, ChatPlaces.shared.replica(chat) == nil {
+                    SetTimerLine(chat: chat, window: window)
                 }
                 if let replica = ChatPlaces.shared.replica(chat) {
                     // A box chat that lives elsewhere: one line where the composer was.

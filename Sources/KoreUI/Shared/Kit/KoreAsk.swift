@@ -30,12 +30,18 @@ struct AskQuestion {
     var tick: String?
     /// Its name in logs and storylines ("trash", "rename-chat").
     var key: String
+    /// Answers picked from rows above the field (a reminder's "15 min"…): answer
+    /// `choices.count + i`, with the field's and the note's text as they are.
+    var picks: [String] = []
+    /// A second, optional field under the first, its prompt: nil for none.
+    var note: String? = nil
 }
 
 struct AskAnswer: Equatable {
     let choice: Int
     let text: String
     let ticked: Bool
+    var note = ""
 }
 
 /// Kore's own question over a window: the page dimmed under one card, centred, with the accent's
@@ -49,6 +55,7 @@ package final class KoreAsk {
 
     private(set) var question: AskQuestion?
     package var text = ""
+    package var note = ""
     package var ticked = false
     /// The ringed answer.
     private(set) var ring = 0
@@ -100,6 +107,7 @@ package final class KoreAsk {
     /// Storylines: the question's line, and its answers' words.
     package static var storyTitle: String? { shared.question?.title }
     package static var storyChoices: [String] { shared.question?.choices.map(\.title) ?? [] }
+    package static var storyPicks: [String] { shared.question?.picks ?? [] }
 
     /// Asks in `window` (else the front one) and waits for the answer. With no window at all to
     /// ask in (every one closed while work runs), macOS's alert asks instead: never unasked, never
@@ -128,6 +136,7 @@ package final class KoreAsk {
         OptionsMenu.shared.close()
         self.question = question
         text = question.field ?? ""
+        note = ""
         ticked = false
         ring = question.preferred
         owner = window
@@ -143,11 +152,12 @@ package final class KoreAsk {
         return await withCheckedContinuation { answering = $0 }
     }
 
-    /// Picks answer `index`.
+    /// Picks answer `index` (past the choices, a pick's).
     func answer(_ index: Int) {
-        guard let question, let answering, question.choices.indices.contains(index) else { return }
-        let result = AskAnswer(choice: index, text: text, ticked: ticked)
-        UILog.event("ask-answer", ["key": question.key, "choice": question.choices[index].title])
+        guard let question, let answering, index >= 0, index < question.choices.count + question.picks.count else { return }
+        let result = AskAnswer(choice: index, text: text, ticked: ticked, note: note)
+        let title = index < question.choices.count ? question.choices[index].title : question.picks[index - question.choices.count]
+        UILog.event("ask-answer", ["key": question.key, "choice": title])
         self.answering = nil
         close()
         answering.resume(returning: result)
@@ -314,6 +324,7 @@ extension KoreAsk {
 private struct AskOverlay: View {
     let ask: KoreAsk
     @FocusState private var fieldFocused: Bool
+    @FocusState private var noteFocused: Bool
 
     var body: some View {
         ZStack {
@@ -338,6 +349,9 @@ private struct AskOverlay: View {
                     .foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if !question.picks.isEmpty {
+                picks(question)
+            }
             if question.field != nil {
                 TextField("", text: Binding(get: { ask.text }, set: { ask.text = $0 }),
                           prompt: Text(question.fieldPrompt).foregroundStyle(Theme.tertiary))
@@ -346,6 +360,14 @@ private struct AskOverlay: View {
                     .onAppear { fieldFocused = true }
                     .accessibilityLabel(Text(question.fieldPrompt))
                     .storyID(StoryID.Ask.field)
+            }
+            if let prompt = question.note {
+                TextField("", text: Binding(get: { ask.note }, set: { ask.note = $0 }),
+                          prompt: Text(prompt).foregroundStyle(Theme.tertiary))
+                    .focused($noteFocused)
+                    .fieldWell(focused: noteFocused)
+                    .accessibilityLabel(Text(prompt))
+                    .storyID(StoryID.Ask.note)
             }
             if let tick = question.tick {
                 Button { ask.toggleTick() } label: {
@@ -390,7 +412,31 @@ private struct AskOverlay: View {
     }
 }
 
+extension AskOverlay {
+    /// A question's quick picks, three to a row, each its answer at once.
+    fileprivate func picks(_ question: AskQuestion) -> some View {
+        let rows = stride(from: 0, to: question.picks.count, by: 3).map { Array(question.picks.indices[$0..<min($0 + 3, question.picks.count)]) }
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            ForEach(rows, id: \.self) { row in
+                HStack(spacing: Space.sm) {
+                    ForEach(row, id: \.self) { i in
+                        let answer = question.choices.count + i
+                        Button { ask.answer(answer) } label: {
+                            Text(question.picks[i]).frame(maxWidth: .infinity)
+                        }
+                        .smallButton()
+                        .storyID(StoryID.Ask.choice(question.picks[i]), press: { ask.answer(answer) })
+                    }
+                    ForEach(0..<(3 - row.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                }
+            }
+        }
+    }
+}
+
 extension StoryID.Ask {
     /// The dimmed page around the card: a click there cancels.
     package static let scrim = StoryID(.ask, "scrim")
+    /// A question's second field (a reminder's note).
+    package static let note = StoryID(.ask, "card").part(.input)
 }

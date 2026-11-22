@@ -299,6 +299,7 @@ final class BoxBinding {
             provider: provider, folder: folderURL, forkedFrom: forkedFrom, modeMemory: ModeMemory(defaults: nil),
             compactMemory: AutoCompactMemory(defaults: nil), services: services)
         if let title, !title.isEmpty { chat.adoptName(title) }
+        if let id { chat.restoreReminder(BoxReminders.kept(alias: alias, id: id)) }
         return chat
     }
 

@@ -41,6 +41,8 @@ enum Chrome {
     static var bodyMedium: Font { .kore(13, .medium) }
     static var label: Font { .kore(12) }
     static var labelDigits: Font { .kore(12).monospacedDigit() }
+    /// A tab's time left on its reminder, in its mark's room ("45m").
+    static var markDigits: Font { .kore(10, .semibold).monospacedDigit() }
     static var caption: Font { .kore(11) }
     static var captionMedium: Font { .kore(11, .medium) }
     static var glyphClose: Font { .kore(9, .bold) }

@@ -1518,6 +1518,8 @@ package final class Workspace {
             var settingsAt: Date? = nil
             /// Its chat was working as the window went (`ResumeAfterClose.swift`).
             var working: SavedWork? = nil
+            /// Its chat's reminder (`ChatReminder`), due or not.
+            var reminder: ChatReminder? = nil
         }
 
         struct Closed: Codable, Equatable {
@@ -1553,6 +1555,7 @@ package final class Workspace {
                     let resumable = chat.hasConversation ? chat.listedId : nil
                     saved = Saved.Tab(provider: chat.provider.rawValue, session: resumable, title: resumable.map { _ in chat.title })
                     saved.settingsAt = resumable.flatMap { _ in chat.settingsChangedAt }
+                    saved.reminder = chat.reminder
                 } else {
                     saved = Saved.Tab()
                 }
@@ -1645,6 +1648,7 @@ package final class Workspace {
                 guard let self else { return }
                 old?.onDraftChanged = nil
                 old?.onWorkChanged = nil
+                old?.onReminderChanged = nil
                 bindTabs(previous: [])
                 save()
             }
@@ -1652,6 +1656,12 @@ package final class Workspace {
             chat.onWorkChanged = { [weak self, weak tab] in
                 guard let self, let tab else { return }
                 workChanged(tab)
+            }
+            chat.onReminderChanged = { [weak self, weak chat] in
+                guard let self, let chat else { return }
+                // A box's chat's stays on this Mac, by its id there.
+                if chat.services is BoxChatServices { return BoxReminders.keep(chat) }
+                save()
             }
             chat.onDraftChanged = { [weak self, weak chat] in
                 guard let self, let chat else { return }
@@ -1846,6 +1856,7 @@ package final class Workspace {
         tab.chat = session.map { chat($0, provider: provider, in: folder) } ?? Chat(provider: provider, folder: folder)
         if let draft = saved.draft { tab.chat?.restoreComposerDraft(draft) }
         if session != nil { tab.chat?.settingsChangedAt = saved.settingsAt }
+        tab.chat?.restoreReminder(saved.reminder)
         return tab
     }
 
@@ -1992,6 +2003,7 @@ extension Workspace {
         let draft = chat.composerDraft
         var saved = Saved.Tab(provider: chat.provider.rawValue, session: resumable, title: resumable.map { _ in chat.title }, draft: draft.isEmpty ? nil : draft)
         saved.settingsAt = resumable.flatMap { _ in chat.settingsChangedAt }
+        saved.reminder = chat.reminder
         return saved
     }
 }

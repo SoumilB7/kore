@@ -151,6 +151,12 @@ enum Size {
     static let importRowsShown = 7
     @MainActor static var importSpinner: CGFloat { Zoom.pt(10) }
     static let dot: CGFloat = 6
+
+    /// A come reminder's dot at the top of the chat's right side, and the room its click takes.
+    enum Reminder {
+        static let dot: CGFloat = 8
+        static let target: CGFloat = 24
+    }
     static let swatch: CGFloat = 12
     static let swatchButton = CGSize(width: 24, height: 28)
     static let swatchRing: CGFloat = 1.5

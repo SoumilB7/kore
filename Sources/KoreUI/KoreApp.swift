@@ -211,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileCarries.shared.restore()
         // Synced folders that keep syncing run from now on, windows or not.
         ChatMirrorTabs.install()
+        ChatReminders.install()
         SyncPairList.shared.startKeeping()
     }
 

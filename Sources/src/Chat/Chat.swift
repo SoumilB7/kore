@@ -188,6 +188,10 @@ package final class Chat: Identifiable {
     @ObservationIgnored package var onReminderChanged: (() -> Void)?
     /// The one timer every chat's reminder is on (tests: their own).
     @ObservationIgnored package var reminders = Reminders.shared
+    /// The owner's last message asked for an ETA: once the answer ends, "Set a timer" shows
+    /// under it (`timerOffered`), until it's used or another message goes.
+    @ObservationIgnored private var etaAsked = false
+    package internal(set) var timerOffered = false
 
     /// `fork` makes this chat a fork of `session` that its CLI creates; it has no session of its
     /// own until then. `forkedFrom` names the original chat.
@@ -824,6 +828,9 @@ package final class Chat: Identifiable {
         case .turnFinished(_, let outcome, let duration):
             endWatch()
             endTurnLine(Self.name(outcome), duration: duration)
+            // The answer to an ETA ended: "Set a timer" under it, once.
+            if etaAsked, !Self.isReplay(event), case .completed = outcome { timerOffered = true }
+            etaAsked = false
         case .exited:
             endWatch()
             endTurnLine("exited", duration: nil)
@@ -1088,6 +1095,8 @@ package final class Chat: Identifiable {
         arsenalReportTo = nil
         // The owner came back to it: its reminder is done.
         clearReminder()
+        timerOffered = false
+        etaAsked = Self.asksETA(text)
         // Without a name the composer keeps the command, ready for the name: its chip, or
         // "/rename " with the caret after it.
         if let name = typedRename(text, files: !sent.isEmpty) {
@@ -1149,6 +1158,8 @@ package final class Chat: Identifiable {
         guard !closed, !accountRestartPending else { return false }
         // From the owner's phone, or another chat's agent (`arsenalSend` says which chat after).
         arsenalReportTo = nil
+        timerOffered = false
+        etaAsked = false
         if let name = typedRename(text, files: !files.isEmpty) {
             renameTyped(name)
             done?(.success(false))

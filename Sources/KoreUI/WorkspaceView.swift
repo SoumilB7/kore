@@ -401,7 +401,7 @@ struct TabBar: View {
                 }
                 tabs(strip, layout)
                 if strip.overflows {
-                    OverflowButton(strip: strip, shown: shown.value, isOpen: list.value != nil, size: tabHeight, action: toggleList)
+                    OverflowButton(strip: strip, shown: shown.value, tabs: layout.tabs, isOpen: list.value != nil, size: tabHeight, action: toggleList)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { overflowFrame.value = $0 }
                         .storyID(StoryID.Titlebar.overflow)
                 }
@@ -1048,15 +1048,27 @@ private struct ActiveTabName: View {
     let tint: Color?
 
     var body: some View {
-        Text(tab.title)
-            .font(tab.isPreview ? Chrome.bodyItalic : Chrome.body)
-            .foregroundStyle(tint ?? Theme.text)
-            .lineLimit(1)
-            .truncationMode(Workspace.forkBase(tab.title) != nil ? .middle : .tail)
+        HStack(spacing: Space.sm) {
+            Text(tab.title)
+                .font(tab.isPreview ? Chrome.bodyItalic : Chrome.body)
+                .foregroundStyle(tint ?? Theme.text)
+                .lineLimit(1)
+                .truncationMode(Workspace.forkBase(tab.title) != nil ? .middle : .tail)
+            if tab.agent == nil, let left = tab.chat?.reminderLeft {
+                ReminderLeft(text: left, story: StoryID.Titlebar.tabName)
+            } else {
+                ReminderMark(due: ChatReminders.due(tab), story: StoryID.Titlebar.tabName)
+            }
+        }
+            .background {
+                if tab.agent == nil, tab.chat?.reminder != nil {
+                    RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
+                }
+            }
             .padding(.leading, Space.sm)
             // The whole of its room takes a right-click, not just the text.
             .frame(maxWidth: .infinity, alignment: .leading)
-            .tip(tab.title)
+            .tip([tab.title, tab.agent == nil ? ChatReminders.tip(tab.chat) : nil].compactMap { $0 }.joined(separator: "\n"))
             // The chat's own menu, as its tab's.
             .koreContextMenu("tab") { TabMenu.items(for: tab, in: workspace) }
             .storyID(StoryID.Titlebar.tabName)
@@ -1068,6 +1080,9 @@ private struct OverflowButton: View {
     let strip: TabStrip
     @ObservedObject var shown: Local<TabStrip.Shown>
     private var hidden: Int { strip.hidden(shown.value) }
+    /// The strip's tabs: a hidden one's reminder that came turns `»N` red.
+    let tabs: [ChatTab]
+    private var due: Bool { tabs.indices.contains { shown.value.hides($0) && ChatReminders.due(tabs[$0]) } }
     let isOpen: Bool
     let size: CGFloat
     let action: () -> Void
@@ -1077,7 +1092,7 @@ private struct OverflowButton: View {
         Button(action: action) {
             Text("»\(hidden)")
                 .font(Chrome.labelDigits)
-                .foregroundStyle(hovered.value || isOpen ? Theme.text : Theme.secondary)
+                .foregroundStyle(due ? Theme.danger : hovered.value || isOpen ? Theme.text : Theme.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .frame(width: Size.tabOverflow, height: size)
@@ -1090,6 +1105,7 @@ private struct OverflowButton: View {
         .accessibilityLabel(Text("Hidden tabs"))
         .accessibilityValue(Text("\(hidden)"))
         .background(Color.clear.storyMark(StoryID.Titlebar.hiddenCount(hidden)))
+        .background { if due { Color.clear.storyMark(StoryID.Titlebar.overflow.part(.reminder)) } }
     }
 }
 
@@ -1168,6 +1184,7 @@ private struct HiddenTabsList: View {
             }
             .padding(.horizontal, Space.md)
             .frame(height: Size.Picker.row)
+            .background { if tab.agent == nil, tab.chat?.reminder != nil { Theme.reminderTint.allowsHitTesting(false) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1277,7 +1294,8 @@ private struct TabItem: View {
             return "\(tab.title)\n\(file.path)"
         }
         if tab.agent == nil, let imported = tab.chat?.imported { return "\(tab.title) · from \(imported.record.sourceProduct)" }
-        return tab.agent != nil ? "\(tab.title)\nSub-agent of “\(tab.chat?.title ?? "")”" : tab.title
+        if tab.agent != nil { return "\(tab.title)\nSub-agent of “\(tab.chat?.title ?? "")”" }
+        return [tab.title, ChatReminders.tip(tab.chat)].compactMap { $0 }.joined(separator: "\n")
     }
 
     /// When file tabs share a name, each shows the nearest folder that tells it apart from
@@ -1306,6 +1324,12 @@ private struct TabItem: View {
             isActive ? Theme.surface : (isSelected ? Theme.tabSelected : hovered.value ? Theme.tabHover : .clear),
             in: RoundedRectangle(cornerRadius: Radius.control)
         )
+        .background {
+            // A reminder on its chat: a slight red over its fill.
+            if tab.agent == nil, tab.chat?.reminder != nil {
+                RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
+            }
+        }
         .overlay {
             // Picked, not shown: a quiet edge besides the fill, lighter than the active tab.
             if isSelected && !isActive {
@@ -1547,6 +1571,13 @@ private struct TabMark: View {
     }
 
     var body: some View {
+        mark.overlay(alignment: .topTrailing) {
+            ReminderMark(due: ChatReminders.due(tab), story: story)
+                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+        }
+    }
+
+    @ViewBuilder private var mark: some View {
         if let file = tab.file {
             FileIconView(name: file.name, color: tint ?? (active ? Theme.text : Theme.secondary))
         } else if let chat = tab.chat {
@@ -1578,6 +1609,9 @@ private struct TabMark: View {
                 ProgressView().controlSize(.small).frame(width: Size.spinner, height: Size.spinner)
                     .colorMultiply(WorkingSpinner.tint(chat.provider, arsenal: chat.arsenal))
                     .storyMark(story.part(.working))
+            } else if tab.agent == nil, let left = chat.reminderLeft {
+                // A reminder still to come: its time left where the logo was.
+                ReminderLeft(text: left, story: story)
             } else {
                 ChatLogo(chat: chat, size: Size.logoTab, story: story)
             }
@@ -1902,7 +1936,10 @@ enum TabMenu {
         var items: [OptionItem] = []
         if tab.isPreview { items.append(OptionItem("Keep Open") { workspace.keep(tab) }) }
         items += [OptionItem("Rename…", enabled: tab.chat != nil && tab.agent == nil) { startRename() }]
-        if let chat = tab.chat, tab.agent == nil { items.append(Arsenal.shared.row(chat)) }
+        if let chat = tab.chat, tab.agent == nil {
+            items.append(Arsenal.shared.row(chat))
+            items.append(ChatReminders.menuItem(chat, in: workspace))
+        }
         // 1.10: a box chat comes here, a chat brought here goes back.
         items += ChatMirrorTabs.menuItems(tab, in: workspace)
         items += ChatMoving.menuItems(tab, in: workspace)

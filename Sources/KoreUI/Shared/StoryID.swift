@@ -65,6 +65,10 @@ package struct StoryID: Hashable, Sendable, CustomStringConvertible {
         case selected
         /// A chat's logo in Arsenal's colour: it has Arsenal on.
         case arsenal
+        /// A chat's reminder came: the red dot on its tab, its name or `»N`.
+        case reminder
+        /// A chat's reminder still to come: its time left in its mark's place.
+        case remindsIn = "remindsin"
     }
 }
 
