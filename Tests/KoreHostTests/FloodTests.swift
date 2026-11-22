@@ -98,37 +98,40 @@ private func threadWork() -> UInt64 {
     return UInt64(now.tv_sec) * 1_000_000_000 + UInt64(now.tv_nsec)
 }
 
-/// What the chat's own thread spends on each piece of one output: the work between one piece
-/// reaching the chat and the next (its log, its row, its projection, the pieces of other outputs
-/// in between), as its backend's events come in on the main thread.
+/// What the chat's thread spends on each piece of one output: from the piece reaching the chat
+/// (its log) to the chat having taken it (its row, its commands, its status: the host told, at the
+/// end of the chat's dispatch). Nothing suspends in between, so no other work (another test's on
+/// the main thread, however busy the process) is ever in it.
 @MainActor
 final class PieceCost {
-    private var marks: [UInt64] = []
-    private let id: String
+    private(set) var costs: [UInt64] = []
+    private var started: UInt64?
 
-    init(_ chat: Chat, output id: String) {
-        self.id = id
-        let inner = chat.backendTap
+    init(_ chat: Chat, output id: String, services: HostServices) {
+        let tap = chat.backendTap
         chat.backendTap = { [weak self] event in
-            if let self, case .toolOutput(let tool, _, _) = event, tool == self.id { self.marks.append(threadWork()) }
-            inner?(event)
+            if case .toolOutput(let tool, _, _) = event, tool == id { self?.started = threadWork() }
+            tap?(event)
+        }
+        let told = services.onEvent
+        services.onEvent = { [weak self, weak chat] from, event in
+            told?(from, event)
+            guard let self, from === chat, case .toolOutput(let tool, _, _) = event, tool == id, let started = self.started else { return }
+            self.costs.append(threadWork() - started)
+            self.started = nil
         }
     }
 
-    /// Each piece's cost, in order (the last piece's isn't known: nothing came after it).
-    var costs: [UInt64] { zip(marks.dropFirst(), marks).map { $0 - $1 } }
-    /// The pieces the chat has had.
-    var count: Int { marks.count }
+    /// The pieces the chat has taken.
+    var count: Int { costs.count }
     /// The median cost of the last 64 pieces (nil before there are that many).
-    var recent: UInt64? { marks.count > 64 ? median(marks.count - 65..<marks.count - 1) : nil }
+    var recent: UInt64? { costs.count >= 64 ? median(costs.count - 64..<costs.count) : nil }
 
-    /// The median of `costs[range]`: other work the main thread took between two pieces (another
-    /// test's, at a suspension) adds to a few of them only, so it never moves this. Nil when the
-    /// chat didn't get that far.
+    /// The median of `costs[range]` (what a long output's tail trim adds to a few pieces doesn't
+    /// move it). Nil when the chat didn't get that far.
     func median(_ range: Range<Int>) -> UInt64? {
-        let all = costs
-        guard range.upperBound <= all.count else { return nil }
-        let some = all[range].sorted()
+        guard range.upperBound <= costs.count else { return nil }
+        let some = costs[range].sorted()
         return some[some.count / 2]
     }
 }
@@ -144,7 +147,7 @@ private func cpu() -> Duration {
 @Suite("kore-host, floods", .serialized)
 @MainActor
 struct FloodTests {
-    /// What a 4 KB piece of a flood may cost the chat's thread, in instructions (it costs 3 million).
+    /// What a 4 KB piece of a flood may cost the chat's thread, in instructions (it costs 1.1 million).
     static let pieceBound: UInt64 = 10_000_000
     /// The wait ends early on pieces past it where they're counted in instructions.
     #if canImport(Darwin)
@@ -172,7 +175,7 @@ struct FloodTests {
         // A watch client follows the loud chat's transcript too: its projection runs per change.
         loud.txFollowed = true
         let loudBackend = try #require(loud.chat?.connect() as? FloodStandIn)
-        let meter = PieceCost(try #require(loud.chat), output: "tool1")
+        let meter = PieceCost(try #require(loud.chat), output: "tool1", services: rig.host.services)
         let quietBackend = try #require(quiet.chat?.connect() as? FloodStandIn)
 
         loudBackend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
@@ -240,15 +243,15 @@ struct FloodTests {
         let work = instructions() - work0
         // Pieces past the output's first megabyte (logged whole): at 2 to 6 MB, and the last ones.
         let early = meter.median(512..<1536)
-        let late = meter.median(pieces - 1025..<pieces - 1)
-        print("FLOOD ahead \(ahead.max() ?? 0) instructions \(work) piece-early \(early ?? 0) piece-late \(late ?? 0)")
+        let late = meter.median(pieces - 1024..<pieces)
+        print("FLOOD ahead \(ahead.max() ?? 0) instructions \(work) pieces \(meter.count) piece-early \(early ?? 0) piece-late \(late ?? 0)")
         print("FLOOD wall \(took) cpu \(spent) main-gap \(gaps.longest) worst-latency \(latencies.max() ?? .zero) log \(logBytes) whole \(wholeBytes) tails \(tails.count)")
 
-        // What the flood cost, counted on the chat's own thread for each 4 KB piece (with the
-        // command's piece beside it): 3.0 million instructions, at 2 MB as at 50 MB, however busy
-        // the Mac and whatever else the process runs (its own count took in the suites beside it).
-        // Copying all so far at each piece made one cost 84 million already at 2 to 6 MB, and
-        // more with each piece: the flood didn't end in 2 minutes.
+        // What the flood cost: each 4 KB piece's own work on the chat's thread, 1.1 million
+        // instructions at 2 MB as at 50 MB, alone or with every test target running at once (the
+        // process's count took in the suites beside it, and the time between two pieces whatever
+        // else the main thread ran). Copying all so far at each piece (the row's old append) made
+        // one cost 84 million already at 2 to 6 MB, counted from piece to piece, and more with each.
         // Pieces the chat never got to cost without end.
         let (first, last) = (early ?? .max, late ?? .max)
         let reached = "the chat got to piece \(meter.costs.count) of \(pieces)"
