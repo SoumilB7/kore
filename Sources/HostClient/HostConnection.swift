@@ -83,7 +83,7 @@ package final class HostConnection {
     /// GitHub's CLI on the box is signed in, as the box last said; nil until it says.
     package private(set) var ghSignedIn: Bool?
     /// The box's kore-host is older than this Kore (`HostWire.older`), as its welcome said.
-    @ObservationIgnored package private(set) var hostOlder = false
+    package private(set) var hostOlder = false
     /// kore-host's version on the box, as its welcome said.
     @ObservationIgnored package private(set) var hostVersion: String?
     /// The devices waiting at the box for an owner Mac's Allow (`devices.pending`), as it last
@@ -117,7 +117,7 @@ package final class HostConnection {
     @ObservationIgnored package var handshakeLimit: Duration = .seconds(20)
 
     /// The route the link is on (or dialling) now; nil while down.
-    @ObservationIgnored package private(set) var route: HostRoute?
+    package private(set) var route: HostRoute?
     /// The link up now: its id and since when, for its `link` line.
     @ObservationIgnored private var linkId: String?
     @ObservationIgnored private var linkUp: Date?
@@ -320,8 +320,13 @@ package final class HostConnection {
 
     // MARK: Shared, per alias
 
-    /// Held now: what `existing` and `live` give.
-    static var open: [String: HostConnection] = [:]
+    /// Held now: what `existing` and `live` give. Kept in an observed board, so whatever reads a
+    /// box's link (a Devices row, a dot, a window's title icon) draws again when a link comes or
+    /// goes, in every window, whichever one held it.
+    static var open: [String: HostConnection] {
+        get { HeldLinks.shared.open }
+        set { HeldLinks.shared.open = newValue }
+    }
     /// Every alias's one connection, held or asleep. Kept after the last release, so a holder that
     /// took it before then (a window made while the Welcome held the box) and retains it after
     /// links the same one everyone else gets: one `attach` per alias, never a second Kore here
@@ -1679,4 +1684,12 @@ package enum HostLog {
     package static func audit(_ event: String, _ fields: KeyValuePairs<String, String?>) {
         log.write("audit " + event, fields)
     }
+}
+
+/// The links held now, by alias (`HostConnection.open`): observed, unlike a static, so a view
+/// that found no link for a box draws again when one is held.
+@MainActor @Observable
+final class HeldLinks {
+    static let shared = HeldLinks()
+    var open: [String: HostConnection] = [:]
 }
