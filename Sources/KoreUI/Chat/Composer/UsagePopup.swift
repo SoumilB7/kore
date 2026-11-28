@@ -48,6 +48,9 @@ final class UsageState {
     /// Kore's part of each limit, worked out from this Mac's files once a reading lands (the
     /// last one meanwhile); nil until then, and the bars show plain.
     private(set) var shares: KoreShares?
+    /// Kore's part of the reading shown is being worked out: the extended view's ledger spins
+    /// only meanwhile, and says why there's none once it's done.
+    private(set) var sharing = false
     /// The extended view is open over the chat, showing the picked limit (by title).
     private(set) var extended = false
     private(set) var picked: String?
@@ -58,6 +61,8 @@ final class UsageState {
     @ObservationIgnored private var serial = 0
     /// A reading's identity survives opening its extended view (which closes the small card).
     @ObservationIgnored private var readingSerial = 0
+    /// Each working-out's own number: only the latest one ends `sharing`.
+    @ObservationIgnored private var sharingSerial = 0
     /// When a row last asked (system uptime): a "Yes" within a double-click of it is the
     /// "Use reset" click's second half, and is ignored.
     @ObservationIgnored private var askedAt: TimeInterval = 0
@@ -172,6 +177,7 @@ final class UsageState {
         let last = checkIdentity && expected == nil ? nil : Self.kept[provider]
         (reading, readAt) = (last?.reading, last?.at)
         self.shares = last == nil ? nil : Self.keptShares[provider]
+        (sharing, sharingSerial) = (false, sharingSerial + 1)
         Task { [weak self] in
             let outcome: Result<PlanReading, any Error>
             do { outcome = .success(try await read()) } catch { outcome = .failure(error) }
@@ -187,7 +193,13 @@ final class UsageState {
             }
             guard let self, self.serial == open else { return }
             self.land(outcome, last: last)
-            if case .success(let new) = outcome, new.limits != nil { self.attribute(new, open: open) }
+            if case .success(let new) = outcome, new.limits != nil {
+                self.attribute(new, open: open)
+            } else if let shown = self.reading, shown.limits != nil, !self.covered(shown) {
+                // A kept reading (an older one, or another login's from before): its share is
+                // worked out from this Mac's files as any other's.
+                self.attribute(shown, open: open)
+            }
         }
         patienceTimer?.cancel()
         patienceTimer = Task { [weak self] in
@@ -203,13 +215,30 @@ final class UsageState {
         guard let attribute else { return }
         let provider = provider
         let current = accountCurrent
+        sharingSerial += 1
+        let run = sharingSerial
+        sharing = true
         Task { [weak self] in
-            guard let shares = await attribute(reading) else { return }
-            guard current() else { return }
-            Self.keptShares[provider] = shares
-            guard let self, self.readingSerial == open, self.provider == provider, self.reading == reading else { return }
+            let shares = await attribute(reading)
+            if let shares, current() { Self.keptShares[provider] = shares }
+            guard let self else { return }
+            // Every way it ends, the ledger stops waiting for it.
+            if self.sharingSerial == run { self.sharing = false }
+            guard let shares, current(), self.readingSerial == open, self.provider == provider, self.reading == reading else { return }
             self.shares = shares
         }
+    }
+
+    /// Whether every limit of `reading` that has a window has its share.
+    private func covered(_ reading: PlanReading) -> Bool {
+        guard shares != nil else { return false }
+        return (reading.limits?.bars ?? []).allSatisfy { $0.resetsAt == nil || $0.window == nil || share($0) != nil }
+    }
+
+    /// The ledger's one line when `limit` has no share to show; nil while one is worked out.
+    func ledgerNote(_ limit: PlanLimit) -> String? {
+        guard share(limit) == nil, !sharing else { return nil }
+        return limit.used <= 0 ? UsageText.nothingFromKore : UsageText.noBreakdown
     }
 
     // MARK: Extended view
@@ -254,7 +283,8 @@ final class UsageState {
     /// "Outside Kore · ~31%"), for a storyline's checks; `current`: this chat's id in the ledger
     /// (`UsageChats.key`), whose row reads "This chat".
     func ledger(current: String?) -> [String] {
-        guard let limit = pickedLimit, let share = share(limit) else { return [] }
+        guard let limit = pickedLimit else { return [] }
+        guard let share = share(limit) else { return ledgerNote(limit).map { [$0] } ?? [] }
         guard share.kore > 0 else { return [UsageText.nothingFromKore] }
         let boxes = UsageText.places(share).map { [$0] } ?? []
         let chats = share.chats.map { chat in
@@ -292,6 +322,7 @@ final class UsageState {
         closeExtended()
         readingSerial += 1
         (reading, readAt, shares) = (nil, nil, nil)
+        (sharing, sharingSerial) = (false, sharingSerial + 1)
         resetSteps = [:]
     }
 
