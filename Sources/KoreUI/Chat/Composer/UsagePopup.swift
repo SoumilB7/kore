@@ -48,8 +48,9 @@ final class UsageState {
     /// Kore's part of each limit, worked out from this Mac's files once a reading lands (the
     /// last one meanwhile); nil until then, and the bars show plain.
     private(set) var shares: KoreShares?
-    /// Kore's part of the reading shown is being worked out: the extended view's ledger spins
-    /// only meanwhile, and says why there's none once it's done.
+    /// Kore's part of the reading shown may still come: from an open until its read lands, and
+    /// while a working-out runs. The extended view's ledger spins only meanwhile, and says why
+    /// there's none once it's done.
     private(set) var sharing = false
     /// The extended view is open over the chat, showing the picked limit (by title).
     private(set) var extended = false
@@ -177,12 +178,17 @@ final class UsageState {
         let last = checkIdentity && expected == nil ? nil : Self.kept[provider]
         (reading, readAt) = (last?.reading, last?.at)
         self.shares = last == nil ? nil : Self.keptShares[provider]
-        (sharing, sharingSerial) = (false, sharingSerial + 1)
+        // Until the read lands: what it brings (or the kept reading) is worked out next.
+        sharingSerial += 1
+        let run = sharingSerial
+        sharing = true
         Task { [weak self] in
             let outcome: Result<PlanReading, any Error>
             do { outcome = .success(try await read()) } catch { outcome = .failure(error) }
+            // Ends the wait unless a working-out took it over.
+            defer { self?.endSharing(run) }
             guard current() else {
-                guard let self, self.serial == open else { return }
+                guard let self, self.shows(open) else { return }
                 (self.reading, self.readAt, self.shares) = (nil, nil, nil)
                 self.status = .unavailable(nil)
                 return
@@ -191,7 +197,7 @@ final class UsageState {
                 Self.kept[provider] = (new, Date())
                 UsageCues.shared.take(cli, reading: new)
             }
-            guard let self, self.serial == open else { return }
+            guard let self, self.shows(open) else { return }
             self.land(outcome, last: last)
             if case .success(let new) = outcome, new.limits != nil {
                 self.attribute(new, open: open)
@@ -204,9 +210,21 @@ final class UsageState {
         patienceTimer?.cancel()
         patienceTimer = Task { [weak self] in
             try? await Task.sleep(for: Self.patience)
-            guard let self, !Task.isCancelled, self.serial == open, self.status == .loading else { return }
+            guard let self, !Task.isCancelled, self.shows(open), self.status == .loading else { return }
             self.status = .unavailable(nil)
+            self.endSharing(run)
         }
+    }
+
+    /// Whether open number `open` still shows: the popup it opened, or the extended view opened
+    /// from it (which closed the popup), where its reading lands too.
+    private func shows(_ open: Int) -> Bool {
+        serial == open || extended && readingSerial == open
+    }
+
+    /// The wait numbered `run` is over, unless a later one took over.
+    private func endSharing(_ run: Int) {
+        if sharingSerial == run { sharing = false }
     }
 
     /// Kore's share of `reading`'s limits; it shows when it lands, while that reading shows
@@ -223,7 +241,7 @@ final class UsageState {
             if let shares, current() { Self.keptShares[provider] = shares }
             guard let self else { return }
             // Every way it ends, the ledger stops waiting for it.
-            if self.sharingSerial == run { self.sharing = false }
+            self.endSharing(run)
             guard let shares, current(), self.readingSerial == open, self.provider == provider, self.reading == reading else { return }
             self.shares = shares
         }
@@ -312,7 +330,7 @@ final class UsageState {
         guard isOpen else { return }
         serial += 1
         isOpen = false
-        patienceTimer?.cancel()
+        // The patience goes on: the extended view opened from this popup still waits on its read.
     }
 
     /// Another login took over, including in a different window. Its old limits and reset
