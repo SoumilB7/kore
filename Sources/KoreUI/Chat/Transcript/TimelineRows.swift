@@ -76,7 +76,7 @@ struct TranscriptActions {
 }
 
 /// The failed-turn notice of a refused login, in Kore's words ("Your Claude Code sign-in
-/// expired.", or "Claude Code isn't signed in." when the status says so) with the CLI's own
+/// expired.", or "Claude Code is signed out." when the status says so) with the CLI's own
 /// line on hover, then one Sign in. It keeps no state of its own.
 private struct SignInNotice: View {
     let turn: String

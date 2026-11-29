@@ -257,6 +257,8 @@ extension Chat {
         return [account.plan, UsageText.who(account)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
     package var storyUsage: [String] { usage.lines }
+    /// The Usage popup's one line while the CLI is signed out (its login lapsed, say); nil otherwise.
+    package var storyUsageSignedOut: String? { usage.reading?.account.access == .signedOut ? provider.usage.signedOut : nil }
     /// The bars' titles as their rows show them ("Session", "5h").
     package var storyUsageTitles: [String] { (usage.reading?.limits?.bars ?? []).map { UsageText.label($0.title) } }
     /// A bar's tooltip, by its limit's title: Kore's share ("~12% in Kore"), else its reset.

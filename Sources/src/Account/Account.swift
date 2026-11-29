@@ -342,16 +342,27 @@ package struct AccountOps: Sendable {
     }
 }
 
-/// Every error as one plain line for "Couldn't …: <reason>", never raw JSON; nil when there's
+/// Every error as one plain line for "Couldn't …: <reason>", never raw JSON nor the CLI's whole
+/// say: its first sentence, at most `longest` characters; nil when there's
 /// nothing readable.
 package enum AccountReason {
+    static let longest = 80
+
     package static func of(_ error: any Error) -> String? {
         let line: String? =
             if case ClaudeSession.Failure.controlError(let text) = error { PlanReading.reason(of: Said(text)) } else {
                 PlanReading.reason(of: error)
             }
         guard let line = line?.trimmingCharacters(in: .whitespaces), !line.isEmpty else { return nil }
-        return line
+        return short(line)
+    }
+
+    /// "Your token is not from a valid issuer. Try again." reads "Your token is not from a valid issuer.".
+    static func short(_ line: String) -> String {
+        var first = line.range(of: #"[.!?](\s|$)"#, options: .regularExpression).map { String(line[...$0.lowerBound]) } ?? line
+        first = first.trimmingCharacters(in: .whitespaces)
+        if first.isEmpty { first = line }
+        return first.count > longest ? String(first.prefix(longest - 1)).trimmingCharacters(in: .whitespaces) + "…" : first
     }
 
     private struct Said: LocalizedError {
@@ -671,7 +682,7 @@ package extension AccountText {
         return [identity.plan, identity.method, org].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    static func signedOut(_ product: String) -> String { "\(product) isn't signed in." }
+    static func signedOut(_ product: String) -> String { "\(product) is signed out." }
     static func readFailed(_ product: String, _ reason: String?) -> String {
         "Couldn't read \(product)'s account" + (reason.map { ": " + $0 } ?? ".")
     }
@@ -730,7 +741,7 @@ package extension AccountText {
 
     /// A failed turn's notice: the login lapsed, or there was none.
     static func expired(_ product: String, signedOut: Bool) -> String {
-        signedOut ? "\(product) isn't signed in." : "Your \(product) sign-in expired."
+        signedOut ? "\(product) is signed out." : "Your \(product) sign-in expired."
     }
 
     /// The Welcome's line for the CLIs that aren't signed in; nil when none.

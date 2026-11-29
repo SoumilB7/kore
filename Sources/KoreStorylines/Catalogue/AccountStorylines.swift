@@ -179,7 +179,7 @@ final class AccountPopup: ChatStoryline {
             WaitForElement(part(.allow)),
             Expect("a double click's time gone by", timeout: .seconds(6)) { $0.app.chat?.storyAccountConfirmable == true },
             Press(part(.allow)),
-            lines("signed out: one row", ["\(product) isn't signed in."]),
+            lines("signed out: one row", ["\(product) is signed out."]),
             calls("signed out") { $0.contains(.signOut(provider)) },
             Expect("the working chat stopped") { try $0.scriptedBackend().log.contains(.interrupt) },
             Expect("its CLI started again once its turn ended") { try relaunches($0) == 2 },
@@ -245,7 +245,7 @@ final class AccountPopup: ChatStoryline {
     }
 }
 
-/// A turn the CLI's login refused ends in the failed notice, worded by Kore ("isn't signed in"
+/// A turn the CLI's login refused ends in the failed notice, worded by Kore ("is signed out"
 /// when the status says so), with one Sign in: it opens Account in that chat and starts the
 /// sign-in with the last method, opening the page at once.
 final class SignInFromFailure: ChatStoryline {
@@ -272,7 +272,7 @@ final class SignInFromFailure: ChatStoryline {
             Send("Make the retry wait for the token refresh"),
             TurnFinished(1),
             Expect("the notice in Kore's words", found: { $0.app.chat?.storySignInNotice }) {
-                $0.app.chat?.storySignInNotice == "\(product) isn't signed in."
+                $0.app.chat?.storySignInNotice == "\(product) is signed out."
             },
             WaitForElement(signIn),
             FadesEnd(),
@@ -285,7 +285,75 @@ final class SignInFromFailure: ChatStoryline {
             FadesEnd(),
             Snapshot("account-from-failure"),
             Press(.id(StoryID.Composer.account.part(.cancel))),
-            Expect("cancelled: the signed-out row") { $0.app.chat?.storyAccount == ["\(product) isn't signed in."] },
+            Expect("cancelled: the signed-out row") { $0.app.chat?.storyAccount == ["\(product) is signed out."] },
+        ]
+    }
+}
+
+/// A CLI whose login lapsed: Codex couldn't refresh its token (its `account/read` and its usage
+/// read fail with its "refresh token was revoked" sentence), Claude dropped its login after a
+/// failed refresh (no one in `initialize`, no limits). Usage says one line, "Codex is signed
+/// out.", with Sign in, never the CLI's sentence; Sign in opens Account in the chat and starts
+/// the sign-in, its page opened. Cancelled, Account's row says the same, with its Sign in.
+final class LapsedLoginSignIn: ChatStoryline {
+    override class var tags: Set<Tag> { [.chat] }
+    static let revoked = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
+
+    static func script(_ provider: String) -> CLIScript {
+        let commands = [SlashCommand(name: "compact", description: "Summarize the conversation", hint: "", kind: .command)]
+        let controls = Beat.event(.controlsLoaded(ChatControls(
+            models: [ModelOption(id: "haiku", name: "Haiku", resolved: "haiku", efforts: ["low"])], model: "haiku", effort: "low",
+            commands: commands)))
+        // Claude's answers as a CLI with a dropped login gave them (probe 2026-12-02, scrubbed).
+        let usage: UsageAnswer = provider == "codex" ? .fails(revoked) : .claude(
+            account: ["tokenSource": "none", "apiProvider": "firstParty"],
+            usage: ["subscription_type": nil, "rate_limits_available": false, "rate_limits": nil, "behaviors": nil])
+        return CLIScript(start: [controls], usage: usage)
+    }
+
+    override func steps() -> [any Step] {
+        let codex = variant == .codex
+        let provider = codex ? "codex" : "claude"
+        let product = codex ? "Codex" : "Claude Code"
+        let accounts = ScriptedAccounts.shared
+        let usage = Locator.id(StoryID.Composer.usage)
+        let signIn = Locator.id(StoryID.Composer.usage.part(.signIn))
+        let account = Locator.id(StoryID.Composer.account)
+        return [
+            UseScript(Self.script(provider), for: provider),
+            Expect("the CLI's login lapsed") { _ in
+                if codex {
+                    accounts.statusFails[provider] = Self.revoked
+                } else {
+                    accounts.status[provider] = ["loggedIn": false, "authMethod": "none"]
+                }
+                return true
+            },
+            OpenFolder(), StartChat(), WaitForFocus(.id(StoryID.Composer.field)),
+            Press(.id(StoryID.Composer.slash)),
+            Press(.id(StoryID.Composer.command("usage"))),
+            WaitForElement(usage),
+            WaitForElement(signIn),
+            Expect("one line, in Kore's words, and no limits", found: { $0.app.chat?.storyUsageSignedOut }) {
+                $0.app.chat?.storyUsageSignedOut == "\(product) is signed out." && $0.app.chat?.storyUsage == []
+            },
+            FadesEnd(),
+            Snapshot("usage-signed-out"),
+            Press(signIn),
+            WaitForElement(account),
+            ExpectElement(usage, .absent),
+            Expect("the sign-in under way, its page opened", found: { $0.app.chat?.storyAccount.joined(separator: " | ") }) { story in
+                story.app.chat?.storyAccount == ["Waiting for the browser…"]
+                    && accounts.log.contains(.signIn(provider, codex ? "type=chatgpt" : "loginWithClaudeAi=true"))
+                    && accounts.log.contains(.opened(codex ? "auth.openai.com" : "claude.com"))
+            },
+            Press(.id(StoryID.Composer.account.part(.cancel))),
+            Expect("cancelled: Account's row says the same", found: { $0.app.chat?.storyAccount.joined(separator: " | ") }) {
+                $0.app.chat?.storyAccount == ["\(product) is signed out."]
+            },
+            ExpectElement(.id(StoryID.Composer.account.part(.signIn))),
+            FadesEnd(),
+            Snapshot("account-lapsed"),
         ]
     }
 }

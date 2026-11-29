@@ -326,7 +326,7 @@ final class AccountLoginEdges: ChatStoryline {
             ] + open + [
                 logins("the list kept, main signed out", ["✓ you@example.com · Signed out", "work@acme.dev"]),
                 Expect("the signed-out row", found: { $0.app.chat?.storyAccount.joined(separator: " | ") }) {
-                    $0.app.chat?.storyAccount == ["\(product) isn't signed in."]
+                    $0.app.chat?.storyAccount == ["\(product) is signed out."]
                 },
                 ExpectElement(part(.signIn)),
                 FadesEnd(),

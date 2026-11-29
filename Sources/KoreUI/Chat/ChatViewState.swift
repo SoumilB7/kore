@@ -92,8 +92,9 @@ extension Chat {
         picker.toggle(kind)
     }
 
-    /// The auth-failure notice's Sign in: Account opens, and the sign-in starts with the last
-    /// method (the login lapsed), unless one is already under way.
+    /// The auth-failure notice's Sign in, and the Usage popup's when the CLI is signed out:
+    /// Account opens, and the sign-in starts with the last method (the login lapsed), unless one
+    /// is already under way.
     func signInAgain() {
         openAccount()
         // A box's login signs in on the box (its own store), never this Mac's.

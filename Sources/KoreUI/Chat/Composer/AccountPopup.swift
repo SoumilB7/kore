@@ -472,7 +472,7 @@ final class AccountState {
 
 /// The / menu's Account, in Usage's place and frame (account-popup.html §6, §7): this chat's
 /// CLI only. Signed in, the email (or the platform), a caption and one row with Switch account ⌄
-/// and Sign out at its trailing edge; signed out, one row, "Claude Code isn't signed in." with
+/// and Sign out at its trailing edge; signed out, one row, "Claude Code is signed out." with
 /// Sign in ⌄. The action row is the only line that changes: it runs the sign-in, the key field,
 /// the Sign out question and their outcomes. A platform's form takes the whole card. A login Kore
 /// can't change has one tertiary line in place of the row.

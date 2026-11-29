@@ -52,6 +52,8 @@ package final class ScriptedAccounts {
     package var start: [String: Start] = [:]
     /// A sign-out that fails, with the CLI's words.
     package var signOutFails: [String: String] = [:]
+    /// A status read that fails, with the CLI's words (Codex's lapsed login fails `account/read`).
+    package var statusFails: [String: String] = [:]
     /// Added to each CLI's status: its policy (`forcedLoginMethod`, `allowedProviders`,
     /// `awsAuthRefresh`), as Kore reads it.
     package var policy: [String: JSONValue] = [:]
@@ -88,6 +90,7 @@ package final class ScriptedAccounts {
         statusOf = [:]
         start = [:]
         signOutFails = [:]
+        statusFails = [:]
         policy = [:]
         keyFails = [:]
         keys = [:]
@@ -132,6 +135,12 @@ package final class ScriptedAccounts {
         "\(provider)/\((CLIProfiles.pinned.map { $0.id } ?? CLIProfiles.active(provider)) ?? "main")"
     }
 
+    /// A CLI's failed answer as its client throws it: Codex's JSON-RPC error (the generic code it
+    /// sends for a login it couldn't refresh), Claude's control error.
+    package nonisolated static func failure(_ provider: String, _ said: String) -> any Error {
+        provider == "codex" ? CodexAppServer.Failure.rpc(code: -32603, message: said) : ClaudeSession.Failure.controlError(said)
+    }
+
     /// Whether a sign-in waits for the browser.
     package func isWaiting(_ provider: String) -> Bool { waiting[provider] != nil }
 
@@ -142,6 +151,7 @@ package final class ScriptedAccounts {
                 if lookup.contains(provider), await CLIExecutable.located(provider) == nil {
                     throw CLIExecutable.Failure.notFound(name: provider, searched: [])
                 }
+                if let said = statusFails[provider] { throw Self.failure(provider, said) }
                 return reply(provider)
             },
             signIn: { @MainActor [unowned self] mechanism, _ in

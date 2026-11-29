@@ -306,4 +306,15 @@ struct HostAccountsTests {
         #expect(read.why == nil && read.reply != nil)
         #expect(HostDaemon.told(id: "a3", provider: "codex", reading: .signedIn(AccountIdentity(email: "me@example.com", method: "ChatGPT", changeable: true)), why: nil).message == "Signed in as me@example.com.")
     }
+
+    /// A box's codex whose refresh was revoked is signed out there, never the CLI's sentence.
+    @Test @MainActor func aLapsedLoginIsSignedOut() async {
+        let revoked = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
+        let read = await HostDaemon.readAccount { throw CodexAppServer.Failure.rpc(code: -32603, message: revoked) }
+        #expect(read.lapsed && read.reply == nil)
+        let told = HostDaemon.told(id: "a4", provider: "codex", reading: read.lapsed ? .signedOut : nil, why: read.why)
+        #expect(told.signedIn == false && told.message == "codex isn't signed in.")
+        let other = await HostDaemon.readAccount { throw CLIExecutable.Failure.notFound(name: "codex", searched: []) }
+        #expect(!other.lapsed)
+    }
 }

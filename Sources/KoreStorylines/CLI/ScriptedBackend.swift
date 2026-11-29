@@ -368,6 +368,7 @@ package final class ScriptedBackend: ChatBackend {
         case .claude(let account, let usage): return PlanReading.claude(account: account, usage: usage)
         case .codex(let account, let rateLimits, _, let after):
             return PlanReading.codex(account: account, rateLimits: reset ? after ?? rateLimits : rateLimits)
+        case .fails(let said): throw ScriptedAccounts.failure(provider, said)
         case nil: throw ScriptedError.noUsage
         }
     }

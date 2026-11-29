@@ -189,6 +189,10 @@ extension PlanReading {
     /// an answer without the list needs it: there `five_hour: null` is a session not begun for
     /// an account that has one, and nothing for one that never has.
     public static func claude(account: JSONValue?, usage: JSONValue, hadSession: Bool? = nil, locale: Locale = .current) -> PlanReading {
+        // No login left (a refresh that failed drops it): signed out, not a per-token key.
+        if LoginLapse.claudeAccount(account), usage["rate_limits_available"]?.bool != true {
+            return PlanReading(account: .signedOut, limits: nil)
+        }
         let subscription = usage["subscription_type"]?.string
         var reading = PlanReading(account: claudeAccount(account, subscription: subscription), limits: nil)
         if usage["rate_limits_available"]?.bool == false {
@@ -512,6 +516,7 @@ public enum PlanUsage {
         } catch ClaudeSession.Failure.notRunning {
             throw ClaudeSession.Failure.notRunning
         } catch {
+            if LoginLapse.of(error) { return PlanReading(account: .signedOut, limits: nil) }
             if !PlanReading.claudeSignedIn(account), !(await claudeLoggedIn(executable)) {
                 return PlanReading(account: .signedOut, limits: nil)
             }
@@ -557,12 +562,23 @@ public enum PlanUsage {
             ("account/rateLimits/read", [:]),
         ])
         guard replies.count == 2 else { throw CodexAppServer.Failure.notRunning }
-        let account = try replies[0].get()
-        switch replies[1] {
+        return try codex(account: replies[0], rateLimits: replies[1])
+    }
+
+    /// From `account/read`'s and `account/rateLimits/read`'s answers. A lapsed login in either
+    /// (`LoginLapse`) is a signed-out CLI, never the CLI's sentence.
+    static func codex(
+        account accountReply: Result<JSONValue, any Error>, rateLimits: Result<JSONValue, any Error>, log: PlanSnapshotLog = .shared
+    ) throws -> PlanReading {
+        let account: JSONValue
+        do { account = try accountReply.get() } catch let error where LoginLapse.of(error) { return PlanReading(account: .signedOut, limits: nil) }
+        switch rateLimits {
         case .success(let limits):
             let email = PlanSnapshot.account(email: account["account"]?["email"]?.string)
-            PlanSnapshotLog.shared.append(PlanSnapshot.codex(rateLimits: limits, account: email, source: "read"))
+            log.append(PlanSnapshot.codex(rateLimits: limits, account: email, source: "read"))
             return PlanReading.codex(account: account, rateLimits: limits)
+        case .failure(let error) where LoginLapse.of(error):
+            return PlanReading(account: .signedOut, limits: nil)
         case .failure(let error):
             let message = (error as? LocalizedError)?.errorDescription ?? "\(error)"
             return PlanReading.codex(account: account, rateLimits: nil, failure: message)

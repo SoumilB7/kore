@@ -86,7 +86,7 @@ struct AccountPopupTests {
         #expect(AccountText.signInFailed(nil) == "Couldn't sign in.")
         #expect(AccountText.readFailed("Codex", nil) == "Couldn't read Codex's account.")
         #expect(AccountText.expired("Claude Code", signedOut: false) == "Your Claude Code sign-in expired.")
-        #expect(AccountText.expired("Claude Code", signedOut: true) == "Claude Code isn't signed in.")
+        #expect(AccountText.expired("Claude Code", signedOut: true) == "Claude Code is signed out.")
         #expect(AccountReason.of(ClaudeSession.Failure.controlError("Login blocked by policy")) == "Login blocked by policy")
         #expect(AccountReason.of(CodexAppServer.Failure.rpc(code: 0, message: "")) == nil)
     }

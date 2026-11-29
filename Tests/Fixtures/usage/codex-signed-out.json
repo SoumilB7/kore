@@ -1,0 +1,18 @@
+{
+  "_note": "Codex 0.170.0 with a refused login: account/rateLimits/read's JSON-RPC error (probe 2026-12-02, a throwaway CODEX_HOME), and account/read's error for a revoked refresh token (its message as in the codex binary; the code is the one its app-server sends for every account error).",
+  "rateLimitsError": {
+    "code": -32603,
+    "message": "failed to fetch codex rate limits: GET https://chatgpt.com/backend-api/wham/usage failed: 401 Unauthorized; content-type=text/plain; body={\n  \"error\": {\n    \"message\": \"Your authentication token is not from a valid issuer.\",\n    \"type\": \"invalid_request_error\",\n    \"code\": \"invalid_issuer\",\n    \"param\": null\n  },\n  \"status\": 401\n}"
+  },
+  "accountError": {
+    "code": -32603,
+    "message": "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
+  },
+  "refreshMessages": [
+    "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
+    "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.",
+    "Your access token could not be refreshed. Please log out and sign in again."
+  ]
+}

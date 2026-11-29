@@ -345,7 +345,8 @@ package final class AccountStore {
                 note(provider, ops.parse(reply))
             case .failure(let error):
                 if case CLIExecutable.Failure.notFound = error { noteMissing(provider, true) } else { noteMissing(provider, false) }
-                statuses[provider] = .unreadable(AccountReason.of(error))
+                // A lapsed login (Codex's refresh refused) is signed out: the row offers Sign in.
+                statuses[provider] = LoginLapse.of(error) ? .signedOut : .unreadable(AccountReason.of(error))
             }
             reading.remove(provider)
             reads[provider] = nil
