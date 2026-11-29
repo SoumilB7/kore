@@ -264,6 +264,7 @@ struct TabBar: View {
                     if many.count > 1, let group = workspace.tabGroups.member[other.id] {
                         workspace.add(many.filter { $0 !== other }, with: tab, to: group)
                     }
+                    workspace.userTookOver([tab, other] + many)
                     if let made { workspace.editGroup(made) }
                     return
                 }
@@ -278,6 +279,7 @@ struct TabBar: View {
                     } else {
                         workspace.moveTab(tab, to: place, group: group)
                     }
+                    workspace.userTookOver([tab] + many)
                     drag.value = nil
                 }
             }
@@ -1962,11 +1964,16 @@ enum TabMenu {
         if groups.member[tab.id] != nil {
             items.append(OptionItem("Remove from Group") { workspace.removeFromGroup(tab) })
         } else {
-            items.append(OptionItem("Add to New Group") { workspace.editGroup(workspace.newGroup(with: tab)) })
+            items.append(OptionItem("Add to New Group") {
+                let made = workspace.newGroup(with: tab)
+                workspace.userTookOver([tab])
+                workspace.editGroup(made)
+            })
             if !groups.groups.isEmpty {
                 let into = groups.groups.map { group in
                     OptionItem(group.name.isEmpty ? group.color.rawValue.capitalized : group.name, tint: Theme.TabGroups.color(group.color)) {
                         workspace.add(tab, to: group.id)
+                        workspace.userTookOver([tab])
                     }
                 }
                 items.append(OptionItem("Add to Group", children: into))
@@ -2000,10 +2007,15 @@ enum TabMenu {
         if !items.isEmpty { items.append(.rule) }
         let n = many.count
         let groups = workspace.tabGroups
-        items.append(OptionItem("Group \(n) Tabs") { if let made = workspace.newGroup(with: many) { workspace.editGroup(made) } })
+        items.append(OptionItem("Group \(n) Tabs") {
+            let made = workspace.newGroup(with: many)
+            workspace.userTookOver(many)
+            if let made { workspace.editGroup(made) }
+        })
         let into = groups.groups.filter { group in !many.allSatisfy { groups.member[$0.id] == group.id } }.map { group in
             OptionItem(group.name.isEmpty ? group.color.rawValue.capitalized : group.name, tint: Theme.TabGroups.color(group.color)) {
                 workspace.add(many, to: group.id)
+                workspace.userTookOver(many)
             }
         }
         if !into.isEmpty { items.append(OptionItem("Add \(n) Tabs to Group", children: into)) }

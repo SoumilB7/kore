@@ -79,8 +79,9 @@ extension HostDaemon {
             // Another folder (Act device): one this box serves here; any other the Mac's, as its
             // windows open folders.
             if let folder = args["folder"] as? String { return tier < .device || historyFolder(folder, of: hc) != nil || !mac }
-            // A tab group is the Mac window's: the Mac opens it there, in the box's folder.
-            if args["group"] != nil, mac { return false }
+            // Its tab is the Mac window's (where it goes, its group, the chat that opened it): the
+            // Mac opens it there, in the box's folder, while it's connected.
+            if mac { return false }
             return (args["place"] as? String).map { $0 != "mac" } ?? true
         // Forks, opens from History, asks and their replies, files, tabs and their groups: the Mac's.
         default: return false

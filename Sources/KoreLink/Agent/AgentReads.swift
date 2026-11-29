@@ -62,8 +62,10 @@ enum AgentReads {
         }
     }
 
-    static func chat(_ chat: Chat, in workspace: Workspace?, own: String?) -> AgentChat {
+    static func chat(_ chat: Chat, in workspace: Workspace?, own: String?, openers: Openers? = nil) -> AgentChat {
         let id = chat.id.uuidString
+        let openers = openers ?? Openers(own: own)
+        let opener = chat.opener?.by
         let mode = chat.provider.modes.first { $0.id == chat.controls.mode }
         let folder = workspace?.folder ?? chat.folder
         return AgentChat(
@@ -72,15 +74,29 @@ enum AgentReads {
             window: folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
             queued: chat.queuedCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
-            alwaysAllowed: chat.alwaysAllowed ? true : nil)
+            alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
+            mine: opener != nil && opener == openers.caller ? true : nil)
+    }
+
+    /// Who opened what, for `chats.list`: each open chat's short id by its opener key, and the
+    /// caller's key (`Workspace.openerKey`).
+    struct Openers {
+        var shorts: [String: String] = [:]
+        var caller: String?
+
+        @MainActor init(own: String?) {
+            for chat in AgentReads.chatsByID().values { shorts[Workspace.openerKey(chat)] = AgentReads.short(chat.id.uuidString) }
+            caller = own.flatMap { AgentReads.chatsByID()[$0] }.map(Workspace.openerKey)
+        }
     }
 
     /// Every chat this caller may read, window by window, tab order; `scope`: one window's.
     static func chats(own: String?, scope: String? = nil) -> [AgentChat] {
-        readable(own: own).compactMap { chat in
+        let openers = Openers(own: own)
+        return readable(own: own).compactMap { chat in
             let window = workspace(of: chat)
             guard window.map({ named($0, scope) }) ?? (scope == nil) else { return nil }
-            return Self.chat(chat, in: window, own: own)
+            return Self.chat(chat, in: window, own: own, openers: openers)
         }
     }
 

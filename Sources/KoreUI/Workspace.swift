@@ -1520,6 +1520,8 @@ package final class Workspace {
             var working: SavedWork? = nil
             /// Its chat's reminder (`ChatReminder`), due or not.
             var reminder: ChatReminder? = nil
+            /// The chat whose agent opened it, and in which turn (`ArsenalOpener`).
+            var opener: ArsenalOpener? = nil
         }
 
         struct Closed: Codable, Equatable {
@@ -1556,6 +1558,7 @@ package final class Workspace {
                     saved = Saved.Tab(provider: chat.provider.rawValue, session: resumable, title: resumable.map { _ in chat.title })
                     saved.settingsAt = resumable.flatMap { _ in chat.settingsChangedAt }
                     saved.reminder = chat.reminder
+                    saved.opener = chat.opener
                 } else {
                     saved = Saved.Tab()
                 }
@@ -1649,6 +1652,7 @@ package final class Workspace {
                 old?.onDraftChanged = nil
                 old?.onWorkChanged = nil
                 old?.onReminderChanged = nil
+                old?.onOpenerChanged = nil
                 bindTabs(previous: [])
                 save()
             }
@@ -1661,6 +1665,11 @@ package final class Workspace {
                 guard let self, let chat else { return }
                 // A box's chat's stays on this Mac, by its id there.
                 if chat.services is BoxChatServices { return BoxReminders.keep(chat) }
+                save()
+            }
+            chat.onOpenerChanged = { [weak self, weak chat] in
+                guard let self, let chat else { return }
+                if chat.services is BoxChatServices { return BoxOpeners.keep(chat) }
                 save()
             }
             chat.onDraftChanged = { [weak self, weak chat] in
@@ -1857,6 +1866,7 @@ package final class Workspace {
         if let draft = saved.draft { tab.chat?.restoreComposerDraft(draft) }
         if session != nil { tab.chat?.settingsChangedAt = saved.settingsAt }
         tab.chat?.restoreReminder(saved.reminder)
+        tab.chat?.opener = saved.opener
         return tab
     }
 
@@ -2004,6 +2014,7 @@ extension Workspace {
         var saved = Saved.Tab(provider: chat.provider.rawValue, session: resumable, title: resumable.map { _ in chat.title }, draft: draft.isEmpty ? nil : draft)
         saved.settingsAt = resumable.flatMap { _ in chat.settingsChangedAt }
         saved.reminder = chat.reminder
+        saved.opener = chat.opener
         return saved
     }
 }

@@ -373,10 +373,14 @@ package struct AgentChat: Encodable, Sendable, Equatable {
     package var own: Bool?
     /// Told Always allow on a card since its CLI started: a chat not told so doesn't drive it.
     package var alwaysAllowed: Bool?
+    /// The short id of the chat whose agent opened its tab (open now), until the user took it over.
+    package var openedBy: String?
+    /// The caller opened it: its own to keep tidy.
+    package var mine: Bool?
 
     package init(
         id: String, short: String, title: String, provider: String, folder: String, window: String, state: String, mode: String, modeLabel: String? = nil, planOn: Bool? = nil,
-        model: String? = nil, queued: Int, cards: Int, own: Bool? = nil, alwaysAllowed: Bool? = nil
+        model: String? = nil, queued: Int, cards: Int, own: Bool? = nil, alwaysAllowed: Bool? = nil, openedBy: String? = nil, mine: Bool? = nil
     ) {
         self.id = id
         self.short = short
@@ -393,6 +397,8 @@ package struct AgentChat: Encodable, Sendable, Equatable {
         self.cards = cards
         self.own = own
         self.alwaysAllowed = alwaysAllowed
+        self.openedBy = openedBy
+        self.mine = mine
     }
 }
 

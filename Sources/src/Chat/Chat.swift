@@ -149,6 +149,16 @@ package final class Chat: Identifiable {
     /// The chat whose message this one took last, told once its work on it ends (`arsenalReportDone`):
     /// nil after a message from the owner, or from a chat that asked for no report.
     @ObservationIgnored package var arsenalReportTo: UUID?
+    /// The chat whose agent opened this tab, and in which of its turns (`ArsenalOpener`): nil once
+    /// the user takes it over. Its window keeps it with the tab (`onOpenerChanged`).
+    @ObservationIgnored package var opener: ArsenalOpener? {
+        didSet { if opener != oldValue { onOpenerChanged?() } }
+    }
+    @ObservationIgnored package var onOpenerChanged: (() -> Void)?
+    /// What this chat's agent did through Arsenal, by turn, for a rollback's "Still done" line.
+    @ObservationIgnored package var arsenalDeeds: [ArsenalDeed] = []
+    /// After a rollback: the chats it opened in the cut turns that still work (Stop them · Keep).
+    package internal(set) var rollbackOrphans: [Chat] = []
     @ObservationIgnored private var compactedInTurn = false
     /// Stop came while a compaction ran: however it ends short of done is said as stopped, not
     /// failed. Both CLIs report the cancel as a failure (`compactionFailed`).
@@ -1033,6 +1043,8 @@ package final class Chat: Identifiable {
         networkObserver = nil
         closed = true
         onReminderChanged = nil
+        onOpenerChanged = nil
+        rollbackOrphans = []
         reminders.changed(self)
         restTimer?.cancel()
         restTimer = nil
@@ -1095,6 +1107,9 @@ package final class Chat: Identifiable {
         arsenalReportTo = nil
         // The owner came back to it: its reminder is done.
         clearReminder()
+        // Typed in by the owner: the tab is theirs now, no agent's to tidy; a rollback's offer goes.
+        opener = nil
+        rollbackOrphans = []
         timerOffered = false
         etaAsked = Self.asksETA(text)
         // Without a name the composer keeps the command, ready for the name: its chip, or
@@ -1776,6 +1791,9 @@ package final class Chat: Identifiable {
         // turn in half (Claude), or take the whole turn (Codex).
         guard entry.kind == .peer || (entry.kind == .user && !entry.inTurn) else { return }
         let files = transcriptView.chips(entry)
+        // What the turns it cuts did, read before they go.
+        let cut = turnsCut(from: entry)
+        let stillDone = stillDoneLine(from: entry)
         rollingBack = true
         Task {
             // A running turn ends first, as Stop ends it (at most 5 s: `stopFallback`).
@@ -1789,6 +1807,7 @@ package final class Chat: Identifiable {
             do {
                 _ = try await cutBack(message: entry.source, text: entry.text)
                 dispatch(.notice("Rolled back. Files not changed."))
+                afterRollback(cut: cut, stillDone: stillDone)
                 if giveBack { giveBackToComposer(entry.text, services.reattach(files)) }
             } catch {
                 fail("Couldn't roll back: \(Self.reason(error))")
@@ -1805,10 +1824,14 @@ package final class Chat: Identifiable {
         guard !closed else { throw CallRefusal("The chat can't roll back right now.") }
         guard !rollingBack else { throw CallRefusal(Self.rollbackUnderway) }
         guard !isBusy else { throw CallRefusal(Self.rollbackBusy) }
+        // Its tabs and asks from the cut turns let go here too; the lines are the asking Mac's to say.
+        let cut = rollbackEntry(message: id, text: text).map(turnsCut) ?? []
         rollingBack = true
         defer { endRollback() }
         try await connect().start()
-        return try await cutBack(message: id, text: text)
+        let left = try await cutBack(message: id, text: text)
+        afterRollback(cut: cut, stillDone: nil)
+        return left
     }
 
     /// The CLI cut back at a message and its history adopted: only inside a rollback

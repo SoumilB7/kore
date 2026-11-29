@@ -33,7 +33,7 @@ final class ArsenalTabGroups: ChatStoryline {
         }
     }
 
-    private static func data(_ reply: [String: Any]?) -> [String: Any] {
+    static func data(_ reply: [String: Any]?) -> [String: Any] {
         AgentJSON.objects(ArsenalReach.text(reply).text).first ?? [:]
     }
 

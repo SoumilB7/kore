@@ -214,6 +214,8 @@ enum LinkControlActions {
                 guard let group = UUID(uuidString: id), workspace.tabGroups.group(group) != nil else { return .failed(.goneGroup, "That group is gone.") }
                 workspace.add(tab, to: group)
             }
+            // The user's own group, from their phone: the tab is theirs now.
+            workspace.userTookOver([tab])
         case .groupEdit:
             guard let group = args.groupId.flatMap(UUID.init(uuidString:)), let current = workspace.tabGroups.group(group) else {
                 return .failed(.goneGroup, "That group is gone.")

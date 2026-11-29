@@ -126,6 +126,21 @@ package final class AgentChannel {
             guard AgentGrants.tier(chat: id) != .off, let sender = AgentReads.chatsByID()[id], sender.arsenal != nil else { return }
             sender.arsenalReport(line)
         }
+        // A rollback cut turns of a chat (`Chat.afterRollback`): the tabs it opened in them stop
+        // reporting to it and are no longer its; its asks from them end. Those still working go
+        // back, for Stop them · Keep.
+        Chat.arsenalRolledBack = { chat, cut in
+            let key = Workspace.openerKey(chat)
+            var working: [Chat] = []
+            for other in AgentReads.chatsByID().values where other !== chat {
+                guard let opener = other.opener, opener.by == key, let turn = opener.turn, cut.contains(turn) else { continue }
+                if other.arsenalReportTo == chat.id { other.arsenalReportTo = nil }
+                other.opener = nil
+                if other.isBusy || other.queuedCount > 0 { working.append(other) }
+            }
+            ArsenalAsks.shared.cancel(asker: chat.id.uuidString, turns: cut)
+            return working
+        }
         if AgentGrants.wanted {
             guard current == nil else { return }
             do {
@@ -419,6 +434,8 @@ package final class AgentChannel {
             fail(client, id, code, Self.message(code))
         } else {
             target = run(id, name, args, client)
+            // Done, and not taken back by a rollback: kept for its "Still done" line.
+            if lastResult == "ok", let kind = Self.deeds[name], let caller = callerChat(client) { caller.arsenalDid(kind) }
         }
         // One line per command: who, which, on what, and how it went. Never text.
         // A command's name only if it's one of Kore's: what a caller typed isn't logged.
@@ -440,6 +457,13 @@ package final class AgentChannel {
 
     /// The last command's outcome, for its log line.
     private var lastResult = "ok"
+
+    /// The commands a rollback can't take back, answered as they're done (a message counts once
+    /// its chat takes it: `delivered`).
+    private static let deeds: [String: ArsenalDeed.Kind] = [
+        AgentCommand.close.name: .close, AgentCommand.rename.name: .rename, AgentCommand.model.name: .model,
+        AgentCommand.mode.name: .mode, AgentCommand.remind.name: .remind,
+    ]
 
     /// Runs an allowed command; returns the chat it read, for the log.
     private func run(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) -> String? {
@@ -842,6 +866,8 @@ package final class AgentChannel {
         if let free = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].nextFree() {
             return fail(client, id, .limit, lead + "\(Self.sendsPerMinute) messages a minute at most: " + Self.freesUp(free))
         }
+        // Woken by this caller: its tab, beside it, as one it opened.
+        if opened { _ = placed(chat, opened: true, AgentArgs(), client) }
         delivered(chat, text, lead: lead, spend: true, reportTo: report ? callerChat(client)?.id : nil, client, id)
     }
 
@@ -864,7 +890,9 @@ package final class AgentChannel {
             once.patience?.cancel()
             guard let self, let client else { return }
             switch outcome {
-            case .success(let said): self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: lead + said, short: named ? short : nil)))
+            case .success(let said):
+                if spend { self.callerChat(client)?.arsenalDid(.message) }
+                self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: lead + said, short: named ? short : nil)))
             case .failure(let refusal):
                 // A chat it just opened stays open: its id, to close it.
                 self.fail(client, id, refusal.code, lead + refusal.text + (opened && refusal.code != .noChat ? " It's open as \(short) (kore_close closes it)." : ""))
@@ -1096,6 +1124,7 @@ package final class AgentChannel {
             case .answered: "answered"
             case .expired: "expired"
             case .gone: "gone"
+            case .cancelled: "cancelled"
             case nil: "waiting"
             }
             self.send(client, AgentResult(id: id, ok: true, data: AgentAskWaited(ask: ask.id, state: state, answer: ask.answer, file: ask.file, timedOut: timedOut)))
@@ -1226,7 +1255,7 @@ package final class AgentChannel {
     /// A new chat's answer: counted, its first message sent, its short id back.
     private func made(_ chat: Chat, _ lead: String, _ args: AgentArgs, _ client: Client, _ id: String) -> String {
         spentNew(chat, client)
-        let message = lead + grouped(chat, args, client)
+        let message = lead + placed(chat, opened: true, args, client)
         let chatId = chat.id.uuidString
         // Its first message: answered once its CLI has it, or with why not (a box that won't
         // start it), never "Sent." before it went.
@@ -1238,12 +1267,22 @@ package final class AgentChannel {
         return chatId
     }
 
-    /// A tab an agent opened, put in the group it named (`group`): what its answer adds.
-    private func grouped(_ chat: Chat, _ args: AgentArgs, _ client: Client) -> String {
-        guard let group = args.group, let own = callerChat(client), let window = AgentReads.workspace(of: chat) else { return "" }
+    /// A tab an agent opened (`opened`; else one that was open already): its opener and the turn
+    /// it was opened in kept with it; placed where `to` says, or beside the caller
+    /// (`Workspace.arsenalSettle`); then in the group it named (`group`). What its answer adds.
+    private func placed(_ chat: Chat, opened: Bool, _ args: AgentArgs, _ client: Client) -> String {
+        guard let own = callerChat(client), let window = AgentReads.workspace(of: chat) else { return "" }
+        var said = ""
+        if opened, own !== chat {
+            chat.opener = ArsenalOpener(by: Workspace.openerKey(own), turn: own.arsenalTurn)
+            if let refusal = window.arsenalSettle(chat, to: args.to, by: own) { said += " " + refusal }
+        } else if args.to != nil {
+            said += " It was open: it stays where it is (kore_arrange moves it)."
+        }
+        guard let group = args.group else { return said }
         switch window.arsenalJoin(chat, group: group, by: own, front: args.silent != true) {
-        case .success(let line): return " " + line
-        case .failure(let refusal): return " " + refusal.message
+        case .success(let line): return said + " " + line
+        case .failure(let refusal): return said + " " + refusal.message
         }
     }
 
@@ -1402,7 +1441,7 @@ package final class AgentChannel {
                 self.fail(client, id, .refused, refusal.message)
             case .success(let fork):
                 self.spentNew(fork, client)
-                var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.grouped(fork, args, client)
+                var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.placed(fork, opened: true, args, client)
                 if let message {
                     switch fork.arsenalSend(message, from: self.callerName(client), reportTo: self.reportTo(args, client)) {
                     case .success: said += " Sent."
@@ -1569,7 +1608,7 @@ package final class AgentChannel {
             case .success(let (chat, opened)):
                 if opened { self.spentNew(chat, client) }
                 let chatId = chat.id.uuidString
-                let message = (opened ? "Opened “\(AgentReads.title(chat.title))”." : args.silent == true ? "It was open." : "It was open: in front.") + self.grouped(chat, args, client)
+                let message = (opened ? "Opened “\(AgentReads.title(chat.title))”." : args.silent == true ? "It was open." : "It was open: in front.") + self.placed(chat, opened: opened, args, client)
                 self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: message, short: AgentReads.short(chatId))))
             }
         }

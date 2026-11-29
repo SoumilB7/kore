@@ -142,6 +142,9 @@ struct ChatView: View {
                 if chat.timerOffered, ChatPlaces.shared.replica(chat) == nil {
                     SetTimerLine(chat: chat, window: window)
                 }
+                if let line = chat.rollbackOrphansLine {
+                    RollbackOrphansLine(chat: chat, line: line)
+                }
                 if let replica = ChatPlaces.shared.replica(chat) {
                     // A box chat that lives elsewhere: one line where the composer was.
                     ReplicaLine(replica: replica, action: Self.replicaAction(chat, in: workspace), asOf: ChatMirrorTabs.asOf(chat))

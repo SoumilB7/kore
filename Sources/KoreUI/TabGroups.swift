@@ -267,6 +267,7 @@ extension Workspace {
             $0.name = trimmed
             $0.madeBy = nil
         }
+        userTookOver(group: group)
     }
 
     package func recolor(group: UUID, _ color: TabGroupColor) {
@@ -274,6 +275,7 @@ extension Workspace {
             $0.color = color
             $0.madeBy = nil
         }
+        userTookOver(group: group)
     }
 
     /// The chip's click: folded to the chip, or open again.
