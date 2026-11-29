@@ -174,11 +174,15 @@ package enum AgentTools {
             required: ["session"]),
         Tool(
             name: "kore_close", command: "chat.close",
-            description: "Close another chat as its tab's close does. History keeps it, and kore_open_chat brings it back. By its id only (short or full), never a title. Refused while it works or anything in it would be lost (Act unlimited).",
+            description: "Close another chat as its tab's close does. History keeps it, and kore_open_chat brings it back. By its id only (short or full), never a title. Refused while it works or anything in it would be lost. Its window's last tab closes the window with it when kore_close_window may close that window (Act unlimited).",
             args: [("chat", "string", "Its short id (kore_list_chats) or full id.")], required: ["chat"]),
         Tool(
+            name: "kore_close_window", command: "window.close",
+            description: "Close a whole window as its close button does; its chats go to History. Act limited and Act unlimited: a window whose tabs this chat all opened (none the user's or another chat's), or one with no tabs; Act device: any window, a box's too. Refused while anything in it would be lost (a chat working, a card waiting, a draft or file unsent, a file unsaved, a terminal busy). Never this chat's own window or Kore's last one.",
+            args: [("window", "string", "Its name or folder, as kore_list_chats shows it.")], required: ["window"]),
+        Tool(
             name: "kore_archive", command: "chat.archive",
-            description: "Archive a chat: an open one's tab closes, then History archives it; a past one is archived in History. Act limited: this chat (once this turn ends) and the tabs it opened; Act unlimited: any chat at or below this chat's mode, and the user's own. By id only, never a title. Refused while it works or anything in it would be lost.",
+            description: "Archive a chat: an open one's tab closes, then History archives it; a past one is archived in History. Act limited: this chat (once this turn ends) and the tabs it opened; Act unlimited: any chat at or below this chat's mode, and the user's own. By id only, never a title. Refused while it works or anything in it would be lost. Its window's last tab closes the window with it when kore_close_window may close that window.",
             args: [("chat", "string", "Its short id (kore_list_chats), full id, or a past chat's id (kore_history); . for this chat.")], required: ["chat"]),
         Tool(
             name: "kore_unarchive", command: "chat.unarchive",
@@ -239,7 +243,7 @@ package enum AgentTools {
     /// The tier each command needs, lowest first: wire ids (`tierName` names them).
     package static func tierNeeded(_ command: String) -> String {
         if ["chat.new", "chat.fork", "chat.send", "chat.stop", "tab.show", "cards.answer", "chat.open", "chat.close", "chat.ask", "chat.reply", "file.fetch"].contains(command) { return "drive" }
-        if ownCommands.contains(command) || ["tabs.arrange", "chat.archive", "chat.unarchive"].contains(command) { return "own" }
+        if ownCommands.contains(command) || ["tabs.arrange", "chat.archive", "chat.unarchive", "window.close"].contains(command) { return "own" }
         return "watch"
     }
 

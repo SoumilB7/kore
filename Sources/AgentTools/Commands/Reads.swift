@@ -43,7 +43,7 @@ package enum Reads {
             case "options": try Own.options(client, options)
             case "remind": try Remind.run(client, options)
             case "fast", "compact", "autocompact", "rename", "model", "effort", "mode": try Own.set(name, client, options)
-            case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "ask", "reply", "fetch": try Drive.run(name, client, options)
+            case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "ask", "reply", "fetch": try Drive.run(name, client, options)
             default: return fail("no such command: \(name)", code: 2)
             }
             return 0
@@ -108,7 +108,12 @@ package enum Reads {
                kore tab <chat>       bring its tab to the front
                kore open <session> [--folder F] [--silent]
                                      open a past chat (kore history lists them) in front
-               kore close <short id> close a chat as its tab's close does; History keeps it
+               kore close <short id> close a chat as its tab's close does; History keeps it.
+                                     Its window's last tab: the window closes with it, as below
+               kore window close <name | folder>
+                                     close a whole window, once nothing in it would be lost.
+                                     Act limited: one whose tabs this chat all opened; Act device:
+                                     any, a box's too. Never this chat's own window or the last one
                --no-rules (new, send, fork, ask): no ground rule in front of a message to a chat
                                      this one opened ("If anything is unclear, … ask before doing it.")
                kore archive [--undo] <id>
@@ -130,7 +135,7 @@ package enum Reads {
     /// The commands that go to Kore (`run`), by name.
     package static let names: Set = [
         "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "mode", "compact", "autocompact", "remind", "new", "fork",
-        "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "ask", "reply", "fetch",
+        "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "ask", "reply", "fetch",
     ]
 
     package static func fail(_ message: String, code: Int32) -> Int32 {

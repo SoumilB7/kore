@@ -470,7 +470,7 @@ package final class AgentChannel {
     /// The commands a rollback can't take back, answered as they're done (a message counts once
     /// its chat takes it: `delivered`).
     private static let deeds: [String: ArsenalDeed.Kind] = [
-        AgentCommand.close.name: .close, AgentCommand.rename.name: .rename, AgentCommand.model.name: .model,
+        AgentCommand.close.name: .close, AgentCommand.closeWindow.name: .close, AgentCommand.rename.name: .rename, AgentCommand.model.name: .model,
         AgentCommand.mode.name: .mode, AgentCommand.remind.name: .remind,
     ]
 
@@ -606,6 +606,8 @@ package final class AgentChannel {
             return closeChat(args, client, id)
         case AgentCommand.archive.name:
             return archiveChat(args, client, id, on: true)
+        case AgentCommand.closeWindow.name:
+            return closeWindow(args, client, id)
         case AgentCommand.unarchive.name:
             return archiveChat(args, client, id, on: false)
         case AgentCommand.ask.name:
@@ -680,11 +682,68 @@ package final class AgentChannel {
             return chatId
         }
         let short = AgentReads.short(chatId)
-        switch window.arsenalClose(chat) {
+        switch window.arsenalClose(chat, closesWindow: windowRefusal(window, client) == nil) {
         case .failure(let refusal): fail(client, id, .refused, refusal.message)
         case .success(let said): send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
         }
         return chatId
+    }
+
+    // MARK: Windows
+
+    /// Why this caller may not close `window` whole (the owner via Kore-main, for 0.3.12): never
+    /// its own window or the last one; below Act device only one all of whose tabs it opened (none
+    /// the user's or another chat's, or no tabs at all), and never a box's. Nil: it may, once
+    /// nothing in it would be lost (`Workspace.arsenalCloseWindow`). A last tab's close and archive
+    /// take the window with it on the same rule.
+    private func windowRefusal(_ window: Workspace, _ client: Client) -> (code: AgentCode, message: String)? {
+        let own = callerChat(client)
+        if let kept = window.arsenalWindowKept(caller: own) { return (.refused, kept) }
+        let tier = tier(client)
+        if tier >= .device { return nil }
+        if window.boxFolder != nil {
+            return (.tier, "A box's window needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier.rawValue)). " + AgentTools.howLine)
+        }
+        guard let own, window.arsenalOpenedAll(by: Workspace.openerKey(own)) else {
+            return (.notOwn, "That window has tabs this chat didn't open: below \(AgentTools.tierName("device")), only a window all its own closes.")
+        }
+        return nil
+    }
+
+    /// `window.close`: a window named as `kore_list_chats` names it (its name, or its folder as
+    /// listed, `device:path` for a box's), closed as its close button closes it once nothing in it
+    /// would be lost (`windowRefusal` says who may). Logged with the window's folder.
+    private func closeWindow(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
+        guard let ref = args.window?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 256 else {
+            fail(client, id, .invalid, "Name the window: its name or its folder, as kore_list_chats shows it.")
+            return nil
+        }
+        guard let own = callerChat(client), let home = AgentReads.workspace(of: own) else {
+            fail(client, id, .noWindow, "This chat closed.")
+            return nil
+        }
+        var seen = Set<ObjectIdentifier>()
+        let found = (AgentReads.workspaces().filter { AgentReads.named($0, ref) } + Self.windows(named: ref, from: home))
+            .filter { !$0.isClosed && seen.insert(ObjectIdentifier($0)).inserted }
+        let folder = { (window: Workspace) in window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path) }
+        guard let window = found.first else {
+            fail(client, id, .noWindow, "No Kore window is called \(ref.prefix(64)).")
+            return nil
+        }
+        guard found.count == 1 else {
+            fail(client, id, .ambiguous, "Several windows go by that name: give its folder. " + found.map(folder).joined(separator: ", "))
+            return nil
+        }
+        let target = folder(window)
+        if let refusal = windowRefusal(window, client) {
+            fail(client, id, refusal.code, refusal.message)
+            return target
+        }
+        switch window.arsenalCloseWindow() {
+        case .failure(let refusal): fail(client, id, .refused, refusal.message)
+        case .success(let said): send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: own.id.uuidString, message: said)))
+        }
+        return target
     }
 
     // MARK: Archive
@@ -785,8 +844,9 @@ package final class AgentChannel {
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: Chat.archiveAtEndLine, short: short)))
             return chatId
         }
+        let closes = windowRefusal(window, client) == nil
         Task { @MainActor [weak self, weak client] in
-            let result = await window.arsenalArchive(chat)
+            let result = await window.arsenalArchive(chat, closesWindow: closes)
             guard let self, let client, AgentChannel.current === self else { return }
             switch result {
             case .failure(let refusal):

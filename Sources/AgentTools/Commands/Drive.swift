@@ -1,6 +1,7 @@
 import Foundation
 
-/// Drive's commands: `kore new`, `send`, `stop`, `tab`, `answer`, `close`, `archive`, on chats at or below this chat's mode.
+/// Drive's commands: `kore new`, `send`, `stop`, `tab`, `answer`, `close`, `archive`, on chats at or below this chat's mode;
+/// `kore window close`, a whole window.
 enum Drive {
     typealias Object = AgentTools.Object
 
@@ -9,6 +10,7 @@ enum Drive {
         "fork": "<chat> [--at -N|<message>] [--claude|--codex] [--model M] [\"message\"]", "wait": "<chat> | --ask <id> [--timeout s]",
         "ask": "<short id> \"question\"", "reply": "<ask id> \"answer\" [file]", "fetch": "<device:path | path>",
         "answer": "<chat> <card> <answer>... | <chat> <card> --deny | <chat> <card> --allow", "open": "<session> [--folder F] [--silent]", "close": "<short id>", "archive": "[--undo] <id>",
+        "window": "close <name | folder>",
     ]
 
     static func fits(_ name: String, _ o: Reads.Options) -> Bool {
@@ -22,6 +24,7 @@ enum Drive {
         case "fetch": return n == 1
         case "send": return n == 2
         case "stop", "tab", "open", "close", "archive": return n == 1
+        case "window": return n == 2 && o.positional[0] == "close"
         default: return o.deny || o.allow ? n == 2 : n >= 3
         }
     }
@@ -94,6 +97,7 @@ enum Drive {
         case "stop": data = try client.run("chat.stop", ["chat": p[0]])
         case "tab": data = try client.run("tab.show", ["chat": p[0]])
         case "close": data = try client.run("chat.close", ["chat": p[0]])
+        case "window": data = try client.run("window.close", ["window": p[1]])
         case "archive":
             let command = o.undo ? "chat.unarchive" : "chat.archive"
             client.timeout(AgentTools.answerWait(command))

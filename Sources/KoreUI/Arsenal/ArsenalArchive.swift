@@ -37,22 +37,34 @@ extension Workspace {
     }
 
     /// An open chat archived: refused as kore_close refuses (it works, or something in it would be
-    /// lost; its window's last tab); one with no conversation has nothing History keeps.
-    package func arsenalArchive(_ chat: Chat) async -> Result<String, ArsenalRefusal> {
+    /// lost; its window's last tab, unless the caller may close the window, which then closes with
+    /// it: `closesWindow`); one with no conversation has nothing History keeps.
+    package func arsenalArchive(_ chat: Chat, closesWindow: Bool = false) async -> Result<String, ArsenalRefusal> {
         var hold = chat.arsenalCloseHold
         if let box { hold.boxAway = !box.connection.isOnline }
         let boardTab = tabs.first { $0.board?.tile(of: chat) != nil }
         let own = tab(of: chat)
         guard own != nil || boardTab != nil else { return .failure(.init("That chat has no tab in its window.")) }
-        if let own { hold.lastTab = isLast(own) }
+        let last = own.map(isLast) ?? false
+        hold.lastTab = last && !closesWindow
         if let refusal = hold.refusal { return .failure(.init(refusal)) }
         guard let session = arsenalSession(of: chat) else {
             return .failure(.init(Chat.archiveNothingLine))
         }
+        let archived = Chat.archivedLine(chat.title, short: Self.shortID(session.id))
+        if last {
+            // Archived, then the window goes, as its last tab's ⌘W takes it.
+            if let why = arsenalWindowHold() { return .failure(.init(why)) }
+            await archive(session)
+            switch arsenalCloseWindow() {
+            case .failure(let refusal): return .failure(.init(archived + " Its window stays: " + refusal.message))
+            case .success(let said): return .success(archived + " " + said)
+            }
+        }
         if let boardTab, let tile = boardTab.board?.tile(of: chat) { detach(tile, from: boardTab, select: false) }
         if let tab = tab(of: chat) { close(tab, remember: false) }
         await archive(session)
-        return .success(Chat.archivedLine(chat.title, short: Self.shortID(session.id)))
+        return .success(archived)
     }
 
     /// A past chat archived in History.

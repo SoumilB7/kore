@@ -162,6 +162,7 @@ extension AgentChannelTests {
             Call(tool: "kore_remind", args: ["after": "45m", "note": "look"]), Call(tool: "kore_reminders", args: [:]),
             Call(tool: "kore_remind", args: ["chat": "{target}", "after": "2h"]), Call(tool: "kore_remind_clear", args: ["chat": "{target}"]),
             Call(tool: "kore_remind_clear", args: [:]),
+            Call(tool: "kore_close_window", args: ["window": "no-such-window"]),
             // Last: what's past the minute's limit at the top tiers reads the same on both sides.
             Call(tool: "kore_archive", args: ["chat": "zzzzzzzz"]), Call(tool: "kore_unarchive", args: ["chat": "zzzzzzzz"]),
         ]

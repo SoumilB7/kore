@@ -76,6 +76,11 @@ package struct AgentCommand: Sendable, Equatable {
     /// Act unlimited: any chat at or below its mode (`AgentChannel.archiveChat`).
     package static let archive = Self(name: "chat.archive", tier: .own)
     package static let unarchive = Self(name: "chat.unarchive", tier: .own)
+    /// A whole window closed (the owner via Kore-main, for 0.3.12), named by its name or folder:
+    /// Act limited and unlimited one all of whose tabs the caller opened (or none), Act device any,
+    /// a box's too; refused while anything in it would be lost; never the caller's own or the last
+    /// (`AgentChannel.closeWindow`).
+    package static let closeWindow = Self(name: "window.close", tier: .own)
     /// Chat to chat (the owner, 2026-11-17): a question to another Act unlimited chat, queued as its
     /// next message; that chat's answer to one; a file from another open folder into the inbox.
     package static let ask = Self(name: "chat.ask", tier: .drive)
@@ -87,7 +92,7 @@ package struct AgentCommand: Sendable, Equatable {
 
     package static let all: [Self] = [
         whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, reminders, options, rename, model, effort, fast, mode, compact,
-        autoCompact, remind, unremind, arrange, archive, unarchive, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
+        autoCompact, remind, unremind, arrange, archive, unarchive, closeWindow, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
     ]
 
     /// Why `tier` may not run `name`; nil when it may.
@@ -194,7 +199,7 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     /// Tab groups and the strip (the owner via Kore-main, 2026-11-24): `chat.new`, `chat.open` and
     /// `chat.fork`'s group for the tab; `tabs.arrange`'s tabs, group, place (`to`), fold, name, end
     /// of the group, tab shown, and whether the user asked for a change to their own group.
-    /// `chats.list`: one window only.
+    /// `chats.list`: one window only; `window.close`: the window closed.
     package var group: String?
     package var tabs: [String]?
     package var fold: Bool?
