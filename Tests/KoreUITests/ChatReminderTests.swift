@@ -233,15 +233,6 @@ struct ChatReminderTests {
         #expect(!reminders.waiting)
     }
 
-    @Test func anETAQuestion() {
-        for yes in ["what's the ETA?", "eta on this", "How long will it take?", "When will the build be done", "time left?", "how much longer"] {
-            #expect(Chat.asksETA(yes), "\(yes)")
-        }
-        for no in ["hello", "the beta build", "metadata", "long story", "will it work", "left the room on time"] {
-            #expect(!Chat.asksETA(no), "\(no)")
-        }
-    }
-
     @Test func noteIsOneLine() {
         #expect(ChatReminder.line("  hi there \nmore") == "hi there")
         #expect(ChatReminder.line("   ") == nil)

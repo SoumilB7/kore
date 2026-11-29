@@ -260,41 +260,6 @@ struct ReminderButton: View {
     }
 }
 
-/// Under an answer to the owner's ETA question: one quiet button; it asks the chat to set its own
-/// reminder (`kore_remind`). A chat that can't reach Kore (Codex below Full access on this Mac,
-/// `Arsenal.unavailable`) can't set one: the button opens Remind me… for it instead.
-struct SetTimerLine: View {
-    let chat: Chat
-    let window: NSWindow?
-    @StateObject private var hovered = Local(false)
-
-    private func use() {
-        guard Arsenal.unavailable(chat) != nil else { return chat.setTimerFromOffer() }
-        chat.dropTimerOffer()
-        ChatReminders.ask(chat, in: window)
-    }
-
-    var body: some View {
-        Button { use() } label: {
-            HStack(spacing: Space.sm) {
-                Image(systemName: "timer")
-                Text("Set a timer")
-            }
-            .font(Chrome.label)
-            .foregroundStyle(hovered.value ? Theme.text : Theme.tertiary)
-            .padding(.horizontal, Space.sm)
-            .frame(height: Size.importLine)
-            .background(hovered.value ? Theme.toolHover : .clear, in: RoundedRectangle(cornerRadius: Radius.chip))
-            .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered.value = $0 }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .storyID(StoryID.Composer.setTimer) { use() }
-        .transition(.opacity)
-    }
-}
-
 /// At the top of a chat's right side, by the message rail, once its reminder comes: its note on
 /// hover, a click clears it.
 struct ReminderDot: View {
@@ -358,8 +323,6 @@ extension StoryID.Transcript {
 }
 
 extension StoryID.Composer {
-    /// "Set a timer", under an answer to an ETA question.
-    package static let setTimer = StoryID(.composer, "settimer")
     /// The hourglass by the composer: its time left (`.remindsIn`) and its dot (`.reminder`).
     package static let reminder = StoryID(.composer, "reminder")
 }

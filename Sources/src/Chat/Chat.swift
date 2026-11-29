@@ -214,10 +214,6 @@ package final class Chat: Identifiable {
     @ObservationIgnored package var onReminderChanged: (() -> Void)?
     /// The one timer every chat's reminder is on (tests: their own).
     @ObservationIgnored package var reminders = Reminders.shared
-    /// The owner's last message asked for an ETA: once the answer ends, "Set a timer" shows
-    /// under it (`timerOffered`), until it's used or another message goes.
-    @ObservationIgnored private var etaAsked = false
-    package internal(set) var timerOffered = false
     /// After a rollback: the files its cut turns changed that can go back as they were, offered
     /// on its notice ("Restore files too"); never restored on its own. Goes with the next message.
     package internal(set) var restoreOffer: FileRestorePlan?
@@ -871,9 +867,6 @@ package final class Chat: Identifiable {
         case .turnFinished(_, let outcome, let duration):
             endWatch()
             endTurnLine(Self.name(outcome), duration: duration)
-            // The answer to an ETA ended: "Set a timer" under it, once.
-            if etaAsked, !Self.isReplay(event), case .completed = outcome { timerOffered = true }
-            etaAsked = false
         case .exited:
             endWatch()
             endTurnLine("exited", duration: nil)
@@ -1144,8 +1137,6 @@ package final class Chat: Identifiable {
         opener = nil
         rollbackOrphans = []
         restoreOffer = nil
-        timerOffered = false
-        etaAsked = Self.asksETA(text)
         // Without a name the composer keeps the command, ready for the name: its chip, or
         // "/rename " with the caret after it.
         if let name = typedRename(text, files: !sent.isEmpty) {
@@ -1209,8 +1200,6 @@ package final class Chat: Identifiable {
         // From the owner's phone, or another chat's agent (`arsenalSend` says which chat after).
         arsenalReportTo = nil
         restoreOffer = nil
-        timerOffered = false
-        etaAsked = false
         if let name = typedRename(text, files: !files.isEmpty) {
             renameTyped(name)
             done?(.success(false))
