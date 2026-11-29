@@ -166,7 +166,7 @@ func main() async -> Int32 {
         "echo backups=$(ls \(bin)/kore-host.live-orig \(bin)/kore-host.prev.live-orig ~/.config/systemd/user/kore-host.service.live-orig | wc -l)",
         "systemctl --user stop korenet-live-restore.timer korenet-live-restore.service 2>/dev/null; echo old-timer=stopped",
         // The safety net: should this run die part-way, the box's own binaries come back by themselves.
-        "systemd-run --user --quiet --unit=korenet-live-restore --on-active=180min /bin/sh -c 'cd $HOME/.local/bin && mv -f kore-host.live-orig kore-host && mv -f kore-host.prev.live-orig kore-host.prev; U=$HOME/.config/systemd/user/kore-host.service; [ -e $U.live-orig ] && mv -f $U.live-orig $U && systemctl --user daemon-reload; for i in 1 2 3 4; do ./kore-host devices remove korenet-live || break; done; systemctl --user restart kore-host'",
+        "systemd-run --user --quiet --unit=korenet-live-restore --on-active=180min /bin/sh -c 'cd $HOME/.local/bin && mv -f kore-host.live-orig kore-host && mv -f kore-host.prev.live-orig kore-host.prev; U=$HOME/.config/systemd/user/kore-host.service; [ -e $U.live-orig ] && mv -f $U.live-orig $U && systemctl --user daemon-reload; for n in korenet-live korenet-live-phone; do for i in 1 2 3 4; do ./kore-host devices remove $n || break; done; done; systemctl --user restart kore-host'",
         "echo timer=$(systemctl --user is-active korenet-live-restore.timer)",
         "mkdir -p ~/\(scratch)/repo ~/\(scratch)/drop",
         "git -C ~/\(scratch)/repo init -q",
@@ -265,6 +265,7 @@ func main() async -> Int32 {
             return took < 30 ? .pass(detail) : .fail("over 30 s: " + detail + String(format: " (went %.0fs in)", went - start))
         }
         await jobCases(suite, live, alias: alias, gitName: gitName, gitEmail: gitEmail)
+        await phoneCases(suite, live, admin, alias: alias, scratch: runFolder, macVersion: macVersion)
         phase("update")
         if let raw = live.hostBuild {
             await updateCases(suite, live, admin, alias: alias, hostBin: raw, scratch: runFolder, macVersion: macVersion)
@@ -273,6 +274,7 @@ func main() async -> Int32 {
         }
         phase("suite·b")
         await coreCases(suite, live, alias: alias, scratchPath: scratchPath, tag: "b")
+        await scanCases(suite, live, alias: alias)
     } else {
         await suite.run("R1", "upgrade", "this Mac's kore-host build on the box", owner: "Arsenal") { .skip("KORE_LIVE_HOSTBIN not given") }
     }
@@ -394,8 +396,8 @@ func restore(_ suite: Suite, _ live: Live?, _ admin: Admin, key: String, scratch
     // This Mac's device goes last (its link with it), then a read-only look.
     if let going, now() - going < 35 { try? await Task.sleep(for: .seconds(35 - (now() - going))) }
     await suite.run("Z2", "restore", "the box as it was: kore-host, .prev and unit hashes, no test device, scratch, backups or timer", owner: "Arsenal", within: 400) {
-        let look = await admin.run("finish", "remove this run's test Mac (korenet-live), then look: all as it was", [
-            "for i in 1 2 3 4; do \(bin)/kore-host devices remove korenet-live || break; done",
+        let look = await admin.run("finish", "remove this run's test Mac and phone (korenet-live, \(BoxPhone.name)), then look: all as it was", [
+            "for n in korenet-live \(BoxPhone.name); do for i in 1 2 3 4; do \(bin)/kore-host devices remove $n || break; done; done",
             "\(bin)/kore-host --version",
             "echo kh=$(sha256sum \(bin)/kore-host | cut -c1-16)",
             "echo prev=$(sha256sum \(bin)/kore-host.prev | cut -c1-16)",

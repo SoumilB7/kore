@@ -297,9 +297,6 @@ func jobCases(_ suite: Suite, _ live: Live, alias: String, gitName: String, gitE
     await suite.run("J6", "jobs", "host.job agent claude/codex, tool install, upgrade --relogin", owner: "Remote") {
         .skip("changes the box's CLIs or signs its tailnet out: needs the owner's yes (KORE_LIVE_INSTALLS=1, not built yet)")
     }
-    await suite.run("J7", "jobs", "a phone or lower grant refused; a second install while one runs", owner: "Remote") {
-        .skip("needs a second device identity / a long install: not built yet")
-    }
 }
 /// The last `pipe path` line in hosts.log (`reason=direct`, or relayed by DERP), as the pipe's start read it.
 @MainActor func pipePath() -> String {
