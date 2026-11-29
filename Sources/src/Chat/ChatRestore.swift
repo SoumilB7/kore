@@ -23,6 +23,12 @@ extension Chat {
     /// A rollback notice that carried an offer: its words before the offer.
     package static func offeredRollback(_ text: String) -> Bool { text.hasPrefix(rolledBackLine + offerSeparator + "Restore files too") }
 
+    /// The offer's file count on this notice: only the one it was made with (nil on any other).
+    package func restoreOffer(on notice: UUID) -> Int? {
+        guard notice == restoreOfferNotice, let offer = restoreOffer else { return nil }
+        return offer.items.count
+    }
+
     /// After a rollback: what a restore would put back, kept as the offer when there's any.
     func offerRestore() async -> FileRestorePlan? {
         let plan = await connect().restorePlan()

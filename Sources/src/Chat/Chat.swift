@@ -205,6 +205,9 @@ package final class Chat: Identifiable {
     /// After a rollback: the files its cut turns changed that can go back as they were, offered
     /// on its notice ("Restore files too"); never restored on its own. Goes with the next message.
     package internal(set) var restoreOffer: FileRestorePlan?
+    /// The one notice the offer is on: the newest rollback's. An older notice's words stay, its
+    /// button doesn't.
+    package internal(set) var restoreOfferNotice: UUID?
 
     /// `fork` makes this chat a fork of `session` that its CLI creates; it has no session of its
     /// own until then. `forkedFrom` names the original chat.
@@ -1815,6 +1818,7 @@ package final class Chat: Identifiable {
                 // The files the cut turns changed, offered back (`ChatRestore`), never restored on their own.
                 let offer = await offerRestore()
                 dispatch(.notice(Self.rolledBack(offer)))
+                restoreOfferNotice = offer == nil ? nil : transcriptView.entries.last { $0.kind == .notice && Self.offeredRollback($0.text) }?.id
                 afterRollback(cut: cut, stillDone: stillDone)
                 if giveBack { giveBackToComposer(entry.text, services.reattach(files)) }
             } catch {

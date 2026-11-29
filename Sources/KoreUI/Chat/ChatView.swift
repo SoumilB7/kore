@@ -537,7 +537,7 @@ extension TranscriptActions {
         }
         actions.rollBack = { chat.rollBack($0) }
         actions.rollBackAfter = { chat.rollBack(after: $0) }
-        actions.restoreOffer = { chat.restoreOffer?.items.count }
+        actions.restoreOffer = { chat.restoreOffer(on: $0.id) }
         actions.restoreFiles = { FileRestoreAsk.ask(chat, in: workspace.window) }
         actions.loadEarlierConversation = { chat.loadEarlierConversation() }
         actions.loadEarlierTurns = { await chat.loadEarlier(turns: $0) }

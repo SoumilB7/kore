@@ -40,8 +40,10 @@ enum FileRestoreAsk {
     }
 }
 
-/// A rollback notice that offers a restore: its words, then the offer as a button while it stands.
+/// A rollback notice that offers a restore: its words, then the offer as a button while it stands,
+/// on the newest rollback's notice only (an older one's click can't restore the newer offer).
 struct RolledBackNotice: View {
+    let entry: TranscriptStore.Entry
     let actions: TranscriptActions
 
     var body: some View {
@@ -49,12 +51,13 @@ struct RolledBackNotice: View {
             Text(Chat.rolledBackLine)
                 .font(TextStyle.body)
                 .foregroundStyle(Theme.secondary)
-            if let count = actions.restoreOffer() {
+                .storyMark(StoryID.Transcript.rolledBack(entry.id))
+            if let count = actions.restoreOffer(entry) {
                 Button(Chat.restoreLabel(count)) { actions.restoreFiles() }
                     .buttonStyle(.plain)
                     .font(TextStyle.body)
                     .foregroundStyle(Theme.accent)
-                    .storyID(StoryID.Transcript.restoreFiles) { actions.restoreFiles() }
+                    .storyID(StoryID.Transcript.restoreFiles(entry.id)) { actions.restoreFiles() }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,6 +65,8 @@ struct RolledBackNotice: View {
 }
 
 extension StoryID.Transcript {
-    /// A rollback notice's "Restore files too · N files".
-    package static let restoreFiles = StoryID(.transcript, "restorefiles")
+    /// A rollback notice's "Restore files too · N files", by the notice's entry.
+    package static func restoreFiles(_ notice: UUID) -> StoryID { StoryID(.transcript, "restorefiles", key: notice.uuidString) }
+    /// A rollback notice that carried an offer: its words.
+    package static func rolledBack(_ notice: UUID) -> StoryID { StoryID(.transcript, "rolledback", key: notice.uuidString) }
 }

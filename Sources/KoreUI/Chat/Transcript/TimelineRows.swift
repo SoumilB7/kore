@@ -36,7 +36,7 @@ struct TranscriptActions {
     var rollBackAfter: (TranscriptStore.Entry) -> Void = { _ in }
     /// After a rollback: how many files its "Restore files too" would put back (nil: no offer),
     /// and its popup.
-    var restoreOffer: () -> Int? = { nil }
+    var restoreOffer: (TranscriptStore.Entry) -> Int? = { _ in nil }
     var restoreFiles: () -> Void = {}
     /// Loads the conversation before a compaction.
     var loadEarlierConversation: () -> Void = {}
@@ -439,7 +439,7 @@ private struct EntryContent: View {
         case .plan:
             PlanText(text: entry.text)
         case .notice where Chat.offeredRollback(entry.text):
-            RolledBackNotice(actions: actions)
+            RolledBackNotice(entry: entry, actions: actions)
         case .notice:
             Text(entry.text)
                 .font(TextStyle.body)
