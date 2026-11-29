@@ -2,6 +2,48 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.11] - 2026-12-02
+
+### Added
+- Arsenal: a chat can archive and unarchive chats (`kore_archive`, `kore_unarchive`, and
+  `kore archive [--undo]` in a terminal). At Act limited it can archive itself and the chats it
+  opened. At Act unlimited it can archive any chat, by id, whose mode is no freer than its own, and a
+  chat on another device needs Act device. A chat that's working, waiting on a card, or holding an
+  unsent draft or unsent files isn't archived.
+
+### Changed
+- Reports from other chats are no longer shown as your messages. When a chat finishes the work
+  another chat sent it, the report reaches that chat with its next Kore tool answer. Only a chat
+  that's idle is woken, by one message, and that message shows as a small line in the transcript,
+  not a message box. Reports stay out of the message rail, ↑ recall, the "your message" header,
+  rollback points, titles and search. Each says how the work ended: ended its turn (with its last
+  line), stopped, waiting on a card, or its CLI ended.
+- A report waits until that chat's background work is finished (background commands, sub-agents,
+  Codex background terminals). Before, a chat that ended its turn while its tests still ran
+  reported done too early, and its real finish was never reported.
+- A message another chat sent shows a small tag with that chat's name after its first line, in
+  place of the grey "Arsenal · sent by" row. Hovering the tag shows the time, and clicking it shows
+  that chat. A sender on another device is named with it ("Kore-main · Mac", "Deploy · mybox"). The
+  phone shows the same tags and lines. Senders are kept in Kore's own record, so they survive a
+  restart and compaction.
+- The reminder control is an hourglass in a square beside the composer, styled like "/". It stays
+  level with + and / at any composer height, and in a narrow window it moves inside the composer's
+  bottom row. While a reminder waits, the hourglass shows the time left (1h, 10m) in faint red; when
+  it's due, a red dot shows on its corner. Its popups open upward.
+- Reopening a window after Kore closed with chats still working shows one centred popup listing
+  them, each with what it was doing and a tick, with All · None, Not now and Resume. It shows once,
+  and replaces the line beside the tabs.
+
+### Removed
+- The "Set a timer" button after an answer that estimates how long something will take.
+
+### Fixed
+- Arsenal box chats: a new box chat's id comes back at once, and its window opens straight away in
+  the window's own Space. Box chats can be listed, shown, waited on, read, sent to, stopped and
+  closed by id, and their files fetched. A box chat starts with the model, effort and mode asked
+  for, within what the asking chat may set, and its cards show in `kore_pending`. Box windows are
+  named for the box and folder, and their opening is logged.
+
 ## [0.3.10] - 2026-12-01
 
 ### Added
