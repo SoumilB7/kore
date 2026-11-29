@@ -78,12 +78,36 @@ package final class ScriptedWorld {
         script = .echo
         rate = nil
         modelLists = [:]
+        timeOrderedCodex = false
         ModelCatalog.shared.reset()
     }
 
+    /// Codex sessions as Codex makes them, UUIDv7s, all from one millisecond, so their first 8
+    /// letters are the same (`ShortID`).
+    package var timeOrderedCodex = false
+    private let timeOrderedAt = UInt64(Date().timeIntervalSince1970 * 1000)
+
     func newSession(_ provider: String) -> String {
         made += 1
+        if timeOrderedCodex, provider == "codex" { return Self.uuid7(ms: timeOrderedAt) }
         return "scripted-\(provider)-\(made)"
+    }
+
+    /// A UUIDv7 made at `ms`: 48 bits of time, the version, then random.
+    package static func uuid7(ms: UInt64) -> String {
+        var bytes = (0..<16).map { _ in UInt8.random(in: 0...255) }
+        for i in 0..<6 { bytes[i] = UInt8((ms >> (8 * UInt64(5 - i))) & 0xff) }
+        bytes[6] = 0x70 | (bytes[6] & 0x0f)
+        bytes[8] = 0x80 | (bytes[8] & 0x3f)
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        var parts: [Substring] = []
+        var at = hex.startIndex
+        for n in [8, 4, 4, 4, 12] {
+            let end = hex.index(at, offsetBy: n)
+            parts.append(hex[at..<end])
+            at = end
+        }
+        return parts.joined(separator: "-")
     }
 
     /// An import's new session: empty, as Kore shows the carried part from its own record.

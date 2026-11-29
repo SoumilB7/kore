@@ -226,12 +226,15 @@ enum AgentReads {
     static func history(_ workspace: Workspace, query: String?, archived: Bool, offset: Int) -> AgentHistory {
         let (sessions, more) = LinkSnapshot.history(workspace, query: query, archived: archived, offset: offset)
         let format = ISO8601DateFormatter()
+        // Short ids are each their own among the whole History, not just this page.
+        let all = workspace.linkSessions.map(\.id)
         return AgentHistory(
             folder: workspace.boxFolder ?? LinkSnapshot.homeRelative(workspace.folder.path),
             sessions: sessions.map {
                 AgentSession(
                     id: $0.id, provider: $0.provider, title: title($0.title),
-                    updated: format.string(from: Date(timeIntervalSince1970: Double($0.updatedAt) / 1000)), archived: $0.archived, open: $0.open)
+                    updated: format.string(from: Date(timeIntervalSince1970: Double($0.updatedAt) / 1000)), archived: $0.archived, open: $0.open,
+                    short: AgentRefs.short($0.id, among: all))
             }, more: more)
     }
 }

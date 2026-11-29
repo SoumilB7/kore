@@ -681,12 +681,15 @@ extension HostDaemon {
         let start = min(max(args.offset ?? 0, 0), rows.count)
         let page = rows[start..<min(start + Self.historyPage, rows.count)]
         let format = ISO8601DateFormatter()
+        // Short ids are each their own among the folder's whole History, not just this page.
+        let ids = all.map(\.id)
         return Self.ok(AgentHistory(
             folder: Self.shownFolder(folder),
             sessions: page.map {
                 AgentSession(
                     id: $0.id, provider: $0.provider, title: Self.title($0.title),
-                    updated: format.string(from: Date(timeIntervalSince1970: Double($0.updatedAt) / 1000)), archived: $0.archived, open: $0.open)
+                    updated: format.string(from: Date(timeIntervalSince1970: Double($0.updatedAt) / 1000)), archived: $0.archived, open: $0.open,
+                    short: AgentRefs.short($0.id, among: ids))
             }, more: start + Self.historyPage < rows.count))
     }
 

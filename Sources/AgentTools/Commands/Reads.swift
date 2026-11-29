@@ -368,8 +368,9 @@ package enum Reads {
         let provider = width(sessions, "provider")
         for s in sessions {
             let when = (s["updated"] as? String).flatMap(parse.date(from:)).map(show.string(from:)) ?? ""
-            // The session's start, for `kore open`.
-            say("\(pad(when, 12))  \(String(str(s["id"]).prefix(8)))  \(pad(str(s["provider"]), provider))  \(str(s["title"]))" + (s["open"] as? Bool == true ? "  (open)" : ""))
+            // Its short id, for `kore open` (`ShortID`; from an older Kore, worked out here).
+            let short = (s["short"] as? String) ?? ShortID.of(str(s["id"]))
+            say("\(pad(when, 12))  \(pad(short, ShortID.length))  \(pad(str(s["provider"]), provider))  \(str(s["title"]))" + (s["open"] as? Bool == true ? "  (open)" : ""))
         }
         if data["more"] as? Bool == true { say("…") }
     }

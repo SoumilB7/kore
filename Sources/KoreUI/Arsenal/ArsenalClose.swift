@@ -19,7 +19,7 @@ extension Workspace {
         if let refusal = hold.refusal { return .failure(.init(refusal)) }
         let title = chat.title
         let session = chat.listedId
-        let again = session.map { "kore open \($0.prefix(8).lowercased()) brings it back." } ?? "It had no conversation, so History doesn't keep it."
+        let again = session.map { "kore open \(shortID($0)) brings it back." } ?? "It had no conversation, so History doesn't keep it."
         if last {
             // The window goes, as its last tab's ⌘W takes it.
             switch arsenalCloseWindow() {

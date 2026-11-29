@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 
 /// The agent channel's messages (`z-docs/agent-protocol.md`): one JSON object per line, each way.
@@ -600,9 +601,12 @@ package struct AgentSession: Encodable, Sendable {
     package var archived: Bool
     /// Open in a tab now.
     package var open: Bool
+    /// Its short id, its own among the folder's History (`ShortID`): what `kore open` takes.
+    package var short: String
 
-    package init(id: String, provider: String, title: String, updated: String, archived: Bool, open: Bool) {
+    package init(id: String, provider: String, title: String, updated: String, archived: Bool, open: Bool, short: String? = nil) {
         self.id = id
+        self.short = short ?? ShortID.of(id)
         self.provider = provider
         self.title = title
         self.updated = updated

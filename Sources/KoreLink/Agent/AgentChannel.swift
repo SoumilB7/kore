@@ -947,7 +947,7 @@ package final class AgentChannel {
         let readable = AgentReads.readable(own: client.chat).filter { scope == nil || AgentReads.workspace(of: $0) === scope }
         let bySession = readable.filter { chat in
             guard let session = chat.listedId?.lowercased() else { return false }
-            return session == wanted || (wanted.count >= 6 && session.hasPrefix(wanted))
+            return ShortID.names(wanted, session)
         }
         if bySession.count == 1 {
             guard let chat = otherThan(client, bySession[0], id) else { return bySession[0].id.uuidString }

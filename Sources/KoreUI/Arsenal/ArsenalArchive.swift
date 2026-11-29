@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import src
@@ -17,11 +18,13 @@ extension Workspace {
     /// The open chat a History id names (a tab's CLI session here, its chat id on a box).
     package func arsenalOpenChat(session id: String) -> Chat? { openTab(for: id)?.chat }
 
-    /// A past chat this window's History has, by its id (whole, or its first 6 or more letters).
+    /// A past chat this window's History has, by its id: whole, its short id, or 6 or more letters
+    /// of its start (`ShortID.names`).
     package func arsenalPast(_ ref: String) async -> Result<SessionSummary, ArsenalRefusal> {
         let wanted = ref.trimmingCharacters(in: .whitespaces).lowercased()
         func lookup() -> [SessionSummary] {
-            historyChats.filter { $0.id.lowercased() == wanted || (wanted.count >= 6 && $0.id.lowercased().hasPrefix(wanted)) }
+            let ids = Set(ShortID.matches(wanted, in: historyChats.map(\.id)))
+            return historyChats.filter { ids.contains($0.id) }
         }
         var found = lookup()
         // A box's History is read over the link: read again once before saying it has no such chat.
@@ -30,7 +33,8 @@ extension Workspace {
             found = lookup()
         }
         guard let summary = found.first(where: { $0.id.lowercased() == wanted }) ?? (found.count == 1 ? found.first : nil) else {
-            return .failure(.init(found.isEmpty ? "No chat in \(folder.lastPathComponent) has the id \u{201C}\(ref)\u{201D}." : "Several past chats start with that id: give more of it."))
+            let named = found.map { "\(shortID($0.id)) \u{201C}\($0.title)\u{201D}" }.joined(separator: ", ")
+            return .failure(.init(found.isEmpty ? "No chat in \(folder.lastPathComponent) has the id \u{201C}\(ref)\u{201D}." : "Several past chats match that id: \(named). Name one by its id."))
         }
         if paired != nil, boxRowPlace(summary.id) != nil { return .failure(.init("That chat is on the box: archive it from its History.")) }
         return .success(summary)
@@ -51,7 +55,7 @@ extension Workspace {
         guard let session = arsenalSession(of: chat) else {
             return .failure(.init(Chat.archiveNothingLine))
         }
-        let archived = Chat.archivedLine(chat.title, short: Self.shortID(session.id))
+        let archived = Chat.archivedLine(chat.title, short: shortID(session.id))
         if last {
             // Archived, then the window goes, as its last tab's ⌘W takes it.
             if let why = arsenalWindowHold() { return .failure(.init(why)) }
@@ -72,15 +76,19 @@ extension Workspace {
         guard !session.archived else { return .failure(.init("It's archived already.")) }
         if openTab(for: session.id) != nil { return .failure(.init("It's open: name it by its tab's id (kore_list_chats).")) }
         await archive(session)
-        return .success(Chat.archivedLine(session.title, short: Self.shortID(session.id)))
+        return .success(Chat.archivedLine(session.title, short: shortID(session.id)))
     }
 
     /// An archived chat back in History, not opened.
     package func arsenalUnarchive(_ session: SessionSummary) async -> Result<String, ArsenalRefusal> {
         guard session.archived else { return .failure(.init("It isn't archived.")) }
         await unarchive(session, open: false)
-        return .success("“\(session.title)” is back in History. kore open \(Self.shortID(session.id)) opens it.")
+        return .success("“\(session.title)” is back in History. kore open \(shortID(session.id)) opens it.")
     }
 
-    package static func shortID(_ id: String) -> String { String(id.prefix(8)).lowercased() }
+    /// A History id's short id, its own among this window's History (`ShortID`).
+    package func shortID(_ id: String) -> String { ShortID.of(id, among: historyChats.map(\.id)) }
+
+    /// The same with no History to hand (`ShortID.of`).
+    package static func shortID(_ id: String) -> String { ShortID.of(id) }
 }
