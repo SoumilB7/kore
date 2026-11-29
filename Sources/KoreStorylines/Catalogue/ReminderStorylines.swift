@@ -3,10 +3,11 @@ import Foundation
 import KoreUI
 import src
 
-// Chat reminders ("alert back", `ChatReminder`): set from the tab's menu in one Kore popup; still
-// to come, the tab's mark shows the time left, the tab is a little red and the chat's top says
-// when to come back; come, a red dot on the tab (strip, narrow name, »N's row and »N) and at the
-// top of the chat's right side. Cleared by the dot, the menu, a message sent; in each window.
+// Chat reminders ("alert back", `ChatReminder`): set from the clock left of the composer in one
+// Kore popup; still to come, the clock and the tab's mark show the time left, the tab is a little
+// red and the chat's top says when to come back; come, a red dot on the clock, the tab (strip,
+// narrow name, »N's row and »N) and the top of the chat's right side. Cleared by a dot, the
+// clock's row, a message sent; in each window. No tab menu has a reminder row.
 
 @MainActor
 enum RemindStory {
@@ -37,15 +38,29 @@ enum RemindStory {
     /// The first tab's name's width as the strip gives it.
     static func nameWidth(_ story: StoryContext) throws -> CGFloat? { StoryElement(try mark(story, .title))?.frame?.width }
 
-    /// Its menu's row for a reminder set at `at`.
-    static func clearRow(_ at: Date) -> String { "Reminder at \(ChatReminders.when(at)) · Clear" }
+    static let button = StoryID.Composer.reminder
 
-    /// The first tab's menu, Remind me…, the popup up.
+    /// The composer clock's frame and the composer box's, in the window shown now.
+    static func frames() -> (button: CGRect, box: CGRect, bar: CGRect)? {
+        guard let button = StoryElement(button)?.frame, let box = StoryElement(StoryID.Composer.fieldBox)?.frame,
+            let bar = StoryElement(StoryID.Composer.attach)?.frame
+        else { return nil }
+        return (button, box, bar)
+    }
+
+    /// The clock sits outside the composer, on its left, on the bar's line.
+    static var outside: Expect {
+        Expect("the clock just left of the composer, on its bar's line", found: { _ in frames().map { "\($0)" } }) { _ in
+            guard let (button, box, bar) = frames() else { return false }
+            return button.maxX <= box.minX + 0.5 && box.minX - button.minX <= 24.5 && abs(button.midY - bar.midY) < 2
+        }
+    }
+
+    /// The clock's click, Remind me…, the popup up.
     static var openPopup: [any Step] {
         [
-            RightClick(.tab(1)),
-        ] + NarrowTabs.menuHas(["Remind me…"]) + [
-            PickOption("Remind me…"),
+            ExpectElement(.id(button.part(.remindsIn)), .absent),
+            Press(.id(button)),
             WaitForElement(.id(StoryID.Ask.card)),
             Expect("the reminder's popup, its picks \(picks.joined(separator: " · "))", found: { _ in "\(KoreAsk.storyOpen ?? "none") \(KoreAsk.storyPicks)" }) { _ in
                 KoreAsk.storyOpen == "remind" && KoreAsk.storyPicks == picks && KoreAsk.storyChoices == ["Cancel", "Set"]
@@ -72,8 +87,23 @@ enum RemindStory {
             ExpectElement(markLocator(.remindsIn, tab: index), .absent),
             ExpectElement(.id(StoryID.Transcript.reminder), .absent),
             ExpectElement(.id(StoryID.Transcript.reminderBanner), .absent),
+            ExpectElement(.id(button.part(.remindsIn)), .absent),
+            ExpectElement(.id(button.part(.reminder)), .absent),
         ]
     }
+
+    /// The clock's click: its one row, `row`.
+    static func buttonRow(_ row: @escaping @MainActor (Chat) -> String) -> [any Step] {
+        [
+            Press(.id(button)),
+            WaitForElement(.id(StoryID.Options.panel)),
+            Expect("the clock's one row", found: { _ in "\(StoryMenus.open)" }) { story in
+                StoryMenus.open == [row(try chat(story))]
+            },
+        ]
+    }
+
+    static func pendingRow(_ chat: Chat) -> String { "Back to this at \(chat.reminder.map { ChatReminders.when($0.at) } ?? "-") · Clear" }
 }
 
 /// Waits, as long as `timeout`, for `check`.
@@ -94,24 +124,46 @@ struct Until: Step {
     }
 }
 
-/// From the tab's menu: a quick pick, then a typed time and a note. Still to come, the time left
-/// in the logo's place (the name as wide as before), the red tint, the line over the chat and the
-/// menu's Clear; come, the dots on the tab and the chat's right side; the right one's click clears.
-final class ReminderFromMenu: ChatStoryline {
+/// From the clock left of the composer: a quick pick, then a typed time and a note. Still to
+/// come, the time left on the clock and in the logo's place (the tab's name and the composer as
+/// wide as before), the red tint, the line over the chat and the clock's row; come, the dots on
+/// the clock, the tab and the chat's right side; the clock's row clears it. The tab's menu has no
+/// reminder row at any point.
+final class ReminderFromButton: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
 
-    private final class Width { var name: CGFloat = 0 }
+    private final class Width { var name: CGFloat = 0; var box: CGFloat = 0 }
+
+    private static func widths(_ story: StoryContext) throws -> (name: CGFloat, box: CGFloat)? {
+        guard let name = try RemindStory.nameWidth(story), let box = StoryElement(StoryID.Composer.fieldBox)?.frame?.width else { return nil }
+        return (name, box)
+    }
+
+    private static var same: Expect {
+        Expect("the tab's name and the composer as wide as before", found: { story in
+            "\(String(describing: try? widths(story))) vs \(story.stash(Width.self) { Width() }.name), \(story.stash(Width.self) { Width() }.box)"
+        }) { story in
+            guard let now = try widths(story) else { return false }
+            let was = story.stash(Width.self) { Width() }
+            return abs(now.name - was.name) < 0.5 && abs(now.box - was.box) < 0.5
+        }
+    }
 
     override func steps() -> [any Step] {
         super.steps() + [
             Send("hello"), TurnFinished(1), WaitIdle(),
             ExpectElement(.id(StoryID.Transcript.reminderBanner), .absent),
             ExpectElement(RemindStory.markLocator(.remindsIn), .absent),
-            Do("the tab's name width noted") { story in
-                guard let width = try RemindStory.nameWidth(story) else { throw StoryFailure.modelMissing("the tab's name") }
-                story.stash(Width.self) { Width() }.name = width
+            ExpectElement(.id(RemindStory.button)),
+            RemindStory.outside,
+            Do("the tab's name and the composer's widths noted") { story in
+                guard let now = try Self.widths(story) else { throw StoryFailure.modelMissing("the tab's name or the composer") }
+                let width = story.stash(Width.self) { Width() }
+                (width.name, width.box) = now
             },
+            Snapshot("composer-none"),
+            RightClick(.tab(1)), MenuWithoutReminder(),
         ] + RemindStory.openPopup + [
             Snapshot("remind-popup"),
             Press(.id(StoryID.Ask.choice("1 h"))),
@@ -121,20 +173,23 @@ final class ReminderFromMenu: ChatStoryline {
                 return abs(reminder.at.timeIntervalSinceNow - 3600) < 30 && reminder.setBy == .user && reminder.note == nil
             },
             ExpectElement(RemindStory.markLocator(.remindsIn)),
-            Expect("the time left, 1h, where the logo was") { story in try RemindStory.chat(story).reminderLeft == "1h" },
-            Expect("the tab's name as wide as before", found: { story in "\(String(describing: try? RemindStory.nameWidth(story))) vs \(story.stash(Width.self) { Width() }.name)" }) { story in
-                guard let width = try RemindStory.nameWidth(story) else { return false }
-                return abs(width - story.stash(Width.self) { Width() }.name) < 0.5
-            },
+            ExpectElement(.id(RemindStory.button.part(.remindsIn))),
+            ExpectElement(.id(RemindStory.button.part(.reminder)), .absent),
+            Expect("the time left, 1h, on the clock and where the logo was") { story in try RemindStory.chat(story).reminderLeft == "1h" },
+            RemindStory.outside,
+            Self.same,
             Expect("its hover says when", found: { story in ChatReminders.tip(try? RemindStory.chat(story)) }) { story in
                 ChatReminders.tip(try RemindStory.chat(story))?.hasPrefix("Reminds you at ") == true
             },
             ExpectElement(.id(StoryID.Transcript.reminderBanner)),
             ExpectElement(.id(StoryID.Transcript.reminder), .absent),
-            Snapshot("remind-pending"),
-            RightClick(.tab(1)),
-            MenuHasClear(),
+            Snapshot("composer-pending"),
+            RightClick(.tab(1)), MenuWithoutReminder(),
+        ] + RemindStory.buttonRow(RemindStory.pendingRow) + [
+            Snapshot("composer-pending-row"),
             Key(.escape),
+            ExpectElement(.id(StoryID.Options.panel), .absent),
+            Expect("still set") { story in try RemindStory.chat(story).reminder != nil },
             // The line's own Clear.
             Press(.id(StoryID.Transcript.reminderBanner.part(.cancel))),
         ] + RemindStory.cleared() + RemindStory.openPopup + [
@@ -147,37 +202,52 @@ final class ReminderFromMenu: ChatStoryline {
                 return reminder.at.timeIntervalSinceNow < 4 && reminder.note == "check the deploy"
             },
             ExpectElement(RemindStory.markLocator(.remindsIn)),
+            ExpectElement(.id(RemindStory.button.part(.remindsIn))),
             RemindStory.due(),
             ExpectElement(RemindStory.markLocator(.reminder)),
             ExpectElement(RemindStory.markLocator(.remindsIn), .absent),
+            ExpectElement(.id(RemindStory.button.part(.reminder))),
+            ExpectElement(.id(RemindStory.button.part(.remindsIn)), .absent),
             ExpectElement(.id(StoryID.Transcript.reminder)),
             ExpectElement(.id(StoryID.Transcript.reminderBanner), .absent),
-            Expect("the dot's hover is its note") { story in ChatReminders.tip(try RemindStory.chat(story)) == "check the deploy" },
-            Snapshot("remind-due"),
+            Expect("the dots' hover is its note") { story in ChatReminders.tip(try RemindStory.chat(story)) == "check the deploy" },
+            RemindStory.outside,
+            Self.same,
+            Snapshot("composer-due"),
+            RightClick(.tab(1)), MenuWithoutReminder(),
             // Shown, it stays: opening the tab isn't coming back to it.
             Press(.tab(1)), WaitIdle(),
             Expect("still due") { story in try RemindStory.chat(story).reminderDue },
-            Press(.id(StoryID.Transcript.reminder)),
-        ] + RemindStory.cleared()
+        ] + RemindStory.buttonRow { _ in "check the deploy · Clear" } + [
+            PickOptionStarting("check the deploy"),
+        ] + RemindStory.cleared() + [
+            ExpectElement(.id(RemindStory.button)),
+        ]
     }
 }
 
-/// The open menu has the first chat's "Reminder at <time> · Clear", and no "Remind me…".
-struct MenuHasClear: Step {
-    var label: String { "The menu has the reminder's Clear" }
+/// The open tab menu (a chat's: it has Rename…) has no reminder row: none to set, none to clear.
+struct MenuWithoutReminder: Step {
+    var label: String { "The tab's menu has no reminder row" }
 
     func run(_ story: StoryContext) async throws {
         try await WaitForElement(.id(StoryID.Options.panel)).run(story)
-        guard let at = try RemindStory.chat(story).reminder?.at else { throw StoryFailure.modelMissing("the reminder") }
-        let row = RemindStory.clearRow(at)
-        guard StoryMenus.open.contains(row), !StoryMenus.open.contains("Remind me…") else {
-            throw StoryFailure.expectation("“\(row)” in the menu (it has \(StoryMenus.open.filter { !$0.isEmpty }))")
+        let rows = StoryMenus.open.filter { !$0.isEmpty }
+        guard rows.contains("Rename…"), !rows.contains(where: { $0.hasPrefix("Remind") }) else {
+            throw StoryFailure.expectation("a chat's menu without a reminder row (it has \(rows))")
         }
+        // Over »N's list, the first Escape may close the list under it: Escape till it's gone.
+        for _ in 0..<3 where StoryElement(StoryID.Options.panel) != nil {
+            try await Key(.escape).run(story)
+            try? await story.until("the menu closed", timeout: .seconds(1)) { StoryElement(StoryID.Options.panel) == nil }
+        }
+        try await ExpectElement(.id(StoryID.Options.panel), .absent).run(story)
     }
 }
 
-/// A come reminder cleared from the tab's menu, and by a message sent in the chat.
-final class ReminderClearMenuAndSend: ChatStoryline {
+/// A come reminder cleared from the clock's row, by the right side's dot, and by a message sent
+/// in the chat.
+final class ReminderClearDotsAndSend: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Welcome back.")]) }
 
@@ -186,9 +256,12 @@ final class ReminderClearMenuAndSend: ChatStoryline {
             Send("hello"), TurnFinished(1), WaitIdle(),
             RemindStory.set(1), RemindStory.due(),
             ExpectElement(RemindStory.markLocator(.reminder)),
-            RightClick(.tab(1)),
-            MenuHasClear(),
-            PickOptionStarting("Reminder at "),
+            ExpectElement(.id(RemindStory.button.part(.reminder))),
+        ] + RemindStory.buttonRow { _ in "Reminder · Clear" } + [
+            PickOptionStarting("Reminder · Clear"),
+        ] + RemindStory.cleared() + [
+            RemindStory.set(1), RemindStory.due(),
+            Press(.id(StoryID.Transcript.reminder)),
         ] + RemindStory.cleared() + [
             RemindStory.set(1), RemindStory.due(),
             ExpectElement(.id(StoryID.Transcript.reminder)),
@@ -212,13 +285,25 @@ struct PickOptionStarting: Step {
     }
 }
 
-/// A small window: the active chat's name before the strip and the tabs out of view in »N. Still
-/// to come, the name and a hidden tab's row show the time left; come, their dots, and »N is red.
+/// A small window: the active chat's name before the strip and the tabs out of view in »N. Set
+/// from the clock left of the composer (still within the window's side room); neither the name's
+/// menu nor a hidden row's has a reminder row. Still to come, the clock, the name and a hidden
+/// tab's row show the time left; come, their dots, and »N is red.
 final class ReminderNarrow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var needs: Needs { Needs(window: NarrowTabs.size) }
 
     private final class Hidden { var id: UUID? }
+
+    /// The row in »N's list of a hidden tab whose chat has a reminder.
+    private static var hiddenWithReminder: Locator {
+        Locator("a hidden row with a reminder") { app in
+            guard let tab = app.workspace?.tabs.first(where: { $0.chat?.reminder != nil && StoryElement(StoryID.Titlebar.hiddenTab($0.id)) != nil }) else {
+                return .failure(LocatorMiss("no hidden row with a reminder"))
+            }
+            return .success(StoryID.Titlebar.hiddenTab(tab.id))
+        }
+    }
 
     private static func hiddenRow(_ story: StoryContext) throws -> StoryID {
         guard let id = story.stash(Hidden.self, make: { Hidden() }).id else { throw StoryFailure.modelMissing("a hidden tab") }
@@ -231,6 +316,14 @@ final class ReminderNarrow: ChatStoryline {
             Do("the first tab in front") { story in story.app.workspace?.storySelect(tabAt: 0) },
             WaitIdle(),
             ExpectElement(.id(StoryID.Titlebar.tabName)),
+            RightClick(.id(StoryID.Titlebar.tabName)), MenuWithoutReminder(),
+            RemindStory.outside,
+        ] + RemindStory.openPopup + [
+            Press(.id(StoryID.Ask.choice("2 h"))),
+            ExpectElement(.id(StoryID.Ask.card), .absent),
+            ExpectElement(.id(RemindStory.button.part(.remindsIn))),
+            RemindStory.outside,
+            RightClick(.id(StoryID.Titlebar.tabName)), MenuWithoutReminder(),
             Press(.id(StoryID.Titlebar.overflow)),
             WaitForElement(.id(StoryID.Titlebar.hiddenTabs)),
             Do("a hidden tab picked") { story in
@@ -240,12 +333,12 @@ final class ReminderNarrow: ChatStoryline {
                 story.stash(Hidden.self) { Hidden() }.id = tab.id
                 tab.chat?.remind(at: Date().addingTimeInterval(45 * 60))
             },
-            RemindStory.set(2 * 3600),
             Expect("the hidden row's time left, 45m", found: { story in "\(String(describing: StoryElement((try? Self.hiddenRow(story))?.part(.remindsIn) ?? StoryID.Titlebar.hiddenTabs)))" }) { story in
                 StoryElement(try Self.hiddenRow(story).part(.remindsIn)) != nil
             },
             Snapshot("remind-narrow-row"),
-            Key(.escape),
+            RightClick(Self.hiddenWithReminder), MenuWithoutReminder(),
+            CloseHiddenTabs(),
             ExpectElement(.id(StoryID.Titlebar.tabName.part(.remindsIn))),
             Expect("the name's time left, 2h") { story in try RemindStory.chat(story).reminderLeft == "2h" },
             ExpectElement(.id(StoryID.Titlebar.overflow.part(.reminder)), .absent),
@@ -261,6 +354,7 @@ final class ReminderNarrow: ChatStoryline {
             ExpectElement(.id(StoryID.Titlebar.tabName.part(.reminder))),
             ExpectElement(.id(StoryID.Titlebar.overflow.part(.reminder))),
             ExpectElement(.id(StoryID.Transcript.reminder)),
+            ExpectElement(.id(RemindStory.button.part(.reminder))),
             Snapshot("remind-narrow-due"),
             Press(.id(StoryID.Titlebar.overflow)),
             WaitForElement(.id(StoryID.Titlebar.hiddenTabs)),
@@ -274,6 +368,16 @@ final class ReminderNarrow: ChatStoryline {
             },
             ExpectElement(.id(StoryID.Titlebar.overflow.part(.reminder)), .absent),
         ]
+    }
+}
+
+/// »N's list closed, if it's open (a menu's Escape may have closed it already).
+struct CloseHiddenTabs: Step {
+    var label: String { "Close the hidden tabs" }
+
+    func run(_ story: StoryContext) async throws {
+        if StoryElement(StoryID.Titlebar.hiddenTabs) != nil { try await Key(.escape).run(story) }
+        try await ExpectElement(.id(StoryID.Titlebar.hiddenTabs), .absent).run(story)
     }
 }
 
@@ -296,11 +400,13 @@ final class ReminderTwoWindows: ChatStoryline {
         return (workspace, window, chat)
     }
 
-    /// Its tab's dot and the right side's, in its own window.
+    /// Its tab's dot and the right side's, in its own window (the clock's agrees with the right's).
     private static func dots(_ side: (Workspace, NSWindow, Chat)) -> (tab: Bool, right: Bool) {
         let (workspace, window, _) = side
         let tab = workspace.tabs.first.map { StoryElement(StoryID.Tabs.tab($0.id).part(.reminder), in: window) != nil } ?? false
-        return (tab, StoryElement(StoryID.Transcript.reminder, in: window) != nil)
+        let right = StoryElement(StoryID.Transcript.reminder, in: window) != nil
+        let clock = StoryElement(StoryID.Composer.reminder.part(.reminder), in: window) != nil
+        return (tab, right && clock)
     }
 
     override func steps() -> [any Step] {
@@ -436,7 +542,7 @@ final class SetTimerAfterETA: ChatStoryline {
 }
 
 /// Codex below Full access can't reach Kore to set its own reminder: "Set a timer" opens Remind me…
-/// for the chat instead, and nothing is sent.
+/// for the chat instead (the composer clock's popup), and nothing is sent.
 final class SetTimerCodexSandbox: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.codex] }
@@ -464,6 +570,7 @@ final class SetTimerCodexSandbox: ChatStoryline {
                 story.chatEvents(try story.activeChat()).filter { if case .userMessage = $0 { true } else { false } }.count == 1
             },
             ExpectElement(RemindStory.markLocator(.remindsIn)),
+            ExpectElement(.id(RemindStory.button.part(.remindsIn))),
             Press(.id(StoryID.Transcript.reminderBanner.part(.cancel))),
         ] + RemindStory.cleared()
     }

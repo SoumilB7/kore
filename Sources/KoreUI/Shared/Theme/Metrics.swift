@@ -156,6 +156,8 @@ enum Size {
     enum Reminder {
         static let dot: CGFloat = 8
         static let target: CGFloat = 24
+        /// The clock left of the composer: within the composer's least side room (24).
+        static let button: CGFloat = 20
     }
     static let swatch: CGFloat = 12
     static let swatchButton = CGSize(width: 24, height: 28)

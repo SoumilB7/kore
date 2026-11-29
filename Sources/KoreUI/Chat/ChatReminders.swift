@@ -3,10 +3,11 @@ import HostClient
 import src
 import SwiftUI
 
-// Chat reminders in the windows ("alert back", `ChatReminder`): "Remind me…" in a chat's tab menu
-// opens one Kore popup; set, the tab's hover says when, and its menu clears it; come, a red dot
-// shows on the chat's tab (the strip, `»N`'s row and `»N` itself, a narrow window's name) and at
-// the top of its right side, where a click clears it. A message sent in the chat clears it too.
+// Chat reminders in the windows ("alert back", `ChatReminder`): the clock left of the composer
+// opens one Kore popup; set, it and the tab show the time left, and its click says when, with
+// Clear; come, a red dot shows on it, on the chat's tab (the strip, `»N`'s row and `»N` itself, a
+// narrow window's name) and at the top of its right side, where a click clears it. A message sent
+// in the chat clears it too.
 
 @MainActor
 package enum ChatReminders {
@@ -31,13 +32,11 @@ package enum ChatReminders {
         }
     }
 
-    /// The tab menu's row: "Remind me…", or the one set, with Clear.
-    static func menuItem(_ chat: Chat, in workspace: Workspace) -> OptionItem {
-        if let reminder = chat.reminder {
-            return OptionItem("Reminder at \(when(reminder.at)) · Clear") { chat.clearReminder() }
-        }
-        let window = workspace.window
-        return OptionItem("Remind me…") { ask(chat, in: window) }
+    /// The composer clock's one row while a reminder is set: when it comes (or, come, what it
+    /// says), and Clear.
+    static func clearRow(_ chat: Chat) -> String? {
+        guard let reminder = chat.reminder else { return nil }
+        return chat.reminderDue ? "\(note(reminder)) · Clear" : "Back to this at \(when(reminder.at)) · Clear"
     }
 
     /// The popup: a quick pick sets it at once, with the note typed so far; Set takes the field's
@@ -182,6 +181,58 @@ struct ReminderBanner: View {
     }
 }
 
+/// Just left of the composer, outside it (it takes none of the composer's room): a faint clock
+/// that opens Remind me…; a reminder still to come, its time left in the tab's red, a click shows
+/// when with Clear; come, the clock with a red dot until it's cleared. It has no wait of its own:
+/// its time left reads `Reminders.labelsAt`, as the tab's does.
+struct ReminderButton: View {
+    let chat: Chat
+    let window: () -> NSWindow?
+    @StateObject private var hovered = Local(false)
+    @StateObject private var frame = Held<CGRect>(.zero)
+
+    private func click() {
+        let window = window()
+        guard let row = ChatReminders.clearRow(chat) else { return ChatReminders.ask(chat, in: window) }
+        guard let window, let content = window.contentView else { return }
+        // Its one row just above the clock.
+        let height = Layout.Options.menuRow + Space.xs * 2
+        let above = CGPoint(x: frame.value.minX, y: content.bounds.height - frame.value.minY + Space.xs + height)
+        OptionsMenu.shared.show([OptionItem(row) { chat.clearReminder() }], at: above, in: window, source: "reminder")
+    }
+
+    var body: some View {
+        Button { click() } label: {
+            Group {
+                if let left = chat.reminderLeft {
+                    Text(left)
+                        .font(Chrome.markDigits)
+                        .foregroundStyle(Theme.danger)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .storyMark(StoryID.Composer.reminder.part(.remindsIn))
+                } else {
+                    Image(systemName: "clock")
+                        .font(Chrome.label)
+                        .foregroundStyle(hovered.value ? Theme.secondary : Theme.tertiary)
+                        .overlay(alignment: .topTrailing) {
+                            ReminderMark(due: chat.reminderDue, story: StoryID.Composer.reminder)
+                                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+                        }
+                }
+            }
+            .frame(width: Size.Reminder.button, height: Size.Reminder.button)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered.value = $0 }
+        .tip(ChatReminders.tip(chat) ?? "Remind me")
+        .accessibilityLabel(Text(chat.reminder == nil ? "Remind me" : "Reminder"))
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame.value = $0 }
+        .storyID(StoryID.Composer.reminder) { click() }
+    }
+}
+
 /// Under an answer to the owner's ETA question: one quiet button; it asks the chat to set its own
 /// reminder (`kore_remind`). A chat that can't reach Kore (Codex below Full access on this Mac,
 /// `Arsenal.unavailable`) can't set one: the button opens Remind me… for it instead.
@@ -282,5 +333,7 @@ extension StoryID.Transcript {
 extension StoryID.Composer {
     /// "Set a timer", under an answer to an ETA question.
     package static let setTimer = StoryID(.composer, "settimer")
+    /// The clock left of the composer: its time left (`.remindsIn`) and its dot (`.reminder`).
+    package static let reminder = StoryID(.composer, "reminder")
 }
 
