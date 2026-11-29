@@ -39,6 +39,8 @@ enum Drive {
             if let folder = o.folder { args["folder"] = folder }
             if o.silent { args["silent"] = true }
             if let text = p.first { args["text"] = text }
+            // Another folder's window may have to open first.
+            client.timeout(AgentTools.answerWait("chat.new", args))
             data = try client.run("chat.new", args)
         case "fork":
             var args: Object = ["chat": p[0]]

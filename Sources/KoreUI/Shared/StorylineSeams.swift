@@ -1,4 +1,5 @@
 import Foundation
+import HostClient
 import KoreCore
 import src
 
@@ -32,4 +33,10 @@ package enum StorylineSeams {
     package static var historyFile: ((_ provider: String, _ id: String) -> URL?)?
     /// Whether the SSH config names a host (the Welcome shows its switcher), in place of reading it.
     package static var sshHosts: (() -> Bool)?
+    /// The link and SSH a file carry reaches each box by (`FileCarries.reach`): a scripted box's
+    /// own, its files in a folder on this Mac.
+    package static var carryReach: (String) -> (connection: HostConnection, box: CarryBox) {
+        get { FileCarries.shared.reach }
+        set { FileCarries.shared.reach = newValue }
+    }
 }

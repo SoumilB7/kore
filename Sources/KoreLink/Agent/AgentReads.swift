@@ -71,7 +71,7 @@ enum AgentReads {
         return AgentChat(
             id: id, short: short(id), title: title(chat.title), provider: chat.provider.id,
             folder: workspace?.boxFolder ?? LinkSnapshot.homeRelative(folder.path),
-            window: folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
+            window: workspace?.windowName ?? folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
             queued: chat.queuedCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
             alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
@@ -117,11 +117,13 @@ enum AgentReads {
         }
     }
 
-    /// A window `scope` names (its name, or its folder as listed); every one when nil.
+    /// A window `scope` names (its name, or its folder as listed); every one when nil. A box
+    /// window's name is its box and folder ("mybox · ~"), and its folder either of the box's
+    /// spellings ("mybox:~", "mybox:/home/me").
     static func named(_ window: Workspace, _ scope: String?) -> Bool {
         guard let scope = scope?.trimmingCharacters(in: .whitespaces).lowercased(), !scope.isEmpty else { return true }
-        let folder = window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path)
-        return window.folder.lastPathComponent.lowercased() == scope || folder.lowercased() == scope
+        let names = window.boxFolder == nil ? [window.windowName, LinkSnapshot.homeRelative(window.folder.path)] : [window.windowName] + window.boxFolders
+        return names.contains { $0.lowercased() == scope }
     }
 
     static func detail(_ chat: Chat, own: String?) -> AgentChatDetail {

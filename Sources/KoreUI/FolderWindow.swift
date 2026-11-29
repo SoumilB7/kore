@@ -179,7 +179,7 @@ struct FolderWindow: View {
         })
         // Small minimum: every part has to work as a tile, not just as a full window.
         .frame(minWidth: Layout.Window.minWidth, minHeight: Layout.Window.minHeight)
-        .navigationTitle(workspace.value.folder.lastPathComponent)
+        .navigationTitle(workspace.value.windowName)
         .focusedSceneValue(\.workspace, workspace.value)
         .modifier(TabKeys(workspace: workspace.value))
         .modifier(TerminalKeys(workspace: workspace.value))

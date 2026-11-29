@@ -260,6 +260,8 @@ package enum AgentTools {
         case "chat.open": 30
         // A chat that isn't open is woken first: opened, its CLI started, then sent.
         case "chat.send": 60
+        // Another folder's window, opened when none is (a box's dialed first): it can take a while.
+        case "chat.new" where args["folder"] != nil: 60
         default: 10
         }
     }

@@ -177,8 +177,10 @@ package enum LinkProjection {
         return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : homeRelative(path)
     }
 
-    package static func homeRelative(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    package static func homeRelative(_ path: String) -> String { homeRelative(path, home: FileManager.default.homeDirectoryForCurrentUser.path) }
+
+    /// `path` under `home` as `~/…`; anywhere else as it is.
+    package static func homeRelative(_ path: String, home: String) -> String {
+        path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 }

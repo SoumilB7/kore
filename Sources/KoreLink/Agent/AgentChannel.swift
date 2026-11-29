@@ -877,8 +877,11 @@ package final class AgentChannel {
     /// against the caller's sends a minute.
     /// `named`: the answer carries the chat's short id (a chat it opened or woke; not one that was open).
     /// `reportTo`: the chat told once this one's work on it ends (`arsenalReportDone`).
+    /// `early`: a CLI not up yet doesn't hold the answer; it says the message goes once it is (the
+    /// chat works from the send on, so `chat.wait` waits for its turn).
     private func delivered(
-        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, reportTo: UUID?, _ client: Client, _ id: String
+        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, early: Bool = false, reportTo: UUID?,
+        _ client: Client, _ id: String
     ) {
         let chatId = chat.id.uuidString
         let short = AgentReads.short(chatId)
@@ -916,6 +919,10 @@ package final class AgentChannel {
             // Spent only by a message the chat takes.
             if spend { _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take() }
             guard !once.answered else { return }
+            if early {
+                answer(.success("Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it)."))
+                return
+            }
             once.patience = Task { @MainActor in
                 try? await Task.sleep(for: Self.wakePatience)
                 guard !Task.isCancelled else { return }
@@ -1086,7 +1093,7 @@ package final class AgentChannel {
         case .failure(let refusal):
             refuseLine(asker, client, id, "fetched", refusal.line)
             return nil
-        case .success(let place): source = place
+        case .success(let place): source = Workspace.arsenalAbsolute(place)
         }
         let held = Workspace.arsenalBoxes(Set([source.alias, inbox.alias].compactMap { $0 }))
         let roots = Workspace.arsenalRoots(on: source.alias)
@@ -1252,15 +1259,23 @@ package final class AgentChannel {
         }
     }
 
-    /// A new chat's answer: counted, its first message sent, its short id back.
-    private func made(_ chat: Chat, _ lead: String, _ args: AgentArgs, _ client: Client, _ id: String) -> String {
+    /// A new chat's answer: counted, its first message sent, its short id back. A chat no open
+    /// window of Kore's has (one made in a window Kore no longer lists) is refused, not answered
+    /// with an id nothing finds. `early`: answered once the chat exists, its first message going
+    /// once its CLI is up (`chat.wait` waits for it), not after the CLI's start.
+    private func made(_ chat: Chat, _ lead: String, _ args: AgentArgs, _ client: Client, _ id: String, early: Bool = false) -> String {
+        let chatId = chat.id.uuidString
+        guard AgentReads.workspace(of: chat) != nil else {
+            log("arsenal-new-unlisted", client, ["caller": client.callerClass, "chat": client.chat, "target": chatId])
+            fail(client, id, .noWindow, "Kore made the chat, but its window isn't one Kore lists as open: ask again in a moment.")
+            return chatId
+        }
         spentNew(chat, client)
         let message = lead + placed(chat, opened: true, args, client)
-        let chatId = chat.id.uuidString
         // Its first message: answered once its CLI has it, or with why not (a box that won't
         // start it), never "Sent." before it went.
         if let text = args.text, !text.isEmpty {
-            delivered(chat, text, lead: message + " ", spend: false, opened: true, reportTo: reportTo(args, client), client, id)
+            delivered(chat, text, lead: message + " ", spend: false, opened: true, early: early, reportTo: reportTo(args, client), client, id)
             return chatId
         }
         send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: message, short: AgentReads.short(chatId))))
@@ -1337,30 +1352,75 @@ package final class AgentChannel {
             return nil
         }
         let quiet = args.silent == true
-        Task { @MainActor [weak self, weak client] in
-            let found = await ArsenalWindows.window(folder, from: home, quiet: quiet)
-            // Its access and the limits again, after the wait for the window.
-            guard let self, let client, AgentChannel.current === self, self.tier(client) >= Self.folderTier, let own = self.callerChat(client) else { return }
-            let window: Workspace
-            let opened: Bool
+        let clock = ContinuousClock()
+        let start = clock.now
+        // The caller held until it's answered: a chat made after it went is still made and kept,
+        // and the outcome logged either way (`agent-cmd-done`).
+        Task { @MainActor [weak self] in
+            var times = ArsenalWindows.Times()
+            let found = await ArsenalWindows.window(folder, from: home, quiet: quiet, times: &times)
+            guard let self else { return }
+            let gone = AgentChannel.current !== self || self.clients[client.token] == nil
+            let chatStart = clock.now
+            self.lastResult = "ok"
+            var made: Chat?
             switch found {
-            case .failure(let refusal): return self.fail(client, id, .noWindow, refusal.message)
-            case .success(let found):
-                window = found.window
-                opened = found.opened
-            }
-            guard self.roomForNew(client, id) else { return }
-            switch window.arsenalNewChat(provider: args.provider ?? own.provider.id, model: args.model, mode: args.mode, under: own, quiet: quiet) {
             case .failure(let refusal):
-                self.fail(client, id, .refused, refusal.message)
-            case .success(let chat):
-                // A window open already comes to the front, as its chat does; a quiet one stays.
-                if !quiet, !opened, window !== home { ArsenalWindows.front(window) }
-                _ = self.made(chat, "Opened a \(chat.provider.name) chat in \(window.folder.lastPathComponent).", args, client, id)
+                self.fail(client, id, .noWindow, refusal.message)
+            case .success(let found):
+                made = self.newChat(in: found.window, opened: found.opened, args, from: home, client, id)
             }
+            let ms = { (d: Duration?) in d.map { String(Int(($0 / .milliseconds(1)).rounded())) } }
+            let windowResult = switch found {
+            case .failure: "failed"
+            case .success(let found): found.opened ? "opened" : "found"
+            }
+            self.log("arsenal-window", client, [
+                "kind": times.box ? "box" : "mac", "result": windowResult, "dial_ms": ms(times.dial), "window_ms": ms(times.window),
+                "chat_ms": made == nil ? nil : ms(clock.now - chatStart),
+            ])
+            self.log("agent-cmd-done", client, [
+                "caller": client.callerClass, "chat": client.chat, "cmd": AgentCommand.new.name, "target": made?.id.uuidString,
+                "result": gone ? "caller-gone" : self.lastResult, "ms": ms(clock.now - start),
+            ])
         }
-        // Its log line names no chat: the one it opens isn't known yet.
+        // Its log line names no chat and says no outcome: neither is known yet.
+        lastResult = "pending"
         return nil
+    }
+
+    /// `chat.new` with `folder`, once its window is found or opened: the chat made there, under the
+    /// caller's access and limits as they are now; nil when it wasn't (the caller told why).
+    private func newChat(in window: Workspace, opened: Bool, _ args: AgentArgs, from home: Workspace, _ client: Client, _ id: String) -> Chat? {
+        let quiet = args.silent == true
+        // Its access and the limits again, after the wait for the window.
+        guard AgentChannel.current === self, tier(client) >= Self.folderTier else {
+            fail(client, id, .tier, AgentTools.folderTierLine(has: tier(client).rawValue))
+            return nil
+        }
+        guard let own = callerChat(client) else {
+            fail(client, id, .noWindow, "The chat that asked for it closed.")
+            return nil
+        }
+        guard roomForNew(client, id) else { return nil }
+        switch window.arsenalNewChat(provider: args.provider ?? own.provider.id, model: args.model, mode: args.mode, under: own, quiet: quiet) {
+        case .failure(let refusal):
+            fail(client, id, .refused, refusal.message)
+            return nil
+        case .success(let chat):
+            // A window open already comes to the front, as its chat does; a quiet one stays.
+            if !quiet, !opened, window !== home { ArsenalWindows.front(window) }
+            let lead = "Opened a \(chat.provider.name) chat in \(window.windowName) (\(Self.startsWith(chat)))."
+            _ = made(chat, lead, args, client, id, early: true)
+            return chat
+        }
+    }
+
+    /// The model and mode a chat it opened starts in, for its answer: "model haiku, mode Auto".
+    static func startsWith(_ chat: Chat) -> String {
+        let model = chat.controls.currentModel?.name ?? chat.launchModel ?? "\(chat.provider.name)'s default"
+        let mode = chat.provider.modes.first { $0.id == chat.controls.mode }?.label ?? chat.controls.mode
+        return "model \(model), mode \(mode)"
     }
 
     /// Room for a chat it makes: fewer than `madeOpen` of them open, and `newPerHour` not spent.

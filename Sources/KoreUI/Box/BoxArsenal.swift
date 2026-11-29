@@ -17,7 +17,7 @@ extension Workspace {
     /// for a box's, the window of the Mac folder its folder syncs with, else the Mac's front one.
     package var macWindow: Workspace? {
         guard let box else { return self }
-        let open = Workspace.all.allObjects.filter { $0.box == nil && !$0.isClosed && $0.window != nil }
+        let open = Workspace.openWindows().filter { $0.box == nil }
         if let pair = SyncPairs.pair(alias: box.alias, box: box.folder),
             let synced = open.first(where: { $0.folder.standardizedFileURL.path == URL(fileURLWithPath: pair.mac).standardizedFileURL.path })
         {
@@ -31,6 +31,18 @@ extension Workspace {
 
     /// A box window's folder as an agent reads it: the box and its path there ("mybox:~/app").
     package var boxFolder: String? { box.map { NodeNames.name($0.alias) + ":" + $0.shownFolder } }
+
+    /// A box window's folder in each of the box's spellings: as its window shows it ("mybox:~")
+    /// and its path there ("mybox:/home/me"). Empty for a window on this Mac.
+    package var boxFolders: [String] {
+        guard let box, let shown = boxFolder else { return [] }
+        let path = NodeNames.name(box.alias) + ":" + box.folder
+        return shown == path ? [shown] : [shown, path]
+    }
+
+    /// The window's name as Kore shows it: a box window's box and folder ("mybox · ~"), else its
+    /// folder's name.
+    package var windowName: String { box?.name ?? folder.lastPathComponent }
 
     /// The models a box window's chats pick from: the box's own lists.
     func boxModels(_ provider: String) -> [ModelOption]? { box?.connection.models(provider) }

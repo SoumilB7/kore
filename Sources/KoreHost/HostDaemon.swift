@@ -884,12 +884,14 @@ package final class HostDaemon {
         if broadcast { broadcastWindows() }
     }
 
-    /// The box's windows: one per served folder, but a closed one only while a chat is in it.
+    /// The box's windows: one per served folder, but a closed one only while a chat is in it. A
+    /// folder under the box user's home is named from it ("~/app").
     var windows: [LinkWindow] {
-        config.folders.filter { folder in !isClosed(folder) || chats.contains { $0.record.folder == folder } }.map { folder in
+        let home = HostPaths.home(sessionEnv).path
+        return config.folders.filter { folder in !isClosed(folder) || chats.contains { $0.record.folder == folder } }.map { folder in
             let tabs = chats.filter { $0.record.folder == folder }.map { LinkTab(id: "t_" + $0.id, kind: .chat, title: $0.title, chatId: $0.id) }
             return LinkWindow(
-                id: Self.windowID(folder), name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder),
+                id: Self.windowID(folder), name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder, home: home),
                 tabs: tabs, activeTabId: tabs.last?.id)
         }
     }

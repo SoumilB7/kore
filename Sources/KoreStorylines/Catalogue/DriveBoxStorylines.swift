@@ -208,6 +208,18 @@ struct DriveBoxSpec: Sendable {
     var files: [String: String] = [:]
     var caps: [String] = []
     var chats: [DriveBoxChat] = []
+    /// Its user's home.
+    var home = "/home/me"
+    /// Its windows name folders under its home from `~` ("~", "~/site"), as kore-host's do.
+    var tilde = false
+    /// Its files are on this Mac too, at the same paths, so a carry from it (rsync over a
+    /// stand-in ssh that runs here) finds them.
+    var onDisk = false
+    /// Its chats talk over the link: `chat.new` makes one, its follow gets its events, and each
+    /// message is a scripted turn (`ScriptedDriveBox.turn`). Else a follow goes unanswered.
+    var talking = false
+    /// The models each of its CLIs lists, when it talks.
+    var models: [String] = []
 }
 
 struct DriveBoxChat: Sendable {
@@ -225,9 +237,10 @@ struct DriveBoxChat: Sendable {
 /// folders and files it holds (list, read, create, rename, delete, mkdir, search, watch);
 /// `folders.list` and `folder.add` from what it serves; a login's refresh, sign-in, pasted code
 /// and cancel as a box's CLI answers them. While `down`, a dial gets a link that ends at once.
+/// A box that talks (`DriveBoxSpec.talking`) also makes chats (`chat.new`), sends each one's
+/// events to the Mac that follows it, and runs a scripted turn per message (`turn`).
 @MainActor
 final class ScriptedDriveBox: StoryFinishing {
-    static let home = "/home/me"
     static let owner = "owner@example.com"
     static let page = "https://claude.ai/oauth/authorize?box=drive"
     /// A device sign-in's page and its code (any CLI but Claude here).
@@ -262,11 +275,57 @@ final class ScriptedDriveBox: StoryFinishing {
     private var rev = 1
     private var transport: PipeTransport?
     private var pump: Task<Void, Never>?
+    /// Its user's home, and how its windows and files go (`DriveBoxSpec`).
+    let home: String
+    private let tilde: Bool
+    private let onDisk: Bool
+    private let talking: Bool
+    private let models: [String]
+    /// The chats made over the link, in order.
+    private var talks: [Talk] = []
+    /// Kore's own seams as they were before `connect` changed them, put back at `finish`.
+    private var restores: [@MainActor () -> Void] = []
+    private var held = false
+
+    /// A chat made over the link: what it was made with, its log as a Mac follows it, and the
+    /// turn it runs.
+    private final class Talk {
+        let id: String
+        let provider: String
+        let folder: String
+        var model: String?
+        var mode: String
+        let log: String
+        var seq = 0
+        var items: [StreamItem] = []
+        var followed = false
+        var turns = 0
+        /// The turn it runs now, and the card it waits on in that turn (the card's id, the message).
+        var turn: String?
+        var card: (id: String, text: String)?
+
+        init(id: String, provider: String, folder: String, model: String?, mode: String) {
+            self.id = id
+            self.provider = provider
+            self.folder = folder
+            self.model = model
+            self.mode = mode
+            log = "log-" + id
+        }
+    }
+
+    /// The chats made over the link: their ids on the box, and the model and mode each has now.
+    var talked: [(id: String, model: String?, mode: String)] { talks.map { ($0.id, $0.model, $0.mode) } }
 
     init(_ story: StoryContext, _ spec: DriveBoxSpec) {
         alias = spec.alias
         folder = spec.folder
-        var dirs = Set(spec.dirs + [spec.folder, Self.home, "/"])
+        home = spec.home
+        tilde = spec.tilde
+        onDisk = spec.onDisk
+        talking = spec.talking
+        models = spec.models
+        var dirs = Set(spec.dirs + [spec.folder, spec.home, "/"])
         for path in spec.dirs + Array(spec.files.keys) + [spec.folder] {
             var parent = (path as NSString).deletingLastPathComponent
             while parent.count > 1 {
@@ -279,6 +338,13 @@ final class ScriptedDriveBox: StoryFinishing {
         served = [spec.folder]
         caps = spec.caps
         chats = spec.chats
+        if spec.onDisk {
+            for dir in spec.dirs + [spec.folder, spec.home] { try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+            for (path, text) in spec.files {
+                try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                try? Data(text.utf8).write(to: URL(fileURLWithPath: path))
+            }
+        }
         let cache = HostCache(alias: spec.alias, root: story.outputs.appendingPathComponent("box-\(story.name)", isDirectory: true))
         weak var box: ScriptedDriveBox?
         connection = HostConnection(alias: spec.alias, cache: cache) { box?.dial() ?? PipeTransport(input: .nullDevice, output: .nullDevice) }
@@ -304,6 +370,44 @@ final class ScriptedDriveBox: StoryFinishing {
         }
         window.setContentSize(story.windowSize)
         try await story.idle()
+    }
+
+    /// Linked with no window of its own yet, as a box in Kore's list is (an agent's `chat.new`
+    /// opens its window): Kore knows it by its name, and, with its files on disk, a carry from
+    /// it goes by rsync through a stand-in ssh that runs the box's side here.
+    func connect(_ story: StoryContext) async throws {
+        let names = ArsenalWindows.boxNames
+        let (alias, name) = (alias, NodeNames.name(alias))
+        ArsenalWindows.boxNames = { names().merging([alias, name, name.lowercased()].map { ($0, alias) }) { _, ours in ours } }
+        restores.append { ArsenalWindows.boxNames = names }
+        if onDisk { try carries() }
+        connection.retain()
+        held = true
+        _ = try await story.wait("the box, linked") { () -> Bool? in self.connection.isOnline ? true : nil }
+    }
+
+    /// The stand-in ssh beside its home: what follows `--` and the alias runs under `sh -c` here.
+    private func carries() throws {
+        let ssh = URL(fileURLWithPath: home + ".ssh")
+        try Data(
+            """
+            #!/bin/sh
+            while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+            shift; shift
+            exec /bin/sh -c "$*"
+            """.utf8
+        ).write(to: ssh)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
+        let reach = StorylineSeams.carryReach
+        let (alias, connection, base) = (alias, connection, home)
+        StorylineSeams.carryReach = { asked in
+            guard asked == alias else { return reach(asked) }
+            return (connection, CarryBox(alias: alias, files: connection, ssh: SyncBox.via(ssh.path, alias: alias, base: base)))
+        }
+        restores.append {
+            StorylineSeams.carryReach = reach
+            try? FileManager.default.removeItem(at: ssh)
+        }
     }
 
     /// Its latest open window.
@@ -372,25 +476,59 @@ final class ScriptedDriveBox: StoryFinishing {
     private func snapshot() {
         rev += 1
         let windows = served.map { path in
-            let tabs = path == folder
+            var tabs = path == folder
                 ? chats.enumerated().map { LinkTab(id: "t\($0.offset)", kind: .chat, title: $0.element.title, chatId: $0.element.id) } : []
-            return LinkWindow(id: BoxFolder.windowId(path), name: (path as NSString).lastPathComponent, path: path, tabs: tabs, activeTabId: nil)
+            tabs += talks.filter { $0.folder == path }.map { LinkTab(id: "t-" + $0.id, kind: .chat, title: "", chatId: $0.id) }
+            return LinkWindow(id: BoxFolder.windowId(path), name: (path as NSString).lastPathComponent, path: shown(path), tabs: tabs, activeTabId: nil)
         }
-        let metas = chats.map { chat in
+        var metas = chats.map { chat in
             ChatMeta(
                 id: chat.id, provider: "claude", title: chat.title, state: .idle, mode: .init(id: "default", level: .manual), modeIds: ["default"],
                 allowedModeIds: ["default"], model: "default", queued: 0, running: false, cards: [], can: .init(send: true, stop: false))
         }
-        send(.snapshot(rev: rev, windows: windows, chats: metas))
+        // A talking chat's meta says only what it was made with, so the Mac's controls stay as they are.
+        metas += talks.map { talk in
+            ChatMeta(
+                id: talk.id, provider: talk.provider, title: "", state: talk.card != nil ? .needsYou : talk.turn != nil ? .working : .idle,
+                mode: .init(id: talk.mode, level: .manual), modeIds: [talk.mode], allowedModeIds: [talk.mode], model: talk.model, queued: 0,
+                running: talk.turn != nil, cards: [], can: .init(send: true, stop: talk.turn != nil))
+        }
+        // The models its CLIs list, for a new chat's model.
+        let clis = talking
+            ? ["claude", "codex"].map { cli in
+                CLIState(
+                    provider: cli, models: models.map { CLIState.Model(id: $0, name: $0.capitalized, efforts: [], fast: false, auto: false) },
+                    effortScale: [])
+            } : nil
+        send(.snapshot(rev: rev, windows: windows, chats: metas, extras: clis.map { LinkExtras(clis: $0) }))
+    }
+
+    /// A folder as its windows name it: from `~` under its home when `tilde`.
+    private func shown(_ path: String) -> String {
+        guard tilde else { return path }
+        if path == home { return "~" }
+        return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 
     private func arrived(_ data: Data) {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let type = object["t"] as? String else { return }
         if type == "hello" { return welcome() }
+        if talking {
+            switch type {
+            case "chat.follow": return follow(object["chatId"] as? String ?? "")
+            case "chat.unfollow":
+                talks.first { $0.id == object["chatId"] as? String }?.followed = false
+                return
+            case "chat.call": return call(data)
+            default: break
+            }
+        }
         guard type == "cmd", let id = object["id"] as? String, let cmd = object["cmd"] as? [String: Any], let kind = cmd["type"] as? String else { return }
         let path = cmd["path"] as? String
         let provider = cmd["provider"] as? String ?? ""
         switch kind {
+        case "chat.new" where talking: newChat(id, cmd)
+        case "fs.count" where onDisk: count(id, path ?? "")
         case "fs.list": list(id, path)
         case "fs.watch":
             asked.append("fs.watch")
@@ -469,7 +607,7 @@ final class ScriptedDriveBox: StoryFinishing {
     private static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
 
     private func list(_ id: String, _ path: String?) {
-        let at = path ?? Self.home
+        let at = path ?? home
         asked.append("fs.list " + (path ?? "~"))
         guard dirs.contains(at) else { return send(FilesResult.refused(id, .goneFile, "Not there on this box.")) }
         let folders = dirs.filter { $0 != at && Self.parent($0) == at }.sorted().map { FileEntry(name: Self.name($0), kind: .dir) }
@@ -519,10 +657,152 @@ final class ScriptedDriveBox: StoryFinishing {
         send(FilesResult(id: id, ok: true, more: false, hits: hits))
     }
 
+    /// A file's bytes, or a folder's files and bytes, as a carry counts them.
+    private func count(_ id: String, _ path: String) {
+        asked.append("fs.count " + path)
+        if let text = files[path] {
+            var answer = FilesResult(id: id, ok: true, path: path, size: Int64(text.utf8.count))
+            answer.files = 1
+            answer.dir = false
+            return send(answer)
+        }
+        guard dirs.contains(path) else { return send(FilesResult.refused(id, .goneFile, "Not there on this box.")) }
+        let under = files.filter { $0.key.hasPrefix(path + "/") }
+        var answer = FilesResult(id: id, ok: true, path: path, size: Int64(under.values.reduce(0) { $0 + $1.utf8.count }))
+        answer.files = under.count
+        answer.dir = true
+        send(answer)
+    }
+
+    // MARK: Its chats, when it talks
+
+    /// `chat.new` in a folder it serves (absolute, or from `~`): a chat with the model and mode
+    /// asked, answered with its id, then listed in the folder's window. A model its CLIs don't
+    /// list is refused, as kore-host refuses one.
+    private func newChat(_ id: String, _ cmd: [String: Any]) {
+        let given = cmd["folder"] as? String ?? ""
+        let path = given == "~" ? home : given.hasPrefix("~/") ? home + given.dropFirst() : given
+        let provider = cmd["provider"] as? String ?? "claude"
+        let model = cmd["modelId"] as? String
+        let mode = cmd["mode"] as? String ?? "default"
+        asked.append("chat.new \(provider) \(path) \(model ?? "-") \(mode)")
+        guard served.contains(path) else { return result(id, ok: false, ["code": ResultCode.goneFolder.rawValue, "message": "That folder isn't on this box."]) }
+        if let model, !models.contains(model) { return result(id, ok: false, ["code": "invalid", "message": "The CLI doesn't offer that model."]) }
+        let talk = Talk(id: "bc\(talks.count + 1)", provider: provider, folder: path, model: model, mode: mode)
+        talks.append(talk)
+        result(id, ["chatId": talk.id, "windowId": BoxFolder.windowId(path)])
+        snapshot()
+    }
+
+    /// A Mac follows a chat: its whole log so far (a reset, where the catch-up ends), then, at
+    /// its first follow, its CLI's start.
+    private func follow(_ chatId: String) {
+        asked.append("chat.follow " + chatId)
+        guard let talk = talks.first(where: { $0.id == chatId }) else {
+            return result("chat.follow:" + chatId, ok: false, ["code": ResultCode.goneChat.rawValue, "message": "No such chat on this box."])
+        }
+        let first = !talk.followed && talk.items.isEmpty
+        talk.followed = true
+        transport?.send(StreamWire.encode(ChatEvents(chatId: talk.id, log: talk.log, reset: true, items: talk.items, live: true)))
+        if first { add(talk, [.sessionIdentified("s-" + talk.id)]) }
+    }
+
+    /// One backend call on a chat. A message's turn is sent before its answer, as kore-host's
+    /// chat streams its CLI's events while the call runs; any call not named here is done at once.
+    private func call(_ data: Data) {
+        guard let call = try? JSONDecoder().decode(ChatCall.self, from: data) else { return }
+        func answer(_ ok: Bool = true, _ code: ResultCode? = nil, _ value: CallValue? = nil) {
+            transport?.send(StreamWire.encode(ChatCallResult(id: call.id, ok: ok, code: code, message: ok ? nil : "No such chat on this box.", value: value)))
+        }
+        guard let talk = talks.first(where: { $0.id == call.chatId }) else { return answer(false, .goneChat) }
+        switch call.command {
+        case .send(let text, _, _, _):
+            asked.append("chat.send \(talk.id) \(text)")
+            turn(talk, text)
+            var value = CallValue()
+            value.bool = true
+            answer(true, nil, value)
+        case .interrupt:
+            asked.append("chat.interrupt " + talk.id)
+            stop(talk)
+            answer()
+        case .respond(let card, _):
+            asked.append("chat.respond \(talk.id) \(card)")
+            answered(talk, card)
+            answer()
+        case .setMode(let mode):
+            asked.append("chat.mode \(talk.id) \(mode)")
+            talk.mode = mode
+            answer()
+            snapshot()
+        case .setModel(let model):
+            asked.append("chat.model \(talk.id) \(model)")
+            talk.model = model
+            answer()
+            snapshot()
+        default:
+            answer()
+        }
+    }
+
+    /// A message's scripted turn: "echo: <text>" at once, or, for a message that says "card", a
+    /// permission card the turn waits on.
+    private func turn(_ talk: Talk, _ text: String) {
+        talk.turns += 1
+        let turn = "\(talk.id)-t\(talk.turns)"
+        talk.turn = turn
+        add(talk, [.turnStarted(turn, origin: .user, at: Date())])
+        if text.contains("card") {
+            let card = turn + "-card"
+            talk.card = (card, text)
+            add(talk, [.approvalRequested(Approval(id: card, title: "Run ls", detail: "ls", body: nil, canAlwaysAllow: false, questions: []))])
+        } else {
+            add(talk, [.text(turn + "-a", .answer, "echo: " + text), .turnFinished(turn, .completed, duration: .seconds(1))])
+            talk.turn = nil
+        }
+        snapshot()
+    }
+
+    /// Its card answered: the turn ends with its answer.
+    private func answered(_ talk: Talk, _ card: String) {
+        guard let turn = talk.turn, let held = talk.card, held.id == card else { return }
+        talk.card = nil
+        talk.turn = nil
+        add(talk, [.approvalWithdrawn(card), .text(turn + "-a", .answer, "echo: " + held.text), .turnFinished(turn, .completed, duration: .seconds(1))])
+        snapshot()
+    }
+
+    /// Its turn stopped: its card withdrawn, the turn ended as interrupted.
+    private func stop(_ talk: Talk) {
+        guard let turn = talk.turn else { return }
+        let card = talk.card?.id
+        talk.card = nil
+        talk.turn = nil
+        add(talk, (card.map { [ChatEvent.approvalWithdrawn($0)] } ?? []) + [.turnFinished(turn, .interrupted, duration: .seconds(1))])
+        snapshot()
+    }
+
+    /// Events into a chat's log, numbered on, and to the Mac that follows it.
+    private func add(_ talk: Talk, _ events: [ChatEvent]) {
+        var items: [StreamItem] = []
+        for event in events { items += StreamItem.items(event, seq: &talk.seq) }
+        talk.items += items
+        guard talk.followed else { return }
+        transport?.send(StreamWire.encode(ChatEvents(chatId: talk.id, log: talk.log, items: items)))
+    }
+
     func finish() {
         for workspace in Workspace.all.allObjects where !workspace.isClosed && workspace.boxAlias == alias { workspace.window?.close() }
         pump?.cancel()
         transport = nil
+        if held {
+            held = false
+            connection.release()
+        }
+        for restore in restores.reversed() { restore() }
+        restores = []
+        // Its files on disk were this storyline's own, in a folder of its own under /tmp.
+        if onDisk, home.hasPrefix("/tmp/") { try? FileManager.default.removeItem(atPath: home) }
     }
 }
 

@@ -1,6 +1,7 @@
 import Foundation
 import HostClient
 import KoreCore
+import LinkProtocol
 import src
 
 extension Chat {
@@ -98,10 +99,14 @@ extension Workspace {
     /// A Codex chat's Plan is its switch, and its permissions still have to pass: Plan restricts
     /// nothing. `model`, when given, is one the CLI lists in an open chat of Kore's. `quiet`: its
     /// tab goes at the end and the one in front stays (`--silent`).
+    /// In a box's window it starts no higher than a box chat goes from Arsenal (Auto,
+    /// `LinkPolicy.raiseCap`); with no `mode`, in the highest mode within that and the caller's,
+    /// as the box chat's own usual mode (Manual) would leave it waiting on cards no one sees.
     package func arsenalNewChat(provider id: String, model: String?, mode: String?, under caller: Chat, quiet: Bool = false) -> Result<Chat, ArsenalRefusal> {
         let rank = caller.arsenalRank
         let cap = { (mode: String) in Chat.noFreer(mode, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed) }
         guard let provider = Registry.provider(id) else { return .failure(.init("Kore runs claude or codex.")) }
+        let boxCap = { (mode: String) in self.box == nil || LinkPolicy.cappedMode(mode, provider: provider.id) == mode }
         // Codex's Read only isn't in the menu, but a chat can start in it here.
         let modes = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }
         let named = { (option: ModeOption, name: String) in option.id.lowercased() == name.lowercased() || option.label.lowercased() == name.lowercased() }
@@ -115,6 +120,9 @@ extension Workspace {
                     return .failure(.init("\(provider.name)'s modes: " + (modes + [provider.planToggle].compactMap { $0 }).map(\.id).joined(separator: ", ")))
                 }
                 guard cap(found.id) else { return .failure(.init("Only you can start a chat above your own mode.")) }
+                if let box, !boxCap(found.id) {
+                    return .failure(.init("A chat on \(NodeNames.name(box.alias)) starts no higher than Auto from here."))
+                }
                 wanted = found
             }
         }
@@ -137,6 +145,9 @@ extension Workspace {
             }
         }
         guard let chat = start(provider: id, model: launch, select: !quiet) else { return .failure(.init("Kore couldn't open a chat.")) }
+        if wanted == nil, box != nil {
+            wanted = capped.filter { boxCap($0.id) }.max { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) }
+        }
         if wanted == nil, !cap(chat.controls.mode) {
             wanted = capped.max { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) }
         }

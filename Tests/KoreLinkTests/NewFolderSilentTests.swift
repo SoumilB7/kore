@@ -91,7 +91,8 @@ extension AgentChannelTests {
                 defer { done() }
                 let other = try rig.other("b", [])
                 let said = try await call(rig, "chat.new", ["folder": other.folder.path])
-                #expect(said.ok && said.message == "Opened a \(rig.caller.provider.name) chat in b.", "\(tier): \(said)")
+                let made = try #require(chat(said.chat), "\(tier): \(said)")
+                #expect(said.ok && said.message == "Opened a \(rig.caller.provider.name) chat in b (\(AgentChannel.startsWith(made))).", "\(tier): \(said)")
                 #expect(other.tabs.compactMap(\.chat).contains { $0.id.uuidString == said.chat })
             }
         }
@@ -133,15 +134,21 @@ extension AgentChannelTests {
             defer { done() }
             let other = try rig.other("b", [])
             let said = try await call(rig, "chat.new", ["folder": other.folder.path, "text": "hello"])
-            #expect(said.ok && said.message == "Opened a \(rig.caller.provider.name) chat in b. Sent.", "\(said)")
-            let made = try #require(chat(said.chat))
+            let made = try #require(chat(said.chat), "\(said)")
+            // Answered once the chat exists: its message goes once its CLI is up.
+            let short = AgentReads.short(made.id.uuidString)
+            #expect(
+                said.ok && said.message == "Opened a \(rig.caller.provider.name) chat in b (\(AgentChannel.startsWith(made))). "
+                    + "Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it).", "\(said)")
+            #expect(await OpenBox.soon { WakeBackend.made.contains { $0.sent.contains("hello") } })
             // In that window, its tab in front, the window brought forward; the caller's untouched.
             #expect(other.activeTab.chat === made && rig.home.activeTab.chat === rig.caller)
             #expect(seen.opened.isEmpty && seen.fronted.count == 1 && seen.fronted[0] === other)
             // No window has c: one opens (not quietly), and the chat is its.
             let c = try folder(rig, "c")
             let fresh = try await call(rig, "chat.new", ["folder": c.path])
-            #expect(fresh.ok && fresh.message == "Opened a \(rig.caller.provider.name) chat in c.", "\(fresh)")
+            let freshChat = try #require(chat(fresh.chat), "\(fresh)")
+            #expect(fresh.ok && fresh.message == "Opened a \(rig.caller.provider.name) chat in c (\(AgentChannel.startsWith(freshChat))).", "\(fresh)")
             #expect(seen.opened.count == 1 && seen.opened[0].0 == .mac(ArsenalFetch.real(c.path)) && seen.opened[0].1 == false)
             let window = try #require(ArsenalWindows.shown(.mac(ArsenalFetch.real(c.path))))
             #expect(window.activeTab.chat?.id.uuidString == fresh.chat)

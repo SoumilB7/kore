@@ -106,6 +106,12 @@ package final class Workspace {
             box?.watchScreen(window)
             // Opened quietly (an agent's `--silent`): behind, the window that was key stays key.
             if Self.quietOpens.remove(windowKey) != nil { ArsenalWindows.lower(window) }
+            // Opened by an agent: beside the windows in the space it's shown in, never a full-screen
+            // space of its own (a window opened while Kore's front one was full screen took one).
+            if Self.agentOpens.remove(windowKey) != nil {
+                window.collectionBehavior.remove(.fullScreenPrimary)
+                window.collectionBehavior.insert(.fullScreenAuxiliary)
+            }
             if let closer { NotificationCenter.default.removeObserver(closer) }
             closer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) {
                 [weak self] _ in MainActor.assumeIsolated { self?.windowClosed() }
@@ -131,6 +137,9 @@ package final class Workspace {
 
     /// Windows asked to open quietly, by `windowKey`: behind, not key, once they're on screen.
     static var quietOpens: Set<String> = []
+
+    /// Windows an agent asked to open, by `windowKey`: kept out of full-screen spaces of their own.
+    static var agentOpens: Set<String> = []
 
     /// Its key among the open workspaces: a box's, or this Mac's folder path.
     var windowKey: String { box?.key ?? folder.standardizedFileURL.path }

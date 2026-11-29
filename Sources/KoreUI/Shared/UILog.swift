@@ -20,8 +20,12 @@ package enum UILog {
 
     package static func event(_ level: KoreLog.Level, _ name: String, _ fields: KeyValuePairs<String, String?> = [:]) {
         lastEvent = name
+        tap?(name, fields.reduce(into: [:]) { out, field in if let value = field.value { out[field.key] = value } })
         log.write(level, name, fields)
     }
+
+    /// Each event as it's written, its fields that have a value (tests read them).
+    package static var tap: (@MainActor (_ name: String, _ fields: [String: String]) -> Void)?
 
     /// The last event the interface had, written or not (a debug one too): what came just before a stall.
     private(set) static var lastEvent: String?

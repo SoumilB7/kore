@@ -621,8 +621,9 @@ package final class HostConnection {
         return .success(folder)
     }
 
-    /// `~/x` as the box's absolute path, from a folder whose window shows it under `~`.
-    private func absolute(_ path: String) -> String {
+    /// `~/x` as the box's absolute path, from a folder whose window shows it under `~`; `path`
+    /// as it was when none does.
+    package func absolute(_ path: String) -> String {
         guard path == "~" || path.hasPrefix("~/") else { return path }
         for folder in folders {
             guard let window = windows.first(where: { $0.id == folder.windowId }), window.path.hasPrefix("~"),
