@@ -2,6 +2,57 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.11] - 2026-11-30
+
+### Added
+- Chat reminders: "Remind me…" on a tab's right-click sets a time to come back to a chat (1 minute
+  to 7 days). While it waits, the tab shows the time left (10m, 1h, 3h) where the Claude or Codex
+  icon sits, with a faint red tint, and the chat shows a see-through line, "Back to this at 5:30
+  PM · Clear", that doesn't block anything. When it's due, a red dot shows on the tab and at the
+  chat's right side until you clear it. Reminders survive a restart.
+- After a chat answers a question about how long something will take, one "Set a timer" button
+  sends it your message asking it to set its own reminder.
+- Arsenal: a chat can set, list and clear reminders (`kore_remind`, `kore_reminders`,
+  `kore_remind_clear`, and `kore remind` in a terminal). Its own reminder works at any Arsenal
+  level, Off included. Another chat's needs Act unlimited, and a chat on another device needs Act
+  device. One reminder per chat; a reminder you set yourself is never replaced.
+- Arsenal: when a chat finishes the turn another chat's message started, and that message was
+  the last one sent to it, the chat that sent it is told: done, stopped, waiting on a card, or its
+  CLI ended. The sender can turn this off per message.
+
+### Changed
+- KoreNet carries Kore's traffic only. Kore's tailnet helper listens and dials on Kore's port
+  alone, the box no longer forwards its tailnet SSH port, and the tailnet extras Kore never used
+  are left out of the helper. A phone can't open terminals, pipes, raw chat calls, box updates or
+  jobs on another device, so one device can't be used to reach into the others.
+- Box setup, updates, agent installs and copies run over KoreNet when the box is linked there, with
+  no SSH. A box whose kore-host is too old for a copy says it needs a kore-host update instead of
+  falling back to SSH.
+- A box's status updates live in every window, not only the one that checked it.
+- Arsenal can stop, close and lower the mode of chats that were set to Always allow.
+- The usage popup shows only the limits the CLI reports, and a session window that hasn't started
+  yet says so instead of showing a stale bar.
+- A narrow window's chat name and »N list have the same right-click menu as a tab.
+- The message rail stays clear of the text in windows narrower than about 850 pt.
+
+### Fixed
+- A phone closing a Mac window closes it. A window with unsaved files or a busy terminal answers
+  the phone with why it stayed open, instead of beeping and saying it closed.
+- An update to a box running kore-host under systemd restarts it cleanly, and the box's own tailnet
+  comes back by itself after it stops.
+- A box that comes back online is linked again at once; a box Kore couldn't reach is tried again
+  every 2 minutes without its card flickering "Reconnecting".
+- Box chats start only in a folder the box serves, say why when they can't, and a refused message
+  no longer shows as sent or empties the composer. Arsenal can read box chats.
+- A box folder opens without walking all of its files first, and `~` means the box user's home.
+- A box with a full disk says "the box's disk is full · nothing changed" instead of a raw error.
+- A box job (setup, update, agent install) runs in its own process group, so stopping it stops its
+  children too.
+- kore-host closes each link it hands over exactly once; a late close could cut a different, live
+  link that had reused the same number.
+- The usage popup no longer spins forever on an account with no breakdown to show.
+- Quoting a selection works after scrolling the chat.
+
 ## [0.3.10] - 2026-11-26
 
 ### Added
