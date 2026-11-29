@@ -164,11 +164,13 @@ final class ArsenalDrive: ChatStoryline {
         ]) + [
             role("b", "b idle again", timeout: .seconds(30)) { !$0.isBusy },
 
-            // Ten messages a minute (a's thirty commands a minute: a fresh minute for both).
+            // Ten messages a minute (a's thirty commands a minute: a fresh minute for both). A send
+            // is answered once b's CLI has it, so the eleventh's refusal may come first: by id.
             MinuteWait(seconds: 61),
             RawLines(sends, replies: sends.count, a, "the eleventh message in a minute") { replies, _ in
-                let results = replies.filter { $0["id"] is String }
-                return results.count == 11 && results.prefix(10).allSatisfy { $0["ok"] as? Bool == true } && results.last?["code"] as? String == "limit"
+                let byId = Dictionary(replies.compactMap { r in (r["id"] as? String).map { ($0, r) } }) { first, _ in first }
+                return byId.count == 11 && (1...10).allSatisfy { byId["s\($0)"]?["ok"] as? Bool == true }
+                    && byId["s11"]?["code"] as? String == "limit"
             },
             role("b", "b done with them", timeout: .seconds(30)) { !$0.isBusy && $0.queuedCount == 0 },
 

@@ -2192,8 +2192,12 @@ package final class Chat: Identifiable {
     }
 
     /// A new chat's mode (the one last picked) that its model doesn't offer gives way to the first.
+    /// A mode its CLI has but the menu doesn't list (Codex's Read only, which Arsenal starts a chat
+    /// in) stays: the first would be freer than what was asked.
     private func dropUnofferedMode(_ event: ChatEvent) {
-        guard case .controlsLoaded = event, resume == nil, !controls.modeOffered else { return }
+        guard case .controlsLoaded = event, resume == nil, !controls.modeOffered,
+            !provider.modes.contains(where: { $0.id == controls.mode && !$0.listed })
+        else { return }
         setMode(provider.modes[0].id, remember: false)
     }
 
