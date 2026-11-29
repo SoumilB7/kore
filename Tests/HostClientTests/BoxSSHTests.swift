@@ -83,6 +83,11 @@ struct BoxSSHTests {
             (12, "bash: line 1: rsync: command not found", .noRsync),
             (30, "rsync error: timeout in data send/receive (code 30)", .stalled),
             (11, "rsync: write failed on \"/x\": No space left on device (28)", .full),
+            // A full disk as the Mac's openrsync ends on it (Spawn's last lines, " | "-joined): the
+            // box's words first, then the connection's end, which must not read as unreachable.
+            (1, "rsync: write failed on \"/x/.proj\": No space left on device (28) | rsync(4102): error: unexpected end of file", .full),
+            (11, "rsync: [receiver] write failed on \"/x/a\": No space left on device (28) | rsync error: error in file IO (code 11) at receiver.c(381) [receiver=3.2.7] | rsync(4102): error: unexpected end of file", .full),
+            (12, "rsync: write failed on \"/x\": Disk quota exceeded (122) | rsync(1): error: connection closed", .full),
             (23, "rsync: open \"/x\" failed: Permission denied (13)", .permission),
             (2, "rsync: protocol version mismatch", .other(2)),
         ]

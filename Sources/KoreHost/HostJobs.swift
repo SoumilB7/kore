@@ -189,6 +189,18 @@ package enum HostJobs {
         return await run("/bin/sh", [file.path], limit, environment)
     }
 
+    /// Words a tool says when the disk filled under it.
+    package static func diskFull(_ said: String) -> Bool {
+        let text = said.lowercased()
+        return ["no space left on device", "disk quota exceeded", "enospc"].contains { text.contains($0) }
+    }
+
+    /// A job's output as the Mac shows it (its last line): one that failed on a full disk ends with
+    /// that, plainly, after the tool's own words.
+    package static func plain(_ status: Int32, _ output: String) -> String {
+        status != 0 && diskFull(output) ? output + (output.hasSuffix("\n") || output.isEmpty ? "" : "\n") + "the box's disk is full" : output
+    }
+
     /// What the job does here: its status and output, as `JobWire.Result` carries them.
     static func perform(_ ask: JobWire.Ask, executable: String, environment: [String: String], run: Run) async -> (status: Int32, output: String) {
         let limit = JobWire.limit(ask.job)
@@ -251,7 +263,7 @@ extension HostDaemon {
             let done = await HostJobs.perform(ask, executable: executable, environment: environment, run: run)
             if installs { self?.installing = false }
             HostJournal.note("job done", ["job": ask.job.rawValue, "status": "\(done.status)"])
-            answer(done.status, done.output)
+            answer(done.status, HostJobs.plain(done.status, done.output))
         }
     }
 }

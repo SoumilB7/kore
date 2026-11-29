@@ -43,12 +43,15 @@ struct HostUpdateFlowTests {
     }
 
     /// The flow with curl copying from `release` (or failing when `offline`); `chats` as the daemon says them.
-    func flow(tty: Bool = true, offline: Bool = false, chats: (working: Int, open: Int)? = (0, 2), asked: Asked = Asked(), said: Said) -> UpdateFlow {
+    func flow(
+        tty: Bool = true, offline: Bool = false, chats: (working: Int, open: Int)? = (0, 2), asked: Asked = Asked(),
+        unpack: (@Sendable (URL, URL) throws -> Void)? = nil, said: Said
+    ) -> UpdateFlow {
         var updater = HostUpdate(target: target)
         updater.current = "0.2.3"
         updater.platform = "linux-x86_64"
         updater.key = key.publicKey.rawRepresentation.base64EncodedString()
-        updater.unpack = { from, to in try FileManager.default.copyItem(at: from, to: to) }
+        updater.unpack = unpack ?? { from, to in try FileManager.default.copyItem(at: from, to: to) }
         let release = release
         updater.run = { args in
             guard args.first == "curl" else { return HostService.system(args) }
@@ -150,6 +153,29 @@ struct HostUpdateFlowTests {
         #expect(flow(said: said).update() == 1)
         #expect(said.lines.last == "  ✗ kore-host-linux-x86_64.xz doesn't match its signed hash · nothing changed")
         #expect(try installed().contains("0.2.3"))
+    }
+
+    /// The box's disk fills while the update unpacks it (a release, or a Mac's pushed build): one
+    /// plain line, never the error's own words, and the old binary stays.
+    @Test func aFullDiskSaysSoPlainlyAndChangesNothing() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try publish("0.3.0")
+        var said = Said()
+        let asked = Asked()
+        #expect(flow(asked: asked, unpack: { _, _ in throw CocoaError(.fileWriteOutOfSpace) }, said: said).update() == 1)
+        #expect(said.lines.last == "  ✗ the box's disk is full · nothing changed", "\(said.lines)")
+        #expect(asked.restarts == 0)
+        // A pushed build, packed: xz's own words for it.
+        let file = root.appendingPathComponent("inbox/kore-host-linux-x86_64.xz")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try HostUpdateTests.binary(says: "0.3.0").write(to: file)
+        said = Said()
+        let full: @Sendable (URL, URL) throws -> Void = { _, _ in throw HostUpdateError.failed("xz", "xz: write: No space left on device") }
+        let code = flow(unpack: full, said: said).updateUnsigned(
+            file: file, want: "0.3.0", sha256: try ReleaseManifest.sha256(file), commit: nil, by: "a Mac", downgrade: false)
+        #expect(code == 1 && said.lines.last == "  ✗ the box's disk is full · nothing changed", "\(said.lines)")
+        #expect(try installed().contains("0.2.3"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["kore-host"])
     }
 
     @Test func checkSaysOneLineAndDownloadsNoBinary() throws {

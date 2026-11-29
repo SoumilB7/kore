@@ -177,8 +177,17 @@ package struct UpdateFlow {
         return 1
     }
 
+    /// The box's disk filled while the update unpacked or copied (ENOSPC, Foundation's out-of-space
+    /// error, or a tool that said so): one plain line, not the error's own words.
+    package static func diskFull(_ error: Error) -> Bool {
+        HostJournal.code(error) == ENOSPC || HostJobs.diskFull("\(error)")
+    }
+
+    package static let fullLine = "the box's disk is full · nothing changed"
+
     private func refused(_ error: Error) -> Int32 {
-        switch error as? ReleaseError {
+        if Self.diskFull(error) { return refuse(Self.fullLine) }
+        return switch error as? ReleaseError {
         case .badSignature?, .noKey?: refuse("SHA256SUMS isn't signed by Kore's release key · nothing changed")
         case .mismatch(let name)?: refuse("\(name) doesn't match its signed hash · nothing changed")
         case .missing(let name)?: refuse("the release has no \(name) · nothing changed")
@@ -342,7 +351,7 @@ package struct UpdateFlow {
             default: return refuse("\(error) · nothing changed")
             }
         } catch {
-            return refuse("\(error) · nothing changed")
+            return refuse(Self.diskFull(error) ? Self.fullLine : "\(error) · nothing changed")
         }
         var state = UpdateState.load(paths)
         state.pushed = .init(from: current, to: want, by: by, at: now())

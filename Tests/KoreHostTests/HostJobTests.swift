@@ -84,6 +84,24 @@ struct HostJobTests {
         #expect(ran.all.last?.program == HostService.executable() && ran.all.last?.arguments == ["upgrade", "--relogin"])
     }
 
+    /// An install that fills the box's disk: the tool's own words, then one plain line the Mac
+    /// shows (its last), "the box's disk is full"; a job that went is never given it.
+    @Test func aJobOnAFullDiskSaysSoPlainly() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let ran = Ran()
+        rig.rig.host.jobRun = Self.runner(ran, detected: Self.linux, status: 1, output: "npm ERR! code ENOSPC\nnpm ERR! nospc ENOSPC: no space left on device, write\n")
+        let mac = Device("mac")
+        try rig.allow(mac)
+        let dialled = try await up(rig, mac)
+        let done = try await ask(dialled, JobWire.Ask(id: "full", job: .agent, name: "codex"))
+        #expect(!done.ok && done.lastLine == "the box's disk is full", "\(done)")
+        #expect(done.output.contains("no space left on device"))
+        // A job that ended well isn't, whatever it printed.
+        #expect(HostJobs.plain(0, "freed: no space left on device before") == "freed: no space left on device before")
+        #expect(HostJobs.plain(28, "rsync: write failed: Disk quota exceeded (122)") == "rsync: write failed: Disk quota exceeded (122)\nthe box's disk is full")
+    }
+
     /// A tool that needs a password here (no Homebrew on Linux, not root), a CLI or a tool not on
     /// the lists, a name over two lines: refused or said, and nothing of the Mac's runs.
     @Test func whatIsntOnTheListsOrNeedsAPasswordDoesntRun() async throws {
