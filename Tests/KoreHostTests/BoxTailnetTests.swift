@@ -323,18 +323,21 @@ struct BoxTailnetDaemonTests {
     }
 
     /// Installed Tailscale stopped: Kore's own runs beside it; Tailscale up again, the box moves
-    /// back to it and Kore's own stops.
-    @Test func stoppedTailscaleRunsKoresOwnBesideItUntilItsBack() async throws {
+    /// back to it and Kore's own stops. Its daemon answering (stopped), its own bus says it's up;
+    /// not answering, the watch looks again. Never this Mac's Tailscale: `choose` takes the real
+    /// LocalAPI client when `installed` gives none, so the stopped daemon here is a fake too (on
+    /// 2026-12-02 this Mac's own stopped Tailscale held the watch on its bus: 60 s, every run).
+    @Test(arguments: [true, false])
+    func stoppedTailscaleRunsKoresOwnBesideItUntilItsBack(answering: Bool) async throws {
         let calls = BoxTailnetTests.Calls()
         let now = Mutex<TailnetChooser.Installed>(.state(.stopped))
+        let daemon = InstalledTailscale(answering: answering)
         let tailnet = try HandoffTailnet()
         let box = BoxTailnet(
-            // Never this Mac's own Tailscale: a fake client once it's running (none while stopped,
-            // so the watch looks again).
             installed: {
                 let state = now.withLock { $0 }
                 let up = PlainTailnet(TailnetStatus(backendState: .running, selfNode: .init(publicKey: "nodekey:b", tailscaleIPs: ["100.64.0.2"], userID: 3)))
-                return (state, state == .state(.running) ? up : nil)
+                return (state, state == .state(.running) ? up : daemon)
             }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
             start: { _, key in
                 calls.starts.withLock { $0.append(key) }
@@ -347,6 +350,7 @@ struct BoxTailnetDaemonTests {
         let net = try #require(rig.host.net)
         await until("Kore's own beside it") { net.userspace && calls.starts.withLock { $0.count } == 1 }
         now.withLock { $0 = .state(.running) }
+        daemon.say(.running)
         await until("back on Tailscale, Kore's own stopped") { calls.stops.withLock { $0 } == 1 && net.tailnet != nil && !net.userspace }
         #expect(calls.starts.withLock { $0.count } == 1)
     }
@@ -363,6 +367,37 @@ struct BoxTailnetDaemonTests {
         try rig.host.setNet(false)
         #expect(!FileManager.default.fileExists(atPath: rig.paths.netState.path))
     }
+}
+
+/// Installed Tailscale's daemon as its LocalAPI client while it's stopped. Answering, its bus says
+/// its state on each listen and every change after; not answering, its bus ends at once (as a
+/// stopped tailscaled's socket does).
+final class InstalledTailscale: Tailnet, @unchecked Sendable {
+    private let answering: Bool
+    private let state = Mutex(BackendState.stopped)
+    private let buses = Mutex<[AsyncStream<TailnetEvent>.Continuation]>([])
+    init(answering: Bool) { self.answering = answering }
+
+    /// Its daemon's state changed: said on every bus.
+    func say(_ next: BackendState) {
+        state.withLock { $0 = next }
+        for bus in buses.withLock({ $0 }) { bus.yield(.state(next)) }
+    }
+
+    func status() throws -> TailnetStatus {
+        guard answering else { throw TailnetError.notTailnet("tailscaled isn't answering") }
+        return TailnetStatus(backendState: state.withLock { $0 }, selfNode: nil)
+    }
+    func whois(_ address: String) throws -> TailnetWhoIs { throw TailnetError.notTailnet(address) }
+    func events() -> AsyncStream<TailnetEvent> {
+        AsyncStream { bus in
+            guard answering else { return bus.finish() }
+            buses.withLock { $0.append(bus) }
+            bus.yield(.state(state.withLock { $0 }))
+        }
+    }
+    func listen(port: UInt16) throws -> [TailnetListenSocket] { [] }
+    func dial(_ address: String, port: UInt16) throws -> Int32 { throw TailnetError.notTailnet(address) }
 }
 
 /// A tailnet that answers a fixed status and does nothing else.
