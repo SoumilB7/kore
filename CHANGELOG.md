@@ -38,6 +38,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 - The "Set a timer" button after an answer that estimates how long something will take.
 
 ### Fixed
+- A CLI whose sign-in lapsed (Codex's refresh token revoked or expired, or Claude's login dropped
+  after a failed refresh) shows "Codex is signed out." with Sign in, in the account and usage popups
+  and on box chats, instead of the CLI's own sentence. Sign in starts Kore's own sign-in. Other
+  account errors show one short line.
 - Arsenal box chats: a new box chat's id comes back at once, and its window opens straight away in
   the window's own Space. Box chats can be listed, shown, waited on, read, sent to, stopped and
   closed by id, and their files fetched. A box chat starts with the model, effort and mode asked
