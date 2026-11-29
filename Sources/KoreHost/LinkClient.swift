@@ -380,6 +380,9 @@ final class LinkClient {
         HostJournal.audit("denied", ["device": deviceId.map { $0.uuidString.lowercased() }, "grant": grant?.name, "kind": kind])
     }
 
+    /// A call's id alone, read off one that isn't run.
+    private struct CallID: Decodable { let id: String }
+
     /// 1.5's messages, read by their type: full grants only.
     private func stream(_ type: String, _ data: Data) {
         if type == DevicesWire.set { return host.devicesSet(data, from: self) }
@@ -394,7 +397,9 @@ final class LinkClient {
         guard control == .full, !(isPhone && type == "chat.call") else {
             denied(type)
             if type == "chat.call" {
-                sendRaw(StreamWire.encode(ChatCallResult(id: "", ok: false, code: .deniedControl, message: "Driving a chat needs a grant with full control.")))
+                // Answered by the call's own id, as any refusal is: a caller waits on it.
+                let id = (try? JSONDecoder().decode(CallID.self, from: data))?.id ?? ""
+                sendRaw(StreamWire.encode(ChatCallResult(id: id, ok: false, code: .deniedControl, message: "Driving a chat needs a grant with full control.")))
             }
             return
         }

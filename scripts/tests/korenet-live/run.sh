@@ -34,7 +34,8 @@ run="$KORE_LIVE_HOME/run-$KORE_LIVE_RUN"
 mkdir -p "$run" && chmod 700 "$KORE_LIVE_HOME"
 
 if [[ -z ${KORE_LIVE_BUILT:-} ]]; then
-  "$onebuild" /bin/zsh -c 'nice -n 10 swift build --product korenet-live' > "$run/build.log" 2>&1 \
+  # kore-command beside it: copies over a kore pipe need it (BoxPipe.helper), or R0 can't carry the build.
+  "$onebuild" /bin/zsh -c 'nice -n 10 swift build --product korenet-live && nice -n 10 swift build --product kore-command' > "$run/build.log" 2>&1 \
     || { echo "build failed: $run/build.log"; grep -m5 error: "$run/build.log"; exit 2; }
 fi
 bin="$(swift build --show-bin-path)"

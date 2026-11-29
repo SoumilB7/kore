@@ -132,12 +132,9 @@ struct Stranger: Sendable {
         return said
     }
 
-    /// Nothing, or the box's challenge, then at most its `bye` as it closes: no welcome, no answer.
-    var onlyAChallenge: Bool {
-        let said = frames
-        guard let first = said.first else { return true }
-        return first == "challenge" && said.count <= 2 && said.dropFirst().allSatisfy { $0.hasPrefix("bye") }
-    }
+    /// Nothing, or the box's challenge alone: no `bye`, no reason, no answer (pre-auth, a stranger
+    /// hears nothing past the challenge).
+    var onlyAChallenge: Bool { frames.isEmpty || frames == ["challenge"] }
 }
 
 /// NK1's four strangers: garbage, an HTTP request, a TLS ClientHello, a frame over the pre-auth cap.
@@ -195,7 +192,7 @@ func scanner(node: URL, name: String, helper: URL, box: Set<String>) -> (sidecar
 func scanCases(_ suite: Suite, _ live: Live, alias: String) async {
     phase("korenet-only")
     // NK1 on the suite's own node (this Mac's build of kore-tailnet: Kore's port only).
-    await suite.run("NK1", "net-safety", "a client that isn't Kore on 47470 (garbage, HTTP, TLS, a 5000-byte frame): closed in 2 s, nothing said but the challenge (and its bye)", owner: "Remote", within: 300) {
+    await suite.run("NK1", "net-safety", "a client that isn't Kore on 47470 (garbage, HTTP, TLS, a 5000-byte frame): closed in 2 s, nothing said but the challenge", owner: "Remote", within: 300) {
         guard let facts = phoneFacts(live, alias) else { return .fail("no facts for a dial: " + live.describe(alias)) }
         // The box takes a few connections a minute from one source: two a minute here, a minute
         // first (the phone's link) and a minute after (the scans' and the restore's dials).

@@ -255,6 +255,52 @@ struct PreAuthTests {
         #expect(!said(raw3).contains("welcome"))
     }
 
+    /// What came off the server's raw end until it closed: each frame's control `t` (or its size).
+    private func heard(_ raw: Int32) -> [String] {
+        var bytes: [UInt8] = []
+        for _ in 0..<50 {
+            guard let got = try? Sockets.read(raw, max: 65536), !got.isEmpty else { break }
+            bytes += got
+        }
+        var said: [String] = [], at = 0
+        while bytes.count - at >= NetFrame.headerSize {
+            let length = bytes[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+            guard bytes.count - at - NetFrame.headerSize >= length else { break }
+            let payload = Data(bytes[(at + NetFrame.headerSize)..<(at + NetFrame.headerSize + length)])
+            said.append(((try? JSONSerialization.jsonObject(with: payload)) as? [String: Any])?["t"] as? String ?? "\(length) bytes")
+            at += NetFrame.headerSize + length
+        }
+        if at < bytes.count { said.append("\(bytes.count - at) stray bytes") }
+        return said
+    }
+
+    /// A client that isn't Kore (raw bytes, HTTP, a TLS hello, a frame past the 4 KiB a hello may
+    /// be, or silence past the window) hears the challenge and then the close: no `bye`, no reason.
+    @Test func aStrangerHearsTheChallengeAndNothingMore() throws {
+        var tls = Data([0x16, 3, 1, 0, 47, 1, 0, 0, 43, 3, 3]) + Data(count: 32)
+        tls += Data([0, 0, 2, 0x13, 0x01, 1, 0, 0, 0])
+        let strangers: [(String, Data?)] = [
+            ("garbage", Data((0..<64).map { UInt8(truncatingIfNeeded: $0 &* 37 &+ 11) })),
+            ("http", Data("GET / HTTP/1.1\r\nHost: x\r\n\r\n".utf8)),
+            ("tls", tls),
+            ("frame5000", NetFrame(queue: .interactive, stream: 0, payload: Data(count: 4990)).encoded),
+            ("silence", nil),
+        ]
+        for (name, bytes) in strangers {
+            let (p, s, raw) = try server()
+            defer { Sockets.closeFD(raw) }
+            if let bytes {
+                try? Sockets.writeAll(raw, bytes)
+            } else {
+                p.clock.advance(2)
+            }
+            for _ in 0..<5 { _ = s.pump() }
+            let closed = if case .closed = s.state { true } else { false }
+            #expect(closed, "\(name): \(s.state)")
+            #expect(heard(raw) == ["challenge"], "\(name)")
+        }
+    }
+
     @Test func aFrameOverFourKiBEndsIt() throws {
         let (_, s, raw) = try server()
         defer { Sockets.closeFD(raw) }

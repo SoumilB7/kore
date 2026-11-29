@@ -187,7 +187,9 @@ func phoneCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, scr
             if let said = answer(id), let how = ranAnyway(said) { wrong.append("\(ask.kind) ran: \(how)") }
         }
         if let after = echoed("pid", look.out), after != pid { wrong.append("kore-host restarted (\(pid) → \(after))") }
-        let answered = asks.compactMap(\.id).filter { answer($0) != nil }.count
+        let unanswered = asks.filter { $0.id.map { answer($0) == nil } ?? false }.map(\.kind)
+        if !unanswered.isEmpty { wrong.append("no answer to " + unanswered.joined(separator: ", ")) }
+        let answered = asks.compactMap(\.id).count - unanswered.count
         let detail = "\(denied.count) audited (\(denied.sorted().joined(separator: ", "))), \(answered)/\(asks.compactMap(\.id).count) answered"
         return wrong.isEmpty ? .pass(detail) : .fail(wrong.joined(separator: "; ") + " · " + detail)
     }

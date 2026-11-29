@@ -82,12 +82,13 @@ struct RollbackShellsTests {
         try await backend.start()
         let end = ContinuousClock.now + .seconds(20)
         while Self.lines(work, "shells").isEmpty, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-        shell = try #require(Self.lines(work, "shells").first.flatMap { pid_t($0) })
-        #expect(Self.alive(shell!), "the turn's background shell runs")
+        let pid = try #require(Self.lines(work, "shells").first.flatMap { pid_t($0) })
+        shell = pid
+        #expect(Self.alive(pid), "the turn's background shell runs")
 
         _ = try await backend.rollback(message: "u2", text: "second")
         // Gone as the rollback returns: before the CLI starts again at the cut.
-        #expect(!Self.alive(shell!), "the cut turn's background shell outlived the rollback")
+        #expect(!Self.alive(pid), "the cut turn's background shell outlived the rollback")
         try await backend.start()
         let relaunched = ContinuousClock.now + .seconds(20)
         while Self.lines(work, "launches").count < 2, ContinuousClock.now < relaunched { try await Task.sleep(for: .milliseconds(10)) }

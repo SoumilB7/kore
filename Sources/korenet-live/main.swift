@@ -251,6 +251,8 @@ func main() async -> Int32 {
         var put = Ran(status: 1, out: "")
         await suite.run("R0", "upgrade", "this Mac's kore-host build carried to the box by Kore's copy over KoreNet (FileCarry)", owner: "Remote", within: 600) {
             let start = now()
+            // Copies go over a kore pipe only with kore-command beside this runner (run.sh builds it).
+            guard BoxPipe.helper != nil else { return .fail("no pipe helper: kore-command isn't beside korenet-live") }
             put = await copyToBox(live, alias, URL(fileURLWithPath: hostBin), into: scratchPath + "/drop")
             guard put.ok else { return .fail(put.out) }
             if let tailnetBin {

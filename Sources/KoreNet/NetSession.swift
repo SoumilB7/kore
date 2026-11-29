@@ -417,12 +417,24 @@ package final class NetSession {
         scheduler.enqueue(bytes, queue: .interactive, stream: NetFrame.controlStream)
     }
 
-    /// This side ends it: `bye` goes after the interactive queue, and what the socket hasn't
+    /// A hello was read off this server's connection: past that, a refusal says its reason.
+    private var heardHello = false
+
+    /// This side is a server that has read no hello yet: its peer is told nothing but the challenge.
+    private var strangerOnly: Bool {
+        guard case .server = role, case .handshaking = state else { return false }
+        return !heardHello
+    }
+
+    /// This side ends it (no `bye` to a stranger, `strangerOnly`): `bye` goes after the interactive queue, and what the socket hasn't
     /// taken yet goes with the descriptor to `SocketEnd`, so a peer still writing gets it and
     /// reads to its end.
     private func fail(_ reason: String) {
         guard !isClosed else { return }
-        control(.bye(reason))
+        // A server that hasn't read a hello says nothing past its challenge: a client that isn't
+        // Kore (raw bytes, HTTP, TLS, a frame over the pre-auth cap, silence) hears no reason,
+        // only the close. One whose hello it read is told why (`unknown`, `paused`, `version`).
+        if !strangerOnly { control(.bye(reason)) }
         // What the socket takes now (most often all of it); the rest is owed.
         flush()
         var owed = out
@@ -468,6 +480,7 @@ package final class NetSession {
     }
 
     private func serverHello(_ server: Server, _ hello: NetControl.Hello) {
+        heardHello = true
         self.hello = hello
         guard hello.v == NetControl.version else { return fail(NetControl.Reason.version) }
         guard server.services[hello.service] != nil else { return fail(NetControl.Reason.service) }

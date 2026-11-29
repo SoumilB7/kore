@@ -37,6 +37,14 @@ struct GrantRefusalTests {
         ]
     }
 
+    /// A top-level field of a message, as text.
+    static func field(_ key: String, _ data: Data) -> String? {
+        guard let value = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?[key] else { return nil }
+        if let text = value as? String { return text }
+        if let flag = value as? Bool { return flag ? "true" : "false" }
+        return "\(value)"
+    }
+
     @Test func aPhoneEvenWithFullControlAndALowerGrantGetNoneOfThem() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -63,6 +71,12 @@ struct GrantRefusalTests {
                 let said = "kind=\(ask.kind)"
                 try await dialled.until { journal.audit("denied").contains { $0.contains("device=\(id)") && $0.contains(said) } || dialled.closed != nil }
                 #expect(journal.audit("denied").contains { $0.contains("device=\(id)") && $0.contains(said) }, "\(device.name): \(ask.kind) not refused")
+                // Every ask that has an id is answered by it, a refusal (`host.keep` has none).
+                guard let asked = Self.field("id", ask.data) else { continue }
+                try await dialled.until { dialled.got.contains { Self.field("id", $0) == asked } || dialled.closed != nil }
+                let answer = dialled.got.first { Self.field("id", $0) == asked }
+                #expect(answer != nil, "\(device.name): \(ask.kind) not answered")
+                #expect(answer.map { Self.field("ok", $0) != "true" } ?? true, "\(device.name): \(ask.kind) answered ok")
             }
         }
         #expect(ran.withLock { $0 } == 0, "a refused verb ran")
