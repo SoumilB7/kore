@@ -31,6 +31,9 @@ package enum StorylineSeams {
     /// A session's history file, by provider id and session id, in place of the CLI's (a scripted
     /// Codex has no `thread/read`); nil, the CLI's own.
     package static var historyFile: ((_ provider: String, _ id: String) -> URL?)?
+    /// A chat archived or put back in History, by provider id, in place of the CLI's own (Codex's
+    /// is its app server's: a scripted Codex has none).
+    package static var setArchived: ((_ provider: String, _ id: String, _ archived: Bool) -> Void)?
     /// Whether the SSH config names a host (the Welcome shows its switcher), in place of reading it.
     package static var sshHosts: (() -> Bool)?
     /// The link and SSH a file carry reaches each box by (`FileCarries.reach`): a scripted box's

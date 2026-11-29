@@ -160,6 +160,47 @@ struct HostArsenalTests {
         }
     }
 
+    /// With no Mac connected, the box archives its own open chats by the same rules: Act limited
+    /// the chats this one opened, and itself once its turn ends when an agent opened it; never the
+    /// user's own below Act unlimited. A past chat's archive, and putting one back, are the Mac's.
+    @Test func archiveWithTheLinkDownFollowsTheTiers() async throws {
+        let made = Made()
+        let (rig, hc, target) = try rig(made)
+        defer { rig.finish() }
+        rig.host.arsenalSaid("own", hc)
+        let me = try caller(rig, hc)
+        let socket = rig.paths.agentSocket.path
+        let theirs = await ask("kore_archive", me, socket: socket, ["chat": AgentRefs.short(target.id)])
+        #expect(!theirs.ok && theirs.text == Chat.archiveLimitedLine, "\(theirs.text)")
+        let itself = await ask("kore_archive", me, socket: socket, ["chat": "."])
+        #expect(!itself.ok && itself.text == Chat.archiveOwnerLine, "\(itself.text)")
+        let past = await ask("kore_unarchive", me, socket: socket, ["chat": "abc12345"])
+        #expect(!past.ok && past.text == HostDaemon.notConnected, "\(past.text)")
+
+        // Two helpers it opens (Act unlimited), then archived at Act limited.
+        rig.host.arsenalSaid("drive", hc)
+        var helpers: [HostChat] = []
+        for text in ["one", "two"] {
+            let opened = Self.data(await ask("kore_new_chat", me, socket: socket, ["text": text]).text)
+            helpers.append(try #require((opened["chat"] as? String).flatMap { rig.host.chat($0) }))
+        }
+        rig.host.arsenalSaid("own", hc)
+        let busy = await ask("kore_archive", me, socket: socket, ["chat": AgentRefs.short(helpers[0].id)])
+        #expect(!busy.ok && busy.text == ArsenalCloseHold.turnLine, "\(busy.text)")
+        made.all[made.all.count - 2].finish("one")
+        try await until { !helpers[0].running }
+        let archived = await ask("kore_archive", me, socket: socket, ["chat": AgentRefs.short(helpers[0].id)])
+        #expect(archived.ok && rig.host.chat(helpers[0].id) == nil && helpers[0].record.archived == true, "\(archived.text)")
+        // The other archives itself: once its turn ends.
+        rig.host.arsenalSaid("own", helpers[1])
+        let second = try caller(rig, helpers[1])
+        let later = await ask("kore_archive", second, socket: socket, ["chat": "."])
+        #expect(later.ok && Self.data(later.text)["message"] as? String == Chat.archiveAtEndLine && rig.host.chat(helpers[1].id) != nil, "\(later.text)")
+        made.all[made.all.count - 1].finish("two")
+        try await until { rig.host.chat(helpers[1].id) == nil }
+        #expect(helpers[1].record.archived == true)
+    }
+
     /// The box answers kore_set_compact itself: the live chat's point and the record kept for
     /// its next start.
     @Test func setCompactIsKeptInTheBoxsRecord() async throws {

@@ -54,7 +54,7 @@ extension HostToolTests {
         // Every command the Mac's kore sends is one of the box's tools.
         let commands = Set(AgentTools.tools(box: true).map(\.command))
         for command in ["agent.whoami", "agent.caps", "chats.list", "chat.show", "tx.read", "cards.list", "history.list", "chat.options", "chat.new", "chat.fork",
-            "chat.wait", "chat.send", "chat.stop", "tab.show", "chat.open", "chat.close", "chat.ask", "chat.reply", "file.fetch", "cards.answer"]
+            "chat.wait", "chat.send", "chat.stop", "tab.show", "chat.open", "chat.close", "chat.archive", "chat.unarchive", "chat.ask", "chat.reply", "file.fetch", "cards.answer"]
             + AgentTools.ownCommands + AgentTools.remindCommands + ["reminders.list"]
         {
             #expect(commands.contains(command), "\(command)")

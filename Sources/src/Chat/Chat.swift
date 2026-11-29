@@ -157,6 +157,10 @@ package final class Chat: Identifiable {
     @ObservationIgnored package var onOpenerChanged: (() -> Void)?
     /// What this chat's agent did through Arsenal, by turn, for a rollback's "Still done" line.
     @ObservationIgnored package var arsenalDeeds: [ArsenalDeed] = []
+    /// This chat's agent archived it (`kore_archive .`): done once its turn ends (`arsenalArchiveDone`).
+    @ObservationIgnored package var arsenalArchiveAtEnd = false
+    /// The chats this chat's agent archived, by their History ids: Act limited puts these back.
+    @ObservationIgnored package var arsenalArchived: [String] = []
     /// After a rollback: the chats it opened in the cut turns that still work (Stop them · Keep).
     package internal(set) var rollbackOrphans: [Chat] = []
     @ObservationIgnored private var compactedInTurn = false
@@ -402,7 +406,10 @@ package final class Chat: Identifiable {
     private func dispatch(_ event: ChatEvent, own: Bool = true) {
         let event = stoppedCompaction(sleptOutcome(event))
         let wasRunning = status.isRunning
-        defer { arsenalReportDone(event, wasRunning: wasRunning) }
+        defer {
+            arsenalReportDone(event, wasRunning: wasRunning)
+            arsenalArchiveDone(event)
+        }
         if own { ownTap?(event) }
         if case .historyReplaced(let events) = event {
             replaceHistory(events)

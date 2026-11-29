@@ -493,6 +493,7 @@ package final class HostDaemon {
     private func noted(_ chat: Chat, _ event: ChatEvent) {
         guard let hc = chats.first(where: { $0.chat === chat }) else { return }
         streamRow(hc, event)
+        archiveAtTurnEnd(hc, event)
         if case .requestUsage(let spent) = event {
             // The login it ran on: as the CLI's own report named it, else the chat's login as the
             // box knows it (Codex's one login, a Claude account).

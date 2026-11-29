@@ -141,6 +141,13 @@ package final class AgentChannel {
             ArsenalAsks.shared.cancel(asker: chat.id.uuidString, turns: cut)
             return working
         }
+        // A chat's agent archived it (`kore_archive .`): its turn has ended now.
+        Chat.arsenalArchiveSelf = { chat in
+            guard let window = AgentReads.workspace(of: chat) else { return }
+            Task { @MainActor in
+                if case .failure(let refusal) = await window.arsenalArchive(chat) { chat.note("Not archived: " + refusal.message) }
+            }
+        }
         if AgentGrants.wanted {
             guard current == nil else { return }
             do {
@@ -595,6 +602,10 @@ package final class AgentChannel {
             return chat.id.uuidString
         case AgentCommand.close.name:
             return closeChat(args, client, id)
+        case AgentCommand.archive.name:
+            return archiveChat(args, client, id, on: true)
+        case AgentCommand.unarchive.name:
+            return archiveChat(args, client, id, on: false)
         case AgentCommand.ask.name:
             return askChat(args, client, id)
         case AgentCommand.reply.name:
@@ -670,6 +681,118 @@ package final class AgentChannel {
         switch window.arsenalClose(chat) {
         case .failure(let refusal): fail(client, id, .refused, refusal.message)
         case .success(let said): send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+        }
+        return chatId
+    }
+
+    // MARK: Archive
+
+    /// `chat.archive` / `chat.unarchive` (the owner via Kore-main, 2026-12-01), by id only, never a
+    /// title. Archive: an open chat's tab closes as kore_close closes it, then History archives it;
+    /// a past chat (this chat's window's History) is archived there. Unarchive: back in History, not
+    /// opened. Act limited: this chat (once its turn ends; never the user's own) and the open tabs
+    /// it opened, and puts back what it archived; Act unlimited: any chat at or below its mode, the
+    /// user's own too. Another device's chat needs Act device.
+    private func archiveChat(_ args: AgentArgs, _ client: Client, _ id: String, on: Bool) -> String? {
+        guard let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 128 else {
+            fail(client, id, .noChat, "Name the chat by its id: its short id (kore ls), its full id, or a past chat's (kore history).")
+            return nil
+        }
+        guard let own = callerChat(client), let home = AgentReads.workspace(of: own) else {
+            fail(client, id, .noWindow, "This chat closed.")
+            return nil
+        }
+        if on {
+            let chats = Dictionary(AgentReads.readable(own: client.chat).map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
+            let named = { (ids: [String]) in ids.compactMap { chats[$0] }.map { "\(AgentReads.short($0.id.uuidString)) “\(AgentReads.title($0.title))”" }.joined(separator: ", ") }
+            switch AgentRefs.resolveID(ref, chats: chats.values.map { (id: $0.id.uuidString, title: $0.title) }) {
+            case .itself:
+                return archiveOpen(own, own, client, id)
+            case .chat(let found):
+                guard let chat = chats[found] else { break }
+                return archiveOpen(chat, own, client, id)
+            case .byTitle(let ids):
+                fail(client, id, .ambiguous, "Archive takes an id, never a title: " + named(ids))
+                return nil
+            case .ambiguous(let ids):
+                fail(client, id, .ambiguous, "Several chats have that short id: give the full one. " + named(ids))
+                return nil
+            case .none:
+                break
+            }
+        }
+        // A past chat, by its History id.
+        Task { @MainActor [weak self, weak client] in
+            let found = await home.arsenalPast(ref)
+            guard let self, let client, AgentChannel.current === self else { return }
+            let session: SessionSummary
+            switch found {
+            case .failure(let refusal):
+                return self.fail(client, id, .noChat, refusal.message)
+            case .success(let summary):
+                session = summary
+            }
+            if on, let chat = home.arsenalOpenChat(session: session.id) {
+                _ = self.archiveOpen(chat, own, client, id)
+                return
+            }
+            if self.tier(client) < .drive, on || !own.arsenalArchived.contains(session.id) {
+                return self.fail(client, id, .notOwn, on ? Chat.archiveLimitedLine : Chat.unarchiveLimitedLine)
+            }
+            let result = on ? await home.arsenalArchive(past: session) : await home.arsenalUnarchive(session)
+            guard AgentChannel.current === self else { return }
+            switch result {
+            case .failure(let refusal):
+                self.fail(client, id, .refused, refusal.message)
+            case .success(let said):
+                if on { own.arsenalKeepArchived(session.id) } else { own.arsenalArchived.removeAll { $0 == session.id } }
+                self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: session.id, message: said, short: Workspace.shortID(session.id))))
+            }
+        }
+        return nil
+    }
+
+    /// An open chat archived: the caller's own once its turn ends, one it opened at Act limited,
+    /// any other it drives (no freer than it) at Act unlimited.
+    private func archiveOpen(_ chat: Chat, _ own: Chat, _ client: Client, _ id: String) -> String? {
+        let chatId = chat.id.uuidString
+        // Itself: an agent opened it (else it's the user's); another: this chat opened it.
+        let opened = chat === own ? own.opener != nil : chat.opener?.by == Workspace.openerKey(own)
+        // The user's own chat (no agent opened it, or the user took it over), or one another chat opened.
+        if !opened, tier(client) < .drive {
+            fail(client, id, .notOwn, chat === own ? Chat.archiveOwnerLine : Chat.archiveLimitedLine)
+            return chatId
+        }
+        if chat !== own, !opened, !chat.noFreer(than: own) {
+            fail(client, id, .notOwn, chat.freerLine(than: own))
+            return chatId
+        }
+        guard tier(client) >= .device || chat.boxPlace?.connection === own.boxPlace?.connection else {
+            fail(client, id, .tier, "A chat on another device needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+            return chatId
+        }
+        guard let window = AgentReads.workspace(of: chat), let session = window.arsenalSession(of: chat) else {
+            fail(client, id, .refused, Chat.archiveNothingLine)
+            return chatId
+        }
+        let short = AgentReads.short(chatId)
+        if chat === own {
+            // Nothing is archived while it works: this turn ends first.
+            own.arsenalArchiveAtEnd = true
+            own.arsenalKeepArchived(session.id)
+            send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: Chat.archiveAtEndLine, short: short)))
+            return chatId
+        }
+        Task { @MainActor [weak self, weak client] in
+            let result = await window.arsenalArchive(chat)
+            guard let self, let client, AgentChannel.current === self else { return }
+            switch result {
+            case .failure(let refusal):
+                self.fail(client, id, .refused, refusal.message)
+            case .success(let said):
+                own.arsenalKeepArchived(session.id)
+                self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+            }
         }
         return chatId
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Drive's commands: `kore new`, `send`, `stop`, `tab`, `answer`, `close`, on chats at or below this chat's mode.
+/// Drive's commands: `kore new`, `send`, `stop`, `tab`, `answer`, `close`, `archive`, on chats at or below this chat's mode.
 enum Drive {
     typealias Object = AgentTools.Object
 
@@ -8,7 +8,7 @@ enum Drive {
         "new": "[--claude|--codex] [--model M] [--mode X] [--place box|mac] [--folder F] [--silent] [\"message\"]", "send": "<chat> \"message\" [--folder F] [--silent]", "stop": "<chat>", "tab": "<chat>",
         "fork": "<chat> [--at -N|<message>] [--claude|--codex] [--model M] [\"message\"]", "wait": "<chat> | --ask <id> [--timeout s]",
         "ask": "<short id> \"question\"", "reply": "<ask id> \"answer\" [file]", "fetch": "<device:path | path>",
-        "answer": "<chat> <card> <answer>... | <chat> <card> --deny | <chat> <card> --allow", "open": "<session> [--folder F] [--silent]", "close": "<short id>",
+        "answer": "<chat> <card> <answer>... | <chat> <card> --deny | <chat> <card> --allow", "open": "<session> [--folder F] [--silent]", "close": "<short id>", "archive": "[--undo] <id>",
     ]
 
     static func fits(_ name: String, _ o: Reads.Options) -> Bool {
@@ -21,7 +21,7 @@ enum Drive {
         case "reply": return (2...3).contains(n)
         case "fetch": return n == 1
         case "send": return n == 2
-        case "stop", "tab", "open", "close": return n == 1
+        case "stop", "tab", "open", "close", "archive": return n == 1
         default: return o.deny || o.allow ? n == 2 : n >= 3
         }
     }
@@ -91,6 +91,10 @@ enum Drive {
         case "stop": data = try client.run("chat.stop", ["chat": p[0]])
         case "tab": data = try client.run("tab.show", ["chat": p[0]])
         case "close": data = try client.run("chat.close", ["chat": p[0]])
+        case "archive":
+            let command = o.undo ? "chat.unarchive" : "chat.archive"
+            client.timeout(AgentTools.answerWait(command))
+            data = try client.run(command, ["chat": p[0]])
         case "open":
             var args: Object = ["session": p[0]]
             if let folder = o.folder { args["folder"] = folder }

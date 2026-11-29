@@ -1393,8 +1393,15 @@ package final class Workspace {
             chats.removeAll { $0.id == session.id }
             return
         }
-        await Registry.provider(for: session.agent).setArchived(session.id, true, folder)
+        await providerArchive(session, true)
         setArchived(session.id, true)
+    }
+
+    /// The CLI's own archive (a storyline host's, in its place).
+    private func providerArchive(_ session: SessionSummary, _ on: Bool) async {
+        let provider = Registry.provider(for: session.agent)
+        if let seam = StorylineSeams.setArchived { return seam(provider.id, session.id, on) }
+        await provider.setArchived(session.id, on, folder)
     }
 
     /// Renames a chat through its CLI. An open tab's chat does it directly; a chat that isn't
@@ -1430,15 +1437,17 @@ package final class Workspace {
     }
 
     /// Brings an archived chat back and opens it.
-    func unarchive(_ session: SessionSummary) async {
+    /// `open`: History's unarchive opens it; Arsenal's leaves it in History.
+    func unarchive(_ session: SessionSummary, open opening: Bool = true) async {
         if let box {
             guard await box.archiveSession(session.id, false) else { return }
             setArchived(session.id, false)
-            return open(session)
+            if opening { open(session) }
+            return
         }
-        await Registry.provider(for: session.agent).setArchived(session.id, false, folder)
+        await providerArchive(session, false)
         setArchived(session.id, false)
-        open(session)
+        if opening { open(session) }
     }
 
     private func setArchived(_ id: String, _ archived: Bool) {

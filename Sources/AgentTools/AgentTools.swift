@@ -169,8 +169,16 @@ package enum AgentTools {
             required: ["session"]),
         Tool(
             name: "kore_close", command: "chat.close",
-            description: "Close another chat as its tab's close does: the tabs you opened, once done. History keeps it, and kore_open_chat brings it back. By its id only (short or full), never a title. Refused while it works or anything in it would be lost (Act unlimited).",
+            description: "Close another chat as its tab's close does. History keeps it, and kore_open_chat brings it back. By its id only (short or full), never a title. Refused while it works or anything in it would be lost (Act unlimited).",
             args: [("chat", "string", "Its short id (kore_list_chats) or full id.")], required: ["chat"]),
+        Tool(
+            name: "kore_archive", command: "chat.archive",
+            description: "Archive a chat: an open one's tab closes, then History archives it; a past one is archived in History. Act limited: this chat (once this turn ends) and the tabs it opened; Act unlimited: any chat at or below this chat's mode, and the user's own. By id only, never a title. Refused while it works or anything in it would be lost.",
+            args: [("chat", "string", "Its short id (kore_list_chats), full id, or a past chat's id (kore_history); . for this chat.")], required: ["chat"]),
+        Tool(
+            name: "kore_unarchive", command: "chat.unarchive",
+            description: "Put an archived chat back in History, not opened (kore_open_chat opens it). Act limited: the chats this chat archived; Act unlimited: any. By its id only.",
+            args: [("chat", "string", "Its id, as kore_history --archived lists it.")], required: ["chat"]),
         Tool(
             name: "kore_ask", command: "chat.ask",
             description: "Ask another chat a question. Kore sends it as that chat's next message once it's idle, marked as from this chat, and its answer comes back with kore_wait (ask) and as a line here. Both chats need Act unlimited; by id only; one hop (a chat answering an ask can't ask); 20 an hour; ends after 30 min.",
@@ -218,14 +226,15 @@ package enum AgentTools {
         window unless the work belongs to another folder's. One chat: no group, it opens beside you. Several for one task: one \
         group named for the task (group). Join a group only if it's yours and the same work; never move, regroup or close the \
         user's tabs or groups unless they asked. Reuse an idle tab you opened (kore_send) before opening another. Once its work \
-        is done and you have its answer (Kore's done note says so), close it (kore_close); keep it only if the user should \
-        read it, and say so. Fold your group while it waits; close its tabs when the task ends.
+        is done and you have its answer (Kore's done note says so) and have read it, archive it (kore_archive); close \
+        (kore_close) keeps it in History, for one the user may want back; keep it open only if the user should read it, and \
+        say so. Fold your group while it waits; archive its tabs when the task ends.
         """
 
     /// The tier each command needs, lowest first: wire ids (`tierName` names them).
     package static func tierNeeded(_ command: String) -> String {
         if ["chat.new", "chat.fork", "chat.send", "chat.stop", "tab.show", "cards.answer", "chat.open", "chat.close", "chat.ask", "chat.reply", "file.fetch"].contains(command) { return "drive" }
-        if ownCommands.contains(command) || command == "tabs.arrange" { return "own" }
+        if ownCommands.contains(command) || ["tabs.arrange", "chat.archive", "chat.unarchive"].contains(command) { return "own" }
         return "watch"
     }
 
@@ -258,6 +267,8 @@ package enum AgentTools {
         case "chat.fork": 75
         case "file.fetch", "chat.reply": 120
         case "chat.open": 30
+        // A box's History is written over the link.
+        case "chat.archive", "chat.unarchive": 30
         // A chat that isn't open is woken first: opened, its CLI started, then sent.
         case "chat.send": 60
         // Another folder's window, opened when none is (a box's dialed first): it can take a while.
