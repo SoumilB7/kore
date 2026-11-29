@@ -46,6 +46,9 @@ struct AskQuestion {
     var retitle: (@MainActor (_ choice: Int, _ ticks: [Bool], _ narrow: Bool) -> String?)? = nil
     /// Choices that can't be picked with nothing ticked.
     var needsTick: Set<Int> = []
+    /// The card's bottom-left corner, from the window content's left and bottom edges: it opens
+    /// upward from there (the reminder's, over the composer). Nil: centred.
+    var above: CGPoint? = nil
 }
 
 /// One row of a question's list: its line, and what it says beside it (shorter when narrow).
@@ -390,7 +393,15 @@ private struct AskOverlay: View {
                     // In a narrow window the card is the window less a margin each side.
                     let wanted = question.width ?? Size.Ask.width
                     let width = min(wanted, max(proxy.size.width - Size.Ask.margin * 2, 0))
-                    card(question, width: width, narrow: width < wanted - 0.5)
+                    let narrow = width < wanted - 0.5
+                    if let above = question.above {
+                        card(question, width: width, narrow: narrow)
+                            .padding(.leading, above.x)
+                            .padding(.bottom, above.y)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    } else {
+                        card(question, width: width, narrow: narrow)
+                    }
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)

@@ -27,6 +27,9 @@ enum TextStyle {
 @MainActor
 enum Glyph {
     static var attach: Font { .kore(14) }
+    /// The reminder's hourglass, in a square like `/`'s; its time left there ("10m").
+    static var reminder: Font { .kore(10) }
+    static var reminderLeft: Font { .kore(9.5, .semibold).monospacedDigit() }
     static var send: Font { .kore(12, .bold) }
     /// The arrow inside the send-at-reset ring.
     static var resetArrow: Font { .kore(9, .bold) }

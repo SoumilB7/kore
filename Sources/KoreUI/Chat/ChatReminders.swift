@@ -3,7 +3,7 @@ import HostClient
 import src
 import SwiftUI
 
-// Chat reminders in the windows ("alert back", `ChatReminder`): the clock left of the composer
+// Chat reminders in the windows ("alert back", `ChatReminder`): the hourglass by the composer
 // opens one Kore popup; set, it and the tab show the time left, and its click says when, with
 // Clear; come, a red dot shows on it, on the chat's tab (the strip, `»N`'s row and `»N` itself, a
 // narrow window's name) and at the top of its right side, where a click clears it. A message sent
@@ -32,7 +32,7 @@ package enum ChatReminders {
         }
     }
 
-    /// The composer clock's one row while a reminder is set: when it comes (or, come, what it
+    /// The hourglass's one row while a reminder is set: when it comes (or, come, what it
     /// says), and Clear.
     static func clearRow(_ chat: Chat) -> String? {
         guard let reminder = chat.reminder else { return nil }
@@ -41,11 +41,12 @@ package enum ChatReminders {
 
     /// The popup: a quick pick sets it at once, with the note typed so far; Set takes the field's
     /// own time.
-    static func ask(_ chat: Chat, in window: NSWindow?) {
+    /// `above`: where it opens upward from (over the composer, from the hourglass); nil centres it.
+    static func ask(_ chat: Chat, in window: NSWindow?, above: CGPoint? = nil) {
         Task { @MainActor in
             let question = AskQuestion(
                 title: "Remind me", detail: chat.title, choices: [AskChoice("Cancel", .cancel), AskChoice("Set", .accent)], preferred: 1,
-                field: "", fieldPrompt: "Or in… 45m, 1h 30m", key: "remind", picks: picks.map(\.title), note: "Note")
+                field: "", fieldPrompt: "Or in… 45m, 1h 30m", key: "remind", picks: picks.map(\.title), note: "Note", above: above)
             let answer = await KoreAsk.shared.ask(question, in: window)
             let now = Date()
             let at: Date? = switch answer.choice {
@@ -181,47 +182,73 @@ struct ReminderBanner: View {
     }
 }
 
-/// Just left of the composer, outside it (it takes none of the composer's room): a faint clock
-/// that opens Remind me…; a reminder still to come, its time left in the tab's red, a click shows
-/// when with Clear; come, the clock with a red dot until it's cleared. It has no wait of its own:
-/// its time left reads `Reminders.labelsAt`, as the tab's does.
+/// The hourglass in a square like the composer's `/` (its outline, stroke, radius, tone, target,
+/// hover and press): just left of the composer, outside it, level with + and /; a window too
+/// narrow for that has it in the bar before + (`Size.Reminder.outside`). None set, the hourglass
+/// opens Remind me…; still to come, its time left in a faint red, the square's outline a faint red
+/// ("10m" widens it to the left), a click shows when with Clear; come, the hourglass with a red
+/// dot on the square's corner until it's cleared. Its popups open upward from just above the
+/// composer, their left edge on it. It has no wait of its own: its time left reads
+/// `Reminders.labelsAt`, as the tab's does.
 struct ReminderButton: View {
     let chat: Chat
     let window: () -> NSWindow?
+    /// The composer's top (global): its popups open above it.
+    let composerTop: () -> CGFloat
+    /// In the bar's slot before +: the square centred in the slot, which it never outgrows.
+    var inBar = false
     @StateObject private var hovered = Local(false)
     @StateObject private var frame = Held<CGRect>(.zero)
 
     private func click() {
         let window = window()
-        guard let row = ChatReminders.clearRow(chat) else { return ChatReminders.ask(chat, in: window) }
-        guard let window, let content = window.contentView else { return }
-        // Its one row just above the clock.
+        guard let window, let content = window.contentView else { return ChatReminders.ask(chat, in: window) }
+        // Upward from just above the composer, the left edge on the control's (kept in the window).
+        let bottom = content.bounds.height - composerTop() + Size.Reminder.popupGap
+        let left = max(0, min(frame.value.minX, content.bounds.width - Size.Ask.width))
+        guard let row = ChatReminders.clearRow(chat) else { return ChatReminders.ask(chat, in: window, above: CGPoint(x: left, y: bottom)) }
         let height = Layout.Options.menuRow + Space.xs * 2
-        let above = CGPoint(x: frame.value.minX, y: content.bounds.height - frame.value.minY + Space.xs + height)
-        OptionsMenu.shared.show([OptionItem(row) { chat.clearReminder() }], at: above, in: window, source: "reminder")
+        OptionsMenu.shared.show([OptionItem(row) { chat.clearReminder() }], at: CGPoint(x: frame.value.minX, y: bottom + height), in: window, source: "reminder")
     }
 
     var body: some View {
+        let left = chat.reminderLeft
+        let tone = hovered.value ? Theme.text : Theme.secondary
         Button { click() } label: {
             Group {
-                if let left = chat.reminderLeft {
+                if let left {
                     Text(left)
-                        .font(Chrome.markDigits)
-                        .foregroundStyle(Theme.danger)
+                        .font(Glyph.reminderLeft)
+                        .foregroundStyle(Theme.reminderLeft)
                         .lineLimit(1)
                         .fixedSize()
+                        .padding(.horizontal, Size.Reminder.labelInset)
                         .storyMark(StoryID.Composer.reminder.part(.remindsIn))
                 } else {
-                    Image(systemName: "clock")
-                        .font(Chrome.label)
-                        .foregroundStyle(hovered.value ? Theme.secondary : Theme.tertiary)
-                        .overlay(alignment: .topTrailing) {
-                            ReminderMark(due: chat.reminderDue, story: StoryID.Composer.reminder)
-                                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
-                        }
+                    Image(systemName: "hourglass")
+                        .font(Glyph.reminder)
+                        .foregroundStyle(tone)
                 }
             }
-            .frame(width: Size.Reminder.button, height: Size.Reminder.button)
+            .frame(minWidth: Size.slashGlyph, minHeight: Size.slashGlyph, maxHeight: Size.slashGlyph)
+            .overlay(RoundedRectangle(cornerRadius: Radius.glyph).stroke(left != nil ? Theme.reminderOutline : tone, lineWidth: Size.slashStroke))
+            .overlay(alignment: .topTrailing) {
+                if chat.reminderDue {
+                    Circle()
+                        .fill(Theme.danger)
+                        .frame(width: Size.Reminder.dueDot, height: Size.Reminder.dueDot)
+                        .background(Circle().fill(Theme.background).padding(-Size.Reminder.dueRing))
+                        .offset(x: Size.Reminder.dueOffset, y: -Size.Reminder.dueOffset)
+                        .allowsHitTesting(false)
+                        .accessibilityLabel(Text("Reminder"))
+                        .storyMark(StoryID.Composer.reminder.part(.reminder))
+                }
+            }
+            // The square centred in its target, 6 pt in from the right as in `/`'s; outside, a
+            // wider one grows to the left (its gap to the composer kept).
+            .padding(.trailing, inBar ? 0 : (Size.iconButton - Size.slashGlyph) / 2)
+            .frame(minWidth: Size.iconButton, maxWidth: inBar ? Size.iconButton : nil, minHeight: Size.iconButton, maxHeight: Size.iconButton,
+                   alignment: inBar ? .center : .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -333,7 +360,7 @@ extension StoryID.Transcript {
 extension StoryID.Composer {
     /// "Set a timer", under an answer to an ETA question.
     package static let setTimer = StoryID(.composer, "settimer")
-    /// The clock left of the composer: its time left (`.remindsIn`) and its dot (`.reminder`).
+    /// The hourglass by the composer: its time left (`.remindsIn`) and its dot (`.reminder`).
     package static let reminder = StoryID(.composer, "reminder")
 }
 

@@ -23,6 +23,8 @@ struct ComposerView: View {
     /// The window and the ⌘V monitor: kept for the monitor, never shown, so setting them as the
     /// composer appears doesn't draw it again.
     @StateObject private var window = Held<NSWindow?>(nil)
+    /// Its column: whether the reminder's hourglass fits outside it.
+    @Environment(\.chatColumn) private var column
     @StateObject private var pasteMonitor = Held<Any?>(nil)
     /// The chat in the box now, for the monitor: it was made with the first one.
     @StateObject private var pasteChat = Held<Chat?>(nil)
@@ -94,6 +96,10 @@ struct ComposerView: View {
             return NetworkWatch.shared.isOnline ? "" : "Offline · what you send goes when you're back"
         }
         return chat.provider == .codex ? "Add to this turn…" : "Queue another message…"
+    }
+
+    private func reminderButton(inBar: Bool) -> ReminderButton {
+        ReminderButton(chat: chat, window: { window.value }, composerTop: { boxFrame.value.minY }, inBar: inBar)
     }
 
     var body: some View {
@@ -241,13 +247,20 @@ struct ComposerView: View {
             }
             field
             Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
-            ComposerBar(chat: chat, attach: attach, slash: toggleSlash) { slashFrame.value = $0 }
+            // The reminder's hourglass: just outside the box, 8 pt off it, level with + and / at any
+            // height (nothing in the box moves for it); a window too narrow for that has it in the
+            // bar, before +. Only the window's width switches it, never typing.
+            let outside = Size.Reminder.outside(column)
+            ComposerBar(chat: chat, attach: attach, slash: toggleSlash, reminder: outside ? nil : reminderButton(inBar: true)) { slashFrame.value = $0 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame.value = $0 }
-                // The reminder's clock, just outside the box on the bar's line: nothing in the
-                // box moves for it.
                 .overlay(alignment: .leading) {
-                    ReminderButton(chat: chat) { window.value }
-                        .offset(x: -(Size.Reminder.button + Space.xxs))
+                    if outside {
+                        // Its right edge on the box's left (a wider one grows to the left), then
+                        // the gap; level with + and / (the bar's insets aren't even).
+                        Color.clear.frame(width: 0, height: 0)
+                            .overlay(alignment: .trailing) { reminderButton(inBar: false).fixedSize() }
+                            .offset(x: -Size.Reminder.gap, y: (Inset.composerBar.top - Inset.composerBar.bottom) / 2)
+                    }
                 }
         }
         .modeOutline(chat.controls.activeMode.rung, focused: focused.wrappedValue, highlighted: dropTargeted.value)

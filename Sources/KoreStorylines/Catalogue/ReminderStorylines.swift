@@ -3,11 +3,11 @@ import Foundation
 import KoreUI
 import src
 
-// Chat reminders ("alert back", `ChatReminder`): set from the clock left of the composer in one
-// Kore popup; still to come, the clock and the tab's mark show the time left, the tab is a little
-// red and the chat's top says when to come back; come, a red dot on the clock, the tab (strip,
+// Chat reminders ("alert back", `ChatReminder`): set from the hourglass by the composer in one
+// Kore popup; still to come, the hourglass and the tab's mark show the time left, the tab is a little
+// red and the chat's top says when to come back; come, a red dot on the hourglass, the tab (strip,
 // narrow name, »N's row and »N) and the top of the chat's right side. Cleared by a dot, the
-// clock's row, a message sent; in each window. No tab menu has a reminder row.
+// hourglass's row, a message sent; in each window. No tab menu has a reminder row.
 
 @MainActor
 enum RemindStory {
@@ -40,7 +40,7 @@ enum RemindStory {
 
     static let button = StoryID.Composer.reminder
 
-    /// The composer clock's frame and the composer box's, in the window shown now.
+    /// The hourglass's frame, the composer box's and its +'s, in the window shown now (y up).
     static func frames() -> (button: CGRect, box: CGRect, bar: CGRect)? {
         guard let button = StoryElement(button)?.frame, let box = StoryElement(StoryID.Composer.fieldBox)?.frame,
             let bar = StoryElement(StoryID.Composer.attach)?.frame
@@ -48,15 +48,46 @@ enum RemindStory {
         return (button, box, bar)
     }
 
-    /// The clock sits outside the composer, on its left, on the bar's line.
+    /// The hourglass's 28 pt target 8 pt left of the composer, level with + (at any height).
     static var outside: Expect {
-        Expect("the clock just left of the composer, on its bar's line", found: { _ in frames().map { "\($0)" } }) { _ in
+        Expect("the hourglass 8 pt left of the composer, level with +", found: { _ in frames().map { "\($0)" } }) { _ in
             guard let (button, box, bar) = frames() else { return false }
-            return button.maxX <= box.minX + 0.5 && box.minX - button.minX <= 24.5 && abs(button.midY - bar.midY) < 2
+            return abs(box.minX - button.maxX - 8) < 0.5 && button.width >= 27.5 && abs(button.height - 28) < 0.5 && abs(button.midY - bar.midY) < 0.5
         }
     }
 
-    /// The clock's click, Remind me…, the popup up.
+    /// A window too narrow for it outside: in the bar's 28 pt slot just before +, level with it.
+    static var inBar: Expect {
+        Expect("the hourglass in the bar, in its 28 pt slot before +", found: { _ in frames().map { "\($0)" } }) { _ in
+            guard let (button, box, bar) = frames() else { return false }
+            return button.minX >= box.minX && abs(button.maxX - bar.minX) < 0.5 && abs(button.width - 28) < 0.5 && abs(button.midY - bar.midY) < 0.5
+        }
+    }
+
+    /// A draft of `lines` lines: the composer grows upward, the hourglass stays on the bar's line.
+    static func pinned(lines: Int, inside: Bool = false) -> [any Step] {
+        [
+            Do("a draft of \(lines) lines") { story in try story.activeChat().draft = (1...lines).map { "line \($0) of a long draft" }.joined(separator: "\n") },
+            Until("the composer grown", timeout: .seconds(5)) { _ in (StoryElement(StoryID.Composer.fieldBox)?.frame?.height ?? 0) > 80 },
+            inside ? inBar : outside,
+            Snapshot(inside ? "hourglass-narrow-\(lines)-lines" : "hourglass-\(lines)-lines"),
+            Do("the draft cleared") { story in try story.activeChat().draft = "" },
+            Until("the composer back to one line", timeout: .seconds(5)) { _ in (StoryElement(StoryID.Composer.fieldBox)?.frame?.height ?? 999) < 70 },
+            inside ? inBar : outside,
+        ]
+    }
+
+    /// Its popups open upward from 8 pt above the composer's top, their left edge on the hourglass's.
+    static func above(_ popup: StoryID) -> Expect {
+        Expect("the popup upward from 8 pt above the composer, its left edge on the hourglass's", found: { _ in
+            "\(String(describing: StoryElement(popup)?.frame)) over \(String(describing: frames()))"
+        }) { _ in
+            guard let card = StoryElement(popup)?.frame, let (button, box, _) = frames() else { return false }
+            return abs(card.minX - button.minX) < 1 && abs(card.minY - (box.maxY + 8)) < 1.5
+        }
+    }
+
+    /// The hourglass's click, Remind me…, the popup up over the composer.
     static var openPopup: [any Step] {
         [
             ExpectElement(.id(button.part(.remindsIn)), .absent),
@@ -65,6 +96,7 @@ enum RemindStory {
             Expect("the reminder's popup, its picks \(picks.joined(separator: " · "))", found: { _ in "\(KoreAsk.storyOpen ?? "none") \(KoreAsk.storyPicks)" }) { _ in
                 KoreAsk.storyOpen == "remind" && KoreAsk.storyPicks == picks && KoreAsk.storyChoices == ["Cancel", "Set"]
             },
+            above(StoryID.Ask.card),
         ]
     }
 
@@ -92,14 +124,15 @@ enum RemindStory {
         ]
     }
 
-    /// The clock's click: its one row, `row`.
+    /// The hourglass's click: its one row, `row`, above the composer.
     static func buttonRow(_ row: @escaping @MainActor (Chat) -> String) -> [any Step] {
         [
             Press(.id(button)),
             WaitForElement(.id(StoryID.Options.panel)),
-            Expect("the clock's one row", found: { _ in "\(StoryMenus.open)" }) { story in
+            Expect("the hourglass's one row", found: { _ in "\(StoryMenus.open)" }) { story in
                 StoryMenus.open == [row(try chat(story))]
             },
+            above(StoryID.Options.panel),
         ]
     }
 
@@ -124,11 +157,12 @@ struct Until: Step {
     }
 }
 
-/// From the clock left of the composer: a quick pick, then a typed time and a note. Still to
-/// come, the time left on the clock and in the logo's place (the tab's name and the composer as
-/// wide as before), the red tint, the line over the chat and the clock's row; come, the dots on
-/// the clock, the tab and the chat's right side; the clock's row clears it. The tab's menu has no
-/// reminder row at any point.
+/// From the hourglass left of the composer (on the bar's line at any height): a quick pick, then a
+/// typed time and a note. Still to come, the time left on the hourglass ("10m" widens it to the
+/// left, its gap kept) and in the logo's place (the tab's name and the composer as wide as
+/// before), the red tint, the line over the chat and the hourglass's row; come, the dots on the
+/// hourglass, the tab and the chat's right side; the hourglass's row clears it. The tab's menu has
+/// no reminder row at any point.
 final class ReminderFromButton: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -163,6 +197,7 @@ final class ReminderFromButton: ChatStoryline {
                 (width.name, width.box) = now
             },
             Snapshot("composer-none"),
+        ] + RemindStory.pinned(lines: 4) + RemindStory.pinned(lines: 12) + [
             RightClick(.tab(1)), MenuWithoutReminder(),
         ] + RemindStory.openPopup + [
             Snapshot("remind-popup"),
@@ -175,7 +210,7 @@ final class ReminderFromButton: ChatStoryline {
             ExpectElement(RemindStory.markLocator(.remindsIn)),
             ExpectElement(.id(RemindStory.button.part(.remindsIn))),
             ExpectElement(.id(RemindStory.button.part(.reminder)), .absent),
-            Expect("the time left, 1h, on the clock and where the logo was") { story in try RemindStory.chat(story).reminderLeft == "1h" },
+            Expect("the time left, 1h, on the hourglass and where the logo was") { story in try RemindStory.chat(story).reminderLeft == "1h" },
             RemindStory.outside,
             Self.same,
             Expect("its hover says when", found: { story in ChatReminders.tip(try? RemindStory.chat(story)) }) { story in
@@ -190,6 +225,16 @@ final class ReminderFromButton: ChatStoryline {
             Key(.escape),
             ExpectElement(.id(StoryID.Options.panel), .absent),
             Expect("still set") { story in try RemindStory.chat(story).reminder != nil },
+            // Under the hour: three characters widen the square to the left, the gap kept.
+            Do("ten minutes from now") { story in try RemindStory.chat(story).remind(at: Date().addingTimeInterval(10 * 60 - 5), by: .user) },
+            Until("10m on the hourglass", timeout: .seconds(5)) { story in try RemindStory.chat(story).reminderLeft == "10m" },
+            ExpectElement(.id(RemindStory.button.part(.remindsIn))),
+            RemindStory.outside,
+            Expect("the square wider for 10m", found: { _ in StoryElement(RemindStory.button.part(.remindsIn))?.frame.map { "\($0)" } }) { _ in
+                (StoryElement(RemindStory.button.part(.remindsIn))?.frame?.width ?? 0) > 16
+            },
+            Self.same,
+            Snapshot("composer-pending-10m"),
             // The line's own Clear.
             Press(.id(StoryID.Transcript.reminderBanner.part(.cancel))),
         ] + RemindStory.cleared() + RemindStory.openPopup + [
@@ -245,7 +290,7 @@ struct MenuWithoutReminder: Step {
     }
 }
 
-/// A come reminder cleared from the clock's row, by the right side's dot, and by a message sent
+/// A come reminder cleared from the hourglass's row, by the right side's dot, and by a message sent
 /// in the chat.
 final class ReminderClearDotsAndSend: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
@@ -285,10 +330,11 @@ struct PickOptionStarting: Step {
     }
 }
 
-/// A small window: the active chat's name before the strip and the tabs out of view in »N. Set
-/// from the clock left of the composer (still within the window's side room); neither the name's
-/// menu nor a hidden row's has a reminder row. Still to come, the clock, the name and a hidden
-/// tab's row show the time left; come, their dots, and »N is red.
+/// A small window: the active chat's name before the strip and the tabs out of view in »N. Too
+/// narrow for the hourglass outside the composer, it sits in the bar's slot before + (at any
+/// height, "10m" within its slot); neither the name's menu nor a hidden row's has a reminder row.
+/// Still to come, the hourglass, the name and a hidden tab's row show the time left; come, their
+/// dots, and »N is red.
 final class ReminderNarrow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var needs: Needs { Needs(window: NarrowTabs.size) }
@@ -317,12 +363,19 @@ final class ReminderNarrow: ChatStoryline {
             WaitIdle(),
             ExpectElement(.id(StoryID.Titlebar.tabName)),
             RightClick(.id(StoryID.Titlebar.tabName)), MenuWithoutReminder(),
-            RemindStory.outside,
-        ] + RemindStory.openPopup + [
+            RemindStory.inBar,
+            Snapshot("remind-narrow-none"),
+        ] + RemindStory.pinned(lines: 4, inside: true) + RemindStory.openPopup + [
             Press(.id(StoryID.Ask.choice("2 h"))),
             ExpectElement(.id(StoryID.Ask.card), .absent),
             ExpectElement(.id(RemindStory.button.part(.remindsIn))),
-            RemindStory.outside,
+            RemindStory.inBar,
+            Snapshot("remind-narrow-set"),
+            Do("ten minutes from now") { story in try RemindStory.chat(story).remind(at: Date().addingTimeInterval(10 * 60 - 5), by: .user) },
+            Until("10m on the hourglass", timeout: .seconds(5)) { story in try RemindStory.chat(story).reminderLeft == "10m" },
+            RemindStory.inBar,
+            Snapshot("remind-narrow-10m"),
+            Do("back to two hours") { story in try RemindStory.chat(story).remind(at: Date().addingTimeInterval(2 * 3600 - 5), by: .user) },
             RightClick(.id(StoryID.Titlebar.tabName)), MenuWithoutReminder(),
             Press(.id(StoryID.Titlebar.overflow)),
             WaitForElement(.id(StoryID.Titlebar.hiddenTabs)),
@@ -355,6 +408,7 @@ final class ReminderNarrow: ChatStoryline {
             ExpectElement(.id(StoryID.Titlebar.overflow.part(.reminder))),
             ExpectElement(.id(StoryID.Transcript.reminder)),
             ExpectElement(.id(RemindStory.button.part(.reminder))),
+            RemindStory.inBar,
             Snapshot("remind-narrow-due"),
             Press(.id(StoryID.Titlebar.overflow)),
             WaitForElement(.id(StoryID.Titlebar.hiddenTabs)),
@@ -400,13 +454,13 @@ final class ReminderTwoWindows: ChatStoryline {
         return (workspace, window, chat)
     }
 
-    /// Its tab's dot and the right side's, in its own window (the clock's agrees with the right's).
+    /// Its tab's dot and the right side's, in its own window (the hourglass's agrees with the right's).
     private static func dots(_ side: (Workspace, NSWindow, Chat)) -> (tab: Bool, right: Bool) {
         let (workspace, window, _) = side
         let tab = workspace.tabs.first.map { StoryElement(StoryID.Tabs.tab($0.id).part(.reminder), in: window) != nil } ?? false
         let right = StoryElement(StoryID.Transcript.reminder, in: window) != nil
-        let clock = StoryElement(StoryID.Composer.reminder.part(.reminder), in: window) != nil
-        return (tab, right && clock)
+        let hourglass = StoryElement(StoryID.Composer.reminder.part(.reminder), in: window) != nil
+        return (tab, right && hourglass)
     }
 
     override func steps() -> [any Step] {
@@ -542,7 +596,7 @@ final class SetTimerAfterETA: ChatStoryline {
 }
 
 /// Codex below Full access can't reach Kore to set its own reminder: "Set a timer" opens Remind me…
-/// for the chat instead (the composer clock's popup), and nothing is sent.
+/// for the chat instead (the hourglass's popup), and nothing is sent.
 final class SetTimerCodexSandbox: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.codex] }

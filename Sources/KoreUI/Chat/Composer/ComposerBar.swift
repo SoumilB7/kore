@@ -7,6 +7,8 @@ struct ComposerBar: View {
     let chat: Chat
     let attach: () -> Void
     let slash: () -> Void
+    /// The reminder's hourglass, in its slot before + (a window too narrow for it outside).
+    var reminder: ReminderButton? = nil
     /// The / key's frame (global): a press there leaves the / menu to it.
     var slashFrame: (CGRect) -> Void = { _ in }
     @StateObject private var plusHovered = Local(false)
@@ -17,6 +19,7 @@ struct ComposerBar: View {
             // Each key takes clicks over a whole icon-button square, not just its inked pixels;
             // the pair takes the same room as before, so nothing in the row moves.
             HStack(spacing: 0) {
+                if let reminder { reminder }
                 Button(action: attach) {
                     Image(systemName: "plus")
                         .font(Glyph.attach)
