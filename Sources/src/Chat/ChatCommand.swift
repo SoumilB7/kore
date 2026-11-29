@@ -27,6 +27,9 @@ package enum ChatCommand: Sendable {
     case fork(message: String?, text: String)
     case forkAtEnd
     case rollback(message: String?, text: String)
+    /// After a rollback, the files its cut turns changed: what putting them back would do
+    /// (`apply` false), or put back (`ChatBackend.restorePlan` / `restoreFiles`).
+    case restoreFiles(apply: Bool)
     /// `turns` nil: the next page (`earlier()`); else `earlier(turns:)`.
     case earlier(turns: Int?)
     case earlierMessages
@@ -79,6 +82,7 @@ package enum ChatCommand: Sendable {
         case .fork: "fork"
         case .forkAtEnd: "forkAtEnd"
         case .rollback: "rollback"
+        case .restoreFiles: "restoreFiles"
         case .earlier: "earlier"
         case .earlierMessages: "earlierMessages"
         case .unloadPoint: "unloadPoint"
@@ -148,6 +152,8 @@ package struct CallValue: Sendable, Codable {
     package var models: [ModelOption]?
     package var reading: PlanReading?
     package var outcome: PlanResetOutcome?
+    /// `restoreFiles`'s: the files, by what a restore does or did to each.
+    package var restore: FileRestorePlan?
 
     package init() {}
 }

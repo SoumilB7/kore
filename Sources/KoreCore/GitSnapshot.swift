@@ -12,6 +12,8 @@ public struct GitSnapshot: Sendable {
     /// The snapshotted folder, relative to `root` ("" for the root itself).
     let scope: String
     let tree: String
+    /// The tree's id (a restore reads the files as they were from it).
+    public var treeId: String { tree }
 
     /// Snapshot of `folder` (and everything under it that isn't ignored). Nil outside a git
     /// work tree, or if git fails. Runs git off the calling actor.

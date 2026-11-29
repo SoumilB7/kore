@@ -202,6 +202,9 @@ package final class Chat: Identifiable {
     /// under it (`timerOffered`), until it's used or another message goes.
     @ObservationIgnored private var etaAsked = false
     package internal(set) var timerOffered = false
+    /// After a rollback: the files its cut turns changed that can go back as they were, offered
+    /// on its notice ("Restore files too"); never restored on its own. Goes with the next message.
+    package internal(set) var restoreOffer: FileRestorePlan?
 
     /// `fork` makes this chat a fork of `session` that its CLI creates; it has no session of its
     /// own until then. `forkedFrom` names the original chat.
@@ -1110,6 +1113,7 @@ package final class Chat: Identifiable {
         // Typed in by the owner: the tab is theirs now, no agent's to tidy; a rollback's offer goes.
         opener = nil
         rollbackOrphans = []
+        restoreOffer = nil
         timerOffered = false
         etaAsked = Self.asksETA(text)
         // Without a name the composer keeps the command, ready for the name: its chip, or
@@ -1173,6 +1177,7 @@ package final class Chat: Identifiable {
         guard !closed, !accountRestartPending else { return false }
         // From the owner's phone, or another chat's agent (`arsenalSend` says which chat after).
         arsenalReportTo = nil
+        restoreOffer = nil
         timerOffered = false
         etaAsked = false
         if let name = typedRename(text, files: !files.isEmpty) {
@@ -1795,6 +1800,7 @@ package final class Chat: Identifiable {
         let cut = turnsCut(from: entry)
         let stillDone = stillDoneLine(from: entry)
         rollingBack = true
+        restoreOffer = nil
         Task {
             // A running turn ends first, as Stop ends it (at most 5 s: `stopFallback`).
             stop()
@@ -1806,7 +1812,9 @@ package final class Chat: Identifiable {
             }
             do {
                 _ = try await cutBack(message: entry.source, text: entry.text)
-                dispatch(.notice("Rolled back. Files not changed."))
+                // The files the cut turns changed, offered back (`ChatRestore`), never restored on their own.
+                let offer = await offerRestore()
+                dispatch(.notice(Self.rolledBack(offer)))
                 afterRollback(cut: cut, stillDone: stillDone)
                 if giveBack { giveBackToComposer(entry.text, services.reattach(files)) }
             } catch {

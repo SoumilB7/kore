@@ -5,6 +5,14 @@ enum Git {
     static func run(_ args: [String], in folder: URL, env extra: [String: String] = [:]) async
         -> (status: Int32, output: String)?
     {
+        guard let ran = await data(args, in: folder, env: extra) else { return nil }
+        return (ran.status, String(decoding: ran.output, as: UTF8.self))
+    }
+
+    /// The same, its output as bytes (a file's content from a tree).
+    static func data(_ args: [String], in folder: URL, env extra: [String: String] = [:]) async
+        -> (status: Int32, output: Data)?
+    {
         guard let git = try? await CLIExecutable.resolve("git") else { return nil }
         var env = git.environment.merging(extra) { $1 }
         // Paths come back raw (not octal-escaped), and no pager or prompt can block.
@@ -30,7 +38,7 @@ enum Git {
             let data = out.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             ChildReaper.shared.forget(process.processIdentifier)
-            return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+            return (process.terminationStatus, data)
         }.value
     }
 }

@@ -1050,8 +1050,15 @@ package final class ClaudeBackend: ChatBackend {
     /// no `--fork-session`), so the same session goes on from there.
     package func rollback(message id: String?, text: String) async throws -> (events: [ChatEvent], more: Bool) {
         // One at a time (two devices at once): `rollbackAt` and the history adopted stay one cut's.
-        try await rollbacks.run { [self] in try await cutBack(message: id, text: text) }
+        let left = try await rollbacks.run { [self] in try await cutBack(message: id, text: text) }
+        if let session = sessionId {
+            if let id { FileHistory.of(session).cut(message: id) } else { FileHistory.of(session).forgetCut() }
+        }
+        return left
     }
+
+    package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
+    package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
 
     /// Rollbacks in the order asked (`rollback`).
     private let rollbacks = OneAtATime()
@@ -1167,6 +1174,8 @@ package final class ClaudeBackend: ChatBackend {
         } else {
             translator.openTurn(.user)
         }
+        // The turn's message, where a rollback to it finds the turn's files (`FileHistory`).
+        if !midTurn, let uuid { translator.files.mark(message: uuid) }
         flush()
         // Snapshot before the CLI can edit anything.
         await translator.files.ready()

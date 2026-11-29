@@ -798,6 +798,11 @@ extension HostDaemon {
                 value.events = left.events
                 value.more = left.more
                 return ok(value)
+            case .restoreFiles(let apply):
+                // On the box, by the box's own copies and rules: only a full-control client gets here.
+                var value = CallValue()
+                value.restore = apply ? await backend.restoreFiles() : await backend.restorePlan()
+                return ok(value)
             case .earlier(let turns):
                 try? await backend.start()
                 let page = if let turns { await backend.earlier(turns: turns) } else { await backend.earlier() }

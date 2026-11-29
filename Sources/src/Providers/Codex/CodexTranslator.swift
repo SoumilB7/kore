@@ -168,7 +168,7 @@ package final class CodexTranslator {
             let changes = recordedChanges?.changes(id) ?? FileChange.mergedByPath(replayChanges)
             if !changes.isEmpty { out.append(.turnChanges(id, changes)) }
         } else {
-            changeTasks.append((id, files.finish()))
+            changeTasks.append((id, files.finish(key: id, session: threadId)))
         }
         turn = nil
         turnItems = []
@@ -525,7 +525,12 @@ package final class CodexTranslator {
             let changes = FileChange.codex(item.raw["changes"])
             if !changes.isEmpty {
                 out.append(.fileChanged(toolId: item.id, changes, agent: agent))
-                if replaying { replayChanges += changes } else { files.record(changes) }
+                if replaying {
+                    replayChanges += changes
+                } else {
+                    files.record(changes)
+                    files.keepPatch(item.raw["changes"])
+                }
             }
             out.append(.toolFinished(id: item.id, output: item.status ?? "done", isError: failed, agent: agent))
         case "mcpToolCall", "webSearch":

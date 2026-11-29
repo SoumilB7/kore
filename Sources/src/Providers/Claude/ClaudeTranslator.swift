@@ -256,7 +256,7 @@ package final class ClaudeTranslator {
                 let changes = turnKey.flatMap { recordedChanges?.changes($0) } ?? FileChange.mergedByPath(replayChanges)
                 if !changes.isEmpty { out.append(.turnChanges(turn, changes)) }
             } else {
-                followups.append(.changes(turn, key: turnKey, files.finish()))
+                followups.append(.changes(turn, key: turnKey, files.finish(key: turnKey ?? turn, session: sessionId)))
             }
         }
         turn = nil
@@ -514,6 +514,10 @@ package final class ClaudeTranslator {
                 replayChanges.append(change)
             } else {
                 files.record([change])
+                // A restore's "before" (`FileHistory`): the file as Edit/Write found it (null: it made it).
+                if let path = result["filePath"]?.string, let original = result["originalFile"] {
+                    files.keep(path, before: original.string.map { Data($0.utf8) })
+                }
             }
         } else if agentInputs[id] != nil {
             if !firstFailed { agentReturned(id, result) }

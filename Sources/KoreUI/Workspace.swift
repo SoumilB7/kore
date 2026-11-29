@@ -768,6 +768,8 @@ package final class Workspace {
         if tab.agent == nil, let chat = tab.chat {
             for agentTab in tabs where agentTab.chat === chat && agentTab.agent != nil { remove(agentTab) }
             box?.tabClosed(chat)
+            // A Mac chat's kept files for a restore go with it (a box drops its own).
+            if box == nil, !tab.isMirror, let session = chat.sessionId { FileHistory.drop(session) }
         }
         remove(tab, at: tabs.firstIndex(where: { $0.id == tab.id }) ?? index)
         save()

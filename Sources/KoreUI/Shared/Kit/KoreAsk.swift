@@ -107,6 +107,7 @@ package final class KoreAsk {
     /// Storylines: the question's line, and its answers' words.
     package static var storyTitle: String? { shared.question?.title }
     package static var storyChoices: [String] { shared.question?.choices.map(\.title) ?? [] }
+    package static var storyDetail: String? { shared.question?.detail }
     package static var storyPicks: [String] { shared.question?.picks ?? [] }
 
     /// Asks in `window` (else the front one) and waits for the answer. With no window at all to

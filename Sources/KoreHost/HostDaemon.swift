@@ -383,6 +383,8 @@ package final class HostDaemon {
     /// A tab closed on a client: the chat leaves the box's windows and its CLI ends. Its record
     /// and logs stay on disk, marked closed.
     func close(_ hc: HostChat) {
+        // Its kept files for a restore go with it (`FileHistory`).
+        if let session = hc.chat?.sessionId ?? hc.record.session { FileHistory.drop(session) }
         sleep(hc, final: true)
         hc.markClosed(at: Date())
         hc.stream.close()
