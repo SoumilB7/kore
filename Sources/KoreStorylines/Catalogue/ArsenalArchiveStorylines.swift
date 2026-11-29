@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import KoreLink
@@ -81,7 +82,8 @@ final class ArsenalArchiveHelper: ChatStoryline {
                 [ArsenalReach.call(2, "kore_archive", #"{"chat":"\#(archived.users)"}"#)]
             }) { replies, story in
                 let said = ArsenalReach.text(replies[2])
-                return said.error && said.text == Chat.archiveLimitedLine && Self.tab(story, archived.users) != nil
+                // A's helper finished its message: that report may ride this answer as its note.
+                return said.error && AgentTools.withoutReports(said.text) == Chat.archiveLimitedLine && Self.tab(story, archived.users) != nil
             },
             // Its own helper: archived.
             ArsenalTabGroups.MCP(what: "archive its helper", lines: { [ArsenalReach.call(2, "kore_archive", #"{"chat":"\#(archived.helper)"}"#)] }) { replies, _ in

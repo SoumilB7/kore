@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import KoreLink
@@ -111,7 +112,7 @@ final class ArsenalReach: ChatStoryline {
                 let call = Self.text(replies[3])
                 let instructions = AgentJSON.path(replies[1], "result", "instructions") as? String ?? ""
                 return instructions.contains("kore_new_chat") && instructions.contains("One works with it off: kore_remind on this chat")
-                    && tools.count == 31
+                    && tools.count == AgentTools.tools().count
                     && ["kore_new_chat", "kore_send", "kore_list_chats", "kore_read_chat", "kore_set_model", "kore_set_compact", "kore_remind", "kore_remind_clear", "kore_reminders"]
                         .allSatisfy(tools.contains)
                     && call.error && call.text.contains("Arsenal is off for this chat") && call.text.contains("⌥⌘K")
