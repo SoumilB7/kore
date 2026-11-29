@@ -1070,7 +1070,11 @@ package final class ClaudeBackend: ChatBackend {
         rollbackAt = at
         RollbackPoints.set(at, for: sessionId)
         replayPending = false
-        await relaunch(reason: "rollback")
+        // What the cut turns started and still runs (a background shell, a monitor) ends before
+        // the CLI starts again at the cut: it would go on into a history that no longer has it,
+        // as Codex's revert ends its terminals first. Its whole process tree, waited for.
+        await end(reason: "rollback", wholeTree: true)
+        if remoteWanted { Task { try? await start() } }
         let replayed = await ClaudeTranslator.replayed(Array(messages[...before]), folder: options.folder, sessionId: sessionId)
         translator.adopt(replayed.carried)
         earlierFrom = found.earlier
@@ -1501,7 +1505,9 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     /// The process ends, saying nothing to the chat: the next `start()` launches it again.
-    private func end(reason: String) async {
+    /// `wholeTree`: what it started in groups of its own (background shells, monitors) ends
+    /// before this returns, not seconds after its exit.
+    private func end(reason: String, wholeTree: Bool = false) async {
         guard let session else { return }
         log.relaunch("claude", chat: sessionId, reason: reason)
         // Its shells, and the agents it ran, end with its process.
@@ -1511,7 +1517,8 @@ package final class ClaudeBackend: ChatBackend {
         pump?.cancel()
         pump = nil
         self.session = nil
-        await session.close(awaitingExit: .seconds(2))
+        // Killed at 5 s if it hasn't ended by then (`StdioProcess.waitForExit`).
+        if wholeTree { _ = await session.close(waiting: .seconds(6)) } else { await session.close(awaitingExit: .seconds(2)) }
         await endOwnAgents()
         logExit(session)
     }
