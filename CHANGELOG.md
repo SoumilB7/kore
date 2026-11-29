@@ -34,6 +34,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   them, each with what it was doing and a tick, with All · None, Not now and Resume. It shows once,
   and replaces the line beside the tabs.
 
+- Closing the tab you're on takes you back to the tab you were on before it, as a browser does:
+  open a file from a chat, close it, and you're back in that chat. If that tab has closed or is in
+  a folded group, the tab beside it is chosen, as before.
+
 ### Removed
 - The "Set a timer" button after an answer that estimates how long something will take.
 
