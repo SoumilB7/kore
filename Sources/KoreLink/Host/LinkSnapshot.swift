@@ -252,6 +252,7 @@ enum LinkSnapshot {
             can: .init(send: sendable && !chat.accountRestartPending, stop: chat.isWorking), commands: commands(chat))
         made.background = background(chat)
         made.sessionId = chat.sessionId
+        made.device = Chat.boxAlias(chat)
         return made
     }
 

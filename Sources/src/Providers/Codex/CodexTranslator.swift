@@ -1013,8 +1013,11 @@ package final class CodexTranslator {
                         if first {
                             out.append(.userMessage(text: text, attachments: attachments, id: id))
                         } else {
-                            out.append(.messageQueued(id: item.id, text: text, attachments: attachments))
-                            out.append(.queuedMessage(id: item.id, .inTurn(after: previous)))
+                            // Under the id Kore steered it with, where the thread kept it: the one its
+                            // sender's record knows it by.
+                            let taken = item.raw["clientId"]?.string ?? item.id
+                            out.append(.messageQueued(id: taken, text: text, attachments: attachments))
+                            out.append(.queuedMessage(id: taken, .inTurn(after: previous)))
                         }
                     }
                 } else if item.type == "contextCompaction" {

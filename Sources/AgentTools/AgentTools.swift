@@ -323,11 +323,38 @@ package enum AgentTools {
     /// Kore's line for a call (its result, or a `bye`) as the agent reads it, the same from
     /// `kore mcp` on the Mac and from kore-host on a box: the command's data, or why not. Off, or
     /// turned off as it asked, says how the user turns Arsenal on (`inChat`: a chat's caller).
+    /// Reports a result carries (`reports`) follow its text as a note, a line each.
     package static func answer(_ line: Object, box: Bool, inChat: Bool = true) -> (ok: Bool, code: String?, text: String) {
-        if line["type"] as? String == "result", line["ok"] as? Bool == true { return (true, nil, text(line["data"] as? Object ?? [:])) }
+        if line["type"] as? String == "result", line["ok"] as? Bool == true { return (true, nil, withReports(text(line["data"] as? Object ?? [:]), line)) }
         let code = line["code"] as? String ?? "refused"
         let off = inChat && ["denied", "stopped"].contains(code)
-        return (false, code, off ? offLine(box: box) : line["message"] as? String ?? "Kore refused.")
+        return (false, code, withReports(off ? offLine(box: box) : line["message"] as? String ?? "Kore refused.", line))
+    }
+
+    /// The lines of the reports a result carries (`reports`, each with its `line`).
+    package static func reportLines(_ line: Object) -> [String] {
+        (line["reports"] as? [Object] ?? []).compactMap { $0["line"] as? String }.filter { !$0.isEmpty }
+    }
+
+    /// Between a result's text and its reports' note.
+    package static let reportsBreak = "\n\nReports: "
+
+    /// `text`, then the note of the reports `line` carries: "Reports: <line>", a line each.
+    package static func withReports(_ text: String, _ line: Object) -> String { withReports(text, reportLines(line)) }
+
+    package static func withReports(_ text: String, _ reports: [String]) -> String {
+        reports.isEmpty ? text : text + "\n\n" + reports.map { "Reports: " + $0 }.joined(separator: "\n")
+    }
+
+    /// The report lines in a text's note (`withReports`).
+    package static func reportLines(inNote text: String) -> [String] {
+        guard let at = text.range(of: reportsBreak) else { return [] }
+        return text[at.lowerBound...].split(separator: "\n").compactMap { $0.hasPrefix("Reports: ") ? String($0.dropFirst(9)) : nil }
+    }
+
+    /// A text read back without its reports' note (a box's call, whose data is the text).
+    package static func withoutReports(_ text: String) -> String {
+        text.range(of: reportsBreak).map { String(text[..<$0.lowerBound]) } ?? text
     }
 
     /// A command's data as the agent reads it.

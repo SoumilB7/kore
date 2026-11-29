@@ -347,6 +347,7 @@ enum ChatPasting {
             case .success(let made):
                 done(transfer)
                 if made.chatId == nil { ChatCopyMarks.shared.set(made.provider, made.session, mark) }
+                ArsenalRecords.carry(from: clip.id, to: made.chatId ?? made.session)
                 land(made, title: title, rename: plan == .duplicate || made.provider == ProviderDescriptor.codex.id, at: target, in: workspace, after: after)
             }
         case .copyThenRemove:
@@ -360,6 +361,8 @@ enum ChatPasting {
                 return fail(failure.line, in: workspace, transfer: transfer)
             case .success(let made):
                 ChatClipboard.shared.taken()
+                // Its senders and chips go with it; the original's record with the original.
+                ArsenalRecords.carry(from: clip.id, to: made.chatId ?? made.session, move: true)
                 sourceChanged(clip)
                 land(made, title: clip.title, rename: made.provider == ProviderDescriptor.codex.id, at: target, in: workspace, after: after)
                 if let kept { return fail(kept.line, in: workspace, transfer: transfer) }

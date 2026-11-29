@@ -45,7 +45,8 @@ package final class ChatStatus {
         case .turnFinished, .exited:
             isRunning = false
         case .userMessage(let text, _, _):
-            if firstPrompt == nil, !text.isEmpty { firstPrompt = text }
+            // Kore's report words never title a chat.
+            if firstPrompt == nil, !text.isEmpty, !KoreReportWords.isKore(text) { firstPrompt = text }
         case .peerMessage:
             heardFrom = true
         case .replayed(let events):

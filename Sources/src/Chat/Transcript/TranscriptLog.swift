@@ -97,13 +97,18 @@ package final class TranscriptLog {
         package var source: String?
         /// Kore's own row, in no CLI's history: it can't be read back (`unloadPoint`).
         package var local = false
+        /// A message from another chat, or Kore's report (`MessageSender`); nil for the user's own.
+        package var sender: MessageSender?
+        /// A message taken into a running turn: the id it waited under (Kore's while live, the
+        /// CLI's in a replay), which its sender's record knows it by.
+        package var takenID: String?
 
         package static func == (a: Self, b: Self) -> Bool {
             a.id == b.id && a.kind == b.kind && a.text == b.text && a.result == b.result && a.done == b.done
                 && a.isError == b.isError && a.stopped == b.stopped && a.toolName == b.toolName && a.from == b.from
                 && a.mode == b.mode && a.modeLead == b.modeLead && a.warning == b.warning
                 && a.changes == b.changes && a.agent == b.agent && a.input == b.input && a.summary == b.summary
-                && a.duration == b.duration
+                && a.duration == b.duration && a.sender == b.sender
         }
     }
 
@@ -215,6 +220,64 @@ package final class TranscriptLog {
     package var retryDismissed: String?
 
     package var entries: [Entry] = []
+
+    /// A message's sender by an id it goes by, or, read back from history (`replayed`), by its
+    /// text (`Chat.arsenalRecord`): set on each message as it comes.
+    package var senderOf: ((_ id: String?, _ text: String, _ replayed: Bool) -> MessageSender?)?
+
+    /// The sender of a message known by `id`, else the report its text is in Kore's words.
+    func sender(_ id: String?, text: String) -> MessageSender? {
+        senderOf?(id, text, batching) ?? MessageSender.report(in: text)
+    }
+
+    /// A report given to the chat's agent with a tool's result: a chip here, in the running
+    /// turn's place (Kore's own row: no CLI message is made).
+    package func reportChip(_ report: MessageSender) {
+        guard let item = report.item else { return }
+        var entry = Entry(kind: .notice, text: item)
+        entry.sender = report
+        entry.turn = current
+        entry.local = true
+        append(entry)
+    }
+
+    /// Reports given earlier, back where they were given: after the message `anchor` names (or
+    /// in the turn `turn` names), at the end of its turn; before any message when it names none.
+    /// Ones already shown, or whose message isn't read in yet, aren't placed.
+    package func placeChips(_ chips: [ArsenalRecord.Chip]) {
+        for chip in chips {
+            guard let item = chip.report.item,
+                !entries.contains(where: { $0.kind == .notice && $0.sender == chip.report && $0.text == item })
+            else { continue }
+            var at: Int?
+            if let anchor = chip.anchor, let i = entries.lastIndex(where: { $0.source == anchor || $0.takenID == anchor }) {
+                at = i
+            } else if let turn = chip.turn, let i = entries.lastIndex(where: { $0.turn == turn }) {
+                at = i
+            } else if chip.anchor == nil, chip.turn == nil {
+                at = -1
+            }
+            guard var at else { continue }
+            let turn = at >= 0 ? entries[at].turn ?? turnAfter(at) : nil
+            at += 1
+            // To the end of that message's turn, past chips given before this one.
+            while at < entries.count {
+                let next = entries[at]
+                guard (turn != nil && next.turn == turn) || (next.kind == .notice && next.sender?.kind == .report) else { break }
+                at += 1
+            }
+            var entry = Entry(kind: .notice, text: item)
+            entry.sender = chip.report
+            entry.turn = turn
+            entry.local = true
+            if at < entries.count { insert(entry, at: at) } else { append(entry) }
+        }
+    }
+
+    /// The turn the message at `index` started: the next entry's, when it's in one.
+    private func turnAfter(_ index: Int) -> String? {
+        index + 1 < entries.count ? entries[index + 1].turn : nil
+    }
 
     package var position: [UUID: Int] = [:]
 
@@ -547,6 +610,7 @@ package final class TranscriptLog {
         if !batching { sentAt = Date() }
         var entry = Entry(kind: .user, text: text, attachments: attachments)
         entry.source = source
+        entry.sender = sender(source, text: text)
         if !attachments.isEmpty { view?.chips(attachments, for: entry.id, from: earlier) }
         append(entry)
         // Sending is drawn at once (the view scrolls to it).
@@ -695,7 +759,8 @@ package final class TranscriptLog {
     package var queued: [(id: String, entry: Entry)] = []
 
     package func messageQueued(id: String, text: String, attachments: [SentAttachment]) {
-        let entry = Entry(kind: .user, text: text, attachments: attachments)
+        var entry = Entry(kind: .user, text: text, attachments: attachments)
+        entry.sender = sender(id, text: text)
         if !attachments.isEmpty { view?.chips(attachments, for: entry.id, from: nil) }
         queued.append((id, entry))
         changed(at: entries.count - 1)
@@ -710,6 +775,8 @@ package final class TranscriptLog {
         case .inTurn(let after):
             entry.inTurn = true
             entry.turn = current
+            entry.takenID = id
+            if entry.sender == nil { entry.sender = sender(id, text: entry.text) }
             let anchor = after.flatMap { tools[$0] ?? blocks[$0] }.flatMap { position[$0] }
             // One taken at the same boundary before it stays first: the CLI's order, which is what
             // the model read (and the send order, as Kore sends one at a time).
@@ -719,6 +786,10 @@ package final class TranscriptLog {
         case .nextTurn:
             // Sent with Kore's id, which the CLI keeps (or its backend maps): a rollback finds it by it.
             user(entry.text, attachments: entry.attachments, source: id, chipsFrom: entry.id)
+            if let sender = entry.sender, let last = entries.indices.last, entries[last].sender == nil {
+                entries[last].sender = sender
+                changed(at: last)
+            }
         case .dropped:
             if !entry.attachments.isEmpty { view?.dropChips(entry.id) }
             changed(at: entries.count - 1)

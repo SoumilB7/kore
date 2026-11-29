@@ -32,23 +32,27 @@ enum MCPServer {
     static func call(_ name: String, _ arguments: Object) -> Object {
         guard let tool = AgentTools.tool(name) else { return MCPStdio.failure("No such tool: \(name).") }
         let args = AgentTools.arguments(tool, arguments)
+        var client: AgentClient?
         do {
-            let client = try AgentClient()
+            let made = try AgentClient()
+            client = made
             // As long as a box chat's call waits, less its link: a wait, a fork, a file.
-            client.timeout(AgentTools.answerWait(tool.command, args))
+            made.timeout(AgentTools.answerWait(tool.command, args))
             // Kore checks the tier too: this only says it in the agent's terms. At Off a chat is
             // welcomed for its own reminder alone; anything else says how Arsenal goes on.
-            let allowed = client.welcome["commands"] as? [String] ?? []
+            let allowed = made.welcome["commands"] as? [String] ?? []
             if !allowed.contains(tool.command) {
-                let tier = client.welcome["tier"] as? String ?? "off"
+                let tier = made.welcome["tier"] as? String ?? "off"
                 return MCPStdio.failure(tier == "off" ? AgentTools.offLine() : AgentTools.tierLine(tool.command, has: tier))
             }
-            return MCPStdio.success(AgentTools.text(try client.run(tool.command, args)))
+            // Reports waiting for this chat come with any result: a note after its text.
+            let data = try made.run(tool.command, args)
+            return MCPStdio.success(AgentTools.withReports(AgentTools.text(data), made.reports))
         } catch .unreachable {
             return MCPStdio.failure(unreachableLine)
         } catch .refused(let code, let message) {
             // As a box chat's call says it (`AgentTools.answer`).
-            return MCPStdio.failure(AgentTools.answer(["code": code, "message": message], box: false, inChat: inChat).text)
+            return MCPStdio.failure(AgentTools.withReports(AgentTools.answer(["code": code, "message": message], box: false, inChat: inChat).text, client?.reports ?? []))
         } catch .timedOut {
             return MCPStdio.failure(AgentTools.noAnswerLine)
         } catch {

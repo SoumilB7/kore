@@ -66,6 +66,10 @@ struct TranscriptActions {
     var rowPlaced: (String, CGRect) -> Void = { _, _ in }
     /// Opens a link clicked in the transcript: a file in a Kore tab (`Workspace.openLink`).
     var openLink: ((URL) -> Void)?
+    /// A sender tag's or report chip's click: that chat's tab to the front.
+    var showSender: (MessageSender) -> Void = { _ in }
+    /// The box the chat runs on (its alias); nil: this Mac. A sender elsewhere shows its device.
+    var device: String?
     var folder: URL?
     /// The chat's CLI, for its notices' words.
     var provider: ProviderDescriptor?
@@ -287,6 +291,12 @@ struct TimelineRow: View, Equatable {
         }
     }
 
+    /// The report a whisper on the timeline is (a report given with a tool's answer).
+    static func whisper(_ row: TranscriptStore.Row) -> MessageSender? {
+        guard case .entry(let e) = row, e.kind == .notice, e.isReportRow else { return nil }
+        return e.sender?.chips.first
+    }
+
     /// What pressing the row does, where its name and a click on its middle could differ:
     /// open or close it.
     private var press: (@MainActor () -> Void)? {
@@ -345,9 +355,11 @@ struct TimelineRow: View, Equatable {
             SpinnerRow(since: since, claude: claude, word: word, connection: connection, retry: actions.retry, stop: actions.stop)
         } else if let dot = item.dot {
             let rule = if case .rule = item.row { true } else { false }
+            let whisper = Self.whisper(item.row)
             TimelineItem(
-                dot: dot, above: item.above, below: item.below,
-                top: rule ? Space.xs : Layout.Timeline.itemPadding, bottom: rule ? 0 : Layout.Timeline.itemPadding
+                dot: whisper.map { .sender($0.glyph(seenFrom: actions.device)) } ?? dot, above: item.above, below: item.below,
+                top: rule ? Space.xs : whisper != nil ? Space.sm : Layout.Timeline.itemPadding,
+                bottom: rule ? 0 : whisper != nil ? Space.sm : Layout.Timeline.itemPadding
             ) {
                 if case .entry(let entry) = item.row, let messageActions = item.actions {
                     AnswerWithActions(entry: entry, messageActions: messageActions, actions: actions)
@@ -436,6 +448,8 @@ private struct EntryContent: View {
 
     var body: some View {
         switch entry.kind {
+        case _ where entry.isReportRow:
+            ReportChips(entry: entry, actions: actions)
         case .plan:
             PlanText(text: entry.text)
         case .notice where Chat.offeredRollback(entry.text):
@@ -511,6 +525,25 @@ struct MessageHeader: View {
     }
 
     var body: some View {
+        if entry.isReportRow {
+            // Kore's: chips in the flow, never a box: nothing pinned, no Copy / Fork.
+            if place == .row { report }
+        } else {
+            message
+        }
+    }
+
+    private var report: some View {
+        ReportChips(entry: entry, actions: actions)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { actions.messageMoved(entry.id.uuidString, $0) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TranscriptSelection.space)) } action: { actions.rowPlaced(entry.id.uuidString, $0) }
+            .onDisappear { actions.messageMoved(entry.id.uuidString, nil) }
+    }
+
+    /// The text the box shows: a lead the sender's tag already says left out.
+    private var shownText: String { MessageSender.shownText(entry.text, sender: entry.sender) }
+
+    private var message: some View {
         VStack(alignment: .leading, spacing: 0) {
             if entry.kind == .peer {
                 peer
@@ -596,13 +629,13 @@ struct MessageHeader: View {
 
     @ViewBuilder private var text: some View {
         if opened {
-            OpenedMessageText(text: entry.text, key: openKey, box: box) { open(false) }
+            OpenedMessageText(text: shownText, key: openKey, box: box) { open(false) }
                 .storyID(story.part(.open))
                 // Its texts are the text view's now: the clipped one's place is no text's.
                 .onAppear { if place == .row { selection?.textGone(entry.id, [0]) } }
         } else {
             MessageText(
-                text: entry.text, lines: shown,
+                text: shownText, lines: shown,
                 fade: place == .sticky ? MessageText.lineHeight : Size.collapseFade * Zoom.shared.scale,
                 // A user's message sits in its filled box; a peer's in an outline on the ground.
                 ground: entry.kind == .peer ? Theme.background : PanelStyle.userBox.fill ?? Theme.surface,
@@ -642,15 +675,27 @@ struct MessageHeader: View {
                 }
             }
             if !entry.text.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    text
-                    toggle
+                if let sender = entry.sender, sender.kind == .chat, place == .row {
+                    // Another chat's: its tag after the box's first line, or above it when narrow.
+                    TagBeside {
+                        userBox
+                        SenderTag(entry: entry, sender: sender, actions: actions)
+                    }
+                } else {
+                    userBox
                 }
-                .padding(Inset.userBox)
-                .panel(.userBox)
-                .modifier(OpenBox(on: opened, box: box))
             }
         }
+    }
+
+    private var userBox: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            text
+            toggle
+        }
+        .padding(Inset.userBox)
+        .panel(.userBox)
+        .modifier(OpenBox(on: opened, box: box))
     }
 
     /// "From Kore-fe  The first line of it… ›"; opened, the whole message.

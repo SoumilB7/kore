@@ -121,11 +121,13 @@ package final class AgentChannel {
     /// Opens or closes the socket to match the switch and the grants.
     package static func sync() {
         // A chat's work for another ends: that chat told, open and with its Arsenal on (`arsenalReportDone`).
-        Chat.arsenalReportSend = { to, _, line in
+        Chat.arsenalReportSend = { to, _, report in
             let id = to.uuidString
             guard AgentGrants.tier(chat: id) != .off, let sender = AgentReads.chatsByID()[id], sender.arsenal != nil else { return }
-            sender.arsenalReport(line)
+            sender.arsenalQueueReport(report)
         }
+        // A report's sender after a relaunch: the open chat its key names.
+        Chat.arsenalChat = { key in AgentReads.chatsByID().values.first { $0.arsenalSenderKey == key } }
         // A rollback cut turns of a chat (`Chat.afterRollback`): the tabs it opened in them stop
         // reporting to it and are no longer its; its asks from them end. Those still working go
         // back, for Stop them · Keep.
@@ -1024,7 +1026,7 @@ package final class AgentChannel {
                 self.fail(client, id, refusal.code, lead + refusal.text + (opened && refusal.code != .noChat ? " It's open as \(short) (kore_close closes it)." : ""))
             }
         }
-        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: reportTo) { taken in
+        let outcome = chat.arsenalSend(text, from: callerName(client), sender: callerSender(client), reportTo: reportTo) { taken in
             switch taken {
             case .success: answer(.success(queued ? "Queued: it goes when the turn running there ends." : "Sent."))
             case .failure(let error):
@@ -1346,6 +1348,14 @@ package final class AgentChannel {
         return "“\(title)” · \(AgentReads.short(chat))"
     }
 
+    /// The caller as a message's sender (its tag in the receiving chat); nil outside Kore.
+    private func callerSender(_ client: Client) -> MessageSender? {
+        guard let chat = client.chat, let own = AgentReads.chatsByID()[chat] else { return nil }
+        var sender = own.asSender
+        sender.name = Chat.senderName(AgentReads.title(own.title))
+        return sender
+    }
+
     /// A new chat in the caller's window, in front, at or below its mode; its first message, if given.
     /// A chat on a box opens it on that box, or with `place` `mac` in a window on this Mac; with
     /// `folder` (Act device), in that folder's window. `silent`: the tab in front stays.
@@ -1626,7 +1636,7 @@ package final class AgentChannel {
                 self.spentNew(fork, client)
                 var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.placed(fork, opened: true, args, client)
                 if let message {
-                    switch fork.arsenalSend(message, from: self.callerName(client), reportTo: self.reportTo(args, client)) {
+                    switch fork.arsenalSend(message, from: self.callerName(client), sender: self.callerSender(client), reportTo: self.reportTo(args, client)) {
                     case .success: said += " Sent."
                     case .failure(let refusal): said += " " + refusal.message
                     }
@@ -1886,8 +1896,36 @@ package final class AgentChannel {
 
     /// Encoded and masked on the channel's queue: a page of long rows costs the main thread
     /// nothing. Every line a caller gets comes through `encode`.
+    /// Every line to a caller. A result to a chat's agent carries the reports waiting for that
+    /// chat (`Chat.arsenalTakeReports`): given once, then chips in its transcript.
     private func send(_ client: Client, _ value: some Encodable & Sendable) {
-        client.send { Self.encode(value) }
+        guard let chat = callerChat(client), !chat.pendingReports.isEmpty else {
+            client.send { Self.encode(value) }
+            return
+        }
+        let line = Self.encode(value)
+        guard let carried = Self.carrying(line, reports: { chat.arsenalTakeReports() }) else {
+            client.send { line }
+            return
+        }
+        client.send { carried }
+    }
+
+    /// A report as a result carries it: its chat, how its work ended, its last line, and the line
+    /// the agent reads (`AgentTools.reportsNote`).
+    static func reportObject(_ report: MessageSender) -> [String: Any] {
+        var object: [String: Any] = ["name": report.name, "short": report.short, "outcome": report.outcome?.rawValue ?? "", "line": report.item ?? ""]
+        if let last = report.last { object["last"] = last }
+        return object
+    }
+
+    /// `line` with `reports` on it, when it's a result (nil otherwise, nothing taken).
+    static func carrying(_ line: Data, reports: () -> [MessageSender]) -> Data? {
+        guard var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], object["type"] as? String == "result" else { return nil }
+        let taken = reports()
+        guard !taken.isEmpty else { return nil }
+        object["reports"] = taken.map(Self.reportObject)
+        return try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])
     }
 
     nonisolated static func encode(_ value: some Encodable) -> Data { ArsenalRules.encode(value) }

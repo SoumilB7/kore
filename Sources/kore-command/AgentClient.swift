@@ -133,6 +133,9 @@ final class AgentClient: AgentCalls {
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
     }
 
+    /// The reports the last result carried (`AgentTools.reportLines`).
+    private(set) var reports: [String] = []
+
     /// Runs a command; its `data`, or the refusal.
     @discardableResult
     func run(_ command: String, _ args: Object = [:]) throws(Failure) -> Object {
@@ -144,6 +147,7 @@ final class AgentClient: AgentCalls {
             switch line["type"] as? String {
             case "bye": throw Self.refusal(line)
             case "result" where line["id"] as? String == id:
+                reports = AgentTools.reportLines(line)
                 guard line["ok"] as? Bool == true else { throw Self.refusal(line) }
                 return line["data"] as? Object ?? [:]
             default: continue

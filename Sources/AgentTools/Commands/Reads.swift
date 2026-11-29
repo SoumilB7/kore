@@ -24,8 +24,14 @@ package enum Reads {
         if let wanted = Own.usage[name], !Own.fits(name, options.positional) { return fail("kore \(name) \(wanted)", code: 2) }
         if let wanted = Drive.usage[name], !Drive.fits(name, options) { return fail("kore \(name) \(wanted)", code: 2) }
         if name == "remind", !Remind.fits(options) { return fail("kore remind \(Remind.usage)", code: 2) }
+        var made: (any AgentCalls)?
+        // Reports waiting for this chat came with the result: said after it, a line each.
+        defer {
+            if let reports = made?.reports, !reports.isEmpty { say(reports.map { "Reports: " + $0 }.joined(separator: "\n")) }
+        }
         do {
             let client = try connect()
+            made = client
             switch name {
             case "whoami": try whoami(client, options)
             case "caps": try caps(client, options)

@@ -550,6 +550,9 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     /// The chat's CLI session, once it has one (the id its History row has): a phone pins a chat
     /// by it, since a Mac's chat ids are new each launch. Omitted before the first turn.
     package var sessionId: String?
+    /// The box the chat runs on (its alias); omitted for a chat on the Mac. A message's sender on
+    /// another device shows that device after its name (`LinkSender.device`).
+    package var device: String?
 
     /// `last`'s longest, in characters.
     package static let lastCap = 120
@@ -686,11 +689,14 @@ package struct LinkEntry: Codable, Sendable, Equatable {
     package var agent: Agent?
     /// A user message's files (1.1).
     package var attachments: [LinkAttachment]?
+    /// A user message from another chat, or Kore's report of a chat's work (`MessageSender`):
+    /// absent for the user's own, and to a peer that doesn't know it.
+    package var sender: LinkSender?
 
     package init(
         id: String, kind: Kind, turn: String? = nil, text: String? = nil, doc: [Block]? = nil, textLen: Int, done: Bool,
         isError: Bool = false, stopped: Bool = false, inTurn: Bool = false, tool: Tool? = nil, changes: [Change]? = nil,
-        agent: Agent? = nil, attachments: [LinkAttachment]? = nil
+        agent: Agent? = nil, attachments: [LinkAttachment]? = nil, sender: LinkSender? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -706,6 +712,45 @@ package struct LinkEntry: Codable, Sendable, Equatable {
         self.changes = changes
         self.agent = agent
         self.attachments = attachments
+        self.sender = sender
+    }
+}
+
+/// Who a user message is from, on the wire: `kind` "chat" (a tag above the box) or "report"
+/// (Kore's: one-line chips in place of the box, one per report: this one's `outcome` and `last`,
+/// or a wake's `reports`). A notice row with a sender is a report given with a tool's result,
+/// drawn as its chip. `text` stays the message's own: `shown` is what the box shows, without a
+/// "From <name>:" lead the tag already says.
+package struct LinkSender: Codable, Sendable, Equatable {
+    package var kind: String
+    package var name: String
+    package var short: String
+    /// When it was sent, ms since 1970.
+    package var at: Double
+    /// "ended its turn", "stopped", "waiting on a card" or "its CLI ended".
+    package var outcome: String?
+    package var last: String?
+    package var shown: String?
+    package var reports: [LinkSender]?
+    /// The box the sending chat runs on (its alias, and its name); absent: the Mac. A phone shows
+    /// it after the name when the chat it shows is on another device.
+    package var device: String?
+    package var deviceName: String?
+
+    package init(
+        kind: String, name: String, short: String, at: Double, outcome: String? = nil, last: String? = nil, shown: String? = nil,
+        reports: [LinkSender]? = nil, device: String? = nil, deviceName: String? = nil
+    ) {
+        self.device = device
+        self.deviceName = deviceName
+        self.reports = reports
+        self.kind = kind
+        self.name = name
+        self.short = short
+        self.at = at
+        self.outcome = outcome
+        self.last = last
+        self.shown = shown
     }
 }
 

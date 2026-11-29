@@ -292,9 +292,9 @@ extension AgentChannelTests.NewFolderSilentTests {
         final class Reports { var lines: [String] = [] }
         let reports = Reports()
         let report = Chat.arsenalReportSend
-        Chat.arsenalReportSend = { to, from, line in
-            if to == rig.caller.id { reports.lines.append(line) }
-            report?(to, from, line)
+        Chat.arsenalReportSend = { to, from, sent in
+            if to == rig.caller.id, let item = sent.item { reports.lines.append(item) }
+            report?(to, from, sent)
         }
         defer { Chat.arsenalReportSend = report }
         let ask = try await said(rig, "chat.send", ["chat": short, "text": "a card please"])
@@ -303,7 +303,7 @@ extension AgentChannelTests.NewFolderSilentTests {
         let cards = try await said(rig, "cards.list", [:])
         #expect(cards.ok && (cards.data["cards"] as? [[String: Any]] ?? []).contains { $0["chat"] as? String == made.id.uuidString }, "\(cards)")
         #expect(await OpenBox.soon { !reports.lines.isEmpty })
-        #expect(reports.lines.first?.contains("(\(short)) finished your message · waiting on a card ·") == true, "\(reports.lines)")
+        #expect(reports.lines.first?.contains("(\(short)) waiting on a card · ") == true, "\(reports.lines)")
 
         // Stopped, then closed, by its id.
         let stopped = try await said(rig, "chat.stop", ["chat": short])

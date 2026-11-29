@@ -42,6 +42,8 @@ class ChatActivity : NodeActivity() {
     private var openTimeout: Job? = null
     private var loaded = false
     private var provider: String? = null
+    /** The box this chat runs on (its alias); null on the Mac: a sender elsewhere shows its device. */
+    private var device: String? = null
 
     private var menuButton: android.view.View? = null
     /** Asked for the earlier conversation; the row says so until the transcript grows. */
@@ -364,6 +366,7 @@ class ChatActivity : NodeActivity() {
         menuButton?.visibility = if (chat != null && (chat.containsKey("controls") || link.hasControl(snapshot))) View.VISIBLE else View.GONE
         val was = provider
         provider = chat?.str("provider") ?: provider
+        device = chat?.str("device")
         // A summary row names the CLI: drawn again if it only now became known.
         if (provider != was) adapter.notifyDataSetChanged()
         barTitle.text = chat?.str("title") ?: "Chat"
@@ -758,8 +761,38 @@ class ChatActivity : NodeActivity() {
          * The message, then each attachment: its thumbnail once the Mac sent it, else its name. An
          * image is marked with its ref ([ImageRef]): a tap on it opens it full screen.
          */
+        /**
+         * Kore's report of a chat's work (a whisper): a compact row per report, a wake's together on
+         * one ground. A tap opens that chat; a long press shows the whole line with its time.
+         */
+        private fun bindReports(v: TextView, e: JsonObject, sender: JsonObject) {
+            val id = e.str("id") ?: ""
+            val whole = id in openTools
+            v.text = Senders.reports(sender, device, whole, K.dim, K.faint, K.warn, K.err)
+            v.type(Type.Callout)
+            v.setTextColor(K.faint)
+            v.background = corners(Tone.l2 and 0x00FFFFFF or (0x80 shl 24), 10, 10, 10, 10)
+            v.setPadding(dp(10), dp(6), dp(10), dp(6))
+            v.maxLines = if (whole) Int.MAX_VALUE else Senders.count(sender)
+            v.ellipsize = if (whole) null else android.text.TextUtils.TruncateAt.END
+            v.contentDescription = Senders.spoken(sender, device)
+            (v.layoutParams as android.widget.FrameLayout.LayoutParams).apply {
+                width = ViewGroup.LayoutParams.WRAP_CONTENT; gravity = Gravity.START; leftMargin = dp(10)
+            }
+            Senders.chips(sender).firstOrNull()?.let { first -> v.setOnClickListener { openSender(first) } }
+            v.isLongClickable = true
+            v.setOnLongClickListener { if (!openTools.add(id)) openTools.remove(id); changed(id); true }
+        }
+
+        /** The chat a tag or a whisper names, opened: by its short id among the chats this phone knows. */
+        private fun openSender(sender: JsonObject) {
+            val short = sender.str("short") ?: return
+            val id = link?.snapshot?.value?.chatsById()?.keys?.firstOrNull { it.lowercase().startsWith(short) } ?: return
+            startActivity(android.content.Intent(this@ChatActivity, ChatActivity::class.java).putExtra("chat", id))
+        }
+
         private fun userText(e: JsonObject): CharSequence {
-            val text = e.str("text").orEmpty()
+            val text = e.obj("sender")?.str("shown") ?: e.str("text").orEmpty()
             val files = e.objs("attachments")
             if (files.isEmpty()) return text
             return android.text.SpannableStringBuilder(text).apply {
@@ -809,6 +842,8 @@ class ChatActivity : NodeActivity() {
         }
 
         private fun bind(v: TextView, e: JsonObject) {
+            val sender = e.obj("sender")
+            if (sender != null && sender.str("kind") == "report") { bindReports(v, e, sender); return }
             when (e.str("kind")) {
                 "user" -> {
                     v.text = userText(e)
@@ -816,6 +851,15 @@ class ChatActivity : NodeActivity() {
                     // The user bubble (spec §5): l2, radius 18 18 6 18, padding 9 × 14, at most 82 % of the column.
                     v.background = corners(Tone.l2, 18, 18, 6, 18)
                     v.setPadding(dp(14), dp(9), dp(14), dp(9))
+                    if (sender != null) {
+                        // Another chat's: its tag just above the box; a tap opens that chat, a long press says when.
+                        val tag = Senders.tagHeight(v.paint, v.textSize)
+                        v.text = Senders.tagged(userText(e), sender, device, K.faint, dp(4) + dp(9))
+                        v.background = android.graphics.drawable.LayerDrawable(arrayOf<android.graphics.drawable.Drawable>(corners(Tone.l2, 18, 18, 6, 18))).apply { setLayerInset(0, 0, tag + dp(4), 0, 0) }
+                        v.setPadding(dp(14), 0, dp(14), dp(9))
+                        v.contentDescription = "Sent by ${Senders.label(sender, device)}, ${Senders.time(sender)}"
+                        v.setOnClickListener { openSender(sender) }
+                    }
                     val column = (list.width - list.paddingLeft - list.paddingRight).takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
                     v.maxWidth = (column * 0.82f).toInt()
                     (v.layoutParams as android.widget.FrameLayout.LayoutParams).apply {

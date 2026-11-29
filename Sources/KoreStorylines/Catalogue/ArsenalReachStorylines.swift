@@ -294,7 +294,7 @@ final class ArsenalAskLive: Storyline {
                 let chat = try story.activeChat()
                 let rows = story.app.chat?.rows ?? []
                 return chat !== (try AgentCast.of(story).chat("a")) && chat.provider.id == "codex" && chat.arsenal == nil
-                    && chat.storyModel == "gpt-6-luna" && rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") }
+                    && chat.storyModel == "gpt-6-luna" && rows.contains { $0.kind == "user" && $0.sender != nil }
                     && rows.contains { $0.kind == "user" && $0.text.lowercased().contains("paragraph") }
             },
             Do("stop it there; note what each chat said") { story in

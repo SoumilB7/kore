@@ -250,6 +250,14 @@ extension StoryID {
     package enum Transcript {
         /// `.part(.copy)` and `.part(.fork)` on both.
         package static func user(_ entry: UUID) -> StoryID { StoryID(.transcript, "user", key: entry.uuidString) }
+        /// A message's sender tag (a message from another chat): a press shows that chat's tab.
+        package static func sender(_ entry: UUID) -> StoryID { StoryID(.transcript, "sender", key: entry.uuidString) }
+        /// A report's chip, by its row's entry and its place among that row's chips (a wake's several).
+        package static func report(_ entry: UUID, _ index: Int) -> StoryID { StoryID(.transcript, "report", key: "\(entry.uuidString)/\(index)") }
+        /// The tag at the start of the rail's card, for another chat's message.
+        package static let railTag = StoryID(.transcript, "railTag")
+        /// A wake's reports, one group.
+        package static func reports(_ entry: UUID) -> StoryID { StoryID(.transcript, "reports", key: entry.uuidString) }
         /// An image or file chip on a sent message, by its name; right-click opens its menu.
         package static func attachment(_ name: String) -> StoryID { StoryID(.transcript, "attachment", key: name) }
         package static func answer(_ entry: UUID) -> StoryID { StoryID(.transcript, "answer", key: entry.uuidString) }

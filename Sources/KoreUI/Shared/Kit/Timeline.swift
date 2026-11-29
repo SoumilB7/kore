@@ -9,6 +9,8 @@ enum TimelineDot: Equatable {
     case agent(index: Int, name: String, status: AgentAvatar.Status, waiting: Bool, background: Bool)
     /// A mode's icon in place of the dot (an agent's mode change, look.md §8).
     case mode(ModeMark)
+    /// A whisper's sender glyph (a report on the timeline): the line runs through it.
+    case sender(String)
     case none
 }
 
@@ -54,6 +56,7 @@ struct TimelineItem<Content: View>: View {
     /// An avatar is bigger than the dot; it centres where the dot would sit.
     private var dotInset: CGFloat {
         if case .agent = dot { return (AgentAvatar.Place.timeline.box - T.dot) / 2 }
+        if case .sender = dot { return (TimelineDotView.senderGlyph - T.dot) / 2 }
         return 0
     }
 }
@@ -75,6 +78,9 @@ struct TimelineLine: Shape {
 struct TimelineDotView: View {
     let dot: TimelineDot
 
+    /// A whisper's glyph box, centred where the dot would sit.
+    static var senderGlyph: CGFloat { 12 * Zoom.shared.scale }
+
     var body: some View {
         switch dot {
         case .agent(let index, let name, let status, let waiting, let background):
@@ -83,6 +89,12 @@ struct TimelineDotView: View {
             BlinkingDot()
         case .mode(let mark):
             mark.icon(Size.modeItemIcon).foregroundStyle(mark.tint ?? Theme.dot)
+        case .sender(let glyph):
+            Image(systemName: glyph)
+                .font(.system(size: 9 * Zoom.shared.scale))
+                .foregroundStyle(Theme.tertiary)
+                .frame(width: Self.senderGlyph, height: Self.senderGlyph)
+                .background(Theme.background)
         default:
             Circle().fill(color).frame(width: Layout.Timeline.dot, height: Layout.Timeline.dot)
         }

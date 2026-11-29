@@ -351,7 +351,7 @@ public final class ChatTextIndex: @unchecked Sendable {
             return nil
         }
         guard type == "user" else { return words }
-        if entry["isMeta"] as? Bool == true || ClaudeHistory.stopMarkers.contains(words) || words.hasPrefix("<") { return nil }
+        if entry["isMeta"] as? Bool == true || ClaudeHistory.stopMarkers.contains(words) || words.hasPrefix("<") || KoreReportWords.isKore(words) { return nil }
         return words
     }
 
@@ -359,7 +359,7 @@ public final class ChatTextIndex: @unchecked Sendable {
         guard let item = entry["payload"] as? [String: Any], let blocks = item["content"] as? [[String: Any]] else { return nil }
         let texts = blocks.compactMap { $0["text"] as? String }
         guard item["role"] as? String == "user" else { return texts.joined(separator: "\n") }
-        let prompt = texts.filter { !CodexRolloutFormat.isContext($0) }
+        let prompt = texts.filter { !CodexRolloutFormat.isContext($0) && !KoreReportWords.isKore($0) }
         return prompt.isEmpty ? nil : prompt.joined(separator: "\n")
     }
 

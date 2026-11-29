@@ -40,10 +40,10 @@ private func chat(_ story: StoryContext, _ id: String) -> Chat? {
     story.app.workspace?.tabs.compactMap(\.chat).first { short($0) == id }
 }
 
-/// Kore's done notes a has had: "… finished your message · done …".
+/// Kore's reports a has had: its whispers (each one a chip, however they came).
 @MainActor
 private func doneNotes(_ story: StoryContext) throws -> Int {
-    try AgentCast.of(story).chat("a").transcript.entries.filter { $0.text.contains("finished your message") }.count
+    try AgentCast.of(story).chat("a").storyReportChips.count
 }
 
 /// Tabs an agent opens kept tidy, like its sub-agents (the owner via Kore-main, 2026-11-30): a chat

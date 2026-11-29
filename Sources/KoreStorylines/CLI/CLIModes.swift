@@ -1,6 +1,7 @@
 import Foundation
 import KoreCore
 import KoreUI
+import src
 
 /// How a storyline run's chats reach a CLI (plan §5), and what keeps the run off the owner's
 /// files: Kore's turn-change logs, Codex's home and Claude's store all live in the run's scratch
@@ -59,6 +60,8 @@ package final class CLIModes {
             support: run.appendingPathComponent("usage"), caches: run.appendingPathComponent("usage-index"),
             claudeProjects: claudeStore.appendingPathComponent("projects"), codexSessions: codexHome.appendingPathComponent("sessions"))
         HandoffRecords.root.value = run.appendingPathComponent("handoffs")
+        // Who sent each chat's messages, kept in the run's folder: a reopened chat shows them again.
+        ArsenalRecords.root.value = run.appendingPathComponent("arsenal-messages")
         switch mode {
         case .scripted:
             ScriptedWorld.shared.install()
@@ -136,6 +139,7 @@ package final class CLIModes {
         FileRestore.trasher.value = nil
         UsagePaths.host.value = nil
         HandoffRecords.root.value = nil
+        ArsenalRecords.root.value = nil
         HandoffWriters.standIns.value = [:]
     }
 }

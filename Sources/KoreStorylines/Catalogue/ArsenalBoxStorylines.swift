@@ -89,6 +89,13 @@ final class ArsenalBoxChat: ChatStoryline {
                 guard let kept = box(story).talked.last, let chat = boxChat(box(story), made.short) else { return false }
                 return box(story).talked.count == 1 && kept.model == "haiku" && kept.mode == chat.controls.mode
             },
+            // Its message from a, a chat on the Mac: tagged with a's name and the Mac.
+            Expect("the box chat's message tagged “<a> · Mac”", timeout: .seconds(10), found: { story in
+                boxChat(box(story), made.short)?.storySenderTags.map(\.label).joined(separator: " | ") ?? "no box chat"
+            }) { story in
+                let a = try AgentCast.of(story).chat("a")
+                return boxChat(box(story), made.short)?.storySenderTags.map(\.label) == ["\(Chat.senderName(a.title)) · Mac"]
+            },
             BoxStep("Snapshot the box window") { story in
                 try await story.idle()
                 guard let window = try box(story).workspace().window, let png = snapshot(window) else { throw StoryFailure.other("no box window to snapshot") }
@@ -150,7 +157,7 @@ final class ArsenalBoxChat: ChatStoryline {
 }
 
 /// A chat on a box that stops on a permission card: the chat that opened it is told (Kore's
-/// report, "finished your message · waiting on a card"), kore_pending lists the card, and
+/// whisper, "<chat> · <box> waiting on a card"), kore_pending lists the card, and
 /// kore_stop ends its turn.
 final class ArsenalBoxCard: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
@@ -163,9 +170,8 @@ final class ArsenalBoxCard: ChatStoryline {
         let box: @MainActor @Sendable (StoryContext) -> ScriptedDriveBox = { driveBox($0, spec) }
         let name = { NodeNames.name(spec.alias) }
         let made = BoxMade()
-        let reports = { (story: StoryContext) in
-            try AgentCast.of(story).chat("a").transcript.entries.map(\.text).filter { $0.contains("finished your message") }
-        }
+        // a's whispers: each report's chat, outcome and device.
+        let reports = { (story: StoryContext) in try AgentCast.of(story).chat("a").storyReportChips.map { "\($0.short) \($0.outcome ?? "") @\($0.device ?? "mac")" } }
         return super.steps() + [
             Do("a's chat, at a socket of this run's, Arsenal at Act device") { story in try deviceCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
@@ -183,7 +189,8 @@ final class ArsenalBoxCard: ChatStoryline {
             Expect("a has Kore's report: waiting on a card", timeout: .seconds(15), found: { story in
                 (try? reports(story))?.joined(separator: " | ") ?? ""
             }) { story in
-                try reports(story).contains { $0.contains("(\(made.short)) finished your message · waiting on a card") }
+                // The box chat's report: its device (the box) said on the whisper.
+                try reports(story).contains { $0 == "\(made.short) waiting on a card @\(spec.alias)" }
             },
 
             // Listed among the cards.

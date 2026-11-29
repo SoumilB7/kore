@@ -1589,7 +1589,7 @@ private struct BandInset: ViewModifier {
 
         var body: some View {
             if let section = sections.last(where: { $0.header.map { tracker.stuck.contains($0.id.uuidString) } == true }),
-                let header = section.header
+                let header = section.header, header.isOwners
             {
                 PinnedBand(entry: header, open: section.headerOpen, actions: reveal, tracker: tracker)
             }
@@ -1618,7 +1618,7 @@ private struct TimelineSection: View, Equatable {
                 TimelineRow(item: item, actions: actions).equatable()
             }
         } header: {
-            if let header {
+            if let header, header.isOwners {
                 StickyMessage(entry: header, open: open, actions: reveal, tracker: sticky, magnified: sticky.magnified).equatable()
             }
         }

@@ -297,6 +297,7 @@ package final class Workspace {
     @ObservationIgnored private var restoredChats: Set<ObjectIdentifier> = []
 
     init(folder: URL, restore: Bool = true, box: BoxBinding? = nil) {
+        Self.keepsSenders()
         self.folder = folder
         self.box = box
         identity = FolderIdentity(folder)

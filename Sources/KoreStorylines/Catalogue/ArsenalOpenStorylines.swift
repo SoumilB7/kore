@@ -157,8 +157,8 @@ final class ArsenalSendWake: ChatStoryline {
                 let shown = try story.activeChat()
                 return shown.sessionId == story.stash(Past.self) { Past() }.session && shown.arsenal == nil
             },
-            Expect.rows("the woken chat has the message, and who sent it") { rows in
-                rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") } && rows.contains { $0.kind == "user" && $0.text == "wake up" }
+            Expect.rows("the woken chat has the message, tagged with who sent it") { rows in
+                !rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") } && rows.contains { $0.kind == "user" && $0.text == "wake up" && $0.sender != nil }
             },
             // Open now: by its session id, as to any open chat. The scripted CLI's ids share their
             // start, so the start alone names several: refused with each, nothing sent.

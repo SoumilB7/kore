@@ -24,7 +24,7 @@ extension Chat {
             guard let start = await forkStart(after: last) else { return .failure(.init("Couldn't fork it: the chat says why.")) }
             return .success((start, ""))
         }
-        let messages = entries.filter { ($0.kind == .user || $0.kind == .peer) && !$0.inTurn }
+        let messages = entries.filter { ($0.kind == .user || $0.kind == .peer) && !$0.inTurn && $0.isTurnMessage }
         let wanted = ref.lowercased()
         let found = messages.first { $0.id.uuidString.lowercased() == wanted || $0.text.lowercased() == wanted }
             ?? { let parts = messages.filter { $0.text.lowercased().contains(wanted) }; return parts.count == 1 ? parts[0] : nil }()

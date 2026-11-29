@@ -359,7 +359,7 @@ package final class TranscriptStore {
     }
 
     /// The chat's first message: nothing comes before it to roll back to.
-    private var firstMessage: UUID? { hasUnloaded ? nil : entries.first { $0.kind == .user || $0.kind == .peer }?.id }
+    private var firstMessage: UUID? { hasUnloaded ? nil : entries.first { ($0.kind == .user || $0.kind == .peer) && $0.isTurnMessage }?.id }
 
     struct MessageActions: Equatable {
         /// Always shown (the chat's newest finished answer); otherwise only under the pointer.
@@ -1000,11 +1000,12 @@ package final class TranscriptStore {
     }
 
     private func updateMarks() {
-        let earlier = (0..<earlierMarks.count).map { MessageMark(place: .earlier($0)) }
+        let earlier = earlierMarks.indices.filter { !KoreReportWords.isKore(earlierMarks[$0].text) }.map { MessageMark(place: .earlier($0)) }
         // Not what another session or a notice sent as a message: `<…>` isn't the user's.
-        let held = entries[..<windowStartIndex].filter { $0.kind == .user && !$0.text.hasPrefix("<") }.map { MessageMark(place: .held($0.id)) }
+        // Nor Kore's own (a report, a wake: `isTurnMessage`).
+        let held = entries[..<windowStartIndex].filter { $0.kind == .user && !$0.text.hasPrefix("<") && $0.isTurnMessage }.map { MessageMark(place: .held($0.id)) }
         let built = sections.compactMap { section in
-            section.header.map { $0.kind == .user && !$0.text.hasPrefix("<") } == true ? MessageMark(place: .built(section: section.id)) : nil
+            section.header.map { $0.kind == .user && !$0.text.hasPrefix("<") && $0.isTurnMessage } == true ? MessageMark(place: .built(section: section.id)) : nil
         }
         let marks = earlier + held + built
         if marks != messageMarks { messageMarks = marks }
@@ -1027,9 +1028,9 @@ package final class TranscriptStore {
     /// The message whose turn last says `query`, in what the store holds.
     func message(saying query: String) -> UUID? {
         guard let hit = entries.lastIndex(where: {
-            ($0.kind == .user || $0.kind == .answer) && $0.text.range(of: query, options: .caseInsensitive) != nil
+            ($0.kind == .user || $0.kind == .answer) && $0.isTurnMessage && $0.text.range(of: query, options: .caseInsensitive) != nil
         }) else { return nil }
-        return entries[...hit].last { $0.kind == .user || $0.kind == .peer }?.id
+        return entries[...hit].last { ($0.kind == .user || $0.kind == .peer) && $0.isTurnMessage }?.id
     }
 
     /// Builds the window from `entry` on, keeping all the turns after it.
@@ -1053,15 +1054,18 @@ package final class TranscriptStore {
     /// The oldest user message held.
     var firstUserMessage: UUID? { entries.first { $0.kind == .user }?.id }
 
-    /// A message's words, and the answer its turn ended on, for the scroller's card.
-    func messagePreview(_ section: String) -> (message: String, answer: String?)? {
+    /// A message's words (as its box shows them), the answer its turn ended on, and another
+    /// chat's sender (its tag starts the card), for the scroller's card.
+    func messagePreview(_ section: String) -> (message: String, answer: String?, sender: MessageSender?)? {
         guard let id = UUID(uuidString: String(section.dropFirst(2))), let at = position[id] else { return nil }
         var answer: String?
         for entry in entries[(at + 1)...] {
-            if entry.kind == .user && !entry.inTurn { break }
+            if entry.kind == .user && !entry.inTurn && entry.isTurnMessage { break }
             if entry.kind == .answer, !entry.text.isEmpty { answer = entry.text }
         }
-        return (entries[at].text, answer)
+        let message = entries[at]
+        let sender = message.sentBy == .chat ? message.sender : nil
+        return (MessageSender.shownText(message.text, sender: sender), answer, sender)
     }
 
     package func earlierHistory(_ available: Bool) {
@@ -1290,9 +1294,10 @@ package final class TranscriptStore {
     }
 
     /// The owner's messages with text, oldest first, the waiting ones last: what ↑ in an empty
-    /// composer brings back (`ComposerView.recall`).
+    /// composer brings back (`ComposerView.recall`). Not another chat's, nor Kore's (`isOwners`).
     var sentMessages: [String] {
-        ((hasUnloaded ? earlierMarks.map(\.text) : []) + entries.lazy.filter { $0.kind == .user }.map(\.text) + queued.map(\.entry.text))
+        ((hasUnloaded ? earlierMarks.map(\.text).filter { !KoreReportWords.isKore($0) } : [])
+            + entries.lazy.filter { $0.kind == .user && $0.isOwners }.map(\.text) + queued.filter { $0.entry.isOwners }.map(\.entry.text))
             .filter { !$0.allSatisfy(\.isWhitespace) }
     }
 
@@ -1438,7 +1443,7 @@ package final class TranscriptStore {
 
     /// The message whose turn still runs: it can't be forked from yet.
     private var runningMessage: UUID? {
-        turnIsOpen ? entries.last(where: { ($0.kind == .user && !$0.inTurn) || $0.kind == .peer })?.id : nil
+        turnIsOpen ? entries.last(where: { (($0.kind == .user && !$0.inTurn) || $0.kind == .peer) && $0.isTurnMessage })?.id : nil
     }
 
     /// The window's sections built from the entries as they are now, none kept: what the
@@ -1463,7 +1468,8 @@ package final class TranscriptStore {
         touchesDirty = true
     }
 
-    /// Splits rows at each user or peer message, and places them on the timeline.
+    /// Splits rows at each user or peer message, and places them on the timeline. Kore's wake
+    /// isn't one: its whispers sit in the turn above, under the user's last message.
     private static func sections(
         _ rows: [Row], open: Set<String>, actions: [String: MessageActions] = [:], running: UUID? = nil, first: UUID? = nil
     ) -> [Section] {
@@ -1480,7 +1486,9 @@ package final class TranscriptStore {
             let items = run.indices.map { i in
                 let id = run[i].id
                 let rowActions: MessageActions? =
-                    if case .message(let e, _, _) = run[i] { MessageActions(always: false, canFork: e.id != running, canRollBack: e.id != first && !e.inTurn) }
+                    if case .message(let e, _, _) = run[i] {
+                        MessageActions(always: false, canFork: e.id != running && e.isTurnMessage, canRollBack: e.id != first && !e.inTurn && e.isTurnMessage)
+                    }
                     else { actions[id] }
                 return Item(
                     row: run[i], dot: dots[i],
@@ -1499,7 +1507,7 @@ package final class TranscriptStore {
             sections.append(Section(id: partID, header: partHeader, headerOpen: partOpen, items: Array(items[from...]), turn: header?.id))
         }
         for row in rows {
-            if case .entry(let e) = row, (e.kind == .user && !e.inTurn) || e.kind == .peer {
+            if case .entry(let e) = row, (e.kind == .user && !e.inTurn) || e.kind == .peer, e.isTurnMessage {
                 flush()
                 header = e
                 id = "s-" + e.id.uuidString
@@ -1528,7 +1536,9 @@ package final class TranscriptStore {
         case .entry(let e):
             switch e.kind {
             case .answer, .plan: return .plain
-            case .notice: return e.isError ? .failure : e.warning ? .warning : .plain
+            // A whisper given with a tool's answer: its sender's glyph in place of the dot (the
+            // view says which, by the chat's device); a wake's group isn't on the timeline.
+            case .notice: return e.isReportRow ? .sender("") : e.isError ? .failure : e.warning ? .warning : .plain
             case .mode: return e.modeLead == nil ? nil : e.mode.map { .mode($0) }
             default: return nil
             }
@@ -1753,7 +1763,7 @@ package final class TranscriptStore {
 
     /// Never hidden in a fold: plans, peer messages, errors.
     private static func pinned(_ e: Entry) -> Bool {
-        e.kind == .plan || e.kind == .peer || e.kind == .user || (e.kind == .notice && e.isError)
+        e.kind == .plan || e.kind == .peer || e.kind == .user || (e.kind == .notice && (e.isError || e.isReportRow))
     }
 
     private func row(_ entry: Entry) -> Row {

@@ -547,6 +547,8 @@ extension TranscriptActions {
         // Held by the chat's selection: neither the chat nor the window is kept by it.
         let folder = chat.folder
         actions.openLink = { [weak workspace] in workspace?.openLink($0, from: folder) }
+        actions.showSender = { Workspace.showSender($0) }
+        actions.device = (chat.services as? BoxChatServices)?.connection.alias
         actions.folder = chat.folder
         actions.provider = chat.provider
         actions.signIn = { chat.signInAgain() }

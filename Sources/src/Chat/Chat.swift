@@ -148,7 +148,19 @@ package final class Chat: Identifiable {
     @ObservationIgnored package var alwaysAllowed = false
     /// The chat whose message this one took last, told once its work on it ends (`arsenalReportDone`):
     /// nil after a message from the owner, or from a chat that asked for no report.
-    @ObservationIgnored package var arsenalReportTo: UUID?
+    /// Its key is kept in the chat's record (`ArsenalRecord.reportTo`) too, for after a relaunch.
+    @ObservationIgnored package var arsenalReportTo: UUID? {
+        didSet { if arsenalReportTo == nil { keepReportTo(nil) } }
+    }
+    /// Its messages' senders and its report-to key (`arsenalRecord`), and the key it was read under.
+    @ObservationIgnored var arsenalRecordKept = ArsenalRecord()
+    @ObservationIgnored var arsenalRecordRead: String?
+    /// The message from another chat sent last, not queued: the next turn the CLI starts is its own.
+    @ObservationIgnored var arsenalAwaitingTurn: String?
+    /// The record a fork's history takes its senders from (its original's key), until it's read in.
+    @ObservationIgnored var arsenalOrigin: String?
+    /// A wake for waiting reports is on its way (`arsenalWakeSoon`).
+    @ObservationIgnored var arsenalWakeDue = false
     /// The chat whose agent opened this tab, and in which of its turns (`ArsenalOpener`): nil once
     /// the user takes it over. Its window keeps it with the tab (`onOpenerChanged`).
     @ObservationIgnored package var opener: ArsenalOpener? {
@@ -250,6 +262,8 @@ package final class Chat: Identifiable {
         if fork != nil { status.name = session?.title }
         transcriptView.providerName = provider.name
         transcriptView.chatID = { [weak self] in self?.sessionId }
+        arsenalOrigin = fork?.from
+        wireSenders(transcriptView)
         transcriptView.provider = provider
         services.register(self)
         if let imported = self.imported {
@@ -288,6 +302,8 @@ package final class Chat: Identifiable {
     /// The id the folder's history lists it under: its session's, or a fork's own before its
     /// CLI names one (`KoreForks`).
     package var listedId: String? { sessionId ?? fork?.id }
+    /// The session it was reopened from (History, a restored tab), before its CLI says its own.
+    var resumedId: String? { fork == nil ? resume?.id : nil }
     package var resumed: Bool { status.resumed }
     package var hasConversation: Bool { status.hasConversation }
     package var title: String { status.title(fallback: provider.name) }
@@ -408,6 +424,7 @@ package final class Chat: Identifiable {
         let wasRunning = status.isRunning
         defer {
             arsenalReportDone(event, wasRunning: wasRunning)
+            arsenalWakeIfDue(event)
             arsenalArchiveDone(event)
         }
         if own { ownTap?(event) }
@@ -428,6 +445,7 @@ package final class Chat: Identifiable {
         }
         if case .replayed = event { showImported(in: transcriptView) }
         transcriptView.apply(event, preserving: backend?.observedAgents ?? [])
+        arsenalRecordSaw(event)
         commands.apply(event)
         noteSinceReplay(event)
         if case .replayed = event, let original = forkedFrom {
@@ -537,8 +555,10 @@ package final class Chat: Identifiable {
         store.providerName = transcriptView.providerName
         store.chatID = transcriptView.chatID
         store.provider = transcriptView.provider
+        wireSenders(store)
         showImported(in: store)
         store.apply(.replayed(events))
+        arsenalReadIn(store)
         if backend?.historiesWhole != true { for event in sinceReplay ?? [] { store.apply(event) } }
         if let since = transcriptView.pendingSendSince { store.sending(true, at: since) }
         transcriptView = store
@@ -1178,10 +1198,11 @@ package final class Chat: Identifiable {
     /// `note`: a line its agent reads with this message only (`noteNextTurn`), never shown: an
     /// Arsenal ask's how-to-answer. `done`: once the CLI has it (whether a turn is under way), or
     /// why it didn't go (the CLI didn't start, the chat closed first); a message held for a
-    /// compaction, or a /compact, is done at once.
+    /// compaction, or a /compact, is done at once. `id`: the id it goes under (its row's and its
+    /// CLI's), when the caller needs to know it.
     @discardableResult
     package func sendFromLink(
-        _ text: String, files: [URL] = [], note: String? = nil, giveBack: Bool = true,
+        _ text: String, files: [URL] = [], note: String? = nil, giveBack: Bool = true, id: String? = nil,
         started: (@MainActor (Error?) -> Void)? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) -> Bool {
         guard !closed, !accountRestartPending else { return false }
@@ -1204,7 +1225,7 @@ package final class Chat: Identifiable {
         // During a compaction a phone's message waits for it, shown queued, as the composer's does.
         if context.compacting {
             guard !sent.isEmpty || Self.compactCommand(text) == nil else { return false }
-            holdForCompaction(text, sent)
+            holdForCompaction(text, sent, id: id)
             done?(.success(true))
             return true
         }
@@ -1216,7 +1237,7 @@ package final class Chat: Identifiable {
             return true
         }
         cancelContinue()
-        deliver(text, sent, note: note, giveBack: giveBack, started: started, done: done)
+        deliver(text, sent, id: id, note: note, giveBack: giveBack, started: started, done: done)
         return true
     }
 
@@ -1754,11 +1775,11 @@ package final class Chat: Identifiable {
     @ObservationIgnored private var heldForCompaction: [(id: String, text: String, files: [Attachment])] = []
 
     /// A message sent during a compaction: it waits, shown queued, and goes as the compaction ends.
-    private func holdForCompaction(_ text: String, _ sent: [Attachment]) {
+    private func holdForCompaction(_ text: String, _ sent: [Attachment], id given: String? = nil) {
         cancelContinue()
         // The owner said something: it goes instead of Kore's own "Continue".
         continueAfterCompaction = false
-        let id = UUID().uuidString.lowercased()
+        let id = given ?? UUID().uuidString.lowercased()
         heldForCompaction.append((id, text, sent))
         let message = ChatEvent.messageQueued(id: id, text: text, attachments: sent.map(SentAttachment.init))
         if awaitingHistory { hold(message) } else { dispatch(message) }
@@ -1791,7 +1812,11 @@ package final class Chat: Identifiable {
     /// Takes this chat back to before a user message: it and everything after it go, and it
     /// returns to the composer, with its files. A peer's message goes the same way, but its words
     /// aren't the owner's to send again. Files on disk stay as they are.
-    package func rollBack(_ entry: TranscriptLog.Entry) { rollBack(to: entry, giveBack: entry.kind == .user) }
+    /// Never to Kore's own message (a report, a wake): it's no turn of the owner's or another chat's.
+    package func rollBack(_ entry: TranscriptLog.Entry) {
+        guard entry.isTurnMessage else { return }
+        rollBack(to: entry, giveBack: entry.kind == .user)
+    }
 
     /// Takes this chat back to this answer: what came after its turn goes.
     package func rollBack(after answer: TranscriptLog.Entry) {
@@ -1946,6 +1971,7 @@ package final class Chat: Identifiable {
             let page = await backend.earlier()
             // Not read (its CLI didn't start): what left memory is still there to ask for.
             transcriptView.prepend(page?.events ?? [], more: page?.more ?? transcriptView.mayHaveLeft)
+            transcriptView.log.placeChips(arsenalRecord.chips)
         }
     }
 
@@ -1955,6 +1981,7 @@ package final class Chat: Identifiable {
         transcriptView.startLoadingEarlier()
         let page = await connect().earlier(turns: turns)
         transcriptView.prepend(page?.events ?? [], more: page?.more ?? transcriptView.mayHaveLeft)
+        transcriptView.log.placeChips(arsenalRecord.chips)
     }
 
     /// The user's messages not loaded yet, for the message scroller.

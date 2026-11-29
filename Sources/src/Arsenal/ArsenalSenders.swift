@@ -1,0 +1,290 @@
+import Foundation
+import KoreCore
+
+/// A chat's Arsenal messages and reports, kept in its record (`ArsenalRecord`): a message's
+/// sender bound as it's sent, under Kore's id for it, then under its CLI's id once known (a
+/// Codex turn's id names its first message in a replay); one read back under an id Kore never
+/// saw, by its text. Reports for this chat wait in its record until its agent takes them with a
+/// tool's result (`arsenalTakeReports`), or, the chat idle, one wake message carries them all.
+extension Chat {
+    /// A box chat's id on the Mac (KoreUI's `BoxChatServices`); nil for any other chat.
+    @MainActor package static var boxKey: (Chat) -> String? = { _ in nil }
+
+    /// The box a box chat runs on (its alias); nil for a chat on this Mac.
+    @MainActor package static var boxAlias: (Chat) -> String? = { _ in nil }
+
+    /// What names this chat as a sender across a relaunch: a box chat's id, else its CLI
+    /// session's (its History id), else this run's id (`Workspace.openerKey`).
+    package var arsenalSenderKey: String { Self.boxKey(self) ?? listedId ?? id.uuidString }
+
+    /// What its record is kept under: a box chat's id, else its CLI session's (the one it was
+    /// reopened from, until its CLI names its own); nil before it has one.
+    package var arsenalRecordKey: String? { Self.boxKey(self) ?? sessionId ?? resumedId }
+
+    /// The record, with the one on disk taken in once the chat knows its key.
+    package var arsenalRecord: ArsenalRecord {
+        loadArsenalRecord()
+        return arsenalRecordKept
+    }
+
+    /// Read again under a new key (a session the CLI named, a compaction's new one): what this
+    /// run kept goes with it, so the same messages keep their senders across it.
+    private func loadArsenalRecord() {
+        guard let key = arsenalRecordKey, key != arsenalRecordRead else { return }
+        arsenalRecordRead = key
+        let mine = arsenalRecordKept
+        arsenalRecordKept = mine.merged(over: ArsenalRecords.read(key) ?? ArsenalRecord())
+        if !mine.isEmpty { ArsenalRecords.write(arsenalRecordKept, key: key) }
+    }
+
+    func changeArsenalRecord(_ change: (inout ArsenalRecord) -> Bool) {
+        loadArsenalRecord()
+        guard change(&arsenalRecordKept), let key = arsenalRecordKey else { return }
+        ArsenalRecords.write(arsenalRecordKept, key: key)
+    }
+
+    /// This chat as a message's sender, now.
+    package var asSender: MessageSender {
+        MessageSender(
+            kind: .chat, key: arsenalSenderKey, name: Self.senderName(title), short: String(id.uuidString.prefix(8)).lowercased(),
+            device: Self.boxAlias(self))
+    }
+
+    /// A title as a sender's name: no quotes or line breaks, at most 60 characters.
+    package static func senderName(_ title: String) -> String {
+        String(title.filter { !"\u{201C}\u{201D}\"\n\r".contains($0) }.prefix(60))
+    }
+
+    /// The message Kore sends as `id` is `sender`'s: its row shows the sender once it's made.
+    /// `startsTurn`: it goes now, not queued, so the next turn the CLI starts is its own.
+    func bindSender(_ sender: MessageSender, to id: String, text: String, startsTurn: Bool) {
+        changeArsenalRecord { record in
+            record.add(sender, id: id, text: text)
+            return true
+        }
+        arsenalAwaitingTurn = startsTurn ? id : nil
+    }
+
+    /// Senders found by the ids messages go by; until a message's id is known (a box's own id
+    /// for it, an id read back Kore never saw), by its text: live, within `textWindow` of now;
+    /// read back (`replayed`), at any time. Each message binds once.
+    func wireSenders(_ store: any ChatTranscript) {
+        store.log.senderOf = { [weak self] id, text, replayed in
+            guard let self else { return nil }
+            loadArsenalRecord()
+            guard !arsenalRecordKept.messages.isEmpty else { return nil }
+            var found: MessageSender?
+            changeArsenalRecord { record in
+                let bound = record.bind(id: id, text: text, at: replayed ? nil : Date())
+                found = bound.sender
+                return bound.changed
+            }
+            return found
+        }
+    }
+
+    /// After each event: a sent message's CLI id kept beside Kore's (the turn it started), the
+    /// record taken in once the chat knows its session, and a history read in given its chips.
+    func arsenalRecordSaw(_ event: ChatEvent) {
+        switch event {
+        case .turnStarted(let turn, let origin, _):
+            guard let id = arsenalAwaitingTurn, origin == .user else { return }
+            arsenalAwaitingTurn = nil
+            changeArsenalRecord { $0.alias(turn, for: id) }
+        case .queuedMessage(let id, .nextTurn(let turn)):
+            if arsenalAwaitingTurn == id { arsenalAwaitingTurn = nil }
+            changeArsenalRecord { $0.alias(turn, for: id) }
+        case .sessionIdentified, .conversationReset:
+            loadArsenalRecord()
+        case .replayed:
+            arsenalReadIn(transcriptView)
+        case .earlierHistory(false) where !transcriptView.mayHaveLeft:
+            // The whole history is read in: what it no longer has is gone.
+            arsenalPrune(transcriptView, whole: true)
+        default:
+            break
+        }
+    }
+
+    /// A history read in (History, a relaunch, a fork's): a carried record (a fork's, a copy's)
+    /// takes this session's ids; a whole history drops what it no longer has; delivered
+    /// reports go back where they were given.
+    func arsenalReadIn(_ store: any ChatTranscript) {
+        let messages = store.entries.filter { $0.kind == .user && $0.source != nil || $0.takenID != nil }
+            .map { (id: $0.source ?? $0.takenID ?? "", text: $0.text) }
+        // A fork's record is its original's; a copy's came with it (`ArsenalRecords.carry`).
+        var source: ArsenalRecord?
+        if let origin = arsenalOrigin {
+            arsenalOrigin = nil
+            if arsenalRecord.messages.isEmpty { source = ArsenalRecords.read(origin) }
+        }
+        if arsenalRecord.carried != nil { source = arsenalRecordKept }
+        if let source, !source.isEmpty {
+            let mapped = source.remapped(onto: messages)
+            changeArsenalRecord { record in
+                if record.carried != nil { record = ArsenalRecord() }
+                record = mapped.merged(over: record)
+                return true
+            }
+            rebindSenders(store)
+        }
+        arsenalPrune(store, whole: false)
+        store.log.placeChips(arsenalRecordKept.chips)
+    }
+
+    /// What the history read in no longer has, gone from the record: `whole` (its CLI says there
+    /// are no earlier pages), all of it; else only what its last pages should hold.
+    func arsenalPrune(_ store: any ChatTranscript, whole: Bool) {
+        guard !arsenalRecordKept.isEmpty else { return }
+        let held = Set(store.entries.flatMap { [$0.source, $0.takenID].compactMap { $0 } } + store.log.turns.keys)
+        guard !held.isEmpty else { return }
+        changeArsenalRecord { record in
+            let before = record
+            if whole { record.prune(keeping: held) } else { record.prune(tail: held) }
+            return record != before
+        }
+    }
+
+    /// Each message row given its sender again from the record (after it took new ids).
+    private func rebindSenders(_ store: any ChatTranscript) {
+        let log = store.log
+        for i in log.entries.indices where log.entries[i].kind == .user && log.entries[i].sender == nil {
+            if let id = log.entries[i].source ?? log.entries[i].takenID, let sender = arsenalRecordKept.sender(for: id) {
+                log.entries[i].sender = sender
+                log.changed(at: i)
+            }
+        }
+    }
+
+    /// The report-to chat's key, kept with the record (nil: none).
+    func keepReportTo(_ key: String?) {
+        changeArsenalRecord { record in
+            guard record.reportTo != key else { return false }
+            record.reportTo = key
+            return true
+        }
+    }
+
+    /// An open chat by its sender key (`arsenalSenderKey`); set by the agent channel.
+    @MainActor package static var arsenalChat: ((_ key: String) -> Chat?)?
+
+    // MARK: Reports for this chat
+
+    /// Reports waiting for this chat's agent.
+    package var pendingReports: [MessageSender] { arsenalRecord.pending }
+
+    /// A chat's work for this one ended: its report waits for this chat's agent, which takes it
+    /// with its next tool's result, or, the chat idle, with one wake message.
+    package func arsenalQueueReport(_ report: MessageSender) {
+        changeArsenalRecord { record in
+            record.pending.append(report)
+            return true
+        }
+        arsenalWakeSoon()
+    }
+
+    /// The waiting reports, given to this chat's agent with a tool's result: each a chip here
+    /// from now on, after the message before it (its CLI id), kept so it shows there again.
+    package func arsenalTakeReports() -> [MessageSender] {
+        let reports = arsenalRecord.pending
+        guard !reports.isEmpty else { return [] }
+        let log = transcriptView.log
+        let last = log.entries.last { $0.source != nil || $0.takenID != nil }
+        let anchor = last?.source ?? last?.takenID
+        changeArsenalRecord { record in
+            record.pending = []
+            record.delivered(reports, anchor: anchor, turn: log.current ?? log.latestTurn)
+            return true
+        }
+        for report in reports { log.reportChip(report) }
+        return reports
+    }
+
+    /// Idle: no turn, nothing waiting to go, no compaction, its history in.
+    package var arsenalIdle: Bool {
+        !closed && !status.isRunning && queuedCount == 0 && heldForCompactionCount == 0 && !context.compacting && !awaitingHistory
+    }
+
+    /// How long reports that arrive together wait to share one wake.
+    package static let arsenalWakeWindow = Duration.milliseconds(400)
+
+    /// Runs `work` after `delay`: a test's virtual clock in place of the real one.
+    @MainActor package static var arsenalSchedule: (_ delay: Duration, _ work: @escaping @MainActor () -> Void) -> Void = { delay, work in
+        Task { @MainActor in
+            try? await Task.sleep(for: delay)
+            work()
+        }
+    }
+
+    /// A wake soon, once, while reports wait: those that come meanwhile go with it.
+    func arsenalWakeSoon() {
+        guard !arsenalWakeDue, !arsenalRecordKept.pending.isEmpty, arsenalIdle else { return }
+        arsenalWakeDue = true
+        Self.arsenalSchedule(Self.arsenalWakeWindow) { [weak self] in
+            guard let self else { return }
+            arsenalWakeDue = false
+            arsenalWake()
+        }
+    }
+
+    /// One message carrying every waiting report, to a chat that's idle: never one that works
+    /// (its next tool's result takes them, or its turn's end wakes it). It earns no report, and
+    /// leaves the chat's own report-to as it was.
+    func arsenalWake() {
+        let reports = arsenalRecord.pending
+        guard !reports.isEmpty, arsenalIdle else { return }
+        let text = MessageSender.wakeText(reports)
+        let id = UUID().uuidString.lowercased()
+        let (kept, keptKey) = (arsenalReportTo, arsenalRecordKept.reportTo)
+        changeArsenalRecord { record in
+            record.pending = []
+            return true
+        }
+        bindSender(.wake(reports), to: id, text: text, startsTurn: true)
+        if !sendFromLink(text, giveBack: false, id: id) {
+            changeArsenalRecord { record in
+                record.pending = reports + record.pending
+                record.messages.removeAll { $0.ids.contains(id) }
+                return true
+            }
+        }
+        arsenalReportTo = kept
+        keepReportTo(keptKey)
+    }
+
+    /// After each event: a chat that has just gone idle with reports waiting is woken for them.
+    func arsenalWakeIfDue(_ event: ChatEvent) {
+        guard !arsenalRecordKept.pending.isEmpty else { return }
+        switch event {
+        case .turnFinished, .exited, .compacted, .compactionFailed, .compactionStopped, .replayed, .queuedMessage(_, .dropped):
+            arsenalWakeSoon()
+        default:
+            break
+        }
+    }
+
+    /// A rollback cut these messages (their keys): their senders and the chips given after them go.
+    func arsenalRolledBack(_ cut: Set<String>) {
+        guard !cut.isEmpty else { return }
+        changeArsenalRecord { record in
+            let before = record
+            record.drop(cut)
+            return record != before
+        }
+    }
+}
+
+extension ArsenalRecords {
+    /// A chat copied or moved to a session of its own (`to`): its record goes with it, its ids
+    /// the old session's until the copy's history is read in (`ArsenalRecord.remapped`).
+    /// `move`: the old one's record goes.
+    @MainActor package static func carry(from: String, to: String, move: Bool = false) {
+        guard from != to, let record = read(from), !record.isEmpty else { return }
+        var carried = record
+        carried.carried = from
+        carried.pending = []
+        carried.reportTo = nil
+        write(carried, key: to)
+        if move { remove(from) }
+    }
+}
