@@ -150,8 +150,17 @@ package final class Chat: Identifiable {
     /// nil after a message from the owner, or from a chat that asked for no report.
     /// Its key is kept in the chat's record (`ArsenalRecord.reportTo`) too, for after a relaunch.
     @ObservationIgnored package var arsenalReportTo: UUID? {
-        didSet { if arsenalReportTo == nil { keepReportTo(nil) } }
+        didSet {
+            if arsenalReportTo == nil {
+                keepReportTo(nil)
+                arsenalReportHeld = false
+            }
+        }
     }
+    /// Its turn ended with background work still running: the report waits for that work's
+    /// end (`arsenalReportDone`). The last of it to end was stopped (`arsenalHeldStopped`).
+    @ObservationIgnored package var arsenalReportHeld = false
+    @ObservationIgnored var arsenalHeldStopped = false
     /// Its messages' senders and its report-to key (`arsenalRecord`), and the key it was read under.
     @ObservationIgnored var arsenalRecordKept = ArsenalRecord()
     @ObservationIgnored var arsenalRecordRead: String?

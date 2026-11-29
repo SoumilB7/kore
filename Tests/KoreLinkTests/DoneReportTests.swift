@@ -87,7 +87,7 @@ extension AgentChannelTests.SendWakeTests {
         #expect(WakeBackend.made.contains { $0.sent == [wake] }, "A's own CLI took it")
         // Told once: another turn of B's (its own, or a task's) says nothing.
         turn(cliB, "t2")
-        _ = await settles { false }
+        await quiet()
         #expect(reports().count == 1)
         // In A: chips only, no message box of Kore's report words in its recall.
         #expect(rig.caller.transcript.sentMessages.isEmpty, "\(rig.caller.transcript.sentMessages)")
@@ -124,7 +124,7 @@ extension AgentChannelTests.SendWakeTests {
         b.draft = "no, leave it"
         b.send()
         turn(cliB, "t2")
-        _ = await settles { false }
+        await quiet()
         #expect(reports().count == 1, "\(reports())")
     }
 
@@ -141,12 +141,12 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { cliB.queuedIDs.count == 1 }, "\(cliB.queuedIDs)")
         let queued = try #require(cliB.queuedIDs.first)
         cliB.sink.yield(.turnFinished("t1", .completed, duration: nil))
-        _ = await settles { false }
+        await quiet()
         #expect(reports().isEmpty, "while one waits: \(reports())")
         cliB.sink.yield(.queuedMessage(id: queued, .nextTurn("t2")))
         turn(cliB, "t2")
         #expect(await settles { reports().count == 1 }, "\(reports())")
-        _ = await settles { false }
+        await quiet()
         #expect(reports() == [line(b, .endedTurn)])
     }
 
@@ -161,14 +161,14 @@ extension AgentChannelTests.SendWakeTests {
         _ = try await send(rig, "Builder", "again")
         AgentGrants.set(.off, chat: rig.caller.id.uuidString)
         turn(cliB, "t2")
-        _ = await settles { false }
+        await quiet()
         #expect(reports().count == 1, "Arsenal off: \(reports())")
         AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
         _ = try await send(rig, "Builder", "once more")
         let tab = try #require(rig.home.tabs.first { $0.chat === rig.caller })
         rig.home.close(tab, remember: false)
         turn(cliB, "t3")
-        _ = await settles { false }
+        await quiet()
         #expect(reports().count == 1, "closed: \(reports())")
     }
 
@@ -183,7 +183,7 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { reports().count == 1 }, "\(reports())")
         let cliA = try #require(WakeBackend.made.first { $0.sent.contains { $0.hasPrefix(KoreReportWords.wakeHead) } })
         turn(cliA, "a1")
-        _ = await settles { false }
+        await quiet()
         #expect(reports().count == 1, "\(reports())")
         #expect(cliB.sent == ["build it"], "\(cliB.sent)")
         #expect(b.arsenalReportTo == nil && rig.caller.arsenalReportTo == nil)
@@ -197,7 +197,7 @@ extension AgentChannelTests.SendWakeTests {
         _ = try await send(rig, "Builder", "quietly", report: false)
         let cliB = try await backend(of: "quietly")
         turn(cliB, "t1")
-        _ = await settles { false }
+        await quiet()
         #expect(reports().isEmpty, "\(reports())")
         _ = try await send(rig, "Builder", "out loud")
         turn(cliB, "t2")
@@ -220,7 +220,7 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { rig.caller.status.isRunning })
         turn(cliB, "t1")
         #expect(await settles { rig.caller.pendingReports.count == 1 })
-        _ = await settles { false }
+        await quiet()
         #expect(wakes().isEmpty && cliA.sent == ["keep going"], "\(cliA.sent)")
         // The next tool call: the report on its result, then a chip in A.
         let channel = try #require(AgentChannel.current)
@@ -237,7 +237,7 @@ extension AgentChannelTests.SendWakeTests {
         #expect(((try? JSONSerialization.jsonObject(with: again)) as? [String: Any])?["reports"] == nil)
         // Its turn ends with nothing waiting: no wake.
         cliA.sink.yield(.turnFinished("a1", .completed, duration: nil))
-        _ = await settles { false }
+        await quiet()
         #expect(wakes().isEmpty)
     }
 

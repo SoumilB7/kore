@@ -359,3 +359,62 @@ final class ArsenalTagsRestart: ChatStoryline {
         ]
     }
 }
+
+/// A helper that ends its turn with work still running in the background (the owner via
+/// Kore-main, 2026-12-02): no whisper then; its background shell ends, its CLI starts a turn for
+/// it, and that turn's end is the one report.
+final class ArsenalReportBackground: ChatStoryline {
+    override class var tags: Set<Tag> { [.agentChannel, .gate] }
+    override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted.")]) }
+
+    /// The helper's turn: a background shell started, "waiting", the turn ends; let go, the shell
+    /// ends and the CLI's own turn for it says the result.
+    private static let helperScript = CLIScript(turns: [
+        [.startTurn, .event(.commandStarted(ActiveCommand(id: "stories", kind: .shell, title: "storylines", startedAt: .now, owner: .main)))]
+            + Beat.answer("Storylines queued, waiting.") + [.finishTurn(.completed), .wait(.release),
+            .event(.commandEnded(id: "stories", .completed, at: .now)), .startTurn]
+            + Beat.answer("Storylines passed 30/30.") + [.finishTurn(.completed)],
+    ])
+
+    override func steps() -> [any Step] {
+        let directory = URL(fileURLWithPath: "/tmp/karb-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let codex = variant == .codex
+        let provider = codex ? "codex" : "claude"
+        let made = ArsenalTabGroups.Made()
+        let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
+        let b = { (story: StoryContext) throws -> Chat in
+            guard let id = made.ids.first, let b = chat(story, id) else { throw StoryFailure.other("no helper") }
+            return b
+        }
+        return super.steps() + [
+            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            SendTo("a", "hello"), TurnsDone("a", 1),
+            UseScript(Self.helperScript, for: provider),
+            helper(made, "run the storylines"),
+            Expect("the helper's turn ended, its shell still running", timeout: .seconds(15), found: { story in
+                (try? "busy \(b(story).isBusy), background \(b(story).arsenalBackgroundBusy), held \(b(story).arsenalReportHeld)") ?? "no helper"
+            }) { story in
+                let b = try b(story)
+                return !b.isBusy && b.arsenalBackgroundBusy && b.arsenalReportHeld
+            },
+            MinuteWait(seconds: 2),
+            Expect("no whisper in a, nothing waiting for it") { story in
+                let a = try a(story)
+                return a.storyReportChips.isEmpty && a.pendingReports.isEmpty && messages(a) == 1
+            },
+            Snapshot("background-held"),
+            Do("the helper's shell ends") { story in try letGo(made.ids, story) },
+            TurnsDone("a", 2),
+            Expect("one whisper: the woken turn's end, with its last line", found: { story in
+                (try? a(story).storyReportChips.map { "\($0.short) \($0.outcome ?? "")" }.joined(separator: ", ")) ?? ""
+            }) { story in
+                let chips = try a(story).storyReportChips
+                return try chips.count == 1 && chips[0].short == made.ids.first && chips[0].outcome == "ended its turn"
+                    && a(story).transcript.entries.contains { $0.sender?.chips.contains { $0.last == "Storylines passed 30/30." } == true }
+            },
+            MinuteWait(seconds: 4),
+            Expect("still one: no second report after the grace") { story in try a(story).storyReportChips.count == 1 },
+            Snapshot("background-reported"),
+        ]
+    }
+}
