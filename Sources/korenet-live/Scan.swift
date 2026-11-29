@@ -154,12 +154,12 @@ func strangers() -> [(name: String, bytes: Data)] {
 @MainActor
 func scanCases(_ suite: Suite, _ live: Live, alias: String) async {
     phase("korenet-only")
-    await suite.run("PS1", "security", "every TCP port of the box's Kore node from the suite's: only 47470 open", owner: "Remote", within: 600) {
+    await suite.run("PS1", "net-safety", "every TCP port of the box's Kore node from the suite's: only 47470 open", owner: "Remote", within: 600) {
         guard let facts = phoneFacts(live, alias) else { return .fail("no facts for a dial: " + live.describe(alias)) }
         let scan = await Task.detached { PortScan.run(facts.tailnet, facts.address) }.value
         return scan.verdict("the box")
     }
-    await suite.run("PS2", "security", "every TCP port of this Mac's Kore node (a phone allowed there): only 47470 open", owner: "Remote", within: 600) {
+    await suite.run("PS2", "net-safety", "every TCP port of this Mac's Kore node (a phone allowed there): only 47470 open", owner: "Remote", within: 600) {
         guard let facts = phoneFacts(live, alias) else { return .fail("no facts for a dial: " + live.describe(alias)) }
         guard let mac = macNode(live, box: facts), let address = mac.tailscaleIPs.first else {
             return .skip("no single other macOS node online: name this Mac's in KORE_LIVE_MAC_NODE")
@@ -167,7 +167,7 @@ func scanCases(_ suite: Suite, _ live: Live, alias: String) async {
         let scan = await Task.detached { PortScan.run(facts.tailnet, address) }.value
         return scan.verdict(mac.hostName)
     }
-    await suite.run("NK1", "security", "a client that isn't Kore on 47470 (garbage, HTTP, TLS, a 5000-byte frame): closed in 2 s, nothing said but the challenge", owner: "Remote", within: 300) {
+    await suite.run("NK1", "net-safety", "a client that isn't Kore on 47470 (garbage, HTTP, TLS, a 5000-byte frame): closed in 2 s, nothing said but the challenge", owner: "Remote", within: 300) {
         guard let facts = phoneFacts(live, alias) else { return .fail("no facts for a dial: " + live.describe(alias)) }
         // The box takes a few connections a minute from one source: two a minute here, a minute
         // first (the scan's own dial) and a minute after (the restore's relink).

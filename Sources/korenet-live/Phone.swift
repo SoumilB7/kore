@@ -170,7 +170,7 @@ func phoneCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, scr
     await suite.run("J7e", "jobs", "a read+ask Mac (not a phone), and a second install while one runs", owner: "Remote") {
         .skip("the box allows a Mac only with read+ask+run (no lesser Mac grant by its CLI); a second install needs a long install (the owner's yes)")
     }
-    await suite.run("GR1", "security", "a lesser grant (the phone) asks every full-grant verb: each refused, audited on the box, none ran", owner: "Remote", within: 120) {
+    await suite.run("GR1", "net-safety", "a lesser grant (the phone) asks every full-grant verb: each refused, audited on the box, none ran", owner: "Remote", within: 120) {
         guard let ran = asked, ran.up else { return .skip("the phone isn't linked") }
         guard !since.isEmpty else { return .fail("no start time from the box") }
         let look = await admin.run("audit", "read the box's audit lines for the phone's asks, and whether kore-host restarted", [
