@@ -64,12 +64,16 @@ package final class Workspace {
     package internal(set) var tabs: [ChatTab] {
         didSet {
             bindTabs(previous: oldValue)
+            if !tabHistory.ids.isEmpty { tabHistory.prune(open: Set(tabs.map(\.id)), selected: activeID) }
             if !tabGroups.isEmpty { tabGroups.normalize(order: tabs.map(\.id)) }
             if keptBoxGroups != nil { adoptBoxGroups() }
             if !selection.isEmpty { keepSelectionTrue() }
             if resumeOffer != nil { keepResumeTrue() }
         }
     }
+    /// The tabs this window selected, newest last: closing the selected one goes back to the one
+    /// before it (TabHistory.swift).
+    @ObservationIgnored private(set) var tabHistory = TabHistory()
     /// Browser-style groups of the tabs (TabGroups.swift).
     package internal(set) var tabGroups = TabGroups()
     /// A box window's groups as kept here, and the box chats that have taken theirs up.
@@ -204,6 +208,9 @@ package final class Workspace {
         // A tab's close question goes with a switch.
         didSet {
             guard activeID != oldValue else { return }
+            // The tab it was on first, if it's still here (a window's first selection is never pushed).
+            if tabHistory.ids.last != oldValue, tabs.contains(where: { $0.id == oldValue }) { tabHistory.push(oldValue) }
+            tabHistory.push(activeID)
             // End a native pinch before SwiftUI hides the old page; the host restores
             // the newly mounted page after layout.
             PinchZoom.selectTab(in: window, id: activeID, openTabs: tabs.map(\.id))
@@ -804,7 +811,17 @@ package final class Workspace {
         }
         tabs.remove(at: index)
         if tabs.isEmpty { tabs = [ChatTab()] }
-        if activeID == tab.id { activeID = tabs[min(index, tabs.count - 1)].id }
+        // The selected tab closed: back to the one selected just before it, as a browser goes
+        // back; else (none, or it's folded away in a group, never unfolded for this) its neighbour.
+        if activeID == tab.id { activeID = backTo(closing: tab.id) ?? tabs[min(index, tabs.count - 1)].id }
+    }
+
+    /// The tab selected just before `closing`, if it's still here and not hidden in a folded group.
+    private func backTo(closing: UUID) -> UUID? {
+        guard let id = tabHistory.previous(closing: closing), tabs.contains(where: { $0.id == id }),
+            tabGroups.group(of: id)?.folded != true
+        else { return nil }
+        return id
     }
 
     // MARK: - Reload
