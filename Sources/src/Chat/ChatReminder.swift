@@ -59,7 +59,10 @@ package final class Reminders {
 
     /// What it waits on (tests move one by hand).
     @ObservationIgnored package var clock: any AwakeClock
-    @ObservationIgnored private let chats = NSHashTable<Chat>.weakObjects()
+    /// The chats with a reminder, held weakly (a closed or freed chat is never kept for one).
+    /// A dictionary, not NSHashTable: kore-host builds this for Linux, whose Foundation has none.
+    @ObservationIgnored private var chats: [ObjectIdentifier: Held] = [:]
+    private struct Held { weak var chat: Chat? }
     @ObservationIgnored private var timer: AwakeTimer?
     /// When the one wait ends; nil while there's none. It ends at the earliest reminder still to
     /// come, or sooner where a tab's time left would read differently.
@@ -80,7 +83,7 @@ package final class Reminders {
 
     /// A chat's reminder was set or cleared, or the chat closed.
     func changed(_ chat: Chat) {
-        if chat.reminderState != nil, !chat.closed { chats.add(chat) } else { chats.remove(chat) }
+        if chat.reminderState != nil, !chat.closed { chats[ObjectIdentifier(chat)] = Held(chat: chat) } else { chats[ObjectIdentifier(chat)] = nil }
         schedule()
     }
 
@@ -95,9 +98,10 @@ package final class Reminders {
     private func schedule() {
         let now = clock.now
         var next: Date?
-        for chat in chats.allObjects {
+        chats = chats.filter { $0.value.chat != nil }
+        for chat in chats.values.compactMap(\.chat) {
             guard var state = chat.reminderState, !chat.closed else {
-                chats.remove(chat)
+                chats[ObjectIdentifier(chat)] = nil
                 continue
             }
             guard !state.due else { continue }
