@@ -60,7 +60,14 @@ extension AgentChannelTests.SendWakeTests {
 
     func turn(_ backend: WakeBackend, _ id: String, _ outcome: TurnOutcome = .completed) {
         backend.sink.yield(.turnStarted(id, origin: .user, at: .now))
+        work(backend, id)
         backend.sink.yield(.turnFinished(id, outcome, duration: nil))
+    }
+
+    /// A turn's work: one tool run (no answer, so its report has no last line).
+    func work(_ backend: WakeBackend, _ turn: String) {
+        backend.sink.yield(.toolStarted(ToolCall(id: "tool-\(turn)", name: "Bash", detail: "make")))
+        backend.sink.yield(.toolFinished(id: "tool-\(turn)", output: "ok", isError: false))
     }
 
     /// Lets the chats take their events and Kore send its line: true once `check` holds.

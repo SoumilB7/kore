@@ -87,6 +87,8 @@ extension Chat {
             return .failure(.init("This chat can't take a message right now."))
         }
         arsenalReportTo = reportTo
+        // A new message's work: its cards are told of afresh.
+        arsenalCardsReported = []
         keepReportTo(reportTo == nil ? nil : sender?.key)
         return .success(queued ? "Queued: it goes when the turn running there ends." : "Sent.")
     }

@@ -154,6 +154,7 @@ package final class Chat: Identifiable {
             if arsenalReportTo == nil {
                 keepReportTo(nil)
                 arsenalReportHeld = false
+                arsenalCardsReported = []
             }
         }
     }
@@ -161,6 +162,8 @@ package final class Chat: Identifiable {
     /// end (`arsenalReportDone`). The last of it to end was stopped (`arsenalHeldStopped`).
     @ObservationIgnored package var arsenalReportHeld = false
     @ObservationIgnored var arsenalHeldStopped = false
+    /// The cards a "waiting on a card" report already told the sender of (`arsenalReport`).
+    @ObservationIgnored var arsenalCardsReported: Set<String> = []
     /// Its messages' senders and its report-to key (`arsenalRecord`), and the key it was read under.
     @ObservationIgnored var arsenalRecordKept = ArsenalRecord()
     @ObservationIgnored var arsenalRecordRead: String?
@@ -191,6 +194,15 @@ package final class Chat: Identifiable {
     /// The turn the next starts is Kore's own Continue, and the one running is: neither counts
     /// as the user's, so it neither compacts at the point nor continues again (no loop).
     @ObservationIgnored private var continueSent = false
+    /// A stalled turn is being restarted with Kore's own "Continue" (`retryStalled`).
+    @ObservationIgnored private var retryingStalled = false
+
+    /// After the event just taken in, Kore carries this chat's work on by itself: its own
+    /// "Continue" is going (after a compaction, a stalled turn's restart) or due (a compaction
+    /// at its point, a limit's reset). A turn that ends so isn't the end of the work.
+    var arsenalCarriesOn: Bool {
+        continueSent || continueAfterCompaction || retryingStalled || continuation.pending != nil
+    }
     @ObservationIgnored private var inContinueTurn = false
     /// The CLI's account changed since its CLI started: it starts again (with resume) at the
     /// next turn boundary, so it runs as the new account.
@@ -951,6 +963,9 @@ package final class Chat: Identifiable {
               approvals.pending.isEmpty, !context.compacting else { return }
         SessionLog.shared.rescue(provider.id, chat: sessionId, action: "retry")
         cancelContinue()
+        // The stalled turn's end, as the CLI restarts, isn't its work's: "Continue" carries it on.
+        retryingStalled = true
+        defer { retryingStalled = false }
         restartCLI(reason: "stalled")
         deliver("Continue", [])
     }

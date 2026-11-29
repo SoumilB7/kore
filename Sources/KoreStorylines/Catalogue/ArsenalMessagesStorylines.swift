@@ -418,3 +418,56 @@ final class ArsenalReportBackground: ChatStoryline {
         ]
     }
 }
+
+/// A helper that stops on a card (the owner via Kore-main, 0.3.12): a hears "waiting on a card"
+/// once; the owner allows it, the helper finishes, and a hears that end too, with its last line.
+final class ArsenalReportAfterCard: ChatStoryline {
+    override class var tags: Set<Tag> { [.agentChannel, .gate] }
+    // a's first turn, and one for each report's wake.
+    override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted."), CLIScript.reply("Noted.")]) }
+
+    private static let card = Approval(id: "push", title: "Allow git push to origin/next-0.3.12?", detail: nil, body: "git push", canAlwaysAllow: false, questions: [])
+
+    /// The helper's turn: the card; allowed, it pushes and ends.
+    private static let helperScript = CLIScript(turns: [
+        [.startTurn, .approval(card, allow: Beat.answer("Pushed to origin/next-0.3.12.") + [.finishTurn(.completed)], deny: [.finishTurn(.interrupted)])],
+    ])
+
+    override func steps() -> [any Step] {
+        let directory = URL(fileURLWithPath: "/tmp/karac-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let codex = variant == .codex
+        let provider = codex ? "codex" : "claude"
+        let made = ArsenalTabGroups.Made()
+        let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
+        let b = { (story: StoryContext) throws -> Chat in
+            guard let id = made.ids.first, let b = chat(story, id) else { throw StoryFailure.other("no helper") }
+            return b
+        }
+        let said = { (story: StoryContext) in (try? a(story).storyReportChips.map { "\($0.outcome ?? "")" }) ?? [] }
+        return super.steps() + [
+            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            SendTo("a", "hello"), TurnsDone("a", 1),
+            UseScript(Self.helperScript, for: provider),
+            helper(made, "push it"),
+            Expect("the helper waits on its card; a told once", timeout: .seconds(15), found: { story in said(story).joined(separator: ", ") }) { story in
+                try !b(story).approvals.pending.isEmpty && said(story) == ["waiting on a card"]
+            },
+            TurnsDone("a", 2),
+            MinuteWait(seconds: 1),
+            Expect("still once") { story in said(story) == ["waiting on a card"] },
+            Snapshot("card-told"),
+            Do("the owner allows the card") { story in
+                let helper = try b(story)
+                guard let card = helper.approvals.pending.first else { throw StoryFailure.other("no card") }
+                helper.answer(card, .allow)
+            },
+            TurnsDone("a", 3),
+            Expect("the end told too, with its last line", found: { story in said(story).joined(separator: ", ") }) { story in
+                let a = try a(story)
+                return said(story) == ["waiting on a card", "ended its turn"]
+                    && a.transcript.entries.contains { $0.sender?.chips.contains { $0.last == "Pushed to origin/next-0.3.12." } == true }
+            },
+            Snapshot("card-then-end"),
+        ]
+    }
+}
