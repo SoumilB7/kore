@@ -471,7 +471,9 @@ final class UnloadLoadsBack: UnloadStoryline {
                 chat.rollBack(entry)
             },
             Expect.rows("the rollback's rows") { rows in
-                rows.filter { $0.kind == "user" }.map(\.text) == [Self.text(1), Self.text(2)] && rows.last?.text == "Rolled back. Files not changed."
+                // The cut turns edited files: the notice offers them back ("Restore files too").
+                rows.filter { $0.kind == "user" }.map(\.text) == [Self.text(1), Self.text(2)]
+                    && rows.last?.text == Chat.rolledBackLine + " · " + Chat.restoreLabel(3)
             },
             Expect("the message back in the composer") { try $0.activeChat().draft == Self.text(3) },
         ]
