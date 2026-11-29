@@ -5,8 +5,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ## [0.3.11] - 2026-11-30
 
 ### Added
-- Chat reminders: "Remind me…" on a tab's right-click sets a time to come back to a chat (1 minute
-  to 7 days). While it waits, the tab shows the time left (10m, 1h, 3h) where the Claude or Codex
+- Chat reminders: the clock just left of the composer sets a time to come back to a chat (1 minute
+  to 7 days). While it waits, the clock and the tab show the time left (10m, 1h, 3h) where the Claude or Codex
   icon sits, with a faint red tint, and the chat shows a see-through line, "Back to this at 5:30
   PM · Clear", that doesn't block anything. When it's due, a red dot shows on the tab and at the
   chat's right side until you clear it. Reminders survive a restart.
@@ -20,6 +20,14 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   the last one sent to it, the chat that sent it is told: done, stopped, waiting on a card, or its
   CLI ended. The sender can turn this off per message.
 
+- Arsenal manages the tabs it opens like its own helpers: a new chat opens beside the chat that
+  opened it (several for one task share a group named for it), the user's own tabs and groups stay
+  as they are, and a helper's tab is closed once its work is done and read. Its list of chats shows
+  which tabs each chat opened; typing in one, or moving it into your own group, makes it yours.
+- Rolling a chat back can put the files back too: "Restore files too · N files" lists what changes
+  and asks once. Files it replaces go to the Trash, and a file edited since is left alone and
+  listed. Copies are kept per chat (at most 50 MB, the last 20 turns) and go when the tab closes.
+  Box chats restore on the box.
 ### Changed
 - KoreNet carries Kore's traffic only. Kore's tailnet helper listens and dials on Kore's port
   alone, the box no longer forwards its tailnet SSH port, and the tailnet extras Kore never used
@@ -52,6 +60,18 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   link that had reused the same number.
 - The usage popup no longer spins forever on an account with no breakdown to show.
 - Quoting a selection works after scrolling the chat.
+- Rolling back a chat that opened helper chats unlinks the helpers opened in the cut turns, offers
+  "N chats it opened are still working · Stop them · Keep", cancels their pending asks, and names
+  what the cut turns did that can't be undone ("Still done: 2 commits, 3 messages to other chats").
+  Background commands the cut turns started end before the chat starts again.
+- The phone shows each Mac window once, in the order they opened, and follows renames, new tabs
+  and moved tabs in windows opened after it connected. A phone closing a busy window gets Stop and
+  close.
+- A box stopped mid-answer (an update's restart) keeps the text it had already streamed.
+- A connection that breaks while Kore or kore-host reads it ends the link with a reason instead of
+  quitting the app, and a write to a connection the other end just closed no longer can either.
+- A device that isn't Kore connecting to a Kore node hears nothing past the first handshake line,
+  and every request a device isn't allowed is answered and written to the box's log.
 
 ## [0.3.10] - 2026-11-26
 
