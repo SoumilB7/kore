@@ -13,7 +13,8 @@
 #
 # Required: KORE_LIVE_BOX (the box's name in Kore), KORE_LIVE_BOX_FOLDER (a folder it serves),
 # KORE_LIVE_ADMIN_HOST and KORE_LIVE_ADMIN_ALIAS (the admin route). KORE_LIVE_HOSTBIN: a Linux kore-host .xz
-# for the "this Mac's build" phase (default build/release/kore-host-linux-x86_64.xz when there).
+# for the "this Mac's build" phase (default build/release/kore-host-linux-x86_64.xz when there), and
+# KORE_LIVE_TAILNETBIN its kore-tailnet (default build/release/kore-tailnet-linux-x86_64.xz).
 # The run's folder: $KORE_LIVE_HOME/run-<id> (summary.md, run.log, no-ssh.jsonl). The box is put
 # back at the end, pass or fail: its kore-host and kore-host.prev as they were, this Mac's device,
 # the run's folder and files gone (a restore timer there does it should the run die). Builds go through the build slot script (KORE_ONE_BUILD).
@@ -38,10 +39,24 @@ if [[ -z ${KORE_LIVE_BUILT:-} ]]; then
 fi
 bin="$(swift build --show-bin-path)"
 [[ -z ${KORE_LIVE_HOSTBIN:-} && -f build/release/kore-host-linux-x86_64.xz ]] && export KORE_LIVE_HOSTBIN="$root/build/release/kore-host-linux-x86_64.xz"
-# Kore's own helper, copied: the suite's node, never the owner's Kore's process.
+# Kore's own helper, copied: the suite's node, never the owner's Kore's process. KORE_LIVE_HELPER_FROM
+# (this Mac's build: build/release/kore-tailnet-macos-arm64 when there) replaces it each run.
 helper="$KORE_LIVE_HOME/kore-tailnet"
-[[ -x $helper ]] || cp "${KORE_LIVE_HELPER_FROM:-/Applications/Kore.app/Contents/Helpers/kore-tailnet}" "$helper" || exit 2
+[[ -z ${KORE_LIVE_HELPER_FROM:-} && -x build/release/kore-tailnet-macos-arm64 ]] && KORE_LIVE_HELPER_FROM="$root/build/release/kore-tailnet-macos-arm64"
+# The scans' node dials any port: a helper from before Kore's port only (0.3.10's), kept aside once.
+scan="$KORE_LIVE_HOME/kore-tailnet-scan"
+if [[ ! -x $scan ]]; then
+  for old in "${KORE_LIVE_SCAN_HELPER_FROM:-}" "$helper" /Applications/Kore.app/Contents/Helpers/kore-tailnet; do
+    [[ -x $old ]] && ! "$old" -h 2>&1 | grep -q -- -port && { cp "$old" "$scan"; break; }
+  done
+fi
+[[ -x $scan ]] && export KORE_LIVE_SCAN_HELPER="$scan"
+if [[ -n ${KORE_LIVE_HELPER_FROM:-} ]]; then cp -f "$KORE_LIVE_HELPER_FROM" "$helper" || exit 2
+else [[ -x $helper ]] || cp /Applications/Kore.app/Contents/Helpers/kore-tailnet "$helper" || exit 2; fi
 export KORE_LIVE_HELPER="$helper"
+echo "helpers: suite $(shasum -a 256 "$helper" | cut -c1-12) ($("$helper" -h 2>&1 | grep -c -- -port) -port), scans ${KORE_LIVE_SCAN_HELPER:+$(shasum -a 256 "$scan" | cut -c1-12)}"
+# The box's kore-tailnet beside this Mac's kore-host build (default build/release's).
+[[ -z ${KORE_LIVE_TAILNETBIN:-} && -f build/release/kore-tailnet-linux-x86_64.xz ]] && export KORE_LIVE_TAILNETBIN="$root/build/release/kore-tailnet-linux-x86_64.xz"
 [[ -f $KORE_LIVE_HOME/own.key ]] || { echo "the suite's node isn't signed in: python3 -I $here/sign-in.py $helper $KORE_LIVE_HOME"; exit 2; }
 export KORE_LIVE_MAC_VERSION="${KORE_LIVE_MAC_VERSION:-$(cat VERSION)}"
 # Pushes send the binary itself, as Kore.app's own build for a box is.

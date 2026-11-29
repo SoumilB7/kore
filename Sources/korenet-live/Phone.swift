@@ -174,7 +174,7 @@ func phoneCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, scr
         guard let ran = asked, ran.up else { return .skip("the phone isn't linked") }
         guard !since.isEmpty else { return .fail("no start time from the box") }
         let look = await admin.run("audit", "read the box's audit lines for the phone's asks, and whether kore-host restarted", [
-            "echo denied=$(journalctl --user -u kore-host --since @\(since) --no-pager -o cat | grep -o 'audit denied kind=[^ ]*' | cut -d= -f2 | sort -u | paste -sd, -)",
+            "echo denied=$(journalctl --user -u kore-host --since @\(since) --no-pager -o cat | grep 'audit denied' | grep -o 'kind=[^ ]*' | cut -d= -f2 | sort -u | paste -sd, -)",
             "echo pid=$(systemctl --user show -p MainPID --value kore-host)",
         ])
         guard look.ok else { return .fail("audit look: " + look.out.suffix(200)) }
