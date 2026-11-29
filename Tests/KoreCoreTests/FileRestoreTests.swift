@@ -189,6 +189,37 @@ struct FileRestoreTests {
         #expect(info.hasPrefix("[Trash Info]\nPath=") && info.contains("/work/a.txt") && info.contains("DeletionDate="))
     }
 
+    /// A file the restore can't make (a read-only folder) is listed with why, never claimed:
+    /// a copy that couldn't be kept, and a Linux Trash entry that couldn't be written.
+    @Test func aFileThatCantBeMadeIsListedNotClaimed() async throws {
+        let scratch = try Scratch()
+        let history = scratch.history()
+        _ = history.keep(Data("first\n".utf8))
+        let infoFolder = scratch.base.appendingPathComponent("xdg-trash/info", isDirectory: true)
+        try FileManager.default.createDirectory(at: infoFolder, withIntermediateDirectories: true)
+        for folder in [history.blobs, infoFolder] { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path) }
+        defer {
+            for folder in [history.blobs, infoFolder] { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+            scratch.finish()
+        }
+        // The copy: none made, so none claimed; the turn says so and a restore lists it.
+        try scratch.write("a.txt", "alpha\n")
+        try turn(history, scratch, key: "t1", message: "m1", ["a.txt": "alpha edited\n"])
+        #expect(history.records.first?.files.first?.before == TurnFileRecord.Before.none)
+        // The Trash entry: no entry, so the file it would replace stays and isn't restored.
+        let other = scratch.history()
+        try scratch.write("b.txt", "bravo\n")
+        try turn(other, scratch, key: "t2", message: "m2", ["b.txt": "bravo edited\n"])
+        #expect(history.cut(message: "m1") && other.cut(message: "m2"))
+        let a = await history.restore(in: scratch.folder, trash: scratch.toTrash)
+        #expect(a.items.isEmpty && a.skipped == [.init(path: scratch.path("a.txt"), why: .noCopy)])
+        let trash = infoFolder.deletingLastPathComponent()
+        let b = await other.restore(in: scratch.folder, trash: { try FreedesktopTrash.put($0, into: trash) })
+        #expect(b.items.isEmpty && b.skipped == [.init(path: scratch.path("b.txt"), why: .failed)])
+        #expect(scratch.read("a.txt") == "alpha edited\n" && scratch.read("b.txt") == "bravo edited\n")
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: trash.appendingPathComponent("files").path)) ?? []).isEmpty)
+    }
+
     // MARK: Codex's patches turned back
 
     @Test func aDiffTurnsBackExactly() throws {

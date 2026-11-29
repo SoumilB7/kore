@@ -212,18 +212,19 @@ public final class FileHistory: @unchecked Sendable {
 
     // MARK: Keeping
 
-    /// Keeps a copy of `data`, by its hash; nil when it's over `maxFile`.
+    /// Keeps a copy of `data`, by its hash; nil when it's over `maxFile` or couldn't be made.
     public func keep(_ data: Data) -> String? {
         guard data.count <= FileRestore.maxFile else { return nil }
         let sha = FileRestore.sha256(data)
-        lock.withLock {
+        return lock.withLock { () -> String? in
             Self.makePrivate(blobs)
             let file = blobs.appendingPathComponent(sha)
-            if !FileManager.default.fileExists(atPath: file.path) {
-                FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600])
-            }
+            // No copy made (a read-only folder, a full disk): none kept, so a restore lists the file.
+            guard FileManager.default.fileExists(atPath: file.path)
+                || FileManager.default.createFile(atPath: file.path, contents: data, attributes: [.posixPermissions: 0o600])
+            else { return nil }
+            return sha
         }
-        return sha
     }
 
     func kept(_ sha: String) -> Data? { FileManager.default.contents(atPath: blobs.appendingPathComponent(sha).path) }
@@ -285,7 +286,8 @@ public final class FileHistory: @unchecked Sendable {
             data.append(0x0A)
         }
         let temp = folder.appendingPathComponent("turns.jsonl.new")
-        FileManager.default.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600])
+        // Not written: the log and the copies stay as they were.
+        guard FileManager.default.createFile(atPath: temp.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
         _ = try? FileManager.default.replaceItemAt(log, withItemAt: temp)
         if !FileManager.default.fileExists(atPath: log.path) { try? FileManager.default.moveItem(at: temp, to: log) }
         var needed: Set<String> = []
@@ -633,7 +635,9 @@ enum FreedesktopTrash {
         let stamp = ISO8601DateFormatter.string(from: date, timeZone: .current, formatOptions: [.withFullDate, .withTime, .withColonSeparatorInTime, .withDashSeparatorInDate])
         let path = url.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? url.path
         let entry = "[Trash Info]\nPath=\(path)\nDeletionDate=\(stamp)\n"
-        FileManager.default.createFile(atPath: info.appendingPathComponent(chosen + ".trashinfo").path, contents: Data(entry.utf8), attributes: [.posixPermissions: 0o600])
+        // No entry, no Trash: the file stays where it is and the restore lists it as failed.
+        guard FileManager.default.createFile(atPath: info.appendingPathComponent(chosen + ".trashinfo").path, contents: Data(entry.utf8), attributes: [.posixPermissions: 0o600])
+        else { throw CocoaError(.fileWriteNoPermission, userInfo: [NSFilePathErrorKey: info.path]) }
         do {
             try FileManager.default.moveItem(at: url, to: files.appendingPathComponent(chosen))
         } catch {
