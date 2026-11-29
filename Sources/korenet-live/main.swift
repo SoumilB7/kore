@@ -34,6 +34,8 @@ let home = URL(fileURLWithPath: env["KORE_LIVE_HOME"] ?? FileManager.default.tem
 let runID = env["KORE_LIVE_RUN"] ?? String(UUID().uuidString.prefix(6)).lowercased()
 let runFolder = home.appendingPathComponent("run-\(runID)", isDirectory: true)
 let hostBin = env["KORE_LIVE_HOSTBIN"]
+/// This Mac's Kore version (the repo's VERSION), as Update pushes it.
+let macVersion = env["KORE_LIVE_MAC_VERSION"] ?? "0.0.0"
 /// The admin route (the harness's own ssh, never Kore's): the box's address on the LAN and its
 /// ssh config entry. Required.
 let adminHost = env["KORE_LIVE_ADMIN_HOST"] ?? ""
@@ -158,10 +160,13 @@ func main() async -> Int32 {
         "echo prev=$(sha256sum \(bin)/kore-host.prev | cut -c1-16)",
         "[ -e \(bin)/kore-host.live-orig ] || cp -p \(bin)/kore-host \(bin)/kore-host.live-orig",
         "[ -e \(bin)/kore-host.prev.live-orig ] || cp -p \(bin)/kore-host.prev \(bin)/kore-host.prev.live-orig",
-        "echo backups=$(ls \(bin)/kore-host.live-orig \(bin)/kore-host.prev.live-orig | wc -l)",
+        "echo unit=$(sha256sum ~/.config/systemd/user/kore-host.service | cut -c1-16)",
+        // A push writes kore-host's unit again (as its release writes it): kept, put back by restore.
+        "[ -e ~/.config/systemd/user/kore-host.service.live-orig ] || cp -p ~/.config/systemd/user/kore-host.service ~/.config/systemd/user/kore-host.service.live-orig",
+        "echo backups=$(ls \(bin)/kore-host.live-orig \(bin)/kore-host.prev.live-orig ~/.config/systemd/user/kore-host.service.live-orig | wc -l)",
         "systemctl --user stop korenet-live-restore.timer korenet-live-restore.service 2>/dev/null; echo old-timer=stopped",
         // The safety net: should this run die part-way, the box's own binaries come back by themselves.
-        "systemd-run --user --quiet --unit=korenet-live-restore --on-active=180min /bin/sh -c 'cd $HOME/.local/bin && mv -f kore-host.live-orig kore-host && mv -f kore-host.prev.live-orig kore-host.prev; for i in 1 2 3 4; do ./kore-host devices remove korenet-live || break; done; systemctl --user restart kore-host'",
+        "systemd-run --user --quiet --unit=korenet-live-restore --on-active=180min /bin/sh -c 'cd $HOME/.local/bin && mv -f kore-host.live-orig kore-host && mv -f kore-host.prev.live-orig kore-host.prev; U=$HOME/.config/systemd/user/kore-host.service; [ -e $U.live-orig ] && mv -f $U.live-orig $U && systemctl --user daemon-reload; for i in 1 2 3 4; do ./kore-host devices remove korenet-live || break; done; systemctl --user restart kore-host'",
         "echo timer=$(systemctl --user is-active korenet-live-restore.timer)",
         "mkdir -p ~/\(scratch)/repo ~/\(scratch)/drop",
         "git -C ~/\(scratch)/repo init -q",
@@ -176,18 +181,20 @@ func main() async -> Int32 {
         "echo devices=$(\(bin)/kore-host devices | grep -c korenet-live)",
     ])
     let kh = echoed("kh", before.out), prev = echoed("prev", before.out)
-    guard before.ok, let boxHome = echoed("home", before.out), let kh, let prev, echoed("timer", before.out) == "active", echoed("backups", before.out) == "2" else {
+    guard before.ok, let boxHome = echoed("home", before.out), let kh, let prev, echoed("timer", before.out) == "active", echoed("backups", before.out) == "3" else {
         say("setup failed (\(before.out.suffix(400))): nothing run; restore next")
-        await restore(suite, nil, admin, key: "", scratch: scratch, shas: [kh ?? "?", prev ?? "?"])
+        await restore(suite, nil, admin, key: "", scratch: scratch, shas: [kh ?? "?", prev ?? "?", echoed("unit", before.out) ?? "?"])
         return finish(suite, guardLog: guardLog, admin: admin)
     }
     let gitName = (echoed("gitname", before.out) ?? "").replacingOccurrences(of: "_", with: " ")
     let gitEmail = echoed("gitemail", before.out) ?? ""
     let scratchPath = boxHome + "/" + scratch
-    let shas = [kh, prev]
+    let shas = [kh, prev, echoed("unit", before.out) ?? "?"]
 
     let helper = URL(fileURLWithPath: env["KORE_LIVE_HELPER"] ?? "/Applications/Kore.app/Contents/Helpers/kore-tailnet")
     let live = Live(folder: runFolder, node: home, helper: helper, nodeName: "korenet-live")
+    live.macVersion = macVersion
+    live.hostBuild = env["KORE_LIVE_HOSTRAW"].map { URL(fileURLWithPath: $0) }
 
     await suite.run("K1", "setup", "test Kore on the suite's own tailnet node (korenet-live)", owner: "Arsenal", within: 90) {
         live.launch()
@@ -258,6 +265,13 @@ func main() async -> Int32 {
             return took < 30 ? .pass(detail) : .fail("over 30 s: " + detail + String(format: " (went %.0fs in)", went - start))
         }
         await jobCases(suite, live, alias: alias, gitName: gitName, gitEmail: gitEmail)
+        phase("update")
+        if let raw = live.hostBuild {
+            await updateCases(suite, live, admin, alias: alias, hostBin: raw, scratch: runFolder, macVersion: macVersion)
+        } else {
+            await suite.run("U1", "upgrade", "push rows", owner: "Arsenal") { .skip("KORE_LIVE_HOSTRAW not given") }
+        }
+        phase("suite·b")
         await coreCases(suite, live, alias: alias, scratchPath: scratchPath, tag: "b")
     } else {
         await suite.run("R1", "upgrade", "this Mac's kore-host build on the box", owner: "Arsenal") { .skip("KORE_LIVE_HOSTBIN not given") }
@@ -366,7 +380,7 @@ func restore(_ suite: Suite, _ live: Live?, _ admin: Admin, key: String, scratch
             "python3 -c 'import json,os; p=os.path.expanduser(\"~/.config/kore-host/config.json\"); c=json.load(open(p)); c[\"folders\"]=[f for f in c.get(\"folders\",[]) if \"/\(scratch)\" not in f]; c.update(closed=[f for f in c[\"closed\"] if \"/\(scratch)\" not in f]) if \"closed\" in c else None; json.dump(c,open(p,\"w\"),indent=2,sort_keys=True)'; echo config=edited",
             "echo folders=$(grep -c '\(scratch)' ~/.config/kore-host/config.json)",
             "rm -rf ~/\(scratch); echo scratch=$(ls -d ~/\(scratch) 2>/dev/null | wc -l)",
-            "systemd-run --user --quiet --unit=korenet-live-undo --on-active=30s /bin/sh -c 'cd $HOME/.local/bin && mv -f kore-host.live-orig kore-host && mv -f kore-host.prev.live-orig kore-host.prev && systemctl --user restart kore-host'",
+            "systemd-run --user --quiet --unit=korenet-live-undo --on-active=30s /bin/sh -c 'cd $HOME/.local/bin && mv -f kore-host.live-orig kore-host && mv -f kore-host.prev.live-orig kore-host.prev && U=$HOME/.config/systemd/user/kore-host.service && mv -f $U.live-orig $U && systemctl --user daemon-reload && systemctl --user restart kore-host'",
             "echo restore=scheduled",
         ])
         going = now()
@@ -379,7 +393,7 @@ func restore(_ suite: Suite, _ live: Live?, _ admin: Admin, key: String, scratch
     if let live, !key.isEmpty { live.close(key) }
     // This Mac's device goes last (its link with it), then a read-only look.
     if let going, now() - going < 35 { try? await Task.sleep(for: .seconds(35 - (now() - going))) }
-    await suite.run("Z2", "restore", "the box as it was: kore-host and .prev hashes, no test device, scratch, backups or timer", owner: "Arsenal", within: 400) {
+    await suite.run("Z2", "restore", "the box as it was: kore-host, .prev and unit hashes, no test device, scratch, backups or timer", owner: "Arsenal", within: 400) {
         let look = await admin.run("finish", "remove this run's test Mac (korenet-live), then look: all as it was", [
             "for i in 1 2 3 4; do \(bin)/kore-host devices remove korenet-live || break; done",
             "\(bin)/kore-host --version",
@@ -387,15 +401,16 @@ func restore(_ suite: Suite, _ live: Live?, _ admin: Admin, key: String, scratch
             "echo prev=$(sha256sum \(bin)/kore-host.prev | cut -c1-16)",
             "echo devices=$(\(bin)/kore-host devices | grep -c korenet-live)",
             "echo scratch=$(ls -d ~/\(scratch) 2>/dev/null | wc -l)",
-            "echo backups=$(ls \(bin)/kore-host.live-orig \(bin)/kore-host.prev.live-orig 2>/dev/null | wc -l)",
+            "echo unit=$(sha256sum ~/.config/systemd/user/kore-host.service | cut -c1-16)",
+            "echo backups=$(ls \(bin)/kore-host.live-orig \(bin)/kore-host.prev.live-orig ~/.config/systemd/user/kore-host.service.live-orig 2>/dev/null | wc -l)",
             "echo folders=$(grep -c '\(scratch)' ~/.config/kore-host/config.json)",
             "echo active=$(systemctl --user is-active kore-host)",
             "echo timer=$(systemctl --user is-active korenet-live-restore.timer)",
         ])
         guard look.ok else { return .fail(look.out) }
         var wrong: [String] = []
-        let hashes = [echoed("kh", look.out) ?? "?", echoed("prev", look.out) ?? "?"]
-        if hashes != shas { wrong.append("kore-host/.prev \(hashes) ≠ \(shas)") }
+        let hashes = [echoed("kh", look.out) ?? "?", echoed("prev", look.out) ?? "?", echoed("unit", look.out) ?? "?"]
+        if hashes != shas { wrong.append("kore-host/.prev/unit \(hashes) ≠ \(shas)") }
         for (k, want) in [("devices", "0"), ("scratch", "0"), ("backups", "0"), ("folders", "0"), ("active", "active")] where echoed(k, look.out) != want {
             wrong.append("\(k)=\(echoed(k, look.out) ?? "?")")
         }

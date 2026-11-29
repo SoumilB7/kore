@@ -5,6 +5,7 @@
 // $KORE_LIVE_HOME), never the owner's Kore's. Its folders and defaults are this executable's own,
 // a fresh set each run.
 #if os(macOS)
+import AppKit
 import Foundation
 import HostClient
 import KoreCore
@@ -23,6 +24,10 @@ final class Live {
     let support: URL
     private(set) var net: KoreNetSwitch!
     private(set) var windows: [String: HostConnection] = [:]
+    /// This Mac's version (the repo's VERSION) and its Linux kore-host build, for pushes.
+    var macVersion: String?
+    var hostBuild: URL?
+    private var wake: LinkWake?
 
     init(folder: URL, node: URL, helper: URL, nodeName: String) {
         self.folder = folder
@@ -71,6 +76,18 @@ final class Live {
                 return (mine, { if process.isRunning { process.terminate() } })
             },
             macName: { "korenet-live" })
+        // This Mac's version and its build for the box, as Update pushes it (Kore.app's bundle says
+        // the version; this executable has none).
+        if let macVersion {
+            BoxList.shared.appVersion = { macVersion }
+            BoxUpdates.shared.mine = { macVersion }
+        }
+        if let hostBuild {
+            BoxList.shared.pushBinary = { _ in (hostBuild, false) }
+            BoxUpdates.shared.mineBinary = { _ in (hostBuild, false) }
+        }
+        // A wake probes every link, as Kore.app's NetLiveness has it.
+        wake = LinkWake(center: NSWorkspace.shared.notificationCenter, name: NSWorkspace.didWakeNotification)
         let net = KoreNetSwitch(defaults: defaults, directory: .shared, rekeyer: NodeRekeyer(migration: NodeMigration()), environment: { env })
         KoreNetSwitch.shared = net
         BoxUpgrades.shared.openURL = { _ in }

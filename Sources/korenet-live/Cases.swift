@@ -121,8 +121,10 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
         let git = BoxGitStatus(root: scratchPath + "/repo", connection: link)
         git.visible = true
         defer { git.visible = false }
-        guard await until(40, { git.state(of: "untracked.txt") != nil }) != nil else { return .fail("no status for untracked.txt") }
-        return .pass("\(String(describing: git.state(of: "untracked.txt")!))")
+        // Keyed by the file's absolute path on the box.
+        let file = scratchPath + "/repo/untracked.txt"
+        guard await until(40, { git.state(of: file) != nil }) != nil else { return .fail("no status for untracked.txt") }
+        return .pass("\(String(describing: git.state(of: file)!))")
     }
     await suite.run("T1" + t, "terminal", "pty: a shell answers in the folder, then closes", owner: "Remote", within: 45) {
         guard let link = link() else { return .fail("no link") }
@@ -194,7 +196,7 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
     await suite.run("P1" + t, "copies", "a copy goes over a pipe, never SSH (BoxPipe usable)", owner: "Remote") {
         guard let link = link() else { return .fail("no link") }
         if !link.caps.contains(LinkPipe.cap) { return .fail(BoxPipe.missing(link) ?? "box without the pipe cap") }
-        return BoxPipe.usable(link) ? .pass() : .fail("not usable: helper \(BoxPipe.helper?.path ?? "none")")
+        return BoxPipe.usable(link) ? .pass() : .fail("not usable: " + (SyncBox.box(link)?.noWay ?? live.describe(alias)))
     }
     for (id, megabytes) in [("P2", 20), ("P3", 200)] {
         await suite.run(id + t, "copies", "\(megabytes) MB to the box over the pipe\(megabytes > 100 ? ", stopped mid-way, then resumed" : ""), and back", owner: "Remote", within: 600) {
@@ -235,7 +237,8 @@ func coreCases(_ suite: Suite, _ live: Live, alias: String, scratchPath: String,
             guard pulled.status == 0 else { return .fail("pull \(pulled.status): \(pulled.said)") }
             let same = (try? Data(contentsOf: local)).map { SHA256.hash(data: $0) } == (try? Data(contentsOf: back)).map { SHA256.hash(data: $0) }
             try? FileManager.default.removeItem(at: back)
-            return same ? .pass(String(format: "up %.1fs (%.1f MB/s), round trip %.1fs", up, Double(megabytes) / max(up, 0.01), now() - start)) : .fail("bytes differ")
+            let path = pipePath()
+            return same ? .pass(String(format: "up %.1fs (%.1f MB/s), round trip %.1fs · %@", up, Double(megabytes) / max(up, 0.01), now() - start, path)) : .fail("bytes differ · " + path)
         }
     }
 }
@@ -297,5 +300,11 @@ func jobCases(_ suite: Suite, _ live: Live, alias: String, gitName: String, gitE
     await suite.run("J7", "jobs", "a phone or lower grant refused; a second install while one runs", owner: "Remote") {
         .skip("needs a second device identity / a long install: not built yet")
     }
+}
+/// The last `pipe path` line in hosts.log (`reason=direct`, or relayed by DERP), as the pipe's start read it.
+@MainActor func pipePath() -> String {
+    let log = (try? String(contentsOf: KoreFolders.logs.appendingPathComponent("hosts.log"), encoding: .utf8)) ?? ""
+    guard let line = log.split(separator: "\n").last(where: { $0.contains(" pipe path ") }), let at = line.range(of: "reason=") else { return "pipe path: not logged" }
+    return "pipe path: " + line[at.upperBound...]
 }
 #endif

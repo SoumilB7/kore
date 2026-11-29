@@ -43,6 +43,11 @@ helper="$KORE_LIVE_HOME/kore-tailnet"
 [[ -x $helper ]] || cp "${KORE_LIVE_HELPER_FROM:-/Applications/Kore.app/Contents/Helpers/kore-tailnet}" "$helper" || exit 2
 export KORE_LIVE_HELPER="$helper"
 [[ -f $KORE_LIVE_HOME/own.key ]] || { echo "the suite's node isn't signed in: python3 -I $here/sign-in.py $helper $KORE_LIVE_HOME"; exit 2; }
+export KORE_LIVE_MAC_VERSION="${KORE_LIVE_MAC_VERSION:-$(cat VERSION)}"
+# Pushes send the binary itself, as Kore.app's own build for a box is.
+if [[ -n ${KORE_LIVE_HOSTBIN:-} ]]; then
+  xz -dc "$KORE_LIVE_HOSTBIN" > "$run/kore-host-linux-x86_64" && chmod 755 "$run/kore-host-linux-x86_64" && export KORE_LIVE_HOSTRAW="$run/kore-host-linux-x86_64"
+fi
 unset KORE_NO_SSH TS_AUTHKEY
 "$bin/korenet-live" 2>"$run/stderr.log" | tee "$run/run.log"
 code=${pipestatus[1]}
