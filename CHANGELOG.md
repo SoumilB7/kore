@@ -2,14 +2,14 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
-## [0.3.11] - 2026-11-30
+## [0.3.10] - 2026-12-01
 
 ### Added
 - Chat reminders: the clock just left of the composer sets a time to come back to a chat (1 minute
-  to 7 days). While it waits, the clock and the tab show the time left (10m, 1h, 3h) where the Claude or Codex
-  icon sits, with a faint red tint, and the chat shows a see-through line, "Back to this at 5:30
-  PM · Clear", that doesn't block anything. When it's due, a red dot shows on the tab and at the
-  chat's right side until you clear it. Reminders survive a restart.
+  to 7 days). While it waits, the clock and the tab show the time left (10m, 1h, 3h) in a faint
+  red, the tab in place of the Claude or Codex icon, and the chat shows a see-through line, "Back
+  to this at 5:30 PM · Clear", that doesn't block anything. When it's due, a red dot shows on the
+  tab, the clock and the chat's right side until you clear it. Reminders survive a restart.
 - After a chat answers a question about how long something will take, one "Set a timer" button
   sends it your message asking it to set its own reminder.
 - Arsenal: a chat can set, list and clear reminders (`kore_remind`, `kore_reminders`,
@@ -28,54 +28,6 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   and asks once. Files it replaces go to the Trash, and a file edited since is left alone and
   listed. Copies are kept per chat (at most 50 MB, the last 20 turns) and go when the tab closes.
   Box chats restore on the box.
-### Changed
-- KoreNet carries Kore's traffic only. Kore's tailnet helper listens and dials on Kore's port
-  alone, the box no longer forwards its tailnet SSH port, and the tailnet extras Kore never used
-  are left out of the helper. A phone can't open terminals, pipes, raw chat calls, box updates or
-  jobs on another device, so one device can't be used to reach into the others.
-- Box setup, updates, agent installs and copies run over KoreNet when the box is linked there, with
-  no SSH. A box whose kore-host is too old for a copy says it needs a kore-host update instead of
-  falling back to SSH.
-- A box's status updates live in every window, not only the one that checked it.
-- Arsenal can stop, close and lower the mode of chats that were set to Always allow.
-- The usage popup shows only the limits the CLI reports, and a session window that hasn't started
-  yet says so instead of showing a stale bar.
-- A narrow window's chat name and »N list have the same right-click menu as a tab.
-- The message rail stays clear of the text in windows narrower than about 850 pt.
-
-### Fixed
-- A phone closing a Mac window closes it. A window with unsaved files or a busy terminal answers
-  the phone with why it stayed open, instead of beeping and saying it closed.
-- An update to a box running kore-host under systemd restarts it cleanly, and the box's own tailnet
-  comes back by itself after it stops.
-- A box that comes back online is linked again at once; a box Kore couldn't reach is tried again
-  every 2 minutes without its card flickering "Reconnecting".
-- Box chats start only in a folder the box serves, say why when they can't, and a refused message
-  no longer shows as sent or empties the composer. Arsenal can read box chats.
-- A box folder opens without walking all of its files first, and `~` means the box user's home.
-- A box with a full disk says "the box's disk is full · nothing changed" instead of a raw error.
-- A box job (setup, update, agent install) runs in its own process group, so stopping it stops its
-  children too.
-- kore-host closes each link it hands over exactly once; a late close could cut a different, live
-  link that had reused the same number.
-- The usage popup no longer spins forever on an account with no breakdown to show.
-- Quoting a selection works after scrolling the chat.
-- Rolling back a chat that opened helper chats unlinks the helpers opened in the cut turns, offers
-  "N chats it opened are still working · Stop them · Keep", cancels their pending asks, and names
-  what the cut turns did that can't be undone ("Still done: 2 commits, 3 messages to other chats").
-  Background commands the cut turns started end before the chat starts again.
-- The phone shows each Mac window once, in the order they opened, and follows renames, new tabs
-  and moved tabs in windows opened after it connected. A phone closing a busy window gets Stop and
-  close.
-- A box stopped mid-answer (an update's restart) keeps the text it had already streamed.
-- A connection that breaks while Kore or kore-host reads it ends the link with a reason instead of
-  quitting the app, and a write to a connection the other end just closed no longer can either.
-- A device that isn't Kore connecting to a Kore node hears nothing past the first handshake line,
-  and every request a device isn't allowed is answered and written to the box's log.
-
-## [0.3.10] - 2026-11-26
-
-### Added
 - Copy and paste a chat: Copy or Cut on a tab's right-click or a History row, then Paste Chat (or
   ⌘V outside a text field) in any window, on this Mac or a box. The phone can do it too: Copy on a
   chat or a History row, Paste chat on a window of any device; the Mac makes the copy. A copy the
@@ -107,6 +59,19 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   for accounts on a plan.
 
 ### Changed
+- KoreNet carries Kore's traffic only. Kore's tailnet helper listens and dials on Kore's port
+  alone, the box no longer forwards its tailnet SSH port, and the tailnet extras Kore never used
+  are left out of the helper. A phone can't open terminals, pipes, raw chat calls, box updates or
+  jobs on another device, so one device can't be used to reach into the others.
+- Box setup, updates, agent installs and copies run over KoreNet when the box is linked there, with
+  no SSH. A box whose kore-host is too old for a copy says it needs a kore-host update instead of
+  falling back to SSH.
+- A box's status updates live in every window, not only the one that checked it.
+- Arsenal can stop, close and lower the mode of chats that were set to Always allow.
+- The usage popup shows only the limits the CLI reports, and a session window that hasn't started
+  yet says so instead of showing a stale bar.
+- A narrow window's chat name and »N list have the same right-click menu as a tab.
+- The message rail stays clear of the text in windows narrower than about 850 pt.
 - Kore asks its questions in its own card over the window (unsaved files, closing a busy tab,
   removing things), and hover tips are Kore's own; no more macOS alerts.
 - A chat left idle for 10 minutes rests its CLI and gives its memory back; the next message or a
@@ -131,6 +96,34 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   wasn't.
 
 ### Fixed
+- A phone closing a Mac window closes it. A window with unsaved files or a busy terminal answers
+  the phone with why it stayed open, instead of beeping and saying it closed.
+- An update to a box running kore-host under systemd restarts it cleanly, and the box's own tailnet
+  comes back by itself after it stops.
+- A box that comes back online is linked again at once; a box Kore couldn't reach is tried again
+  every 2 minutes without its card flickering "Reconnecting".
+- Box chats start only in a folder the box serves, say why when they can't, and a refused message
+  no longer shows as sent or empties the composer. Arsenal can read box chats.
+- A box folder opens without walking all of its files first, and `~` means the box user's home.
+- A box with a full disk says "the box's disk is full · nothing changed" instead of a raw error.
+- A box job (setup, update, agent install) runs in its own process group, so stopping it stops its
+  children too.
+- kore-host closes each link it hands over exactly once; a late close could cut a different, live
+  link that had reused the same number.
+- The usage popup no longer spins forever on an account with no breakdown to show.
+- Quoting a selection works after scrolling the chat.
+- Rolling back a chat that opened helper chats unlinks the helpers opened in the cut turns, offers
+  "N chats it opened are still working · Stop them · Keep", cancels their pending asks, and names
+  what the cut turns did that can't be undone ("Still done: 2 commits, 3 messages to other chats").
+  Background commands the cut turns started end before the chat starts again.
+- The phone shows each Mac window once, in the order they opened, and follows renames, new tabs
+  and moved tabs in windows opened after it connected. A phone closing a busy window gets Stop and
+  close.
+- A box stopped mid-answer (an update's restart) keeps the text it had already streamed.
+- A connection that breaks while Kore or kore-host reads it ends the link with a reason instead of
+  quitting the app, and a write to a connection the other end just closed no longer can either.
+- A device that isn't Kore connecting to a Kore node hears nothing past the first handshake line,
+  and every request a device isn't allowed is answered and written to the box's log.
 - Past box sessions opened from History show their history at once, not an empty chat until a
   send.
 - Arsenal opening a chat, or a box chat landing on this Mac, can no longer come up in a freer
