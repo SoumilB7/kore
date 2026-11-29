@@ -265,6 +265,12 @@ extension Size {
         @MainActor static var width: CGFloat { Zoom.pt(340) }
         /// The page under it, dimmed.
         static let scrim: Double = 0.45
+        /// A narrow window's room each side of the card.
+        static let margin: CGFloat = 16
+        /// A list's wider card (Resume after a close), its row, and how many rows show before it scrolls.
+        @MainActor static var listWidth: CGFloat { Zoom.pt(400) }
+        @MainActor static var row: CGFloat { Zoom.pt(28) }
+        static let rowsShown = 6
     }
 
     enum Picker {

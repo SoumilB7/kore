@@ -91,8 +91,12 @@ package final class Workspace {
     var chatPaste: ChatPasteLine?
     /// The group whose popup is open, and whether its name field takes the keys.
     package internal(set) var groupEdit: TabGroupEdit?
-    /// Chats that were working when this window last went, offered once to carry on (`ResumeCue`).
+    /// Chats that were working when this window last went, offered once to carry on (`askResume`).
     package internal(set) var resumeOffer: ResumeOffer?
+    /// When this window was last saved before it went: the popup's "Kore closed at".
+    @ObservationIgnored var resumeClosedAt: Date?
+    /// The popup was put up (once a window, whatever it's answered).
+    @ObservationIgnored var resumeAsked = false
     /// What was working as a quit began, kept for every save after it (`Workspace.ending`).
     @ObservationIgnored var workAtEnd: [UUID: SavedWork]?
     /// The folder's window, once it's on screen (a storyline host sizes and snapshots it). Its
@@ -102,6 +106,8 @@ package final class Workspace {
             if window !== oldValue, LinkTaps.on { LinkTaps.layout?() }
             guard let window, window !== oldValue else { return }
             terminals.window = window
+            // Chats that were working when it last went: asked once, in this window.
+            if resumeOffer != nil, !resumeAsked { Task { @MainActor [weak self] in await self?.askResume() } }
             // A box window's link is checked while the window shows.
             box?.watchScreen(window)
             // Opened quietly (an agent's `--silent`): behind, the window that was key stays key.
@@ -313,7 +319,10 @@ package final class Workspace {
         }
         if restored.isEmpty { restored = [ChatTab()] }
         tabs = restored
-        if !resume.isEmpty { resumeOffer = ResumeOffer(items: resume) }
+        if !resume.isEmpty {
+            resumeOffer = ResumeOffer(items: resume)
+            resumeClosedAt = saved?.savedAt
+        }
         groups.normalize(order: restored.map(\.id))
         tabGroups = groups
         restoredChats = Set(restored.compactMap { $0.chat.map(ObjectIdentifier.init) })
@@ -1557,6 +1566,8 @@ package final class Workspace {
         var closed: [Closed]? = nil
         var drafts: [String: ChatDraft]? = nil
         var groups: [TabGroup]? = nil
+        /// When it was saved, while a chat in it was working: Resume's "Kore closed at".
+        var savedAt: Date? = nil
     }
 
     /// Agent tabs and preview tabs aren't saved: they come back by opening them again.
@@ -1600,6 +1611,7 @@ package final class Workspace {
         }
         snapshot.closed = closedTabs.isEmpty ? nil : closedTabs
         snapshot.drafts = drafts.isEmpty ? nil : drafts
+        snapshot.savedAt = snapshot.tabs.contains { $0.working != nil } ? Date() : nil
         return snapshot
     }
 

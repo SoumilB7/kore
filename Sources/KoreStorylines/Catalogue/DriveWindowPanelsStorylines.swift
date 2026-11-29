@@ -550,32 +550,15 @@ private final class DriveWindowFakeMacReset: StoryFinishing {
 
 // MARK: - Resume after a close
 
-/// The resume cue's line opens its list, a tick per chat; unticking one and picking Resume
-/// sends only the ticked chat its note.
+/// A click beside Resume's popup, on the dimmed window, lets it go as Not now does: nothing sent.
 final class DriveWindowResumeList: WorkResumeStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
 
     override func steps() -> [any Step] {
-        setUp(helper: true) + [
-            WaitForElement(.id(StoryID.Titlebar.resume.part(.title))),
-            Press(.id(StoryID.Titlebar.resume.part(.title))),
-            WaitForElement(.id(StoryID.Options.panel)),
-            Expect("a row per chat, then Resume with sub-agents", found: { _ in "\(StoryMenus.open)" }) { _ in
-                StoryMenus.open.count == 4 && StoryMenus.open.last == "Resume with sub-agents"
-            },
-            Press(.id(StoryID.Options.item(1))),
-            Expect("the second chat unticked: Resume, one chat", found: { story in try? Self.workspace(story).resumeOffer.map { "\($0.picked) \($0.action)" } }) { story in
-                let offer = try Self.workspace(story).resumeOffer
-                return offer?.picked == 1 && offer?.action == "Resume"
-            },
-            WaitForElement(.id(StoryID.Options.panel)),
-            DriveWindowOption("Resume"),
-            Expect("only the ticked chat sent its note", found: { story in "\((try? Self.sent(story, tab: 0)) ?? []) \((try? Self.sent(story, tab: 1)) ?? [])" }) { story in
-                try Self.sent(story, tab: 0) == [Workspace.resumeText(agents: 0, commands: 0)] && Self.sent(story, tab: 1).isEmpty
-            },
-            ExpectElement(.id(StoryID.Titlebar.resume), .absent),
-        ]
+        setUp(chats: 3, helper: true) + [
+            Press(.id(StoryID.Ask.scrim)),
+        ] + notAgain()
     }
 }
 

@@ -35,6 +35,24 @@ struct AskQuestion {
     var picks: [String] = []
     /// A second, optional field under the first, its prompt: nil for none.
     var note: String? = nil
+    /// A list under the detail (Resume after a close): each row a line and what it says beside
+    /// it, ticked at first. A tick each only with more than one row; about six show, the rest scroll.
+    var rows: [AskRow] = []
+    /// Its width when not the usual; a narrow window takes `Size.Ask.margin` off each side.
+    var width: CGFloat? = nil
+    /// The detail's shorter form, for a card narrower than `width`.
+    var shortDetail: String? = nil
+    /// A choice's title as the ticks stand and whether the card is narrow (nil: as given).
+    var retitle: (@MainActor (_ choice: Int, _ ticks: [Bool], _ narrow: Bool) -> String?)? = nil
+    /// Choices that can't be picked with nothing ticked.
+    var needsTick: Set<Int> = []
+}
+
+/// One row of a question's list: its line, and what it says beside it (shorter when narrow).
+struct AskRow: Equatable {
+    var title: String
+    var detail: String
+    var short: String
 }
 
 struct AskAnswer: Equatable {
@@ -42,6 +60,8 @@ struct AskAnswer: Equatable {
     let text: String
     let ticked: Bool
     var note = ""
+    /// The list's ticks as they stood (`AskQuestion.rows`).
+    var ticks: [Bool] = []
 }
 
 /// Kore's own question over a window: the page dimmed under one card, centred, with the accent's
@@ -57,6 +77,8 @@ package final class KoreAsk {
     package var text = ""
     package var note = ""
     package var ticked = false
+    /// The list's ticks (`AskQuestion.rows`), all at first.
+    package var ticks: [Bool] = []
     /// The ringed answer.
     private(set) var ring = 0
 
@@ -109,6 +131,13 @@ package final class KoreAsk {
     package static var storyChoices: [String] { shared.question?.choices.map(\.title) ?? [] }
     package static var storyDetail: String? { shared.question?.detail }
     package static var storyPicks: [String] { shared.question?.picks ?? [] }
+    /// Storylines: the list's rows and their ticks, and the choices as the ticks title them.
+    package static var storyRows: [String] { shared.question?.rows.map(\.title) ?? [] }
+    package static var storyTicks: [Bool] { shared.ticks }
+    package static var storyTitledChoices: [String] {
+        guard let question = shared.question else { return [] }
+        return question.choices.indices.map { shared.title(of: $0, narrow: false) ?? question.choices[$0].title }
+    }
 
     /// Asks in `window` (else the front one) and waits for the answer. With no window at all to
     /// ask in (every one closed while work runs), macOS's alert asks instead: never unasked, never
@@ -139,6 +168,7 @@ package final class KoreAsk {
         text = question.field ?? ""
         note = ""
         ticked = false
+        ticks = Array(repeating: true, count: question.rows.count)
         ring = question.preferred
         owner = window
         returnResponder = window.firstResponder
@@ -155,8 +185,8 @@ package final class KoreAsk {
 
     /// Picks answer `index` (past the choices, a pick's).
     func answer(_ index: Int) {
-        guard let question, let answering, index >= 0, index < question.choices.count + question.picks.count else { return }
-        let result = AskAnswer(choice: index, text: text, ticked: ticked, note: note)
+        guard let question, let answering, index >= 0, index < question.choices.count + question.picks.count, canPick(index) else { return }
+        let result = AskAnswer(choice: index, text: text, ticked: ticked, note: note, ticks: ticks)
         let title = index < question.choices.count ? question.choices[index].title : question.picks[index - question.choices.count]
         UILog.event("ask-answer", ["key": question.key, "choice": title])
         self.answering = nil
@@ -175,6 +205,27 @@ package final class KoreAsk {
     }
 
     func toggleTick() { ticked.toggle() }
+
+    /// A row's tick.
+    func toggleRow(_ index: Int) {
+        guard ticks.indices.contains(index) else { return }
+        ticks[index].toggle()
+    }
+
+    /// All · None.
+    func tickAll(_ on: Bool) { ticks = ticks.map { _ in on } }
+
+    /// Whether answer `index` can be picked as the ticks stand.
+    func canPick(_ index: Int) -> Bool {
+        guard let question, question.needsTick.contains(index) else { return true }
+        return ticks.contains(true)
+    }
+
+    /// Answer `index`'s title as the ticks stand (nil: as given).
+    func title(of index: Int, narrow: Bool) -> String? {
+        guard let question, let retitle = question.retitle else { return nil }
+        return retitle(index, ticks, narrow)
+    }
 
     /// Storylines: a question one left up, answered with its cancel so the next starts clear; its key.
     package static func storyCancelLeftOpen() -> String? {
@@ -328,23 +379,31 @@ private struct AskOverlay: View {
     @FocusState private var noteFocused: Bool
 
     var body: some View {
-        ZStack {
-            Theme.background.opacity(Size.Ask.scrim)
-                .contentShape(Rectangle())
-                .onTapGesture { ask.cancel() }
-                .accessibilityHidden(true)
-                .storyAction(StoryID.Ask.scrim) { ask.cancel() }
-            if let question = ask.question { card(question) }
+        GeometryReader { proxy in
+            ZStack {
+                Theme.background.opacity(Size.Ask.scrim)
+                    .contentShape(Rectangle())
+                    .onTapGesture { ask.cancel() }
+                    .accessibilityHidden(true)
+                    .storyAction(StoryID.Ask.scrim) { ask.cancel() }
+                if let question = ask.question {
+                    // In a narrow window the card is the window less a margin each side.
+                    let wanted = question.width ?? Size.Ask.width
+                    let width = min(wanted, max(proxy.size.width - Size.Ask.margin * 2, 0))
+                    card(question, width: width, narrow: width < wanted - 0.5)
+                }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
     }
 
-    private func card(_ question: AskQuestion) -> some View {
+    private func card(_ question: AskQuestion, width: CGFloat, narrow: Bool) -> some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             Text(question.title)
                 .font(Chrome.bodyMedium)
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
-            if let detail = question.detail, !detail.isEmpty {
+            if let detail = (narrow ? question.shortDetail : nil) ?? question.detail, !detail.isEmpty {
                 Text(detail)
                     .font(Chrome.label)
                     .foregroundStyle(Theme.secondary)
@@ -352,6 +411,9 @@ private struct AskOverlay: View {
             }
             if !question.picks.isEmpty {
                 picks(question)
+            }
+            if !question.rows.isEmpty {
+                rows(question, narrow: narrow)
             }
             if question.field != nil {
                 TextField("", text: Binding(get: { ask.text }, set: { ask.text = $0 }),
@@ -384,10 +446,12 @@ private struct AskOverlay: View {
                 .storyID(StoryID.Ask.tick, press: { ask.toggleTick() })
             }
             HStack(spacing: Space.sm) {
+                if question.rows.count > 1 { allNone() }
                 Spacer(minLength: 0)
                 ForEach(Array(question.choices.enumerated()), id: \.offset) { index, choice in
-                    Button(choice.title) { ask.answer(index) }
+                    Button(ask.title(of: index, narrow: narrow) ?? choice.title) { ask.answer(index) }
                         .smallButton(prominent: choice.role == .accent, danger: choice.role == .danger)
+                        .disabled(!ask.canPick(index))
                         .overlay {
                             if ask.ring == index {
                                 RoundedRectangle(cornerRadius: Radius.chip)
@@ -401,7 +465,7 @@ private struct AskOverlay: View {
             .padding(.top, Space.xs)
         }
         .padding(Space.lg)
-        .frame(width: Size.Ask.width, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .panel(.panel)
         .cornerMarks(Theme.cornerOption)
         .shadow(color: Elevation.floating.color, radius: Elevation.floating.radius, y: Elevation.floating.y)
@@ -435,7 +499,71 @@ extension AskOverlay {
     }
 }
 
+extension AskOverlay {
+    /// A question's list: a tick each (with more than one), the line, and what it says beside
+    /// it, which shortens first in a narrow card. About six rows show; the rest scroll.
+    fileprivate func rows(_ question: AskQuestion, narrow: Bool) -> some View {
+        let tickable = question.rows.count > 1
+        let height = Size.Ask.row * CGFloat(min(question.rows.count, Size.Ask.rowsShown))
+        return ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                ForEach(Array(question.rows.enumerated()), id: \.offset) { index, row in
+                    let on = ask.ticks.indices.contains(index) && ask.ticks[index]
+                    HStack(spacing: Space.sm) {
+                        if tickable {
+                            Image(systemName: on ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(on ? Theme.accent : Theme.tertiary)
+                                .font(Chrome.label)
+                        }
+                        Text(row.title)
+                            .font(Chrome.label)
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .layoutPriority(1)
+                        Spacer(minLength: Space.sm)
+                        Text(narrow ? row.short : row.detail)
+                            .font(Chrome.label)
+                            .foregroundStyle(Theme.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(height: Size.Ask.row)
+                    .contentShape(Rectangle())
+                    .onTapGesture { if tickable { ask.toggleRow(index) } }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(tickable && on ? .isSelected : [])
+                    .storyID(StoryID.Ask.row(row.title), press: { if tickable { ask.toggleRow(index) } })
+                }
+            }
+        }
+        .scrollIndicators(question.rows.count > Size.Ask.rowsShown ? .automatic : .never)
+        .frame(height: height)
+    }
+
+    /// All · None, at the foot's left.
+    fileprivate func allNone() -> some View {
+        HStack(spacing: Space.xs) {
+            Button("All") { ask.tickAll(true) }
+                .buttonStyle(.plain)
+                .storyID(StoryID.Ask.all, press: { ask.tickAll(true) })
+            Text("·")
+            Button("None") { ask.tickAll(false) }
+                .buttonStyle(.plain)
+                .storyID(StoryID.Ask.none, press: { ask.tickAll(false) })
+        }
+        .font(Chrome.label)
+        .foregroundStyle(Theme.secondary)
+        .fixedSize()
+    }
+}
+
 extension StoryID.Ask {
+    /// A list row, by its line.
+    package static func row(_ title: String) -> StoryID { StoryID(.ask, "row", key: title) }
+    /// The list's All and None.
+    package static let all = StoryID(.ask, "all")
+    package static let none = StoryID(.ask, "none")
     /// The dimmed page around the card: a click there cancels.
     package static let scrim = StoryID(.ask, "scrim")
     /// A question's second field (a reminder's note).

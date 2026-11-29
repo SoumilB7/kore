@@ -38,6 +38,42 @@ struct KoreAskTests {
         #expect(await KoreAsk.confirm("Trash?", yes: "Move to Trash", danger: true, key: "trash"))
     }
 
+    @Test func aListsTicksTitleItsChoicesAndAChoiceThatNeedsATickWaitsForOne() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        let agents = [true, false]
+        let question = AskQuestion(
+            title: "Resume 2 chats that were working?", detail: "In ~/kore · Kore closed at 11:42 PM",
+            choices: [AskChoice("Not now", .cancel), AskChoice("Resume", .accent)], preferred: 1, key: "resume-test",
+            rows: [AskRow(title: "Fix the login bug", detail: "working · 2 sub-agents", short: "working"),
+                   AskRow(title: "Release notes", detail: "waiting on you", short: "waiting")],
+            width: 400, shortDetail: "In ~/kore · 11:42 PM",
+            retitle: { choice, ticks, narrow in choice == 1 && !narrow && zip(ticks, agents).contains { $0 && $1 } ? "Resume with sub-agents" : nil },
+            needsTick: [1])
+        let ask = KoreAsk.shared
+        let answer = Task { @MainActor in await ask.ask(question, in: window) }
+        for _ in 0..<200 where !ask.isOpen { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(ask.isOpen && ask.ticks == [true, true])
+        #expect(KoreAsk.storyRows == ["Fix the login bug", "Release notes"])
+        #expect(KoreAsk.storyTitledChoices == ["Not now", "Resume with sub-agents"])
+        #expect(ask.title(of: 1, narrow: true) == nil)
+        // The one with sub-agents unticked: plain Resume.
+        ask.toggleRow(0)
+        #expect(KoreAsk.storyTitledChoices == ["Not now", "Resume"])
+        // Nothing ticked: Resume can't be picked; the card stays.
+        ask.tickAll(false)
+        #expect(!ask.canPick(1) && ask.canPick(0))
+        ask.answer(1)
+        #expect(ask.isOpen)
+        ask.toggleRow(1)
+        ask.answer(1)
+        let result = await answer.value
+        #expect(result.choice == 1 && result.ticks == [false, true] && !ask.isOpen)
+        window.close()
+    }
+
     @Test func aTipSitsBelowAndRightOfThePointerInsideTheWindow() {
         let bounds = CGRect(x: 0, y: 0, width: 400, height: 300)
         let size = CGSize(width: 120, height: 24)
