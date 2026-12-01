@@ -21,7 +21,7 @@ package final class ArsenalAsks {
     /// How often a held ask looks again for its chat to be idle.
     package var deliverEvery: Duration = .milliseconds(300)
 
-    package enum End: Equatable, Sendable { case answered, expired, gone }
+    package enum End: Equatable, Sendable { case answered, expired, gone, cancelled }
 
     package struct Ask: Equatable, Sendable {
         package let id: String
@@ -31,6 +31,8 @@ package final class ArsenalAsks {
         package let targetName: String
         package let question: String
         package let created: Date
+        /// The asker's turn it was asked in (`Chat.arsenalTurn`): a rollback past it cancels it.
+        package var turn: String?
         package var delivered = false
         package var answer: String?
         /// Where the answer's file landed.
@@ -86,6 +88,7 @@ package final class ArsenalAsks {
         case .answered: return "that ask was answered already"
         case .expired: return "that ask expired (\(Int(Self.lifetime / 60)) min)"
         case .gone: return "\(ask.askerName) is closed"
+        case .cancelled: return "\(ask.askerName) rolled back past that ask: it was cancelled"
         case nil: return nil
         }
     }
@@ -104,10 +107,11 @@ package final class ArsenalAsks {
 
     /// A new ask, one of the asker's spent.
     @discardableResult
-    package func open(asker: String, askerName: String, target: String, targetName: String, question: String) -> Ask {
+    package func open(asker: String, askerName: String, target: String, targetName: String, question: String, turn: String? = nil) -> Ask {
         var id = Self.newId()
         while asks[id] != nil { id = Self.newId() }
-        let ask = Ask(id: id, asker: asker, target: target, askerName: askerName, targetName: targetName, question: question, created: now())
+        var ask = Ask(id: id, asker: asker, target: target, askerName: askerName, targetName: targetName, question: question, created: now())
+        ask.turn = turn
         asks[id] = ask
         _ = askBudgets[asker, default: RateLimiter(limit: Self.asksPerHour, per: 3600)].take(at: now())
         return ask
@@ -125,6 +129,20 @@ package final class ArsenalAsks {
         asks[id] = ask
         tell(ask)
         return ask
+    }
+
+    /// The asker rolled back past the turns `turns`: its open asks from them end, never sent if
+    /// they weren't yet, and an answer to them is refused.
+    @discardableResult
+    package func cancel(asker: String, turns: Set<String>) -> [Ask] {
+        var ended: [Ask] = []
+        for (id, var ask) in asks where ask.open && ask.asker == asker && ask.turn.map(turns.contains) == true {
+            ask.ended = .cancelled
+            asks[id] = ask
+            ended.append(ask)
+        }
+        for ask in ended { tell(ask) }
+        return ended
     }
 
     /// The chat it was for closed before it got there.
@@ -187,7 +205,7 @@ package final class ArsenalAsks {
     package func ask(_ asker: Chat, _ target: Chat, question: String) -> Ask {
         let ask = open(
             asker: asker.id.uuidString, askerName: AgentReads.title(asker.title), target: target.id.uuidString,
-            targetName: AgentReads.title(target.title), question: question)
+            targetName: AgentReads.title(target.title), question: question, turn: asker.arsenalTurn)
         asker.note("→ Asked \(ask.targetName): \(Self.line(question))")
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lifetime + 1) { [weak self] in
             MainActor.assumeIsolated { self?.expireNoticed() }

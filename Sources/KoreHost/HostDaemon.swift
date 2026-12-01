@@ -81,6 +81,10 @@ package final class HostDaemon {
     package var updateInbox = FileManager.default.temporaryDirectory.appendingPathComponent("kore-host-update-in", isDirectory: true)
     /// Starts `kore-host update --by <Mac>` apart from this process (tests run a stand-in).
     package var updateSpawn: (_ arguments: [String], _ out: URL) -> pid_t? = { HostDaemon.spawnDetached(HostService.executable(), $0, out: $1) }
+    /// A Mac's setup job (`host.job`) that installs, while it runs: one at a time.
+    var installing = false
+    /// Runs a job's program apart from this process (tests run a stand-in).
+    package var jobRun: HostJobs.Run = HostJobs.process
     /// Link 1.8: the grants' terminals, and git for the explorer, editor and diffs.
     let terminals = HostTerminals()
     let git = HostGit()
@@ -125,9 +129,6 @@ package final class HostDaemon {
     var ownStandby: (@Sendable () -> Void)?
     var ownStandbyWatch: Task<Void, Never>?
     var ownPreparing = false
-    /// Port 22 on Kore's own node while it carries the box (`OwnSSHForward`); tests: none.
-    var ownSSH: OwnSSHForward?
-    package var forwardsSSH = !KoreLog.isTestProcess
     /// Tests: each choice applied, and each Kore's own tailnet stopped.
     nonisolated(unsafe) package static var tailnetChosen: ((String) -> Void)?
     /// KoreNet's port (tests take the kernel's pick, 0).
@@ -268,6 +269,8 @@ package final class HostDaemon {
     }
 
     package func stop(restarting: Bool = false) {
+        ownRestart?.cancel()
+        ownRestart = nil
         let told = connections.count
         for connection in connections { connection.end(restarting ? .restart : .quit) }
         net?.stop()
@@ -380,6 +383,8 @@ package final class HostDaemon {
     /// A tab closed on a client: the chat leaves the box's windows and its CLI ends. Its record
     /// and logs stay on disk, marked closed.
     func close(_ hc: HostChat) {
+        // Its kept files for a restore go with it (`FileHistory`).
+        if let session = hc.chat?.sessionId ?? hc.record.session { FileHistory.drop(session) }
         sleep(hc, final: true)
         hc.markClosed(at: Date())
         hc.stream.close()
@@ -625,11 +630,7 @@ package final class HostDaemon {
         case .kore(let tailnet, let alive, let stop, let beside):
             koreTailnet = (alive, stop)
             net.join(tailnet, userspace: true)
-            if forwardsSSH {
-                let forward = OwnSSHForward(tailnet: tailnet)
-                ownSSH = forward
-                forward.start()
-            }
+            // Nothing but KoreNet's port on it: no SSH forward, proxy or relay (owner, 0.3.10b).
             HostJournal.note("korenet on", ["tailnet": "kore", "beside": beside == nil ? "no" : "tailscale"])
             Self.tailnetChosen?("kore")
             // Beside a stopped Tailscale its bus and socket; with none installed its socket's
@@ -687,6 +688,50 @@ package final class HostDaemon {
         startNet()
     }
 
+    /// Kore's own tailnet ended by itself (its helper killed or crashed: its listen went from
+    /// under the port): started again after each of these, journaled (0.3.10b R3: the box stayed off
+    /// KoreNet until kore-host restarted). The steps start over once it has run 5 minutes.
+    package var ownRestartWaits: [TimeInterval] = [1, 2, 5, 10, 30, 60]
+    private var ownRestarts = 0
+    private var ownRestartedAt: Date?
+    private var ownRestart: DispatchWorkItem?
+
+    package func ownTailnetEnded(lookedAgain: Bool = false) {
+        guard config.netOn, let net, net.tailnet != nil, net.userspace, let kore = koreTailnet else { return }
+        // Its listen went with the helper still running (a sign-out there may close it): its own
+        // news says what comes next. A helper just killed can read as running for a moment, until
+        // it's reaped: looked at once more, shortly.
+        if kore.alive() {
+            if !lookedAgain {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    MainActor.assumeIsolated { self?.ownTailnetEnded(lookedAgain: true) }
+                }
+            }
+            return
+        }
+        if let at = ownRestartedAt, Date().timeIntervalSince(at) > 300 { ownRestarts = 0 }
+        let wait = ownRestartWaits[min(ownRestarts, ownRestartWaits.count - 1)]
+        ownRestarts += 1
+        ownRestartedAt = Date()
+        HostJournal.note("korenet own ended", ["restart": "\(ownRestarts)", "in": "\(Int(wait.rounded(.up)))s"])
+        // Links on it went with it: ended as a restart, so Macs and phones dial again soon.
+        for connection in connections where connection.route == .tailnet && connection.peer != nil { connection.end(.restart) }
+        net.leave()
+        stopKoreTailnet()
+        ownRestart?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.ownRestart = nil
+                guard self.config.netOn, self.net?.tailnet == nil else { return }
+                HostJournal.note("korenet own restarting", ["restart": "\(self.ownRestarts)"])
+                self.startNet()
+            }
+        }
+        ownRestart = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+    }
+
     /// Kore's own tailnets still stopping, off the main thread.
     let koreStopping = DispatchGroup()
     /// The last stop's wait for the links' byes (`SocketEnd.settle`), for its journal line.
@@ -694,8 +739,6 @@ package final class HostDaemon {
 
     /// Kore's own tailnet ends (off the main thread: its stop is a round trip on its socket).
     private func stopKoreTailnet(wait: Bool = false) {
-        ownSSH?.stop()
-        ownSSH = nil
         guard let kore = koreTailnet else { return }
         koreTailnet = nil
         // The links' last words (their `bye`) still travel on it: they go first, a second at most.
@@ -721,6 +764,8 @@ package final class HostDaemon {
     /// own tailnet stops.
     private func stopNet() {
         tailnetChoices += 1
+        ownRestart?.cancel()
+        ownRestart = nil
         guard let net, net.tailnet != nil else {
             // Off while choosing, or after Kore's own couldn't start: nothing listens, nothing to say.
             try? FileManager.default.removeItem(at: paths.netState)
@@ -823,7 +868,7 @@ package final class HostDaemon {
             host: .init(name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
             caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap] + (control != .watch ? ["history", "blob", "diff"] : [])
-                + (control == .full ? ["stream", "live", "pty", "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, UpdateWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
+                + (control == .full ? ["stream", "live", "pty", "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
     /// Whether a served folder's window is closed (`window.close`); one with a chat shows anyway.

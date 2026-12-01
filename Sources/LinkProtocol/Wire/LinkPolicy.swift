@@ -301,7 +301,7 @@ package enum LinkPolicy {
             // The tier the client holds: it answers the agent's calls at it (1.6).
             return check(.chatSetArsenal, ControlArgs(tier: tier ?? "off"), chat, control: control)
         case .interrupt, .setModel, .setEffort, .setFastMode, .stopAgent, .stopCommand, .backgroundCommand, .commandOutput, .watchCommands,
-            .agentHistory, .fork, .forkAtEnd, .rollback, .earlier, .earlierMessages, .unloadPoint, .unloaded, .usage, .useReset, .relaunch,
+            .agentHistory, .fork, .forkAtEnd, .rollback, .restoreFiles, .earlier, .earlierMessages, .unloadPoint, .unloaded, .usage, .useReset, .relaunch,
             .listModels, .close, .draft, .setPlanAllow:
             return .allow
         case .unknown:

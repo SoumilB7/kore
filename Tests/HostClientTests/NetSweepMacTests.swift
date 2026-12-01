@@ -173,6 +173,24 @@ struct NetSweepMacTests {
         // And the link answers over it.
         #expect(await connection.listFolders().map(\.path) == [work.path])
         if !join.ending.over { run.cancel(join) }
+
+        // 0.3.10, the owner: linked on KoreNet, nothing goes over SSH. "Sign in again" on it now
+        // (its Kore tailnet on another account) is the box's own `kore-host upgrade --relogin`,
+        // run there for the link's `host.job`; this Mac's SSH (dead here) is never tried.
+        let asked = Mutex<[[String]]>([])
+        host.jobRun = { _, arguments, _, _ in
+            asked.withLock { $0.append(arguments) }
+            return (0, "garbled")
+        }
+        let ssh = FakeUpgradeShell(BoxRan(status: 255, output: "ssh: connect to host box-1 port 22: Operation timed out"))
+        let again = BoxNetJoin(key: alias, name: "box-1")
+        let relogin = BoxNetJoinRun(connection: connection, net: switcher, directory: directory, shell: ssh.shell, sleep: VirtualClock().sleep)
+        relogin.relogin = true
+        relogin.start(again)
+        #expect(await holds { again.ending.over })
+        #expect(asked.withLock { $0 } == [["upgrade", "--relogin"]])
+        #expect(ssh.runs == 0 && ssh.pushes == 0, "SSH tried beside a live KoreNet link")
+        #expect(again.ending == .failed("box-1 didn't say how its tailnet is: garbled"))
         switcher.set(false)
     }
 

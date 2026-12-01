@@ -25,11 +25,21 @@ final class UnsavedGuard: NSObject, NSWindowDelegate {
     private var answered = false
     /// A question about this close is up: a second ⌘W doesn't ask twice.
     private var asking = false
+    /// Its terminals' question was answered elsewhere (a phone's close with force).
+    private var terminalsAnswered = false
+
+    /// `close` runs with the terminals' question answered: they stop with the window.
+    static func confirmed(_ window: NSWindow, _ close: () -> Void) {
+        let guarding = guards[ObjectIdentifier(window)]
+        guarding?.terminalsAnswered = true
+        close()
+        guarding?.terminalsAnswered = false
+    }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let workspace, !answered {
             workspace.flushAutoSaves()
-            let working = workspace.terminals.workingCount
+            let working = terminalsAnswered ? 0 : workspace.terminals.workingCount
             let files = workspace.unsavedFiles
             if working > 0 || !files.isEmpty {
                 // Kore's own questions, over this window; it closes once they're answered.

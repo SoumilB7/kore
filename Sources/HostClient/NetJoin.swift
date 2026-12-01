@@ -481,6 +481,7 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
     /// U1–U3 over SSH, this Mac's kore-host pushed first when the box's is older or missing: the
     /// box's report, or nil with the join failed.
     private func upgrade(_ join: BoxNetJoin, _ mine: Int) async -> BoxUpgradeReport? {
+        if connection.isOnline, connection.route?.isNet == true { return await upgradeOverNet(join, mine) }
         let (alias, grant, command) = (connection.sshAlias, connection.grant, connection.sshCommand)
         let first = relogin ? (shell.relogin ?? shell.upgrade) : shell.upgrade
         var ran = await first(alias, command, grant, want)
@@ -507,6 +508,31 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         guard live(mine) else { return nil }
         guard let report = BoxUpgradeReport.parse(ran.output), !report.old(want: want) else {
             HostLog.note(join.key, "korenet upgrade", "still old after the push: " + (ran.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""))
+            failed(join, "\(join.name) needs an update", fix: .update)
+            return nil
+        }
+        return report
+    }
+
+    /// U1–U3 on a box already linked on KoreNet ("Sign in again" on one whose Kore tailnet is on
+    /// another account, reached by Tailscale's): its own `kore-host upgrade` over the link
+    /// (`host.job`), never SSH. One older than this Mac is updated over KoreNet (Update).
+    private func upgradeOverNet(_ join: BoxNetJoin, _ mine: Int) async -> BoxUpgradeReport? {
+        guard connection.caps.contains(JobWire.cap) else {
+            failed(join, "\(join.name) needs an update", fix: .update)
+            return nil
+        }
+        let result = await connection.job(JobWire.Ask(id: "", job: .upgrade, relogin: relogin ? true : nil))
+        guard live(mine) else { return nil }
+        guard let result else {
+            failed(join, "\(join.name) didn't answer over KoreNet", fix: .tryAgain)
+            return nil
+        }
+        guard let report = BoxUpgradeReport.parse(result.output) else {
+            failed(join, "\(join.name) didn't say how its tailnet is" + (result.lastLine.isEmpty ? "" : ": " + result.lastLine), fix: .tryAgain)
+            return nil
+        }
+        if report.old(want: want) {
             failed(join, "\(join.name) needs an update", fix: .update)
             return nil
         }

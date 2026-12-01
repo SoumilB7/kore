@@ -47,6 +47,13 @@ package final class CLIModes {
         try files.createDirectory(at: codexHome, withIntermediateDirectories: true)
         try files.createDirectory(at: claudeStore, withIntermediateDirectories: true)
         TurnChangeLog.root.value = run.appendingPathComponent("turn-changes")
+        // A restore's copies, and its Trash, in the run's own folders: never the owner's.
+        FileRestore.root.value = run.appendingPathComponent("file-history")
+        let trash = run.appendingPathComponent("trash", isDirectory: true)
+        FileRestore.trasher.value = { url in
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent))
+        }
         // Usage attribution reads and keeps the run's files only.
         UsagePaths.host.value = UsagePaths(
             support: run.appendingPathComponent("usage"), caches: run.appendingPathComponent("usage-index"),
@@ -125,6 +132,8 @@ package final class CLIModes {
         if CLIExecutable.places.value != nil { CLIExecutable.look(in: nil) }
         CLIInstaller.standIn.value = nil
         TurnChangeLog.root.value = nil
+        FileRestore.root.value = nil
+        FileRestore.trasher.value = nil
         UsagePaths.host.value = nil
         HandoffRecords.root.value = nil
         HandoffWriters.standIns.value = [:]

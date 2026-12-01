@@ -58,6 +58,8 @@ struct LocatorTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
+        window.animationBehavior = .none
         // Ordered in, off every screen: controls track the mouse only in a window that's shown.
         window.orderFront(nil)
         return window
@@ -146,6 +148,8 @@ struct KeyOrderTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
+        window.animationBehavior = .none
         window.orderFront(nil)
         return window
     }()
@@ -228,6 +232,8 @@ struct DryRealInputTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
+        window.animationBehavior = .none
         window.orderFront(nil)
         return window
     }()

@@ -107,6 +107,9 @@ package struct NetFrameDecoder: Sendable {
     package private(set) var partialBytes = 0
     /// Frames taken while `preAuth`.
     package private(set) var preAuthFrames = 0
+    /// A learning client's: past its one pre-auth frame (the box's `bye`, or its welcome when it
+    /// trusts this side already), the rest is left unread, never an error that loses that frame.
+    package var holdAfterOne = false
     /// Stream-queue payload bytes taken off the wire since the last `takeStreamBytes()`: what the
     /// receiver gives back as credit (fragments count as they land, so a message larger than the
     /// window still completes).
@@ -140,6 +143,7 @@ package struct NetFrameDecoder: Sendable {
             let flags = NetFrame.Flags(rawValue: flagsByte)
             guard NetFrame.Flags.known.isSuperset(of: flags) else { throw NetFrameError.badFlags(flagsByte) }
             if preAuth {
+                if preAuthFrames > 0, holdAfterOne { break }
                 guard preAuthFrames == 0 else { throw NetFrameError.preAuth("a second frame") }
                 guard !flags.contains(.more), stream == NetFrame.controlStream, queue == .interactive else {
                     throw NetFrameError.preAuth("not one control frame")

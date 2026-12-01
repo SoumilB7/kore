@@ -293,6 +293,24 @@ struct ActiveCommandsTests {
         #expect(Self.ends(t.take().events) == [.stopped(by: .user)])
     }
 
+    /// A revert (Codex's rollback) stops what the reverted turns started and still runs, and only
+    /// that (`CodexBackend.revert`): a terminal an earlier turn left running goes on, one that
+    /// ended is left alone.
+    @Test func aCodexRevertTakesTheTerminalsItsTurnsLeftRunning() {
+        let t = CodexTranslator(folder: Self.folder)
+        Self.codex(t, "turn/started", #"{"turn":{"id":"t1"}}"#)
+        Self.codex(t, "item/started", Self.codexItem("i-a", "inProgress", process: "11"))
+        Self.codex(t, "turn/completed", #"{"turn":{"id":"t1","status":"completed"}}"#)
+        Self.codex(t, "turn/started", #"{"turn":{"id":"t2"}}"#)
+        Self.codex(t, "item/started", Self.codexItem("i-b", "inProgress", process: "12"))
+        Self.codex(t, "item/started", Self.codexItem("i-c", "inProgress", process: "13"))
+        Self.codex(t, "item/completed", Self.codexItem("i-c", "completed", process: "13", exit: 0))
+        Self.codex(t, "turn/completed", #"{"turn":{"id":"t2","status":"completed"}}"#)
+        #expect(t.work(of: ["t2"]).terminals.map(\.process) == ["12"])
+        #expect(t.work(of: ["t1", "t2"]).terminals.map(\.process) == ["11", "12"])
+        #expect(t.work(of: ["t3"]).terminals.isEmpty)
+    }
+
     @Test func aCodexCommandsRowStartsWithWhatItPrintedInItsTurn() {
         let t = CodexTranslator(folder: Self.folder)
         Self.codex(t, "turn/started", #"{"turn":{"id":"t1"}}"#)

@@ -21,6 +21,8 @@ final class WakeBackend: ChatBackend {
     let provider: String
     let resumed: String?
     var sent: [String] = []
+    /// The ids messages sent mid-turn went under (`.queuedMessage`).
+    var queuedIDs: [String] = []
     var held: CheckedContinuation<Void, Error>?
     let events: AsyncStream<ChatEvent>
     let sink: AsyncStream<ChatEvent>.Continuation
@@ -46,6 +48,7 @@ final class WakeBackend: ChatBackend {
 
     func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool {
         sent.append(text)
+        if let queued { queuedIDs.append(queued) }
         return true
     }
 
@@ -250,15 +253,42 @@ extension AgentChannelTests {
         }
 
         /// Its CLI doesn't start: the caller is told why, and the message is in the chat's composer.
-        @Test func aCLIThatDoesntStartSaysWhyAndKeepsTheMessage() async throws {
+        /// An agent's message that didn't go is its sender's to know: never left in the chat's
+        /// composer for the owner to find (owner, 2026-11-29).
+        @Test func aCLIThatDoesntStartSaysWhyAndLeavesTheComposerEmpty() async throws {
             let rig = try Rig([Self.login])
             defer { rig.finish() }
             WakeBackend.start = .fail
             let said = try await rig.send("Fix the login page", "hello there")
             #expect(!said.ok && said.code == "refused")
-            #expect(said.message == "Opened “Fix the login page”. Not sent: Claude couldn't take it (claude: command not found). The message is back in its composer.", "\(said.message)")
+            #expect(said.message == "Opened “Fix the login page”. Not sent: Claude couldn't take it (claude: command not found).", "\(said.message)")
             let woken = try #require(rig.tabs.last)
-            #expect(woken.listedId == Self.login.id && woken.draft == "hello there")
+            #expect(woken.listedId == Self.login.id && woken.draft.isEmpty)
+        }
+
+        /// `kore new` with a first message whose CLI doesn't start (a box that refuses it): the
+        /// refusal is the answer, never "Sent.", and the new chat's composer stays empty; `kore
+        /// send` to an open chat the same (2026-11-29).
+        @Test(arguments: ["claude", "codex"]) func aNewChatsFirstMessageThatDidntGoIsRefusedNotSent(cli: String) async throws {
+            let rig = try Rig([], callerCLI: cli)
+            defer { rig.finish() }
+            WakeBackend.start = .fail
+            let channel = try #require(AgentChannel.current)
+            let made = Rig.said(await channel.boxCall(chat: rig.caller.id.uuidString, "chat.new", ["provider": cli, "text": "hello there", "silent": true]))
+            let name = cli == "claude" ? "Claude" : "Codex"
+            let opened = try #require(rig.tabs.last)
+            let short = AgentReads.short(opened.id.uuidString)
+            #expect(opened !== rig.caller)
+            #expect(!made.ok && made.code == "refused", "\(made)")
+            #expect(made.message == "Opened a \(name) chat. Not sent: \(name) couldn't take it (claude: command not found). It's open as \(short) (kore_close closes it).", "\(made.message)")
+            #expect(opened.draft.isEmpty)
+            let again = try await rig.send(short, "second try")
+            #expect(!again.ok && again.message == "Not sent: \(name) couldn't take it (claude: command not found).", "\(again)")
+            #expect(opened.draft.isEmpty)
+            // Its CLI starting, both go, answered once it has them.
+            WakeBackend.start = .ok
+            let sent = try await rig.send(short, "third")
+            #expect(sent.ok && sent.message == "Sent.", "\(sent)")
         }
 
         /// The chat closed while its message waited for its CLI: said so, not left hanging.

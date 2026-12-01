@@ -174,8 +174,10 @@ private struct RowPlaceKept: Step {
     func run(_ story: StoryContext) async throws {
         let left = story.stash(LeftPlaces.self) { LeftPlaces() }
         if leave {
+            // A row is a segment of several sections; how many 2400 pt passes depends on the
+            // window's width (a narrow one wraps more), so only past the first one is asked.
             let place = try await story.wait("the Markdown scrolled past its top") { story.app.workspace?.storyRowPlace }
-            guard place.row > 2 else { throw StoryFailure.expectation("the Markdown scrolled to its middle (row \(place.row))") }
+            guard place.row > 0 else { throw StoryFailure.expectation("the Markdown scrolled past its first row (row \(place.row))") }
             left.row = place
             return
         }

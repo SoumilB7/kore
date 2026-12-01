@@ -55,7 +55,7 @@ extension HostToolTests {
         let commands = Set(AgentTools.tools(box: true).map(\.command))
         for command in ["agent.whoami", "agent.caps", "chats.list", "chat.show", "tx.read", "cards.list", "history.list", "chat.options", "chat.new", "chat.fork",
             "chat.wait", "chat.send", "chat.stop", "tab.show", "chat.open", "chat.close", "chat.ask", "chat.reply", "file.fetch", "cards.answer"]
-            + AgentTools.ownCommands
+            + AgentTools.ownCommands + AgentTools.remindCommands + ["reminders.list"]
         {
             #expect(commands.contains(command), "\(command)")
         }
@@ -94,5 +94,38 @@ extension HostToolTests {
         try await until { calls(client).count == 3 }
         client.send(BoxToolResult(id: calls(client)[2].id, ok: true, text: #"{"chats":[{"id":"c2","short":"c2"}]}"#))
         #expect(await reading.value == "c2")
+    }
+
+    /// A box chat's reminder is the Mac's to set, where its tab's dot shows: `kore remind` and
+    /// kore_remind go to the Mac, even for the chat itself (Own's others it answers on the box),
+    /// and at Off too.
+    @Test func aBoxChatsReminderGoesToTheMac() async throws {
+        let made = Made()
+        let (rig, grant, hc) = try rig(made)
+        defer { rig.finish() }
+        let client = try await StreamClient(rig, grant: grant)
+        defer { client.close() }
+        #expect(try await send(client, hc, "one", arsenal: "own").ok)
+        let env = ["KORE_AGENT_SOCKET": rig.paths.agentSocket.path, KoreReach.chatVariable: hc.id, "KORE_AGENT_PASS": try #require(hc.chat?.agentPass)]
+        async let set = kore(["remind", "--in", "45m", "--note", "check"], env)
+        try await until { !calls(client).isEmpty }
+        let call = try #require(calls(client).first)
+        #expect(call.chatId == hc.id && call.tool == "kore_remind")
+        #expect(call.args?["chat"]?.string == "." && call.args?["after"]?.string == "45m" && call.args?["note"]?.string == "check")
+        client.send(BoxToolResult(id: call.id, ok: true, text: #"{"chat":"c1","message":"Reminder on “one” for 18:45 (in 45 min): check."}"#))
+        #expect(await set == 0)
+        // The list too; and with its Arsenal off, its own reminder still goes to the Mac (which
+        // tells whether it names the chat's own), where another tool doesn't go at all.
+        async let listed = kore(["remind"], env)
+        try await until { calls(client).count == 2 }
+        #expect(calls(client)[1].tool == "kore_reminders")
+        client.send(BoxToolResult(id: calls(client)[1].id, ok: true, text: #"{"reminders":[]}"#))
+        #expect(await listed == 0)
+        #expect(try await send(client, hc, "two", arsenal: nil).ok)
+        async let cleared = kore(["remind", "--clear"], env)
+        try await until { calls(client).count == 3 }
+        #expect(calls(client)[2].tool == "kore_remind_clear" && calls(client)[2].args?["chat"]?.string == ".")
+        client.send(BoxToolResult(id: calls(client)[2].id, ok: true, text: #"{"chat":"c1","message":"“one” has no reminder."}"#))
+        #expect(await cleared == 0)
     }
 }

@@ -29,7 +29,7 @@ package final class ScriptedBackend: ChatBackend {
     private var started = false
     /// A full reset used: the account reads as `afterReset` from then on.
     private var reset = false
-    private var closed = false
+    package private(set) var closed = false
     private var sends = 0
     /// A rename before the fork was made: the name it's listed under once it is.
     private var forkTitle: String?
@@ -53,6 +53,10 @@ package final class ScriptedBackend: ChatBackend {
     private var history: [ChatEvent] = []
     /// Files the playing turn's edits changed, reported when it ends.
     private var turnFiles: [FileChange] = []
+    /// For a restore (`FileHistory`), as the real backends keep it: each file the turn edited as it
+    /// was before, and the message that started the turn.
+    private var turnBefore: [String: Data?] = [:]
+    private var turnMessage: String?
     /// What each sub-agent said, for its card.
     private var agentEvents: [String: [ChatEvent]] = [:]
 
@@ -283,10 +287,26 @@ package final class ScriptedBackend: ChatBackend {
         log.append(.rollback(message: id))
         if script.holdRollback { _ = await waitFor(.release) }
         let index = try message(id, text)
+        // The cut turns' files wait for a restore, found by the cut message's id.
+        if let sessionId, case .userMessage(_, _, let cutAt?) = history[index] { FileHistory.of(sessionId).cut(message: cutAt) }
         history = Array(history[..<index])
         if let sessionId { world.sessions[sessionId] = history }
         (notHeld, heldFrom) = (nil, 0)
         return (history, false)
+    }
+
+    package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
+    package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
+
+    /// The turn's files, kept as the real backends keep them (`TurnFiles`): a copy of each before.
+    private func keepTurn(_ turn: TurnID, session: String) {
+        let history = FileHistory.of(session)
+        let files = turnBefore.keys.sorted().map { path in
+            let before: TurnFileRecord.Before = turnBefore[path].flatMap { $0 }.map { history.keep($0).map { .kept($0) } ?? .none } ?? .absent
+            return TurnFileRecord.File(path: FileRestore.real(path), before: before, after: FileRestore.hash(path))
+        }
+        history.append(TurnFileRecord(key: turn, message: turnMessage, at: .now, files: files))
+        turnBefore = [:]
     }
 
     package func forkAtEnd() async throws -> ForkStart {
@@ -448,6 +468,10 @@ package final class ScriptedBackend: ChatBackend {
     /// into it starts the next turn.
     private func playTurn(_ beats: [Beat], queued delivery: (id: String, turn: TurnID)?) async {
         turn = delivery?.turn ?? ToolID.make()
+        turnMessage = delivery?.id ?? history.last { if case .userMessage = $0 { true } else { false } }.flatMap {
+            if case .userMessage(_, _, let id) = $0 { id } else { nil }
+        }
+        turnBefore = [:]
         lastItem = nil
         interrupted = false
         silenced = false
@@ -461,6 +485,7 @@ package final class ScriptedBackend: ChatBackend {
             await emit(.turnFinished(turn, .interrupted, duration: nil))
         }
         if let turn, !turnFiles.isEmpty { await emit(.turnChanges(turn, FileChange.mergedByPath(turnFiles))) }
+        if let turn, let sessionId { keepTurn(turn, session: sessionId) }
         turnFiles = []
         turn = nil
         guard !queued.isEmpty else { return }
@@ -529,6 +554,7 @@ package final class ScriptedBackend: ChatBackend {
                 let file = options.folder.appendingPathComponent(path)
                 await emit(.toolStarted(ToolCall(id: id, name: "Edit", detail: path, path: file.path)))
                 lastItem = id
+                if turnBefore[file.path] == nil { turnBefore[file.path] = .some(FileManager.default.contents(atPath: file.path)) }
                 let changes = Self.write(content, to: file, in: options.folder)
                 if !changes.isEmpty { await emit(.fileChanged(toolId: id, changes)) }
                 turnFiles += changes

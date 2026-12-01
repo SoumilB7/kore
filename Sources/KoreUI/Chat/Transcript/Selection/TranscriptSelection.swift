@@ -73,6 +73,19 @@ package final class TranscriptSelection: ObservableObject {
     /// content space.
     private(set) var rows: [UUID: CGRect] = [:]
     private(set) var slots: [UUID: [[Int]: SelectionSlot]] = [:]
+    /// Each view's last report of a text. SwiftUI can build a second view of a row's text for a
+    /// moment as the row comes on screen: one layout at no width, thousands of points down, gone
+    /// a pass later. Its report came after the real one's, and nothing reported again, so the
+    /// text sat off its row and a double-click took another one.
+    private var reports: [UUID: [[Int]: [UUID: Report]]] = [:]
+    private var stamp = 0
+
+    private struct Report {
+        var slot: SelectionSlot
+        var stamp: Int
+        /// Its view is on screen (laid out or appeared, and not gone since).
+        var here: Bool
+    }
     private var blockers: [String: CGRect] = [:]
 
     /// Texts laid out again, least recently used first.
@@ -93,9 +106,50 @@ package final class TranscriptSelection: ObservableObject {
 
     // MARK: Rows report
 
-    func rowMoved(_ entry: UUID, _ frame: CGRect) { rows[entry] = frame }
+    func rowMoved(_ entry: UUID, _ frame: CGRect) {
+        rows[entry] = frame
+        for path in reports[entry].map({ Array($0.keys) }) ?? [] { pick(entry, path) }
+    }
 
-    func textMoved(_ entry: UUID, _ path: [Int], _ slot: SelectionSlot) { slots[entry, default: [:]][path] = slot }
+    /// A view of a text laid out: its report, and those of views gone since dropped.
+    func textMoved(_ entry: UUID, _ path: [Int], _ slot: SelectionSlot, by view: UUID) {
+        stamp &+= 1
+        var mine = (reports[entry]?[path] ?? [:]).filter(\.value.here)
+        mine[view] = Report(slot: slot, stamp: stamp, here: true)
+        reports[entry, default: [:]][path] = mine
+        pick(entry, path)
+    }
+
+    /// A view of a text shown again (a lazy stack's, without laying it out): its report is current.
+    func textAppeared(_ entry: UUID, _ path: [Int], by view: UUID) {
+        guard reports[entry]?[path]?[view]?.here == false else { return }
+        reports[entry]?[path]?[view]?.here = true
+        pick(entry, path)
+    }
+
+    /// A view of a text went. Another view of it still here, that one's report is the text's;
+    /// none, its report stays (a lazy stack shows a row's view again without laying it out).
+    func textLeft(_ entry: UUID, _ path: [Int], by view: UUID) {
+        guard var mine = reports[entry]?[path], mine[view] != nil else { return }
+        if mine.contains(where: { $0.key != view && $0.value.here }) { mine[view] = nil } else { mine[view]?.here = false }
+        reports[entry]?[path] = mine
+        pick(entry, path)
+    }
+
+    /// The text's place: the newest report of a view here (any, with none here), one on the row's
+    /// frame first (the row reports after its texts when it moves, and picks again then).
+    private func pick(_ entry: UUID, _ path: [Int]) {
+        guard let mine = reports[entry]?[path]?.values, !mine.isEmpty else { return }
+        let here = mine.filter(\.here)
+        var pool = here.isEmpty ? Array(mine) : here
+        if let row = rows[entry] {
+            let on = pool.filter { Self.on(row, $0.slot.frame) }
+            if !on.isEmpty { pool = on }
+        }
+        if let chosen = pool.max(by: { $0.stamp < $1.stamp }) { slots[entry, default: [:]][path] = chosen.slot }
+    }
+
+    private static func on(_ row: CGRect, _ text: CGRect) -> Bool { text.minY >= row.minY - 1 && text.minY <= row.maxY + 1 }
 
     /// A row came on screen, or went off it. A lazy stack keeps a row's view a while after it
     /// leaves, and shows it again without laying it out (so it doesn't report again): what it
@@ -115,6 +169,7 @@ package final class TranscriptSelection: ObservableObject {
             let gone = offscreen.removeFirst()
             rows[gone] = nil
             slots[gone] = nil
+            reports[gone] = nil
         }
     }
 
@@ -285,7 +340,10 @@ package final class TranscriptSelection: ObservableObject {
     }
 
     /// A text that has gone from its row (a message opened into a text view of its own).
-    func textGone(_ entry: UUID, _ path: [Int]) { slots[entry]?[path] = nil }
+    func textGone(_ entry: UUID, _ path: [Int]) {
+        slots[entry]?[path] = nil
+        reports[entry]?[path] = nil
+    }
 
     /// A link under the point, for a click that didn't drag.
     func link(at p: CGPoint) -> URL? {

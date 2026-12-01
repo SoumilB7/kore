@@ -1050,8 +1050,15 @@ package final class ClaudeBackend: ChatBackend {
     /// no `--fork-session`), so the same session goes on from there.
     package func rollback(message id: String?, text: String) async throws -> (events: [ChatEvent], more: Bool) {
         // One at a time (two devices at once): `rollbackAt` and the history adopted stay one cut's.
-        try await rollbacks.run { [self] in try await cutBack(message: id, text: text) }
+        let left = try await rollbacks.run { [self] in try await cutBack(message: id, text: text) }
+        if let session = sessionId {
+            if let id { FileHistory.of(session).cut(message: id) } else { FileHistory.of(session).forgetCut() }
+        }
+        return left
     }
+
+    package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
+    package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
 
     /// Rollbacks in the order asked (`rollback`).
     private let rollbacks = OneAtATime()
@@ -1070,7 +1077,11 @@ package final class ClaudeBackend: ChatBackend {
         rollbackAt = at
         RollbackPoints.set(at, for: sessionId)
         replayPending = false
-        await relaunch(reason: "rollback")
+        // What the cut turns started and still runs (a background shell, a monitor) ends before
+        // the CLI starts again at the cut: it would go on into a history that no longer has it,
+        // as Codex's revert ends its terminals first. Its whole process tree, waited for.
+        await end(reason: "rollback", wholeTree: true)
+        if remoteWanted { Task { try? await start() } }
         let replayed = await ClaudeTranslator.replayed(Array(messages[...before]), folder: options.folder, sessionId: sessionId)
         translator.adopt(replayed.carried)
         earlierFrom = found.earlier
@@ -1163,6 +1174,8 @@ package final class ClaudeBackend: ChatBackend {
         } else {
             translator.openTurn(.user)
         }
+        // The turn's message, where a rollback to it finds the turn's files (`FileHistory`).
+        if !midTurn, let uuid { translator.files.mark(message: uuid) }
         flush()
         // Snapshot before the CLI can edit anything.
         await translator.files.ready()
@@ -1501,7 +1514,9 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     /// The process ends, saying nothing to the chat: the next `start()` launches it again.
-    private func end(reason: String) async {
+    /// `wholeTree`: what it started in groups of its own (background shells, monitors) ends
+    /// before this returns, not seconds after its exit.
+    private func end(reason: String, wholeTree: Bool = false) async {
         guard let session else { return }
         log.relaunch("claude", chat: sessionId, reason: reason)
         // Its shells, and the agents it ran, end with its process.
@@ -1511,7 +1526,8 @@ package final class ClaudeBackend: ChatBackend {
         pump?.cancel()
         pump = nil
         self.session = nil
-        await session.close(awaitingExit: .seconds(2))
+        // Killed at 5 s if it hasn't ended by then (`StdioProcess.waitForExit`).
+        if wholeTree { _ = await session.close(waiting: .seconds(6)) } else { await session.close(awaitingExit: .seconds(2)) }
         await endOwnAgents()
         logExit(session)
     }

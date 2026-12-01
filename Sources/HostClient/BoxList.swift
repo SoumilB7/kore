@@ -167,6 +167,29 @@ package final class BoxList {
 
     /// The box's link on KoreNet, for Check again (a test's own: now and after its probe alike).
     @ObservationIgnored package var onNet: (@MainActor (String) -> Bool)?
+    /// The box as its link knows it while that link is up on KoreNet, for Update (tests: theirs).
+    @ObservationIgnored package var netBox: @MainActor (String) -> BoxUpdates.Box? = { alias in
+        guard let link = HostConnection.live(alias), link.isOnline, link.route?.isNet == true else { return nil }
+        return BoxUpdates.Box(link)
+    }
+    /// A box's setup jobs over its link while that link is up on KoreNet (tests: theirs); nil
+    /// when it isn't, and SSH does them.
+    @ObservationIgnored package var netJobs: @MainActor (String) -> NetJobs? = { alias in
+        guard let link = HostConnection.live(alias), link.isOnline, link.route?.isNet == true else { return nil }
+        return NetJobs(caps: link.caps) { await link.job($0) }
+    }
+    /// Box updates over the link (Kore: the shared one).
+    @ObservationIgnored package var updates: @MainActor () -> BoxUpdates = { .shared }
+    /// This Kore's version (tests: theirs).
+    @ObservationIgnored package var appVersion: () -> String? = { HostWire.appVersion }
+    /// This Kore's source commit, for the push's audit (tests: theirs).
+    @ObservationIgnored package var buildCommit: () -> String? = { BoxHostBuild.here.commit }
+    /// This Mac's kore-host for a box's platform, to push over the link (tests: theirs).
+    @ObservationIgnored package var pushBinary: @Sendable (String) async throws -> (url: URL, temporary: Bool) = { platform in
+        try await BoxBinary.local(BoxBinary.Request(platform: platform))
+    }
+    /// How often an update over KoreNet is looked at while it runs.
+    @ObservationIgnored package var updateTick: Duration = .seconds(1)
 
     /// The box's link on KoreNet: up there now, or asleep and last up there (`before`: the up it
     /// was last). Nil when it isn't.
@@ -234,7 +257,8 @@ package final class BoxList {
         return (defaults?.stringArray(forKey: Self.listedKey) ?? []).filter { key in
             // A KoreNet id is one when its box is in this list's directory and its alias, if it
             // still has one (its SSH route forgotten, KoreNet carries it), is.
-            let valid = NodeDirectory.isNodeKey(key) ? directory.all[key.lowercased()].map { $0.ssh.map(BoxAddress.valid) ?? $0.rekeyed } == true : BoxAddress.valid(key)
+            // One claimed over KoreNet (enrolled there, no alias at all) is listed by its id too.
+            let valid = NodeDirectory.isNodeKey(key) ? directory.all[key.lowercased()].map { $0.ssh.map(BoxAddress.valid) ?? ($0.rekeyed || $0.enrolled) } == true : BoxAddress.valid(key)
             return valid && seen.insert(key).inserted
         }
     }
@@ -295,6 +319,13 @@ package final class BoxList {
 
     /// Add a box…: listed from now on (in Kore's own list, not the SSH config), answered or not.
     package func add(_ typed: String) {
+        // A box known on KoreNet only (no SSH alias to name it by): listed by its id.
+        if NodeDirectory.isNodeKey(typed), directory().sshAlias(forKey: typed) == nil, let entry = directory().all[typed.lowercased()] {
+            let id = entry.id.raw
+            if !listed.contains(id) { defaults?.set(listed + [id], forKey: Self.listedKey) }
+            if box(id) == nil { boxes.append(Box(alias: id)) }
+            return
+        }
         guard let alias = Self.alias(typed) else { return }
         if !listed.contains(alias) { defaults?.set(listed + [alias], forKey: Self.listedKey) }
         if box(alias) == nil { boxes.append(Box(alias: alias)) }
@@ -378,8 +409,10 @@ package final class BoxList {
             $0.status = .probing
             $0.fresh = false
         }
-        // The machine, once per box (kept after): found beside the link, over its own session.
-        let finding = box(alias)?.machine == nil ? Task { await detect(alias, beside: true) } : nil
+        // The machine, once per box (kept after): on KoreNet, by the link once it's up (never SSH
+        // beside a live link); else beside the link, over its own SSH session.
+        let wantsMachine = box(alias)?.machine == nil
+        let finding = wantsMachine && netLink(alias) == nil && hasSSH(alias) ? Task { await detect(alias, beside: true) } : nil
         let found: (folders: [BoxFolder], older: Bool)? = await linked(alias) { (await $0.listFolders(), $0.hostOlder) }
         if let found {
             update(alias) {
@@ -391,7 +424,88 @@ package final class BoxList {
         // U0: reached over SSH, it moves to KoreNet when it isn't there yet (KoreNet on).
         if found != nil || box(alias)?.status == .stale { KoreNetSwitch.shared?.upgrades?.reached(alias, fresh: true) }
         _ = await finding?.value
+        // A box reached over KoreNet only is looked at once its link is up (never waited on here).
+        if wantsMachine, finding == nil, box(alias)?.machine == nil, netJobs(alias) != nil || hasSSH(alias) { await detect(alias, beside: true) }
     }
+
+    // MARK: Over KoreNet first
+
+    /// The link's setup jobs (`host.job`): what the box takes, and one job's run.
+    package struct NetJobs {
+        package var caps: [String]
+        package var run: @MainActor (JobWire.Ask) async -> JobWire.Result?
+
+        package init(caps: [String], run: @escaping @MainActor (JobWire.Ask) async -> JobWire.Result?) {
+            self.caps = caps
+            self.run = run
+        }
+    }
+
+    /// Where a job runs: over SSH (no link on KoreNet), over the link (its end), or nowhere.
+    private enum JobRoute {
+        case ssh
+        case net(BoxRan)
+        case failed(BoxSetup.Failure)
+    }
+
+    /// Linked on KoreNet, a job goes over the link, never over SSH (the owner's rule: SSH is for
+    /// first setup, or a fallback while the link is down). A box whose kore-host takes no jobs
+    /// says it needs an update, which goes over KoreNet too.
+    private func route(_ alias: String, _ ask: JobWire.Ask) async -> JobRoute {
+        let name = NodeNames.name(alias)
+        var linked = netJobs(alias)
+        if linked == nil {
+            // Reached over KoreNet only (no SSH alias: claimed there): never SSH, whose host would be
+            // the box's id (0.3.10b: `ssh <id>` while its link was down). It waits for the link.
+            guard !hasSSH(alias) else { return .ssh }
+            linked = await waitForLink(alias)
+        }
+        guard let jobs = linked else {
+            return .failed(BoxSetup.Failure(message: Self.netOnlyLine(name), fix: .tryAgain))
+        }
+        guard jobs.caps.contains(JobWire.cap) else { return .failed(Self.needsUpdate(name)) }
+        guard let result = await jobs.run(ask) else { return .failed(BoxSetup.Failure(message: "\(name) didn't answer over KoreNet", fix: .tryAgain)) }
+        return .net(BoxRan(status: result.status, output: result.output))
+    }
+
+    /// The box goes by an SSH alias (its own, or a rekeyed box's): SSH may be its fallback. A box
+    /// claimed over KoreNet has none, and nothing of it goes over SSH.
+    private func hasSSH(_ alias: String) -> Bool { directory().sshAlias(forKey: alias) != nil }
+
+    /// How long a job on a box reached over KoreNet only waits for its link to come back.
+    @ObservationIgnored package var linkWait: Duration = .seconds(20)
+
+    /// The box's link up on KoreNet within `linkWait`, or nil.
+    private func waitForLink(_ alias: String) async -> NetJobs? {
+        let clock = ContinuousClock()
+        let until = clock.now + linkWait
+        while clock.now < until {
+            try? await Task.sleep(for: .milliseconds(250))
+            if let jobs = netJobs(alias) { return jobs }
+        }
+        return nil
+    }
+
+    /// A box linked on KoreNet whose kore-host takes no jobs (0.3.10): its update goes over KoreNet too.
+    package static func needsUpdate(_ name: String) -> BoxSetup.Failure {
+        BoxSetup.Failure(message: "\(name) needs a kore-host update to do this over KoreNet", fix: .update)
+    }
+
+    /// No machine known yet, so nothing to install from: why, from the link, with nothing run
+    /// (0.3.10b O1: a linked 0.3.10 box said "Check mybox first", and its check can only fail the
+    /// same way). Linked with no jobs: it needs an update; reached over KoreNet only with its link
+    /// down: that; else check it first.
+    private func unlooked(_ alias: String) -> BoxSetup.Failure {
+        let name = NodeNames.name(alias)
+        if let jobs = netJobs(alias) {
+            if !jobs.caps.contains(JobWire.cap) { return Self.needsUpdate(name) }
+        } else if !hasSSH(alias) {
+            return BoxSetup.Failure(message: Self.netOnlyLine(name), fix: .tryAgain)
+        }
+        return BoxSetup.Failure(message: "Check \(name) first", fix: .tryAgain)
+    }
+
+    package static func netOnlyLine(_ name: String) -> String { "\(name) isn't connected · it's reached over KoreNet only, and its link is down" }
 
     // MARK: The machine
 
@@ -405,11 +519,24 @@ package final class BoxList {
 
     /// `detect`, with why it failed (Check again says it).
     package func look(_ alias: String, deep: Bool = true, beside: Bool = false) async -> Result<BoxMachine, BoxSetup.Failure> {
-        do {
-            let machine = try await makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).detect(deep: deep)
+        do throws(BoxSetup.Failure) {
+            let machine: BoxMachine
+            var bySSH = false
+            switch await route(alias, JobWire.Ask(id: "", job: .detect, deep: deep)) {
+            case .ssh:
+                machine = try await makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).detect(deep: deep)
+                bySSH = true
+            case .net(let ran):
+                guard ran.ok, let found = BoxMachine.parse(ran.output) else {
+                    throw BoxSetup.Failure(message: "Couldn't look at \(NodeNames.name(alias)) over KoreNet" + (ran.lastLine.isEmpty ? "" : ": " + ran.lastLine), fix: .tryAgain)
+                }
+                machine = found
+            case .failed(let why):
+                throw why
+            }
             machine.keep(alias, root: cacheRoot)
             if !NodeDirectory.isNodeKey(alias) { directory().noteFound(machine.hostname, alias: alias) }
-            noteKeys(alias)
+            if bySSH { noteKeys(alias) }
             update(alias) { $0.machine = machine }
             await compare(alias)
             return .success(machine)
@@ -448,14 +575,22 @@ package final class BoxList {
     /// when the CLI is there and not older than this Mac's; else the failure's one line (the
     /// script's own last line, a timeout, a look afterwards that failed, a version unchanged).
     package func install(_ agent: BoxAgent, on alias: String) async -> BoxSetup.Failure? {
-        guard let machine = box(alias)?.machine else { return BoxSetup.Failure(message: "Check \(NodeNames.name(alias)) first", fix: .tryAgain) }
+        guard let machine = box(alias)?.machine else { return unlooked(alias) }
         let name = NodeNames.name(alias)
         switch agent.install(on: machine, name: alias) {
         case .failure(let why): return why
         case .success(let script):
-            let ran = await makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell.run(install: script, on: alias, limit: installLimit)
-            // SSH dead: said now (a look would only wait for it again).
-            if ran.status == AttachExit.sshFailed { return BoxSetup.dead(alias, ran) }
+            let ran: BoxRan
+            switch await route(alias, JobWire.Ask(id: "", job: .agent, name: agent.rawValue)) {
+            case .ssh:
+                ran = await makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell.run(install: script, on: alias, limit: installLimit)
+                // SSH dead: said now (a look would only wait for it again).
+                if ran.status == AttachExit.sshFailed { return BoxSetup.dead(alias, ran) }
+            case .net(let done):
+                ran = done
+            case .failed(let why):
+                return why
+            }
             // Every install ends with a fresh look, failed or not: the card shows what's there now.
             let found = await detect(alias)
             guard ran.ok else {
@@ -478,18 +613,34 @@ package final class BoxList {
 
     /// A tool that installs without a password there (Homebrew), then the machine again.
     package func installTool(_ tool: String, on alias: String) async -> BoxSetup.Failure? {
-        guard let machine = box(alias)?.machine, machine.installsWithoutPassword(tool), let command = machine.installCommand(tool) else { return nil }
-        let ran = await makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell.run(install: "PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"\n" + command + "\n", on: alias, limit: installLimit)
-        if ran.status == AttachExit.sshFailed { return BoxSetup.dead(alias, ran) }
+        guard let machine = box(alias)?.machine, let script = machine.toolScript(tool) else { return nil }
+        let ran: BoxRan
+        switch await route(alias, JobWire.Ask(id: "", job: .tool, name: tool)) {
+        case .ssh:
+            ran = await makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell.run(install: script, on: alias, limit: installLimit)
+            if ran.status == AttachExit.sshFailed { return BoxSetup.dead(alias, ran) }
+        case .net(let done):
+            ran = done
+        case .failed(let why):
+            return why
+        }
         await detect(alias)
         return ran.ok ? nil : BoxSetup.Failure(message: "\(tool) didn't install: \(ran.lastLine)")
     }
 
     /// This Mac's git name and email, set there.
     package func setGitIdentity(name: String?, email: String?, on alias: String) async -> BoxSetup.Failure? {
-        let shell = makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell
-        let ran = await shell.script(alias, BoxParity.gitScript(name: name, email: email), limit: shell.quick)
-        if let why = BoxSetup.dead(alias, ran) { return why }
+        let ran: BoxRan
+        switch await route(alias, JobWire.Ask(id: "", job: .git, name: name, email: email)) {
+        case .ssh:
+            let shell = makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell
+            ran = await shell.script(alias, BoxParity.gitScript(name: name, email: email), limit: shell.quick)
+            if let why = BoxSetup.dead(alias, ran) { return why }
+        case .net(let done):
+            ran = done
+        case .failed(let why):
+            return why
+        }
         await detect(alias, deep: false)
         return ran.ok ? nil : BoxSetup.Failure(message: "git on \(NodeNames.name(alias)) didn't take it: \(ran.lastLine)")
     }
@@ -500,7 +651,10 @@ package final class BoxList {
     /// install a tool, or install Swift's Linux kit and set up again. Set up agents, Fix, Copy and
     /// Show log are the view's.
     package func act(_ action: Action, on key: String) async {
-        // Devices names a box by its KoreNet id, the Welcome by its alias: the listed one.
+        // Devices names a box by its KoreNet id, the Welcome by its alias: the listed one. One
+        // known on KoreNet but not listed (claimed there) is listed now, so its card says how it went
+        // (0.3.10b: Check again over KoreNet left the card blank).
+        if listedAlias(key) == nil, NodeDirectory.isNodeKey(key), directory().all[key.lowercased()] != nil { add(key) }
         let alias = listedAlias(key) ?? key
         switch action {
         case .setUp, .update:
@@ -514,7 +668,8 @@ package final class BoxList {
             await act(action == .setUp ? .setUpAnyway : .updateAnyway, on: alias)
         case .setUpAnyway: await setUp(alias)
         case .start: await perform(alias, grant: nil, retry: .start) { setup, _ in try await setup.start(); return nil }
-        case .updateAnyway: await perform(alias, grant: nil, retry: .update) { setup, step in try await setup.run(allow: false, step: step) }
+        case .updateAnyway: await updateBox(alias)
+        case .updateOlder: await updateBox(alias, downgrade: true)
         case .trust(let offer): await trust(offer, on: alias)
         case .tryAgain, .checkAgain:
             let said = box(alias)?.status
@@ -556,6 +711,11 @@ package final class BoxList {
         guard box(alias) != nil else {
             // Nothing listed by that key: nothing to show a line on, so it's in the log.
             return HostLog.note(alias, "setup", "not listed here")
+        }
+        // Set up, Start and Update over SSH: a box reached over KoreNet only has none to go by.
+        guard hasSSH(alias) else {
+            HostLog.note(alias, "setup", "no SSH: reached over KoreNet only")
+            return update(alias) { $0.status = .failed(Self.netOnlyLine(NodeNames.name(alias)), .tryAgain) }
         }
         guard !busy.contains(alias) else {
             // Pressed again while it runs: the line says so, with the step it's on.
@@ -617,6 +777,84 @@ package final class BoxList {
         }
     }
 
+    // MARK: Updating a box
+
+    /// Update, over the box's link while it's on KoreNet (0.3.10: it went over SSH, which said
+    /// "this goes over SSH, and SSH doesn't answer" with the box linked): the latest release when
+    /// one is as new as this Kore (`host.update`: the box fetches it, or takes this Mac's checked
+    /// copy); else this Mac's own build, pushed (`host.update.push`, a full grant's, the owner's
+    /// OK). An older build than the box's goes only when picked (`downgrade`). SSH only when the
+    /// link can do neither; one that doesn't answer then says so plainly.
+    private func updateBox(_ alias: String, downgrade: Bool = false) async {
+        let name = NodeNames.name(alias)
+        if let box = netBox(alias) {
+            var unreleased: String??
+            let updates = updates(), mine = appVersion()
+            let released = updates.latest.map { latest in
+                ReleaseManifest.newer(latest, than: box.version) && !(mine.map { ReleaseManifest.newer($0, than: latest) } ?? false)
+            } ?? false
+            if !downgrade, released, box.caps.contains(UpdateWire.cap), case .asked(let version) = updates.askNow(box, mine: mine) {
+                return await followUpdate(alias, box: box.alias, to: version)
+            }
+            if box.caps.contains(UpdateWire.pushCap), let mine {
+                if !downgrade, ReleaseManifest.newer(box.version, than: mine) {
+                    return update(alias) { $0.status = .failed("\(name) has kore-host \(box.version), newer than this Mac's \(mine)", .updateOlder(mine)) }
+                }
+                if updates.push(box, version: mine, commit: buildCommit(), downgrade: downgrade, binary: pushBinary) {
+                    return await followUpdate(alias, box: box.alias, to: mine)
+                }
+            }
+            // A box that takes no push: the latest release even when this Kore is newer, else why not.
+            if !downgrade, box.caps.contains(UpdateWire.cap) {
+                switch updates.askNow(box, mine: mine) {
+                case .asked(let version): return await followUpdate(alias, box: box.alias, to: version)
+                case .notReleased(let mine): unreleased = .some(mine)
+                case .unsent: break
+                }
+            }
+            // Linked on KoreNet, it never goes over SSH (the owner's rule): why not, plainly.
+            let words: String
+            if downgrade {
+                words = "\(name) takes no older build over KoreNet"
+            } else if !box.caps.contains(UpdateWire.cap) {
+                words = "\(name)'s kore-host is too old to update over KoreNet"
+            } else if let unreleased {
+                words = unreleased.map { "\(name) updates over KoreNet once Kore \($0) is released" } ?? "\(name) has the latest release"
+            } else {
+                words = "\(name) didn't take the update over KoreNet"
+            }
+            HostLog.note(alias, "update", words)
+            return update(alias) { $0.status = .failed(words, .tryAgain) }
+        }
+        await perform(alias, grant: nil, retry: .update) { setup, step in try await setup.run(allow: false, step: step) }
+    }
+
+    /// An update asked for over KoreNet, on the box's line until the box restarts on it (then
+    /// looked at as after Set up), or says why not.
+    private func followUpdate(_ alias: String, box key: String, to version: String) async {
+        let name = NodeNames.name(alias)
+        update(alias) { $0.status = .working("Updating \(name) to \(version)…") }
+        let updates = updates()
+        let started = ContinuousClock.now
+        while ContinuousClock.now - started < .seconds(BoxUpdates.workingFor) {
+            try? await Task.sleep(for: updateTick)
+            if let work = updates.work[key] {
+                guard work.done != nil else { continue }
+                update(alias) { $0.status = .working("Connecting…") }
+                await probe(alias)
+                if box(alias)?.status == .ready { update(alias) { $0.fresh = true } }
+                return
+            }
+            // Its answer ended it: busy, current, or failed, in the box's own words.
+            let said = updates.said[key]
+            let line = said.map { $0.line.isEmpty ? "\(name) didn't update (\($0.outcome.rawValue))" : "\(name) didn't update · \($0.line)" }
+                ?? "\(name) didn't update"
+            update(alias) { $0.status = said?.outcome == .current ? .ready : .failed(line, .update) }
+            return
+        }
+        update(alias) { $0.status = .failed("\(name) didn't come back on \(version) · check again", .tryAgain) }
+    }
+
     // MARK: Reaching a box
 
     /// Runs `work` while the box is linked (dialling it if no window holds it), or says why it
@@ -676,7 +914,23 @@ package final class BoxList {
     private func update(_ key: String, _ change: (inout Box) -> Void) {
         guard let alias = listedAlias(key), let i = boxes.firstIndex(where: { $0.alias == alias }) else { return }
         change(&boxes[i])
+        // Linked on KoreNet, what only SSH answers never shows nor waits (a host key's Trust,
+        // Set up): the link is the way to the box, and it answers.
+        if Self.sshOnly(boxes[i].status), netJobs(alias) != nil {
+            HostLog.note(alias, "ssh line dropped", "linked on KoreNet")
+            boxes[i].status = .ready
+            return
+        }
         if let line = Self.newKeyLine(boxes[i].status) { lookForKey(alias, line: line) }
+    }
+
+    /// A line only SSH answers: Set up's, or a host key's (Trust, a new or changed key).
+    static func sshOnly(_ status: Status) -> Bool {
+        switch status {
+        case .notSetUp, .noGrant, .failed(_, .trust?), .failed(_, .setUp?), .failed(_, .setUpAnyway?), .unreachable(_, .setUp?): true
+        case .failed(let line, .copy?), .unreachable(let line, .copy?): BoxSetup.isNewKey(line) || line.contains("host key")
+        default: false
+        }
     }
 
     /// Puts a status on a box's line as a step would (tests).
@@ -729,7 +983,7 @@ package final class BoxList {
     /// The key the box shows, captured by ssh: the line then shows its fingerprint and Trust.
     /// While ssh can't get it, the line stays as it was (Copy, Check again).
     private func lookForKey(_ alias: String, line: String) {
-        guard let scanKey, scanning.insert(alias).inserted else { return }
+        guard hasSSH(alias), let scanKey, scanning.insert(alias).inserted else { return }
         let ssh = directory().sshAlias(forKey: alias) ?? alias
         let shell = makeSetup(alias, BoxSetup.grant(for: alias, defaults: defaults)).shell
         let keygen = keygen

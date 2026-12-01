@@ -120,6 +120,27 @@ package final class AgentChannel {
 
     /// Opens or closes the socket to match the switch and the grants.
     package static func sync() {
+        // A chat's work for another ends: that chat told, open and with its Arsenal on (`arsenalReportDone`).
+        Chat.arsenalReportSend = { to, _, line in
+            let id = to.uuidString
+            guard AgentGrants.tier(chat: id) != .off, let sender = AgentReads.chatsByID()[id], sender.arsenal != nil else { return }
+            sender.arsenalReport(line)
+        }
+        // A rollback cut turns of a chat (`Chat.afterRollback`): the tabs it opened in them stop
+        // reporting to it and are no longer its; its asks from them end. Those still working go
+        // back, for Stop them · Keep.
+        Chat.arsenalRolledBack = { chat, cut in
+            let key = Workspace.openerKey(chat)
+            var working: [Chat] = []
+            for other in AgentReads.chatsByID().values where other !== chat {
+                guard let opener = other.opener, opener.by == key, let turn = opener.turn, cut.contains(turn) else { continue }
+                if other.arsenalReportTo == chat.id { other.arsenalReportTo = nil }
+                other.opener = nil
+                if other.isBusy || other.queuedCount > 0 { working.append(other) }
+            }
+            ArsenalAsks.shared.cancel(asker: chat.id.uuidString, turns: cut)
+            return working
+        }
         if AgentGrants.wanted {
             guard current == nil else { return }
             do {
@@ -370,13 +391,13 @@ package final class AgentChannel {
             guard let chat = AgentReads.chatsByID().values.first(where: { $0.agentPass == pass }) else {
                 return refuse(client, .denied, "That chat isn't open in Kore.")
             }
+            // Off: welcomed for its own reminder alone (`AgentCommand.atOff`); anything else is refused.
             client.chat = chat.id.uuidString
-            guard tier(client) != .off else { return refuse(client, .denied, AgentChannel.offLine) }
             client.named = true
         }
         let tier = tier(client)
         log("agent-hello", client, ["caller": client.callerClass, "chat": client.chat, "tier": tier.rawValue])
-        send(client, AgentWelcome(caller: callerInfo(client), tier: tier, commands: AgentCommand.allowed(tier).map(\.name)))
+        send(client, AgentWelcome(caller: callerInfo(client), tier: tier, commands: Self.allowed(tier).map(\.name)))
     }
 
     private func tier(_ client: Client) -> AgentTier {
@@ -394,27 +415,55 @@ package final class AgentChannel {
     private func command(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) {
         lastResult = "ok"
         var target: String?
+        // A chat at Off: its own reminder only; a reminder's command on another chat is refused as
+        // Off, the connection kept; anything else as before the welcome, and the connection closed.
+        let atOff = tier(client) == .off && client.chat != nil
         let code: AgentCode? = {
             let tier = tier(client)
-            guard tier != .off else { return .stopped }
+            guard tier != .off else {
+                guard client.chat != nil, AgentCommand.atOff.contains(where: { $0.name == name }) else { return .stopped }
+                return ownAtOff(name, args, client) ? nil : .denied
+            }
             return AgentCommand.refusal(name, tier: tier, among: Self.commands)
         }()
-        if code == .tier, name == AgentCommand.new.name, args.folder != nil {
+        if atOff, code == .stopped || code == .denied {
+            fail(client, id, .denied, Self.offLine)
+        } else if code == .tier, name == AgentCommand.new.name, args.folder != nil {
             fail(client, id, .tier, AgentTools.folderTierLine(has: tier(client).rawValue))
         } else if let code {
             fail(client, id, code, Self.message(code))
         } else {
             target = run(id, name, args, client)
+            // Done, and not taken back by a rollback: kept for its "Still done" line.
+            if lastResult == "ok", let kind = Self.deeds[name], let caller = callerChat(client) { caller.arsenalDid(kind) }
         }
         // One line per command: who, which, on what, and how it went. Never text.
         // A command's name only if it's one of Kore's: what a caller typed isn't logged.
         let known = Self.commands.contains { $0.name == name } ? name : "unknown"
         log("agent-cmd", client, ["caller": client.callerClass, "chat": client.chat, "cmd": known, "target": target, "result": lastResult])
-        if code == .stopped { refuse(client, .stopped, Self.message(.stopped)) }
+        if code == .stopped { atOff ? refuse(client, .denied, Self.offLine) : refuse(client, .stopped, Self.message(.stopped)) }
+    }
+
+    /// What a welcome lists at `tier`: at Off, a chat's own reminder's commands.
+    static func allowed(_ tier: AgentTier) -> [AgentCommand] { tier == .off ? AgentCommand.atOff : AgentCommand.allowed(tier) }
+
+    /// An Off chat's call names its own chat: none named, `.`, or a ref that finds it (the list
+    /// is its own).
+    private func ownAtOff(_ name: String, _ args: AgentArgs, _ client: Client) -> Bool {
+        guard name != AgentCommand.reminders.name, let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref != "." else { return true }
+        guard case .chat(let found) = lookup(ref, client, in: nil).found else { return false }
+        return found == client.chat
     }
 
     /// The last command's outcome, for its log line.
     private var lastResult = "ok"
+
+    /// The commands a rollback can't take back, answered as they're done (a message counts once
+    /// its chat takes it: `delivered`).
+    private static let deeds: [String: ArsenalDeed.Kind] = [
+        AgentCommand.close.name: .close, AgentCommand.rename.name: .rename, AgentCommand.model.name: .model,
+        AgentCommand.mode.name: .mode, AgentCommand.remind.name: .remind,
+    ]
 
     /// Runs an allowed command; returns the chat it read, for the log.
     private func run(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) -> String? {
@@ -475,9 +524,14 @@ package final class AgentChannel {
                 modes: o.modes.map { .init(id: $0.id, label: $0.label, allowed: $0.allowed) }, mode: o.mode, fast: o.fast)))
             return chat.id.uuidString
         case AgentCommand.rename.name, AgentCommand.model.name, AgentCommand.effort.name, AgentCommand.mode.name:
-            guard let chat = changeable(args, client, id) else { return nil }
+            // A lower mode takes power away: it reaches a chat freer than the caller too, a raise never.
+            guard let chat = changeable(args, client, id, takesAway: name == AgentCommand.mode.name) else { return nil }
             guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else {
                 fail(client, id, .invalid, "Say what to set it to.")
+                return chat.id.uuidString
+            }
+            if name == AgentCommand.mode.name, chat.id.uuidString != client.chat, let own = callerChat(client), !chat.noFreer(than: own), !chat.arsenalLowers(to: value) {
+                fail(client, id, .notOwn, chat.freerLine(than: own))
                 return chat.id.uuidString
             }
             let outcome = switch name {
@@ -508,6 +562,23 @@ package final class AgentChannel {
             }
             done(chat.arsenalAutoCompact(point), chat, client, id)
             return chat.id.uuidString
+        case AgentCommand.remind.name:
+            guard let chat = remindable(args, client, id) else { return nil }
+            if [args.after, args.at, args.note].contains(where: { ($0?.utf8.count ?? 0) > 1024 }) {
+                fail(client, id, .invalid, "Too long: say when, and a note of \(Chat.remindNoteMax) characters at most.")
+                return chat.id.uuidString
+            }
+            let by = callerChat(client).map { AgentReads.title($0.title) } ?? "an agent"
+            done(chat.arsenalRemind(after: args.after, at: args.at, note: args.note, by: by, mine: chat.id.uuidString == client.chat), chat, client, id)
+            return chat.id.uuidString
+        case AgentCommand.unremind.name:
+            guard let chat = remindable(args, client, id) else { return nil }
+            done(chat.arsenalUnremind(mine: chat.id.uuidString == client.chat), chat, client, id)
+            return chat.id.uuidString
+        case AgentCommand.reminders.name:
+            // At Off, only its own.
+            let chats = tier(client) == .off ? callerChat(client).map { [$0] } ?? [] : AgentReads.readable(own: own)
+            send(client, AgentResult(id: id, ok: true, data: AgentReminders(reminders: chats.compactMap(AgentReads.reminder))))
         case AgentCommand.new.name:
             return newChat(args, client, id)
         case AgentCommand.fork.name:
@@ -517,7 +588,7 @@ package final class AgentChannel {
         case AgentCommand.send.name:
             return sendChat(args, client, id)
         case AgentCommand.stop.name:
-            guard let chat = other(args, client, id) else { return nil }
+            guard let chat = other(args, client, id, takesAway: true) else { return nil }
             let running = chat.isBusy
             chat.stop()
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chat.id.uuidString, message: running ? "Stopped." : "Nothing was running.")))
@@ -590,7 +661,7 @@ package final class AgentChannel {
             fail(client, id, .refused, "A chat never closes itself.")
             return chatId
         }
-        guard drivable(chat, client, id) != nil else { return chatId }
+        guard drivable(chat, client, id, takesAway: true) != nil else { return chatId }
         guard let window = AgentReads.workspace(of: chat) else {
             fail(client, id, .noWindow, "That chat has no window.")
             return chatId
@@ -632,10 +703,7 @@ package final class AgentChannel {
             fail(client, id, .limit, "\(Self.sendsPerMinute) messages a minute at most: " + Self.freesUp(free))
             return chat.id.uuidString
         }
-        // Spent only by a message the chat takes.
-        let outcome = chat.arsenalSend(text, from: callerName(client))
-        if case .success = outcome { _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take() }
-        done(outcome, chat, client, id)
+        delivered(chat, text, lead: "", spend: true, named: false, reportTo: reportTo(args, client), client, id)
         return chat.id.uuidString
     }
 
@@ -752,7 +820,7 @@ package final class AgentChannel {
                     client, id, .notOwn,
                     "\(title) is in History in \(place), another folder: opened from here its Arsenal is off, so this chat couldn't reach it. Nothing was opened or sent.")
             }
-            self.wakeAndSend(summary, in: window, text: text, quiet: args.silent == true, client, id)
+            self.wakeAndSend(summary, in: window, text: text, quiet: args.silent == true, report: args.report != false, client, id)
         }
         wakeLookups[lookups] = (token, lookup)
         return nil
@@ -762,7 +830,7 @@ package final class AgentChannel {
     private var wakeLookups: [ObjectIdentifier: (token: UUID, task: Task<Void, Never>)] = [:]
 
     /// Opens the past chat (once, however many sends wait for it) and sends it this caller's message.
-    private func wakeAndSend(_ summary: SessionSummary, in window: Workspace, text: String, quiet: Bool, _ client: Client, _ id: String) {
+    private func wakeAndSend(_ summary: SessionSummary, in window: Workspace, text: String, quiet: Bool, report: Bool, _ client: Client, _ id: String) {
         let key = WakeKey(window: ObjectIdentifier(window), session: summary.id)
         let first = waking[key] == nil
         guard let own = callerChat(client) else { return fail(client, id, .noWindow, "This chat closed.") }
@@ -773,7 +841,7 @@ package final class AgentChannel {
                 self.fail(client, id, .refused, refusal.message)
             case .success(let (chat, opened)):
                 if opened && first { self.spentNew(chat, client) }
-                self.sendWoken(chat, opened: opened && first, text: text, client, id)
+                self.sendWoken(chat, opened: opened && first, text: text, report: report, client, id)
             }
         }
         guard first else { return }
@@ -786,11 +854,8 @@ package final class AgentChannel {
     }
 
     /// The woken chat's message, under `chat.send`'s rules for this caller now (its reach, its
-    /// limit), answered when the CLI has it: a CLI that didn't start says why, and the message
-    /// is back in the chat's composer, never lost without a word.
-    private func sendWoken(_ chat: Chat, opened: Bool, text: String, _ client: Client, _ id: String) {
-        let chatId = chat.id.uuidString
-        let short = AgentReads.short(chatId)
+    /// limit), answered when the CLI has it: a CLI that didn't start says why (`delivered`).
+    private func sendWoken(_ chat: Chat, opened: Bool, text: String, report: Bool, _ client: Client, _ id: String) {
         let title = "\u{201C}\(AgentReads.title(chat.title))\u{201D}"
         let lead = opened ? "Opened \(title). " : ""
         // Opened, it must be one this caller reads and drives, as `chat.send` would find it.
@@ -801,6 +866,22 @@ package final class AgentChannel {
         if let free = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].nextFree() {
             return fail(client, id, .limit, lead + "\(Self.sendsPerMinute) messages a minute at most: " + Self.freesUp(free))
         }
+        // Woken by this caller: its tab, beside it, as one it opened.
+        if opened { _ = placed(chat, opened: true, AgentArgs(), client) }
+        delivered(chat, text, lead: lead, spend: true, reportTo: report ? callerChat(client)?.id : nil, client, id)
+    }
+
+    /// `text` sent to `chat` as the composer sends it, answered once its CLI has it, or with why
+    /// it didn't go (a CLI that couldn't start: its refusal, the message never left in the chat's
+    /// composer), or at `wakePatience` that it's still starting. `spend`: a taken one counts
+    /// against the caller's sends a minute.
+    /// `named`: the answer carries the chat's short id (a chat it opened or woke; not one that was open).
+    /// `reportTo`: the chat told once this one's work on it ends (`arsenalReportDone`).
+    private func delivered(
+        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, reportTo: UUID?, _ client: Client, _ id: String
+    ) {
+        let chatId = chat.id.uuidString
+        let short = AgentReads.short(chatId)
         let queued = chat.status.isRunning
         let once = WakeAnswer()
         let answer: @MainActor (Result<String, WakeRefusal>) -> Void = { [weak self, weak client] outcome in
@@ -809,19 +890,22 @@ package final class AgentChannel {
             once.patience?.cancel()
             guard let self, let client else { return }
             switch outcome {
-            case .success(let said): self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: lead + said, short: short)))
-            case .failure(let refusal): self.fail(client, id, refusal.code, lead + refusal.text)
+            case .success(let said):
+                if spend { self.callerChat(client)?.arsenalDid(.message) }
+                self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: lead + said, short: named ? short : nil)))
+            case .failure(let refusal):
+                // A chat it just opened stays open: its id, to close it.
+                self.fail(client, id, refusal.code, lead + refusal.text + (opened && refusal.code != .noChat ? " It's open as \(short) (kore_close closes it)." : ""))
             }
         }
-        let outcome = chat.arsenalSend(text, from: callerName(client)) { taken in
+        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: reportTo) { taken in
             switch taken {
             case .success: answer(.success(queued ? "Queued: it goes when the turn running there ends." : "Sent."))
             case .failure(let error):
                 if AgentReads.chatsByID()[chatId] == nil {
                     answer(.failure(WakeRefusal(code: .noChat, text: "It closed before its CLI took the message: not sent.")))
                 } else {
-                    let back = queued ? "" : " The message is back in its composer."
-                    answer(.failure(WakeRefusal(code: .refused, text: "Not sent: \(chat.provider.name) couldn't take it (\(Chat.reason(error))).\(back)")))
+                    answer(.failure(WakeRefusal(code: .refused, text: "Not sent: \(chat.provider.name) couldn't take it (\(Chat.reason(error))).")))
                 }
             }
         }
@@ -830,7 +914,7 @@ package final class AgentChannel {
             answer(.failure(WakeRefusal(code: .refused, text: refusal.message)))
         case .success:
             // Spent only by a message the chat takes.
-            _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take()
+            if spend { _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take() }
             guard !once.answered else { return }
             once.patience = Task { @MainActor in
                 try? await Task.sleep(for: Self.wakePatience)
@@ -932,7 +1016,10 @@ package final class AgentChannel {
         }
         guard let ask = shared.asks[askId] else { return nil }
         guard let path = args.path, !path.isEmpty else {
-            if let done = shared.answer(askId, text: text, file: nil) { shared.answered(done) }
+            if let done = shared.answer(askId, text: text, file: nil) {
+                shared.answered(done)
+                AgentReads.chatsByID()[ask.asker]?.arsenalReportTo = replier.id
+            }
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: ask.asker, message: "Answered “\(ask.askerName)”.")))
             return ask.asker
         }
@@ -969,6 +1056,7 @@ package final class AgentChannel {
                     return self.refuseLine(replier, client, id, "answered", shared.replyRefusal(askId, from: replier.id.uuidString) ?? "that ask ended")
                 }
                 shared.answered(done, file: .init(name: landed.name, where: ArsenalFetch.inbox + "/" + landed.name))
+                AgentReads.chatsByID()[ask.asker]?.arsenalReportTo = replier.id
                 self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: ask.asker, message: "Answered “\(ask.askerName)”, with \(landed.name).")))
             }
         }
@@ -1036,6 +1124,7 @@ package final class AgentChannel {
             case .answered: "answered"
             case .expired: "expired"
             case .gone: "gone"
+            case .cancelled: "cancelled"
             case nil: "waiting"
             }
             self.send(client, AgentResult(id: id, ok: true, data: AgentAskWaited(ask: ask.id, state: state, answer: ask.answer, file: ask.file, timedOut: timedOut)))
@@ -1058,40 +1147,65 @@ package final class AgentChannel {
     static let textMax = ArsenalRules.textMax
 
     /// The chat a change names (`.` when none is named): the caller's own, or with Drive one it may drive.
-    private func changeable(_ args: AgentArgs, _ client: Client, _ id: String) -> Chat? {
+    private func changeable(_ args: AgentArgs, _ client: Client, _ id: String, takesAway: Bool = false) -> Chat? {
         guard let chat = resolve(args.chat ?? ".", client, id) else { return nil }
         if chat.id.uuidString == client.chat { return chat }
-        return drivable(chat, client, id)
+        return drivable(chat, client, id, takesAway: takesAway)
     }
 
     /// A chat other than the caller's own, that it may drive: a message, a stop or an answer to
     /// itself would come from inside its own turn.
-    private func other(_ args: AgentArgs, _ client: Client, _ id: String, in scope: Workspace? = nil) -> Chat? {
+    private func other(_ args: AgentArgs, _ client: Client, _ id: String, in scope: Workspace? = nil, takesAway: Bool = false) -> Chat? {
         guard let chat = resolve(args.chat, client, id, in: scope) else { return nil }
-        return otherThan(client, chat, id)
+        return otherThan(client, chat, id, takesAway: takesAway)
     }
 
     /// `chat` when it isn't the caller's own and the caller drives it (`other`'s checks).
-    private func otherThan(_ client: Client, _ chat: Chat, _ id: String) -> Chat? {
+    private func otherThan(_ client: Client, _ chat: Chat, _ id: String, takesAway: Bool = false) -> Chat? {
         guard chat.id.uuidString != client.chat else {
             fail(client, id, .refused, "Not this chat: it's the one asking.")
             return nil
         }
-        return drivable(chat, client, id)
+        return drivable(chat, client, id, takesAway: takesAway)
     }
 
     /// Act unlimited (`drive`) reaches any chat it can read whose mode is at or below its own (the
     /// owner's rule, 2026-11-08: "any chat at its level"). What it can read is Read's (`watch`) limit.
-    private func drivable(_ chat: Chat, _ client: Client, _ id: String) -> Chat? {
+    /// `takesAway`: a stop, a close or a lower mode only takes power away, so it reaches a chat
+    /// freer than the caller too (the owner, 2026-11-28).
+    private func drivable(_ chat: Chat, _ client: Client, _ id: String, takesAway: Bool = false) -> Chat? {
         guard tier(client) >= .drive, let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }) else {
             fail(client, id, .notOwn, "Act limited changes only this chat.")
             return nil
         }
-        guard chat.noFreer(than: own) else {
+        guard takesAway || chat.noFreer(than: own) else {
             fail(client, id, .notOwn, chat.freerLine(than: own))
             return nil
         }
         return chat
+    }
+
+    /// The chat a reminder is for: the caller's own (any tier), another it drives (Act unlimited,
+    /// at or below its mode), and one on another device than the caller's (a box's chat for a Mac's,
+    /// the Mac's or another box's for a box's) with Act device (the owner via Kore-main, 2026-11-30).
+    private func remindable(_ args: AgentArgs, _ client: Client, _ id: String) -> Chat? {
+        guard let chat = resolve(args.chat ?? ".", client, id) else { return nil }
+        if chat.id.uuidString == client.chat { return chat }
+        guard tier(client) >= .drive else {
+            fail(client, id, .tier, "Another chat's reminder needs Arsenal's \(AgentTools.tierName("drive")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+            return nil
+        }
+        guard let chat = drivable(chat, client, id), let own = callerChat(client) else { return nil }
+        guard tier(client) >= .device || chat.boxPlace?.connection === own.boxPlace?.connection else {
+            fail(client, id, .tier, "A chat on another device needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+            return nil
+        }
+        return chat
+    }
+
+    /// The chat a message's sender is, to be told once the work it sent ends; none with `report: false`.
+    private func reportTo(_ args: AgentArgs, _ client: Client) -> UUID? {
+        args.report == false ? nil : callerChat(client)?.id
     }
 
     /// The caller as the receiving chat names it: its title in quotes, and its short id, which
@@ -1141,24 +1255,34 @@ package final class AgentChannel {
     /// A new chat's answer: counted, its first message sent, its short id back.
     private func made(_ chat: Chat, _ lead: String, _ args: AgentArgs, _ client: Client, _ id: String) -> String {
         spentNew(chat, client)
-        var message = lead + grouped(chat, args, client)
-        if let text = args.text, !text.isEmpty {
-            switch chat.arsenalSend(text, from: callerName(client)) {
-            case .success: message += " Sent."
-            case .failure(let refusal): message += " " + refusal.message
-            }
-        }
+        let message = lead + placed(chat, opened: true, args, client)
         let chatId = chat.id.uuidString
+        // Its first message: answered once its CLI has it, or with why not (a box that won't
+        // start it), never "Sent." before it went.
+        if let text = args.text, !text.isEmpty {
+            delivered(chat, text, lead: message + " ", spend: false, opened: true, reportTo: reportTo(args, client), client, id)
+            return chatId
+        }
         send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: message, short: AgentReads.short(chatId))))
         return chatId
     }
 
-    /// A tab an agent opened, put in the group it named (`group`): what its answer adds.
-    private func grouped(_ chat: Chat, _ args: AgentArgs, _ client: Client) -> String {
-        guard let group = args.group, let own = callerChat(client), let window = AgentReads.workspace(of: chat) else { return "" }
+    /// A tab an agent opened (`opened`; else one that was open already): its opener and the turn
+    /// it was opened in kept with it; placed where `to` says, or beside the caller
+    /// (`Workspace.arsenalSettle`); then in the group it named (`group`). What its answer adds.
+    private func placed(_ chat: Chat, opened: Bool, _ args: AgentArgs, _ client: Client) -> String {
+        guard let own = callerChat(client), let window = AgentReads.workspace(of: chat) else { return "" }
+        var said = ""
+        if opened, own !== chat {
+            chat.opener = ArsenalOpener(by: Workspace.openerKey(own), turn: own.arsenalTurn)
+            if let refusal = window.arsenalSettle(chat, to: args.to, by: own) { said += " " + refusal }
+        } else if args.to != nil {
+            said += " It was open: it stays where it is (kore_arrange moves it)."
+        }
+        guard let group = args.group else { return said }
         switch window.arsenalJoin(chat, group: group, by: own, front: args.silent != true) {
-        case .success(let line): return " " + line
-        case .failure(let refusal): return " " + refusal.message
+        case .success(let line): return said + " " + line
+        case .failure(let refusal): return said + " " + refusal.message
         }
     }
 
@@ -1317,9 +1441,9 @@ package final class AgentChannel {
                 self.fail(client, id, .refused, refusal.message)
             case .success(let fork):
                 self.spentNew(fork, client)
-                var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.grouped(fork, args, client)
+                var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.placed(fork, opened: true, args, client)
                 if let message {
-                    switch fork.arsenalSend(message, from: self.callerName(client)) {
+                    switch fork.arsenalSend(message, from: self.callerName(client), reportTo: self.reportTo(args, client)) {
                     case .success: said += " Sent."
                     case .failure(let refusal): said += " " + refusal.message
                     }
@@ -1484,7 +1608,7 @@ package final class AgentChannel {
             case .success(let (chat, opened)):
                 if opened { self.spentNew(chat, client) }
                 let chatId = chat.id.uuidString
-                let message = (opened ? "Opened “\(AgentReads.title(chat.title))”." : args.silent == true ? "It was open." : "It was open: in front.") + self.grouped(chat, args, client)
+                let message = (opened ? "Opened “\(AgentReads.title(chat.title))”." : args.silent == true ? "It was open." : "It was open: in front.") + self.placed(chat, opened: opened, args, client)
                 self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: message, short: AgentReads.short(chatId))))
             }
         }
@@ -1605,8 +1729,8 @@ package final class AgentChannel {
                 done.resume(returning: line)
             }
             clients[token] = client
-            // A chat whose access went off since the call was made.
-            guard tier(client) != .off else { return refuse(client, .denied, Self.offLine) }
+            // A chat whose access went off since the call was made: only its own reminder goes on.
+            guard tier(client) != .off || AgentCommand.atOff.contains(where: { $0.name == name }) else { return refuse(client, .denied, Self.offLine) }
             let line = (try? JSONSerialization.data(withJSONObject: ["type": "cmd", "id": Self.boxCallID, "cmd": name, "args": args])) ?? Data()
             received([line], token)
             // A result to come (a wait, a fork) holds its client; one that never comes isn't left

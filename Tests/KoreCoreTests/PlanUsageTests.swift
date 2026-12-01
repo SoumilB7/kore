@@ -22,10 +22,16 @@ struct PlanUsageTests {
     }
 
     /// `get_usage`'s answer with `rate_limits` replaced.
-    static func claude(_ limits: JSONValue, subscription: JSONValue = "max") -> PlanReading {
+    static func claude(_ limits: JSONValue, subscription: JSONValue = "max", hadSession: Bool? = nil) -> PlanReading {
         PlanReading.claude(
             account: ["email": "you@example.com", "subscriptionType": "Claude Max"],
-            usage: ["subscription_type": subscription, "rate_limits_available": true, "rate_limits": limits], locale: us)
+            usage: ["subscription_type": subscription, "rate_limits_available": true, "rate_limits": limits], hadSession: hadSession,
+            locale: us)
+    }
+
+    static func recorded(_ name: String, hadSession: Bool? = nil) throws -> PlanReading {
+        let json = try fixture(name)
+        return PlanReading.claude(account: json["account"], usage: json["usage"] ?? .null, hadSession: hadSession, locale: us)
     }
 
     // MARK: Claude
@@ -48,37 +54,105 @@ struct PlanUsageTests {
         #expect(reading.reason == nil)
     }
 
-    @Test func aWeeklyModelRowForMaxTeamAndUnknownPlansOnly() {
-        let (key, label) = ("seven_day_sonnet", "Weekly Sonnet")
-        let limits: JSONValue = .object([key: ["utilization": 12, "resets_at": nil]])
-        #expect(Self.claude(limits, subscription: "max").limits?.bars.map(\.title) == [label])
-        #expect(Self.claude(limits, subscription: "team").limits?.bars.map(\.title) == [label])
-        #expect(Self.claude(limits, subscription: nil).limits?.bars.map(\.title) == [label])
-        #expect(Self.claude(limits, subscription: "pro").limits?.bars == [])
+    /// Whatever the plan's name: the row is there when the answer measures it.
+    @Test func aWeeklySonnetRowWheneverTheAnswerHasOne() {
+        let limits: JSONValue = ["seven_day_sonnet": ["utilization": 12, "resets_at": nil]]
+        for plan: JSONValue in ["max", "team", nil, "pro", "ultra"] {
+            #expect(Self.claude(limits, subscription: plan).limits?.bars.map(\.title) == ["Weekly Sonnet"])
+        }
+        #expect(Self.claude(["seven_day_sonnet": nil]).limits?.bars == [])
     }
 
     @Test func rowsWithoutAUtilizationAreLeftOut() {
-        let reading = Self.claude([
+        let limits: JSONValue = [
             "five_hour": ["utilization": nil, "resets_at": "2026-10-23T14:50:00Z"],
             "seven_day": nil,
             "model_scoped": [["display_name": "Fable", "utilization": nil], ["utilization": 5], ["display_name": "Lark", "utilization": 101.5]],
+        ]
+        let lark = PlanLimit(title: "Weekly Lark", used: 101.5, resetsAt: nil, window: 7 * 86400, scope: "Lark")
+        // Without the list, an unmeasured session is one not begun only for an account that has
+        // shown a session before.
+        #expect(Self.claude(limits, hadSession: true).limits?.bars == [
+            PlanLimit(title: "Session (5hr)", used: 0, resetsAt: nil, window: 5 * 3600, idle: true), lark,
         ])
-        // The plan has a session (its key is there): the row stays, at 0%, not begun.
-        #expect(reading.limits?.bars == [
-            PlanLimit(title: "Session (5hr)", used: 0, resetsAt: nil, window: 5 * 3600, idle: true),
-            PlanLimit(title: "Weekly Lark", used: 101.5, resetsAt: nil, window: 7 * 86400, scope: "Lark"),
-        ])
+        #expect(Self.claude(limits).limits?.bars == [lark])
+        #expect(Self.claude(limits, hadSession: false).limits?.bars == [lark])
     }
 
-    /// Today's real answer (2026-11-24, scrubbed): `five_hour` null, the week and Fable's week set.
-    @Test func aSessionNotBegunStaysAsAZeroRow() throws {
-        let json = try Self.fixture("claude-session-not-begun")
-        let reading = PlanReading.claude(account: json["account"], usage: json["usage"] ?? .null, locale: Self.us)
-        let bars = try #require(reading.limits?.bars)
+    // MARK: Claude: each account type, as its CLI answered (2026-11-28, scrubbed)
+
+    /// Pro: a session and the week.
+    @Test func aProAccountShowsItsSessionAndWeek() throws {
+        let bars = try #require(try Self.recorded("claude-pro").limits?.bars)
+        #expect(bars.map(\.title) == ["Session (5hr)", "Weekly (7 day)"])
+        #expect(bars.map(\.used) == [3, 16])
+        #expect(bars[0].idle == nil && bars[0].resetsAt == Self.iso("2026-11-27T23:49:59Z"))
+        #expect(bars[1].surfaces.map(\.name) == ["Claude Code", "Chats", "Cowork", "Other"])
+    }
+
+    /// Max before its first message: the CLI lists the session at 0% with no reset.
+    @Test func aMaxAccountKeepsASessionNotBegun() throws {
+        let bars = try #require(try Self.recorded("claude-max-session-not-begun").limits?.bars)
         #expect(bars.map(\.title) == ["Session (5hr)", "Weekly (7 day)", "Weekly Fable"])
-        #expect(bars.map(\.used) == [0, 55, 0])
+        #expect(bars.map(\.used) == [0, 25, 0])
         #expect(bars[0].idle == true && bars[0].resetsAt == nil)
         #expect(bars[1].idle == nil && bars[2].idle == nil)
+        #expect(bars[2].scope == "Fable")
+    }
+
+    /// Ultra: no session at all (`five_hour: null`, none listed), even for an account noted
+    /// with one before (it changed plan): the list says.
+    @Test func anUltraAccountHasNoSessionRow() throws {
+        for had: Bool? in [nil, true, false] {
+            let bars = try #require(try Self.recorded("claude-ultra", hadSession: had).limits?.bars)
+            #expect(bars.map(\.title) == ["Weekly (7 day)", "Weekly Fable"])
+            #expect(bars.map(\.used) == [24, 3])
+        }
+    }
+
+    /// The real answer of 2026-11-24 (an Ultra account): the same.
+    @Test func theListWithoutASessionShowsNone() throws {
+        let bars = try #require(try Self.recorded("claude-session-not-begun", hadSession: true).limits?.bars)
+        #expect(bars.map(\.title) == ["Weekly (7 day)", "Weekly Fable"])
+        #expect(bars.map(\.used) == [55, 0])
+    }
+
+    @Test func whatAnAnswerSaysOfItsSession() throws {
+        #expect(PlanReading.claudeHasSession(try Self.fixture("claude-pro")["usage"] ?? .null) == true)
+        #expect(PlanReading.claudeHasSession(try Self.fixture("claude-max-session-not-begun")["usage"] ?? .null) == true)
+        #expect(PlanReading.claudeHasSession(try Self.fixture("claude-ultra")["usage"] ?? .null) == false)
+        // Without the list: a measured session says so; `null` can't tell.
+        #expect(PlanReading.claudeHasSession(["rate_limits": ["five_hour": ["utilization": 4]]]) == true)
+        #expect(PlanReading.claudeHasSession(["rate_limits": ["five_hour": nil]]) == nil)
+        #expect(PlanReading.claudeHasSession(["rate_limits_available": false, "rate_limits": nil]) == nil)
+    }
+
+    /// The book remembers by account id: an older answer's `five_hour: null` keeps a 0% row for
+    /// an account that has shown a session, none for one that never has or no longer lists one.
+    @Test func eachAccountsSessionIsRemembered() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("plan-window-book-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(".claude.json")
+        try Data(#"{"oauthAccount":{"accountUuid":"acct-1","emailAddress":"you@example.com"}}"#.utf8).write(to: file)
+        #expect(PlanWindowBook.key(accountFile: file, email: "you@example.com") == "acct-1")
+        #expect(PlanWindowBook.key(accountFile: nil, email: "you@example.com") == PlanSnapshot.account(email: "you@example.com"))
+
+        let book = PlanWindowBook(url: folder.appendingPathComponent("windows.json"))
+        let account: JSONValue = ["email": "you@example.com"]
+        func usage(_ limits: JSONValue) -> JSONValue { ["rate_limits_available": true, "rate_limits": limits] }
+        let older = usage(["five_hour": nil, "seven_day": ["utilization": 10]])
+        func titles(_ answer: JSONValue) -> [String] {
+            PlanUsage.reading(account: account, usage: answer, accountFile: file, book: book).limits?.bars.map(\.title) ?? []
+        }
+        #expect(titles(older) == ["Weekly (7 day)"])
+        #expect(titles(usage(["five_hour": ["utilization": 20], "seven_day": ["utilization": 10]])) == ["Session (5hr)", "Weekly (7 day)"])
+        #expect(titles(older) == ["Session (5hr)", "Weekly (7 day)"])
+        // Kept on disk.
+        #expect(PlanWindowBook(url: folder.appendingPathComponent("windows.json")).hasSession("acct-1") == true)
+        // The plan changed: the list names no session, so none from then on.
+        #expect(titles(usage(["limits": [["kind": "weekly_all", "percent": 10]]])) == ["Weekly (7 day)"])
+        #expect(titles(older) == ["Weekly (7 day)"])
     }
 
     @Test func noSessionKeyNoSessionRow() {
@@ -264,6 +338,24 @@ struct PlanUsageTests {
             PlanReading.codexLimits(snapshot(["hasCredits": true, "unlimited": false, "balance": "12"]), locale: Self.us).extras
                 == [PlanExtra("Credits", "12")])
         #expect(PlanReading.codexLimits(["rateLimitResetCredits": ["availableCount": 0]], locale: Self.us).extras == [])
+    }
+
+    /// Exactly the windows each plan's answer has: Go's month alone (recorded in
+    /// `cassettes/codex-steer.jsonl`), Pro Lite's week alone (`codex.json`); no 5-hour row.
+    @Test func eachCodexPlanShowsItsOwnWindows() throws {
+        let go: JSONValue = [
+            "rateLimits": [
+                "limitId": "codex", "limitName": nil, "normalModelSlug": nil,
+                "primary": ["usedPercent": 33, "windowDurationMins": 43200, "resetsAt": 1_795_100_817], "secondary": nil,
+                "credits": ["hasCredits": true, "unlimited": false, "balance": "2500.0000000000"], "planType": "go",
+            ],
+        ]
+        let goReading = PlanReading.codex(account: ["account": ["type": "chatgpt", "planType": "go"]], rateLimits: go, locale: Self.us)
+        #expect(goReading.limits?.bars.map(\.title) == ["Monthly limit"])
+        #expect(goReading.limits?.bars.map(\.used) == [33])
+        let json = try Self.fixture("codex")
+        let prolite = PlanReading.codex(account: json["account"] ?? .null, rateLimits: json["rateLimits"], locale: Self.us)
+        #expect(prolite.limits?.bars.map(\.title) == ["Weekly limit"])
     }
 
     @Test func windowsAreNamedAsCodexNamesThem() {

@@ -146,6 +146,9 @@ package enum UsageText {
 
     /// The extended view's ledger for a limit Kore didn't use.
     package static let nothingFromKore = "Nothing from Kore in this window."
+    /// The extended view's ledger for a used limit whose share couldn't be worked out (no
+    /// window to place it in, or the reading is one Kore's records don't cover).
+    package static let noBreakdown = "No breakdown for this limit."
     /// A chat whose title Kore couldn't find.
     package static let untitled = "Untitled chat"
 

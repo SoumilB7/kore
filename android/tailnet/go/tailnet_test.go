@@ -226,3 +226,16 @@ func TestLogsGetAFolderInsideTheState(t *testing.T) {
 		t.Fatalf("logs folder: %v %v", fi, err)
 	}
 }
+
+// KoreNet carries Kore's traffic only (owner, 0.3.10b): a dial to any port but Kore's is refused
+// before the node is asked; Kore's goes on (here: no node started yet).
+func TestDialTakesOnlyKoresPort(t *testing.T) {
+	for _, addr := range []string{"100.64.0.2:22", "100.64.0.2:80", "box.t.ts.net:1080", "100.64.0.2", "[fd7a:115c:a1e0::1]:47471"} {
+		if _, err := Dial(addr); err == nil || err.Error() != "tailnet: not Kore's port" {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	if _, err := Dial("100.64.0.2:47470"); err == nil || err.Error() == "tailnet: not Kore's port" {
+		t.Fatalf("47470: %v", err)
+	}
+}

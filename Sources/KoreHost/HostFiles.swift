@@ -41,7 +41,7 @@ package struct HostFiles: Sendable {
         case .failure(let refusal): return .refused(id, refusal.code, refusal.message)
         case .success(let found): place = found
         }
-        guard Self.look(place.real)?.kind == .dir else { return .refused(id, .invalid, "Not a folder.") }
+        guard Self.look(place.real)?.kind == .dir else { return .refused(id, .invalid, LinkFiles.notFolder) }
         guard var names = try? FileManager.default.contentsOfDirectory(atPath: place.real) else {
             return .refused(id, .deniedPath, "Can't read that folder on this box.")
         }

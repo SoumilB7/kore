@@ -66,19 +66,34 @@ package final class HostNet {
     /// The first listening socket (tests read the port the kernel picked).
     package var firstListener: Int32? { listeners.first?.fd }
 
-    /// One handed-off listen: open until `close`, which wakes its thread (it closes the socket).
+    /// One handed-off listen: open until `close`, which wakes its thread; the thread closes the
+    /// socket as it ends. Both under one lock: once closed, its number is never touched again
+    /// (another socket's by then, a live link's: shut under it, it ended with no `bye`).
     private final class Handoff: @unchecked Sendable {
         let socket: TailnetListenSocket
         private let lock = NSLock()
         private var shut = false
+        private var released = false
         init(_ socket: TailnetListenSocket) { self.socket = socket }
         var open: Bool { lock.withLock { !shut } }
+        /// This side is done with it: its thread's accept is woken, unless it ended already.
         func close() {
-            let first = lock.withLock {
-                defer { shut = true }
-                return !shut
+            lock.withLock {
+                guard !shut else { return }
+                shut = true
+                guard !released else { return }
+                HostNet.handoffCalls(ObjectIdentifier(self), "shutdown")
+                _ = shutdown(socket.fd, Int32(SHUT_RDWR))
             }
-            if first { _ = shutdown(socket.fd, Int32(SHUT_RDWR)) }
+        }
+        /// Its thread's end (the helper ended the listen, or `close` woke it): closed once.
+        func release() {
+            lock.withLock {
+                guard !released else { return }
+                released = true
+                HostNet.handoffCalls(ObjectIdentifier(self), "close")
+                Sockets.closeFD(socket.fd)
+            }
         }
     }
     private var boundIndex: Int32 = 0
@@ -262,6 +277,9 @@ package final class HostNet {
     /// Work off the main thread, told as it begins (true) and ends (false): the KoreNet system
     /// tests' world doesn't move its clock on while any is under way. kore-host: nothing listens.
     nonisolated(unsafe) package static var counting: @Sendable (Bool) -> Void = { _ in }
+    /// Each handed-off listen's descriptor calls as they're made (`shutdown`, `close`), by listen
+    /// (tests). Never a `shutdown` after its `close`: the number may be another socket's by then.
+    nonisolated(unsafe) package static var handoffCalls: @Sendable (ObjectIdentifier, String) -> Void = { _, _ in }
 
     package func rebind() {
         guard let tailnet else { return closeListeners() }
@@ -451,9 +469,19 @@ package final class HostNet {
         let handoff = Handoff(socket)
         handoffs.append(handoff)
         Thread.detachNewThread { [weak self] in
-            defer { Sockets.closeFD(socket.fd) }
+            defer { handoff.release() }
             while handoff.open {
-                guard let (fd, remote) = try? socket.accept() else { return }
+                guard let (fd, remote) = try? socket.accept() else {
+                    // Ended by the helper's side, not closed here: said, so the daemon starts
+                    // Kore's own again if the helper is gone (0.3.10b R3: it never did).
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, handoff.open, self.handoffs.contains(where: { $0 === handoff }) else { return }
+                            self.host.ownTailnetEnded()
+                        }
+                    }
+                    return
+                }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, handoff.open, self.handoffs.contains(where: { $0 === handoff }) else { return Sockets.closeFD(fd) }
@@ -934,14 +962,6 @@ package final class HostNet {
         return !grant.expired(at: now) && !all.contains { $0.device == device }
     }
 
-    /// A peer that went mid-write is an error to read, never SIGPIPE (macOS has no MSG_NOSIGNAL).
-    nonisolated static func noSigPipe(_ fd: Int32) {
-        #if canImport(Darwin)
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        #endif
-    }
-
     /// Equal secrets, compared in constant time.
     static func same(_ a: String, _ b: String) -> Bool {
         let x = Array(a.utf8), y = Array(b.utf8)
@@ -978,7 +998,6 @@ package final class HostNet {
                         close(client)
                         continue
                     }
-                    Self.noSigPipe(client)
                     guard self.handshaking(.ssh) < Self.maxSSHHandshakes else {
                         if self.sshWaiting.count < Self.maxSSHWaiting { self.sshWaiting.append(client) } else { close(client) }
                         continue

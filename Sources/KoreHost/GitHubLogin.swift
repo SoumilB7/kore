@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 
 /// `gh` on the box: whether it's signed in to github.com, and its device-code sign-in, run
 /// without a terminal. Each runs only when asked (a connect, `auth.gh`): nothing polls.
@@ -34,7 +35,7 @@ package enum GitHubLogin {
         process.standardError = pipe
         let state = Collected()
         pipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
+            guard let data = handle.readNow().chunk else { return }
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
                 return

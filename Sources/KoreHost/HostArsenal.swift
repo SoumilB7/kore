@@ -52,8 +52,9 @@ extension HostDaemon {
     /// is connected that the box can answer (a refusal included). `mac`: a Mac is connected now.
     func answersHere(_ hc: HostChat, _ name: String, _ args: AgentTools.Object, mac: Bool) -> Bool {
         let tier = tier(hc)
-        // Off here: the Mac decides while it's connected (its tier may be newer); else refused here.
-        guard tier != .off else { return !mac }
+        // Off here: the Mac decides while it's connected (its tier may be newer); else refused here,
+        // but for a reminder on the chat itself, the Mac's to set (it isn't connected).
+        guard tier != .off else { return !mac && !(AgentCommand.atOff.contains { $0.name == AgentTools.tool(name, box: true)?.command } && ArsenalRules.namesOwn(args)) }
         guard let tool = AgentTools.tool(name, box: true) else { return true }
         // Above the tier: refused here, in the same words.
         if ArsenalRules.refusal(tool: name, tier: tier, box: true) != nil { return true }
@@ -78,8 +79,9 @@ extension HostDaemon {
             // Another folder (Act device): one this box serves here; any other the Mac's, as its
             // windows open folders.
             if let folder = args["folder"] as? String { return tier < .device || historyFolder(folder, of: hc) != nil || !mac }
-            // A tab group is the Mac window's: the Mac opens it there, in the box's folder.
-            if args["group"] != nil, mac { return false }
+            // Its tab is the Mac window's (where it goes, its group, the chat that opened it): the
+            // Mac opens it there, in the box's folder, while it's connected.
+            if mac { return false }
             return (args["place"] as? String).map { $0 != "mac" } ?? true
         // Forks, opens from History, asks and their replies, files, tabs and their groups: the Mac's.
         default: return false
@@ -166,7 +168,7 @@ extension HostDaemon {
         case AgentCommand.send.name:
             return send(hc, args)
         case AgentCommand.stop.name:
-            return other(args.chat, hc) { target in
+            return other(args.chat, hc, takesAway: true) { target in
                 let running = target.running
                 target.chat?.stop()
                 return Self.ok(AgentDone(chat: target.id, message: running ? "Stopped." : "Nothing was running."))
@@ -330,26 +332,27 @@ extension HostDaemon {
     }
 
     /// Act unlimited reaches a chat at or below its own mode (`AgentChannel.drivable`).
-    private func drivable(_ target: HostChat, _ hc: HostChat) -> Data? {
+    /// `takesAway`: a stop, a close or a lower mode reaches a freer chat too (`AgentChannel.drivable`).
+    private func drivable(_ target: HostChat, _ hc: HostChat, takesAway: Bool = false) -> Data? {
         guard tier(hc) >= .drive else { return Self.failed(.notOwn, "Act limited changes only this chat.") }
-        guard noFreer(target, than: hc) else { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }
+        guard takesAway || noFreer(target, than: hc) else { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }
         return nil
     }
 
     /// A chat other than the caller's that it may drive.
-    private func other(_ ref: String?, _ hc: HostChat, in folder: String? = nil, _ then: (HostChat) -> Data) -> Data {
+    private func other(_ ref: String?, _ hc: HostChat, in folder: String? = nil, takesAway: Bool = false, _ then: (HostChat) -> Data) -> Data {
         resolved(ref, hc, in: folder) { target in
             guard target !== hc else { return Self.failed(.refused, "Not this chat: it's the one asking.") }
-            if let refused = drivable(target, hc) { return refused }
+            if let refused = drivable(target, hc, takesAway: takesAway) { return refused }
             if let held = Self.held(target) { return Self.failed(.refused, held.message) }
             return then(target)
         }
     }
 
     /// The caller's own chat (`.` when none is named), or with Act unlimited one it drives.
-    private func changeable(_ ref: String?, _ hc: HostChat, _ then: (HostChat) -> Data) -> Data {
+    private func changeable(_ ref: String?, _ hc: HostChat, takesAway: Bool = false, _ then: (HostChat) -> Data) -> Data {
         resolved(ref ?? ".", hc) { target in
-            if target !== hc, let refused = drivable(target, hc) { return refused }
+            if target !== hc, let refused = drivable(target, hc, takesAway: takesAway) { return refused }
             return then(target)
         }
     }
@@ -363,7 +366,8 @@ extension HostDaemon {
     // MARK: Own
 
     private func change(_ hc: HostChat, _ name: String, _ args: AgentArgs) -> Data {
-        changeable(args.chat, hc) { target in
+        // A lower mode takes power away: it reaches a chat freer than the caller too, a raise never.
+        changeable(args.chat, hc, takesAway: name == AgentCommand.mode.name) { target in
             if name == AgentCommand.rename.name {
                 guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else { return Self.failed(.invalid, "Say what to set it to.") }
                 switch Chat.arsenalName(value, taken: chats.filter { $0 !== target }.map(\.title)) {
@@ -402,6 +406,9 @@ extension HostDaemon {
                 return Self.done(outcome, target)
             default:
                 guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else { return Self.failed(.invalid, "Say what to set it to.") }
+                if name == AgentCommand.mode.name, target !== hc, !noFreer(target, than: hc), !chat.arsenalLowers(to: value) {
+                    return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always))
+                }
                 let outcome = switch name {
                 case AgentCommand.model.name: chat.arsenalModel(value)
                 case AgentCommand.effort.name: chat.arsenalEffort(value)
@@ -564,7 +571,7 @@ extension HostDaemon {
         case .ambiguous(let ids): return Self.failed(.ambiguous, "Several chats have that short id: give the full one. " + named(ids))
         }
         guard target !== hc else { return Self.failed(.refused, "A chat never closes itself.") }
-        if let refused = drivable(target, hc) { return refused }
+        if let refused = drivable(target, hc, takesAway: true) { return refused }
         var hold = target.chat?.arsenalCloseHold ?? ArsenalCloseHold()
         hold.lastTab = !chats.contains { $0 !== target && $0.record.folder == target.record.folder }
         if let refusal = hold.refusal { return Self.failed(.refused, refusal) }

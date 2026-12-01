@@ -152,6 +152,37 @@ extension AgentChannelTests {
             #expect(again.ok && seen.opened.count == 1 && window.tabs.count == 2, "\(again) \(Self.state(window, seen))")
         }
 
+        /// A chat it opened in another folder's window (its Arsenal off) is the caller's to follow:
+        /// listed, read, waited on and sent to, as one in its own folder; another folder's chat it
+        /// didn't open stays out (a box's, 2026-11-29: chats opened there were in no list).
+        @Test(arguments: ["claude", "codex"]) func aChatItOpenedInAnotherFolderIsListedReadAndWaitedOn(cli: String) async throws {
+            let (rig, _, done) = try rig(cli)
+            defer { done() }
+            let other = try rig.other("b", [])
+            let said = try await call(rig, "chat.new", ["folder": other.folder.path, "text": "hello", "silent": true])
+            let made = try #require(chat(said.chat), "\(said)")
+            let short = AgentReads.short(made.id.uuidString)
+            #expect(AgentGrants.tier(chat: made.id.uuidString) == .off)
+            // Someone else's chat in that window: not the caller's.
+            let theirs = Chat(provider: try #require(Registry.provider(cli)), folder: other.folder)
+            let tab = ChatTab()
+            tab.chat = theirs
+            other.tabs.append(tab)
+            let listed = try await call(rig, "chats.list", [:])
+            #expect(listed.ok, "\(listed)")
+            let ids = AgentReads.chats(own: rig.caller.id.uuidString).map(\.short)
+            #expect(ids.contains(short) && !ids.contains(AgentReads.short(theirs.id.uuidString)), "\(ids)")
+            let read = try await call(rig, "tx.read", ["chat": short])
+            #expect(read.ok, "\(read)")
+            let waited = try await call(rig, "chat.wait", ["chat": short, "timeout": 1])
+            #expect(waited.ok, "\(waited)")
+            let sent = try await call(rig, "chat.send", ["chat": short, "text": "again"])
+            // Its first turn may still run: queued then.
+            #expect(sent.ok && (sent.message == "Sent." || sent.message.hasPrefix("Queued")), "\(sent)")
+            let refused = try await call(rig, "tx.read", ["chat": AgentReads.short(theirs.id.uuidString)])
+            #expect(!refused.ok, "\(refused)")
+        }
+
         // MARK: The new chat
 
         @Test(arguments: ["claude", "codex"]) func itStartsWithArsenalOffCappedAndMadeByTheCaller(cli: String) async throws {
@@ -275,14 +306,14 @@ extension AgentChannelTests {
             let unknown = try await call(rig, "chat.new", ["folder": "nobox:~/x"])
             #expect(!unknown.ok && unknown.message == "Kore has no box named nobox.", "\(unknown)")
             ArsenalWindows.boxNames = { ["mybox": "mybox"] }
-            ArsenalWindows.boxReady = { alias, _ in ArsenalWindows.notConnected(alias) }
+            ArsenalWindows.boxReady = { alias, _ in .failure(ArsenalWindows.notConnected(alias)) }
             let down = try await call(rig, "chat.new", ["folder": "mybox:~/x"])
             #expect(!down.ok && down.message == ArsenalWindows.notConnected("mybox").message && down.message.hasPrefix("Kore isn't connected to "), "\(down)")
             #expect(seen.opened.isEmpty)
             // Connected, the folder there: its window opens, quietly when asked.
             ArsenalWindows.boxReady = { _, path in
                 seen.checked.append(path)
-                return nil
+                return .success(path)
             }
             let opening = try await call(rig, "chat.new", ["folder": "mybox:~/x/../y", "silent": true])
             #expect(!opening.ok && opening.message.hasSuffix("isn't ready yet: ask again in a moment."), "\(opening)")

@@ -151,6 +151,14 @@ enum Size {
     static let importRowsShown = 7
     @MainActor static var importSpinner: CGFloat { Zoom.pt(10) }
     static let dot: CGFloat = 6
+
+    /// A come reminder's dot at the top of the chat's right side, and the room its click takes.
+    enum Reminder {
+        static let dot: CGFloat = 8
+        static let target: CGFloat = 24
+        /// The clock left of the composer: within the composer's least side room (24).
+        static let button: CGFloat = 20
+    }
     static let swatch: CGFloat = 12
     static let swatchButton = CGSize(width: 24, height: 28)
     static let swatchRing: CGFloat = 1.5
@@ -216,14 +224,15 @@ struct ChatColumn: Equatable {
     let composerPadding: CGFloat
 
     /// p(W) = clamp(24, 24 + (W − 800) × 0.04, 48), whole points; the transcript sits a
-    /// further 12 in from each side and takes the rest (no cap: the sides are used at any
-    /// size, full screen included); the composer is min(760, W − 2p), centred. Continuous, so
-    /// a drag is one plain relayout per frame.
+    /// further 12 in from each side, never less than the message rail takes at the right, and
+    /// takes the rest (no cap: the sides are used at any size, full screen included); the
+    /// composer is min(760, W − 2p), centred. Continuous, so a drag is one plain relayout per frame.
     static func fitting(_ width: CGFloat) -> ChatColumn {
         let padding = min(max(24 + (width - 800) * 0.04, 24), 48).rounded()
         let composer = min(760, max(width - 2 * padding, 0))
         return ChatColumn(
-            maxWidth: .infinity, padding: padding + 12, composerMaxWidth: composer + 2 * padding, composerPadding: padding)
+            maxWidth: .infinity, padding: max(padding + 12, Size.railWidth + Size.railInset),
+            composerMaxWidth: composer + 2 * padding, composerPadding: padding)
     }
 
     /// Before the window has measured itself (galleries, previews).

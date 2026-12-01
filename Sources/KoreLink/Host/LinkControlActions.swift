@@ -194,8 +194,10 @@ enum LinkControlActions {
         case .windowClose:
             switch workspace.linkCloseWindow(force: args.force == true) {
             case .closed: return .done
-            case .asks: return .failed(.confirmClose, "A chat in it is working; closing stops it. Send again with force.")
+            case .asks: return .failed(.confirmClose, "A chat or terminal in it is working; closing stops it. Send again with force.")
             case .gone: return .failed(.goneWindow, "That window isn't open in Kore any more.")
+            case .unsaved: return .failed(.busy, "A file in it has unsaved edits: save or discard them on the Mac.")
+            case .refused: return .failed(.busy, "The window didn't close.")
             }
         case .tabMove:
             guard let tab = args.tabId.flatMap({ tabs[$0] }) else { return .failed(.goneTab, "That tab is gone.") }
@@ -212,6 +214,8 @@ enum LinkControlActions {
                 guard let group = UUID(uuidString: id), workspace.tabGroups.group(group) != nil else { return .failed(.goneGroup, "That group is gone.") }
                 workspace.add(tab, to: group)
             }
+            // The user's own group, from their phone: the tab is theirs now.
+            workspace.userTookOver([tab])
         case .groupEdit:
             guard let group = args.groupId.flatMap(UUID.init(uuidString:)), let current = workspace.tabGroups.group(group) else {
                 return .failed(.goneGroup, "That group is gone.")

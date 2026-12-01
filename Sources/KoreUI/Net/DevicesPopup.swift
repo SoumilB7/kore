@@ -33,8 +33,12 @@ struct NetworkButton: View {
         .onHover { hovered.value = $0 }
         .background(BoxAnchor { view in
             anchor.value = view
-            DispatchQueue.main.async { NetAnchors.icon(view) }
+            DispatchQueue.main.async {
+                NetAnchors.icon(view)
+                NetIconStory.drew(look.line, in: view.window)
+            }
         })
+        .onChange(of: look.line) { _, line in NetIconStory.drew(line, in: anchor.value?.window) }
         .tip(look.line)
         .accessibilityLabel(Text("Devices"))
         .accessibilityValue(Text(look.line))
@@ -44,6 +48,19 @@ struct NetworkButton: View {
     private func press() {
         if let pane { pane.toggle() } else { DevicesPopup.toggle(under: anchor.value) }
     }
+}
+
+/// Storylines: each window's title icon line as that window last drew it, so a storyline checks
+/// every window's icon, not the one model behind them.
+@MainActor package enum NetIconStory {
+    private static var drawn: [ObjectIdentifier: String] = [:]
+
+    static func drew(_ line: String, in window: NSWindow?) {
+        guard StoryHost.installed, let window else { return }
+        drawn[ObjectIdentifier(window)] = line
+    }
+
+    package static func line(in window: NSWindow) -> String? { drawn[ObjectIdentifier(window)] }
 }
 
 extension NetIconLook.Dot {

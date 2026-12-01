@@ -374,6 +374,10 @@ package final class LinkFeed {
 
     package func markLayout() {
         layoutDirty = true
+        // A window opened or closed (Kore's tap): the next look observes the windows as they are
+        // now. Observed only as they were, a window opened later never sent its renames, tabs or
+        // tab order (0.3.11: the phone's list went stale).
+        layoutObserved = [:]
         layoutChanged?()
         schedule(now: false)
     }

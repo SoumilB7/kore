@@ -42,13 +42,8 @@ final class PipeRig: @unchecked Sendable {
 
     func finish() { try? FileManager.default.removeItem(at: root) }
 
-    /// The built `kore pipe` (`kore-command`, beside the test bundle).
-    static let helper: String? = {
-        var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        for _ in 0..<2 { dir = dir.deletingLastPathComponent() }
-        let built = [".build/debug/kore-command", ".build/out/Products/Debug/kore-command"].map { dir.appendingPathComponent($0).path }
-        return built.first { FileManager.default.isExecutableFile(atPath: $0) }
-    }()
+    /// The built `kore pipe` (`kore-command`, beside the test bundle, whatever its scratch path).
+    static let helper: String? = BuiltProducts.path("kore-command")
 
     /// A pipe session to the box, this Mac's end fresh (its handshake to come): the box's end is
     /// proven and served on a thread of its own, as `HostNet` hands it to `HostPipes`.
@@ -201,6 +196,31 @@ struct PipeTests {
 
     /// What the box won't do: a path out of its home (or through a link out of it), a third pipe
     /// at once, a ticket spent or gone stale, another device's ticket.
+    /// Closed while its thread polls: the listener stays that thread's to close as it ends. Closed
+    /// beside it, its number could be another socket's at the thread's next poll and accept (a
+    /// listen's connection taken, or a link's socket closed under it).
+    @Test func aClosedBrokerLeavesItsListenerToItsThread() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kb-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Its thread held inside an ask, so it's surely still serving when `close` comes.
+        let asked = DispatchSemaphore(value: 0), go = DispatchSemaphore(value: 0)
+        let broker = try PipeBroker(directory: root) { _ throws(PipeHandshake.Failure) in
+            asked.signal()
+            go.wait()
+            throw .closed("none")
+        }
+        let mine = try #require(Sockets.identity(broker.descriptor))
+        broker.start()
+        let client = try Sockets.connectUnix(broker.path)
+        defer { Sockets.closeFD(client) }
+        let ask = try JSONSerialization.data(withJSONObject: ["token": broker.token, "argv": ["box", "rsync"]])
+        try Sockets.writeAll(client, ask + Data([0x0A]))
+        asked.wait()
+        broker.close()
+        #expect(Sockets.identity(broker.descriptor) == mine, "closed beside its thread")
+        go.signal()
+    }
+
     @Test func theBoxRefusesWhatItShouldnt() throws {
         let clock = Mutex(Date())
         let root = netScratch()

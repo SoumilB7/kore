@@ -776,11 +776,11 @@ class NodeClient(
             "logs.get" -> answerLogs(message)
             "snapshot" -> {
                 endedSince.clear()
-                snapshotFlow.value = message
+                snapshotFlow.value = oneWindowEach(message)
             }
             "delta" -> {
                 (message["chats"] as? JsonArray)?.forEach { c -> (c as? JsonObject)?.str("id")?.let { endedSince -= it } }
-                snapshotFlow.value = snapshotFlow.value?.let { merge(it, message) } ?: message
+                snapshotFlow.value = snapshotFlow.value?.let { merge(it, message) } ?: oneWindowEach(message)
             }
             "tx.page", "tx.delta", "tx.reset" -> transcriptFlow.tryEmit(message)
             "attn.state", "attn.event" -> {
@@ -816,19 +816,30 @@ class NodeClient(
         /** How often a CLI's usage is asked for at most ([askUsage]); the node reads no more often either. */
         const val USAGE_EVERY_MS = 60_000L
 
+        /**
+         * The state with each window once: a Mac before 0.3.11 listed a folder's closed window beside
+         * its window opened again, under the same id (two pills for one window). The first stays.
+         */
+        fun oneWindowEach(state: JsonObject): JsonObject {
+            val windows = state["windows"] as? JsonArray ?: return state
+            val seen = HashSet<String>()
+            val once = windows.filter { w -> (w as? JsonObject)?.str("id")?.let { seen.add(it) } ?: true }
+            return if (once.size == windows.size) state else JsonObject(state + ("windows" to JsonArray(once)))
+        }
+
         /** A delta onto the snapshot: windows and extras replaced when sent, chats upserted by id, removed ids dropped. */
         fun merge(snapshot: JsonObject, delta: JsonObject): JsonObject {
             val chats = LinkedHashMap<String, JsonElement>()
             snapshot["chats"]?.jsonArray?.forEach { c -> c.jsonObject.str("id")?.let { chats[it] = c } }
             delta["chats"]?.jsonArray?.forEach { c -> c.jsonObject.str("id")?.let { chats[it] = c } }
             delta["removed"]?.jsonArray?.forEach { r -> r.jsonPrimitive.contentOrNull?.let { chats.remove(it) } }
-            return JsonObject(
+            return oneWindowEach(JsonObject(
                 snapshot + mapOf(
                     "rev" to (delta["rev"] ?: snapshot["rev"] ?: JsonNull),
                     "windows" to (delta["windows"] ?: snapshot["windows"] ?: JsonArray(emptyList())),
                     "chats" to JsonArray(chats.values.toList()),
                 ) + listOf("mac", "clis", "extras", "ghSignedIn").mapNotNull { k -> delta[k]?.let { k to it } }
-            )
+            ))
         }
 
         /** The upload's messages in order (link 1.1 shapes): begin with size and SHA-256, the chunks, end. */

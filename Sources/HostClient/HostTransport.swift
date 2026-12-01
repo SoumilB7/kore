@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import LinkProtocol
 
 /// What a transport hands on: each whole frame's payload, then its end, once.
@@ -70,12 +71,15 @@ package final class PipeTransport: HostTransport, @unchecked Sendable {
 
     package func start() throws {
         input.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
+            // Never `availableData`: a read error (its descriptor closed or invalidated under the
+            // handler) raised an Objective-C exception there, and Kore crashed. It ends the link.
+            let read = handle.readNow()
             guard let self else { return }
-            if data.isEmpty {
-                self.end(self.reason?() ?? nil)
-            } else {
-                self.take(data)
+            switch read {
+            case .data(let data): self.take(data)
+            case .nothing: break
+            case .end: self.end(self.reason?() ?? nil)
+            case .failed: self.end(self.reason?() ?? "the connection broke: \(read.reason ?? "read failed")")
             }
         }
     }
@@ -178,7 +182,7 @@ package final class SSHTransport: HostTransport, @unchecked Sendable {
         guard (try? process.run()) != nil else { return nil }
         let timer = DispatchWorkItem { if process.isRunning { process.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 3, execute: timer)
-        let data = out.fileHandleForReading.readDataToEndOfFile()
+        let data = out.fileHandleForReading.readAll().data
         process.waitUntilExit()
         timer.cancel()
         return parseHostName(String(decoding: data, as: UTF8.self))
@@ -213,12 +217,12 @@ package final class SSHTransport: HostTransport, @unchecked Sendable {
 
     package func start() throws {
         stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard let self else { return }
-            if data.isEmpty {
+            guard case .data(let data) = handle.readNow() else {
+                // Its end, or a read that failed: nothing more is said there.
                 handle.readabilityHandler = nil
                 return
             }
+            guard let self else { return }
             self.lock.withLock {
                 self.said.append(data)
                 if self.said.count > 4096 { self.said = self.said.suffix(2048) }

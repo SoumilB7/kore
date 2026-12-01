@@ -83,6 +83,12 @@ package protocol ChatBackend: AnyObject {
     /// history left, and whether more comes before it. Files aren't touched. A CLI still starting
     /// starts first, so it comes up cut too.
     func rollback(message id: String?, text: String) async throws -> (events: [ChatEvent], more: Bool)
+    /// After a rollback: what putting back the files its cut turns changed would do now, as they
+    /// were before the cut message (`FileHistory`); nil when there's nothing kept to.
+    func restorePlan() async -> FileRestorePlan?
+    /// Puts them back: what it replaces or removes goes to the Trash; a file changed since, or
+    /// outside the folder, stays and is listed. Nil when there was nothing to.
+    func restoreFiles() async -> FileRestorePlan?
     /// The page of conversation before what's shown (before a compaction), oldest first, and
     /// whether more comes before it; nil when there's none.
     func earlier() async -> (events: [ChatEvent], more: Bool)?
@@ -276,6 +282,8 @@ extension ChatBackend {
     package func earlierMessages() async -> [EarlierMessage] { [] }
     package func unloadPoint(message id: String?, text: String) async -> UnloadPoint? { nil }
     package func unloaded(to earlier: String) {}
+    package func restorePlan() async -> FileRestorePlan? { nil }
+    package func restoreFiles() async -> FileRestorePlan? { nil }
     /// A card's follow-up (`Approval.retryMessage`) is sent by the chat on the other side (a
     /// box's chat answers the card itself and sends it): this side doesn't send it again.
     package var followsUpThere: Bool { false }
@@ -377,6 +385,13 @@ package final class TurnFiles: @unchecked Sendable {
     private var snapshot: Task<GitSnapshot?, Never>?
     private var reported: [FileChange] = []
     private var turnDiff: String?
+    /// For a restore after a rollback (`FileHistory`): each file as it was before the turn's first
+    /// edit of it (nil: there was none), as the edit tools said; Codex's patch items, in order;
+    /// the user message that started the turn.
+    private var before: [String: Data?] = [:]
+    private var patches: [JSONValue] = []
+    private var message: String?
+    private var nextMessage: String?
 
     package init(folder: URL) { self.folder = folder }
 
@@ -390,6 +405,10 @@ package final class TurnFiles: @unchecked Sendable {
             snapshot = Task.detached { await GitSnapshot.take(folder) }
             reported = []
             turnDiff = nil
+            before = [:]
+            patches = []
+            message = nextMessage
+            nextMessage = nil
             return true
         }
     }
@@ -402,6 +421,24 @@ package final class TurnFiles: @unchecked Sendable {
 
     package func record(_ changes: [FileChange]) { lock.withLock { reported += changes } }
 
+    /// The user message (its uuid) that starts the turn begun, or the next one.
+    package func mark(message id: String) {
+        lock.withLock { if snapshot != nil { message = id } else { nextMessage = id } }
+    }
+
+    /// A file as an edit tool found it (Claude's `originalFile`; nil: it made the file). The
+    /// turn's first word on a path wins.
+    package func keep(_ path: String, before content: Data?) {
+        lock.withLock { if before[path] == nil { before[path] = .some(content) } }
+    }
+
+    /// Codex's patch item (`fileChange`'s `changes`), applied already: turned back at the turn's
+    /// end where there's no git snapshot.
+    package func keepPatch(_ changes: JSONValue?) {
+        guard let changes else { return }
+        lock.withLock { patches.append(changes) }
+    }
+
     /// The CLI's diff of the whole turn so far (replaces any earlier one). Kept as text: it
     /// grows with the turn and comes again after each edit, and git usually answers instead.
     package func setTurnDiff(_ diff: String) { lock.withLock { turnDiff = diff } }
@@ -412,27 +449,114 @@ package final class TurnFiles: @unchecked Sendable {
             snapshot = nil
             reported = []
             turnDiff = nil
+            before = [:]
+            patches = []
+            message = nil
         }
     }
 
     /// Ends the turn. The list is computed after (a git diff takes a moment); the next turn
     /// can begin meanwhile.
-    package func finish() -> Task<[FileChange], Never> {
+    /// `key` and `session`: where the turn is kept for a restore (`FileHistory`); none, not kept.
+    package func finish(key: String? = nil, session: String? = nil) -> Task<[FileChange], Never> {
         let folder = folder
-        let (start, diff, reported) = lock.withLock {
-            let taken = (snapshot, turnDiff, FileChange.mergedByPath(self.reported))
+        let (start, diff, reported, kept) = lock.withLock {
+            let taken = (snapshot, turnDiff, FileChange.mergedByPath(self.reported), Kept(before: before, patches: patches, message: message))
             snapshot = nil
             self.reported = []
             turnDiff = nil
+            before = [:]
+            patches = []
+            message = nil
             return taken
         }
         return Task {
-            if let begin = await start?.value, let end = await GitSnapshot.take(folder) {
-                return await begin.changes(to: end)
+            let begin = await start?.value
+            let changes: [FileChange]
+            if let begin, let end = await GitSnapshot.take(folder) {
+                changes = await begin.changes(to: end)
+            } else if let diff {
+                changes = UnifiedDiff.files(diff, root: folder)
+            } else {
+                changes = reported
             }
-            if let diff { return UnifiedDiff.files(diff, root: folder) }
-            return reported
+            if let key, let session {
+                // Kept before the turn's changes are said, off the main actor (file reads).
+                let reported = reported
+                await Task.detached(priority: .utility) {
+                    let history = FileHistory.of(session)
+                    history.append(Self.record(key: key, git: begin, changes: changes, reported: reported, kept: kept, in: history))
+                }.value
+            }
+            return changes
         }
+    }
+
+    /// The session's cut, planned in `folder`; nil when none waits.
+    package static func plan(session: String?, folder: URL) async -> FileRestorePlan? {
+        guard let session, FileHistory.of(session).hasCut else { return nil }
+        return await FileHistory.of(session).plan(in: folder)
+    }
+
+    package static func restore(session: String?, folder: URL) async -> FileRestorePlan? {
+        guard let session, FileHistory.of(session).hasCut else { return nil }
+        return await FileHistory.of(session).restore(in: folder)
+    }
+
+    struct Kept: Sendable {
+        var before: [String: Data?]
+        var patches: [JSONValue]
+        var message: String?
+    }
+
+    /// The turn as a restore needs it: per file, how it was before (the start tree's in a repo, else
+    /// a copy in `history`) and a hash of what it left. Blocking file IO.
+    static func record(key: String, git: GitSnapshot?, changes: [FileChange], reported: [FileChange], kept: Kept, in history: FileHistory)
+        -> TurnFileRecord
+    {
+        var files: [TurnFileRecord.File] = []
+        var seen: Set<String> = []
+        func add(_ path: String, _ before: TurnFileRecord.Before) {
+            let path = FileRestore.real(path)
+            guard seen.insert(path).inserted else { return }
+            files.append(.init(path: path, before: before, after: FileRestore.hash(path)))
+        }
+        func copy(_ data: Data) -> TurnFileRecord.Before { history.keep(data).map { .kept($0) } ?? .none }
+        if let git {
+            let root = git.root.path.hasSuffix("/") ? git.root.path : git.root.path + "/"
+            func inRepo(_ path: String) -> String { path.hasPrefix(root) ? String(path.dropFirst(root.count)) : path }
+            for change in changes {
+                switch change.kind {
+                case .add: add(change.path, .absent)
+                case .update, .delete: add(change.path, .git(inRepo(change.path)))
+                case .move(let from):
+                    add(from, .git(inRepo(from)))
+                    add(change.path, .absent)
+                }
+            }
+        }
+        // Outside git (or a file git ignores): the tools' own "before", or Codex's patches turned back.
+        let backwards = ReverseDiff.patches(kept.patches)
+        var paths: [String] = []
+        for change in reported {
+            if case .move(let from) = change.kind { paths.append(from) }
+            paths.append(change.path)
+        }
+        paths += kept.before.keys.sorted() + backwards.order
+        for path in paths where !seen.contains(FileRestore.real(path)) {
+            if let content = kept.before[path] {
+                add(path, content.map(copy) ?? .absent)
+            } else if let state = backwards.states[path] {
+                switch state {
+                case .absent: add(path, .absent)
+                case .content(let data): add(path, copy(data))
+                case .unknown: add(path, .none)
+                }
+            } else {
+                add(path, .none)
+            }
+        }
+        return TurnFileRecord(key: key, message: kept.message, at: .now, git: git.map { .init(root: $0.root.path, tree: $0.treeId) }, files: files)
     }
 }
 

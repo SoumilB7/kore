@@ -50,6 +50,42 @@ struct HostUpdateTests {
     /// Only the binary is in its folder: nothing staged is left behind.
     func onlyTheBinary() throws -> Bool { try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["kore-host"] }
 
+    // MARK: A Mac's own build, unsigned (host.update.push)
+
+    /// The pushed file: a binary that says `says`, raw (not packed). Its SHA-256 beside it.
+    func pushed(says: String) throws -> (URL, String) {
+        let file = root.appendingPathComponent("inbox/kore-host-linux-x86_64")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Self.binary(says: says).write(to: file)
+        return (file, try ReleaseManifest.sha256(file))
+    }
+
+    @Test func aPushedBuildRunsBeforeItsSwappedInAndTheOldOneStays() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (file, sha) = try pushed(says: "0.3.0")
+        #expect(try updater.applyUnsigned(file, want: "0.3.0", sha256: sha, downgrade: false) == .updated(from: "0.2.3", to: "0.3.0"))
+        #expect(try installed().contains("kore-host 0.3.0 "))
+        #expect(String(decoding: try Data(contentsOf: updater.previous), as: UTF8.self).contains("kore-host 0.2.3 "))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path).sorted() == ["kore-host", "kore-host.prev"])
+    }
+
+    @Test func aPushedBuildThatDoesntCheckOutChangesNothing() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Bytes that aren't what the Mac said.
+        var (file, sha) = try pushed(says: "0.3.0")
+        #expect(throws: ReleaseError.mismatch("kore-host-linux-x86_64")) { try updater.applyUnsigned(file, want: "0.3.0", sha256: String(repeating: "0", count: 64), downgrade: false) }
+        // A build that says another version when it runs: never swapped in.
+        (file, sha) = try pushed(says: "0.2.9")
+        #expect(throws: ReleaseError.wrongBinary("kore-host 0.2.9 (link 1.12)")) { try updater.applyUnsigned(file, want: "0.3.0", sha256: sha, downgrade: false) }
+        // Older than this one: only when picked.
+        (file, sha) = try pushed(says: "0.2.0")
+        #expect(throws: ReleaseError.downgrade("0.2.0", "0.2.3")) { try updater.applyUnsigned(file, want: "0.2.0", sha256: sha, downgrade: false) }
+        #expect(try installed().contains("kore-host 0.2.3 "))
+        #expect(try onlyTheBinary())
+        #expect(try updater.applyUnsigned(file, want: "0.2.0", sha256: sha, downgrade: true) == .updated(from: "0.2.3", to: "0.2.0"))
+        #expect(try installed().contains("kore-host 0.2.0 "))
+    }
+
     @Test func aNewerSignedReleaseIsSwappedIn() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = try publish("0.3.0")

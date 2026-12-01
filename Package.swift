@@ -18,6 +18,7 @@ let package = Package(
         .executable(name: "kore-power-bench", targets: ["kore-power-bench"]),
         .executable(name: "korenet-e2e", targets: ["korenet-e2e"]),
         .executable(name: "korenet-rig", targets: ["korenet-rig"]),
+        .executable(name: "korenet-live", targets: ["korenet-live"]),
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", revision: "caa1bdd3f1396c5b0ed66121f299d1c8b42bc94c"),
@@ -97,25 +98,29 @@ let package = Package(
         // The Mac end of `scripts/tests/korenet-real`: Kore.app's HostClient without its UI,
         // against Docker boxes on a local Headscale. Not part of Kore.app.
         .executableTarget(name: "korenet-rig", dependencies: ["HostClient", "KoreCore", "KoreNet", "KoreTrust", "Tailnet", "LinkProtocol"]),
+        // scripts/tests/korenet-live: the same, against a real box over KoreNet only (SSHGuard on).
+        .executableTarget(name: "korenet-live", dependencies: ["HostClient", "KoreCore", "KoreNet", "KoreTrust", "Tailnet", "LinkProtocol", "src"]),
         // `swift test`: Swift Testing, in the Command Line Tools (phase 12's core layer).
-        .testTarget(name: "KoreCoreTests", dependencies: ["KoreCore", "AgentTools", "kore-fake-cli"]),
-        .testTarget(name: "KoreUITests", dependencies: ["KoreUI", "src", "KoreCore", "kore-fake-cli"]),
+        // Each test process's own `UserDefaults.standard` (never the test runner's shared domain).
+        .target(name: "KoreTestDefaults", path: "Tests/Support/KoreTestDefaults"),
+        .testTarget(name: "KoreCoreTests", dependencies: ["KoreCore", "AgentTools", "kore-fake-cli", "KoreTestDefaults"]),
+        .testTarget(name: "KoreUITests", dependencies: ["KoreUI", "src", "KoreCore", "kore-fake-cli", "KoreTestDefaults"]),
         .testTarget(
             name: "KoreLinkTests",
             dependencies: [
                 "KoreLink", "LinkProtocol", "HostClient", "KoreHost", "AgentTools", "KoreUI", "src", "KoreCore", "kore-host", "KoreTrust", "Tailnet", "KoreNet",
-                "KoreHostSys",
+                "KoreHostSys", "KoreTestDefaults",
             ]),
-        .testTarget(name: "KoreHostTests", dependencies: ["KoreHost", "AgentTools", "HostClient", "LinkProtocol", "src", "KoreCore", "kore-host", "KoreTrust", "Tailnet", "KoreNet"]),
-        .testTarget(name: "HostClientTests", dependencies: ["HostClient", "KoreHost", "LinkProtocol", "src", "KoreCore", "KoreTrust", "Tailnet", "KoreNet", "AgentTools", "kore-command"]),
+        .testTarget(name: "KoreHostTests", dependencies: ["KoreHost", "AgentTools", "HostClient", "LinkProtocol", "src", "KoreCore", "kore-host", "KoreTrust", "Tailnet", "KoreNet", "KoreTestDefaults"]),
+        .testTarget(name: "HostClientTests", dependencies: ["HostClient", "KoreHost", "LinkProtocol", "src", "KoreCore", "KoreTrust", "Tailnet", "KoreNet", "AgentTools", "kore-command", "KoreTestDefaults"]),
         // KoreNet end to end in one process: the real Mac stack, real kore-host daemons and an
         // emulated phone over a shared in-memory tailnet, played through many event orders.
         .testTarget(
             name: "KoreNetSystemTests",
             dependencies: [
-                "KoreLink", "KoreUI", "HostClient", "KoreHost", "LinkProtocol", "src", "KoreCore", "KoreTrust", "Tailnet", "KoreNet", "KoreHostSys",
+                "KoreLink", "KoreUI", "HostClient", "KoreHost", "LinkProtocol", "src", "KoreCore", "KoreTrust", "Tailnet", "KoreNet", "KoreHostSys", "KoreTestDefaults",
             ]),
         .testTarget(name: "NetTrustTests", dependencies: ["KoreNet", "Tailnet", "KoreTrust", "KoreHostSys"]),
-        .testTarget(name: "StorylineTests", dependencies: ["KoreStorylines", "KoreUI", "src", "KoreCore"]),
+        .testTarget(name: "StorylineTests", dependencies: ["KoreStorylines", "KoreUI", "src", "KoreCore", "KoreTestDefaults"]),
     ]
 )

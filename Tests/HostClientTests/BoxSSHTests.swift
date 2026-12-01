@@ -12,10 +12,9 @@ struct BoxSSHTests {
     /// This suite's own alias: the route is the process's, and other suites' boxes (`mybox`) run
     /// meanwhile.
     nonisolated static let alias = "routedbox"
-    /// Its alias names a stopped Tailscale's address; the link runs on Kore's own tailnet.
-    nonisolated static let route = [
-        "-o", "HostName=100.87.122.76", "-o", "HostKeyAlias=100.91.66.71", "-o", #"ProxyCommand="/K app/kore-tailnet" nc -socket "/S p/kt.sock" %h %p"#,
-    ]
+    /// Its alias names a box's Tailscale node that's offline; the box is up on its other one.
+    /// (Never through Kore's own tailnet: it carries Kore's traffic only, owner 0.3.10b.)
+    nonisolated static let route = ["-o", "HostName=100.87.122.76", "-o", "HostKeyAlias=100.91.66.71"]
 
     func routed<T>(_ body: () async throws -> T) async rethrows -> T {
         let before = BoxSSH.route
@@ -30,11 +29,11 @@ struct BoxSSHTests {
             // ssh, Kore's options, then the route, then `--` and the alias.
             #expect(box.ssh == ["/usr/bin/ssh"] + SyncBox.sshOptions + Self.route)
             #expect(box.shellArgv("true").suffix(3) == ["--", Self.alias, "sh -c 'true' sh"])
-            #expect(box.shellArgv("true").contains(Self.route[5]))
-            #expect(box.masterArgv(socket: "/s").contains(Self.route[5]))
-            // rsync's -e: the route's ProxyCommand one quoted word.
+            #expect(box.shellArgv("true").contains(Self.route[3]))
+            #expect(box.masterArgv(socket: "/s").contains(Self.route[3]))
+            // rsync's -e: the route's options in it.
             let e = try #require(box.rsyncOptions(false).last)
-            #expect(e.contains(#"'ProxyCommand="/K app/kore-tailnet" nc -socket "/S p/kt.sock" %h %p'"#))
+            #expect(e.contains("HostKeyAlias=100.91.66.71") && !e.contains("ProxyCommand"))
             // Through the held connection: still routed, the same channel whatever the route.
             let held = box.through(socket: "/sock")
             #expect(held.ssh.suffix(4) == ["-o", "ControlMaster=no", "-o", "ControlPath=/sock"] && held.ssh.contains(Self.route[1]))
@@ -47,7 +46,7 @@ struct BoxSSHTests {
     @Test func theAttachSetUpAndKeyScanGoOnTheRouteToo() async {
         await routed {
             let attach = SSHTransport.arguments(alias: Self.alias, grant: "mac")
-            #expect(attach.starts(with: ["-T"]) && attach.contains(Self.route[5]) && attach.suffix(5) == [Self.alias, SSHTransport.defaultCommand, "attach", "--as", "mac"])
+            #expect(attach.starts(with: ["-T"]) && attach.contains(Self.route[3]) && attach.suffix(5) == [Self.alias, SSHTransport.defaultCommand, "attach", "--as", "mac"])
             let ran = await BoxSSH.argv(Self.alias, program: "/bin/ssh", options: ["-T"], ["sh -s"])
             #expect(ran == ["/bin/ssh", "-T"] + Self.route + ["--", Self.alias, "sh -s"])
             // A typed destination: its user and port before the route, its host after `--`.
@@ -55,9 +54,9 @@ struct BoxSSHTests {
         }
     }
 
-    /// openrsync (macOS's /usr/bin/rsync) hands ssh the route's ProxyCommand as one word.
+    /// openrsync (macOS's /usr/bin/rsync) hands ssh the route's options.
     @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/rsync")))
-    func rsyncKeepsTheProxyCommandWhole() async throws {
+    func rsyncCarriesTheRoute() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kbs-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -68,7 +67,7 @@ struct BoxSSHTests {
             let box = try #require(SyncBox.ssh(Self.alias, program: fake.path))
             _ = await SyncProcess.run("/usr/bin/rsync", ["-a"] + box.rsyncOptions(false) + [box.spec("/x/"), dir.appendingPathComponent("to").path + "/"])
             let words = try String(contentsOf: said, encoding: .utf8).split(separator: "\n").map(String.init)
-            #expect(words.contains(Self.route[5]), "\(words)")
+            #expect(words.contains(Self.route[3]), "\(words)")
             #expect(words.contains("HostName=100.87.122.76"))
         }
     }
@@ -84,6 +83,11 @@ struct BoxSSHTests {
             (12, "bash: line 1: rsync: command not found", .noRsync),
             (30, "rsync error: timeout in data send/receive (code 30)", .stalled),
             (11, "rsync: write failed on \"/x\": No space left on device (28)", .full),
+            // A full disk as the Mac's openrsync ends on it (Spawn's last lines, " | "-joined): the
+            // box's words first, then the connection's end, which must not read as unreachable.
+            (1, "rsync: write failed on \"/x/.proj\": No space left on device (28) | rsync(4102): error: unexpected end of file", .full),
+            (11, "rsync: [receiver] write failed on \"/x/a\": No space left on device (28) | rsync error: error in file IO (code 11) at receiver.c(381) [receiver=3.2.7] | rsync(4102): error: unexpected end of file", .full),
+            (12, "rsync: write failed on \"/x\": Disk quota exceeded (122) | rsync(1): error: connection closed", .full),
             (23, "rsync: open \"/x\" failed: Permission denied (13)", .permission),
             (2, "rsync: protocol version mismatch", .other(2)),
         ]

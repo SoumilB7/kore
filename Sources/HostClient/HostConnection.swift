@@ -83,7 +83,7 @@ package final class HostConnection {
     /// GitHub's CLI on the box is signed in, as the box last said; nil until it says.
     package private(set) var ghSignedIn: Bool?
     /// The box's kore-host is older than this Kore (`HostWire.older`), as its welcome said.
-    @ObservationIgnored package private(set) var hostOlder = false
+    package private(set) var hostOlder = false
     /// kore-host's version on the box, as its welcome said.
     @ObservationIgnored package private(set) var hostVersion: String?
     /// The devices waiting at the box for an owner Mac's Allow (`devices.pending`), as it last
@@ -117,7 +117,7 @@ package final class HostConnection {
     @ObservationIgnored package var handshakeLimit: Duration = .seconds(20)
 
     /// The route the link is on (or dialling) now; nil while down.
-    @ObservationIgnored package private(set) var route: HostRoute?
+    package private(set) var route: HostRoute?
     /// The link up now: its id and since when, for its `link` line.
     @ObservationIgnored private var linkId: String?
     @ObservationIgnored private var linkUp: Date?
@@ -167,8 +167,11 @@ package final class HostConnection {
     package private(set) static var netUps = 0
     @ObservationIgnored package var netRetryAfter: Duration = .seconds(30)
     @ObservationIgnored private var redialNow = false
-    /// Done backing off (`triesAtLongest` at the longest wait): only an event dials again.
+    /// Done backing off (`triesAtLongest` at the longest wait): an event dials again at once, and
+    /// with none it's tried again every `parkedRetry` (0.3.10b, the owner: never waiting for ever;
+    /// mybox sat 1.5 h after a timed-out hello at its reboot until Check again).
     @ObservationIgnored package private(set) var parked = false
+    @ObservationIgnored package var parkedRetry: Duration = .seconds(120)
     package static let triesAtLongest = 3
     /// The route being dialled while the link is down (the reconnect card says which).
     package private(set) var trying: HostRoute?
@@ -192,6 +195,7 @@ package final class HostConnection {
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var usageWaits: [String: CheckedContinuation<UsageWire.Page?, Never>] = [:]
     @ObservationIgnored private var netSwitchWaits: [String: CheckedContinuation<NetSwitchWire.Result?, Never>] = [:]
+    @ObservationIgnored private var jobWaits: [String: CheckedContinuation<JobWire.Result?, Never>] = [:]
     @ObservationIgnored private var usageCursor: Int?
     @ObservationIgnored private var usagePull: Task<Void, Never>?
     /// Writes to the copy wait while its folder moves (a rekey).
@@ -319,8 +323,13 @@ package final class HostConnection {
 
     // MARK: Shared, per alias
 
-    /// Held now: what `existing` and `live` give.
-    static var open: [String: HostConnection] = [:]
+    /// Held now: what `existing` and `live` give. Kept in an observed board, so whatever reads a
+    /// box's link (a Devices row, a dot, a window's title icon) draws again when a link comes or
+    /// goes, in every window, whichever one held it.
+    static var open: [String: HostConnection] {
+        get { HeldLinks.shared.open }
+        set { HeldLinks.shared.open = newValue }
+    }
     /// Every alias's one connection, held or asleep. Kept after the last release, so a holder that
     /// took it before then (a window made while the Welcome held the box) and retains it after
     /// links the same one everyone else gets: one `attach` per alias, never a second Kore here
@@ -688,7 +697,9 @@ package final class HostConnection {
 
     // MARK: The link
 
-    private func dial() {
+    /// `quietly`: a parked link's own try (`parkedRetry`), with no event behind it: the card keeps
+    /// "Can't reach" through it (it said "Reconnecting" for each, every 2 min, once).
+    private func dial(quietly: Bool = false) {
         guard users > 0, transport == nil, !forgotten else { return }
         redial = nil
         parked = false
@@ -712,7 +723,7 @@ package final class HostConnection {
             transport = sshRouter?.sshTransport(for: self) ?? makeTransport?() ?? SSHTransport(alias: alias, grant: grant, command: command)
             route = .ssh(alias: sshAlias, grant: grant)
         }
-        if !ready, phase != .online {
+        if !ready, phase != .online, !quietly {
             let word = route == .net ? "net" : "ssh"
             if trying != route { trying = route }
             if tried.last != word, !tried.contains(word) { tried.append(word) }
@@ -796,6 +807,8 @@ package final class HostConnection {
         usageWaits = [:]
         for (_, wait) in netSwitchWaits { wait.resume(returning: nil) }
         netSwitchWaits = [:]
+        for (_, wait) in jobWaits { wait.resume(returning: nil) }
+        jobWaits = [:]
         let was = ready
         ready = false
         if was { for follower in liveFollowers { follower.linked(false) } }
@@ -906,14 +919,21 @@ package final class HostConnection {
             return
         }
         if now, failedDials < Self.giveUpDials { return dial() }
-        // Tried at the longest wait a few times: no timer any more; a wake, a network change or
-        // the box coming online on the tailnet (`probe`, `peerOnline`) dials it again.
+        // Tried at the longest wait a few times: a wake, a network change or the box coming online
+        // on the tailnet (`probe`, `peerOnline`) dials it again at once; with none, one dial every
+        // `parkedRetry` while something holds the link.
         if attempts >= backoff.count - 1 + Self.triesAtLongest || failedDials >= Self.giveUpDials {
             parked = true
             failedDials = 0
             if trying != nil { trying = nil }
             if !gaveUp { gaveUp = true }
-            HostLog.note(alias, "waiting", "for a wake, a network change or the box online")
+            HostLog.note(alias, "waiting", "for a wake, a network change or the box online · tried again in \(parkedRetry.components.seconds) s")
+            let (sleep, wait) = (sleep, parkedRetry)
+            redial = Task { [weak self] in
+                await sleep(wait)
+                guard !Task.isCancelled else { return }
+                self?.dial(quietly: true)
+            }
             return
         }
         let wait = backoff[min(attempts, backoff.count - 1)]
@@ -1076,7 +1096,19 @@ package final class HostConnection {
             if let result = try? JSONDecoder().decode(UpdateWire.Result.self, from: raw) { BoxUpdates.shared.answered(alias, result) }
         case .unknown(let type) where type == UpdateWire.get:
             // The box pulls the release this Mac holds for it, a piece at a time.
-            if let get = try? JSONDecoder().decode(UpdateWire.Get.self, from: raw) { post(StreamWire.encode(BoxUpdates.shared.piece(get))) }
+            // Or this Mac's own build it pushes, got once (it may be built first).
+            if let get = try? JSONDecoder().decode(UpdateWire.Get.self, from: raw) {
+                if BoxUpdates.shared.isPush(get.id) {
+                    Task { [weak self] in
+                        let piece = await BoxUpdates.shared.pushPiece(get)
+                        self?.post(StreamWire.encode(piece))
+                    }
+                } else {
+                    post(StreamWire.encode(BoxUpdates.shared.piece(get)))
+                }
+            }
+        case .unknown(let type) where type == JobWire.result:
+            if let result = try? JSONDecoder().decode(JobWire.Result.self, from: raw) { jobWaits.removeValue(forKey: result.id)?.resume(returning: result) }
         case .unknown(let type) where type == UsageWire.page:
             if let page = try? JSONDecoder().decode(UsageWire.Page.self, from: raw) { usageWaits.removeValue(forKey: page.id)?.resume(returning: page) }
         case .unknown(let type) where type == NetNodeWire.type:
@@ -1451,6 +1483,26 @@ package final class HostConnection {
         }
     }
 
+    /// A setup job on the box over this link (`host.job`): its end, or nil when the link isn't
+    /// up, went down meanwhile, or the box never answered within the job's own bound.
+    package func job(_ ask: JobWire.Ask) async -> JobWire.Result? {
+        guard ready, let transport, caps.contains(JobWire.cap) else { return nil }
+        serial += 1
+        let id = "j\(serial).\(tag)"
+        var ask = ask
+        ask.id = id
+        transport.send(StreamWire.encode(ask))
+        let (sleep, wait) = (sleep, JobWire.limit(ask.job) + .seconds(30))
+        let timeout = Task { [weak self] in
+            await sleep(wait)
+            guard !Task.isCancelled else { return }
+            self?.jobWaits.removeValue(forKey: id)?.resume(returning: nil)
+        }
+        let result = await withCheckedContinuation { jobWaits[id] = $0 }
+        timeout.cancel()
+        return result
+    }
+
     private func usagePage(after cursor: Int?) async -> UsageWire.Page? {
         guard ready, let transport else { return nil }
         serial += 1
@@ -1644,4 +1696,12 @@ package enum HostLog {
     package static func audit(_ event: String, _ fields: KeyValuePairs<String, String?>) {
         log.write("audit " + event, fields)
     }
+}
+
+/// The links held now, by alias (`HostConnection.open`): observed, unlike a static, so a view
+/// that found no link for a box draws again when one is held.
+@MainActor @Observable
+final class HeldLinks {
+    static let shared = HeldLinks()
+    var open: [String: HostConnection] = [:]
 }

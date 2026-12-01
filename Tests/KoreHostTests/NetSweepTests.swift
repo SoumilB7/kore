@@ -271,6 +271,23 @@ struct NetSweepTests {
         #expect(said.hasSuffix("kore-host is running (/opt/kore-host)"))
     }
 
+    /// 0.3.10b (U5, live): a pushed update hung its box 90 s. The daemon ignores SIGTERM (it
+    /// handles it itself), and `kore-host update`, spawned by it, inherited that: run inside the
+    /// unit, its `systemctl restart` waited on a stop that waited on it, until systemd's SIGKILL.
+    /// What the daemon spawns takes the default signals again: a SIGTERM ends it.
+    @Test func whatTheDaemonSpawnsEndsOnSIGTERM() throws {
+        let before = signal(SIGTERM, SIG_IGN)
+        defer { signal(SIGTERM, before) }
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("kore-spawn-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: out) }
+        let pid = try #require(HostDaemon.spawnDetached("/bin/sh", ["-c", "kill -TERM $$; echo survived"], out: out))
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+        let said = (try? String(contentsOf: out, encoding: .utf8)) ?? ""
+        #expect(!said.contains("survived"), "SIGTERM ignored by what the daemon spawned")
+        #expect(status & 0x7f == SIGTERM)
+    }
+
     /// Kore's "is kore-host there?" probe (a connect, closed at once) costs none of a source's
     /// three handshakes a minute; one that speaks still does.
     @Test func aSilentProbeSpendsNoPreAuthSlot() async throws {

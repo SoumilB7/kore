@@ -48,4 +48,17 @@ extension HostArsenalTests {
         #expect(rig.host.answersHere(hc, "kore_new_chat", ["folder": other.path], mac: true))
         #expect(!rig.host.answersHere(hc, "kore_new_chat", ["folder": rig.root.path], mac: true))
     }
+
+    /// A box chat's new tab is the Mac window's while the Mac is connected (where it goes, its
+    /// group, the chat that opened it): the Mac opens it, in the box's folder. Alone, the box does.
+    @Test func aBoxChatsNewTabIsTheMacsWhileItsConnected() throws {
+        let made = Made()
+        let (rig, _, hc) = try rig(made)
+        defer { rig.finish() }
+        rig.host.arsenalSaid("drive", hc)
+        for args: [String: Any] in [[:], ["silent": true], ["group": "task"], ["to": "end"]] {
+            #expect(!rig.host.answersHere(hc, "kore_new_chat", args, mac: true), "\(args)")
+            #expect(rig.host.answersHere(hc, "kore_new_chat", args, mac: false), "\(args)")
+        }
+    }
 }

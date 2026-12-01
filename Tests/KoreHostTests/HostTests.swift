@@ -95,13 +95,18 @@ final class StandIn: ChatBackend {
     let sink: AsyncStream<ChatEvent>.Continuation
     var sessionId: String? { "s1" }
     var closed = false
-    init() { (events, sink) = AsyncStream.makeStream() }
+    /// false: its turns stream their answer and never end (a box stopped mid-answer).
+    let finishes: Bool
+    init(finishes: Bool = true) {
+        (events, sink) = AsyncStream.makeStream()
+        self.finishes = finishes
+    }
     func start() async throws { sink.yield(.sessionIdentified("s1")) }
     func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool {
         let turn = "t\(Int.random(in: 0..<1_000_000))"
         sink.yield(.turnStarted(turn, origin: .user, at: .now))
         sink.yield(.text("b-\(turn)", .answer, "Hi: " + text))
-        sink.yield(.turnFinished(turn, .completed, duration: .seconds(1)))
+        if finishes { sink.yield(.turnFinished(turn, .completed, duration: .seconds(1))) }
         return true
     }
     func interrupt() async {}
@@ -245,7 +250,8 @@ struct HostTests {
         let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku"))
         let result = rig.host.apply(.send(chatId: hc.id, text: "hello"), id: "1", control: .act) { _ in }
         #expect(result?.ok == true)
-        try await until { hc.entries.contains { $0.kind == .answer && $0.text == "Hi: hello" } }
+        // The turn ended and its answer was sent done: what's shown is final, however slow the Mac.
+        try await until { hc.entries.contains { $0.kind == .answer && $0.text == "Hi: hello" && $0.done } }
         try await until { hc.record.session == "s1" }
         let shown = hc.entries
         rig.restart()
@@ -254,6 +260,23 @@ struct HostTests {
         #expect(back.record.session == "s1")
         #expect(back.record.modelId == "haiku")
         #expect(!back.cliRunning)
+    }
+
+    /// The box stops while an answer still streams (an update's restart): its log keeps the
+    /// answer as clients were last sent it (0.3.11 gate: it kept only the question).
+    @Test func aRestartMidAnswerKeepsWhatWasShown() async throws {
+        let rig = try HostRig()
+        defer { rig.finish() }
+        let backend = StandIn(finishes: false)
+        rig.host.services.backend = { _, _ in backend }
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku"))
+        #expect(rig.host.apply(.send(chatId: hc.id, text: "hello"), id: "1", control: .act) { _ in }?.ok == true)
+        try await until { hc.entries.contains { $0.kind == .answer && $0.text == "Hi: hello" } }
+        let shown = hc.entries
+        #expect(shown.contains { $0.kind == .answer && !$0.done })
+        rig.restart()
+        let back = try #require(rig.host.chat(hc.id))
+        #expect(back.entries == shown)
     }
 
     @Test func anIdleChatsCLIStopsAndTheCapHolds() async throws {

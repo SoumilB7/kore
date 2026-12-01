@@ -216,8 +216,8 @@ struct UsageModal: View {
 
     // MARK: Ledger
 
-    /// The picked limit's distribution. While Kore's share is worked out, a spinner; with none,
-    /// one line; else In Kore, the chats (scrolling past `list`), Outside Kore and its lines.
+    /// The picked limit's distribution. While Kore's share is worked out, a spinner; with none
+    /// from Kore, or none to be had, one line; else In Kore, the chats (scrolling past `list`), Outside Kore and its lines.
     @ViewBuilder private func ledger(_ limit: PlanLimit, _ share: KoreShare?, width: CGFloat, list: CGFloat?) -> some View {
         if let share {
             if share.kore > 0 {
@@ -268,6 +268,12 @@ struct UsageModal: View {
                     .lineLimit(1)
                     .frame(height: Self.row)
             }
+        } else if let note = state.ledgerNote(limit) {
+            Text(note)
+                .font(TextStyle.label)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
+                .frame(height: Self.row)
         } else {
             SpinningArc()
                 .frame(width: Size.spinner, height: Size.spinner)

@@ -102,6 +102,10 @@ final class LinkClient {
     /// A phone never does, whatever its grant.
     var mayFullAccess: Bool { control == .full && device?.kind != .phone }
 
+    /// A phone: whatever its grant, never a box's terminal, pipe, raw chat call, update or jobs
+    /// (KoreNet's hardening, owner 0.3.10b: one device's compromise mustn't reach the others').
+    var isPhone: Bool { device?.kind == .phone }
+
     /// An owner Mac proven over KoreNet: may set the box's devices.
     var ownerMac: Bool { peer != nil && device?.kind == .mac && device?.owner == true }
 
@@ -376,6 +380,9 @@ final class LinkClient {
         HostJournal.audit("denied", ["device": deviceId.map { $0.uuidString.lowercased() }, "grant": grant?.name, "kind": kind])
     }
 
+    /// A call's id alone, read off one that isn't run.
+    private struct CallID: Decodable { let id: String }
+
     /// 1.5's messages, read by their type: full grants only.
     private func stream(_ type: String, _ data: Data) {
         if type == DevicesWire.set { return host.devicesSet(data, from: self) }
@@ -383,12 +390,16 @@ final class LinkClient {
         if type == UsageWire.since { return host.usageSince(data, from: self) }
         if type == UpdateWire.keep { return host.updateKeep(data, from: self) }
         if type == UpdateWire.update { return host.updateNow(data, from: self) }
+        if type == UpdateWire.push { return host.updatePush(data, from: self) }
+        if type == JobWire.ask { return host.job(data, from: self) }
         if type == UpdateWire.piece { return host.updatePiece(data, from: self) }
         guard let control = current() else { return }
-        guard control == .full else {
+        guard control == .full, !(isPhone && type == "chat.call") else {
             denied(type)
             if type == "chat.call" {
-                sendRaw(StreamWire.encode(ChatCallResult(id: "", ok: false, code: .deniedControl, message: "Driving a chat needs a grant with full control.")))
+                // Answered by the call's own id, as any refusal is: a caller waits on it.
+                let id = (try? JSONDecoder().decode(CallID.self, from: data))?.id ?? ""
+                sendRaw(StreamWire.encode(ChatCallResult(id: id, ok: false, code: .deniedControl, message: "Driving a chat needs a grant with full control.")))
             }
             return
         }
@@ -690,7 +701,7 @@ final class LinkClient {
             if code == .deniedControl { denied(kind.rawValue) }
             return sendRaw(StreamWire.encode(FilesResult.refused(id, code, message)))
         }
-        let home = HostPaths.home().path
+        let home = HostPaths.home(host.sessionEnv).path
         let files = HostFiles(home: home, served: host.config.folders)
         if kind == .fsWatch { return sendRaw(StreamWire.encode(watch(args.folders ?? [], files: files, id: id))) }
         if kind == .pipeOpen || kind == .pipeExpect || kind == .pipeSend { return pipe(kind, args, id: id) }
@@ -787,6 +798,10 @@ final class LinkClient {
         }
         guard let device = deviceId, peer != nil else {
             return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Copies over KoreNet need this device on KoreNet.")))
+        }
+        guard !isPhone else {
+            denied(kind.rawValue)
+            return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Copies go from a Mac with full control.")))
         }
         let who = device.uuidString.lowercased()
         switch kind {

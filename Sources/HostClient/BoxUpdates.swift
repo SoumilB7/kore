@@ -29,10 +29,19 @@ package final class BoxUpdates {
     }
     /// Each box's update as Devices shows it, by alias.
     package private(set) var work: [String: Work] = [:]
+    /// Each box's last answer to an update (a refusal or failure says why), by alias.
+    package private(set) var said: [String: UpdateWire.Result] = [:]
     @ObservationIgnored package var now: () -> Date = Date.init
     @ObservationIgnored package var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// What this Mac is called on a box ("Soumil's MacBook Air").
     @ObservationIgnored package var macName: () -> String = { BoxUpdates.computerName() }
+    /// This Kore's version and source commit, and its kore-host for a box's platform: what the
+    /// setting pushes when nothing released is as new (tests: theirs).
+    @ObservationIgnored package var mine: () -> String? = { HostWire.appVersion }
+    @ObservationIgnored package var mineCommit: () -> String? = { BoxHostBuild.here.commit }
+    @ObservationIgnored package var mineBinary: @Sendable (String) async throws -> (url: URL, temporary: Bool) = { platform in
+        try await BoxBinary.local(BoxBinary.Request(platform: platform))
+    }
     /// Downloads a release file to a local file (tests: a fake).
     @ObservationIgnored package var download: @Sendable (URL, URL) async throws -> Void = BoxUpdates.fetch
     /// A release's folder online, by version (KORE_RELEASE_URL for a rehearsal's).
@@ -49,6 +58,20 @@ package final class BoxUpdates {
     @ObservationIgnored private var links: [String: @MainActor () -> Box?] = [:]
     /// Updates this Mac sends the files for, by id: the folder the box pulls them from.
     @ObservationIgnored private(set) var serving: [String: (folder: URL, names: Set<String>)] = [:]
+    /// This Mac's own builds it pushes (`host.update.push`), by id.
+    @ObservationIgnored private(set) var pushes: [String: Pushing] = [:]
+
+    /// A push under way: the box, the version, how to get this Mac's build for a platform, and
+    /// the build once got (its SHA-256 and size, sent with the first piece).
+    package struct Pushing {
+        var alias: String
+        var version: String
+        var binary: @Sendable (String) async throws -> (url: URL, temporary: Bool)
+        var file: (url: URL, temporary: Bool, sha256: String, size: Int)?
+    }
+
+    /// The platforms a box may ask this Mac's build for.
+    nonisolated static let platforms: Set<String> = ["linux-x86_64", "linux-aarch64", "macos-arm64", "macos-x86_64"]
 
     package init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -105,9 +128,14 @@ package final class BoxUpdates {
         consider(box)
     }
 
-    /// The box's chats changed (a turn ended): asked when it should be.
+    /// The box's chats changed (a turn ended): asked when it should be, over the link: the
+    /// latest release, or this Mac's own build when nothing released is as new (the owner,
+    /// 0.3.10: never SSH).
     package func consider(_ box: Box) {
-        guard let version = due(box) else { return }
+        guard let version = due(box) else {
+            if let version = pushDue(box) { _ = push(box, version: version, commit: mineCommit(), binary: mineBinary) }
+            return
+        }
         guard box.send(StreamWire.encode(UpdateWire.Update(id: "upd-\(UUID().uuidString.prefix(8))", version: version, by: macName()))) else { return }
         asked[box.alias] = (version, now())
         HostLog.note(box.alias, "update asked", "\(box.version) → \(version)")
@@ -124,10 +152,113 @@ package final class BoxUpdates {
         return latest
     }
 
+    /// The version to push `box` now, or nil: the setting is on, the box takes a pushed build, is
+    /// older than this Kore, nothing released is as new as this Kore (that goes as a release),
+    /// no chat works there, no update runs there, and it wasn't just pushed. Never older.
+    package func pushDue(_ box: Box) -> String? {
+        guard keep, box.caps.contains(UpdateWire.pushCap), !box.working, let mine = mine(), ReleaseManifest.newer(mine, than: box.version) else { return nil }
+        if let latest, !ReleaseManifest.newer(mine, than: latest) { return nil }
+        if let running = work[box.alias], running.done == nil { return nil }
+        if let last = asked[box.alias], last.version == mine, now().timeIntervalSince(last.at) < Self.retryAfter { return nil }
+        return mine
+    }
+
+    /// What Update pressed on a box linked over KoreNet did: asked for `version` (the latest
+    /// release), or nothing newer is released than the box has (`mine`: this Kore's, which
+    /// goes as a push before its release), or the link didn't take the ask.
+    package enum Asked: Equatable, Sendable {
+        case asked(String)
+        case notReleased(mine: String?)
+        case unsent
+    }
+
+    /// Update pressed on a box whose link is on KoreNet (0.3.10: it went over SSH, which the box
+    /// may not answer): the latest release asked for now, whatever the setting and the retry
+    /// wait say. The box fetches it, or says `offline` and pulls this Mac's checked copy. It
+    /// runs on its row ("Updating…") from now; its answer is in `said`.
+    package func askNow(_ box: Box, mine: String? = HostWire.appVersion) -> Asked {
+        guard box.caps.contains(UpdateWire.cap), let latest, ReleaseManifest.newer(latest, than: box.version) else { return .notReleased(mine: mine) }
+        if let fresh = box.fresh { links[box.alias] = fresh }
+        said[box.alias] = nil
+        guard box.send(StreamWire.encode(UpdateWire.Update(id: "upd-\(UUID().uuidString.prefix(8))", version: latest, by: macName()))) else { return .unsent }
+        asked[box.alias] = (latest, now())
+        work[box.alias] = Work(to: latest, since: now())
+        HostLog.note(box.alias, "update asked", "\(box.version) → \(latest) (Update)")
+        return .asked(latest)
+    }
+
+    /// Update pressed on a box whose link is on KoreNet while nothing released is as new as this
+    /// Kore (the owner's OK, 2026-11-28): this Mac's own kore-host `version` pushed over the link
+    /// (`host.update.push`), unsigned, to a box that takes it (a full grant). The box asks for
+    /// its platform's build and checks it, runs it, keeps its old one, restarts. `downgrade`: the
+    /// owner picked an older build than the box's. Audited here as pushed; false: not sent.
+    package func push(
+        _ box: Box, version: String, commit: String?, downgrade: Bool = false,
+        binary: @escaping @Sendable (String) async throws -> (url: URL, temporary: Bool)
+    ) -> Bool {
+        guard box.caps.contains(UpdateWire.pushCap) else { return false }
+        if let fresh = box.fresh { links[box.alias] = fresh }
+        said[box.alias] = nil
+        let id = "push-\(UUID().uuidString.prefix(8))"
+        pushes[id] = Pushing(alias: box.alias, version: version, binary: binary)
+        guard box.send(StreamWire.encode(UpdateWire.Push(id: id, version: version, commit: commit, by: macName(), downgrade: downgrade ? true : nil))) else {
+            pushes[id] = nil
+            return false
+        }
+        asked[box.alias] = (version, now())
+        work[box.alias] = Work(to: version, since: now())
+        HostLog.note(box.alias, "audit update pushed", "\(box.version) → \(version) · commit \(commit ?? "unknown")" + (downgrade ? " · downgrade, the owner's pick" : ""))
+        return true
+    }
+
+    /// Whether `id` is one of this Mac's pushes (its pieces come from `pushPiece`).
+    package func isPush(_ id: String) -> Bool { pushes[id] != nil }
+
+    /// `host.update.get` for a push: this Mac's build for the platform the box asked for
+    /// (`kore-host-<platform>`), got once, a piece at a time; the first carries its SHA-256.
+    /// `total` 0 when there's no such build to send (the box stops and says so).
+    package func pushPiece(_ get: UpdateWire.Get) async -> UpdateWire.Piece {
+        let none = UpdateWire.Piece(id: get.id, name: get.name, offset: get.offset, total: 0, data: "")
+        guard let pushing = pushes[get.id], get.name.hasPrefix("kore-host-") else { return none }
+        let platform = String(get.name.dropFirst("kore-host-".count))
+        guard Self.platforms.contains(platform) else { return none }
+        var file = pushing.file
+        if file == nil {
+            do {
+                let got = try await pushing.binary(platform)
+                let sha = try ReleaseManifest.sha256(got.url)
+                let size = (try? got.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                guard pushes[get.id] != nil else {
+                    if got.temporary { try? FileManager.default.removeItem(at: got.url) }
+                    return none
+                }
+                file = (got.url, got.temporary, sha, size)
+                pushes[get.id]?.file = file
+            } catch {
+                HostLog.note(pushing.alias, "update push failed", "no \(platform) build here: \(error)")
+                endPushes(pushing.alias)
+                return none
+            }
+        }
+        guard let file, file.size > 0, get.offset >= 0, get.offset < file.size, let handle = try? FileHandle(forReadingFrom: file.url) else { return none }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: UInt64(get.offset))) != nil, let data = try? handle.read(upToCount: min(UpdateWire.pieceSize, file.size - get.offset)) else { return none }
+        return UpdateWire.Piece(id: get.id, name: get.name, offset: get.offset, total: file.size, data: data.base64EncodedString(), sha256: get.offset == 0 ? file.sha256 : nil)
+    }
+
+    /// A box's pushes end (it answered, or came back on the build): a build got for them goes.
+    private func endPushes(_ alias: String) {
+        for (id, pushing) in pushes where pushing.alias == alias {
+            if let file = pushing.file, file.temporary { try? FileManager.default.removeItem(at: file.url) }
+            pushes[id] = nil
+        }
+    }
+
     /// The box's answer: `started` shows on its row; `offline` gets the files from this Mac; busy
     /// waits for the next idle chat, the rest for the retry.
     package func answered(_ alias: String, _ result: UpdateWire.Result) {
         HostLog.note(alias, "update \(result.outcome.rawValue)", result.line)
+        said[alias] = result
         switch result.outcome {
         case .started:
             // Twice when the files come from this Mac: the row runs from the first.
@@ -138,8 +269,10 @@ package final class BoxUpdates {
         case .busy:
             asked[alias] = nil
             work[alias] = nil
-        case .current, .failed, .unknown:
+            endPushes(alias)
+        case .current, .failed, .older, .unknown:
             work[alias] = nil
+            endPushes(alias)
         }
     }
 
@@ -214,6 +347,7 @@ package final class BoxUpdates {
             let at = now()
             work[box.alias]?.done = at
             for (id, served) in serving where served.folder.lastPathComponent == running.to { serving[id] = nil }
+            endPushes(box.alias)
             HostLog.note(box.alias, "updated", box.version)
             Task { [weak self, sleep, alias = box.alias] in
                 await sleep(Self.shownFor)

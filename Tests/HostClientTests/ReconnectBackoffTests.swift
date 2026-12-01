@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import HostClient
 import LinkProtocol
 import Testing
@@ -74,6 +75,49 @@ struct ReconnectBackoffTests {
         connection.probe("wake")
         #expect(await until { dials.hosts.count == tries + 1 })
         connection.release()
+    }
+
+    /// 0.3.10b (the owner: mybox sat 1.5 h after a timed-out hello at its reboot): parked, a link
+    /// still held is tried again every `parkedRetry`, never left waiting for an event alone. Those
+    /// tries are quiet: the card keeps "Can't reach" through each, never flickering back to
+    /// "Reconnecting" (each one cleared `gaveUp` while its dial was out once).
+    @Test func aParkedLinkIsTriedAgainByItself() async throws {
+        let dials = Dials()
+        let clock = VirtualClock()
+        let connection = HostConnection(alias: "mybox", cache: HostCache(alias: "mybox", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            host.close()
+            return client
+        }
+        connection.backoff = [.seconds(3), .seconds(7)]
+        connection.parkedRetry = .seconds(120)
+        connection.sleep = clock.sleep
+        connection.retain()
+        // The first dial, one after 3 s, then `triesAtLongest` after 7 s each: parked.
+        for wait in [3] + Array(repeating: 7, count: HostConnection.triesAtLongest) {
+            #expect(await clock.pending(.seconds(wait)))
+            clock.advance(.seconds(wait))
+        }
+        let tries = 2 + HostConnection.triesAtLongest
+        #expect(await clock.pending(connection.parkedRetry))
+        #expect(connection.parked && connection.gaveUp && dials.hosts.count == tries)
+        // No event: a dial after each `parkedRetry`, and "Can't reach" holds through it.
+        for retry in 1...2 {
+            let changed = Mutex(false)
+            withObservationTracking { _ = connection.gaveUp } onChange: { changed.withLock { $0 = true } }
+            clock.advance(connection.parkedRetry)
+            #expect(await until { dials.hosts.count == tries + retry })
+            #expect(await clock.pending(connection.parkedRetry))
+            #expect(!changed.withLock { $0 }, "retry \(retry) said Reconnecting")
+            #expect(connection.gaveUp && connection.parked)
+        }
+        // Released: its next try is called off (nothing waits on the clock), and none comes.
+        connection.release()
+        let after = dials.hosts.count
+        #expect(await until { clock.waiting == 0 }, "a released link still waits to dial")
+        clock.advance(connection.parkedRetry * 5)
+        #expect(dials.hosts.count == after, "a released link kept dialling")
     }
 
     @Test func aLinkThatStayedUpDialsAgainFromTheShortestWait() async throws {

@@ -146,6 +146,19 @@ package final class Chat: Identifiable {
     /// The user said Always allow in this chat since Kore opened it: the CLI keeps a rule Arsenal
     /// can't see, so a chat without one doesn't drive it (`noFreer(than:)`).
     @ObservationIgnored package var alwaysAllowed = false
+    /// The chat whose message this one took last, told once its work on it ends (`arsenalReportDone`):
+    /// nil after a message from the owner, or from a chat that asked for no report.
+    @ObservationIgnored package var arsenalReportTo: UUID?
+    /// The chat whose agent opened this tab, and in which of its turns (`ArsenalOpener`): nil once
+    /// the user takes it over. Its window keeps it with the tab (`onOpenerChanged`).
+    @ObservationIgnored package var opener: ArsenalOpener? {
+        didSet { if opener != oldValue { onOpenerChanged?() } }
+    }
+    @ObservationIgnored package var onOpenerChanged: (() -> Void)?
+    /// What this chat's agent did through Arsenal, by turn, for a rollback's "Still done" line.
+    @ObservationIgnored package var arsenalDeeds: [ArsenalDeed] = []
+    /// After a rollback: the chats it opened in the cut turns that still work (Stop them · Keep).
+    package internal(set) var rollbackOrphans: [Chat] = []
     @ObservationIgnored private var compactedInTurn = false
     /// Stop came while a compaction ran: however it ends short of done is said as stopped, not
     /// failed. Both CLIs report the cancel as a failure (`compactionFailed`).
@@ -178,7 +191,23 @@ package final class Chat: Identifiable {
     /// Stay awake was turned on for that message; it goes off again once it's sent or cancelled.
     @ObservationIgnored private var awakeForReset = false
     /// Its tab closed: nothing of it counts as running any more.
-    private var closed = false
+    package private(set) var closed = false
+    /// Its reminder, and whether it came (`ChatReminder.swift`).
+    package internal(set) var reminderState: ReminderState?
+    /// Its reminder was set or cleared: its window keeps it with the tab.
+    @ObservationIgnored package var onReminderChanged: (() -> Void)?
+    /// The one timer every chat's reminder is on (tests: their own).
+    @ObservationIgnored package var reminders = Reminders.shared
+    /// The owner's last message asked for an ETA: once the answer ends, "Set a timer" shows
+    /// under it (`timerOffered`), until it's used or another message goes.
+    @ObservationIgnored private var etaAsked = false
+    package internal(set) var timerOffered = false
+    /// After a rollback: the files its cut turns changed that can go back as they were, offered
+    /// on its notice ("Restore files too"); never restored on its own. Goes with the next message.
+    package internal(set) var restoreOffer: FileRestorePlan?
+    /// The one notice the offer is on: the newest rollback's. An older notice's words stay, its
+    /// button doesn't.
+    package internal(set) var restoreOfferNotice: UUID?
 
     /// `fork` makes this chat a fork of `session` that its CLI creates; it has no session of its
     /// own until then. `forkedFrom` names the original chat.
@@ -372,6 +401,8 @@ package final class Chat: Identifiable {
     /// Every event goes to every store; each takes what it shows. `own`: the chat made it, not its backend.
     private func dispatch(_ event: ChatEvent, own: Bool = true) {
         let event = stoppedCompaction(sleptOutcome(event))
+        let wasRunning = status.isRunning
+        defer { arsenalReportDone(event, wasRunning: wasRunning) }
         if own { ownTap?(event) }
         if case .historyReplaced(let events) = event {
             replaceHistory(events)
@@ -813,6 +844,9 @@ package final class Chat: Identifiable {
         case .turnFinished(_, let outcome, let duration):
             endWatch()
             endTurnLine(Self.name(outcome), duration: duration)
+            // The answer to an ETA ended: "Set a timer" under it, once.
+            if etaAsked, !Self.isReplay(event), case .completed = outcome { timerOffered = true }
+            etaAsked = false
         case .exited:
             endWatch()
             endTurnLine("exited", duration: nil)
@@ -1014,6 +1048,10 @@ package final class Chat: Identifiable {
         if let networkObserver { NotificationCenter.default.removeObserver(networkObserver) }
         networkObserver = nil
         closed = true
+        onReminderChanged = nil
+        onOpenerChanged = nil
+        rollbackOrphans = []
+        reminders.changed(self)
         restTimer?.cancel()
         restTimer = nil
         engine.close()
@@ -1071,6 +1109,16 @@ package final class Chat: Identifiable {
         let text = Self.message(command: command, draft: draft)
         let sent = attachments
         guard !text.isEmpty || !sent.isEmpty else { return }
+        // The owner's message: what this chat does next is theirs, not another chat's to hear of.
+        arsenalReportTo = nil
+        // The owner came back to it: its reminder is done.
+        clearReminder()
+        // Typed in by the owner: the tab is theirs now, no agent's to tidy; a rollback's offer goes.
+        opener = nil
+        rollbackOrphans = []
+        restoreOffer = nil
+        timerOffered = false
+        etaAsked = Self.asksETA(text)
         // Without a name the composer keeps the command, ready for the name: its chip, or
         // "/rename " with the caret after it.
         if let name = typedRename(text, files: !sent.isEmpty) {
@@ -1126,9 +1174,15 @@ package final class Chat: Identifiable {
     /// compaction, or a /compact, is done at once.
     @discardableResult
     package func sendFromLink(
-        _ text: String, files: [URL] = [], note: String? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
+        _ text: String, files: [URL] = [], note: String? = nil, giveBack: Bool = true,
+        started: (@MainActor (Error?) -> Void)? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) -> Bool {
         guard !closed, !accountRestartPending else { return false }
+        // From the owner's phone, or another chat's agent (`arsenalSend` says which chat after).
+        arsenalReportTo = nil
+        restoreOffer = nil
+        timerOffered = false
+        etaAsked = false
         if let name = typedRename(text, files: !files.isEmpty) {
             renameTyped(name)
             done?(.success(false))
@@ -1155,7 +1209,7 @@ package final class Chat: Identifiable {
             return true
         }
         cancelContinue()
-        deliver(text, sent, note: note, done: done)
+        deliver(text, sent, note: note, giveBack: giveBack, started: started, done: done)
         return true
     }
 
@@ -1190,10 +1244,12 @@ package final class Chat: Identifiable {
     /// Messages waiting while a turn runs.
     package var queuedCount: Int { waitingOrder.count }
 
-    /// Sends a message the composer has given up (or Kore's own "Continue").
+    /// Sends a message the composer has given up (or Kore's own "Continue"). `giveBack` false: one
+    /// that doesn't go isn't put in the composer (another chat's agent sent it, and is told why:
+    /// the owner never finds an agent's text waiting there for him to send).
     private func deliver(
         _ text: String, _ sent: [Attachment], id given: String? = nil, queued forced: String?? = nil, note: String? = nil,
-        done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
+        giveBack: Bool = true, started: (@MainActor (Error?) -> Void)? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) {
         let done = done.map(CallOnce.init)
         guard !closed, !accountRestartPending else {
@@ -1243,19 +1299,23 @@ package final class Chat: Identifiable {
         engine.chain(after: engine.sending, epoch) { [self] in
             do {
                 if let error = await launchCLI() {
+                    started?(error)
                     done?(.failure(error))
                     guard currentWork(epoch), !Task.isCancelled else { return }
-                    // Never sent: the message goes back to the composer, for a send that tries again.
+                    // Never sent: the message goes back to the composer, for a send that tries again
+                    // (an agent's: to its sender, as the refusal).
                     if let queued {
                         dispatch(.queuedMessage(id: queued, .dropped))
                     } else {
                         transcriptView.sending(false)
                         status.setRunning(false)
-                        giveBackToComposer(text, sent, id: id)
+                        if giveBack { giveBackToComposer(text, sent, id: id) }
                     }
-                    fail("Not sent: \(provider.name) didn't start (\(Self.reason(error))). The message is back in the composer.")
+                    fail("Not sent: \(provider.name) didn't start (\(Self.reason(error))). " + (giveBack ? "The message is back in the composer." : "The chat that sent it was told."))
                     return
                 }
+                // Its CLI is up: the message goes now (or when the network's back).
+                started?(nil)
                 guard currentWork(epoch), !Task.isCancelled else { return }
                 if queued == nil, !services.isOnline {
                     dispatch(.notice("Offline: this sends when the network is back"))
@@ -1297,8 +1357,8 @@ package final class Chat: Identifiable {
                 } else {
                     transcriptView.sending(false)
                     status.setRunning(false)
-                    giveBackToComposer(text, sent, id: id)
-                    fail("Not sent: \(Self.reason(error)). The message is back in the composer.")
+                    if giveBack { giveBackToComposer(text, sent, id: id) }
+                    fail("Not sent: \(Self.reason(error)). " + (giveBack ? "The message is back in the composer." : "The chat that sent it was told."))
                 }
             }
         }
@@ -1739,7 +1799,11 @@ package final class Chat: Identifiable {
         // turn in half (Claude), or take the whole turn (Codex).
         guard entry.kind == .peer || (entry.kind == .user && !entry.inTurn) else { return }
         let files = transcriptView.chips(entry)
+        // What the turns it cuts did, read before they go.
+        let cut = turnsCut(from: entry)
+        let stillDone = stillDoneLine(from: entry)
         rollingBack = true
+        restoreOffer = nil
         Task {
             // A running turn ends first, as Stop ends it (at most 5 s: `stopFallback`).
             stop()
@@ -1751,7 +1815,11 @@ package final class Chat: Identifiable {
             }
             do {
                 _ = try await cutBack(message: entry.source, text: entry.text)
-                dispatch(.notice("Rolled back. Files not changed."))
+                // The files the cut turns changed, offered back (`ChatRestore`), never restored on their own.
+                let offer = await offerRestore()
+                dispatch(.notice(Self.rolledBack(offer)))
+                restoreOfferNotice = offer == nil ? nil : transcriptView.entries.last { $0.kind == .notice && Self.offeredRollback($0.text) }?.id
+                afterRollback(cut: cut, stillDone: stillDone)
                 if giveBack { giveBackToComposer(entry.text, services.reattach(files)) }
             } catch {
                 fail("Couldn't roll back: \(Self.reason(error))")
@@ -1768,10 +1836,14 @@ package final class Chat: Identifiable {
         guard !closed else { throw CallRefusal("The chat can't roll back right now.") }
         guard !rollingBack else { throw CallRefusal(Self.rollbackUnderway) }
         guard !isBusy else { throw CallRefusal(Self.rollbackBusy) }
+        // Its tabs and asks from the cut turns let go here too; the lines are the asking Mac's to say.
+        let cut = rollbackEntry(message: id, text: text).map(turnsCut) ?? []
         rollingBack = true
         defer { endRollback() }
         try await connect().start()
-        return try await cutBack(message: id, text: text)
+        let left = try await cutBack(message: id, text: text)
+        afterRollback(cut: cut, stillDone: nil)
+        return left
     }
 
     /// The CLI cut back at a message and its history adopted: only inside a rollback
@@ -2155,8 +2227,12 @@ package final class Chat: Identifiable {
     }
 
     /// A new chat's mode (the one last picked) that its model doesn't offer gives way to the first.
+    /// A mode its CLI has but the menu doesn't list (Codex's Read only, which Arsenal starts a chat
+    /// in) stays: the first would be freer than what was asked.
     private func dropUnofferedMode(_ event: ChatEvent) {
-        guard case .controlsLoaded = event, resume == nil, !controls.modeOffered else { return }
+        guard case .controlsLoaded = event, resume == nil, !controls.modeOffered,
+            !provider.modes.contains(where: { $0.id == controls.mode && !$0.listed })
+        else { return }
         setMode(provider.modes[0].id, remember: false)
     }
 
@@ -2314,7 +2390,7 @@ package struct CallRefusal: LocalizedError, CustomStringConvertible {
 
 /// A forwarded send's answer, given once: a send whose work ended without one (its chat started
 /// again, or closed) answers that it didn't go.
-private final class CallOnce: @unchecked Sendable {
+final class CallOnce: @unchecked Sendable {
     private var done: (@MainActor (Result<Bool, Error>) -> Void)?
 
     init(_ done: @escaping @MainActor (Result<Bool, Error>) -> Void) { self.done = done }

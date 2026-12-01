@@ -243,6 +243,12 @@ struct ComposerView: View {
             Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
             ComposerBar(chat: chat, attach: attach, slash: toggleSlash) { slashFrame.value = $0 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame.value = $0 }
+                // The reminder's clock, just outside the box on the bar's line: nothing in the
+                // box moves for it.
+                .overlay(alignment: .leading) {
+                    ReminderButton(chat: chat) { window.value }
+                        .offset(x: -(Size.Reminder.button + Space.xxs))
+                }
         }
         .modeOutline(chat.controls.activeMode.rung, focused: focused.wrappedValue, highlighted: dropTargeted.value)
         // Only the box takes drops; the rest of the chat ignores them.

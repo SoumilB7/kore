@@ -410,7 +410,11 @@ case "update":
         scratch: scratch, tty: isatty(1) == 1, say: { print($0) }, chats: { HostUpdate.chats(paths) },
         restart: {
             let wasRunning = HostLock.held(paths.lock)
+            let byExit = HostUpdate.byExit(paths: paths, home: home)
             let said = HostUpdate.restart(paths: paths, home: home)
+            // The daemon's own update: it exits and its unit starts the new one. This process is
+            // in that unit too, so it ends here, waiting on nothing.
+            if byExit { return (false, said.split(separator: "\n").last.map(String.init) ?? said) }
             let kind = HostService.installed(paths)
             if kind == .onDemand { return (false, "kore-host starts on the new one when Kore connects") }
             // No service and no daemon: nothing to wait for.
@@ -424,6 +428,13 @@ case "update":
             }
             return (false, said.split(separator: "\n").last.map(String.init) ?? "restart it: kore-host start")
         })
+    if let file = value("--unsigned") {
+        // A full-grant Mac's own build, pushed over the link (the daemon runs this).
+        guard let want = value("--want"), let sha = value("--sha256"), let by = value("--by") else { fail(usage) }
+        let code = flow.updateUnsigned(file: URL(fileURLWithPath: file), want: want, sha256: sha, commit: value("--commit"), by: by, downgrade: arguments.contains("--downgrade"))
+        try? FileManager.default.removeItem(at: scratch)
+        exit(code)
+    }
     let code = arguments.contains("--check")
         ? flow.check()
         : flow.update(file: value("--file").map { URL(fileURLWithPath: $0) }, now: arguments.contains("--now"), force: arguments.contains("--force"), by: value("--by"))

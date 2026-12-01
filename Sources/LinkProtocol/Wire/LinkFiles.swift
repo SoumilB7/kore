@@ -200,6 +200,9 @@ package enum LinkFiles {
         return "/" + parts.joined(separator: "/")
     }
 
+    /// `fs.list`'s refusal for a path that's a file (or anything else not a folder).
+    package static let notFolder = "Not a folder."
+
     /// `path` is `root` or inside it.
     package static func inside(_ path: String, _ root: String) -> Bool {
         root == "/" || path == root || path.hasPrefix(root + "/")

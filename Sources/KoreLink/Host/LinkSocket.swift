@@ -122,8 +122,12 @@ package final class LinkListener: @unchecked Sendable {
             while true {
                 let client = Darwin.accept(fd, nil, nil)
                 guard client >= 0 else { break }
+                // It fails once the peer has gone: a write would then raise SIGPIPE in Kore.
                 var on: Int32 = 1
-                setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+                guard setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                    Darwin.close(client)
+                    continue
+                }
                 accept(client)
             }
         }

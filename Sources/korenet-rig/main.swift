@@ -284,7 +284,7 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     ("plain-ssh", "plain SSH over the LAN to a box with no Tailscale → Set up → its own tailnet signs in → the link moves to KoreNet; SSH stays a route", plainSSH),
     ("first-contact", "a box this Mac has never met: its own empty known_hosts, ssh's own host-key check → Set up stops at the new key, its fingerprint shown with Trust; Trust → the key added as accept-new would → Set up goes on → Ready → KoreNet", firstContact),
     ("ts-ip", "SSH over the box's Tailscale IP, Tailscale on the box and the Mac → the upgrade uses installed Tailscale; the box's own signs in on standby", tsIP),
-    ("box-ts-stops", "box tailscaled stops while its own is on standby → the box moves to its own, the Mac follows, SSH still works; tailscaled back → both move back, one box node online", boxTailscaleStops),
+    ("box-ts-stops", "box tailscaled stops while its own is on standby → the box moves to its own, the Mac follows, files over the pipe, SSH none (KoreNet carries Kore's traffic only); tailscaled back → both move back, one box node online", boxTailscaleStops),
     ("mac-ts-quits", "the Mac's installed Tailscale quits → the Mac moves to its own; the box (on Tailscale) stays reachable, SSH over its Tailscale IP too; Tailscale back → the Mac moves back", macTailscaleQuits),
     ("blocked", "SSH blocked after the upgrade → KoreNet still works; KoreNet blocked → SSH fallback; both blocked → a clear offline state", blocked),
     ("reboot", "box reboot (linger on) → kore-host and its own tailnet come back by themselves, the link returns", reboot),
@@ -294,7 +294,7 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     ("own-expired", "the box's own key runs out while Tailscale overrides → it signs in again on standby at once (review 16); its page reaches the Mac; signed in → stopped again", ownExpired),
     ("tailscale-ssh", "Tailscale SSH only (the box's sshd off), reached over its Tailscale IP → Set up and the upgrade work; the link on KoreNet", tailscaleSSH),
     ("magicdns", "SSH to the box's MagicDNS name (Tailscale on the box and the Mac) → Set up and the upgrade work; the link on KoreNet", magicDNS),
-    ("own-proxy", "no installed Tailscale on either side: SSH to the box's own-node tailnet address rides Kore's own tailnet (kore-tailnet nc, the box's port-22 forward), the LAN SSH blocked", ownProxy),
+    ("own-proxy", "no installed Tailscale on either side: SSH to the box's own-node tailnet address never rides Kore's own tailnet (KoreNet carries Kore's traffic only), its node answers 47470 alone; the link stays on KoreNet, the LAN SSH blocked", ownProxy),
     ("proxyjump", "a box reached only through another (ProxyJump) → Set up and the upgrade work; the link on KoreNet", proxyJump),
     ("port-2222", "a typed user@host:port destination, sshd on a non-22 port → Set up and the upgrade work; the link on KoreNet", port2222),
     ("users", "a non-root user without sudo (linger off: kore-host runs on its own) and root (linger on: a systemd unit) → Set up, the upgrade, a reboot for root", users),
@@ -596,17 +596,14 @@ let scenarios: [(name: String, what: String, body: @MainActor (Run) async -> Voi
     r.check("the LAN SSH is blocked", !lan.ok, lan.out)
     let plain = await RigSSH.exec("b23-tn", "true", places: r.places, timeout: 15)
     r.check("plain ssh to \(ip) has no route from this Mac (no installed Tailscale)", !plain.ok, plain.out)
-    let t0 = now()
+    // KoreNet carries Kore's traffic only (owner, 0.3.10b): no SSH over Kore's own tailnet, no
+    // port 22 on the box's Kore node; the link stays on KoreNet, and copies ride its pipe.
     let kore = await r.kore.sshThroughKore("b23-tn")
-    r.check(String(format: "Kore's ssh to \(ip) rides Kore's own tailnet (%.1fs)", now() - t0), kore.ok, kore.out)
-    let shell = BoxShell()
-    let version = await shell.run("b23-tn", "~/.local/bin/kore-host --version")
-    r.check("a command over it: kore-host --version", version.ok && version.output.contains("kore-host "), version.output)
+    r.check("Kore's ssh to \(ip) doesn't ride Kore's own tailnet", !kore.ok, kore.out)
     let file = r.places.scratch.appendingPathComponent("probe.txt")
     try? "korenet-rig".write(to: file, atomically: true, encoding: .utf8)
-    let copied = await shell.copy(file, to: "b23-tn", path: "probe.txt")
-    let there = await Boxes.exec("b23", "cat /home/kore/probe.txt")
-    r.check("scp over it", copied.ok && there.out.contains("korenet-rig"), copied.output)
+    let copied = await BoxShell().copy(file, to: "b23-tn", path: "probe.txt")
+    r.check("nor scp", !copied.ok, copied.output)
     await r.works("b23", "KoreNet (LAN SSH blocked)")
 }
 
@@ -881,8 +878,10 @@ let macVersion: String = {
     await r.expect("b3's own node online after tailscaled stopped", within: 30) { await Headscale.nodes().first { $0.name == "b3-kore" }?.online == true }
     r.note(String(format: "b3 moved to its own in %.1fs", now() - t0))
     await r.expect("Mac's link back on KoreNet (b3's own node), answering", within: 60, box: "b3", netCase: true) { if !r.onRoute("b3", net: true) { return false }; return await r.answers("b3") }
+    // Its Tailscale IP gone, SSH has no way (none over Kore's own: KoreNet carries Kore's traffic
+    // only, owner 0.3.10b); the files ride the link's pipe.
     let ssh = await r.kore.sshThroughKore("b3")
-    r.check("Kore's SSH to b3 (its Tailscale IP is gone) still works", ssh.ok, ssh.out)
+    r.check("Kore's SSH to b3 (its Tailscale IP is gone) doesn't ride Kore's own", !ssh.ok, ssh.out)
     r.logRow("b3")
     await filesThroughKore(r, "b3")
     let t1 = now()
@@ -898,29 +897,24 @@ let macVersion: String = {
 }
 
 /// The box's Tailscale gone, its alias still naming that address, the link on Kore's own
-/// tailnet: the sync (a pair, both ways), a copy's rsync (as moves, copies and carries run it) and
-/// a shell over SSH ride the same route (0.3.10: they went to the dead address and paused on
-/// "rsync: unexpected end of file").
-@MainActor func filesThroughKore(_ r: Run, _ alias: String, shell: Bool = true) async {
+/// tailnet: the sync (a pair, both ways) and a copy's rsync (as moves, copies and carries run it)
+/// ride the link's pipe (0.3.10: they went to the dead address and paused on "rsync: unexpected
+/// end of file"). No shell: SSH never rides Kore's own tailnet (owner, 0.3.10b).
+@MainActor func filesThroughKore(_ r: Run, _ alias: String) async {
     guard let link = r.kore.link(alias), let box = SyncBox.box(link) else { return r.check("\(alias)'s link and SSH alias", false, "") }
     let home = "/home/kore"
-    // A copy's rsync and a shell, as ChatMoves, ChatCopies and FileCarry run them.
+    // A copy's rsync, as ChatMoves, ChatCopies and FileCarry run it.
     let local = r.places.scratch.appendingPathComponent("carry-\(alias)")
     try? FileManager.default.createDirectory(at: local, withIntermediateDirectories: true)
     try? "carried".write(to: local.appendingPathComponent("carried.txt"), atomically: true, encoding: .utf8)
     let pushed = await SyncProcess.run("/usr/bin/rsync", ["-a"] + box.rsyncOptions(false) + [local.path + "/", box.spec(home + "/carry/")])
     r.check("a copy's rsync to \(alias) rides Kore's tailnet", pushed.status == 0, pushed.said)
-    if shell {
-        let read = await box.shell(#"cat "$1""#, [home + "/carry/carried.txt"])
-        r.check("a shell over SSH reads it back", read.status == 0 && read.out.contains("carried"), read.said)
-    } else {
-        let there = await Boxes.exec(alias, "[ \"$(cat \(home)/carry/carried.txt)\" = carried ]", user: "kore")
-        r.check("the copy landed on \(alias)", there.ok, there.out)
-        let back = r.places.scratch.appendingPathComponent("back-\(alias)")
-        let pulled = await SyncProcess.run("/usr/bin/rsync", ["-a"] + box.rsyncOptions(false) + [box.spec(home + "/carry/"), back.path + "/"])
-        let landed = (try? String(contentsOf: back.appendingPathComponent("carried.txt"), encoding: .utf8)) ?? ""
-        r.check("a copy's rsync from \(alias) rides the pipe back", pulled.status == 0 && landed == "carried", pulled.said)
-    }
+    let there = await Boxes.exec(alias, "[ \"$(cat \(home)/carry/carried.txt)\" = carried ]", user: "kore")
+    r.check("the copy landed on \(alias)", there.ok, there.out)
+    let back = r.places.scratch.appendingPathComponent("back-\(alias)")
+    let pulled = await SyncProcess.run("/usr/bin/rsync", ["-a"] + box.rsyncOptions(false) + [box.spec(home + "/carry/"), back.path + "/"])
+    let landed = (try? String(contentsOf: back.appendingPathComponent("carried.txt"), encoding: .utf8)) ?? ""
+    r.check("a copy's rsync from \(alias) rides the pipe back", pulled.status == 0 && landed == "carried", pulled.said)
     // The sync: a pair, a file each way.
     _ = await Boxes.exec(alias, "mkdir -p \(home)/pair", user: "kore")
     _ = await link.addFolder(home + "/pair")
@@ -1004,7 +998,7 @@ let macVersion: String = {
         r.check("its copies choose the pipe", SyncBox.box(link)?.overPipe == true)
     }
     let t0 = now()
-    await filesThroughKore(r, "b26", shell: false)
+    await filesThroughKore(r, "b26")
     r.note(String(format: "copies and the sync over the pipe in %.1fs", now() - t0))
     r.logRow("b26")
 }
@@ -1043,7 +1037,7 @@ let macVersion: String = {
         return up == nil ? "not back on KoreNet" : nil
     }
     let files = now()
-    await filesThroughKore(r, "b28", shell: false)
+    await filesThroughKore(r, "b28")
     let filesTook = now() - files
     r.check(String(format: "copies both ways and the sync took no SSH wait (%.1fs, under 10s)", filesTook), filesTook < 10)
     let row = r.kore.row("b28")

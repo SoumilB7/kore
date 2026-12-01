@@ -40,7 +40,8 @@ package final class HostListener {
             MainActor.assumeIsolated {
                 let client = accept(fd, nil, nil)
                 guard client >= 0 else { return }
-                guard Self.peerIsUser(client) else {
+                // No SO_NOSIGPIPE once its peer has gone (`Sockets.noSigPipe`): closed, not used.
+                guard Self.peerIsUser(client), Sockets.noSigPipe(client) else {
                     close(client)
                     return
                 }
@@ -90,6 +91,8 @@ package final class HostListener {
     package static func connect(to path: String) throws -> HostSocket {
         let fd = socket(AF_UNIX, streamType, 0)
         guard fd >= 0 else { throw HostSocketError.failed("socket") }
+        // Before connecting: it can't be set once a peer that answered has gone.
+        Sockets.noSigPipe(fd)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)

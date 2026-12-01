@@ -71,6 +71,18 @@ final class StreamStandIn: ChatBackend {
         sink.yield(.compacted(at: .now, from: 1000, auto: false))
     }
     func close() async { sink.finish() }
+    /// The box's copies for a restore (the real backends' `TurnFiles.plan` / `restore`), in its folder.
+    var restoreHistory: FileHistory?
+    var restoreFolder: URL?
+    var restoreTrash: (@Sendable (URL) throws -> Void)?
+    func restorePlan() async -> FileRestorePlan? {
+        guard let history = restoreHistory, let folder = restoreFolder, history.hasCut else { return nil }
+        return await history.plan(in: folder)
+    }
+    func restoreFiles() async -> FileRestorePlan? {
+        guard let history = restoreHistory, let folder = restoreFolder, history.hasCut else { return nil }
+        return await history.restore(in: folder, trash: restoreTrash)
+    }
 }
 
 /// A client on the box's socket that keeps each frame's bytes.

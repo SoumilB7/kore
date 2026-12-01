@@ -96,7 +96,7 @@ package struct NetEnvironment: @unchecked Sendable {
                 }
                 let sidecar = try NetSidecar.start(
                     helper: helper, folder: support.appendingPathComponent("net/tailnet", isDirectory: true), key: key,
-                    arguments: ["-hostname", NetSidecar.nodeName(ProcessInfo.processInfo.hostName)])
+                    arguments: ["-hostname", NetSidecar.nodeName(ProcessInfo.processInfo.hostName)] + NetListener.helperArguments(NetListener.macPort))
                 return (sidecar.tailnet, { sidecar.stop() })
             },
             secrets: FileSecrets(folder: FileSecrets.folder(support: support)), defaults: defaults, support: support,
@@ -362,10 +362,8 @@ package final class KoreNetSwitch: NetRouter {
     /// the key still doesn't open (another Kore process's key won the race) goes once more and the
     /// start is tried again. `resealed`: a node's sign-in went with it.
     private static func routeSSH(_ tailnet: (any Tailnet)?) {
-        SSHTailnetRoute.set(tailnet.map { chosen in
-            let own = (chosen as? TailnetSidecar).flatMap { sidecar in NetSidecar.helper().map { (helper: $0.path, socket: sidecar.path) } }
-            return SSHTailnetRoute.Current(tailnet: chosen, own: own)
-        })
+        // Installed Tailscale's nodes only: SSH never rides Kore's own tailnet.
+        SSHTailnetRoute.set(tailnet.map { SSHTailnetRoute.Current(tailnet: $0) })
     }
 
     package nonisolated static func startSidecar(_ env: NetEnvironment) throws -> (sidecar: (tailnet: any Tailnet, stop: @Sendable () -> Void), resealed: Bool) {
@@ -828,6 +826,7 @@ package final class KoreNetSwitch: NetRouter {
         bus?.cancel()
         bus = nil
         cancelBusRetry()
+        holders.remove(Self.startHold)
         tailnet = nil
         status = nil
         env = nil
@@ -863,9 +862,25 @@ package final class KoreNetSwitch: NetRouter {
         }
     }
 
+    /// The bus while the tailnet comes up (0.3.10b K1): a read that finds it still starting
+    /// (Kore's own just started, Tailscale at login) holds the bus, window or none, until a state
+    /// or status says it runs or waits on its user. So its Running reaches the links and the
+    /// status without a read; never a timer.
+    package static let startHold = "korenet.start"
+
+    /// The tailnet still coming up (no state yet, or starting): its bus is held for it.
+    private func holdWhileStarting(_ backend: BackendState) {
+        let starting = backend == .noState || backend == .starting
+        if starting, state.reaches, !holders.contains(Self.startHold) {
+            hold(Self.startHold, true)
+        } else if !starting, holders.contains(Self.startHold) {
+            hold(Self.startHold, false)
+        }
+    }
+
     /// A bus that ended by itself while held (Tailscale restarted, its LocalAPI went away) is
-    /// held again after each of these; past them, the next hold does it (the phones' listener
-    /// looks, and so holds, on wake, a network change and its own retries). Never a poll.
+    /// held again after each of these, then at the last apart for as long as something holds it
+    /// (0.3.10b: never deaf for good, its Running and peers online are what redial the links).
     package static let busRetrySteps: [TimeInterval] = [1, 5, 30, 120]
     @ObservationIgnored private var busRetry = 0
     @ObservationIgnored private var busRetryCancel: (() -> Void)?
@@ -902,8 +917,8 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     private func busEnded(_ mine: Int) {
-        guard mine == generation, !holders.isEmpty, tailnet != nil, busRetry < Self.busRetrySteps.count else { return }
-        let seconds = Self.busRetrySteps[busRetry]
+        guard mine == generation, !holders.isEmpty, tailnet != nil else { return }
+        let seconds = Self.busRetrySteps[min(busRetry, Self.busRetrySteps.count - 1)]
         busRetry += 1
         HostLog.note("korenet", "bus ended", "retry-\(Int(seconds))s")
         busRetryCancel = schedule(seconds) { [weak self] in
@@ -950,14 +965,30 @@ package final class KoreNetSwitch: NetRouter {
                 self.signedInAgain()
                 // A read is as good as the bus: Tailscale stopped or signed out shows without one.
                 self.follow(read.backendState)
+                if read.backendState == .running { self.wakeLinks() }
+                self.holdWhileStarting(read.backendState)
             }
         }
     }
 
-    private func heard(_ event: TailnetEvent) {
+    private func heard(_ said: TailnetEvent) {
+        let event = named(said)
         let before = status?.backendState
         note(event)
         signedInAgain()
+        // The tailnet runs (its initial state or status, or a change to Running), whatever this Mac
+        // knew before: every link not up dials now (0.3.10b: after KoreNet off and on, the sidecar's
+        // status read said Running before the bus did, so nothing redialled until Devices opened).
+        switch event {
+        case .state(.running): wakeLinks()
+        case .status(let read) where read.backendState == .running: wakeLinks()
+        default: break
+        }
+        switch event {
+        case .state(let backend): holdWhileStarting(backend)
+        case .status(let read): holdWhileStarting(read.backendState)
+        default: break
+        }
         switch event {
         case .peer(_, let key?, let online?) where online:
             for connection in connections() {
@@ -980,7 +1011,7 @@ package final class KoreNetSwitch: NetRouter {
                     connection.probe("node offline")
                 }
             }
-        case .loginFinished:
+        case .loginFinished, .peersChanged:
             readStatus()
         case .peer(_, nil, false?):
             // A node removed from the tailnet (deleted in the admin console): the bus doesn't say
@@ -1002,13 +1033,33 @@ package final class KoreNetSwitch: NetRouter {
             // Kore's own tailnet signed in (its addresses and peers), or waiting for its sign-in
             // (the page): either comes with a fresh read.
             if backend != .running || before != .running { readStatus() }
-            // Just signed in: links waiting on SSH move now, not at their next retry.
-            if backend == .running, before != .running { for connection in connections() { connection.peerOnline() } }
         case .state(let backend):
             follow(backend)
         default:
             break
         }
+    }
+
+    /// A bus patch names its peer by node id, with its key only when the key changed: an Online
+    /// flip carries none (0.3.10b R2/Z1: the box's node back after its restart went unheard, and
+    /// its link waited out its backoff, 60 s and more). Its key comes from the status; a node not
+    /// in it yet coming online is read for. A node said offline is read for too (gone from the
+    /// tailnet, or only offline, the read says).
+    private func named(_ event: TailnetEvent) -> TailnetEvent {
+        guard case .peer(let id, nil, let online?) = event else { return event }
+        guard let key = status?.peers.first(where: { $0.nodeID == id })?.publicKey else {
+            if online { readStatus() }
+            return event
+        }
+        if !online { readStatus() }
+        return .peer(nodeID: id, key: key, online: online)
+    }
+
+    /// The tailnet runs: links waiting to dial dial now (from the shortest wait), links up on SSH
+    /// move to KoreNet; links up on KoreNet are left as they are.
+    private func wakeLinks() {
+        guard state.reaches else { return }
+        for connection in connections() where !(connection.isOnline && connection.route == .net) { connection.peerOnline() }
     }
 
     /// The installed Tailscale's backend now (the bus, or a read): KoreNet's state follows.
@@ -1213,6 +1264,19 @@ package final class KoreNetSwitch: NetRouter {
 
     private func peerOnline(_ key: String) -> Bool { status?.peers.first { $0.publicKey == key }?.online ?? false }
 
+    /// Says in hosts.log how a link reaches its box's node now, from a fresh read: direct, or
+    /// over a relay (DERP), which is what a slow copy over KoreNet usually is (0.3.10b: 0.8 MB/s
+    /// on a LAN, while the pipe itself carries 38 MB/s on loopback).
+    package func notePath(_ connection: HostConnection, why: String) {
+        guard let tailnet, let key = linkNode[connection.alias] ?? directory.entry(forKey: connection.alias)?.nodeKey else { return }
+        let alias = connection.alias
+        offMain {
+            let peer = (try? tailnet.status())?.peers.first { $0.publicKey == key }
+            let said = peer.map { $0.relayed ? "relayed (DERP), not direct" : "direct" } ?? "its node isn't in the status"
+            await MainActor.run { HostLog.note(alias, why, said) }
+        }
+    }
+
     package func otherNodeOnline(_ connection: HostConnection) -> Bool {
         guard let entry = directory.entry(forKey: connection.alias) else { return false }
         let on = linkNode[connection.alias]
@@ -1365,12 +1429,11 @@ package final class KoreNetSwitch: NetRouter {
         let identities = identities
         let (alias, grant, command, server) = (connection.sshAlias, connection.grant, connection.sshCommand, entry.device)
         // The box's nodes now, for an alias whose host is a tailnet address (`SSHTailnetRoute`,
-        // the one rule): its node offline, another of the box's; this Mac on Kore's own tailnet,
-        // through it. Only with neither installed Tailscale nor Kore's own carrying this Mac is an
-        // alias whose host is a tailnet address out of reach, said at once.
-        let routes = state == .installed || state == .sidecar
+        // the one rule): its node offline, another of the box's. Only installed Tailscale routes
+        // this Mac's SSH there: KoreNet carries Kore's traffic only (owner, 0.3.10b), so with Kore's
+        // own carrying this Mac an alias whose host is a tailnet address is out of reach, said at once.
+        let routes = state == .installed
         let tailnet = routes ? self.tailnet : nil
-        let own = state == .sidecar ? (self.tailnet as? TailnetSidecar).flatMap { sidecar in NetSidecar.helper().map { (helper: $0.path, socket: sidecar.path) } } : nil
         let noRoute = on && !routes
         let (keys, names, others) = (boxKeys(entry, book: book), boxNames(entry), otherKeys(entry, book: book))
         let key = connection.alias
@@ -1381,7 +1444,7 @@ package final class KoreNetSwitch: NetRouter {
                 throw TailnetError.sidecar(Self.sshNeedsTailscale)
             }
             Task { @MainActor in self?.sshNoRoute.remove(key) }
-            let via = tailnet.flatMap { Self.sshHost(alias: alias, env: env, tailnet: $0, keys: keys, names: names, others: others, own: own) }
+            let via = tailnet.flatMap { Self.sshHost(alias: alias, env: env, tailnet: $0, keys: keys, names: names, others: others) }
             Task { @MainActor in self?.sshVia[key] = via }
             let (fd, onClose) = try via.map { try env.upgradeDialVia(alias, grant, command, $0) } ?? env.upgradeDial(alias, grant, command)
             var setup = NetSession.Client(
@@ -1398,13 +1461,12 @@ package final class KoreNetSwitch: NetRouter {
     /// address whose node is offline (or gone) and the box is online on another node of this
     /// Mac's tailnet: that node's address (`ssh -o HostName=`). Nil: the alias as it is.
     nonisolated static func sshHost(
-        alias: String, env: NetEnvironment, tailnet: any Tailnet, keys: [String], names: [String], others: Set<String>,
-        own: (helper: String, socket: String)? = nil
+        alias: String, env: NetEnvironment, tailnet: any Tailnet, keys: [String], names: [String], others: Set<String>
     ) -> String? {
         guard let host = env.hostOf(alias), BoxNodes.overTailnet(host), let status = try? tailnet.status(), status.backendState == .running else { return nil }
         let known = BoxNodes.candidates(keys: keys, names: names, status: status, others: others)
         // `jump` and `keyAlias` don't move the target: SSHTransport's own options carry them.
-        return SSHTailnetRoute.route(host: host, jump: false, keyAlias: true, status: status, own: own, known: known).target
+        return SSHTailnetRoute.route(host: host, jump: false, keyAlias: true, status: status, known: known).target
     }
 
     /// Why SSH to a box can't go now: its alias's host is on the tailnet, and only installed

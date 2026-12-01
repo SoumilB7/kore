@@ -198,6 +198,9 @@ package final class NetSession {
     package private(set) var nodeKeyAppend: DeviceBook.NodeKeyAppend?
     /// A learning client (`Client.learn`): the device and identity key the challenge named.
     package private(set) var learned: (device: UUID, identityKey: Data)?
+    /// A learning client the box welcomed (it trusts this side already: allowed there): what it
+    /// learned is the box's, to be pinned and proved by the next dial. The session still ends here.
+    package private(set) var welcomedWhileLearning = false
     /// Server side: the device came in through its enroll (a record made now).
     package private(set) var enrolled = false
     /// Server side: a stranger's proven hello waiting for the owner (`Stranger.hold`).
@@ -414,12 +417,24 @@ package final class NetSession {
         scheduler.enqueue(bytes, queue: .interactive, stream: NetFrame.controlStream)
     }
 
-    /// This side ends it: `bye` goes after the interactive queue, and what the socket hasn't
+    /// A hello was read off this server's connection: past that, a refusal says its reason.
+    private var heardHello = false
+
+    /// This side is a server that has read no hello yet: its peer is told nothing but the challenge.
+    private var strangerOnly: Bool {
+        guard case .server = role, case .handshaking = state else { return false }
+        return !heardHello
+    }
+
+    /// This side ends it (no `bye` to a stranger, `strangerOnly`): `bye` goes after the interactive queue, and what the socket hasn't
     /// taken yet goes with the descriptor to `SocketEnd`, so a peer still writing gets it and
     /// reads to its end.
     private func fail(_ reason: String) {
         guard !isClosed else { return }
-        control(.bye(reason))
+        // A server that hasn't read a hello says nothing past its challenge: a client that isn't
+        // Kore (raw bytes, HTTP, TLS, a frame over the pre-auth cap, silence) hears no reason,
+        // only the close. One whose hello it read is told why (`unknown`, `paused`, `version`).
+        if !strangerOnly { control(.bye(reason)) }
         // What the socket takes now (most often all of it); the rest is owed.
         flush()
         var owed = out
@@ -465,6 +480,7 @@ package final class NetSession {
     }
 
     private func serverHello(_ server: Server, _ hello: NetControl.Hello) {
+        heardHello = true
         self.hello = hello
         guard hello.v == NetControl.version else { return fail(NetControl.Reason.version) }
         guard server.services[hello.service] != nil else { return fail(NetControl.Reason.service) }
@@ -623,10 +639,16 @@ package final class NetSession {
         // welcome's proof decides within `clientWindow`). A learning client trusts nothing: it
         // stays on pre-auth frames for the box's one `bye`.
         decoder.preAuth = client.learn
-        if client.learn { decoder.expectAnotherPreAuthFrame() }
+        if client.learn {
+            decoder.expectAnotherPreAuthFrame()
+            // A box that trusts this Mac already welcomes it, and its service's frames follow at
+            // once (E1, mybox: they ended the session as "limit" before the welcome was read).
+            decoder.holdAfterOne = true
+        }
     }
 
     private func clientWelcome(_ client: Client, _ welcome: NetControl.Welcome) {
+        if client.learn, learned != nil { welcomedWhileLearning = true }
         guard let binding, let record = serverRecord else { return fail(NetControl.Reason.protocolError) }
         guard welcome.v == NetControl.version else { return fail(NetControl.Reason.version) }
         guard let peer = IdentityProof.verify(welcome.sig, binding: binding, side: .server, record: record),

@@ -199,6 +199,108 @@ struct PreAuthTests {
         return (p, s, raw)
     }
 
+    /// KoreNet carries Kore's traffic only (owner, 0.3.10b): a hello replayed from another
+    /// connection (its proof over that one's challenge) and one signed by a key that isn't the
+    /// device's are refused; before the proof the server says nothing but its challenge.
+    @Test func aReplayedOrWronglySignedHelloIsRefusedAndNothingComesBeforeTheProof() throws {
+        let p = try Pairing()
+        /// A server's challenge, read off its raw end.
+        func challenged() throws -> (NetSession, Int32, [UInt8]) {
+            let (raw, b) = try Sockets.pair()
+            let s = p.server(fd: b)
+            s.start()
+            _ = s.pump()
+            return (s, raw, try Sockets.read(raw, max: 65536))
+        }
+        /// The hello a client (this Mac's, or one signing with `signer`) answers `challenge` with.
+        func hello(to challenge: [UInt8], signer: SoftwareIdentity? = nil) throws -> [UInt8] {
+            let (x, y) = try Sockets.pair()
+            defer { Sockets.closeFD(y) }
+            let c: NetSession
+            if let signer {
+                let local = NetLocal(device: p.mac.id, kind: .mac, nodeKey: "nodekey:mac", signer: signer)
+                let setup = NetSession.Client(local: local, route: .tailnet, peer: NetPeerFacts(nodeKey: "nodekey:box", userId: 7), book: p.macBook, server: p.box.id, service: "link")
+                c = NetSession(fd: x, role: .client(setup), clock: p.clock.function)
+            } else {
+                c = p.client(fd: x)
+            }
+            c.start()
+            try Sockets.writeAll(y, Data(challenge))
+            for _ in 0..<20 { _ = c.pump() }
+            return try Sockets.read(y, max: 65536)
+        }
+        func said(_ raw: Int32) -> String { String(decoding: (try? Sockets.read(raw, max: 65536)) ?? [], as: UTF8.self) }
+
+        // The first connection's hello, answered as it should be: proven.
+        let (first, raw1, challenge1) = try challenged()
+        defer { Sockets.closeFD(raw1) }
+        let answer = try hello(to: challenge1)
+        try Sockets.writeAll(raw1, Data(answer))
+        for _ in 0..<5 { _ = first.pump() }
+        #expect(first.state.peer != nil, "\(first.state)")
+        // Replayed on a second connection: its challenge differs, the proof fails, no welcome; a
+        // bad proof says `bye unknown`, as an unknown device does (nothing told before proof).
+        let (second, raw2, _) = try challenged()
+        defer { Sockets.closeFD(raw2) }
+        try Sockets.writeAll(raw2, Data(answer))
+        for _ in 0..<5 { _ = second.pump() }
+        #expect(second.state == .closed(NetControl.Reason.unknown), "\(second.state)")
+        #expect(!said(raw2).contains("welcome"))
+        // The device's id with another key's signature: refused the same way.
+        let (third, raw3, challenge3) = try challenged()
+        defer { Sockets.closeFD(raw3) }
+        try Sockets.writeAll(raw3, Data(try hello(to: challenge3, signer: SoftwareIdentity())))
+        for _ in 0..<5 { _ = third.pump() }
+        #expect(third.state == .closed(NetControl.Reason.unknown), "\(third.state)")
+        #expect(!said(raw3).contains("welcome"))
+    }
+
+    /// What came off the server's raw end until it closed: each frame's control `t` (or its size).
+    private func heard(_ raw: Int32) -> [String] {
+        var bytes: [UInt8] = []
+        for _ in 0..<50 {
+            guard let got = try? Sockets.read(raw, max: 65536), !got.isEmpty else { break }
+            bytes += got
+        }
+        var said: [String] = [], at = 0
+        while bytes.count - at >= NetFrame.headerSize {
+            let length = bytes[at..<at + 4].reduce(0) { $0 << 8 | Int($1) }
+            guard bytes.count - at - NetFrame.headerSize >= length else { break }
+            let payload = Data(bytes[(at + NetFrame.headerSize)..<(at + NetFrame.headerSize + length)])
+            said.append(((try? JSONSerialization.jsonObject(with: payload)) as? [String: Any])?["t"] as? String ?? "\(length) bytes")
+            at += NetFrame.headerSize + length
+        }
+        if at < bytes.count { said.append("\(bytes.count - at) stray bytes") }
+        return said
+    }
+
+    /// A client that isn't Kore (raw bytes, HTTP, a TLS hello, a frame past the 4 KiB a hello may
+    /// be, or silence past the window) hears the challenge and then the close: no `bye`, no reason.
+    @Test func aStrangerHearsTheChallengeAndNothingMore() throws {
+        var tls = Data([0x16, 3, 1, 0, 47, 1, 0, 0, 43, 3, 3]) + Data(count: 32)
+        tls += Data([0, 0, 2, 0x13, 0x01, 1, 0, 0, 0])
+        let strangers: [(String, Data?)] = [
+            ("garbage", Data((0..<64).map { UInt8(truncatingIfNeeded: $0 &* 37 &+ 11) })),
+            ("http", Data("GET / HTTP/1.1\r\nHost: x\r\n\r\n".utf8)),
+            ("tls", tls),
+            ("frame5000", NetFrame(queue: .interactive, stream: 0, payload: Data(count: 4990)).encoded),
+            ("silence", nil),
+        ]
+        for (name, bytes) in strangers {
+            let (p, s, raw) = try server()
+            defer { Sockets.closeFD(raw) }
+            if let bytes {
+                try? Sockets.writeAll(raw, bytes)
+            } else {
+                p.clock.advance(2)
+            }
+            for _ in 0..<5 { _ = s.pump() }
+            let closed = if case .closed = s.state { true } else { false }
+            #expect(closed, "\(name): \(s.state)")
+            #expect(heard(raw) == ["challenge"], "\(name)")
+        }
+    }
+
     @Test func aFrameOverFourKiBEndsIt() throws {
         let (_, s, raw) = try server()
         defer { Sockets.closeFD(raw) }

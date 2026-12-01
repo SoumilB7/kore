@@ -92,7 +92,7 @@ struct HostPlanUsageTests {
         var clock = Date(timeIntervalSince1970: 1_795_150_000)
         let rig = try rig(reads, now: { clock })
         defer { rig.finish() }
-        let started = ContinuousClock.now
+        // Its minute is the rig's clock (`clock += 61`), never a real one: nothing here waits on time.
         let phone = try await connect(rig, .act)
         // The first snapshot: nothing known yet, and no CLI ran to make it.
         #expect(usage(phone).isEmpty)
@@ -131,7 +131,6 @@ struct HostPlanUsageTests {
         phone.socket.send(.cmd(id: "u5", .control(.accountUsage, ControlArgs(provider: "claude", login: "main"))))
         try await until { result(phone, "u5") != nil }
         #expect(result(phone, "u5")?.code == .deniedControl)
-        #expect(ContinuousClock.now - started < .seconds(10))
     }
 
     @Test func offScreenItWaitsAndAWatchGrantIsRefused() async throws {

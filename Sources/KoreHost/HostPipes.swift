@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import KoreNet
 import KoreTrust
 import LinkProtocol
@@ -287,7 +288,7 @@ package final class HostPipes: Sendable {
         // Read as it comes: a chatty rsync must never stall on a full stderr pipe.
         let said = SaidTail()
         stderr.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
+            guard let chunk = handle.readNow().chunk else { return }
             if chunk.isEmpty { handle.readabilityHandler = nil } else { said.add(chunk) }
         }
         defer { stderr.fileHandleForReading.readabilityHandler = nil }
@@ -367,7 +368,7 @@ package final class HostPipes: Sendable {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return nil }
-        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile().prefix(4096), as: UTF8.self)
+        let text = String(decoding: out.fileHandleForReading.readAll().data.prefix(4096), as: UTF8.self)
         process.waitUntilExit()
         return version(text).map { $0.lexicographicallyPrecedes(minimumRsync) } == false ? found : nil
     }

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HostClient
 import KoreUI
+import LinkProtocol
 import Tailnet
 
 // Devices' controls that no other storyline uses as a person does: the "Kore's tailnet" row's

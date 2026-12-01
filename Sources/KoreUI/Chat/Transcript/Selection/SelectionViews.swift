@@ -78,13 +78,17 @@ private struct SelectableText: ViewModifier {
     var click: (() -> Void)?
     @Environment(\.transcriptSelection) private var selection
     @Environment(\.selectionEntry) private var entry
+    /// This view, among others of the same text (`TranscriptSelection.textLeft`).
+    @StateObject private var view = Local(UUID())
 
     func body(content: Content) -> some View {
         if enabled, let selection, let entry {
-            let (path, text, style, shown, click) = (path, text, style, shown, click)
+            let (path, text, style, shown, click, view) = (path, text, style, shown, click, view.value)
             content.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TranscriptSelection.space)) } action: {
-                selection.textMoved(entry, path, SelectionSlot(frame: $0, text: text, style: style, shown: shown, click: click))
+                selection.textMoved(entry, path, SelectionSlot(frame: $0, text: text, style: style, shown: shown, click: click), by: view)
             }
+            .onAppear { selection.textAppeared(entry, path, by: view) }
+            .onDisappear { selection.textLeft(entry, path, by: view) }
         } else {
             content.selectableOnHover()
         }

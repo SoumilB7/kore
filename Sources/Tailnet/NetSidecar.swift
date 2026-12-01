@@ -72,9 +72,13 @@ package final class NetSidecar: @unchecked Sendable {
         let said = out.fileHandleForReading
         DispatchQueue.global(qos: .utility).async {
             var seen = Data()
+            // A raw read: `availableData` raises on a read error (Kore's crash); an error ends it.
+            var buffer = [UInt8](repeating: 0, count: 4096)
             while true {
-                let chunk = said.availableData
-                if chunk.isEmpty { break }
+                let n = buffer.withUnsafeMutableBytes { read(said.fileDescriptor, $0.baseAddress, $0.count) }
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { break }
+                let chunk = Data(buffer[0..<n])
                 seen.append(chunk)
                 if String(decoding: seen, as: UTF8.self).contains("ready") { break }
             }

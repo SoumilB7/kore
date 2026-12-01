@@ -31,6 +31,15 @@ package enum BoxPipe {
         return "\(NodeNames.name(connection.alias)) can't copy without SSH yet · update kore-host there, and rsync to 3.2.5 or newer"
     }
 
+    /// The link is up on KoreNet but the box's kore-host serves no pipes: a copy needs it
+    /// updated (it went over SSH, which didn't answer). Nil otherwise.
+    package static func needsUpdate(_ connection: HostConnection) -> String? {
+        guard connection.isOnline, connection.route == .net, !connection.caps.contains(LinkPipe.cap) else { return nil }
+        return needsUpdateLine(NodeNames.name(connection.alias))
+    }
+
+    package static func needsUpdateLine(_ name: String) -> String { "\(name) needs a kore-host update to copy over KoreNet · Update it from its card" }
+
     /// rsync's `-e` for one spawn over a pipe, its broker waiting (or the helper saying there's none to be
     /// had: never SSH then); nil: the link isn't on KoreNet (SSH, if any).
     package static func eCommand(_ connection: HostConnection) -> String? {
@@ -58,6 +67,7 @@ package enum BoxPipe {
         }
         broker.start()
         HostLog.note(alias, "pipe", "rsync over KoreNet")
+        KoreNetSwitch.shared?.notePath(connection, why: "pipe path")
         return broker.eCommand(helper: helper.path)
     }
 

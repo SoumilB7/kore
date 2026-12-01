@@ -218,6 +218,12 @@ package final class Devices {
         }
     }
 
+    /// One box's facts as the picture reads them (storylines: a box of their own, read through
+    /// its live link as Kore reads any).
+    package func facts(forBox key: String) -> BoxFacts {
+        facts(key, BoxList.shared.box(key), NodeDirectory.shared)
+    }
+
     private func facts(_ key: String, _ box: BoxList.Box?, _ directory: NodeDirectory) -> BoxFacts {
         var facts = BoxFacts(key: key, name: NodeNames.name(key))
         // A link still under the alias (opened before the rekey reached it) is this box's too.

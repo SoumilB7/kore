@@ -306,7 +306,7 @@ package struct BoxHostBuild: Sendable {
                     append(log, error.localizedDescription + "\n")
                     return continuation.resume(returning: BoxRan(status: 127, output: error.localizedDescription))
                 }
-                let data = out.fileHandleForReading.readDataToEndOfFile()
+                let data = out.fileHandleForReading.readAll().data
                 process.waitUntilExit()
                 append(log, String(decoding: data, as: UTF8.self))
                 continuation.resume(returning: BoxRan(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self)))

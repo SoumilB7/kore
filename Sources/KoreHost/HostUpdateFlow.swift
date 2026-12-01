@@ -177,8 +177,17 @@ package struct UpdateFlow {
         return 1
     }
 
+    /// The box's disk filled while the update unpacked or copied (ENOSPC, Foundation's out-of-space
+    /// error, or a tool that said so): one plain line, not the error's own words.
+    package static func diskFull(_ error: Error) -> Bool {
+        HostJournal.code(error) == ENOSPC || HostJobs.diskFull("\(error)")
+    }
+
+    package static let fullLine = "the box's disk is full · nothing changed"
+
     private func refused(_ error: Error) -> Int32 {
-        switch error as? ReleaseError {
+        if Self.diskFull(error) { return refuse(Self.fullLine) }
+        return switch error as? ReleaseError {
         case .badSignature?, .noKey?: refuse("SHA256SUMS isn't signed by Kore's release key · nothing changed")
         case .mismatch(let name)?: refuse("\(name) doesn't match its signed hash · nothing changed")
         case .missing(let name)?: refuse("the release has no \(name) · nothing changed")
@@ -316,6 +325,42 @@ package struct UpdateFlow {
         let restarted = restart()
         if restarted.running {
             line("kore-host \(latest) is running", "running", latest)
+            return 0
+        }
+        line(restarted.line, "restart", restarted.line)
+        return 0
+    }
+
+    /// `update --unsigned`: a full-grant Mac's own build that came over the link (`host.update.push`),
+    /// checked against the SHA-256 the Mac sent and run before the swap; the old one stays
+    /// beside it. Only while no chat works (the daemon asked too; a turn may have started since).
+    package func updateUnsigned(file: URL, want: String, sha256: String, commit: String?, by: String, downgrade: Bool) -> Int32 {
+        let current = updater.current
+        if let working = chats()?.working, working > 0 {
+            line("\(chatsWord(working)) \(working == 1 ? "is" : "are") working · run again when they finish", "error", "\(chatsWord(working)) working")
+            return 1
+        }
+        line("kore-host \(current) → \(want), \(by)'s own build", "update", "\(current) → \(want) (unsigned, from \(by))")
+        do {
+            _ = try updater.applyUnsigned(file, want: want, sha256: sha256, downgrade: downgrade)
+        } catch let error as ReleaseError {
+            switch error {
+            case .mismatch: return refuse("\(by)'s build didn't arrive whole (its checksum differs) · nothing changed")
+            case .downgrade(let older, let have): return refuse("\(older) is older than \(have) here · nothing changed")
+            case .wrongBinary(let said): return refuse("\(by)'s build doesn't run here as \(want) (\(said.isEmpty ? "no answer" : said)) · nothing changed")
+            default: return refuse("\(error) · nothing changed")
+            }
+        } catch {
+            return refuse(Self.diskFull(error) ? Self.fullLine : "\(error) · nothing changed")
+        }
+        var state = UpdateState.load(paths)
+        state.pushed = .init(from: current, to: want, by: by, at: now())
+        state.save(paths)
+        HostJournal.audit("updated", ["from": current, "to": want, "by": by, "commit": commit, "sha256": sha256, "unsigned": "1", "kept": updater.previous.lastPathComponent])
+        step("swapped (\(current) kept as \(updater.previous.lastPathComponent)), restarting… phones and Macs reconnect by themselves", "swapped", want)
+        let restarted = restart()
+        if restarted.running {
+            line("kore-host \(want) is running", "running", want)
             return 0
         }
         line(restarted.line, "restart", restarted.line)

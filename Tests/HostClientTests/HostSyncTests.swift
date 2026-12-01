@@ -13,9 +13,7 @@ import Testing
 struct HostSyncTests {
     nonisolated static let binary: String? = {
         if let set = ProcessInfo.processInfo.environment["KORE_HOST_BIN"] { return set }
-        let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent(".build/debug/kore-host").path
-        return FileManager.default.isExecutableFile(atPath: built) ? built : nil
+        return BuiltProducts.path("kore-host")
     }()
 
     // MARK: Without a box

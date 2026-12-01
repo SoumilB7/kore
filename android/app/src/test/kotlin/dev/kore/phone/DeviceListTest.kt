@@ -29,6 +29,24 @@ class DeviceListTest {
             {"id":"three","title":"Kore-3","provider":"claude","state":"needsYou","lastAt":${now - 90 * min},"cards":[{"id":"c","title":"Allow Bash: swift test\nmore"}]},
             {"id":"design","title":"Kore-notes","provider":"codex","state":"idle","lastAt":${now - 2 * min}}]}""")
 
+    /**
+     * A Mac before 0.3.11 listed a folder's closed window beside its window opened again, under the
+     * same id: the owner's two "OnFinance · ~/Code" pills. As the link keeps it, one pill, its chats once.
+     */
+    @Test fun aWindowListedTwiceIsOnePill() {
+        val window = """{"id":"w_on","name":"OnFinance","path":"~/Code/OnFinance","tabs":[{"kind":"chat","chatId":"a"}]}"""
+        val other = """{"id":"w_k","name":"kore","path":"~/Code/Projects/kore","tabs":[{"kind":"chat","chatId":"b"}]}"""
+        val chats = """[{"id":"a","title":"A","provider":"claude","state":"idle","lastAt":$now},{"id":"b","title":"B","provider":"claude","state":"idle","lastAt":$now}]"""
+        val snapshot = dev.kore.link.node.NodeClient.oneWindowEach(o("""{"windows":[$window,$other,$window],"chats":$chats}"""))
+        val chips = DeviceList.chips(snapshot)
+        assertEquals(listOf("w_on", "w_k"), chips.map { it.windowId })
+        assertEquals(listOf(null, null), DeviceList.chipSuffixes(chips))
+        assertEquals(listOf("A", "B"), DeviceList.rows(snapshot, null, now, none).map { it.title }.sorted())
+        // A delta's list the same: the Mac's windows as they are now, each once.
+        val merged = dev.kore.link.node.NodeClient.merge(snapshot, o("""{"windows":[$other,$window,$other]}"""))
+        assertEquals(listOf("w_k", "w_on"), DeviceList.chips(merged).map { it.windowId })
+    }
+
     @Test fun needsYouThenWorkingThenTheMostRecent() {
         val rows = DeviceList.rows(mac, null, now, none)
         assertEquals(listOf("Kore-3", "Kore-main", "Kore-notes", "Kore-2"), rows.map { it.title })

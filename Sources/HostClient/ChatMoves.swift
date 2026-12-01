@@ -389,7 +389,7 @@ package struct ChatMoves {
     private func plain(status: Int32, said: String) -> String {
         guard said != "Cancelled" else { return said }
         HostLog.note(box.alias, "move copy stopped", "exit \(status): " + said)
-        return BoxCopyWords.line(status: status, said: said, box: NodeNames.name(box.alias))
+        return box.stopped(status: status, said: said)
     }
 
     struct Copied {

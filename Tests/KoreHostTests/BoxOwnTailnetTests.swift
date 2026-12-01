@@ -88,8 +88,10 @@ struct BoxOwnTailnetTests {
         return rig
     }
 
-    func until(_ what: String, _ condition: () -> Bool) async {
-        let end = ContinuousClock.now + .seconds(5)
+    /// Waits for `condition` (yielding, never sleeping); the bound only ends a wait that never
+    /// would, so a busy machine's slowness never fails it.
+    func until(_ what: String, within: Duration = .seconds(60), _ condition: () -> Bool) async {
+        let end = ContinuousClock.now + within
         while !condition(), ContinuousClock.now < end { await Task.yield() }
         #expect(condition(), "\(what)")
     }
@@ -172,6 +174,83 @@ struct BoxOwnTailnetTests {
         rig.host.net?.rebind()
         await until("on Kore's own beside it") { rig.host.net?.userspace == true && calls.starts.withLock { $0.count } == 1 }
         #expect(rig.host.ownTailnet == .signedIn("me@x.com"))
+    }
+
+    /// KoreNet carries Kore's traffic only (owner, 0.3.10b): on Kore's own tailnet the box listens
+    /// on its KoreNet port alone. No SSH forward (`OwnSSHForward`'s port 22, gone), no other port.
+    @Test func onKoresOwnTheBoxListensOnItsKoreNetPortAlone() async throws {
+        let own = try HandoffTailnet()
+        let box = BoxTailnet(
+            installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
+            start: { _, _ in (own, { true }, {}) }, key: { Data(repeating: 7, count: 32) })
+        let rig = try rig(box)
+        defer { rig.finish() }
+        try rig.host.start()
+        await until("listening on Kore's own") { rig.host.net?.listening == true && rig.host.net?.userspace == true }
+        // A moment for anything else that would listen beside it.
+        try await Task.sleep(for: .milliseconds(200))
+        let ports = own.listened.withLock { $0 }
+        #expect(!ports.isEmpty && ports.allSatisfy { $0 == rig.host.netPort }, "\(ports)")
+        #expect(!ports.contains(22))
+    }
+
+    /// 0.3.10b (R3, live): Kore's own tailnet (kore-host's kore-tailnet child) killed under a
+    /// listening box: nothing started it again, and the box stayed off KoreNet until kore-host
+    /// restarted. Its listen ending says so: it starts again after its first wait, and listens.
+    @Test func killedKoresOwnStartsAgainAndListens() async throws {
+        let starts = Mutex<[HandoffTailnet]>([])
+        let box = BoxTailnet(
+            installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
+            start: { _, _ in
+                let own = try HandoffTailnet()
+                starts.withLock { $0.append(own) }
+                return (own, { !own.dead }, {})
+            }, key: { Data(repeating: 7, count: 32) })
+        let rig = try rig(box)
+        defer { rig.finish() }
+        try rig.host.start()
+        await until("listening on Kore's own") { rig.host.net?.listening == true && rig.host.net?.userspace == true }
+        let first = try #require(starts.withLock { $0.first })
+        first.die()
+        // Its first wait is a second: bounded here at 5.
+        let end = ContinuousClock.now + .seconds(5)
+        while !(starts.withLock({ $0.count }) == 2 && rig.host.net?.listening == true), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(starts.withLock { $0.count } == 2, "Kore's own wasn't started again")
+        #expect(rig.host.net?.listening == true && rig.host.net?.userspace == true)
+    }
+
+    /// A listen its helper ended is closed by its thread; the daemon leaving after it never shuts
+    /// that number down: by then it can be any other socket's (another suite's links ended with no
+    /// `bye` while this one ran beside them, more often the busier the machine).
+    @Test func aListenItsHelperEndedIsNeverShutAfterItsClose() async throws {
+        let calls = Mutex<[ObjectIdentifier: [String]]>([:])
+        HostNet.handoffCalls = { listen, call in calls.withLock { $0[listen, default: []].append(call) } }
+        defer { HostNet.handoffCalls = { _, _ in } }
+        let starts = Mutex<[HandoffTailnet]>([])
+        let box = BoxTailnet(
+            installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
+            start: { _, _ in
+                let own = try HandoffTailnet()
+                starts.withLock { $0.append(own) }
+                return (own, { !own.dead }, {})
+            }, key: { Data(repeating: 7, count: 32) })
+        let rig = try rig(box)
+        defer { rig.finish() }
+        rig.host.ownRestartWaits = [0]
+        try rig.host.start()
+        await until("listening on Kore's own") { rig.host.net?.listening == true && rig.host.net?.userspace == true }
+        // The helper gone: its listen ends on its thread, the daemon leaves it and starts another.
+        try #require(starts.withLock { $0.first }).die()
+        await until("started again after leaving the first") {
+            starts.withLock { $0.count } == 2 && calls.withLock { $0.values.contains { $0.contains("close") } }
+        }
+        let made = calls.withLock { $0 }
+        for (_, seq) in made {
+            let shutAfterClose = seq.firstIndex(of: "close").map { seq[$0...].contains("shutdown") } ?? false
+            #expect(!shutAfterClose, "\(seq)")
+        }
     }
 
     /// A signed-in node's key running out is a sign-out, said when it happens (no polling).

@@ -134,6 +134,9 @@ struct BoxTailnetTests {
         #expect(BoxTailnet.arguments(["KORE_HOST_TAILNET_NAME": "kore-test-1731", "KORE_HOST_TAILNET_EPHEMERAL": "1"]) == ["-hostname", "kore-test-1731", "-ephemeral"])
         #expect(BoxTailnet.arguments(["KORE_HOST_TAILNET_NAME": "bad name;rm"], host: "mybox.lan") == ["-hostname", "mybox-kore"])
         #expect(BoxTailnet.arguments([:], host: "Soumil's MacBook Air.local") == ["-hostname", "soumil-s-macbook-air-kore"])
+        // A test daemon's own KoreNet port is the only other one its helper takes.
+        #expect(BoxTailnet.arguments(["KORE_NET_PORT": "50111"], host: "box") == ["-hostname", "box-kore", "-port", "50111"])
+        #expect(BoxTailnet.arguments(["KORE_NET_PORT": "47470"], host: "box") == ["-hostname", "box-kore"])
         #expect(BoxTailnet.forced(["KORE_HOST_TAILNET": "kore"]) && !BoxTailnet.forced([:]))
     }
 
@@ -262,7 +265,9 @@ struct BoxTailnetDaemonTests {
         return rig
     }
 
-    func until(_ what: String, within: Duration = .seconds(5), _ condition: () -> Bool) async {
+    /// Waits for `condition` (yielding, never sleeping); the bound only ends a wait that never
+    /// would, so a busy machine's slowness never fails it.
+    func until(_ what: String, within: Duration = .seconds(60), _ condition: () -> Bool) async {
         let end = ContinuousClock.now + within
         while !condition(), ContinuousClock.now < end { await Task.yield() }
         #expect(condition(), "\(what)")
@@ -313,7 +318,7 @@ struct BoxTailnetDaemonTests {
         SocketEnd.start(mine, owed: Data("bye quit".utf8), wait: .seconds(30))
         try rig.host.setNet(false)
         try rig.host.setNet(true)
-        await until("stopped and started again", within: .seconds(10)) { order.withLock { $0.count } == 3 }
+        await until("stopped and started again") { order.withLock { $0.count } == 3 }
         #expect(order.withLock { $0 } == ["start", "stop", "start"])
     }
 
@@ -396,11 +401,22 @@ final class HandoffTailnet: Tailnet, @unchecked Sendable {
     func events() -> AsyncStream<TailnetEvent> { AsyncStream { _ in } }
     /// A copy per listen, as the helper hands a socket of its own each time: the daemon closes
     /// what it was given when that listen ends, and a rebind's listen is never one closed already.
+    /// Every port a listen asked for, in order.
+    let listened = Mutex<[UInt16]>([])
     func listen(port: UInt16) throws -> [TailnetListenSocket] {
+        listened.withLock { $0.append(port) }
         guard let copy = Sockets.duplicate(theirs) else { throw TailnetError.notTailnet("no descriptor left") }
         return [.handoff(copy)]
     }
     func dial(_ address: String, port: UInt16) throws -> Int32 { throw TailnetError.notTailnet(address) }
+
+    /// The helper killed: its end of every listen goes.
+    private let gone = Mutex(false)
+    var dead: Bool { gone.withLock { $0 } }
+    func die() {
+        gone.withLock { $0 = true }
+        Sockets.shutdownBoth(mine)
+    }
 
     /// One connection from `remote`, handed over.
     func hand(remote: String) throws {

@@ -142,6 +142,104 @@ struct UsagePopupTests {
         state.closeExtended()
     }
 
+    /// A limit Kore can't place in a window (Claude's session not begun, a Codex window with no
+    /// reset or length) gets no share: the ledger says so in a line, never a spinner for good.
+    @Test(arguments: ["claude", "codex"]) func aLimitWithNoShareSaysWhyOnceWorkedOut(_ shape: String) async throws {
+        let state = UsageState()
+        let reset = Self.now.addingTimeInterval(86400)
+        let (first, second, week) = shape == "claude"
+            ? ("Session (5hr)", "Weekly Fable", "Weekly (7 day)") : ("5h limit", "Weekly limit · Spark", "Weekly limit")
+        let reading = PlanReading(
+            account: PlanAccount(plan: "Plan", email: "a@example.com", access: .plan),
+            limits: PlanLimits(bars: [
+                PlanLimit(title: first, used: 0, resetsAt: nil, window: shape == "claude" ? 5 * 3600 : nil, idle: shape == "claude" ? true : nil),
+                PlanLimit(title: second, used: 18, resetsAt: shape == "claude" ? reset : nil, window: shape == "claude" ? nil : 7 * 86400),
+                PlanLimit(title: week, used: 77, resetsAt: reset, window: 7 * 86400),
+            ]))
+        // As `KoreUsage` works it out: only the limit with a window and a reset.
+        let shares = KoreShares(at: Self.now, limits: [week: KoreShare(used: 77, kore: 47, chats: [ChatShare(id: "a", points: 47)])])
+        state.open(provider: "test-\(UUID())", read: { reading }, useReset: { _, _ in .reset }, shares: { _ in shares })
+        for _ in 0..<100 where state.shares == nil { try await Task.sleep(for: .milliseconds(10)) }
+        // The limit picked last is shared by the suite's tests: this one's picks run without a
+        // pause and end on the first limit, as the others expect.
+        state.openExtended()
+        state.pick(week)
+        #expect(state.ledger(current: nil).first == "In Kore · ~47%")
+        state.pick(second)
+        #expect(state.ledger(current: nil) == [UsageText.noBreakdown])
+        state.pick(first)
+        #expect(state.ledger(current: nil) == [UsageText.nothingFromKore])
+        state.closeExtended()
+    }
+
+    /// An open whose read fails shows the reading kept from before ("as of"): its breakdown is
+    /// worked out again from this Mac's files, and when none can be, the ledger says so.
+    @Test(arguments: [true, false]) func aKeptReadingGetsItsBreakdownOrALine(_ found: Bool) async throws {
+        let state = UsageState()
+        let reset = Self.now.addingTimeInterval(86400)
+        let reading = PlanReading(
+            account: PlanAccount(plan: "Claude Ultra", email: "a@example.com", access: .plan),
+            limits: PlanLimits(bars: [PlanLimit(title: "Weekly (7 day)", used: 77, resetsAt: reset, window: 7 * 86400)]))
+        let shares = KoreShares(at: Self.now, limits: ["Weekly (7 day)": KoreShare(used: 77, kore: 47, chats: [ChatShare(id: "a", points: 47)])])
+        let provider = "test-\(UUID())"
+        // The first open's working-out finds nothing (another login's records, then).
+        var asked = 0
+        let share: @MainActor (PlanReading) async -> KoreShares? = { _ in
+            asked += 1
+            return asked > 1 && found ? shares : nil
+        }
+        state.open(provider: provider, read: { reading }, useReset: { _, _ in .reset }, shares: share)
+        for _ in 0..<100 where asked == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        state.close()
+        state.open(provider: provider, read: { throw UsageUnavailable() }, useReset: { _, _ in .reset }, shares: share)
+        for _ in 0..<100 where asked < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(state.reading == reading)
+        state.openExtended()
+        #expect(state.ledger(current: nil) == (found ? ["In Kore · ~47%", "Untitled chat · ~47%", "Outside Kore · ~30%"] : [UsageText.noBreakdown]))
+        state.closeExtended()
+    }
+
+    /// Between an open and its read landing, a kept reading's ledger spins: its share may still
+    /// come (worked out after the read). It never reads "No breakdown" first and then flips.
+    @Test(arguments: [true, false]) func theLedgerWaitsForTheReadBeforeSayingThereIsNone(_ readWorks: Bool) async throws {
+        let state = UsageState()
+        let reset = Self.now.addingTimeInterval(86400)
+        let reading = PlanReading(
+            account: PlanAccount(plan: "Claude Ultra", email: "a@example.com", access: .plan),
+            limits: PlanLimits(bars: [PlanLimit(title: "Weekly (7 day)", used: 77, resetsAt: reset, window: 7 * 86400)]))
+        let shares = KoreShares(at: Self.now, limits: ["Weekly (7 day)": KoreShare(used: 77, kore: 47, chats: [ChatShare(id: "a", points: 47)])])
+        let provider = "test-\(UUID())"
+        var asked = 0
+        let share: @MainActor (PlanReading) async -> KoreShares? = { _ in
+            asked += 1
+            return asked > 1 ? shares : nil
+        }
+        // A first open keeps the reading, with no share for it.
+        state.open(provider: provider, read: { reading }, useReset: { _, _ in .reset }, shares: share)
+        for _ in 0..<100 where asked == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(!state.sharing)
+        state.close()
+        // The next open's read is held; the extended view opens on the kept reading meanwhile.
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let held: @MainActor () async throws -> PlanReading = {
+            for await _ in gate { break }
+            if readWorks { return reading }
+            throw UsageUnavailable()
+        }
+        state.open(provider: provider, read: held, useReset: { _, _ in .reset }, shares: share)
+        state.openExtended()
+        #expect(state.extended && state.reading == reading)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(state.sharing)
+        #expect(state.ledger(current: nil) == [])
+        release.finish()
+        for _ in 0..<100 where asked < 2 || state.sharing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(state.ledger(current: nil) == ["In Kore · ~47%", "Untitled chat · ~47%", "Outside Kore · ~30%"])
+        state.closeExtended()
+    }
+
     /// A box's chats are their own rows, the box named where a folder goes, and under In Kore a
     /// line for what came through each box; this chat's row, on a box, reads "This chat".
     @Test func theLedgerNamesBoxChatsAndSumsEachBox() async throws {

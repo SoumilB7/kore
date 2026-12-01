@@ -264,6 +264,7 @@ struct TabBar: View {
                     if many.count > 1, let group = workspace.tabGroups.member[other.id] {
                         workspace.add(many.filter { $0 !== other }, with: tab, to: group)
                     }
+                    workspace.userTookOver([tab, other] + many)
                     if let made { workspace.editGroup(made) }
                     return
                 }
@@ -278,6 +279,7 @@ struct TabBar: View {
                     } else {
                         workspace.moveTab(tab, to: place, group: group)
                     }
+                    workspace.userTookOver([tab] + many)
                     drag.value = nil
                 }
             }
@@ -397,11 +399,11 @@ struct TabBar: View {
             }
             HStack(spacing: Size.tabGap) {
                 if strip.name > 0 {
-                    ActiveTabName(tab: workspace.activeTab, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files)).frame(width: strip.name, alignment: .leading)
+                    ActiveTabName(tab: workspace.activeTab, workspace: workspace, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files)).frame(width: strip.name, alignment: .leading)
                 }
                 tabs(strip, layout)
                 if strip.overflows {
-                    OverflowButton(strip: strip, shown: shown.value, isOpen: list.value != nil, size: tabHeight, action: toggleList)
+                    OverflowButton(strip: strip, shown: shown.value, tabs: layout.tabs, isOpen: list.value != nil, size: tabHeight, action: toggleList)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { overflowFrame.value = $0 }
                         .storyID(StoryID.Titlebar.overflow)
                 }
@@ -468,7 +470,7 @@ struct TabBar: View {
         .overlay(alignment: .topLeading) {
             if let place = list.value {
                 HiddenTabsList(
-                    allTabs: layout.tabs, files: workspace.files, shown: shown.value, groups: workspace.tabGroups,
+                    allTabs: layout.tabs, workspace: workspace, files: workspace.files, shown: shown.value, groups: workspace.tabGroups,
                     width: place.width, room: place.room, anchor: { overflowFrame.value }, pick: pick,
                     close: { list.value = nil }
                 )
@@ -1044,16 +1046,33 @@ private struct TabStripFade: View {
 /// The active tab's name before the strip, while the tabs are too narrow for theirs.
 private struct ActiveTabName: View {
     let tab: ChatTab
+    let workspace: Workspace
     let tint: Color?
 
     var body: some View {
-        Text(tab.title)
-            .font(tab.isPreview ? Chrome.bodyItalic : Chrome.body)
-            .foregroundStyle(tint ?? Theme.text)
-            .lineLimit(1)
-            .truncationMode(Workspace.forkBase(tab.title) != nil ? .middle : .tail)
+        HStack(spacing: Space.sm) {
+            Text(tab.title)
+                .font(tab.isPreview ? Chrome.bodyItalic : Chrome.body)
+                .foregroundStyle(tint ?? Theme.text)
+                .lineLimit(1)
+                .truncationMode(Workspace.forkBase(tab.title) != nil ? .middle : .tail)
+            if tab.agent == nil, let left = tab.chat?.reminderLeft {
+                ReminderLeft(text: left, story: StoryID.Titlebar.tabName)
+            } else {
+                ReminderMark(due: ChatReminders.due(tab), story: StoryID.Titlebar.tabName)
+            }
+        }
+            .background {
+                if tab.agent == nil, tab.chat?.reminder != nil {
+                    RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
+                }
+            }
             .padding(.leading, Space.sm)
-            .tip(tab.title)
+            // The whole of its room takes a right-click, not just the text.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tip([tab.title, tab.agent == nil ? ChatReminders.tip(tab.chat) : nil].compactMap { $0 }.joined(separator: "\n"))
+            // The chat's own menu, as its tab's.
+            .koreContextMenu("tab") { TabMenu.items(for: tab, in: workspace) }
             .storyID(StoryID.Titlebar.tabName)
     }
 }
@@ -1063,6 +1082,9 @@ private struct OverflowButton: View {
     let strip: TabStrip
     @ObservedObject var shown: Local<TabStrip.Shown>
     private var hidden: Int { strip.hidden(shown.value) }
+    /// The strip's tabs: a hidden one's reminder that came turns `»N` red.
+    let tabs: [ChatTab]
+    private var due: Bool { tabs.indices.contains { shown.value.hides($0) && ChatReminders.due(tabs[$0]) } }
     let isOpen: Bool
     let size: CGFloat
     let action: () -> Void
@@ -1072,7 +1094,7 @@ private struct OverflowButton: View {
         Button(action: action) {
             Text("»\(hidden)")
                 .font(Chrome.labelDigits)
-                .foregroundStyle(hovered.value || isOpen ? Theme.text : Theme.secondary)
+                .foregroundStyle(due ? Theme.danger : hovered.value || isOpen ? Theme.text : Theme.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .frame(width: Size.tabOverflow, height: size)
@@ -1085,6 +1107,7 @@ private struct OverflowButton: View {
         .accessibilityLabel(Text("Hidden tabs"))
         .accessibilityValue(Text("\(hidden)"))
         .background(Color.clear.storyMark(StoryID.Titlebar.hiddenCount(hidden)))
+        .background { if due { Color.clear.storyMark(StoryID.Titlebar.overflow.part(.reminder)) } }
     }
 }
 
@@ -1093,6 +1116,7 @@ private struct OverflowButton: View {
 /// Esc, a pick or a click anywhere else closes it, and that click still does what it was aimed at.
 private struct HiddenTabsList: View {
     let allTabs: [ChatTab]
+    let workspace: Workspace
     let files: FilesStore?
     @ObservedObject var shown: Local<TabStrip.Shown>
     /// A grouped tab's row carries its group's colour.
@@ -1162,10 +1186,13 @@ private struct HiddenTabsList: View {
             }
             .padding(.horizontal, Space.md)
             .frame(height: Size.Picker.row)
+            .background { if tab.agent == nil, tab.chat?.reminder != nil { Theme.reminderTint.allowsHitTesting(false) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .hoverFill(lit, Theme.Row.selected(.surface))
+        // The tab's own menu, as in the strip; over the chat the list covers.
+        .koreContextMenu("tab", modal: true) { TabMenu.items(for: tab, in: workspace) }
         .storyID(StoryID.Titlebar.hiddenTab(tab.id))
     }
 
@@ -1269,7 +1296,8 @@ private struct TabItem: View {
             return "\(tab.title)\n\(file.path)"
         }
         if tab.agent == nil, let imported = tab.chat?.imported { return "\(tab.title) · from \(imported.record.sourceProduct)" }
-        return tab.agent != nil ? "\(tab.title)\nSub-agent of “\(tab.chat?.title ?? "")”" : tab.title
+        if tab.agent != nil { return "\(tab.title)\nSub-agent of “\(tab.chat?.title ?? "")”" }
+        return [tab.title, ChatReminders.tip(tab.chat)].compactMap { $0 }.joined(separator: "\n")
     }
 
     /// When file tabs share a name, each shows the nearest folder that tells it apart from
@@ -1298,6 +1326,12 @@ private struct TabItem: View {
             isActive ? Theme.surface : (isSelected ? Theme.tabSelected : hovered.value ? Theme.tabHover : .clear),
             in: RoundedRectangle(cornerRadius: Radius.control)
         )
+        .background {
+            // A reminder on its chat: a slight red over its fill.
+            if tab.agent == nil, tab.chat?.reminder != nil {
+                RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
+            }
+        }
         .overlay {
             // Picked, not shown: a quiet edge besides the fill, lighter than the active tab.
             if isSelected && !isActive {
@@ -1322,10 +1356,7 @@ private struct TabItem: View {
         }
         .onHover { hovered.value = $0 }
         .tip(workspace.asking(tab) ? "Closing the tab stops its turn" : help)
-        .koreContextMenu("tab") {
-            let many = workspace.menuTabs(for: tab)
-            return many.count > 1 ? TabMenu.items(many, in: workspace, at: tab) : TabMenu.items(tab, in: workspace) { startRename() }
-        }
+        .koreContextMenu("tab") { TabMenu.items(for: tab, in: workspace) }
     }
 
     /// Closing a running chat's tab asks first, in the tab, as a command's Stop does: Cancel where
@@ -1468,15 +1499,6 @@ private struct TabItem: View {
         // Hidden on an inactive tab until hover: pressed by its action.
         .storyID(storyKey.part(.close), press: { workspace.requestClose(tab) })
     }
-
-    /// Kore's own question with the name in its field (`KoreAsk.name`), over this tab's window.
-    private func startRename() {
-        guard let chat = tab.chat else { return }
-        let window = workspace.window
-        Task { @MainActor in
-            if let name = await KoreAsk.name("Rename chat", current: tab.title, key: "rename-chat", in: window) { chat.rename(name) }
-        }
-    }
 }
 
 /// A title with the × over its end: it fades out before the ×'s glyph, clear under it. Masked
@@ -1551,6 +1573,13 @@ private struct TabMark: View {
     }
 
     var body: some View {
+        mark.overlay(alignment: .topTrailing) {
+            ReminderMark(due: ChatReminders.due(tab), story: story)
+                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+        }
+    }
+
+    @ViewBuilder private var mark: some View {
         if let file = tab.file {
             FileIconView(name: file.name, color: tint ?? (active ? Theme.text : Theme.secondary))
         } else if let chat = tab.chat {
@@ -1582,6 +1611,9 @@ private struct TabMark: View {
                 ProgressView().controlSize(.small).frame(width: Size.spinner, height: Size.spinner)
                     .colorMultiply(WorkingSpinner.tint(chat.provider, arsenal: chat.arsenal))
                     .storyMark(story.part(.working))
+            } else if tab.agent == nil, let left = chat.reminderLeft {
+                // A reminder still to come: its time left where the logo was.
+                ReminderLeft(text: left, story: story)
             } else {
                 ChatLogo(chat: chat, size: Size.logoTab, story: story)
             }
@@ -1884,13 +1916,31 @@ package enum TitleBarReach {
 
 @MainActor
 enum TabMenu {
+    /// A chat's right-click wherever it shows: its tab, the active chat's name before a narrow
+    /// strip, its row in `»N`'s list. With other tabs picked, what suits them all.
+    static func items(for tab: ChatTab, in workspace: Workspace) -> [OptionItem] {
+        let many = workspace.menuTabs(for: tab)
+        return many.count > 1 ? items(many, in: workspace, at: tab) : items(tab, in: workspace) { rename(tab, in: workspace) }
+    }
+
+    /// Kore's own question with the name in its field (`KoreAsk.name`), over the tab's window.
+    static func rename(_ tab: ChatTab, in workspace: Workspace) {
+        guard let chat = tab.chat else { return }
+        let window = workspace.window
+        Task { @MainActor in
+            if let name = await KoreAsk.name("Rename chat", current: tab.title, key: "rename-chat", in: window) { chat.rename(name) }
+        }
+    }
+
     /// The tab's right-click: the same for a box's chat as for a Mac's (its operations go to the
     /// box through the chat).
     static func items(_ tab: ChatTab, in workspace: Workspace, rename startRename: @escaping () -> Void) -> [OptionItem] {
         var items: [OptionItem] = []
         if tab.isPreview { items.append(OptionItem("Keep Open") { workspace.keep(tab) }) }
         items += [OptionItem("Rename…", enabled: tab.chat != nil && tab.agent == nil) { startRename() }]
-        if let chat = tab.chat, tab.agent == nil { items.append(Arsenal.shared.row(chat)) }
+        if let chat = tab.chat, tab.agent == nil {
+            items.append(Arsenal.shared.row(chat))
+        }
         // 1.10: a box chat comes here, a chat brought here goes back.
         items += ChatMirrorTabs.menuItems(tab, in: workspace)
         items += ChatMoving.menuItems(tab, in: workspace)
@@ -1913,11 +1963,16 @@ enum TabMenu {
         if groups.member[tab.id] != nil {
             items.append(OptionItem("Remove from Group") { workspace.removeFromGroup(tab) })
         } else {
-            items.append(OptionItem("Add to New Group") { workspace.editGroup(workspace.newGroup(with: tab)) })
+            items.append(OptionItem("Add to New Group") {
+                let made = workspace.newGroup(with: tab)
+                workspace.userTookOver([tab])
+                workspace.editGroup(made)
+            })
             if !groups.groups.isEmpty {
                 let into = groups.groups.map { group in
                     OptionItem(group.name.isEmpty ? group.color.rawValue.capitalized : group.name, tint: Theme.TabGroups.color(group.color)) {
                         workspace.add(tab, to: group.id)
+                        workspace.userTookOver([tab])
                     }
                 }
                 items.append(OptionItem("Add to Group", children: into))
@@ -1951,10 +2006,15 @@ enum TabMenu {
         if !items.isEmpty { items.append(.rule) }
         let n = many.count
         let groups = workspace.tabGroups
-        items.append(OptionItem("Group \(n) Tabs") { if let made = workspace.newGroup(with: many) { workspace.editGroup(made) } })
+        items.append(OptionItem("Group \(n) Tabs") {
+            let made = workspace.newGroup(with: many)
+            workspace.userTookOver(many)
+            if let made { workspace.editGroup(made) }
+        })
         let into = groups.groups.filter { group in !many.allSatisfy { groups.member[$0.id] == group.id } }.map { group in
             OptionItem(group.name.isEmpty ? group.color.rawValue.capitalized : group.name, tint: Theme.TabGroups.color(group.color)) {
                 workspace.add(many, to: group.id)
+                workspace.userTookOver(many)
             }
         }
         if !into.isEmpty { items.append(OptionItem("Add \(n) Tabs to Group", children: into)) }

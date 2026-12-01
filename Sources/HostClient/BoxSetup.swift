@@ -159,6 +159,8 @@ package enum BoxFix: Equatable, Sendable {
     case update
     /// The same while chats there are working (their turns end with the restart).
     case setUpAnyway, updateAnyway
+    /// Put this Mac's kore-host (the version) on a box that has a newer one: the owner's pick.
+    case updateOlder(String)
     /// Install the CLIs there and sign them in.
     case setUpAgents
     /// What's different from this Mac.
@@ -190,6 +192,7 @@ package enum BoxFix: Equatable, Sendable {
         case .update: "Update"
         case .setUpAnyway: "Set up anyway"
         case .updateAnyway: "Update anyway"
+        case .updateOlder(let version): "Put \(version) there"
         case .setUpAgents: "Set up agents"
         case .differences: "Fix"
         case .tryAgain: "Try again"

@@ -101,15 +101,19 @@ final class ArsenalReach: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
 
-            // Off: every tool listed all the same; a call says how the user turns it on.
+            // Off: every tool listed all the same; a call says how the user turns it on. The
+            // instructions say the one that works off: kore_remind on this chat.
             mcp(
                 [Self.initialize, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#, Self.call(3, "kore_new_chat", #"{"provider":"codex"}"#)],
                 "off: every tool, and a call says how to turn Arsenal on"
             ) { replies in
                 let tools = (AgentJSON.path(replies[2], "result", "tools") as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
                 let call = Self.text(replies[3])
-                return (AgentJSON.path(replies[1], "result", "instructions") as? String ?? "").contains("kore_new_chat")
-                    && tools.count == 28 && ["kore_new_chat", "kore_send", "kore_list_chats", "kore_read_chat", "kore_set_model", "kore_set_compact"].allSatisfy(tools.contains)
+                let instructions = AgentJSON.path(replies[1], "result", "instructions") as? String ?? ""
+                return instructions.contains("kore_new_chat") && instructions.contains("One works with it off: kore_remind on this chat")
+                    && tools.count == 31
+                    && ["kore_new_chat", "kore_send", "kore_list_chats", "kore_read_chat", "kore_set_model", "kore_set_compact", "kore_remind", "kore_remind_clear", "kore_reminders"]
+                        .allSatisfy(tools.contains)
                     && call.error && call.text.contains("Arsenal is off for this chat") && call.text.contains("⌥⌘K")
             },
 

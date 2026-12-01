@@ -193,9 +193,7 @@ extension Workspace {
             return no("fold, name and ungroup act on a group: name it.")
         }
         let place = ask.to.map { $0.trimmingCharacters(in: .whitespaces) }
-        if let place, !["start", "end"].contains(place.lowercased()), !place.lowercased().hasPrefix("before:"), !place.lowercased().hasPrefix("after:") {
-            return no("to is start, end, before:<tab or group> or after:<tab or group>.")
-        }
+        if let place, let refusal = Self.arsenalPlaceRefusal(place) { return no(refusal) }
         if let name = ask.name {
             let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty, !trimmed.hasPrefix("@"), trimmed.count <= Self.arsenalNameMax else { return no("A group's name: up to \(Self.arsenalNameMax) characters, not starting with @.") }
@@ -271,7 +269,7 @@ extension Workspace {
     /// The tabs (or else the group) moved to `place`; why not, when the place names nothing here.
     /// A tab keeps its group while it lands beside one of its tabs, joins one it lands inside,
     /// and otherwise leaves its own: as a drag decides.
-    private func arsenalPlace(_ place: String, moving: [ChatTab], group: UUID?) -> String? {
+    func arsenalPlace(_ place: String, moving: [ChatTab], group: UUID?) -> String? {
         let lower = place.lowercased()
         let leaving = Set(group.map { id in members(of: id).map(\.id) } ?? moving.map(\.id))
         let rest = tabs.filter { !leaving.contains($0.id) }

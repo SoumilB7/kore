@@ -1139,6 +1139,9 @@ package final class CodexBackend: ChatBackend {
     /// Rollbacks in the order asked (`rollback`).
     private let rollbacks = OneAtATime()
 
+    package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
+    package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
+
     private func revert(message id: String?, text: String) async throws -> (events: [ChatEvent], more: Bool) {
         try await start()
         guard let session, let thread = sessionId else { throw ForkError.notSaved }
@@ -1147,6 +1150,8 @@ package final class CodexBackend: ChatBackend {
         for terminal in work.terminals { _ = try? await session.terminate(process: terminal.process, in: terminal.owner.sub) }
         for child in work.children { try? await session.interrupt(thread: child.thread, turn: child.turn) }
         try await session.revert(thread, before: found.turn)
+        // The cut turns' files wait for a restore (`FileHistory`).
+        FileHistory.of(thread).cut(key: found.turn)
         let page = try await session.turns(of: thread, limit: Self.pageTurns)
         earlierFrom = page.earlier
         rollout = await session.rolloutPath.map(CodexRolloutReader.init)

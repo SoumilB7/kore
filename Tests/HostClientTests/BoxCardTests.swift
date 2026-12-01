@@ -220,8 +220,10 @@ struct BoxCardTests {
     }
 
     /// SSH that connects and never answers, its output held open by a child (a ProxyCommand) that
-    /// ignores the end: each action the person starts ends at its bound, with one plain line.
-    @Test func deadSSHEndsEveryActionFastAndSaysSo() async throws {
+    /// ignores the end: each action the person starts ends at its bound, with one plain line. Both
+    /// never end by themselves, so an action that waited for either would hang (the time limit);
+    /// no wall-clock bound, which a busy Mac broke (0.3.11 gate: 7 s at load ~100).
+    @Test(.timeLimit(.minutes(1))) func deadSSHEndsEveryActionFastAndSaysSo() async throws {
         // Its own name: another test's live link to "mybox" would word it as connected.
         let alias = "dead-ssh-box"
         let fake = try FakeSSH()
@@ -246,23 +248,29 @@ struct BoxCardTests {
         _ = try await list.look(alias).get()
         limits.shell.quick = .milliseconds(500)
         limits.shell.reach = .milliseconds(500)
-        let bounded = limits.shell
-        try ssh("(trap '' TERM HUP; sleep 20) &\ntrap '' TERM\nsleep 20\n")
-        let dead = BoxSetup.Failure(message: "Can't reach \(alias)", fix: .tryAgain)
-        func timed(_ what: String, _ action: () async -> BoxSetup.Failure?) async {
-            let started = ContinuousClock.now
-            let why = await action()
-            let took = ContinuousClock.now - started
-            #expect(why == dead, "\(what): \(String(describing: why))")
-            #expect(took < .seconds(6), "\(what) took \(took)")
+        // Each run's holder of the output: its pid, ended by the test alone (it outlives the time limit).
+        let holders = fake.root.appendingPathComponent("holders")
+        func held() -> [pid_t] {
+            ((try? String(contentsOf: holders, encoding: .utf8)) ?? "").split(whereSeparator: \.isNewline).compactMap { pid_t($0) }
         }
-        await timed("Check again") { if case .failure(let why) = await list.look(alias) { why } else { nil } }
-        await timed("agent install") { await list.install(.codex, on: alias) }
-        await timed("git identity") { await list.setGitIdentity(name: "a", email: "b@c", on: alias) }
-        let started = ContinuousClock.now
-        let scanned = await BoxHostKey.scan(alias, shell: bounded)
-        #expect(scanned == nil)
-        #expect(ContinuousClock.now - started < .seconds(6))
+        defer { for pid in held() { kill(pid, SIGKILL) } }
+        try ssh("(trap '' TERM HUP; exec sleep 120) &\necho $! >> '\(holders.path)'\ntrap '' TERM\nexec sleep 120\n")
+        let dead = BoxSetup.Failure(message: "Can't reach \(alias)", fix: .tryAgain)
+        func bounded(_ what: String, _ action: () async -> Bool) async {
+            let before = held().count
+            #expect(await action(), "\(what)")
+            // It ended while its output was still held open: by its bound, not the holder's end.
+            let now = held()
+            #expect(now.dropFirst(before).allSatisfy { kill($0, 0) == 0 }, "\(what) waited for its output to close")
+        }
+        func said(_ what: String, _ why: BoxSetup.Failure?) -> Bool {
+            if why != dead { Issue.record("\(what): \(String(describing: why))") }
+            return why == dead
+        }
+        await bounded("Check again") { said("Check again", { if case .failure(let why) = $0 { why } else { nil } }(await list.look(alias))) }
+        await bounded("agent install") { said("agent install", await list.install(.codex, on: alias)) }
+        await bounded("git identity") { said("git identity", await list.setGitIdentity(name: "a", email: "b@c", on: alias)) }
+        await bounded("host key scan") { await BoxHostKey.scan(alias, shell: limits.shell) == nil }
     }
 
     // MARK: 6 · The count

@@ -443,7 +443,7 @@ public enum CLIExecutable {
 
         let reading = out.fileHandleForReading
         reading.readabilityHandler = { handle in
-            let data = handle.availableData
+            guard let data = handle.readNow().chunk else { return }
             if data.isEmpty || answer.take(data) { answer.finish() }
         }
         await answer.wait()

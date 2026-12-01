@@ -20,6 +20,16 @@ package enum AgentTools {
     /// Own's tools: this chat, or with Drive another chat it reaches.
     static let ownChatArg = ("chat", "string", "Default: this chat. With Act unlimited, another chat at or below this chat's mode (title, short id).")
 
+    /// The chat a reminder is for: Own's reach, and Act device's for another device's chat.
+    static let remindChatArg = (
+        "chat", "string", "Default: this chat (works with Arsenal off). With Act unlimited, another chat at or below this chat's mode (title, short id); a chat on another device needs Act device."
+    )
+
+    /// A message's sender told once that chat's work on it ends, unless false (`arsenalReportDone`).
+    static let reportArg = (
+        "report", "boolean",
+        "false: no message from Kore once that chat finishes this one (default: one, when its work on it ends, if nothing was sent to it after)."
+    )
     /// A tab made or opened without coming to the front (`--silent`).
     static let silentArg = (
         "silent", "boolean",
@@ -33,6 +43,9 @@ package enum AgentTools {
 
     /// The tab a chat opens, put in a group of its window (the owner via Kore-main, 2026-11-24).
     static let groupArg = ("group", "string", "Put its tab in this tab group, joined or made.")
+
+    /// Where a tab a chat opens goes (the owner via Kore-main, 2026-11-30): beside the chat by default.
+    static let toArg = ("to", "string", "Where its tab goes: start, end, before:<tab|group> or after:<tab|group> (default: beside this chat).")
 
     /// A chat on a box opens its new chats on that box, in its folder; `place` opens one on the Mac.
     static let placeArg = ("place", "string", "box (default: this chat's box and folder) or mac (a Kore window on the Mac).")
@@ -53,7 +66,7 @@ package enum AgentTools {
         Tool(name: "kore_caps", command: "agent.caps", description: "The Kore commands this caller's access allows.", args: [], required: []),
         Tool(
             name: "kore_list_chats", command: "chats.list",
-            description: "List the chats open in Kore (its tabs): id, title, CLI, folder, state (working, idle, needs-you), mode, model, waiting cards; and each window's tab order, front tab and tab groups.",
+            description: "List the chats open in Kore (its tabs): id, title, CLI, folder, state (working, idle, needs-you), mode, model, waiting cards, the chat that opened it (openedBy; mine: this one did); and each window's tab order, front tab and tab groups.",
             args: [("window", "string", "Only this window.")], required: []),
         Tool(
             name: "kore_show_chat", command: "chat.show", description: "One chat in detail: state, model, effort, context use, waiting cards.",
@@ -74,6 +87,9 @@ package enum AgentTools {
                 ("folder", "string", "The window's folder (default: this chat's window; another open folder's with Act unlimited)."), ("query", "string", "Words the title holds."),
                 ("archived", "boolean", "Archived chats instead."), ("offset", "integer", "Skip this many (pages of 50)."),
             ], required: []),
+        Tool(
+            name: "kore_reminders", command: "reminders.list",
+            description: "The open chats' reminders: when, what for, and who set it (a chat, or the user). With Arsenal off, this chat's only.", args: [], required: []),
         Tool(
             name: "kore_options", command: "chat.options",
             description: "A chat's models, efforts and modes, and which modes it may lower to (Act limited; another chat with Act unlimited).", args: [ownChatArg], required: []),
@@ -96,16 +112,28 @@ package enum AgentTools {
             name: "kore_set_compact", command: "chat.autocompact",
             description: "Set a chat's auto-compact point, as its context wheel does: this chat (Act limited), or another it reaches (Act unlimited).",
             args: [ownChatArg, ("point", "string", "50, 60, 70, 80 or 90 (percent of the context), or off.")], required: ["point"]),
+        Tool(
+            name: "kore_remind", command: "chat.remind",
+            description: "Set a chat's reminder (a timer): when it's due, its tab shows a dot for the user to come and check it. Nothing is sent to the chat and no agent wakes. When the user asks for a timer on this chat, pick when from your own ETA for the work: the time you expect it to need them next. One per chat: a new one replaces the one an agent set; the user's own stays. 1 min to 7 days off. This chat at any tier, Arsenal off too; another it reaches (Act unlimited); one on another device (Act device).",
+            args: [
+                remindChatArg, ("after", "string", "How long from now: 45m, 2h, 1h30m, 1d."),
+                ("at", "string", "Or when: a time on this Mac's clock (17:30, 5pm: the next one), or an ISO time (2026-12-01T09:00)."),
+                ("note", "string", "What it's for, one line (200 characters at most); its tip shows it."),
+            ], required: []),
+        Tool(
+            name: "kore_remind_clear", command: "chat.unremind",
+            description: "Clear the reminder an agent set on a chat; the user's own stays. This chat at any tier, Arsenal off too; another it reaches (Act unlimited); one on another device (Act device).",
+            args: [remindChatArg], required: []),
         Tool(name: "kore_compact", command: "chat.compact", description: "Compact this chat once the current turn ends, or another it reaches with Act unlimited (Act limited).", args: [ownChatArg], required: []),
         Tool(
             name: "kore_new_chat", command: "chat.new",
-            description: "Open a new chat in a new Kore tab, in front, in this window (or another folder's with folder), and send it a first message if given. Use when the user asks for another tab, chat or agent. It starts at this chat's mode or lower, with its own Arsenal off. Returns its short id for kore_send. silent: true when the user won't watch it now (Act unlimited; folder: Act device).",
+            description: "Open a new chat in a new Kore tab, in front, beside this chat in this window (or another folder's with folder), and send it a first message if given. Use when the user asks for another tab, chat or agent. It starts at this chat's mode or lower, with its own Arsenal off. Returns its short id for kore_send. It's yours to tidy: reuse it while idle, close it once done. silent: true when the user won't watch it now (Act unlimited; folder: Act device).",
             args: [
                 ("provider", "string", "claude or codex (default: this chat's)."),
                 ("model", "string", "A model the CLI lists, by id or name, written loosely (\"gpt 6 sol\" is gpt-6-sol). Default: the CLI's."),
                 ("mode", "string", "A mode at or below this chat's (default: the CLI's usual one, capped)."), ("text", "string", "The first message."),
                 ("folder", "string", "Another folder's window, opened if none is: an existing folder on this chat's device (~ and links resolved), or device:path on a connected box Kore has (Act device)."),
-                silentArg, groupArg,
+                silentArg, groupArg, toArg, reportArg,
             ], required: []),
         Tool(
             name: "kore_fork", command: "chat.fork",
@@ -115,7 +143,7 @@ package enum AgentTools {
                 ("at", "string", "Fork before this user message: -N for the Nth from the end (-1 the last, as the chat's message scroller counts), its row id (kore_read_chat) or its text. Default: after the last answer."),
                 ("provider", "string", "claude or codex: fork into the other CLI, carrying the whole conversation (no at). Default: the chat's own."),
                 ("model", "string", "A model the fork's CLI lists (default: the chat's, or that CLI's usual)."), ("text", "string", "A message to send the fork."),
-                groupArg,
+                groupArg, toArg,
             ], required: ["chat"]),
         Tool(
             name: "kore_wait", command: "chat.wait",
@@ -131,17 +159,17 @@ package enum AgentTools {
                 ("chat", "string", "The chat: its title (any part only it has), its short id, its CLI session id (or the start of it), or a past chat's id from kore_history."),
                 ("text", "string", "The message. A \"/\" command that chat's CLI has goes too, except sign-in, account, permission and settings ones (mode and model: their own tools); never a \"!\" line."),
                 ("folder", "string", "Look only in this folder's window, as kore_history names one (default: open chats anywhere, then this chat's window's History). Past chats wake only in this chat's own folder."),
-                silentArg,
+                silentArg, reportArg,
             ], required: ["chat", "text"]),
         Tool(name: "kore_stop", command: "chat.stop", description: "Stop another chat's turn (Act unlimited).", args: [chatArg], required: ["chat"]),
         Tool(
             name: "kore_open_chat", command: "chat.open",
             description: "Open a past chat (kore_history lists them) in a tab, in front, as History opens it; its tab if it's open already. silent: true when the user won't watch it now (Act unlimited).",
-            args: [("session", "string", "Its session id, or the start of it."), ("folder", "string", "Its folder (default: this chat's window)."), silentArg, groupArg],
+            args: [("session", "string", "Its session id, or the start of it."), ("folder", "string", "Its folder (default: this chat's window)."), silentArg, groupArg, toArg],
             required: ["session"]),
         Tool(
             name: "kore_close", command: "chat.close",
-            description: "Close another chat as its tab's close does; History keeps it, and kore_open_chat brings it back. By its id only (short or full), never a title. Refused while it works or anything in it would be lost (Act unlimited).",
+            description: "Close another chat as its tab's close does: the tabs you opened, once done. History keeps it, and kore_open_chat brings it back. By its id only (short or full), never a title. Refused while it works or anything in it would be lost (Act unlimited).",
             args: [("chat", "string", "Its short id (kore_list_chats) or full id.")], required: ["chat"]),
         Tool(
             name: "kore_ask", command: "chat.ask",
@@ -184,7 +212,14 @@ package enum AgentTools {
         Kore's own controls, for when the user asks for something in Kore: open a tab with a new claude or codex \
         chat (kore_new_chat), message another chat (kore_send), list and read chats, change this chat's model. \
         They act only while the user has Arsenal on for this chat; a tool says so when it's off. \
-        kore_new_chat, kore_open_chat and kore_send take silent: \(silentGuide) Several opened together can share a tab group (group).
+        One works with it off: kore_remind on this chat, a timer for the user to come back to it. \
+        kore_new_chat, kore_open_chat and kore_send take silent: \(silentGuide)
+        Tabs: the tabs you open are yours to keep tidy, like sub-agents. Read the windows in kore_list_chats first; open in this \
+        window unless the work belongs to another folder's. One chat: no group, it opens beside you. Several for one task: one \
+        group named for the task (group). Join a group only if it's yours and the same work; never move, regroup or close the \
+        user's tabs or groups unless they asked. Reuse an idle tab you opened (kore_send) before opening another. Once its work \
+        is done and you have its answer (Kore's done note says so), close it (kore_close); keep it only if the user should \
+        read it, and say so. Fold your group while it waits; close its tabs when the task ends.
         """
 
     /// The tier each command needs, lowest first: wire ids (`tierName` names them).
@@ -193,6 +228,10 @@ package enum AgentTools {
         if ownCommands.contains(command) || command == "tabs.arrange" { return "own" }
         return "watch"
     }
+
+    /// A reminder's: the chat's own at any tier, another's at Act unlimited; always the Mac's to
+    /// answer, where the dot shows (a box only passes them on).
+    package static let remindCommands = ["chat.remind", "chat.unremind"]
 
     package static let ownCommands = ["chat.options", "chat.rename", "chat.model", "chat.effort", "chat.fast", "chat.mode", "chat.compact", "chat.autocompact"]
 
@@ -241,7 +280,7 @@ package enum AgentTools {
     /// the chat this runs in unless one is named.
     package static func arguments(_ tool: Tool, _ given: Object) -> Object {
         var args = given.filter { key, _ in tool.args.contains { $0.0 == key } }
-        if ownCommands.contains(tool.command) { args["chat"] = args["chat"] ?? "." }
+        if ownCommands.contains(tool.command) || remindCommands.contains(tool.command) { args["chat"] = args["chat"] ?? "." }
         // A point given as a number (50) is the same as "50".
         if let point = args["point"] as? NSNumber { args["point"] = point.stringValue }
         return args

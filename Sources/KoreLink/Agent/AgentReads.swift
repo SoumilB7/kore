@@ -35,13 +35,18 @@ enum AgentReads {
     }
 
     /// The open chats a caller may read, window by window, tab order: those in the folder of the
-    /// caller's own chat, and those whose own access is above Off. A caller outside Kore's chats
-    /// has no folder, so only the second.
+    /// caller's own chat, those it opened (or its chats did) in another folder's window, a box's
+    /// too (`kore new --folder`: its Arsenal is off, but it's the caller's to follow; they were
+    /// in no list, 2026-11-29), and those whose own access is above Off. A caller outside Kore's
+    /// chats has no folder and opened none, so only the last.
     static func readable(own: String?) -> [Chat] {
-        let home = own.flatMap { chatsByID()[$0] }.flatMap(workspace(of:))?.folder.standardizedFileURL.path
+        let caller = own.flatMap { chatsByID()[$0] }
+        let home = caller.flatMap(workspace(of:))?.folder.standardizedFileURL.path
         return workspaces().flatMap { w -> [Chat] in
             let same = w.folder.standardizedFileURL.path == home
-            return LinkSnapshot.chats(w).filter { same || AgentGrants.tier(chat: $0.id.uuidString) != .off }
+            return LinkSnapshot.chats(w).filter { chat in
+                same || AgentGrants.tier(chat: chat.id.uuidString) != .off || caller.map { chat !== $0 && chat.arsenalStarted(by: $0) } == true
+            }
         }
     }
 
@@ -57,8 +62,10 @@ enum AgentReads {
         }
     }
 
-    static func chat(_ chat: Chat, in workspace: Workspace?, own: String?) -> AgentChat {
+    static func chat(_ chat: Chat, in workspace: Workspace?, own: String?, openers: Openers? = nil) -> AgentChat {
         let id = chat.id.uuidString
+        let openers = openers ?? Openers(own: own)
+        let opener = chat.opener?.by
         let mode = chat.provider.modes.first { $0.id == chat.controls.mode }
         let folder = workspace?.folder ?? chat.folder
         return AgentChat(
@@ -67,15 +74,29 @@ enum AgentReads {
             window: folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
             queued: chat.queuedCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
-            alwaysAllowed: chat.alwaysAllowed ? true : nil)
+            alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
+            mine: opener != nil && opener == openers.caller ? true : nil)
+    }
+
+    /// Who opened what, for `chats.list`: each open chat's short id by its opener key, and the
+    /// caller's key (`Workspace.openerKey`).
+    struct Openers {
+        var shorts: [String: String] = [:]
+        var caller: String?
+
+        @MainActor init(own: String?) {
+            for chat in AgentReads.chatsByID().values { shorts[Workspace.openerKey(chat)] = AgentReads.short(chat.id.uuidString) }
+            caller = own.flatMap { AgentReads.chatsByID()[$0] }.map(Workspace.openerKey)
+        }
     }
 
     /// Every chat this caller may read, window by window, tab order; `scope`: one window's.
     static func chats(own: String?, scope: String? = nil) -> [AgentChat] {
-        readable(own: own).compactMap { chat in
+        let openers = Openers(own: own)
+        return readable(own: own).compactMap { chat in
             let window = workspace(of: chat)
             guard window.map({ named($0, scope) }) ?? (scope == nil) else { return nil }
-            return Self.chat(chat, in: window, own: own)
+            return Self.chat(chat, in: window, own: own, openers: openers)
         }
     }
 
@@ -111,6 +132,20 @@ enum AgentReads {
         return AgentChatDetail(
             chat: self.chat(chat, in: workspace, own: own), session: chat.sessionId, effort: chat.linkControlState.effort, context: context,
             rows: chat.transcript.entries.count, pending: cards(chat))
+    }
+
+    /// A chat's reminder, if it has one, as `reminders.list` gives it.
+    static func reminder(_ chat: Chat) -> AgentReminders.Reminder? {
+        guard let r = chat.reminder else { return nil }
+        let id = chat.id.uuidString
+        let now = chat.reminders.clock.now
+        let by: String? = switch r.setBy {
+        case .user: nil
+        case .chat(let name): name
+        }
+        return AgentReminders.Reminder(
+            chat: id, short: short(id), title: title(chat.title), at: ISO8601DateFormatter().string(from: r.at),
+            shown: Chat.remindShown(r.at, now: now), due: chat.reminderDue ? "due" : Chat.remindIn(r.at, now: now), note: r.note, by: by)
     }
 
     static func cards(_ chat: Chat) -> [AgentCard] {

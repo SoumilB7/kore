@@ -672,6 +672,10 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         return (value.events ?? [], value.more ?? false)
     }
 
+    /// The box plans and restores its own files (`HostStream`'s `restoreFiles`).
+    package func restorePlan() async -> FileRestorePlan? { (try? await call(.restoreFiles(apply: false)))?.restore }
+    package func restoreFiles() async -> FileRestorePlan? { (try? await call(.restoreFiles(apply: true)))?.restore }
+
     package func earlier() async -> (events: [ChatEvent], more: Bool)? { page(try? await call(.earlier(turns: nil))) }
     package func earlier(turns: Int) async -> (events: [ChatEvent], more: Bool)? { page(try? await call(.earlier(turns: turns))) }
 

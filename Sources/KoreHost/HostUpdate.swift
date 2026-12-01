@@ -132,6 +132,38 @@ package struct HostUpdate {
         return .updated(from: current, to: manifest.version)
     }
 
+    /// Beside the binary: the one a pushed build replaced, for a hand rollback.
+    package var previous: URL { target.deletingLastPathComponent().appendingPathComponent(target.lastPathComponent + ".prev") }
+
+    /// A full-grant Mac's own build (`host.update.push`), unsigned: its bytes must be what the
+    /// Mac said (`sha256`), it mustn't be older than this one unless `downgrade`, and it must run
+    /// here saying `want` before it replaces anything. The one it replaces stays as `previous`.
+    /// Nothing changes on a failure.
+    package func applyUnsigned(_ file: URL, want: String, sha256: String, downgrade: Bool) throws -> Outcome {
+        guard try ReleaseManifest.sha256(file) == sha256.lowercased() else { throw ReleaseError.mismatch(file.lastPathComponent) }
+        if !downgrade, ReleaseManifest.newer(current, than: want) { throw ReleaseError.downgrade(want, current) }
+        let staged = target.deletingLastPathComponent().appendingPathComponent(".kore-host.new-\(getpid())")
+        try? FileManager.default.removeItem(at: staged)
+        do {
+            if file.pathExtension == "xz" {
+                try unpack(file, staged)
+            } else {
+                try FileManager.default.copyItem(at: file, to: staged)
+            }
+            guard chmod(staged.path, 0o755) == 0 else { throw HostUpdateError.failed("chmod", String(cString: strerror(errno))) }
+            // It runs here, and says it's the build it was said to be, before anything is replaced.
+            let said = run([staged.path, "--version"])
+            guard said.ok, said.output.hasPrefix("kore-host \(want) ") else { throw ReleaseError.wrongBinary(said.lastLine) }
+            try? FileManager.default.removeItem(at: previous)
+            if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.copyItem(at: target, to: previous) }
+            guard rename(staged.path, target.path) == 0 else { throw HostUpdateError.failed("rename", String(cString: strerror(errno))) }
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+        return .updated(from: current, to: want)
+    }
+
     /// The latest release's `SHA256SUMS`, its `.sig` and this platform's asset, into `folder`
     /// (`KORE_RELEASE_URL` in place of GitHub's). The asset's file.
     package func download(into folder: URL, from base: String = ProcessInfo.processInfo.environment["KORE_RELEASE_URL"] ?? HostUpdate.latest) throws -> URL {
@@ -147,10 +179,25 @@ package struct HostUpdate {
     /// older release keeps its old rules otherwise) and restarted; an on-demand daemon stops and
     /// starts on the new one when Kore connects. The lines to print.
     package static func restart(
-        paths: HostPaths, home: URL, executable: String = HostService.executable(), user: String = HostService.user(), run: HostRunner = HostService.system
+        paths: HostPaths, home: URL, executable: String = HostService.executable(), user: String = HostService.user(), run: HostRunner = HostService.system,
+        environment: [String: String] = ProcessInfo.processInfo.environment, signal: (pid_t) -> Bool = { kill($0, SIGTERM) == 0 }
     ) -> String {
         // The running daemon tells its links it's coming straight back.
         if HostLock.held(paths.lock) { try? HostPaths.privateFile(Data(), to: paths.restarting) }
+        if byExit(paths: paths, home: home, environment: environment) {
+            // From inside the unit (the daemon's own update or upgrade): `systemctl restart` here
+            // waits on a stop that waits on this very process, until systemd's SIGKILL 90 s on
+            // (0.3.10b U5). The unit is written again and reloaded, and the daemon exits:
+            // `Restart=always` starts the new binary 2 s later.
+            let lines: [String]
+            do {
+                lines = try HostService.install(executable: executable, home: home, user: user, restart: false, run: run)
+            } catch {
+                return "restart it: kore-host install-service (\(error))"
+            }
+            guard let pid = daemonPid(paths), signal(pid) else { return "restart it: systemctl --user restart kore-host" }
+            return (lines + ["kore-host restarts on the new one (its service starts it again)"]).joined(separator: "\n")
+        }
         switch HostService.installed(paths) {
         case nil, .systemd?:
             if FileManager.default.fileExists(atPath: HostService.unitFile(home: home).path) {
@@ -173,6 +220,20 @@ package struct HostUpdate {
             HostService.stopOnDemand(paths)
             return "kore-host stopped: it starts on the new one when Kore connects"
         }
+    }
+
+    /// Whether this process runs inside kore-host's own systemd unit (spawned by its daemon: its
+    /// `INVOCATION_ID`), with the daemon running and the unit there: then a restart is the
+    /// daemon's exit, never `systemctl restart` from within.
+    package static func byExit(paths: HostPaths, home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        let kind = HostService.installed(paths)
+        guard environment["INVOCATION_ID"] != nil, kind == nil || kind == .systemd else { return false }
+        return HostLock.held(paths.lock) && FileManager.default.fileExists(atPath: HostService.unitFile(home: home).path)
+    }
+
+    /// The running daemon's pid, as it wrote it.
+    static func daemonPid(_ paths: HostPaths) -> pid_t? {
+        (try? String(contentsOf: paths.pid, encoding: .utf8)).flatMap { pid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.flatMap { $0 > 1 ? $0 : nil }
     }
 
     /// `xz -dc`, its output straight into the file.

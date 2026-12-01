@@ -11,6 +11,12 @@ extension LinkClient {
             return
         }
         guard let control = current(), let holder else { return }
+        // A terminal is a shell on the box: from a Mac with full control only, never a phone.
+        if isPhone, ask.isPty {
+            denied(type)
+            if let id = ask.id { sendRaw(StreamWire.encode(PtyResult.refused(id, .deniedControl, "Terminals open from a Mac with full control."))) }
+            return
+        }
         if case .deny(let code, let message) = LinkPolicy.checkBox(ask, control: control == .full ? .full : .standard) {
             if code == .deniedControl { denied(type) }
             if let id = ask.id { sendRaw(StreamWire.encode(PtyResult.refused(id, code, message))) }

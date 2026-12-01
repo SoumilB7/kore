@@ -13,6 +13,10 @@ package final class NetListener: Sendable {
         env["KORE_NET_PORT"].flatMap(UInt16.init).flatMap { $0 == 0 ? nil : $0 } ?? port
     }
 
+    /// kore-tailnet listens on and dials Kore's port only (KoreNet carries Kore's traffic, owner
+    /// 0.3.10b): a test daemon's own port is handed to it (`-port`); 47470 needs nothing.
+    package static func helperArguments(_ port: UInt16) -> [String] { port == Self.port ? [] : ["-port", "\(port)"] }
+
     /// The Mac's phones port: `configured()` in debug builds, always `port` in release.
     package static var macPort: UInt16 {
         #if DEBUG

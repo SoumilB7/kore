@@ -6,6 +6,7 @@ import KoreTrust
 import LinkProtocol
 import Tailnet
 import Testing
+import KoreTestDefaults
 
 @testable import KoreLink
 @testable import KoreUI
@@ -113,8 +114,11 @@ final class World {
     /// Each step's name and how long it took (wall).
     private(set) var steps: [(String, Duration)] = []
 
-    init(_ name: String) {
+    init(_ name: String, windows: Bool = false) {
         self.name = name
+        // Kore's settings in this process's own domain (`KoreTestDefaults`), never one another test
+        // process shares: `cleanDefaults` empties only this world's.
+        precondition(String(cString: kore_test_defaults()).hasPrefix("kore-tests-"), "the test process's defaults are shared")
         Self.cleanDefaults()
         root = scratch(String(name.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(8)))
         clock = VirtualClock(pulse: pulse)
@@ -122,7 +126,7 @@ final class World {
         net = SharedTailnet { pulse.beat() }
         // The boxes' work off the main thread (status reads, WhoIs, the tailnet's choice), counted.
         HostNet.counting = { $0 ? pulse.began() : pulse.ended() }
-        mac = MacNode(root: root.appendingPathComponent("mac"), net: net, pulse: pulse, clock: clock)
+        mac = MacNode(root: root.appendingPathComponent("mac"), net: net, pulse: pulse, clock: clock, feedsWindows: windows)
         mac.launch()
     }
 

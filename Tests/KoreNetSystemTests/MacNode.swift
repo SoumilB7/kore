@@ -13,9 +13,9 @@ import Tailnet
 
 /// The boxes' SSH ends by alias, for the Mac's `upgradeDial` (read off the main actor), routed
 /// as ssh is: each alias's host (`ssh -G`) is a LAN or public address (`lan`: reachable while the
-/// box is) or a tailnet address, reachable while this Mac has a route there (installed
-/// Tailscale running, or Kore's own: `SSHTailnetRoute`'s `kore-tailnet nc`) and that node is
-/// online; a box's own userspace node takes SSH too (`OwnSSHForward`).
+/// box is) or a tailnet address, reachable while installed Tailscale runs here and that node is
+/// online. Never over Kore's own tailnet, and never to a box's Kore node (`<alias>-kore`): KoreNet
+/// carries Kore's traffic only (owner, 0.3.10b), its node answers 47470 alone.
 final class SSHRoutes: Sendable {
     static let lan = "lan"
     private let routes = Mutex<[String: InProcessAttach]>([:])
@@ -38,7 +38,7 @@ final class SSHRoutes: Sendable {
     func routable(_ host: String) -> Bool {
         guard host != Self.lan else { return true }
         guard macRoutes(), let node = net.node(host) else { return false }
-        return node.online && !node.dark && node.kind == .box
+        return node.online && !node.dark && node.kind == .box && !node.name.hasSuffix("-kore")
     }
 
     func reachable(_ alias: String) -> Bool { routable(host(alias)) && routes.withLock({ $0[alias] })?.reachable.withLock({ $0 }) != false }
@@ -111,8 +111,13 @@ final class MacNode {
     private var paths: PathChanges?
     private var interfaces = 0
 
-    init(root: URL, net: SharedTailnet, pulse: Pulse, clock: VirtualClock) {
+    /// Its link feed reads this process's Kore windows (`LinkSnapshot`, with Kore's taps) rather
+    /// than none: the window cases' phone sees them and acts on them.
+    let feedsWindows: Bool
+
+    init(root: URL, net: SharedTailnet, pulse: Pulse, clock: VirtualClock, feedsWindows: Bool = false) {
         self.root = root
+        self.feedsWindows = feedsWindows
         support = root.appendingPathComponent("Kore", isDirectory: true)
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         self.net = net
@@ -121,9 +126,8 @@ final class MacNode {
         let app = TailscaleApp()
         self.app = app
         let ip = "100.64.0.1"
-        // A route to tailnet addresses: installed Tailscale running, or Kore's own (its node up).
-        let ownIP = "100.64.0.250"
-        ssh = SSHRoutes(net: net) { (app.present && net.node(ip)?.state == .running) || net.node(ownIP)?.state == .running }
+        // A route to tailnet addresses: installed Tailscale running (never Kore's own).
+        ssh = SSHRoutes(net: net) { app.present && net.node(ip)?.state == .running }
         net.add(SharedTailnet.Node(name: "macbook", kind: .mac, ip: installedIP, nodeKey: installedKey, bindIP: installedIP))
     }
 
@@ -205,8 +209,16 @@ final class MacNode {
         // time (its pre-auth limit of 3 a minute per address counts the world's minutes).
         let base = Date(timeIntervalSince1970: 1_800_000_000)
         MacNetSwitch.install()
-        macNet = MacNetSwitch.follow(switcher, feed: LinkFeed(source: EmptySource(), taps: false), asks: asks) {
+        macNet = MacNetSwitch.follow(switcher, feed: feedsWindows ? LinkFeed(source: WindowsSource(), taps: true) : LinkFeed(source: EmptySource(), taps: false), asks: asks) {
             base.addingTimeInterval(Double(clock.nowMS) / 1000)
+        }
+        // Its feed's tick at once on the main queue, which the world drains, rather than on a
+        // run-loop timer the test's main thread never runs.
+        if feedsWindows {
+            let feed = macNet.feed
+            feed.onScheduled = { [weak feed] in
+                DispatchQueue.main.async { MainActor.assumeIsolated { if feed?.due == true { feed?.tick() } } }
+            }
         }
         // Traced (KNS_DEBUG): box links' catch-ups and the holds for a push.
         let catchUp = HostConnection.devicesCatchUp

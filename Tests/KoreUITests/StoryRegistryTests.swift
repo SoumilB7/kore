@@ -10,6 +10,8 @@ struct StoryRegistryTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
+        window.animationBehavior = .none
         // Ordered in, off every screen: only a shown window's elements answer.
         window.orderFront(nil)
         return window
@@ -47,6 +49,8 @@ struct StoryRegistryTests {
     @Test func aClosedWindowsEntryDoesNotAnswer() {
         let closed = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         closed.isReleasedWhenClosed = false
+        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
+        closed.animationBehavior = .none
         closed.orderFront(nil)
         let stale = NSView(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
         closed.contentView?.addSubview(stale)

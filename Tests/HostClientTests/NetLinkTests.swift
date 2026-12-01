@@ -5,7 +5,7 @@ import KoreNet
 import KoreTrust
 import LinkProtocol
 import Synchronization
-import Tailnet
+@testable import Tailnet
 import Testing
 import src
 
@@ -480,6 +480,174 @@ struct NetLinkTests {
         connection.release()
         await local.busEnded.next()
         #expect(local.buses == 0 && !switcher.busHeld)
+        switcher.set(false)
+    }
+
+    /// 0.3.10b (L4/K1, the owner too): after KoreNet off and on, a status read said Running before
+    /// the bus did, so a waiting link never heard of it and sat until Devices opened. The tailnet
+    /// running, said by the bus whatever was known before, redials every link that waits.
+    @Test func theTailnetRunningRedialsAWaitingLinkWhateverWasKnownBefore() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = suite()
+        let local = FakeTailnet()
+        let directory = NodeDirectory(defaults: defaults)
+        directory.upsert(.init(device: UUID(), name: "box-1", ssh: "peer-box", nodeKey: "nodekey:peer", identityKey: Data([1])))
+        let clock = VirtualClock()
+        let dials = Dials()
+        let mine = Box<[HostConnection]>([])
+        let (switcher, settled) = netSwitch(defaults, root: root, directory: directory, connections: { mine.value }) {
+            fakeEnv(.state(.running), local: local, root: root, defaults: defaults, calls: EnvCalls())
+        }
+        switcher.set(true)
+        await settled.next { $0 == "chose" }
+        let connection = link("peer-box", router: FakeRouter(), dials: dials, clock: clock, root: root)
+        connection.router = switcher
+        mine.value = [connection]
+        let up = links(connection)
+        connection.retain()
+        let first = await dials.next()
+        await welcome112(first)
+        #expect(await up.next())
+        first.close()
+        #expect(await up.next() == false)
+        // Waiting its backoff: Running again (already known as Running) dials it now.
+        await clock.pending(Self.backoff[0])
+        local.push(.state(.running))
+        #expect(await until(5) { dials.hosts.count == 2 }, "Running didn't redial the waiting link")
+        // A whole status that says Running does too.
+        guard dials.hosts.count == 2 else { return connection.release() }
+        dials.hosts[1].close()
+        await clock.pending(Self.backoff[0])
+        var running = local.held.withLock { $0.status }
+        running.backendState = .running
+        local.push(.status(running))
+        #expect(await until(5) { dials.hosts.count == 3 }, "a Running status didn't redial the waiting link")
+        connection.release()
+        switcher.set(false)
+    }
+
+    /// 0.3.10b (L4, live): after KoreNet off and on, Kore's own tailnet ran before its netmap named
+    /// the box (its read said Running, no box). The box's node came next on the bus, as
+    /// `PeersChanged`, which nothing read, so a box reached over KoreNet only waited until a status
+    /// read (Devices opened), 60 s and more. That line reads the status again, and the link dials.
+    @Test func theBoxsNodeComingAfterRunningRedialsAWaitingLink() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = suite()
+        let secrets = MemorySecrets()
+        let identity = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
+        let box = FakeNetBox(root: root)
+        try box.allow(mac: identity.device, key: identity.signer.publicKey)
+        let own = FakeTailnet()
+        own.addBox(key: box.nodeKey)
+        own.held.withLock { $0.dial = { _ in try box.accept(.tailnet) } }
+        let id = box.device.uuidString.lowercased()
+        let directory = NodeDirectory(defaults: defaults)
+        directory.upsert(.init(
+            device: box.device, name: "box-1", ssh: nil, nodeKey: box.nodeKey, identityKey: box.identity.publicKey, enrolled: true, rekeyed: true, on: true))
+        let support = root.appendingPathComponent("Kore")
+        try DeviceBook(url: support.appendingPathComponent("net/devices.json")).update { $0 = [box.pinned] }
+        // As Kore makes it: no SSH of its own (a box claimed over KoreNet has none).
+        let connection = HostConnection(alias: id, cache: HostCache(alias: id, root: support.appendingPathComponent("hosts")))
+        connection.sleep = VirtualClock().sleep
+        let (switcher, settled) = netSwitch(defaults, root: root, directory: directory, connections: { [connection] }) {
+            fakeEnv(.missing(.absent), sidecar: own, box: box, root: root, defaults: defaults, calls: EnvCalls(), secrets: secrets)
+        }
+        connection.router = switcher
+        switcher.set(true)
+        #expect(await arrives(settled) { $0 == "chose" })
+        connection.retain()
+        #expect(await holds { connection.isOnline && connection.route == .net })
+        #expect(switcher.state == .sidecar)
+        // Off: the tailnet stops, and its connections with it.
+        switcher.set(false)
+        box.cut(0)
+        #expect(await holds { !connection.isOnline })
+        // On again: the restarted node runs, its netmap not here yet.
+        own.held.withLock { $0.status.peers = [] }
+        switcher.set(true)
+        #expect(await arrives(settled) { $0 == "chose" })
+        #expect(await holds { switcher.status?.backendState == .running && switcher.status?.peers.isEmpty == true })
+        #expect(!connection.isOnline)
+        // The netmap: the box's node, as kore-tailnet's bus line says it (tailscale 1.104.7).
+        own.addBox(key: box.nodeKey)
+        let line = #"{"Version":"1.104.7","ErrMessage":null,"LoginFinished":null,"State":null,"Prefs":null,"PeersChanged":[{"ID":1,"StableID":"n1","Name":"box-1.tail.ts.net.","Key":"\#(box.nodeKey)"}]}"#
+        #expect(BusNotify.mayCarry(Array(line.utf8)))
+        for event in try JSONDecoder().decode(BusNotify.self, from: Data(line.utf8)).events { own.push(event) }
+        #expect(await holds { connection.isOnline && connection.route == .net }, "the box's node came and its link still waited")
+        #expect(box.dialled == [.tailnet, .tailnet])
+        connection.release()
+        switcher.set(false)
+    }
+
+    /// 0.3.10b (R2/Z1, live): the box's node back after kore-host restarted there, said on the bus
+    /// as a patch with its node id and Online only (a key comes only when the key changed). It
+    /// went unheard, so the link waited out its backoff (60 s, or past 100). Named from the status,
+    /// it redials now; a node not in the status yet is read for, then dials.
+    @Test func aBoxsNodeBackOnlineByItsIdAloneRedialsAtOnce() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = suite()
+        let local = FakeTailnet()
+        let peer = #"{"PublicKey":"nodekey:peer","TailscaleIPs":["100.64.0.2"],"Online":false,"UserID":7,"NodeID":12}"#
+        local.held.withLock { $0.status.peers = [try! JSONDecoder().decode(TailnetStatus.Peer.self, from: Data(peer.utf8))] }
+        let directory = NodeDirectory(defaults: defaults)
+        directory.upsert(.init(device: UUID(), name: "box-1", ssh: "peer-box", nodeKey: "nodekey:peer", identityKey: Data([1])))
+        let clock = VirtualClock()
+        let dials = Dials()
+        let mine = Box<[HostConnection]>([])
+        let (switcher, settled) = netSwitch(defaults, root: root, directory: directory, connections: { mine.value }) {
+            fakeEnv(.state(.running), local: local, root: root, defaults: defaults, calls: EnvCalls())
+        }
+        switcher.set(true)
+        #expect(await arrives(settled) { $0 == "chose" })
+        let connection = link("peer-box", router: FakeRouter(), dials: dials, clock: clock, root: root)
+        connection.router = switcher
+        mine.value = [connection]
+        let up = links(connection)
+        connection.retain()
+        #expect(await holds { switcher.status?.peers.count == 1 })
+        // Bounded waits throughout: a link that never comes fails here instead of hanging the run.
+        try #require(await arrives(dials.made))
+        let first = try #require(dials.hosts.first)
+        await welcome112(first)
+        #expect(await arrives(up) { $0 })
+        first.close()
+        #expect(await arrives(up) { !$0 })
+        await clock.pending(Self.backoff[0])
+        // The box's node online again, by its id alone (tailscale's PeerChangedPatch).
+        let line = #"{"Version":"1.104.7","PeerChangedPatch":[{"NodeID":12,"Online":true}]}"#
+        let events = try JSONDecoder().decode(BusNotify.self, from: Data(line.utf8)).events
+        #expect(events == [.peer(nodeID: 12, key: nil, online: true)])
+        for event in events { local.push(event) }
+        #expect(await arrives(dials.made), "the box's node came back and its link still waited")
+        #expect(switcher.status?.peers.first?.online == true)
+        connection.release()
+        switcher.set(false)
+    }
+
+    /// 0.3.10b (K1, live): Kore's own tailnet still starting as it's chosen, with no window or
+    /// Devices open: nothing held its bus, so it never heard it run (the status said Starting until
+    /// something read it). The bus is held while it comes up, and let go once it runs.
+    @Test func aTailnetStillStartingIsHeardRunningWithNothingOpen() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = suite()
+        let own = FakeTailnet(.starting)
+        let (switcher, settled) = netSwitch(defaults, root: root) {
+            fakeEnv(.missing(.absent), sidecar: own, root: root, defaults: defaults, calls: EnvCalls())
+        }
+        switcher.set(true)
+        #expect(await arrives(settled) { $0 == "chose" })
+        #expect(await holds { switcher.status?.backendState == .starting })
+        #expect(own.buses == 1 && switcher.busHeld, "nothing held the bus while it started")
+        own.held.withLock { $0.status.backendState = .running }
+        own.push(.state(.running))
+        #expect(await holds { switcher.status?.backendState == .running })
+        // Running: nothing else holds it, so it's let go.
+        #expect(await holds { !switcher.busHeld })
+        #expect(own.buses == 0)
         switcher.set(false)
     }
 

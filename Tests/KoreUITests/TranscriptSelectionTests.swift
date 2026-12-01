@@ -338,4 +338,64 @@ struct TranscriptSelectionTests {
             from: TextPoint(entry: answer.id, path: [1], offset: 4), to: TextPoint(entry: answer.id, path: [1], offset: 8))
         #expect(one == "bold")
     }
+
+    /// A second view of a text laid out once at no width far down (SwiftUI, as a row comes on
+    /// screen) and gone a pass later: the text is where the view that stayed put it, and hits
+    /// find it there. A view that was the only one keeps its report when it goes.
+    @Test func aViewOfATextGoneLeavesTheOneThatStayed() {
+        let selection = TranscriptSelection(store: nil)
+        let (entry, path) = (UUID(), [2, 1, 1, 0])
+        let slot = { (y: CGFloat, w: CGFloat) in SelectionSlot(frame: CGRect(x: 40, y: y, width: w, height: 60), text: AttributedString("Resume from NOTES.md"), style: .running) }
+        let (real, ghost, later) = (UUID(), UUID(), UUID())
+        selection.rowAppeared(entry)
+        selection.textMoved(entry, path, slot(1035, 824), by: real)
+        selection.textMoved(entry, path, slot(5959, 0), by: ghost)
+        selection.textLeft(entry, path, by: ghost)
+        #expect(selection.slots[entry]?[path]?.frame.minY == 1035)
+        #expect(selection.text(at: CGPoint(x: 100, y: 1060))?.path == path)
+        // The newest report of those left wins; the last one never goes.
+        selection.textMoved(entry, path, slot(900, 824), by: later)
+        selection.textMoved(entry, path, slot(7000, 0), by: ghost)
+        selection.textLeft(entry, path, by: ghost)
+        #expect(selection.slots[entry]?[path]?.frame.minY == 900)
+        selection.textLeft(entry, path, by: later)
+        selection.textLeft(entry, path, by: real)
+        #expect(selection.slots[entry]?[path]?.frame.minY == 1035)
+    }
+
+    /// A row's view gone off screen and built again: the new view's report is the text's, and
+    /// stays when that one goes too (an older view's never comes back over it).
+    @Test func aTextBuiltAgainKeepsItsNewestPlace() {
+        let selection = TranscriptSelection(store: nil)
+        let (entry, path) = (UUID(), [0])
+        let slot = { (y: CGFloat) in SelectionSlot(frame: CGRect(x: 40, y: y, width: 800, height: 40), text: AttributedString("A line"), style: .running) }
+        let (first, again) = (UUID(), UUID())
+        selection.textMoved(entry, path, slot(500), by: first)
+        selection.textLeft(entry, path, by: first)
+        #expect(selection.slots[entry]?[path]?.frame.minY == 500)
+        selection.textMoved(entry, path, slot(700), by: again)
+        selection.textLeft(entry, path, by: again)
+        #expect(selection.slots[entry]?[path]?.frame.minY == 700)
+        // Shown again without a layout: still where it last was.
+        selection.textAppeared(entry, path, by: again)
+        #expect(selection.slots[entry]?[path]?.frame.minY == 700)
+    }
+
+    /// The same second view, never said to go: off its row's frame, its report gives way to the
+    /// one on the row. A row moved reports after its texts and settles it then.
+    @Test func aTextOffItsRowGivesWayToOneOnIt() {
+        let selection = TranscriptSelection(store: nil)
+        let (entry, path) = (UUID(), [0])
+        let slot = { (y: CGFloat, w: CGFloat) in SelectionSlot(frame: CGRect(x: 40, y: y, width: w, height: 40), text: AttributedString("No, it isn't all done"), style: .running) }
+        let (real, ghost) = (UUID(), UUID())
+        selection.rowAppeared(entry)
+        selection.rowMoved(entry, CGRect(x: 0, y: 918, width: 912, height: 489))
+        selection.textMoved(entry, path, slot(926, 878), by: real)
+        selection.textMoved(entry, path, slot(4577, 58), by: ghost)
+        #expect(selection.slots[entry]?[path]?.frame.minY == 926)
+        // The row and its text moved down: the text first (off the row as last reported), then the row.
+        selection.textMoved(entry, path, slot(1226, 878), by: real)
+        selection.rowMoved(entry, CGRect(x: 0, y: 1218, width: 912, height: 489))
+        #expect(selection.slots[entry]?[path]?.frame.minY == 1226)
+    }
 }

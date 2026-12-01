@@ -34,6 +34,10 @@ enum Theme {
     /// Inactive tab picked with others (⇧ or ⌘-click): between hover and the active tab, with an edge.
     static let tabSelected = surface.opacity(0.75)
     static let tabSelectedEdge = text.opacity(0.14)
+    /// A tab whose chat has a reminder: a slight red under its fill.
+    static let reminderTint = danger.opacity(0.10)
+    /// A reminder's line over the top of the chat: see-through, the transcript under it.
+    static let reminderBanner = surface.opacity(0.82)
     /// Image-viewer tool button under the pointer.
     static let toolHover = surfaceHover.opacity(0.6)
     /// Transcript plan block.
