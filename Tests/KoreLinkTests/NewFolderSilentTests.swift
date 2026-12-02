@@ -140,7 +140,7 @@ extension AgentChannelTests {
             #expect(
                 said.ok && said.message == "Opened a \(rig.caller.provider.name) chat in b (\(AgentChannel.startsWith(made))). "
                     + "Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it).", "\(said)")
-            #expect(await OpenBox.soon { WakeBackend.made.contains { $0.sent.contains("hello") } })
+            #expect(await OpenBox.soon { WakeBackend.made.contains { $0.sent.contains(HelperRule.applied("hello")) } })
             // In that window, its tab in front, the window brought forward; the caller's untouched.
             #expect(other.activeTab.chat === made && rig.home.activeTab.chat === rig.caller)
             #expect(seen.opened.isEmpty && seen.fronted.count == 1 && seen.fronted[0] === other)

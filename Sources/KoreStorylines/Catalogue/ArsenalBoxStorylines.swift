@@ -118,7 +118,7 @@ final class ArsenalBoxChat: ChatStoryline {
             }) { replies, _ in
                 let wait = ArsenalReach.text(replies[2])
                 let data = AgentJSON.objects(wait.text).first
-                return !wait.error && data?["answer"] as? String == "echo: hello" && data?["timedOut"] as? Bool != true
+                return !wait.error && data?["answer"] as? String == "echo: " + HelperRule.applied("hello") && data?["timedOut"] as? Bool != true
             },
 
             // Another message, its answer in, then waited on.
@@ -127,13 +127,13 @@ final class ArsenalBoxChat: ChatStoryline {
             }) { replies, _ in !ArsenalReach.text(replies[2]).error },
             Expect("the box chat answered again, and idle", timeout: .seconds(15)) { story in
                 guard let chat = boxChat(box(story), made.short) else { return false }
-                return !chat.isBusy && chat.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: again" }
+                return !chat.isBusy && chat.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: " + HelperRule.applied("again") }
             },
             ArsenalTabGroups.MCP(what: "kore_wait: echo: again", lines: {
                 [ArsenalReach.call(2, "kore_wait", #"{"chat":"\#(made.short)","timeout":15}"#)]
             }) { replies, _ in
                 let wait = ArsenalReach.text(replies[2])
-                return !wait.error && AgentJSON.objects(wait.text).first?["answer"] as? String == "echo: again"
+                return !wait.error && AgentJSON.objects(wait.text).first?["answer"] as? String == "echo: " + HelperRule.applied("again")
             },
 
             // Both answers in its transcript.
@@ -141,7 +141,9 @@ final class ArsenalBoxChat: ChatStoryline {
                 [ArsenalReach.call(2, "kore_read_chat", #"{"chat":"\#(made.short)"}"#)]
             }) { replies, _ in
                 let read = ArsenalReach.text(replies[2])
-                return !read.error && read.text.contains("echo: hello") && read.text.contains("echo: again")
+                // Its rows as JSON: the rule's line breaks escaped in the text, whole in each row.
+                let texts = (AgentJSON.objects(read.text).first?["rows"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+                return !read.error && ["hello", "again"].allSatisfy { texts.contains("echo: " + HelperRule.applied($0)) }
             },
 
             // A file from the box's folder, into a's inbox.

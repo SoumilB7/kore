@@ -96,7 +96,7 @@ final class ArsenalDrive: ChatStoryline {
             shown("a new tab in front, Arsenal off, no freer than a") { shown, a in shown !== a && shown.arsenal == nil && shown.noFreer(than: a) },
             Do("b is the new chat") { story in AgentCast.of(story).chats["b"] = try story.activeChat() },
             Expect.rows("b has the message, tagged with who sent it") { rows in
-                !rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") } && rows.contains { $0.kind == "user" && $0.text == "hello there" && $0.sender != nil }
+                !rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") } && rows.contains { $0.kind == "user" && $0.text == HelperRule.applied("hello there") && $0.sender != nil }
             },
             TurnsDone("b", 1),
             Do("the user leaves b in \(low)") { story in try AgentCast.of(story).chat("b").storySetMode(low) },
