@@ -14,10 +14,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ### Changed
 - A chat that another chat opened gets one ground rule with each message it's sent: "If anything
   is unclear, or something can't be undone (deleting, overwriting), ask before doing it." It's
-  hidden in the transcript, where the message reads as sent. `rules: false` sends a message
-  without it.
-- A Claude chat that another chat opened asks you before it deletes files (rm, git clean, find
-  -delete, mv over a file…), in any mode. The card names what would go, and only you can allow it.
+  hidden in the transcript, where the message reads as sent.
+- A Claude chat that another chat opened asks you before it deletes files or replaces a file
+  whole (rm, git clean, find -delete, cp or mv over a file, `>`, tee…), in any mode; in-place edits
+  don't ask. The card names what would go, and only you can allow it.
   Once you send the chat a message yourself, it's yours and behaves as before.
 - After a chat stops on a card, the chat that sent the work is told again once the work really
   ends.
