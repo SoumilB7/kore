@@ -148,6 +148,7 @@ final class FileDocument: Identifiable {
         wrap = Self.wraps(language)
         diskStamp = TextFile.Stamp.of(url)
         autoSave.register(self)
+        rendering.handover = { [weak self] toRaw in self?.handOver(toRaw: toRaw) ?? true }
     }
 
     private static func wraps(_ language: Language) -> Bool {
@@ -445,6 +446,7 @@ final class FileDocument: Identifiable {
     }
 
     private func write(automatically: Bool) -> Bool {
+        if let notebook = activeNotebook { return writeNotebook(notebook, automatically: automatically) }
         guard isText, !readOnly else { return false }
         if box != nil {
             saveToBox(automatically: automatically)
@@ -495,7 +497,7 @@ final class FileDocument: Identifiable {
 
     private func scheduleAutoSave() {
         cancelAutoSave()
-        guard autoSave.isEnabled, !closed, loaded, isText, !readOnly, isDirty, notice == nil else { return }
+        guard autoSave.isEnabled, !closed, canSave, isDirty, notice == nil else { return }
         let generation = autoSaveGeneration
         let delay = autoSave.delay
         let pause = autoSave.pause
@@ -518,6 +520,7 @@ final class FileDocument: Identifiable {
     func closeAutoSave() {
         closed = true
         cancelAutoSave()
+        notebook?.notebookClosed()
     }
 
     /// A reopened tab can keep its document, undo, and caret without keeping a stale task.
@@ -532,7 +535,7 @@ final class FileDocument: Identifiable {
     }
 
     @discardableResult private func saveAutomatically() -> Bool {
-        guard autoSave.isEnabled, !closed, loaded, isText, !readOnly, isDirty, notice == nil else { return false }
+        guard autoSave.isEnabled, !closed, canSave, isDirty, notice == nil else { return false }
         if box != nil {
             saveToBox(automatically: true)
             return true
@@ -566,11 +569,129 @@ final class FileDocument: Identifiable {
         return write(automatically: true)
     }
 
+    // MARK: - Notebooks
+
+    /// An editable notebook's Preview (`NotebookEditor`), attached while its tab shows it: the dot
+    /// follows its edits and a save writes its bytes. While the tab shows Source, the text is the
+    /// truth as for any file (`notebookToText` / `textToNotebook` hand over at the switch).
+    @ObservationIgnored private(set) weak var notebook: (any NotebookSaving)?
+
+    /// The notebook is the tab's truth now.
+    var activeNotebook: (any NotebookSaving)? { showsRaw || box != nil || readOnly ? nil : notebook }
+
+    /// What a save needs: editor text, or the notebook.
+    private var canSave: Bool { activeNotebook != nil || (loaded && isText && !readOnly) }
+
+    /// The notebook read `bytes` from the disk: what a later auto-save compares the disk with.
+    func attachNotebook(_ notebook: any NotebookSaving, read bytes: Data) {
+        self.notebook = notebook
+        savedBytes = bytes
+        file.stamp = TextFile.Stamp.of(url)
+        diskStamp = file.stamp
+        if !notebook.notebookDirty, isDirty, !loaded || storage.string == saved { isDirty = false }
+    }
+
+    /// The notebook changed (an edit, a run, an output).
+    func notebookEdited() {
+        guard let notebook = activeNotebook else { return }
+        if case .saveFailed = notice { notice = nil }
+        let dirty = notebook.notebookDirty
+        if dirty != isDirty { isDirty = dirty }
+        scheduleAutoSave()
+    }
+
+    /// The Preview | Source switch: the notebook's state goes to the text, or back.
+    private func handOver(toRaw: Bool) -> Bool {
+        guard notebook != nil else { return true }
+        if toRaw {
+            notebookToText()
+            return true
+        }
+        guard textToNotebook() else {
+            rendering.failure = .init(reason: "This text isn't a notebook Kore can read. Showing the source.", line: nil)
+            return false
+        }
+        return true
+    }
+
+    /// Preview → Source: the notebook's unsaved state becomes the editor's text.
+    func notebookToText() {
+        guard let notebook, box == nil, !readOnly, notebook.notebookDirty else { return }
+        if !loaded { load() }
+        guard isText else { return }
+        let text = String(decoding: notebook.notebookData, as: UTF8.self)
+        guard text != storage.string else { return }
+        storage.beginEditing()
+        storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
+        storage.endEditing()
+        editor.textReplaced()
+        edited()
+    }
+
+    /// Source → Preview: edited text goes back to the notebook. False when it isn't a notebook
+    /// any more (the tab stays on Source with the reason).
+    func textToNotebook() -> Bool {
+        guard let notebook, loaded, isText, box == nil else { return true }
+        let data = Data(storage.string.utf8)
+        guard data != notebook.notebookData else { return true }
+        guard notebook.notebookReplaced(by: data, dirty: isDirty) else { return false }
+        return true
+    }
+
+    private func writeNotebook(_ notebook: any NotebookSaving, automatically: Bool) -> Bool {
+        let data = notebook.notebookData
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            if automatically { autoSaveFailed(error.localizedDescription) }
+            else {
+                let window = NSApp.keyWindow
+                let message = error.localizedDescription
+                Task { @MainActor in await KoreAsk.tell("“\(self.name)” couldn't be saved.", detail: message, key: "save-failed", in: window) }
+            }
+            return false
+        }
+        savedBytes = data
+        file.stamp = TextFile.Stamp.of(url)
+        diskStamp = file.stamp
+        // The editor's text, if read, is stale now: read again at the next Source.
+        if loaded, box == nil {
+            loaded = false
+            file = TextFile(content: .missing, stamp: file.stamp)
+        }
+        isDirty = false
+        notice = nil
+        notebook.notebookSaved()
+        if automatically { UILog.event("file-auto-save", ["id": id.uuidString, "result": "saved"]) }
+        return true
+    }
+
+    private func notebookDiskChanged() {
+        let stamp = TextFile.Stamp.of(url)
+        guard stamp != diskStamp else { return }
+        diskStamp = stamp
+        guard let stamp else {
+            if !FileManager.default.fileExists(atPath: path) { notice = .deleted }
+            cancelAutoSave()
+            return
+        }
+        if notice == .deleted { notice = nil }
+        guard stamp != file.stamp else { return }
+        if isDirty {
+            notice = .changed
+            cancelAutoSave()
+            return
+        }
+        // Unedited: the notebook reads the new version.
+        revision += 1
+    }
+
     // MARK: - The disk
 
     /// Something under this path changed on disk: reload in place when there are no unsaved
     /// edits, else say so. Our own saves don't count.
     func diskChanged() {
+        if activeNotebook != nil { return notebookDiskChanged() }
         let stamp = TextFile.Stamp.of(url)
         if stamp != diskStamp {
             diskStamp = stamp
@@ -601,6 +722,13 @@ final class FileDocument: Identifiable {
     /// lines for the flash.
     func reloadInPlace() {
         if box != nil { return loadFromBox(again: true, discard: true) }
+        if activeNotebook != nil {
+            // The notebook reads the disk again (its `reloadToken`).
+            isDirty = false
+            notice = nil
+            revision += 1
+            return
+        }
         cancelAutoSave()
         let (next, bytes) = TextFile.readWithBytes(url)
         savedBytes = bytes
@@ -634,7 +762,8 @@ final class FileDocument: Identifiable {
             return await UnifiedDiff.compare(old: theirs.replacingOccurrences(of: "\r\n", with: "\n"), new: storage.string, path: path)
         }
         guard case .text(let disk) = TextFile.read(url).content else { return nil }
-        return await UnifiedDiff.compare(old: disk, new: storage.string, path: path)
+        let mine = activeNotebook.map { String(decoding: $0.notebookData, as: UTF8.self) } ?? storage.string
+        return await UnifiedDiff.compare(old: disk, new: mine, path: path)
     }
 
     /// Keeps the edits; the next save overwrites the disk.

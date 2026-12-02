@@ -83,6 +83,8 @@ struct RendererContext {
     /// A file the shown one names (a Markdown image), read where it lives: a box file's over the
     /// link (`fs.read`); nil reads this Mac's disk.
     var readNear: (@MainActor (URL) async -> Data?)? = nil
+    /// The tab's document: an editable notebook saves through it (`FileDocument.attachNotebook`).
+    weak var document: FileDocument?
 }
 
 /// What a renderer keeps with its tab, since its view is made again each time the tab shows:
@@ -133,9 +135,19 @@ final class FileRendering {
     /// Resolved for this URL (nil: not yet).
     private(set) var resolved: URL?
     /// The tab shows the editor although a renderer matches.
-    var showsRaw = false {
-        didSet { if !showsRaw { failure = nil } }
+    var showsRaw: Bool {
+        get { raw }
+        set {
+            guard newValue != raw else { return }
+            // An editable notebook hands its state over first (`FileDocument.handOver`).
+            if let handover, !handover(newValue) { return }
+            raw = newValue
+            if !newValue { failure = nil }
+        }
     }
+    private var raw = false
+    /// Called before the switch: false keeps the tab where it is.
+    @ObservationIgnored var handover: ((_ toRaw: Bool) -> Bool)?
     /// The status row's facts while the renderer shows.
     var facts: [String] = []
     /// Why the renderer gave the file to the editor, shown over it.

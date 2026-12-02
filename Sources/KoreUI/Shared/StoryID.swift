@@ -28,7 +28,7 @@ package struct StoryID: Hashable, Sendable, CustomStringConvertible {
 
     package enum Area: String, Sendable, CaseIterable {
         case titlebar, tabs, newtab, composer, transcript, approval, agentmap, history, explorer, editor, quickopen,
-            search, changes, viewer, usage, welcome, terminal, board, ask
+            search, changes, viewer, usage, welcome, terminal, board, ask, notebook
     }
 
     package enum Part: String, Sendable, CaseIterable {
@@ -615,5 +615,68 @@ extension NSView {
     package func setStoryID(_ id: StoryID) {
         setAccessibilityIdentifier(id.raw)
         if StoryHost.installed { registerStory(id.raw) }
+    }
+}
+
+// MARK: - Notebooks
+
+extension StoryID {
+    /// An editable notebook tab (z-docs/design/notebook.html): cells by their nbformat id,
+    /// outputs as `<cell>#<index>`, toolbar actions and menu rows by their words in lowercase.
+    package enum Notebook {
+        /// The notebook's column: the keyboard's home in command mode.
+        package static let column = StoryID(.notebook, "column")
+        /// A toolbar button: "runall", "restart", "interrupt", "clear", "variables", "outline".
+        package static func bar(_ action: String) -> StoryID { StoryID(.notebook, "bar", key: action) }
+        package static let kernel = StoryID(.notebook, "kernel")
+        package static let picker = StoryID(.notebook, "picker")
+        package static func pickerSpec(_ name: String) -> StoryID { StoryID(.notebook, "picker.spec", key: name) }
+        package static func pickerRunning(_ id: String) -> StoryID { StoryID(.notebook, "picker.running", key: id) }
+        package static let pickerOther = StoryID(.notebook, "picker.other")
+        package static let install = StoryID(.notebook, "picker").part(.install)
+        package static let notice = StoryID(.notebook, "notice")
+        package static let noticeRestart = StoryID(.notebook, "notice").part(.reset)
+        package static func cell(_ id: String) -> StoryID { StoryID(.notebook, "cell", key: id) }
+        /// The gutter's run button (▶, spinner, stop; ✓ for a Markdown cell being edited).
+        package static func run(_ id: String) -> StoryID { StoryID(.notebook, "cell.run", key: id) }
+        package static func count(_ id: String) -> StoryID { StoryID(.notebook, "cell.count", key: id) }
+        /// The cell's source: its editor while edited, else its text.
+        package static func source(_ id: String) -> StoryID { StoryID(.notebook, "cell.source", key: id) }
+        package static func editor(_ id: String) -> StoryID { StoryID(.notebook, "cell.editor", key: id) }
+        package static func markdown(_ id: String) -> StoryID { StoryID(.notebook, "cell.markdown", key: id) }
+        package static func status(_ id: String) -> StoryID { StoryID(.notebook, "cell.status", key: id) }
+        /// The left edge that folds the input.
+        package static func edge(_ id: String) -> StoryID { StoryID(.notebook, "cell.edge", key: id) }
+        package static func folded(_ id: String) -> StoryID { StoryID(.notebook, "cell.folded", key: id) }
+        package static func outputsFolded(_ id: String) -> StoryID { StoryID(.notebook, "cell.outputsfolded", key: id) }
+        /// The hover toolbar's buttons: "runabove", "runbelow", "split", "up", "down", "delete", "more".
+        package static func tool(_ id: String, _ action: String) -> StoryID { StoryID(.notebook, "cell.tool.\(action)", key: id) }
+        /// "More"'s rows, by their words in lowercase.
+        package static func more(_ action: String) -> StoryID { StoryID(.notebook, "more", key: action) }
+        /// Between cells `index - 1` and `index`: "+ Code" and "+ Markdown".
+        package static func insert(_ index: Int, _ kind: String) -> StoryID { StoryID(.notebook, "insert.\(kind)", key: String(index)) }
+        package static func output(_ cell: String, _ index: Int) -> StoryID { StoryID(.notebook, "output", key: "\(cell)#\(index)") }
+        /// An output's hover toolbar: "clear", "copy", "tab"; the cut line's "scroll", "tab".
+        package static func outputTool(_ cell: String, _ index: Int, _ action: String) -> StoryID {
+            StoryID(.notebook, "output.\(action)", key: "\(cell)#\(index)")
+        }
+        package static func input(_ cell: String) -> StoryID { StoryID(.notebook, "cell.input", key: cell) }
+        package enum Find {
+            package static let bar = StoryID(.notebook, "find")
+            package static let field = StoryID(.notebook, "find").part(.field)
+            package static let next = StoryID(.notebook, "find").part(.next)
+            package static let previous = StoryID(.notebook, "find").part(.previous)
+            package static let close = StoryID(.notebook, "find").part(.close)
+            /// "case", "word", "regex", and the scope menu "scope".
+            package static func toggle(_ name: String) -> StoryID { StoryID(.notebook, "find.toggle", key: name) }
+            package static func scope(_ name: String) -> StoryID { StoryID(.notebook, "find.scope", key: name) }
+        }
+        package static let outline = StoryID(.notebook, "outline")
+        package static func outlineRow(_ id: String) -> StoryID { StoryID(.notebook, "outline.row", key: id) }
+        package static let variables = StoryID(.notebook, "variables")
+        package static func variable(_ name: String) -> StoryID { StoryID(.notebook, "variables.row", key: name) }
+        package static func variableGrid(_ name: String) -> StoryID { StoryID(.notebook, "variables.grid", key: name) }
+        /// A pane's ×.
+        package static func paneClose(_ pane: String) -> StoryID { StoryID(.notebook, "pane.close", key: pane) }
     }
 }

@@ -28,6 +28,8 @@ struct AskQuestion {
     var field: String?
     var fieldPrompt = ""
     var tick: String?
+    /// The exact command it would run, in a mono well under the detail (Install Jupyter).
+    var command: String? = nil
     /// Its name in logs and storylines ("trash", "rename-chat").
     var key: String
     /// Answers picked from rows above the field (a reminder's "15 min"…): answer
@@ -286,7 +288,7 @@ package final class KoreAsk {
     private static func alert(_ question: AskQuestion) -> AskAnswer {
         let alert = NSAlert()
         alert.messageText = question.title
-        alert.informativeText = question.detail ?? ""
+        alert.informativeText = [question.detail, question.command].compactMap { $0 }.joined(separator: "\n\n")
         // The preferred answer first (Return), the rest after it.
         let order = [question.preferred] + question.choices.indices.filter { $0 != question.preferred }
         for index in order {
@@ -419,6 +421,18 @@ private struct AskOverlay: View {
                     .font(Chrome.label)
                     .foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let command = question.command {
+                Text(command)
+                    .font(TextStyle.code)
+                    .foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.chip))
+                    .storyID(StoryID(.ask, "command"))
             }
             if !question.picks.isEmpty {
                 picks(question)

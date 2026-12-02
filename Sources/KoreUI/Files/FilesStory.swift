@@ -30,6 +30,9 @@ extension Workspace {
         if tabs.indices.contains(index) { select(tabs[index]) }
     }
 
+    /// Opens a file of the folder in a kept tab, as Go to File does.
+    package func storyOpenFile(_ relativePath: String) { openFile(folder.appendingPathComponent(relativePath)) }
+
     /// The active file tab has edits not yet saved.
     package var storyActiveFileDirty: Bool { activeFile?.isDirty ?? false }
 
