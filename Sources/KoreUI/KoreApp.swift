@@ -1,5 +1,6 @@
 import HostClient
 import KoreCore
+import src
 import SwiftUI
 
 package struct KoreApp: App {
@@ -167,6 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for workspace in Workspace.all.allObjects { workspace.terminals.shutdown(immediately: true) }
         // Box shells end with Kore too: their closes and a goodbye reach each box before it goes.
         HostConnection.quitAll()
+        // Jupyter's server (notebooks) shuts its kernels down on SIGTERM.
+        JupyterEngine.shared.terminate()
         ProcessChild.finishClosing()
         StdioProcess.closeAll()
     }
@@ -212,6 +215,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Synced folders that keep syncing run from now on, windows or not.
         ChatMirrorTabs.install()
         ChatReminders.install()
+        // A Jupyter server a crash left (and its kernels' children): a file check, nothing when none.
+        JupyterEngine.sweepAfterCrash()
         SyncPairList.shared.startKeeping()
     }
 
