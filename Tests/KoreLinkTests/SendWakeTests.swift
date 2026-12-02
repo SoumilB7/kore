@@ -198,8 +198,9 @@ extension AgentChannelTests {
             #expect(woken.provider.id == "claude" && woken.listedId == Self.login.id && woken.arsenalByAgent)
             #expect(AgentGrants.tier(chat: woken.id.uuidString) == .off)
             let backend = try #require(WakeBackend.made.first { $0.resumed == Self.login.id })
-            #expect(backend.provider == "claude" && backend.sent == ["hello there"])
+            #expect(backend.provider == "claude" && backend.sent == [HelperRule.applied("hello there")])
             #expect(WakeBackend.made.filter { $0.resumed == Self.login.id }.count == 1)
+            // Woken by the caller, it's a chat the caller opened: the ground rule in front.
             // Open now: by its CLI session id (or the start of it) it goes as to any open chat, as before.
             let again = try await rig.send("5e55f00d", "and this")
             #expect(again.ok && again.short == nil && again.message.hasPrefix("Queued"), "\(again)")
@@ -217,7 +218,7 @@ extension AgentChannelTests {
             let woken = try #require(rig.tabs.last)
             #expect(woken.provider.id == "codex" && woken.listedId == Self.thread.id)
             let backend = try #require(WakeBackend.made.first { $0.resumed == Self.thread.id })
-            #expect(backend.provider == "codex" && backend.sent == ["plan the refunds fix"])
+            #expect(backend.provider == "codex" && backend.sent == [HelperRule.applied("plan the refunds fix")])
         }
 
         /// Two sends to the same dormant chat on one line each, before it has opened: it opens once,
@@ -249,7 +250,7 @@ extension AgentChannelTests {
             }
             #expect(rig.tabs.count == 2)
             let backends = WakeBackend.made.filter { $0.resumed == Self.login.id }
-            #expect(backends.count == 1 && backends.first?.sent == ["one", "two", "three"])
+            #expect(backends.count == 1 && backends.first?.sent == ["one", "two", "three"].map(HelperRule.applied))
         }
 
         /// Its CLI doesn't start: the caller is told why, and the message is in the chat's composer.

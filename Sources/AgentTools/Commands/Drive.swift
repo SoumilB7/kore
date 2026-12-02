@@ -5,7 +5,7 @@ enum Drive {
     typealias Object = AgentTools.Object
 
     static let usage = [
-        "new": "[--claude|--codex] [--model M] [--mode X] [--place box|mac] [--folder F] [--silent] [\"message\"]", "send": "<chat> \"message\" [--folder F] [--silent]", "stop": "<chat>", "tab": "<chat>",
+        "new": "[--claude|--codex] [--model M] [--mode X] [--place box|mac] [--folder F] [--silent] [--no-rules] [\"message\"]", "send": "<chat> \"message\" [--folder F] [--silent] [--no-rules]", "stop": "<chat>", "tab": "<chat>",
         "fork": "<chat> [--at -N|<message>] [--claude|--codex] [--model M] [\"message\"]", "wait": "<chat> | --ask <id> [--timeout s]",
         "ask": "<short id> \"question\"", "reply": "<ask id> \"answer\" [file]", "fetch": "<device:path | path>",
         "answer": "<chat> <card> <answer>... | <chat> <card> --deny | <chat> <card> --allow", "open": "<session> [--folder F] [--silent]", "close": "<short id>", "archive": "[--undo] <id>",
@@ -39,6 +39,7 @@ enum Drive {
             if let folder = o.folder { args["folder"] = folder }
             if o.silent { args["silent"] = true }
             if let text = p.first { args["text"] = text }
+            if o.noRules { args["rules"] = false }
             // Another folder's window may have to open first.
             client.timeout(AgentTools.answerWait("chat.new", args))
             data = try client.run("chat.new", args)
@@ -48,6 +49,7 @@ enum Drive {
             if let provider = o.provider { args["provider"] = provider }
             if let model = o.model { args["model"] = model }
             if p.count > 1 { args["text"] = p[1] }
+            if o.noRules { args["rules"] = false }
             // The CLI makes the fork: it can take a moment.
             client.timeout(AgentTools.answerWait("chat.fork"))
             data = try client.run("chat.fork", args)
@@ -71,11 +73,12 @@ enum Drive {
             var args: Object = ["chat": p[0], "text": p[1]]
             if let folder = o.folder { args["folder"] = folder }
             if o.silent { args["silent"] = true }
+            if o.noRules { args["rules"] = false }
             // A chat that isn't open is woken first: its CLI starts before it has the message.
             client.timeout(AgentTools.answerWait("chat.send"))
             data = try client.run("chat.send", args)
         case "ask":
-            data = try client.run("chat.ask", ["chat": p[0], "text": p[1]])
+            data = try client.run("chat.ask", o.noRules ? ["chat": p[0], "text": p[1], "rules": false] : ["chat": p[0], "text": p[1]])
             if o.json { return Reads.printJSON(data) }
             return Reads.say("\(Reads.str(data["ask"]))  \(Reads.str(data["message"]))")
         case "reply":

@@ -95,7 +95,7 @@ extension Chat {
 
     /// The first character that counts: invisible format characters (U+200B, U+FEFF, U+2060, …)
     /// before a "/" or "!" don't hide it, as a CLI may drop them.
-    package static func arsenalLead(_ text: String) -> Unicode.Scalar? {
+    nonisolated package static func arsenalLead(_ text: String) -> Unicode.Scalar? {
         text.unicodeScalars.first { !$0.properties.isWhitespace && $0.properties.generalCategory != .format }
     }
 

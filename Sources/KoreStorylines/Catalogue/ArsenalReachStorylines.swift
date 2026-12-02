@@ -232,7 +232,7 @@ final class ArsenalReach: ChatStoryline {
                 let fork = try story.activeChat()
                 let a = try AgentCast.of(story).chat("a")
                 let users = fork.rows.filter { $0.kind == "user" }.map(\.text)
-                return fork !== a && fork.arsenal == nil && fork.mode == a.mode && users.starts(with: ["hello", "next"]) && users.last == "go on from here"
+                return fork !== a && fork.arsenal == nil && fork.mode == a.mode && users.starts(with: ["hello", "next"]) && users.last == HelperRule.applied("go on from here")
             },
             KoreAs(["fork", ".", "--at", "next"], .chat("a"), "a forked before “next”", expect: ["Forked it."]),
             Expect("that fork: the conversation before “next”, and “next” in its composer", timeout: .seconds(15)) { story in

@@ -30,6 +30,11 @@ package enum AgentTools {
         "report", "boolean",
         "false: no message from Kore once that chat finishes this one (default: one, when its work on it ends, if nothing was sent to it after)."
     )
+    /// The helper's ground rule left out of a message to a chat this one opened (`HelperRule`).
+    static let rulesArg = (
+        "rules", "boolean",
+        "false: no ground rule in front (default: a chat you opened reads \"If anything is unclear, or something can't be undone, ask before doing it.\" first)."
+    )
     /// A tab made or opened without coming to the front (`--silent`).
     static let silentArg = (
         "silent", "boolean",
@@ -133,7 +138,7 @@ package enum AgentTools {
                 ("model", "string", "A model the CLI lists, by id or name, written loosely (\"gpt 6 sol\" is gpt-6-sol). Default: the CLI's."),
                 ("mode", "string", "A mode at or below this chat's (default: the CLI's usual one, capped)."), ("text", "string", "The first message."),
                 ("folder", "string", "Another folder's window, opened if none is: an existing folder on this chat's device (~ and links resolved), or device:path on a connected box Kore has (Act device)."),
-                silentArg, groupArg, toArg, reportArg,
+                silentArg, groupArg, toArg, reportArg, rulesArg,
             ], required: []),
         Tool(
             name: "kore_fork", command: "chat.fork",
@@ -143,7 +148,7 @@ package enum AgentTools {
                 ("at", "string", "Fork before this user message: -N for the Nth from the end (-1 the last, as the chat's message scroller counts), its row id (kore_read_chat) or its text. Default: after the last answer."),
                 ("provider", "string", "claude or codex: fork into the other CLI, carrying the whole conversation (no at). Default: the chat's own."),
                 ("model", "string", "A model the fork's CLI lists (default: the chat's, or that CLI's usual)."), ("text", "string", "A message to send the fork."),
-                groupArg, toArg,
+                groupArg, toArg, rulesArg,
             ], required: ["chat"]),
         Tool(
             name: "kore_wait", command: "chat.wait",
@@ -159,7 +164,7 @@ package enum AgentTools {
                 ("chat", "string", "The chat: its title (any part only it has), its short id, its CLI session id (or the start of it), or a past chat's id from kore_history."),
                 ("text", "string", "The message. A \"/\" command that chat's CLI has goes too, except sign-in, account, permission and settings ones (mode and model: their own tools); never a \"!\" line."),
                 ("folder", "string", "Look only in this folder's window, as kore_history names one (default: open chats anywhere, then this chat's window's History). Past chats wake only in this chat's own folder."),
-                silentArg, reportArg,
+                silentArg, reportArg, rulesArg,
             ], required: ["chat", "text"]),
         Tool(name: "kore_stop", command: "chat.stop", description: "Stop another chat's turn (Act unlimited).", args: [chatArg], required: ["chat"]),
         Tool(
@@ -182,7 +187,7 @@ package enum AgentTools {
         Tool(
             name: "kore_ask", command: "chat.ask",
             description: "Ask another chat a question. Kore sends it as that chat's next message once it's idle, marked as from this chat, and its answer comes back with kore_wait (ask) and as a line here. Both chats need Act unlimited; by id only; one hop (a chat answering an ask can't ask); 20 an hour; ends after 30 min.",
-            args: [("chat", "string", "Its short id (kore_list_chats) or full id."), ("text", "string", "The question.")], required: ["chat", "text"]),
+            args: [("chat", "string", "Its short id (kore_list_chats) or full id."), ("text", "string", "The question."), rulesArg], required: ["chat", "text"]),
         Tool(
             name: "kore_reply", command: "chat.reply",
             description: "Answer an ask this chat was asked (its id is in Kore's note with the question). A file from this chat's folder can go with it, into the asker's .kore/inbox/ (fetch's rules) (Act unlimited).",

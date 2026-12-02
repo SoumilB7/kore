@@ -110,7 +110,7 @@ final class ArsenalSenderTag: ChatStoryline {
             }) { story in
                 let helper = try b(story)
                 let tags = helper.storySenderTags
-                return tags.count == 1 && tags[0].name == said.name && tags[0].shown == "Restore mybox now." && tags[0].text == said.text
+                return tags.count == 1 && tags[0].name == said.name && tags[0].shown == "Restore mybox now." && tags[0].text == HelperRule.applied(said.text)
                     && !helper.transcript.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Arsenal · sent by") }
             },
             Expect("a turn in the helper's rail; not one ↑ brings back", found: { story in

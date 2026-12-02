@@ -92,8 +92,8 @@ extension AgentChannelTests {
             users.opener = nil
             // The helper's CLI, as it takes a's message.
             #expect(try await call(rig, "chat.send", ["chat": AgentReads.short(helper.id.uuidString), "text": "work"]).ok)
-            _ = await until { WakeBackend.made.contains { $0.sent.contains("work") } }
-            let backend = try #require(WakeBackend.made.first { $0.sent.contains("work") })
+            _ = await until { WakeBackend.made.contains { $0.sent.contains(HelperRule.applied("work")) } }
+            let backend = try #require(WakeBackend.made.first { $0.sent.contains(HelperRule.applied("work")) })
             for chat in [helper, users] { AgentGrants.set(.own, chat: chat.id.uuidString) }
             let theirs = try await call(rig, "chat.archive", ["chat": "."], as: users)
             #expect(!theirs.ok && theirs.message == Chat.archiveOwnerLine, "\(theirs)")

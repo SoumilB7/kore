@@ -448,7 +448,9 @@ extension HostDaemon {
                 return Self.failed(.limit, "\(ArsenalRules.sendsPerMinute) messages a minute at most: " + ArsenalRules.freesUp(free))
             }
             guard let chat = live(target) else { return Self.failed(.refused, "Too many CLIs are running on this box.") }
-            let outcome = chat.arsenalSend(text, from: callerName(hc))
+            // A chat this one opened reads the helper's ground rule first (`HelperRule`).
+            let opened = (boxArsenal.made[hc.id] ?? []).contains(target.id) && args.rules != false
+            let outcome = chat.arsenalSend(opened ? HelperRule.applied(text) : text, from: callerName(hc))
             if case .success = outcome { _ = boxArsenal.sends[hc.id, default: RateLimiter(limit: ArsenalRules.sendsPerMinute, per: 60)].take() }
             armIdle(target)
             broadcast(chats: [target])
@@ -545,7 +547,7 @@ extension HostDaemon {
             if let chat = live(made) {
                 if plan { chat.setPlanMode(true) }
                 if let text = args.text, !text.isEmpty {
-                    switch chat.arsenalSend(text, from: callerName(hc)) {
+                    switch chat.arsenalSend(args.rules == false ? text : HelperRule.applied(text), from: callerName(hc)) {
                     case .success: message += " Sent."
                     case .failure(let refusal): message += " " + refusal.message
                     }

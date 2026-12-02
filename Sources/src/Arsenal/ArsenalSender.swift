@@ -128,10 +128,11 @@ package struct MessageSender: Codable, Equatable, Sendable {
     /// The chips a Kore message shows: a wake's reports, or the one report it is.
     package var chips: [MessageSender] { kind == .report ? reports ?? [self] : [] }
 
-    /// What a message's box shows: a chat's "From <its name>: " lead left out (its tag says it),
-    /// with or without quotes around the name, in any case. Only the view uses it: the CLI, copy,
-    /// fork and edit keep the real text.
+    /// What a message's box shows: a helper's ground rule left out (`HelperRule`), and a chat's
+    /// "From <its name>: " lead (its tag says it), with or without quotes around the name, in any
+    /// case. Only the view uses it: the CLI, copy, fork and edit keep the real text.
     package static func shownText(_ text: String, sender: MessageSender?) -> String {
+        let text = sender?.kind == .report ? text : HelperRule.shown(text)
         guard let sender, sender.kind == .chat, !sender.name.isEmpty else { return text }
         var rest = Substring(text)
         guard rest.prefix(5).caseInsensitiveCompare("From ") == .orderedSame else { return text }

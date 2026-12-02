@@ -801,6 +801,13 @@ package final class AgentChannel {
 
     // MARK: Sending, and waking a chat
 
+    /// `text` with the helper's ground rule in front (`HelperRule`) when it goes to a chat the
+    /// caller opened (its opener); as it is to any other chat.
+    private func ruled(_ text: String, to chat: Chat, _ client: Client) -> String {
+        guard let own = callerChat(client), chat !== own, chat.opener?.by == Workspace.openerKey(own) else { return text }
+        return HelperRule.applied(text)
+    }
+
     /// `chat.send`: a message to a chat it drives, queued while that chat works. An open chat it
     /// names goes as it always went (`sendOpen`); with `folder`, only that folder's window's open
     /// chats are looked at. A name no open chat has is looked for in History: the chat is woken
@@ -828,7 +835,7 @@ package final class AgentChannel {
             fail(client, id, .limit, "\(Self.sendsPerMinute) messages a minute at most: " + Self.freesUp(free))
             return chat.id.uuidString
         }
-        delivered(chat, text, lead: "", spend: true, named: false, reportTo: reportTo(args, client), client, id)
+        delivered(chat, text, lead: "", spend: true, named: false, rules: args.rules != false, reportTo: reportTo(args, client), client, id)
         return chat.id.uuidString
     }
 
@@ -945,7 +952,7 @@ package final class AgentChannel {
                     client, id, .notOwn,
                     "\(title) is in History in \(place), another folder: opened from here its Arsenal is off, so this chat couldn't reach it. Nothing was opened or sent.")
             }
-            self.wakeAndSend(summary, in: window, text: text, quiet: args.silent == true, report: args.report != false, client, id)
+            self.wakeAndSend(summary, in: window, text: text, quiet: args.silent == true, report: args.report != false, rules: args.rules != false, client, id)
         }
         wakeLookups[lookups] = (token, lookup)
         return nil
@@ -955,7 +962,7 @@ package final class AgentChannel {
     private var wakeLookups: [ObjectIdentifier: (token: UUID, task: Task<Void, Never>)] = [:]
 
     /// Opens the past chat (once, however many sends wait for it) and sends it this caller's message.
-    private func wakeAndSend(_ summary: SessionSummary, in window: Workspace, text: String, quiet: Bool, report: Bool, _ client: Client, _ id: String) {
+    private func wakeAndSend(_ summary: SessionSummary, in window: Workspace, text: String, quiet: Bool, report: Bool, rules: Bool, _ client: Client, _ id: String) {
         let key = WakeKey(window: ObjectIdentifier(window), session: summary.id)
         let first = waking[key] == nil
         guard let own = callerChat(client) else { return fail(client, id, .noWindow, "This chat closed.") }
@@ -966,7 +973,7 @@ package final class AgentChannel {
                 self.fail(client, id, .refused, refusal.message)
             case .success(let (chat, opened)):
                 if opened && first { self.spentNew(chat, client) }
-                self.sendWoken(chat, opened: opened && first, text: text, report: report, client, id)
+                self.sendWoken(chat, opened: opened && first, text: text, report: report, rules: rules, client, id)
             }
         }
         guard first else { return }
@@ -980,7 +987,7 @@ package final class AgentChannel {
 
     /// The woken chat's message, under `chat.send`'s rules for this caller now (its reach, its
     /// limit), answered when the CLI has it: a CLI that didn't start says why (`delivered`).
-    private func sendWoken(_ chat: Chat, opened: Bool, text: String, report: Bool, _ client: Client, _ id: String) {
+    private func sendWoken(_ chat: Chat, opened: Bool, text: String, report: Bool, rules: Bool, _ client: Client, _ id: String) {
         let title = "\u{201C}\(AgentReads.title(chat.title))\u{201D}"
         let lead = opened ? "Opened \(title). " : ""
         // Opened, it must be one this caller reads and drives, as `chat.send` would find it.
@@ -993,7 +1000,7 @@ package final class AgentChannel {
         }
         // Woken by this caller: its tab, beside it, as one it opened.
         if opened { _ = placed(chat, opened: true, AgentArgs(), client) }
-        delivered(chat, text, lead: lead, spend: true, reportTo: report ? callerChat(client)?.id : nil, client, id)
+        delivered(chat, text, lead: lead, spend: true, rules: rules, reportTo: report ? callerChat(client)?.id : nil, client, id)
     }
 
     /// `text` sent to `chat` as the composer sends it, answered once its CLI has it, or with why
@@ -1005,9 +1012,10 @@ package final class AgentChannel {
     /// `early`: a CLI not up yet doesn't hold the answer; it says the message goes once it is (the
     /// chat works from the send on, so `chat.wait` waits for its turn).
     private func delivered(
-        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, early: Bool = false, reportTo: UUID?,
+        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, early: Bool = false, rules: Bool, reportTo: UUID?,
         _ client: Client, _ id: String
     ) {
+        let text = rules ? ruled(text, to: chat, client) : text
         let chatId = chat.id.uuidString
         let short = AgentReads.short(chatId)
         let queued = chat.status.isRunning
@@ -1121,7 +1129,8 @@ package final class AgentChannel {
             refuseLine(asker, client, id, "asked", why)
             return targetId
         }
-        let ask = shared.ask(asker, target, question: question)
+        // A chat it opened reads the helper's ground rule first.
+        let ask = shared.ask(asker, target, question: question, rule: args.rules != false && target.opener?.by == Workspace.openerKey(asker))
         send(client, AgentResult(id: id, ok: true, data: AgentAskSent(
             chat: targetId, ask: ask.id,
             message: "Asked “\(name)” (ask \(ask.id)): it goes as its next message once it's idle. The answer comes to kore_wait with ask \(ask.id), and as a line in this chat; an ask ends after \(Int(ArsenalAsks.lifetime / 60)) min.")))
@@ -1408,7 +1417,7 @@ package final class AgentChannel {
         // Its first message: answered once its CLI has it, or with why not (a box that won't
         // start it), never "Sent." before it went.
         if let text = args.text, !text.isEmpty {
-            delivered(chat, text, lead: message + " ", spend: false, opened: true, early: early, reportTo: reportTo(args, client), client, id)
+            delivered(chat, text, lead: message + " ", spend: false, opened: true, early: early, rules: args.rules != false, reportTo: reportTo(args, client), client, id)
             return chatId
         }
         send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: message, short: AgentReads.short(chatId))))
@@ -1636,7 +1645,8 @@ package final class AgentChannel {
                 self.spentNew(fork, client)
                 var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.placed(fork, opened: true, args, client)
                 if let message {
-                    switch fork.arsenalSend(message, from: self.callerName(client), sender: self.callerSender(client), reportTo: self.reportTo(args, client)) {
+                    let sent = args.rules == false ? message : self.ruled(message, to: fork, client)
+                    switch fork.arsenalSend(sent, from: self.callerName(client), sender: self.callerSender(client), reportTo: self.reportTo(args, client)) {
                     case .success: said += " Sent."
                     case .failure(let refusal): said += " " + refusal.message
                     }

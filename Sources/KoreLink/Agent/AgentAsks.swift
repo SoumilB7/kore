@@ -34,6 +34,8 @@ package final class ArsenalAsks {
         /// The asker's turn it was asked in (`Chat.arsenalTurn`): a rollback past it cancels it.
         package var turn: String?
         package var delivered = false
+        /// Sent with the helper's ground rule in front (a chat the asker opened).
+        package var ruled = false
         package var answer: String?
         /// Where the answer's file landed.
         package var file: String?
@@ -202,10 +204,14 @@ package final class ArsenalAsks {
 
     /// Opens an ask from `asker` to `target`, its line in the asker's chat, and sends it once
     /// `target` is idle.
-    package func ask(_ asker: Chat, _ target: Chat, question: String) -> Ask {
-        let ask = open(
+    package func ask(_ asker: Chat, _ target: Chat, question: String, rule: Bool = false) -> Ask {
+        var ask = open(
             asker: asker.id.uuidString, askerName: AgentReads.title(asker.title), target: target.id.uuidString,
             targetName: AgentReads.title(target.title), question: question, turn: asker.arsenalTurn)
+        if rule {
+            ask.ruled = true
+            asks[ask.id]?.ruled = true
+        }
         asker.note("→ Asked \(ask.targetName): \(Self.line(question))")
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lifetime + 1) { [weak self] in
             MainActor.assumeIsolated { self?.expireNoticed() }
@@ -237,7 +243,7 @@ package final class ArsenalAsks {
                 continue
             }
             target.note("From \(ask.askerName) · Arsenal")
-            if target.sendFromLink(ask.question, note: Self.note(ask, askerShort: AgentReads.short(ask.asker))) {
+            if target.sendFromLink(ask.ruled ? HelperRule.applied(ask.question) : ask.question, note: Self.note(ask, askerShort: AgentReads.short(ask.asker))) {
                 delivered(ask.id)
             }
             // One at a time to a chat: the next waits for this one's turn.
