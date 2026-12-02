@@ -17,7 +17,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   hidden in the transcript, where the message reads as sent.
 - A Claude chat that another chat opened asks you before it deletes files or replaces a file
   whole (rm, git clean, find -delete, cp or mv over a file, `>`, tee…), in any mode; in-place edits
-  don't ask. The card names what would go, and only you can allow it.
+  don't ask. This holds for helpers on a box too. The card names what would go, and only you can
+  allow it.
   Once you send the chat a message yourself, it's yours and behaves as before.
 - After a chat stops on a card, the chat that sent the work is told again once the work really
   ends.
