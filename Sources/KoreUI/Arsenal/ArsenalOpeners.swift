@@ -64,7 +64,7 @@ extension Workspace {
             let next = rest[at]
             if let group = tabGroups.group(of: next.id), group.madeBy == caller.id.uuidString {
                 at = (rest.lastIndex { tabGroups.member[$0.id] == group.id } ?? at) + 1
-            } else if tabGroups.member[next.id] == nil, next.chat?.opener?.by == key {
+            } else if tabGroups.member[next.id] == nil, next.chat?.isHelper(of: key) == true {
                 at += 1
             } else {
                 break
@@ -86,7 +86,7 @@ extension Workspace {
     package func userTookOver(_ moved: [ChatTab]) {
         for tab in moved {
             guard let group = tabGroups.group(of: tab.id), group.madeBy == nil else { continue }
-            tab.chat?.opener = nil
+            tab.chat?.takeOver()
         }
     }
 

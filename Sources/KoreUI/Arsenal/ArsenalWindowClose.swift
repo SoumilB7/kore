@@ -15,7 +15,7 @@ extension Workspace {
     package func arsenalOpenedAll(by opener: String) -> Bool {
         tabs.allSatisfy { tab in
             guard tab.board == nil, tab.file == nil, tab.agent == nil, let chat = tab.chat else { return tab.isEmpty }
-            return chat.opener?.by == opener
+            return chat.isHelper(of: opener)
         }
     }
 

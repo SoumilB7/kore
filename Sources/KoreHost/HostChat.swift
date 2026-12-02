@@ -845,9 +845,8 @@ package final class HostChat {
         try? saveRecord()
     }
 
-    /// "Allow commands in Plan": the box's chat answers each permission while planning.
-    /// The chat an Arsenal chat opened it from, kept (nil: the owner took it over). The live
-    /// chat's guard follows at once, its running CLI's too.
+    /// The chat an Arsenal chat opened it from, kept (nil: the owner took it over): its helper
+    /// record (`ArsenalHelpers`). The live chat's guard follows at once, its running CLI's too.
     func setOpener(_ opener: ArsenalOpener?) {
         guard opener != record.opener else { return }
         record.opener = opener
@@ -855,6 +854,13 @@ package final class HostChat {
         chat?.opener = opener
     }
 
+    /// A helper (`ArsenalHelpers`), by its kept record, its CLI running or not.
+    var isHelper: Bool { ArsenalHelpers.isHelper(record.opener) }
+
+    /// A helper of the box chat `id`.
+    func isHelper(of id: String) -> Bool { ArsenalHelpers.isHelper(record.opener, of: id) }
+
+    /// "Allow commands in Plan": the box's chat answers each permission while planning.
     func setPlanAllow(_ on: Bool) {
         record.planAllow = on
         record.controls?.planAllow = on

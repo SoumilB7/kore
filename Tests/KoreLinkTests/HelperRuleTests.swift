@@ -39,6 +39,16 @@ extension AgentChannelTests {
 
         func chat(_ rig: Rig, short: String?) throws -> Chat { try #require(rig.tabs.first { AgentReads.short($0.id.uuidString) == short }) }
 
+        /// One record says who is a helper, and whose (`ArsenalHelpers`): any opener for the delete
+        /// guard, this caller for the ground rule and Act limited's rights, a turn for a rollback.
+        @Test func oneRecordSaysWhoIsAHelperAndWhose() {
+            let opened = ArsenalOpener(by: "k-lead", turn: "t1")
+            #expect(ArsenalHelpers.isHelper(opened) && !ArsenalHelpers.isHelper(nil))
+            #expect(ArsenalHelpers.isHelper(opened, of: "k-lead") && !ArsenalHelpers.isHelper(opened, of: "k-other") && !ArsenalHelpers.isHelper(nil, of: "k-lead"))
+            #expect(ArsenalHelpers.opened(opened, by: "k-lead", in: ["t1", "t2"]) && !ArsenalHelpers.opened(opened, by: "k-lead", in: ["t2"]))
+            #expect(!ArsenalHelpers.opened(opened, by: "k-other", in: ["t1"]) && !ArsenalHelpers.opened(ArsenalOpener(by: "k-lead", turn: nil), by: "k-lead", in: ["t1"]))
+        }
+
         @Test func theRuleGoesInFrontOnceAndNeverOfACommand() {
             #expect(HelperRule.applied("tidy the folder") == Self.rule + "\n\ntidy the folder")
             #expect(HelperRule.applied(Self.rule + "\n\ntidy") == Self.rule + "\n\ntidy")
@@ -87,8 +97,10 @@ extension AgentChannelTests {
             let helper = try chat(rig, short: quiet.short)
             let backend = try await helperCLI()
             #expect(await until { backend.sent == [Self.rule + "\n\nfirst"] }, "\(backend.sent)")
-            // The user took it over: no longer this chat's, so no rule.
-            helper.opener = nil
+            // The user took it over: no longer this chat's, so no rule, and its deletes its own.
+            #expect(helper.isHelper && helper.isHelper(of: Workspace.openerKey(rig.caller)))
+            helper.takeOver()
+            #expect(!helper.isHelper && !helper.isHelper(of: Workspace.openerKey(rig.caller)))
             helper.status.setRunning(false)
             #expect(try await call(rig, "chat.send", ["chat": quiet.short ?? "", "text": "as written"]).ok)
             #expect(await until { backend.sent.count == 2 } && backend.sent.last == "as written", "\(backend.sent)")

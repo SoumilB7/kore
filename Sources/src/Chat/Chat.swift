@@ -173,16 +173,17 @@ package final class Chat: Identifiable {
     @ObservationIgnored var arsenalOrigin: String?
     /// A wake for waiting reports is on its way (`arsenalWakeSoon`).
     @ObservationIgnored var arsenalWakeDue = false
-    /// The chat whose agent opened this tab, and in which of its turns (`ArsenalOpener`): nil once
-    /// the user takes it over. Its window keeps it with the tab (`onOpenerChanged`).
+    /// The chat whose agent opened this tab, and in which of its turns: its helper record
+    /// (`ArsenalHelpers`), nil once the user takes it over. Its window keeps it with the tab
+    /// (`onOpenerChanged`).
     @ObservationIgnored package var opener: ArsenalOpener? {
         didSet {
             guard opener != oldValue else { return }
             onOpenerChanged?()
             // A helper's deletes ask the owner first; taken over, they're the owner's chat's again.
-            if (opener == nil) != (oldValue == nil), let backend {
+            if ArsenalHelpers.isHelper(opener) != ArsenalHelpers.isHelper(oldValue), let backend {
                 // In order, each with the value it was set to.
-                let on = opener != nil, before = deleteGuardSync
+                let on = isHelper, before = deleteGuardSync
                 deleteGuardSync = Task { await before?.value; await backend.setDeleteGuard(on) }
             }
         }
@@ -690,7 +691,7 @@ package final class Chat: Identifiable {
                 folder: folder, resume: resume, mode: controls.mode, planMode: controls.planMode,
                 model: launchModel, effort: launchEffort, fork: fork, forkTitle: fork == nil ? nil : status.name)
             options.modeCeiling = modeCeiling
-            options.guardDeletes = opener != nil
+            options.guardDeletes = isHelper
             options.fastMode = launchFastMode
             options.environment = launchEnvironment
             options.started = { [weak self] in self?.noteActive() }

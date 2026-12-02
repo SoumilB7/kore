@@ -135,7 +135,7 @@ package final class AgentChannel {
             let key = Workspace.openerKey(chat)
             var working: [Chat] = []
             for other in AgentReads.chatsByID().values where other !== chat {
-                guard let opener = other.opener, opener.by == key, let turn = opener.turn, cut.contains(turn) else { continue }
+                guard ArsenalHelpers.opened(other.opener, by: key, in: cut) else { continue }
                 if other.arsenalReportTo == chat.id { other.arsenalReportTo = nil }
                 other.opener = nil
                 if other.isBusy || other.queuedCount > 0 { working.append(other) }
@@ -818,7 +818,7 @@ package final class AgentChannel {
     private func archiveOpen(_ chat: Chat, _ own: Chat, _ client: Client, _ id: String) -> String? {
         let chatId = chat.id.uuidString
         // Itself: an agent opened it (else it's the user's); another: this chat opened it.
-        let opened = chat === own ? own.opener != nil : chat.opener?.by == Workspace.openerKey(own)
+        let opened = chat === own ? own.isHelper : chat.isHelper(of: Workspace.openerKey(own))
         // The user's own chat (no agent opened it, or the user took it over), or one another chat opened.
         if !opened, tier(client) < .drive {
             fail(client, id, .notOwn, chat === own ? Chat.archiveOwnerLine : Chat.archiveLimitedLine)
@@ -864,7 +864,7 @@ package final class AgentChannel {
     /// `text` with the helper's ground rule in front (`HelperRule`) when it goes to a chat the
     /// caller opened (its opener); as it is to any other chat.
     private func ruled(_ text: String, to chat: Chat, _ client: Client) -> String {
-        guard let own = callerChat(client), chat !== own, chat.opener?.by == Workspace.openerKey(own) else { return text }
+        guard let own = callerChat(client), chat !== own, chat.isHelper(of: Workspace.openerKey(own)) else { return text }
         return HelperRule.applied(text)
     }
 
@@ -1190,7 +1190,7 @@ package final class AgentChannel {
             return targetId
         }
         // A chat it opened reads the helper's ground rule first.
-        let ask = shared.ask(asker, target, question: question, rule: target.opener?.by == Workspace.openerKey(asker))
+        let ask = shared.ask(asker, target, question: question, rule: target.isHelper(of: Workspace.openerKey(asker)))
         send(client, AgentResult(id: id, ok: true, data: AgentAskSent(
             chat: targetId, ask: ask.id,
             message: "Asked “\(name)” (ask \(ask.id)): it goes as its next message once it's idle. The answer comes to kore_wait with ask \(ask.id), and as a line in this chat; an ask ends after \(Int(ArsenalAsks.lifetime / 60)) min.")))

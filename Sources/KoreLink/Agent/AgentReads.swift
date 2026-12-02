@@ -75,7 +75,7 @@ enum AgentReads {
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
             queued: chat.queuedCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
             alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
-            mine: opener != nil && opener == openers.caller ? true : nil)
+            mine: openers.caller.map(chat.isHelper(of:)) == true ? true : nil)
     }
 
     /// Who opened what, for `chats.list`: each open chat's short id by its opener key, and the

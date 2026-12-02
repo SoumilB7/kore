@@ -25,6 +25,8 @@ final class HostArsenal {
     var commands: [String: RateLimiter] = [:]
     var sends: [String: RateLimiter] = [:]
     var news: [String: RateLimiter] = [:]
+    /// The chats each chat made, taken over or not: only its budget of open ones (`madeOpen`), as
+    /// the Mac's channel keeps it. Who is whose helper is each chat's record (`ArsenalHelpers`).
     var made: [String: [String]] = [:]
     var inFlight: [String: Int] = [:]
     var waits: [Wait] = []
@@ -449,8 +451,7 @@ extension HostDaemon {
             }
             guard let chat = live(target) else { return Self.failed(.refused, "Too many CLIs are running on this box.") }
             // A chat this one opened reads the helper's ground rule first (`HelperRule`).
-            let opened = (boxArsenal.made[hc.id] ?? []).contains(target.id)
-            let outcome = chat.arsenalSend(opened ? HelperRule.applied(text) : text, from: callerName(hc))
+            let outcome = chat.arsenalSend(target.isHelper(of: hc.id) ? HelperRule.applied(text) : text, from: callerName(hc))
             if case .success = outcome { _ = boxArsenal.sends[hc.id, default: RateLimiter(limit: ArsenalRules.sendsPerMinute, per: 60)].take() }
             armIdle(target)
             broadcast(chats: [target])
@@ -549,7 +550,8 @@ extension HostDaemon {
             if let chat = live(made) {
                 if plan { chat.setPlanMode(true) }
                 if let text = args.text, !text.isEmpty {
-                    switch chat.arsenalSend(HelperRule.applied(text), from: callerName(hc)) {
+                    // Its helper record, just kept: the ground rule first (`HelperRule`).
+                    switch chat.arsenalSend(made.isHelper(of: hc.id) ? HelperRule.applied(text) : text, from: callerName(hc)) {
                     case .success: message += " Sent."
                     case .failure(let refusal): message += " " + refusal.message
                     }
@@ -609,9 +611,9 @@ extension HostDaemon {
         case .none: break
         }
         guard let target = found else { return Self.failed(.noWindow, HostDaemon.notConnected) }
-        let opened = target !== hc && (boxArsenal.made[hc.id] ?? []).contains(target.id)
-        let byAgent = boxArsenal.made.values.contains { $0.contains(target.id) }
-        if tier(hc) < .drive, !(opened || (target === hc && byAgent)) {
+        // Its helper record (`ArsenalHelpers`), as the Mac's channel asks it.
+        let opened = target === hc ? hc.isHelper : target.isHelper(of: hc.id)
+        if tier(hc) < .drive, !opened {
             return Self.failed(.notOwn, target === hc ? Chat.archiveOwnerLine : Chat.archiveLimitedLine)
         }
         if target !== hc, !opened, !noFreer(target, than: hc) { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }

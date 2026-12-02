@@ -220,6 +220,24 @@ struct HostArsenalTests {
         #expect(sent.ok, "\(sent.text)")
         try await until { !users(target).isEmpty }
         #expect(users(target) == ["hello"], "\(users(target))")
+        // Its helper record says who reads it (`ArsenalHelpers`), however it came to be kept (a
+        // Mac's `setOpener` here): this chat's helper reads the rule; taken over, nobody's.
+        // (Each its own chat: a stand-in's turn never ends, so a second message would wait; and
+        // room for each one's CLI beside the busy three.)
+        rig.host.maxRunning = 6
+        let kept = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        kept.setOpener(ArsenalOpener(by: hc.id, turn: nil))
+        #expect(kept.isHelper && kept.isHelper(of: hc.id) && !kept.isHelper(of: "another"))
+        #expect(await ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(kept.id), "text": "again"]).ok)
+        try await until { !users(kept).isEmpty }
+        #expect(users(kept) == [HelperRule.line + "\n\nagain"] && kept.chat?.isHelper == true, "\(users(kept))")
+        let taken = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        taken.setOpener(ArsenalOpener(by: hc.id, turn: nil))
+        taken.setOpener(nil)
+        #expect(!taken.isHelper)
+        #expect(await ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(taken.id), "text": "mine now"]).ok)
+        try await until { !users(taken).isEmpty }
+        #expect(users(taken) == ["mine now"] && taken.chat?.isHelper == false, "\(users(taken))")
         let asked = Self.data(await ask("kore_new_chat", me, socket: socket, ["text": "as is", "rules": false]).text)
         let second = try #require((asked["chat"] as? String).flatMap { rig.host.chat($0) })
         try await until { !users(second).isEmpty }
