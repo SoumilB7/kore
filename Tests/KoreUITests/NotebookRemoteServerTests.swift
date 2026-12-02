@@ -140,6 +140,43 @@ struct NotebookRemoteServerTests {
         #expect(box.shutDown == [started.id])
     }
 
+    @Test func atQuitKoreEndsOnlyItsOwnKernelsWithinASecond() async throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fake = FakeJupyter(host: "quit-\(UUID().uuidString.prefix(8)).test", token: "s3cret")
+        let slow = FakeJupyter(host: "slow-\(UUID().uuidString.prefix(8)).test", token: "s3cret", delay: 5)
+        let engine = engine(dir)
+        let remote = try await engine.connect(server: "http://\(fake.host):8888", token: "s3cret", remember: false)
+        let far = try await engine.connect(server: "http://\(slow.host):8888", token: "s3cret", remember: false)
+        _ = try await remote.open(notebook: URL(fileURLWithPath: "/a.ipynb"), spec: "python3")
+        _ = try await remote.open(notebook: URL(fileURLWithPath: "/b.ipynb"), spec: "python3")
+        _ = try await remote.open(notebook: URL(fileURLWithPath: "/c.ipynb"), running: "owner-k")
+        _ = try await far.open(notebook: URL(fileURLWithPath: "/d.ipynb"), spec: "python3")
+        let start = Date()
+        engine.terminate()
+        let waited = Date().timeIntervalSince(start)
+        #expect(waited < 1.5)
+        #expect(fake.sessionIDs == ["owner-s"])  // Kore's two ended; the owner's session and kernel stay
+        #expect(fake.log.filter { $0.hasPrefix("DELETE") }.sorted() == ["DELETE api/sessions/s1", "DELETE api/sessions/s2"])
+        #expect(slow.log.contains("DELETE api/sessions/s1"))  // asked; it answers after Kore is gone
+        #expect((fake.log + slow.log).allSatisfy { !$0.contains("shutdown") && !$0.contains("api/kernels/") })
+    }
+
+    @Test func theNextConnectEndsWhatAQuitKoreLeft() async throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fake = FakeJupyter(host: "left-\(UUID().uuidString.prefix(8)).test", token: "s3cret")
+        fake.add(session: "left", path: "kore-0a1b2c3d/old.ipynb", connections: 0)    // a Kore that quit
+        fake.add(session: "live", path: "kore-99aa88bb/new.ipynb", connections: 1)    // another Kore, still open
+        fake.add(session: "mine", path: "kore-notes/plan.ipynb", connections: 0)      // the owner's folder
+        fake.add(session: "idle", path: "work/kore-0a1b2c3d.ipynb", connections: 0)   // the owner's, idle
+        _ = try await engine(dir).connect(server: "http://\(fake.host):8888", token: "s3cret", remember: false)
+        #expect(fake.log.filter { $0.hasPrefix("DELETE") } == ["DELETE api/sessions/left"])
+        #expect(fake.sessionIDs == ["owner-s", "live", "mine", "idle"])
+        #expect(RemoteJupyterEngine.isKoreSession("kore-\(NotebookCell.newID())/x.ipynb"))
+        #expect(!RemoteJupyterEngine.isKoreSession("kore-0A1B2C3D/x.ipynb") && !RemoteJupyterEngine.isKoreSession("kore-0a1b2c3d"))
+    }
+
     // MARK: One live probe (KORE_LIVE_JUPYTER=1): a jupyter server this test starts, no model
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KORE_LIVE_JUPYTER"] == "1"))
@@ -215,6 +252,18 @@ struct NotebookRemoteServerTests {
         let status = try? await theirs.call("GET", "api/status")
         #expect(p.isRunning && status != nil)
         #expect(!engine.isServerRunning)
+
+        // Kore quits with a kernel open there: it ends within about a second; theirs stays.
+        let open = try await remote.open(notebook: URL(fileURLWithPath: "/nowhere/left.ipynb"), spec: "python3")
+        let quit = Date()
+        engine.terminate()
+        #expect(Date().timeIntervalSince(quit) < 1.5)
+        for _ in 0..<100 {
+            ids = (try await theirs.call("GET", "api/kernels")?.array ?? []).compactMap { $0["id"]?.string }
+            if !ids.contains(open.id) { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(ids == [ownerKernel])
         try await theirs.call("DELETE", "api/kernels/\(ownerKernel)")
     }
 
@@ -234,7 +283,7 @@ final class FakeJupyter: @unchecked Sendable {
     let basePath: String
     private let lock = NSLock()
     private var entries: [String] = []
-    private var kernels: [(id: String, name: String)] = [("owner-k", "python3")]
+    private var kernels: [(id: String, name: String, connections: Int)] = [("owner-k", "python3", 1)]
     private var sessions: [(id: String, path: String, kernel: String)] = [("owner-s", "analysis.ipynb", "owner-k")]
     private var created: [String] = []
     private var next = 0
@@ -242,12 +291,27 @@ final class FakeJupyter: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var servers: [String: FakeJupyter] = [:]
 
-    init(host: String, token: String, basePath: String = "/") {
+    /// Seconds a DELETE takes to answer (a slow server at quit).
+    let delay: Double
+
+    init(host: String, token: String, basePath: String = "/", delay: Double = 0) {
         self.host = host
         self.token = token
         self.basePath = basePath
+        self.delay = delay
         Self.lock.withLock { Self.servers[host] = self }
     }
+
+    /// A session already on the server (a Kore that quit, another Kore, the owner's), with how
+    /// many clients its kernel has.
+    func add(session id: String, path: String, connections: Int) {
+        lock.withLock {
+            kernels.append(("k-\(id)", "python3", connections))
+            sessions.append((id, path, "k-\(id)"))
+        }
+    }
+
+    var sessionIDs: [String] { lock.withLock { sessions.map(\.id) } }
 
     static func server(_ host: String) -> FakeJupyter? { lock.withLock { servers[host] } }
     var log: [String] { lock.withLock { entries } }
@@ -272,7 +336,7 @@ final class FakeJupyter: @unchecked Sendable {
                 }
                 return (200, .object(["default": .string("python3"), "kernelspecs": .object(["python3": spec("python3", "python"), "ir": spec("ir", "R")])]))
             case ("GET", "api/kernels"):
-                return (200, .array(kernels.map { .object(["id": .string($0.id), "name": .string($0.name), "execution_state": .string("idle"),
+                return (200, .array(kernels.map { .object(["id": .string($0.id), "name": .string($0.name), "execution_state": .string("idle"), "connections": .number("\($0.connections)"),
                                                            "last_activity": .string("2026-12-03T10:00:00.000000Z")]) }))
             case ("GET", "api/sessions"):
                 return (200, .array(sessions.map { .object(["id": .string($0.id), "path": .string($0.path), "kernel": .object(["id": .string($0.kernel)])]) }))
@@ -280,7 +344,7 @@ final class FakeJupyter: @unchecked Sendable {
                 let json = body.flatMap { try? NotebookJSON.parse($0) }
                 next += 1
                 let s = (id: "s\(next)", path: json?["path"]?.string ?? "", kernel: "k\(next)")
-                kernels.append((s.kernel, json?["kernel"]?["name"]?.string ?? ""))
+                kernels.append((s.kernel, json?["kernel"]?["name"]?.string ?? "", 1))
                 sessions.append(s)
                 created.append(s.path)
                 return (201, .object(["id": .string(s.id), "path": .string(s.path), "kernel": .object(["id": .string(s.kernel)])]))
@@ -310,10 +374,17 @@ final class FakeJupyterProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         let (code, json) = server.handle(request, body: request.httpBody ?? request.httpBodyStream.map(Self.read))
-        let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if let json { client?.urlProtocol(self, didLoad: Data(json.pythonJSON().utf8)) }
-        client?.urlProtocolDidFinishLoading(self)
+        let answer: @Sendable () -> Void = { [self] in
+            let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if let json { client?.urlProtocol(self, didLoad: Data(json.pythonJSON().utf8)) }
+            client?.urlProtocolDidFinishLoading(self)
+        }
+        if request.httpMethod == "DELETE", server.delay > 0 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + server.delay, execute: answer)
+        } else {
+            answer()
+        }
     }
 
     override func stopLoading() {}

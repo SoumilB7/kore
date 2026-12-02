@@ -170,10 +170,12 @@ package final class JupyterEngine: NotebookEngine {
         await server.stop()
     }
 
-    /// Kore is quitting: SIGTERM, which shuts the kernels down; no waiting on the main thread.
+    /// Kore is quitting: SIGTERM to Kore's server, which shuts its kernels down (no waiting), and
+    /// the kernels Kore started on other servers end, waiting at most about 1 s.
     package func terminate() {
         own?.terminate()
         own = nil
+        remotes.endKoreSessions(within: 1)
     }
 
     private func pythonPath() async throws -> String? {

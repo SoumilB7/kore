@@ -72,6 +72,41 @@ package final class RemoteJupyterEngine: NotebookEngine {
         if let id = entry.sessionID { try? await api.deleteSession(id) }
     }
 
+    /// Kore is quitting: ends the sessions Kore started here (never a joined kernel), each
+    /// request in `group`, which the caller waits on for a bounded time.
+    func endKoreSessions(_ group: DispatchGroup) {
+        for (_, entry) in sessions {
+            entry.kernel.disconnect()
+            guard let id = entry.sessionID else { continue }
+            group.enter()
+            api.fire("DELETE", "api/sessions/\(id)", timeout: 1) { group.leave() }
+        }
+        sessions = [:]
+    }
+
+    /// Sessions a Kore that has quit left here: Kore's own path ("kore-<id>/…") and a kernel
+    /// nothing is connected to. A live Kore's (connected) and the owner's are never touched.
+    func endLeftovers() async {
+        guard let list = try? await api.call("GET", "api/sessions", timeout: 10)?.array,
+              let kernels = try? await api.call("GET", "api/kernels", timeout: 10)?.array else { return }
+        let connections = kernels.reduce(into: [String: Int]()) { out, k in
+            if let id = k["id"]?.string, let n = k["connections"]?.int { out[id] = n }
+        }
+        for s in list {
+            guard let id = s["id"]?.string, let path = s["path"]?.string, Self.isKoreSession(path),
+                  let kernel = s["kernel"]?["id"]?.string, connections[kernel] == 0 else { continue }
+            try? await api.deleteSession(id)
+        }
+    }
+
+    /// Whether a session path is one Kore makes: "kore-" and 8 hex digits, then the file.
+    static func isKoreSession(_ path: String) -> Bool {
+        let first = path.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        guard first.hasPrefix("kore-"), path.count > first.count + 1 else { return false }
+        let id = first.dropFirst(5)
+        return id.count == 8 && id.allSatisfy { $0.isHexDigit && !$0.isUppercase }
+    }
+
     package func install() async throws {
         throw NotebookEngineError("That server's Python is its own: install packages where it runs.")
     }
@@ -133,6 +168,8 @@ package final class JupyterRemotes {
     private let configuration: URLSessionConfiguration
     private let connectKernel: @MainActor (JupyterKernel) async throws -> Void
     private var engines: [String: RemoteJupyterEngine] = [:]
+    /// Engines a new token replaced: their kernels still end at quit.
+    private var retired: [RemoteJupyterEngine] = []
     private var tokens: [String: String] = [:]
     /// Connected this launch, in order.
     private var recent: [URL] = []
@@ -169,12 +206,23 @@ package final class JupyterRemotes {
             throw token.isEmpty && e.description.contains("refused") ? NotebookEngineError("That Jupyter server needs its token.") : e
         }
         let engine = RemoteJupyterEngine(api: api, version: version, remotes: self, connectKernel: connectKernel)
+        if let old = engines[key] { retired.append(old) }
         engines[key] = engine
+        await engine.endLeftovers()
         tokens[key] = token
         recent.removeAll { $0 == base }
         recent.insert(base, at: 0)
         if remember { keep(key, token) }
         return engine
+    }
+
+    /// Kore is quitting: the kernels Kore started on these servers end (its sessions only, all
+    /// at once), and the main thread waits at most `seconds`. Any left are ended at the next
+    /// connect (`endLeftovers`).
+    package func endKoreSessions(within seconds: Double = 1) {
+        let group = DispatchGroup()
+        for engine in Array(engines.values) + retired { engine.endKoreSessions(group) }
+        _ = group.wait(timeout: .now() + seconds)
     }
 
     package func known() -> [URL] {

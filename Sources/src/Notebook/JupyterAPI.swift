@@ -15,13 +15,17 @@ package final class JupyterAPI: @unchecked Sendable {
         session = URLSession(configuration: configuration)
     }
 
-    @discardableResult
-    func call(_ method: String, _ path: String, _ body: NotebookJSON? = nil, timeout: Double = 30) async throws -> NotebookJSON? {
+    private func request(_ method: String, _ path: String, _ body: NotebookJSON?, timeout: Double) -> URLRequest {
         var r = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)
         r.httpMethod = method
         if !token.isEmpty { r.setValue("token \(token)", forHTTPHeaderField: "Authorization") }
         if let body { r.httpBody = Data(body.pythonJSON().utf8); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, response) = try await session.data(for: r)
+        return r
+    }
+
+    @discardableResult
+    func call(_ method: String, _ path: String, _ body: NotebookJSON? = nil, timeout: Double = 30) async throws -> NotebookJSON? {
+        let (data, response) = try await session.data(for: request(method, path, body, timeout: timeout))
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code) else {
             if code == 401 || code == 403 { throw NotebookEngineError("The Jupyter server refused the token.") }
@@ -85,6 +89,11 @@ package final class JupyterAPI: @unchecked Sendable {
         let task = session.webSocketTask(with: r)
         task.maximumMessageSize = 256 << 20
         return task
+    }
+
+    /// Sends a request without waiting for it (Kore quitting); `done` runs when it's answered or fails.
+    func fire(_ method: String, _ path: String, timeout: Double, done: @escaping @Sendable () -> Void) {
+        session.dataTask(with: request(method, path, nil, timeout: timeout)) { _, _, _ in done() }.resume()
     }
 
     /// Ends the server (Kore's own only: `JupyterServer.stop`).
