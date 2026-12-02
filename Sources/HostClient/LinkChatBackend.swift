@@ -93,13 +93,18 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     package var onAutoCompact: ((Int?) -> Void)?
     package var onDraft: ((String) -> Void)?
     package var onArsenal: ((String?) -> Void)?
+    /// The chat an Arsenal chat opened it from, here (nil: the owner's own, or taken over): the
+    /// box keeps it (`setOpener`) and guards its deletes. `onOpener`: the box's changed from
+    /// another client, or a box chat's own Arsenal opened it.
+    package var opener: () -> ArsenalOpener? = { nil }
+    package var onOpener: ((ArsenalOpener?) -> Void)?
     /// The box's values as last seen (nil: none seen on this link yet), and this Mac's calls
     /// setting them still under way.
-    private var seen: (autoCompact: Int??, draft: String?, arsenal: String??) = (nil, nil, nil)
+    private var seen: (autoCompact: Int??, draft: String?, arsenal: String??, opener: ArsenalOpener??) = (nil, nil, nil, nil)
     /// The box's count of draft changes as last seen, and one of them this Mac's own.
     private var draftRev: Int??
     private var ownDraftRevs = 0
-    private var setting: (autoCompact: Int, draft: Int, arsenal: Int) = (0, 0, 0)
+    private var setting: (autoCompact: Int, draft: Int, arsenal: Int, opener: Int) = (0, 0, 0, 0)
     private var draftSoon: Task<Void, Never>?
     /// The chat's controls as the box's meta last said them (set there, on another client, or
     /// while its CLI slept: Claude says no event for a model or an effort), and this Mac's calls
@@ -159,7 +164,13 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     private func begin() async throws {
         if chatId == nil {
-            let m = making
+            var m = making
+            // A helper's: the box guards its deletes from its first command.
+            let opener = offers("setOpener") ? opener() : nil
+            if let opener {
+                m.settings = m.settings ?? ChatSettings()
+                m.settings?.opener = opener
+            }
             let (folder, provider) = (folder, provider.id)
             let result = await connection.command {
                 HostWire.newChat(
@@ -168,6 +179,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             }
             guard result.ok, let id = result.chatId else { throw HostRefusal(result, alias: connection.alias) }
             chatId = id
+            if opener != nil { seen.opener = .some(opener) }
             onCreated?(id)
         }
         guard let chatId, !closed else { return }
@@ -465,6 +477,17 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 sayArsenal(arsenal())
             }
         }
+        // The box keeps the opener: the first seen is said to it only when it has none (a chat
+        // made before it kept them); else this chat takes the box's.
+        if setting.opener == 0, seen.opener != .some(meta.opener) {
+            let first = seen.opener == nil
+            seen.opener = .some(meta.opener)
+            if first, meta.opener == nil, let mine = opener() {
+                sayOpener(mine)
+            } else if meta.opener != opener() {
+                onOpener?(meta.opener)
+            }
+        }
     }
 
     /// The box's model, effort, mode, plan, fast mode and "Allow commands in Plan" go to this chat
@@ -736,6 +759,26 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         Task {
             _ = try? await call(.setArsenal(tier))
             setting.arsenal -= 1
+        }
+    }
+
+    /// The chat became a helper here, or the owner took it over: the box keeps it, so its CLI's
+    /// deletes ask the owner first (`KoreDeleteGuard`). Not made there yet: `chat.new` takes it.
+    package func setDeleteGuard(_ on: Bool) async {
+        guard offers("setOpener") else { return }
+        // Being made: once it's there.
+        if chatId == nil { guard starting != nil, (try? await start()) != nil else { return } }
+        sayOpener(on ? opener() : nil)
+    }
+
+    private func sayOpener(_ opener: ArsenalOpener?) {
+        guard offers("setOpener"), chatId != nil, seen.opener != .some(opener) else { return }
+        seen.opener = .some(opener)
+        setting.opener += 1
+        Task {
+            // Not kept: the box's word comes with its next meta.
+            if (try? await call(.setOpener(opener))) == nil { seen.opener = nil }
+            setting.opener -= 1
         }
     }
 

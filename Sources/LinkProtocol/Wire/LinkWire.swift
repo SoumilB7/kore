@@ -536,6 +536,9 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     /// full control).
     package var arsenal: String?
     package var arsenalUnavailable: String?
+    /// The chat an Arsenal chat opened it from, as the box keeps it (`ChatCommand.setOpener`):
+    /// its deletes ask the owner first. Absent: the owner's own, or taken over.
+    package var opener: ArsenalOpener?
     /// 1.10 (a box): where the chat lives when it isn't the box (a replica here, read-only), and
     /// that it's being moved now (it refuses sends).
     package var owner: ChatOwner?

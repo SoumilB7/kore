@@ -50,6 +50,7 @@ final class StreamStandIn: ChatBackend {
     func respond(to approvalID: String, _ decision: Decision) async { calls.append("respond \(approvalID) \(decision)") }
     func setMode(_ id: String) async throws { calls.append("mode \(id)") }
     func setPlanMode(_ on: Bool) async { calls.append("plan \(on)") }
+    func setDeleteGuard(_ on: Bool) async { calls.append("guard \(on)") }
     func setModel(_ id: String) async throws { calls.append("model \(id)") }
     func setEffort(_ level: String) async { calls.append("effort \(level)") }
     func rename(_ title: String) async throws { calls.append("rename \(title)") }

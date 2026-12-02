@@ -36,3 +36,5 @@
 {"tier":"own","type":"setArsenal"}
 {"type":"setArsenal"}
 {"on":true,"type":"setPlanAllow"}
+{"opener":{"by":"k1","turn":"m1"},"type":"setOpener"}
+{"type":"setOpener"}

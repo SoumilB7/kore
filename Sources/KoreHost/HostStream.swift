@@ -685,6 +685,9 @@ extension HostDaemon {
         case .setPlanAllow(let on):
             hc.setPlanAllow(on)
             return ok()
+        case .setOpener(let opener):
+            hc.setOpener(opener)
+            return ok()
         default: break
         }
         switch command {
@@ -837,7 +840,7 @@ extension HostDaemon {
                 return fail("Remote control of a box's chat is turned on on the box.", .command)
             case .relaunch(let reason):
                 await backend.relaunch(reason: reason)
-            case .close, .keepRow, .setAutoCompact, .setDraft, .draft, .setArsenal, .setPlanAllow:
+            case .close, .keepRow, .setAutoCompact, .setDraft, .draft, .setArsenal, .setPlanAllow, .setOpener:
                 break
             case .listModels:
                 var value = CallValue()

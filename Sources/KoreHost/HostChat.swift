@@ -51,6 +51,9 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// Link 1.6: its Arsenal tier as the Mac last said it (nil: off), kept so kore-host answers
     /// the chat's own calls by it while the Mac is away, and after a restart.
     package var arsenal: String?
+    /// The chat an Arsenal chat opened it from (a client's said one, or a box chat's), until the
+    /// owner takes it over: its Claude CLI's deletes ask the owner first (`KoreDeleteGuard`).
+    package var opener: ArsenalOpener?
     /// The "/" commands its CLI last listed: offered, and taken, while the CLI is asleep.
     package var commands: [SlashCommand]?
     /// Fast mode, Codex's Plan switch and "Allow commands in Plan" as last set: its next CLI
@@ -405,6 +408,8 @@ package final class HostChat {
         // Arsenal names it by its box chat id: the origins of the chats it makes, and its own.
         chat.hostKey = id
         chat.arsenalOrigins = arsenalOrigins
+        // A helper's deletes ask the owner first, from its CLI's first command (`connect()`).
+        chat.opener = record.opener
         // Its name as kept (a rename, a fork's), before its CLI says one.
         if let title = record.title, !title.isEmpty { chat.adoptName(title) }
         chat.backendTap = { [weak self] event in
@@ -841,6 +846,15 @@ package final class HostChat {
     }
 
     /// "Allow commands in Plan": the box's chat answers each permission while planning.
+    /// The chat an Arsenal chat opened it from, kept (nil: the owner took it over). The live
+    /// chat's guard follows at once, its running CLI's too.
+    func setOpener(_ opener: ArsenalOpener?) {
+        guard opener != record.opener else { return }
+        record.opener = opener
+        try? saveRecord()
+        chat?.opener = opener
+    }
+
     func setPlanAllow(_ on: Bool) {
         record.planAllow = on
         record.controls?.planAllow = on
@@ -884,6 +898,10 @@ package final class HostChat {
         if let allow = settings.planAllow {
             record.planAllow = allow
             record.controls?.planAllow = allow
+        }
+        if let opener = settings.opener {
+            record.opener = opener
+            chat?.opener = opener
         }
         if let point = settings.autoCompact {
             record.autoCompact = point

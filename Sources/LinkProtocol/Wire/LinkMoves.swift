@@ -167,11 +167,14 @@ package struct ChatSettings: Codable, Sendable, Equatable {
     package var changed: Bool?
     /// How high its mode may go without its owner (`ModeCeilings`); absent: no ceiling.
     package var modeCeiling: Int?
+    /// The chat an Arsenal chat opened it from: a new chat's, so the box guards its deletes from
+    /// its first command (`ChatCommand.setOpener`). Not carried by a copy, a move or a fork.
+    package var opener: ArsenalOpener?
 
     package init(
         modelId: String? = nil, effort: String? = nil, mode: String? = nil, fast: Bool? = nil, plan: Bool? = nil, planAllow: Bool? = nil,
         autoCompact: Int? = nil, login: String? = nil, arsenal: String? = nil, draft: String? = nil, at: Int64? = nil,
-        changed: Bool? = nil, modeCeiling: Int? = nil
+        changed: Bool? = nil, modeCeiling: Int? = nil, opener: ArsenalOpener? = nil
     ) {
         self.modelId = modelId
         self.effort = effort
@@ -186,6 +189,7 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         self.at = at
         self.changed = changed
         self.modeCeiling = modeCeiling
+        self.opener = opener
     }
 
     /// The same without the draft (a copy's: the original keeps it).
@@ -205,6 +209,7 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         if let point = kept.autoCompact, point != 0, !ContextStore.snapPoints.contains(point) { kept.autoCompact = nil }
         if let tier = kept.arsenal, !LinkPolicy.arsenalTiers.contains(tier) { kept.arsenal = nil }
         if let draft = kept.draft, draft.utf8.count > LinkPolicy.maxText { kept.draft = nil }
+        if let opener = kept.opener, !LinkPolicy.plainOpener(opener) { kept.opener = nil }
         return kept
     }
 

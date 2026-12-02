@@ -58,6 +58,9 @@ package enum ChatCommand: Sendable {
     /// "Allow commands in Plan" for the chat, kept by the box with it: its chat answers each
     /// permission while planning, and every client shows the switch.
     case setPlanAllow(Bool)
+    /// The chat an Arsenal chat opened it from (nil: the owner took it over), kept by the box with
+    /// it: while it has one, what deletes files asks the owner first (`KoreDeleteGuard`).
+    case setOpener(ArsenalOpener?)
     /// A tag this side doesn't know.
     case unknown(String)
 
@@ -100,6 +103,7 @@ package enum ChatCommand: Sendable {
         case .draft: "draft"
         case .setArsenal: "setArsenal"
         case .setPlanAllow: "setPlanAllow"
+        case .setOpener: "setOpener"
         case .unknown(let tag): tag
         }
     }
@@ -109,7 +113,7 @@ package enum ChatCommand: Sendable {
         "send", "interrupt", "respond", "setMode", "setPlanMode", "setModel", "setEffort", "setFastMode", "rename", "stopAgent", "stopCommand",
         "backgroundCommand", "commandOutput", "watchCommands", "agentHistory", "fork", "forkAtEnd", "rollback", "earlier", "earlierMessages",
         "unloadPoint", "unloaded", "compact", "usage", "useReset", "setRemoteControl", "relaunch", "listModels", "close", "keepRow",
-        "setAutoCompact", "setDraft", "draft", "setArsenal", "setPlanAllow",
+        "setAutoCompact", "setDraft", "draft", "setArsenal", "setPlanAllow", "setOpener",
     ]
 
     /// Reads a command; one whose tag (or shape) this side doesn't know is `.unknown`, never a

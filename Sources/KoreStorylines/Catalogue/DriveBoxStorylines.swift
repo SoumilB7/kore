@@ -1,3 +1,4 @@
+import AgentTools
 import AppKit
 import Foundation
 import HostClient
@@ -220,6 +221,10 @@ struct DriveBoxSpec: Sendable {
     var talking = false
     /// The models each of its CLIs lists, when it talks.
     var models: [String] = []
+    /// The `chat.call`s its Claude chats take beyond a message (`ProviderInfo.calls`); none listed
+    /// when empty, as a box from before 1.5. "setOpener": it keeps a helper's opener, and a
+    /// helper's "delete" message asks the owner first, as kore-host's guarded CLI does.
+    var calls: [String] = []
 }
 
 struct DriveBoxChat: Sendable {
@@ -281,6 +286,7 @@ final class ScriptedDriveBox: StoryFinishing {
     private let onDisk: Bool
     private let talking: Bool
     private let models: [String]
+    private let calls: [String]
     /// The chats made over the link, in order.
     private var talks: [Talk] = []
     /// Kore's own seams as they were before `connect` changed them, put back at `finish`.
@@ -303,6 +309,8 @@ final class ScriptedDriveBox: StoryFinishing {
         /// The turn it runs now, and the card it waits on in that turn (the card's id, the message).
         var turn: String?
         var card: (id: String, text: String)?
+        /// The chat an Arsenal chat opened it from, as the Mac said it (`setOpener`).
+        var opener: ArsenalOpener?
 
         init(id: String, provider: String, folder: String, model: String?, mode: String) {
             self.id = id
@@ -316,6 +324,8 @@ final class ScriptedDriveBox: StoryFinishing {
 
     /// The chats made over the link: their ids on the box, and the model and mode each has now.
     var talked: [(id: String, model: String?, mode: String)] { talks.map { ($0.id, $0.model, $0.mode) } }
+    /// Each chat's opener as the box keeps it, by its id.
+    func opener(_ id: String) -> ArsenalOpener? { talks.first { $0.id == id }?.opener }
 
     init(_ story: StoryContext, _ spec: DriveBoxSpec) {
         alias = spec.alias
@@ -325,6 +335,7 @@ final class ScriptedDriveBox: StoryFinishing {
         onDisk = spec.onDisk
         talking = spec.talking
         models = spec.models
+        calls = spec.calls
         var dirs = Set(spec.dirs + [spec.folder, spec.home, "/"])
         for path in spec.dirs + Array(spec.files.keys) + [spec.folder] {
             var parent = (path as NSString).deletingLastPathComponent
@@ -467,10 +478,20 @@ final class ScriptedDriveBox: StoryFinishing {
     private func welcome() {
         send(.welcome(.init(
             proto: LinkVersion(major: LinkProto.major, minor: LinkProto.boxMinor), epoch: "e1",
-            host: .init(name: alias, koreVersion: "1", kind: "box"), providers: [],
+            host: .init(name: alias, koreVersion: "1", kind: "box"), providers: providers(),
             policy: .init(sendMaxLevel: .danger, control: .full),
             caps: ["tx", "attn", "commands", "control", "box", LinkFiles.bytesCap] + caps)))
         snapshot()
+    }
+
+    /// Its Claude CLI, with the calls it takes, when it lists any.
+    private func providers() -> [ProviderInfo] {
+        guard !calls.isEmpty else { return [] }
+        let claude = ProviderDescriptor.claude
+        return [ProviderInfo(
+            id: claude.id, name: claude.name,
+            modes: claude.modes.map { ModeInfo(id: $0.id, label: $0.label, level: ModeLevel(rawValue: $0.level) ?? .danger, listed: $0.listed) },
+            planToggle: nil, features: ProviderFeatures(effort: true, fastMode: false), calls: calls)]
     }
 
     private func snapshot() {
@@ -488,10 +509,12 @@ final class ScriptedDriveBox: StoryFinishing {
         }
         // A talking chat's meta says only what it was made with, so the Mac's controls stay as they are.
         metas += talks.map { talk in
-            ChatMeta(
+            var meta = ChatMeta(
                 id: talk.id, provider: talk.provider, title: "", state: talk.card != nil ? .needsYou : talk.turn != nil ? .working : .idle,
                 mode: .init(id: talk.mode, level: .manual), modeIds: [talk.mode], allowedModeIds: [talk.mode], model: talk.model, queued: 0,
                 running: talk.turn != nil, cards: [], can: .init(send: true, stop: talk.turn != nil))
+            meta.opener = talk.opener
+            return meta
         }
         // The models its CLIs list, for a new chat's model.
         let clis = talking
@@ -689,6 +712,10 @@ final class ScriptedDriveBox: StoryFinishing {
         guard served.contains(path) else { return result(id, ok: false, ["code": ResultCode.goneFolder.rawValue, "message": "That folder isn't on this box."]) }
         if let model, !models.contains(model) { return result(id, ok: false, ["code": "invalid", "message": "The CLI doesn't offer that model."]) }
         let talk = Talk(id: "bc\(talks.count + 1)", provider: provider, folder: path, model: model, mode: mode)
+        if calls.contains("setOpener"), let settings = cmd["settings"], let data = try? JSONSerialization.data(withJSONObject: settings) {
+            talk.opener = (try? JSONDecoder().decode(ChatSettings.self, from: data))?.opener
+            if let opener = talk.opener { asked.append("chat.new opener \(opener.by)") }
+        }
         talks.append(talk)
         result(id, ["chatId": talk.id, "windowId": BoxFolder.windowId(path)])
         snapshot()
@@ -740,6 +767,11 @@ final class ScriptedDriveBox: StoryFinishing {
             talk.model = model
             answer()
             snapshot()
+        case .setOpener(let opener) where calls.contains("setOpener"):
+            asked.append("chat.opener \(talk.id) \(opener?.by ?? "-")")
+            talk.opener = opener
+            answer()
+            snapshot()
         default:
             answer()
         }
@@ -756,6 +788,13 @@ final class ScriptedDriveBox: StoryFinishing {
             let card = turn + "-card"
             talk.card = (card, text)
             add(talk, [.approvalRequested(Approval(id: card, title: "Run ls", detail: "ls", body: nil, canAlwaysAllow: false, questions: []))])
+        } else if text.contains("delete"), talk.opener != nil {
+            // A helper's `rm`: Kore's hook on the box asks, and the CLI's card says what goes.
+            let command = "rm -rf old"
+            let card = ScriptedBackend.deleteCard(
+                command, reason: KoreDeleteGuard.reason(KoreDeleteGuard.deletes(command, cwd: talk.folder) ?? []), folder: URL(fileURLWithPath: talk.folder))
+            talk.card = (card.id, text)
+            add(talk, [.approvalRequested(card)])
         } else {
             add(talk, [.text(turn + "-a", .answer, "echo: " + text), .turnFinished(turn, .completed, duration: .seconds(1))])
             talk.turn = nil

@@ -542,6 +542,8 @@ extension HostDaemon {
         boxArsenal.made[hc.id, default: []].append(made.id)
         // Made by this chat (and so by whatever made it): it never allows commands there.
         made.arsenalOrigins = [hc.id] + hc.arsenalOrigins.filter { $0 != hc.id }
+        // A helper: its deletes ask the owner first, until the owner takes it over.
+        made.setOpener(ArsenalOpener(by: hc.id, turn: hc.chat?.arsenalTurn))
         var message = "Opened a \(provider.name) chat" + (args.folder == nil ? "." : " in \(URL(fileURLWithPath: folder).lastPathComponent).")
         if plan || !(args.text ?? "").isEmpty {
             if let chat = live(made) {

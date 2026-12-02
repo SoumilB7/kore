@@ -348,6 +348,7 @@ extension ChatCommand: Codable {
         case .setDraft(let text): try t.put("text", text)
         case .setArsenal(let tier): try t.put("tier", tier)
         case .setPlanAllow(let on): try t.put("on", on)
+        case .setOpener(let opener): try t.put("opener", opener)
         case .restoreFiles(let apply): try t.put("apply", apply)
         case .interrupt, .forkAtEnd, .earlierMessages, .usage, .listModels, .close, .draft, .unknown: break
         }
@@ -391,6 +392,7 @@ extension ChatCommand: Codable {
         case "draft": self = .draft
         case "setArsenal": self = .setArsenal(try u.opt("tier"))
         case "setPlanAllow": self = .setPlanAllow(try u.get("on"))
+        case "setOpener": self = .setOpener(try u.opt("opener"))
         case "restoreFiles": self = .restoreFiles(apply: try u.opt("apply") ?? false)
         default: self = .unknown(u.type)
         }

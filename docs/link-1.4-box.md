@@ -350,6 +350,23 @@ and never sees the new messages.
   tools are one call each), and the Mac's own `kore`, `kore <folder>`, `setup`, `update`, `logs`.
 
 
+### A helper's opener
+
+A chat an Arsenal chat opened (a helper, until the owner takes it over) asks the owner before it
+deletes files, whatever its mode: Kore's hook rides its Claude CLI (`kore-host hook pretool
+--guard-deletes`), and the card says in one line what would go, for the owner alone to allow. The
+box keeps who opened it, so the guard holds while no Mac follows the chat and after kore-host
+starts again. All of it is additive, and a client sends it only to a box that lists `setOpener`.
+
+- `chat.call` `setOpener {opener?}`, a full grant's: `opener` is `{by, turn?}`, the opening chat's
+  id (a plain id) and the turn it opened it in (one line, at most 256 bytes); absent: the owner
+  took it over. Said when it changes; the running CLI's guard follows at once.
+- `chat.new`'s `settings.opener`: a helper made from a Mac is guarded from its first command. A
+  copy, a move or a fork doesn't carry it.
+- A chat the box's own Arsenal opens has the opening box chat as its opener.
+- `ChatMeta.opener`: the box's. A Mac takes it for its tab (another client's change, a box chat's
+  own helper); a Mac whose tab has one the box doesn't (a chat from before) says its own.
+
 ## Link 1.7: a box's files
 
 The Mac's box window shows the box folder's files, and its Welcome browses the box for a folder

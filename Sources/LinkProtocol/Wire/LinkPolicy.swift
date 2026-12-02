@@ -300,6 +300,9 @@ package enum LinkPolicy {
         case .setArsenal(let tier):
             // The tier the client holds: it answers the agent's calls at it (1.6).
             return check(.chatSetArsenal, ControlArgs(tier: tier ?? "off"), chat, control: control)
+        case .setOpener(let opener):
+            // Kept, or let go (the owner took the chat over): only a full grant calls at all.
+            return opener.map(plainOpener) ?? true ? .allow : .deny(.invalid, "Name the chat that opened it.")
         case .interrupt, .setModel, .setEffort, .setFastMode, .stopAgent, .stopCommand, .backgroundCommand, .commandOutput, .watchCommands,
             .agentHistory, .fork, .forkAtEnd, .rollback, .restoreFiles, .earlier, .earlierMessages, .unloadPoint, .unloaded, .usage, .useReset, .relaunch,
             .listModels, .close, .draft, .setPlanAllow:
@@ -330,6 +333,11 @@ package enum LinkPolicy {
 
     /// A model or effort as a box takes it: a short plain id, so nothing odd reaches the CLI's
     /// arguments (the box also checks it against its CLI's list when it has one).
+    /// An opener a link carries: its chat's plain id, and its turn's one line of at most 256 bytes.
+    package static func plainOpener(_ opener: ArsenalOpener) -> Bool {
+        plainID(opener.by) && opener.turn.map { $0.utf8.count <= 256 && !$0.contains(where: \.isNewline) } ?? true
+    }
+
     package static func plainID(_ id: String?) -> Bool {
         guard let id, (1...128).contains(id.count) else { return false }
         return id.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "._:[]-".unicodeScalars.contains($0) } && id.allSatisfy(\.isASCII)

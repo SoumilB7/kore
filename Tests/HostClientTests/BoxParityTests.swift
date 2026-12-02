@@ -60,6 +60,7 @@ final class BoxCLI: ChatBackend {
     }
     func setMode(_ id: String) async throws { calls.append("mode \(id)") }
     func setPlanMode(_ on: Bool) async {}
+    func setDeleteGuard(_ on: Bool) async { calls.append("guard \(on)") }
     func setModel(_ id: String) async throws { calls.append("model \(id)") }
     func setEffort(_ level: String) async { calls.append("effort \(level)") }
     func rename(_ title: String) async throws {}
@@ -189,6 +190,7 @@ final class BoxRig {
     func chat(_ connection: HostConnection, id: String?, provider: ProviderDescriptor = .claude) -> (Chat, () -> LinkChatBackend?) {
         let services = HostServices()
         weak var made: LinkChatBackend?
+        weak var opened: Chat?
         let folder = folder.path
         services.backend = { provider, options in
             let backend = LinkChatBackend(connection: connection, provider: provider, folder: folder, chatId: id, model: options.model)
@@ -198,12 +200,16 @@ final class BoxRig {
                 backend.login = { box, cli, email in Task { await usage.boxLogin(box: box, cli: cli, email: email) } }
                 backend.shares = { reading, cli in await usage.shares(for: reading, cli: cli) }
             }
+            // As a box window wires it (`BoxChatServices`): a helper's opener, said and taken.
+            backend.opener = { opened?.opener }
+            backend.onOpener = { opener in opened?.opener = opener }
             made = backend
             return backend
         }
         let chat = Chat(
             provider: provider, folder: self.folder, modeMemory: ModeMemory(defaults: nil), compactMemory: AutoCompactMemory(defaults: nil),
             services: services)
+        opened = chat
         return (chat, { made })
     }
 

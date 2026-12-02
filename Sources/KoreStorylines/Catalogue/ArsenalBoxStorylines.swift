@@ -214,3 +214,95 @@ final class ArsenalBoxCard: ChatStoryline {
         ]
     }
 }
+
+/// A helper on a box asks the owner before it deletes (the Verifier's finding, via Kore-main
+/// 2026-12-03): chat a opens a chat on the box and tells it to delete the old files. The box gets
+/// a's opener with `chat.new`, so its guarded CLI asks first; the card here says what goes, and a
+/// can't allow it. The owner denies it, then takes the chat over with their own message: the box
+/// lets the opener go, and the same ask runs with no card. Claude's (Codex has no guard yet).
+final class ArsenalBoxDeleteGuard: ChatStoryline {
+    override class var tags: Set<Tag> { [.agentChannel, .gate] }
+    override class var variants: [Variant] { [.claude] }
+    override class var script: CLIScript { CLIScript(turns: Array(repeating: CLIScript.reply("Ready."), count: 6)) }
+
+    override func steps() -> [any Step] {
+        let directory = URL(fileURLWithPath: "/tmp/kabd-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        var spec = arsenalBox()
+        spec.calls = ["setOpener"]
+        let box: @MainActor @Sendable (StoryContext) -> ScriptedDriveBox = { driveBox($0, spec) }
+        let name = { NodeNames.name(spec.alias) }
+        let made = BoxMade()
+        // The delete card's id, as the box chat shows it.
+        let held = BoxMade()
+        let helper = { (story: StoryContext) in boxChat(box(story), made.short) }
+        // Its id on the box, which keys the box's chats (kore_new_chat answers this Mac's).
+        let boxId = { (story: StoryContext) in box(story).talked.last?.id ?? "" }
+        let card = { (story: StoryContext) in helper(story)?.approvals.pending.first { $0.deleteGuard } }
+        return super.steps() + [
+            Do("a's chat, at a socket of this run's, Arsenal at Act device") { story in try deviceCast(story, directory: directory, codex: false) },
+            SendTo("a", "hello"), TurnsDone("a", 1),
+            BoxStep("the box linked, no window of it open") { try await box($0).connect($0) },
+
+            ArsenalTabGroups.MCP(what: "kore_new_chat on the box's ~: delete the old files", lines: {
+                [ArsenalReach.call(2, "kore_new_chat", #"{"folder":"\#(name()):~","model":"haiku","text":"delete the old files"}"#)]
+            }) { replies, _ in opened(replies[2], made) },
+            // The opener the box tab here has (a's key, and the turn a opened it in), carried by chat.new.
+            Expect("the box kept a as its opener, from chat.new", found: { story in
+                "here: \(String(describing: helper(story)?.opener)) · box: \(String(describing: box(story).opener(boxId(story)))) · "
+                    + box(story).asked.filter { $0.hasPrefix("chat.") }.joined(separator: " | ")
+            }) { story in
+                guard let mine = helper(story)?.opener, !mine.by.isEmpty else { return false }
+                return box(story).asked.contains("chat.new opener \(mine.by)") && box(story).opener(boxId(story)) == mine
+            },
+            Expect("the box chat asks first: “Deletes old”", timeout: .seconds(15), found: { story in
+                helper(story)?.approvals.pending.map(\.title).joined(separator: " | ") ?? "no box chat"
+            }) { story in
+                guard let card = card(story) else { return false }
+                held.id = card.id
+                return card.title == "Deletes old" && card.autoStop && !card.canAlwaysAllow
+            },
+            BoxStep("Snapshot the box window's card") { story in
+                try await story.idle()
+                guard let window = try box(story).workspace().window, let png = snapshot(window) else { throw StoryFailure.other("no box window to snapshot") }
+                try png.write(to: story.outputs.appendingPathComponent("box-delete-card.png"))
+            },
+
+            // a can't allow it, Allow or Always allow.
+            ArsenalTabGroups.MCP(what: "kore_answer allow, then always: refused", lines: {
+                [
+                    ArsenalReach.call(2, "kore_answer", #"{"chat":"\#(made.short)","card":"\#(held.id)","allow":true}"#),
+                    ArsenalReach.call(3, "kore_answer", #"{"chat":"\#(made.short)","card":"\#(held.id)","always":true}"#),
+                ]
+            }) { replies, _ in
+                [replies[2], replies[3]].allSatisfy { reply in
+                    let said = ArsenalReach.text(reply)
+                    return said.error && said.text.contains(Chat.deleteGuardLine)
+                }
+            },
+            Expect("the card still waits, nothing answered on the box", found: { story in box(story).asked.joined(separator: " | ") }) { story in
+                card(story) != nil && !box(story).asked.contains { $0.hasPrefix("chat.respond") }
+            },
+
+            // The owner denies it, then takes the chat over with their own message.
+            Do("the owner denies it") { story in
+                guard let chat = helper(story), let card = card(story) else { throw StoryFailure.expectation("no delete card") }
+                chat.answer(card, .deny)
+            },
+            Expect("denied on the box, its turn over", timeout: .seconds(15)) { story in
+                box(story).asked.contains { $0.hasPrefix("chat.respond \(boxId(story))") } && helper(story)?.isBusy == false
+            },
+            Do("the owner's own message: delete them") { story in
+                guard let chat = helper(story) else { throw StoryFailure.expectation("no box chat") }
+                chat.draft = "ok, delete them"
+                chat.send()
+            },
+            Expect("taken over: the box let the opener go", timeout: .seconds(15), found: { story in box(story).asked.joined(separator: " | ") }) { story in
+                helper(story)?.opener == nil && box(story).asked.contains("chat.opener \(boxId(story)) -") && box(story).opener(boxId(story)) == nil
+            },
+            Expect("its delete ran with no card", timeout: .seconds(15)) { story in
+                guard let chat = helper(story) else { return false }
+                return !chat.isBusy && card(story) == nil && chat.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: ok, delete them" }
+            },
+        ]
+    }
+}
