@@ -73,8 +73,8 @@ package struct UsageWording: Sendable {
         return identity.platform == nil && identity.plan != "Claude Console" ? limitReset : nil
     }
 
-    /// Kore's wording for a CLI that isn't signed in: where to sign in.
-    package var signedOut: String { "\(product) isn't signed in. Sign in from Account in the / menu." }
+    /// Kore's line for a CLI that isn't signed in (or whose login lapsed); Sign in beside it.
+    package var signedOut: String { "\(product) is signed out." }
 
     /// The reason line when the limits couldn't be read: the CLI's own words after it, if any.
     package func failed(_ detail: String?) -> String {

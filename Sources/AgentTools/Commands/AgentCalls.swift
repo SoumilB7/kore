@@ -23,8 +23,12 @@ package protocol AgentCalls: AnyObject {
     func timeout(_ seconds: Int)
     /// The next line of a follow (`kore log -f`), nil at its end.
     func nextRaw() throws(AgentFailure) -> Data?
+    /// The reports the last result carried for this chat (`AgentTools.reportLines`).
+    var reports: [String] { get }
 }
 
 extension AgentCalls {
     func run(_ command: String) throws(AgentFailure) -> AgentTools.Object { try run(command, [:]) }
+    /// None, for a caller that doesn't carry them.
+    package var reports: [String] { [] }
 }

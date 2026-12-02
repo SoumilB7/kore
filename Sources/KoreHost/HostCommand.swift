@@ -60,10 +60,13 @@ final class HostCommandClient: AgentCalls {
         let ask = BoxToolAsk(chatId: chat, pass: pass, tool: tool.name, args: given)
         guard let data = HostToolServer.exchange(BoxTools.encode(ask), at: socket, wait: HostToolServer.wait(tool.name, given) + 5) else { throw .unreachable }
         guard let result = try? JSONDecoder().decode(BoxToolResult.self, from: data) else { throw .closed }
+        reports = AgentTools.reportLines(inNote: result.text)
         guard result.ok else { throw .refused(code: result.code ?? "refused", message: result.text) }
-        guard let object = (try? JSONSerialization.jsonObject(with: Data(result.text.utf8))) as? AgentTools.Object else { throw .closed }
+        guard let object = (try? JSONSerialization.jsonObject(with: Data(AgentTools.withoutReports(result.text).utf8))) as? AgentTools.Object else { throw .closed }
         return object
     }
+
+    private(set) var reports: [String] = []
 
     /// Each call waits as long as its command does (`HostToolServer.wait`).
     func timeout(_ seconds: Int) {}

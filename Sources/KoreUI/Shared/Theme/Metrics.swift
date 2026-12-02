@@ -156,8 +156,21 @@ enum Size {
     enum Reminder {
         static let dot: CGFloat = 8
         static let target: CGFloat = 24
-        /// The clock left of the composer: within the composer's least side room (24).
-        static let button: CGFloat = 20
+        /// The hourglass beside the composer (hourglass-and-resume.html §1): its target `iconButton`
+        /// square, this far off the composer's edge, with this much room to the window's edge.
+        static let gap: CGFloat = 8
+        static let edge: CGFloat = 4
+        /// A time left's room either side in the square, so "10m" widens it to the left.
+        static let labelInset: CGFloat = 3
+        /// Its dot once come, on the square's top-right corner, ringed in the background.
+        static let dueDot: CGFloat = 6
+        static let dueRing: CGFloat = 1.5
+        static let dueOffset: CGFloat = 4
+        /// Its popups open this far above the composer's top.
+        static let popupGap: CGFloat = 8
+        /// Outside the composer when the side room takes the target, the gap and the edge; else
+        /// inside the bar, before +.
+        @MainActor static func outside(_ column: ChatColumn) -> Bool { column.composerSide >= iconButton + gap + edge }
     }
     static let swatch: CGFloat = 12
     static let swatchButton = CGSize(width: 24, height: 28)
@@ -222,6 +235,8 @@ struct ChatColumn: Equatable {
     /// The composer, approval cards and provider picker.
     let composerMaxWidth: CGFloat
     let composerPadding: CGFloat
+    /// The room either side of the composer: max(p, (W − 760) / 2).
+    let composerSide: CGFloat
 
     /// p(W) = clamp(24, 24 + (W − 800) × 0.04, 48), whole points; the transcript sits a
     /// further 12 in from each side, never less than the message rail takes at the right, and
@@ -232,7 +247,7 @@ struct ChatColumn: Equatable {
         let composer = min(760, max(width - 2 * padding, 0))
         return ChatColumn(
             maxWidth: .infinity, padding: max(padding + 12, Size.railWidth + Size.railInset),
-            composerMaxWidth: composer + 2 * padding, composerPadding: padding)
+            composerMaxWidth: composer + 2 * padding, composerPadding: padding, composerSide: (width - composer) / 2)
     }
 
     /// Before the window has measured itself (galleries, previews).
@@ -265,6 +280,12 @@ extension Size {
         @MainActor static var width: CGFloat { Zoom.pt(340) }
         /// The page under it, dimmed.
         static let scrim: Double = 0.45
+        /// A narrow window's room each side of the card.
+        static let margin: CGFloat = 16
+        /// A list's wider card (Resume after a close), its row, and how many rows show before it scrolls.
+        @MainActor static var listWidth: CGFloat { Zoom.pt(400) }
+        @MainActor static var row: CGFloat { Zoom.pt(28) }
+        static let rowsShown = 6
     }
 
     enum Picker {

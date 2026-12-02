@@ -161,7 +161,9 @@ final class UsageState {
                 boundScope = Self.accountScope(cli)
             }
             guard current() else { throw UsageUnavailable() }
-            let new = try await rawRead()
+            // A lapsed login, however it reached here (a box's CLI too): signed out, with Sign in.
+            let new: PlanReading
+            do { new = try await rawRead() } catch let error where LoginLapse.of(error) { new = PlanReading(account: .signedOut, limits: nil) }
             guard current(), !checkIdentity || Self.sameAccount(new.account, expected: expected, provider: cli) else {
                 throw UsageUnavailable()
             }
@@ -520,7 +522,16 @@ struct UsagePopup: View {
         let account = state.reading?.account
         switch account?.access {
         case .signedOut:
-            Text(wording.signedOut).font(TextStyle.label).foregroundStyle(Theme.text)
+            // One line, and Sign in: Account opens in this chat and starts its sign-in.
+            HStack(spacing: Space.md) {
+                Text(wording.signedOut).font(TextStyle.label).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer(minLength: 0)
+                Button("Sign in") { chat.signInAgain() }
+                    .smallButton(prominent: true)
+                    .storyID(StoryID.Composer.usage.part(.signIn))
+                    .tabStop(StoryID.Composer.usage.part(.signIn)) { chat.signInAgain() }
+            }
+            .frame(minHeight: Size.usageResetRow)
         case .perToken(let line):
             VStack(alignment: .leading, spacing: Space.md) {
                 header(account)

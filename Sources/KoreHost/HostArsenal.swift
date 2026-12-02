@@ -28,6 +28,8 @@ final class HostArsenal {
     var made: [String: [String]] = [:]
     var inFlight: [String: Int] = [:]
     var waits: [Wait] = []
+    /// Chats whose agent archived them, while no Mac was connected: done as their turn ends.
+    var archiveAtEnd: Set<String> = []
 
     struct Wait {
         let token = UUID()
@@ -73,6 +75,9 @@ extension HostDaemon {
         case AgentCommand.show.name, AgentCommand.read.name, AgentCommand.stop.name, AgentCommand.answer.name:
             return resolvesHere(hc, chat)
         case AgentCommand.close.name: return resolvesHere(hc, chat, byID: true)
+        // The Mac's while it's connected (its window closes the tab and writes History); with no
+        // Mac, the box's own open chats here. A past chat's, and putting one back, are the Mac's.
+        case AgentCommand.archive.name: return !mac && resolvesHere(hc, chat, byID: true)
         case _ where AgentTools.ownCommands.contains(tool.command): return resolvesHere(hc, chat ?? ".")
         case AgentCommand.history.name: return (args["folder"] as? String).map { historyFolder($0, of: hc) != nil } ?? true
         case AgentCommand.new.name:
@@ -185,6 +190,8 @@ extension HostDaemon {
             }
         case AgentCommand.close.name:
             return close(hc, args)
+        case AgentCommand.archive.name:
+            return archive(hc, args)
         default:
             return Self.failed(.unknownCommand, ArsenalRules.message(.unknownCommand))
         }
@@ -578,6 +585,63 @@ extension HostDaemon {
         let title = target.title
         close(target)
         return Self.ok(AgentDone(chat: target.id, message: "Closed “\(title)”. kore open \(AgentRefs.short(target.id)) brings it back.", short: AgentRefs.short(target.id)))
+    }
+
+    /// `chat.archive` while no Mac is connected (`AgentChannel.archiveChat`'s rules): the box's open
+    /// chats, closed then archived; this chat once its turn ends. A past chat's goes through the
+    /// Mac's Kore, as does putting one back.
+    private func archive(_ hc: HostChat, _ args: AgentArgs) -> Data {
+        guard let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 128 else {
+            return Self.failed(.noChat, "Name the chat by its id: its short id (kore ls), its full id, or a past chat's (kore history).")
+        }
+        let shown = Dictionary(readable(hc).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let named = { (ids: [String]) in ids.compactMap { shown[$0] }.map { "\(AgentRefs.short($0.id)) “\(Self.title($0.title))”" }.joined(separator: ", ") }
+        var found: HostChat?
+        switch AgentRefs.resolveID(ref, chats: shown.values.map { (id: $0.id, title: $0.title) }) {
+        case .itself: found = hc
+        case .chat(let id): found = shown[id]
+        case .byTitle(let ids): return Self.failed(.ambiguous, "Archive takes an id, never a title: " + named(ids))
+        case .ambiguous(let ids): return Self.failed(.ambiguous, "Several chats have that short id: give the full one. " + named(ids))
+        case .none: break
+        }
+        guard let target = found else { return Self.failed(.noWindow, HostDaemon.notConnected) }
+        let opened = target !== hc && (boxArsenal.made[hc.id] ?? []).contains(target.id)
+        let byAgent = boxArsenal.made.values.contains { $0.contains(target.id) }
+        if tier(hc) < .drive, !(opened || (target === hc && byAgent)) {
+            return Self.failed(.notOwn, target === hc ? Chat.archiveOwnerLine : Chat.archiveLimitedLine)
+        }
+        if target !== hc, !opened, !noFreer(target, than: hc) { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }
+        if target === hc {
+            boxArsenal.archiveAtEnd.insert(hc.id)
+            return Self.ok(AgentDone(chat: hc.id, message: Chat.archiveAtEndLine, short: AgentRefs.short(hc.id)))
+        }
+        if let refusal = archiveHold(target) { return Self.failed(.refused, refusal) }
+        let title = target.title
+        close(target)
+        target.setArchived(true)
+        return Self.ok(AgentDone(chat: target.id, message: Chat.archivedLine(title, short: AgentRefs.short(target.id)), short: AgentRefs.short(target.id)))
+    }
+
+    /// What holds an archive, as a close is held (`close`).
+    private func archiveHold(_ target: HostChat) -> String? {
+        var hold = target.chat?.arsenalCloseHold ?? ArsenalCloseHold()
+        hold.lastTab = !chats.contains { $0 !== target && $0.record.folder == target.record.folder }
+        return hold.refusal
+    }
+
+    /// A chat whose agent archived it (no Mac connected then): archived now that its turn ended,
+    /// unless something in it would be lost.
+    func archiveAtTurnEnd(_ hc: HostChat, _ event: ChatEvent) {
+        guard case .turnFinished = event, !ChatEngine.isReplay(event), (hc.chat?.queuedCount ?? 0) == 0, boxArsenal.archiveAtEnd.remove(hc.id) != nil else { return }
+        Task { @MainActor [weak self, weak hc] in
+            guard let self, let hc, self.chats.contains(where: { $0 === hc }) else { return }
+            if let refusal = self.archiveHold(hc) {
+                hc.chat?.note("Not archived: " + refusal)
+                return
+            }
+            self.close(hc)
+            hc.setArchived(true)
+        }
     }
 
     // MARK: History

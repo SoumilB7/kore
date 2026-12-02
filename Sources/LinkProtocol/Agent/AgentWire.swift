@@ -71,6 +71,11 @@ package struct AgentCommand: Sendable, Equatable {
     package static let open = Self(name: "chat.open", tier: .drive)
     /// A chat closed as its tab's close closes it, named by its id only.
     package static let close = Self(name: "chat.close", tier: .drive)
+    /// A chat archived (its tab closed first, when open) and put back in History, named by its id
+    /// only (the owner via Kore-main, 2026-12-01). Act limited: this chat and the tabs it opened;
+    /// Act unlimited: any chat at or below its mode (`AgentChannel.archiveChat`).
+    package static let archive = Self(name: "chat.archive", tier: .own)
+    package static let unarchive = Self(name: "chat.unarchive", tier: .own)
     /// Chat to chat (the owner, 2026-11-17): a question to another Act unlimited chat, queued as its
     /// next message; that chat's answer to one; a file from another open folder into the inbox.
     package static let ask = Self(name: "chat.ask", tier: .drive)
@@ -82,7 +87,7 @@ package struct AgentCommand: Sendable, Equatable {
 
     package static let all: [Self] = [
         whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, reminders, options, rename, model, effort, fast, mode, compact,
-        autoCompact, remind, unremind, arrange, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
+        autoCompact, remind, unremind, arrange, archive, unarchive, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
     ]
 
     /// Why `tier` may not run `name`; nil when it may.

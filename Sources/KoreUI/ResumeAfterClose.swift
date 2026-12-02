@@ -8,14 +8,19 @@ import SwiftUI
 /// waiting, sub-agents, background commands, a queued send), and how many sub-agents and commands.
 /// The note is kept current as turns, agents and commands start and end (`Chat.onWorkChanged`,
 /// then the window's debounced save), so a crash leaves it too; a quit keeps it as it was when the
-/// quit began. Reopened, the window offers those chats once: one quiet cue in the title row,
-/// Resume, and each picked chat is sent a short note, as if typed. A box's chats run on there, so a
-/// box window notes none; a rested chat has no live work, so it's never offered.
+/// quit began. Reopened, the window offers those chats once, in one central Kore popup over the
+/// dimmed window (`KoreAsk`): a row per chat, what it was doing, ticked; Resume sends each ticked
+/// chat a short note, as if typed. Not now, Esc or a click beside it lets it go for good. A box's
+/// chats run on there, so a box window notes none; a rested chat has no live work, so it's never offered.
 
-/// A chat working as its window went: its sub-agents and background commands then (nil: none).
+/// A chat working as its window went: its sub-agents and background commands then (nil: none),
+/// whether a turn ran, whether an approval waited on you, and its queued sends.
 struct SavedWork: Codable, Equatable {
     var agents: Int?
     var commands: Int?
+    var turn: Bool? = nil
+    var waiting: Bool? = nil
+    var queued: Int? = nil
 }
 
 /// The chats a reopened window offers to carry on, picked by default.
@@ -24,7 +29,30 @@ package struct ResumeOffer: Equatable {
         package let tab: UUID
         package var agents: Int
         package var commands: Int
+        package var turn = false
+        package var waiting = false
+        package var queued = 0
         package var picked = true
+
+        /// What it was doing, as its row says it: "working · 2 sub-agents", "1 command running",
+        /// "waiting on you", "1 queued message".
+        package var doing: String {
+            if waiting { return "waiting on you" }
+            if agents > 0 { return "working · \(agents == 1 ? "1 sub-agent" : "\(agents) sub-agents")" }
+            if turn { return "working" }
+            if commands > 0 { return commands == 1 ? "1 command running" : "\(commands) commands running" }
+            if queued > 0 { return queued == 1 ? "1 queued message" : "\(queued) queued messages" }
+            return "working"
+        }
+
+        /// The same, shorter, for a narrow window.
+        package var shortDoing: String {
+            if waiting { return "waiting" }
+            if agents > 0 || turn { return "working" }
+            if commands > 0 { return commands == 1 ? "1 command" : "\(commands) commands" }
+            if queued > 0 { return "\(queued) queued" }
+            return "working"
+        }
     }
 
     package var items: [Item]
@@ -33,8 +61,9 @@ package struct ResumeOffer: Equatable {
     package var withAgents: Bool { items.contains { $0.picked && $0.agents > 0 } }
     package var picked: Int { items.filter(\.picked).count }
 
-    package var line: String {
-        items.count == 1 ? "1 chat was working when Kore closed" : "\(items.count) chats were working when Kore closed"
+    /// The popup's question.
+    package var title: String {
+        items.count == 1 ? "Resume the chat that was working?" : "Resume \(items.count) chats that were working?"
     }
 
     package var action: String { withAgents ? "Resume with sub-agents" : "Resume" }
@@ -67,14 +96,18 @@ extension Workspace {
         guard box == nil, tab.agent == nil, let chat = tab.chat, chat.hasLiveWork else { return nil }
         let agents = chat.transcript.agentSummary.running.count
         let commands = chat.commands.summary.total
-        return SavedWork(agents: agents > 0 ? agents : nil, commands: commands > 0 ? commands : nil)
+        let queued = chat.queuedCount
+        return SavedWork(agents: agents > 0 ? agents : nil, commands: commands > 0 ? commands : nil,
+                         turn: chat.isBusy ? true : nil, waiting: chat.approvals.pending.isEmpty ? nil : true,
+                         queued: queued > 0 ? queued : nil)
     }
 
     /// The restored tabs whose chats were working when the window went, as the saved tabs say.
     static func resumeItems(_ restored: [ChatTab], _ saved: [Saved.Tab]) -> [ResumeOffer.Item] {
         zip(restored, saved).compactMap { tab, saved in
             guard let work = saved.working, saved.session != nil, tab.chat != nil else { return nil }
-            return ResumeOffer.Item(tab: tab.id, agents: work.agents ?? 0, commands: work.commands ?? 0)
+            return ResumeOffer.Item(tab: tab.id, agents: work.agents ?? 0, commands: work.commands ?? 0,
+                                    turn: work.turn ?? false, waiting: work.waiting ?? false, queued: work.queued ?? 0)
         }
     }
 
@@ -100,87 +133,64 @@ extension Workspace {
         resumeOffer = offer.items.isEmpty ? nil : offer
     }
 
-    /// The list's tick on a chat.
-    package func toggleResume(_ tab: UUID) {
-        guard var offer = resumeOffer, let index = offer.items.firstIndex(where: { $0.tab == tab }) else { return }
-        offer.items[index].picked.toggle()
-        resumeOffer = offer
+    /// Asks once, in this window, as it first shows (`window`): a row per chat, ticked (one chat
+    /// is just named), All · None, Not now and Resume. Its keys are the popup's while it's up.
+    func askResume() async {
+        guard !resumeAsked, let offer = resumeOffer, let window else { return }
+        resumeAsked = true
+        let items = offer.items
+        let rows = items.map { item in
+            AskRow(title: tabs.first { $0.id == item.tab }?.title ?? "Chat", detail: item.doing, short: item.shortDoing)
+        }
+        let place = "In \((folder.path as NSString).abbreviatingWithTildeInPath)"
+        let time = resumeClosedAt.map(Self.closedTime)
+        let agents = items.map { $0.agents > 0 }
+        let question = AskQuestion(
+            title: offer.title,
+            detail: time.map { "\(place) · Kore closed at \($0)" } ?? place,
+            choices: [AskChoice("Not now", .cancel), AskChoice("Resume", .accent)],
+            preferred: 1, key: "resume", rows: rows, width: Size.Ask.listWidth,
+            shortDetail: time.map { "\(place) · \($0)" } ?? place,
+            retitle: { choice, ticks, narrow in
+                choice == 1 && !narrow && zip(ticks, agents).contains { $0 && $1 } ? "Resume with sub-agents" : nil
+            },
+            needsTick: [1])
+        let answer = await KoreAsk.shared.ask(question, in: window)
+        guard resumeOffer != nil else { return }
+        if answer.choice == 1 {
+            let ticks = answer.ticks.count == items.count ? answer.ticks : items.map { _ in true }
+            resumeWork(Set(zip(items, ticks).filter(\.1).map(\.0.tab)))
+        } else {
+            dismissResume()
+        }
     }
 
-    /// Resume: each picked chat is sent its note, as if typed (queued if it's busy); the cue goes.
+    /// When the window last went, as the popup says it: the time today, else the day too.
+    static func closedTime(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+    }
+
+    /// Resume: each picked chat is sent its note, as if typed (queued if it's busy); the offer goes.
     /// Soon after a crash, each chat's CLI waits out the last Kore's as it starts (`LastKore`).
-    package func resumeWork() {
+    package func resumeWork(_ ticked: Set<UUID>? = nil) {
         guard let offer = resumeOffer else { return }
         resumeOffer = nil
-        let picked = offer.items.filter(\.picked).compactMap { item in
+        save()
+        let picked = offer.items.filter { ticked?.contains($0.tab) ?? $0.picked }.compactMap { item in
             tabs.first(where: { $0.id == item.tab })?.chat.map { ($0, Self.resumeText(agents: item.agents, commands: item.commands)) }
         }
         let sent = picked.filter { chat, text in chat.sendFromLink(text, done: nil) }.count
         UILog.event("resume-work", ["chats": String(sent), "offered": String(offer.items.count)])
     }
 
-    /// ×: nothing sent, and the offer never comes back (the next save notes nothing working).
+    /// Not now (Esc, a click beside it): nothing sent, and the offer never comes back (saved
+    /// now, the tabs note nothing working).
     package func dismissResume() {
         guard resumeOffer != nil else { return }
         resumeOffer = nil
+        save()
         UILog.event("resume-work", ["dismissed": "1"])
     }
-
-    /// The chat a resume item names, for the list.
-    func resumeTitle(_ item: ResumeOffer.Item) -> String {
-        let title = tabs.first { $0.id == item.tab }?.title ?? "Chat"
-        return item.agents > 0 ? "\(title) · \(item.agents == 1 ? "1 sub-agent" : "\(item.agents) sub-agents")" : title
-    }
-}
-
-/// The title row's one cue after a reopen: "N chats were working when Kore closed ·
-/// Resume ×". The line opens the list (a tick per chat, all at first); Resume sends; × lets it go.
-struct ResumeCue: View {
-    let workspace: Workspace
-    @StateObject private var frame = Held(CGRect.zero)
-    @StateObject private var hovered = Local(false)
-
-    var body: some View {
-        if let offer = workspace.resumeOffer {
-            HStack(spacing: Space.xs) {
-                Button { showList() } label: {
-                    Text(offer.line).foregroundStyle(Theme.tertiary).lineLimit(1).truncationMode(.tail)
-                }
-                .buttonStyle(.plain)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame.value = $0 }
-                .storyID(StoryID.Titlebar.resume.part(.title), press: showList)
-                Text("·").foregroundStyle(Theme.tertiary)
-                Button(offer.action) { workspace.resumeWork() }
-                    .buttonStyle(.plain)
-                    .disabled(offer.picked == 0)
-                    .foregroundStyle(offer.picked == 0 ? Theme.tertiary : hovered.value ? Theme.text : Theme.accent)
-                    .onHover { hovered.value = $0 }
-                    .fixedSize()
-                    .storyID(StoryID.Titlebar.resume.part(.use), press: { workspace.resumeWork() })
-                IconButton(symbol: "xmark", help: "Dismiss") { workspace.dismissResume() }
-                    .storyID(StoryID.Titlebar.resume.part(.cancel), press: { workspace.dismissResume() })
-            }
-            .font(Chrome.label)
-            .storyID(StoryID.Titlebar.resume)
-        }
-    }
-
-    /// A tick per chat (all at first), then Resume: a tick keeps the list open.
-    private func showList() {
-        guard let window = workspace.window, let content = window.contentView, let offer = workspace.resumeOffer else { return }
-        let below = CGPoint(x: frame.value.minX, y: content.bounds.height - frame.value.maxY - Space.xs)
-        var items = offer.items.map { item in
-            OptionItem(workspace.resumeTitle(item), checked: item.picked) {
-                workspace.toggleResume(item.tab)
-                DispatchQueue.main.async { showList() }
-            }
-        }
-        items += [.rule, OptionItem(offer.action, enabled: offer.picked > 0) { workspace.resumeWork() }]
-        OptionsMenu.shared.show(items, at: below, in: window, source: "resume")
-    }
-}
-
-extension StoryID.Titlebar {
-    /// The reopened window's Resume cue: its line (the list), Resume, and ×.
-    package static let resume = StoryID(.titlebar, "resume")
 }

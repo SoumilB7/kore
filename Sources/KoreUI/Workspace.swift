@@ -64,12 +64,16 @@ package final class Workspace {
     package internal(set) var tabs: [ChatTab] {
         didSet {
             bindTabs(previous: oldValue)
+            if !tabHistory.ids.isEmpty { tabHistory.prune(open: Set(tabs.map(\.id)), selected: activeID) }
             if !tabGroups.isEmpty { tabGroups.normalize(order: tabs.map(\.id)) }
             if keptBoxGroups != nil { adoptBoxGroups() }
             if !selection.isEmpty { keepSelectionTrue() }
             if resumeOffer != nil { keepResumeTrue() }
         }
     }
+    /// The tabs this window selected, newest last: closing the selected one goes back to the one
+    /// before it (TabHistory.swift).
+    @ObservationIgnored private(set) var tabHistory = TabHistory()
     /// Browser-style groups of the tabs (TabGroups.swift).
     package internal(set) var tabGroups = TabGroups()
     /// A box window's groups as kept here, and the box chats that have taken theirs up.
@@ -91,8 +95,12 @@ package final class Workspace {
     var chatPaste: ChatPasteLine?
     /// The group whose popup is open, and whether its name field takes the keys.
     package internal(set) var groupEdit: TabGroupEdit?
-    /// Chats that were working when this window last went, offered once to carry on (`ResumeCue`).
+    /// Chats that were working when this window last went, offered once to carry on (`askResume`).
     package internal(set) var resumeOffer: ResumeOffer?
+    /// When this window was last saved before it went: the popup's "Kore closed at".
+    @ObservationIgnored var resumeClosedAt: Date?
+    /// The popup was put up (once a window, whatever it's answered).
+    @ObservationIgnored var resumeAsked = false
     /// What was working as a quit began, kept for every save after it (`Workspace.ending`).
     @ObservationIgnored var workAtEnd: [UUID: SavedWork]?
     /// The folder's window, once it's on screen (a storyline host sizes and snapshots it). Its
@@ -102,10 +110,18 @@ package final class Workspace {
             if window !== oldValue, LinkTaps.on { LinkTaps.layout?() }
             guard let window, window !== oldValue else { return }
             terminals.window = window
+            // Chats that were working when it last went: asked once, in this window.
+            if resumeOffer != nil, !resumeAsked { Task { @MainActor [weak self] in await self?.askResume() } }
             // A box window's link is checked while the window shows.
             box?.watchScreen(window)
             // Opened quietly (an agent's `--silent`): behind, the window that was key stays key.
             if Self.quietOpens.remove(windowKey) != nil { ArsenalWindows.lower(window) }
+            // Opened by an agent: beside the windows in the space it's shown in, never a full-screen
+            // space of its own (a window opened while Kore's front one was full screen took one).
+            if Self.agentOpens.remove(windowKey) != nil {
+                window.collectionBehavior.remove(.fullScreenPrimary)
+                window.collectionBehavior.insert(.fullScreenAuxiliary)
+            }
             if let closer { NotificationCenter.default.removeObserver(closer) }
             closer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) {
                 [weak self] _ in MainActor.assumeIsolated { self?.windowClosed() }
@@ -131,6 +147,9 @@ package final class Workspace {
 
     /// Windows asked to open quietly, by `windowKey`: behind, not key, once they're on screen.
     static var quietOpens: Set<String> = []
+
+    /// Windows an agent asked to open, by `windowKey`: kept out of full-screen spaces of their own.
+    static var agentOpens: Set<String> = []
 
     /// Its key among the open workspaces: a box's, or this Mac's folder path.
     var windowKey: String { box?.key ?? folder.standardizedFileURL.path }
@@ -189,6 +208,9 @@ package final class Workspace {
         // A tab's close question goes with a switch.
         didSet {
             guard activeID != oldValue else { return }
+            // The tab it was on first, if it's still here (a window's first selection is never pushed).
+            if tabHistory.ids.last != oldValue, tabs.contains(where: { $0.id == oldValue }) { tabHistory.push(oldValue) }
+            tabHistory.push(activeID)
             // End a native pinch before SwiftUI hides the old page; the host restores
             // the newly mounted page after layout.
             PinchZoom.selectTab(in: window, id: activeID, openTabs: tabs.map(\.id))
@@ -282,6 +304,7 @@ package final class Workspace {
     @ObservationIgnored private var restoredChats: Set<ObjectIdentifier> = []
 
     init(folder: URL, restore: Bool = true, box: BoxBinding? = nil) {
+        Self.keepsSenders()
         self.folder = folder
         self.box = box
         identity = FolderIdentity(folder)
@@ -304,7 +327,10 @@ package final class Workspace {
         }
         if restored.isEmpty { restored = [ChatTab()] }
         tabs = restored
-        if !resume.isEmpty { resumeOffer = ResumeOffer(items: resume) }
+        if !resume.isEmpty {
+            resumeOffer = ResumeOffer(items: resume)
+            resumeClosedAt = saved?.savedAt
+        }
         groups.normalize(order: restored.map(\.id))
         tabGroups = groups
         restoredChats = Set(restored.compactMap { $0.chat.map(ObjectIdentifier.init) })
@@ -785,7 +811,17 @@ package final class Workspace {
         }
         tabs.remove(at: index)
         if tabs.isEmpty { tabs = [ChatTab()] }
-        if activeID == tab.id { activeID = tabs[min(index, tabs.count - 1)].id }
+        // The selected tab closed: back to the one selected just before it, as a browser goes
+        // back; else (none, or it's folded away in a group, never unfolded for this) its neighbour.
+        if activeID == tab.id { activeID = backTo(closing: tab.id) ?? tabs[min(index, tabs.count - 1)].id }
+    }
+
+    /// The tab selected just before `closing`, if it's still here and not hidden in a folded group.
+    private func backTo(closing: UUID) -> UUID? {
+        guard let id = tabHistory.previous(closing: closing), tabs.contains(where: { $0.id == id }),
+            tabGroups.group(of: id)?.folded != true
+        else { return nil }
+        return id
     }
 
     // MARK: - Reload
@@ -1375,8 +1411,15 @@ package final class Workspace {
             chats.removeAll { $0.id == session.id }
             return
         }
-        await Registry.provider(for: session.agent).setArchived(session.id, true, folder)
+        await providerArchive(session, true)
         setArchived(session.id, true)
+    }
+
+    /// The CLI's own archive (a storyline host's, in its place).
+    private func providerArchive(_ session: SessionSummary, _ on: Bool) async {
+        let provider = Registry.provider(for: session.agent)
+        if let seam = StorylineSeams.setArchived { return seam(provider.id, session.id, on) }
+        await provider.setArchived(session.id, on, folder)
     }
 
     /// Renames a chat through its CLI. An open tab's chat does it directly; a chat that isn't
@@ -1412,15 +1455,17 @@ package final class Workspace {
     }
 
     /// Brings an archived chat back and opens it.
-    func unarchive(_ session: SessionSummary) async {
+    /// `open`: History's unarchive opens it; Arsenal's leaves it in History.
+    func unarchive(_ session: SessionSummary, open opening: Bool = true) async {
         if let box {
             guard await box.archiveSession(session.id, false) else { return }
             setArchived(session.id, false)
-            return open(session)
+            if opening { open(session) }
+            return
         }
-        await Registry.provider(for: session.agent).setArchived(session.id, false, folder)
+        await providerArchive(session, false)
         setArchived(session.id, false)
-        open(session)
+        if opening { open(session) }
     }
 
     private func setArchived(_ id: String, _ archived: Bool) {
@@ -1548,6 +1593,8 @@ package final class Workspace {
         var closed: [Closed]? = nil
         var drafts: [String: ChatDraft]? = nil
         var groups: [TabGroup]? = nil
+        /// When it was saved, while a chat in it was working: Resume's "Kore closed at".
+        var savedAt: Date? = nil
     }
 
     /// Agent tabs and preview tabs aren't saved: they come back by opening them again.
@@ -1591,6 +1638,7 @@ package final class Workspace {
         }
         snapshot.closed = closedTabs.isEmpty ? nil : closedTabs
         snapshot.drafts = drafts.isEmpty ? nil : drafts
+        snapshot.savedAt = snapshot.tabs.contains { $0.working != nil } ? Date() : nil
         return snapshot
     }
 

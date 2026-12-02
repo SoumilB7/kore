@@ -88,7 +88,7 @@ extension Workspace {
             return .init(name: arsenalGroupName(group), by: group.madeBy.map { String($0.prefix(8)).lowercased() } ?? "user", folded: group.folded, tabs: ids)
         }
         let front = shown.contains { $0.id == activeID } ? arsenalTabID(activeTab) : nil
-        return ArsenalWindowView(name: folder.lastPathComponent, selected: front, tabs: shown.map(arsenalTabID), groups: groups, other: other)
+        return ArsenalWindowView(name: windowName, selected: front, tabs: shown.map(arsenalTabID), groups: groups, other: other)
     }
 
     /// The strip in one line, as every arrangement answers: `[Group: a b]` a group's tabs, `…, folded`
@@ -111,7 +111,7 @@ extension Workspace {
             }
             parts.append("[\(arsenalGroupName(group))\(group.folded ? ", folded" : ""): \(run.joined(separator: " "))]")
         }
-        return "\(folder.lastPathComponent): " + parts.joined(separator: " ")
+        return "\(windowName): " + parts.joined(separator: " ")
     }
 
     // MARK: Lookups

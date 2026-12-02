@@ -521,13 +521,20 @@ struct QueuedMessage: View {
     let actions: TranscriptActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.xs) {
-            MessageHeader(entry: entry, open: true, actions: actions)
-                .padding(.vertical, -Layout.Timeline.itemPadding)
+        if entry.isReportRow {
+            // Kore's, waiting: its chips, dimmed, never a box.
+            ReportChips(entry: entry, actions: actions)
                 .opacity(Theme.queuedOpacity)
-            Text("Queued").font(TextStyle.caption).foregroundStyle(Theme.secondary)
+                .storyID(StoryID.Composer.queued(entry.id))
+        } else {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                MessageHeader(entry: entry, open: true, actions: actions)
+                    .padding(.vertical, -Layout.Timeline.itemPadding)
+                    .opacity(Theme.queuedOpacity)
+                Text("Queued").font(TextStyle.caption).foregroundStyle(Theme.secondary)
+            }
+            .padding(.vertical, Space.sm / 2)
+            .storyID(StoryID.Composer.queued(entry.id))
         }
-        .padding(.vertical, Space.sm / 2)
-        .storyID(StoryID.Composer.queued(entry.id))
     }
 }

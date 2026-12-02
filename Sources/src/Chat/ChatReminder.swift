@@ -171,27 +171,3 @@ package struct ReminderState: Equatable {
     var reminder: ChatReminder
     var due = false
 }
-
-// MARK: - Set a timer, after an ETA
-
-extension Chat {
-    /// What the owner's "Set a timer" sends: the chat sets its own reminder (`kore_remind`).
-    package static let timerAsk = "Please set a timer on this chat for the next time you need me to check it."
-
-    /// The owner asks how long something will take: "eta", "how long", "when will…", "time left".
-    package nonisolated static func asksETA(_ text: String) -> Bool {
-        let words = text.lowercased()
-        let patterns = [#"\betas?\b"#, #"\bhow long\b"#, #"\bwhen will\b"#, #"\btime left\b"#, #"\bhow much longer\b"#]
-        return patterns.contains { words.range(of: $0, options: .regularExpression) != nil }
-    }
-
-    /// "Set a timer": its message sent as the owner's, the offer gone.
-    package func setTimerFromOffer() {
-        guard timerOffered else { return }
-        timerOffered = false
-        sendFromLink(Self.timerAsk)
-    }
-
-    /// The offer used another way (the owner sets the time himself): gone, nothing sent.
-    package func dropTimerOffer() { timerOffered = false }
-}

@@ -69,6 +69,8 @@ package enum UsageAnswer: Sendable {
     /// `account/read`'s and `account/rateLimits/read`'s results; `account/rateLimitResetCredit/consume`'s
     /// (nil: it fails), and the limits read after a reset.
     case codex(account: JSONValue, rateLimits: JSONValue, consume: JSONValue? = nil, afterReset: JSONValue? = nil)
+    /// The read fails, the CLI saying this (Codex: a JSON-RPC error; Claude: a control error).
+    case fails(String)
 }
 
 /// One step of a script.

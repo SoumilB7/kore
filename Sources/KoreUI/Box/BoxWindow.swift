@@ -251,7 +251,11 @@ final class BoxBinding {
     }
 
     /// The folder label's hover line: "mybox · ~/Code/app · synced locally to ~/Desktop/app".
-    var label: String { NodeNames.name(alias) + " · " + shownFolder + (syncedTo.map { " · synced locally to " + $0 } ?? "") }
+    var label: String { name + (syncedTo.map { " · synced locally to " + $0 } ?? "") }
+
+    /// The window's name: the box and its folder as the box shows it ("mybox · ~/Code/app"), never
+    /// the folder's last part alone, which a folder on this Mac could have too.
+    var name: String { NodeNames.name(alias) + " · " + shownFolder }
 
     static func when(_ date: Date) -> String {
         Calendar.current.isDateInToday(date)

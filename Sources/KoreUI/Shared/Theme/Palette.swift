@@ -36,6 +36,9 @@ enum Theme {
     static let tabSelectedEdge = text.opacity(0.14)
     /// A tab whose chat has a reminder: a slight red under its fill.
     static let reminderTint = danger.opacity(0.10)
+    /// The hourglass's square once set: a faint red outline, its time left in a faint red.
+    static let reminderOutline = danger.opacity(0.45)
+    static let reminderLeft = danger.opacity(0.85)
     /// A reminder's line over the top of the chat: see-through, the transcript under it.
     static let reminderBanner = surface.opacity(0.82)
     /// Image-viewer tool button under the pointer.

@@ -379,7 +379,7 @@ struct UsagePopupTests {
     }
 
     @Test func theWordingForEachCLI() {
-        #expect(ProviderDescriptor.codex.usage.signedOut == "Codex isn't signed in. Sign in from Account in the / menu.")
+        #expect(ProviderDescriptor.codex.usage.signedOut == "Codex is signed out.")
         #expect(ProviderDescriptor.codex.usage.failed(nil) == "Couldn't read limits from Codex.")
         #expect(
             ProviderDescriptor.codex.usage.failed("Rate limits are unavailable")

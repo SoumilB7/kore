@@ -1,5 +1,8 @@
+import AppKit
 import Foundation
+import HostClient
 import KoreCore
+import LinkProtocol
 import src
 
 /// Tabs an agent opens are its own to keep tidy, like sub-agents (the owner via Kore-main,
@@ -10,6 +13,31 @@ extension Workspace {
     /// here by its CLI session (its History id); one with neither yet, by this run's id.
     package static func openerKey(_ chat: Chat) -> String {
         (chat.services as? BoxChatServices)?.chatId ?? chat.listedId ?? chat.id.uuidString
+    }
+
+    /// Chats' records of who sent their messages (`ArsenalRecords`): a box's chats kept here by
+    /// their id there, as `BoxOpeners` keeps their openers; none from tests or dev runs.
+    static func keepsSenders() {
+        Chat.boxKey = { ($0.services as? BoxChatServices)?.chatId }
+        Chat.boxAlias = { ($0.services as? BoxChatServices)?.connection.alias }
+        LinkProjection.deviceName = { NodeNames.name($0) }
+        ArsenalRecords.persists = { Workspace.persists(URL(fileURLWithPath: "/")) }
+    }
+
+    /// The tab of the chat a message's tag or a report's chip names, to the front, in its own
+    /// window: found by its key, else (a report Kore kept no record of) by its short id or name.
+    @discardableResult
+    package static func showSender(_ sender: MessageSender) -> Bool {
+        let windows = openWindows()
+        let chats = windows.flatMap { window in window.tabs.compactMap { $0.agent == nil ? $0.chat : nil }.map { (window, $0) } }
+        let short = { (chat: Chat) in String(chat.id.uuidString.prefix(8)).lowercased() }
+        guard let (window, chat) = chats.first(where: { $0.1.arsenalSenderKey == sender.key || $0.1.id.uuidString == sender.key })
+            ?? chats.first(where: { short($0.1) == sender.short })
+            ?? chats.first(where: { Chat.senderName($0.1.title) == sender.name })
+        else { return false }
+        guard window.arsenalShow(chat) else { return false }
+        window.window?.makeKeyAndOrderFront(nil)
+        return true
     }
 
     /// A tab an agent opened: where it goes. `to` as kore_arrange places tabs; else just after

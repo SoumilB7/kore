@@ -1,3 +1,4 @@
+import src
 import SwiftUI
 
 /// The chat's user messages as ticks on its right edge: bright for the one being read, plain for
@@ -132,7 +133,7 @@ struct MessageRail: View {
         .onTapGesture { at in jump(layout.index(atY: at.y), marks) }
         .overlay(alignment: .topTrailing) {
             if let pointed, marks.indices.contains(pointed), let preview = preview(marks[pointed]) {
-                RailCard(message: preview.message, answer: preview.answer, back: marks.count - pointed)
+                RailCard(message: preview.message, answer: preview.answer, sender: preview.sender, viewer: actions.device, back: marks.count - pointed)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight.value = $0 }
                     .offset(x: -(Size.railWidth + Size.railCardGap), y: cardTop(at: layout.y(layout.place(of: pointed) ?? 0), layout))
                     .allowsHitTesting(false)
@@ -203,11 +204,11 @@ struct MessageRail: View {
         return runAround.value
     }
 
-    private func preview(_ mark: TranscriptStore.MessageMark) -> (message: String, answer: String?)? {
+    private func preview(_ mark: TranscriptStore.MessageMark) -> (message: String, answer: String?, sender: MessageSender?)? {
         switch mark.place {
         case .built(let section): return store.messagePreview(section)
         case .held(let entry): return store.messagePreview("s-\(entry.uuidString)")
-        case .earlier(let index): return store.earlierMarks.indices.contains(index) ? (store.earlierMarks[index].text, nil) : nil
+        case .earlier(let index): return store.earlierMarks.indices.contains(index) ? (store.earlierMarks[index].text, nil, nil) : nil
         }
     }
 
@@ -512,11 +513,18 @@ private struct SectionsKey: Equatable {
 private struct RailCard: View {
     let message: String
     let answer: String?
+    /// Another chat's message: its tag starts the card.
+    var sender: MessageSender?
+    var viewer: String?
     let back: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                if let sender {
+                    SenderTagLabel(sender: sender, viewer: viewer).padding(.horizontal, -5 * Zoom.shared.scale)
+                        .storyID(StoryID.Transcript.railTag)
+                }
                 Text(Self.line(message, or: "Image"))
                     .font(Chrome.bodyMedium)
                     .foregroundStyle(Theme.text)

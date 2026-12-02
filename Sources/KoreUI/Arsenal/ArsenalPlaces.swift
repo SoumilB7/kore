@@ -31,22 +31,47 @@ extension Workspace {
         return place
     }
 
-    /// Open windows' folders on the device of `place`: this Mac's, or that box's.
+    /// The folder windows open now, once each, in the order they opened: what the link, Arsenal's
+    /// reads and its opens all take as Kore's windows. A closed window's workspace can outlive it,
+    /// its NSWindow kept (0.3.10: the phone showed a folder's window twice once it was opened
+    /// again); a folder's window has one id, so one workspace per folder goes, the newest.
+    package static func openWindows() -> [Workspace] {
+        let open = all.allObjects.filter { !$0.isClosed && $0.window != nil }.sorted { $0.openedOrder < $1.openedOrder }
+        var newest: [String: Workspace] = [:]
+        for workspace in open { newest[workspace.folder.path] = workspace }
+        return open.filter { newest[$0.folder.path] === $0 }
+    }
+
+    /// Open windows' folders on the device of `place`: this Mac's, or that box's. A box window's
+    /// in both of the box's spellings: its path there ("/home/me") and as its window shows it ("~").
     package static func arsenalRoots(on alias: String?) -> [String] {
-        all.allObjects.filter { !$0.isClosed && $0.box?.alias == alias }.map { $0.arsenalPlace.path }
+        var roots: [String] = []
+        for window in openWindows() where window.box?.alias == alias {
+            let paths = window.box.map { [$0.folder, $0.shownFolder] } ?? [window.folder.path]
+            for path in paths where !roots.contains(path) { roots.append(path) }
+        }
+        return roots
     }
 
     /// The boxes a window has open, by their shown name and alias (and each lowercased), for
     /// `device:path`.
     package static func arsenalBoxNames() -> [String: String] {
         var names: [String: String] = [:]
-        for box in all.allObjects.filter({ !$0.isClosed }).compactMap(\.box) {
+        for box in openWindows().compactMap(\.box) {
             for name in [box.alias, NodeNames.name(box.alias)] {
                 names[name] = box.alias
                 names[name.lowercased()] = box.alias
             }
         }
         return names
+    }
+
+    /// A box path given from its home ("~/x") as the box's own ("/home/me/x"), when a window of
+    /// that box shows a folder under its home; any other place as it is.
+    package static func arsenalAbsolute(_ place: FilePlace) -> FilePlace {
+        guard case .box(let alias, let path) = place, path == "~" || path.hasPrefix("~/"), let box = HostConnection.existing(alias) else { return place }
+        let mapped = box.absolute(path)
+        return mapped.hasPrefix("/") ? .box(alias: alias, path: ArsenalFetch.normalized(mapped)) : place
     }
 
     /// The boxes a carry reaches, their links held until `release`.

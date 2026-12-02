@@ -121,11 +121,13 @@ package final class AgentChannel {
     /// Opens or closes the socket to match the switch and the grants.
     package static func sync() {
         // A chat's work for another ends: that chat told, open and with its Arsenal on (`arsenalReportDone`).
-        Chat.arsenalReportSend = { to, _, line in
+        Chat.arsenalReportSend = { to, _, report in
             let id = to.uuidString
             guard AgentGrants.tier(chat: id) != .off, let sender = AgentReads.chatsByID()[id], sender.arsenal != nil else { return }
-            sender.arsenalReport(line)
+            sender.arsenalQueueReport(report)
         }
+        // A report's sender after a relaunch: the open chat its key names.
+        Chat.arsenalChat = { key in AgentReads.chatsByID().values.first { $0.arsenalSenderKey == key } }
         // A rollback cut turns of a chat (`Chat.afterRollback`): the tabs it opened in them stop
         // reporting to it and are no longer its; its asks from them end. Those still working go
         // back, for Stop them · Keep.
@@ -140,6 +142,13 @@ package final class AgentChannel {
             }
             ArsenalAsks.shared.cancel(asker: chat.id.uuidString, turns: cut)
             return working
+        }
+        // A chat's agent archived it (`kore_archive .`): its turn has ended now.
+        Chat.arsenalArchiveSelf = { chat in
+            guard let window = AgentReads.workspace(of: chat) else { return }
+            Task { @MainActor in
+                if case .failure(let refusal) = await window.arsenalArchive(chat) { chat.note("Not archived: " + refusal.message) }
+            }
         }
         if AgentGrants.wanted {
             guard current == nil else { return }
@@ -595,6 +604,10 @@ package final class AgentChannel {
             return chat.id.uuidString
         case AgentCommand.close.name:
             return closeChat(args, client, id)
+        case AgentCommand.archive.name:
+            return archiveChat(args, client, id, on: true)
+        case AgentCommand.unarchive.name:
+            return archiveChat(args, client, id, on: false)
         case AgentCommand.ask.name:
             return askChat(args, client, id)
         case AgentCommand.reply.name:
@@ -670,6 +683,118 @@ package final class AgentChannel {
         switch window.arsenalClose(chat) {
         case .failure(let refusal): fail(client, id, .refused, refusal.message)
         case .success(let said): send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+        }
+        return chatId
+    }
+
+    // MARK: Archive
+
+    /// `chat.archive` / `chat.unarchive` (the owner via Kore-main, 2026-12-01), by id only, never a
+    /// title. Archive: an open chat's tab closes as kore_close closes it, then History archives it;
+    /// a past chat (this chat's window's History) is archived there. Unarchive: back in History, not
+    /// opened. Act limited: this chat (once its turn ends; never the user's own) and the open tabs
+    /// it opened, and puts back what it archived; Act unlimited: any chat at or below its mode, the
+    /// user's own too. Another device's chat needs Act device.
+    private func archiveChat(_ args: AgentArgs, _ client: Client, _ id: String, on: Bool) -> String? {
+        guard let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 128 else {
+            fail(client, id, .noChat, "Name the chat by its id: its short id (kore ls), its full id, or a past chat's (kore history).")
+            return nil
+        }
+        guard let own = callerChat(client), let home = AgentReads.workspace(of: own) else {
+            fail(client, id, .noWindow, "This chat closed.")
+            return nil
+        }
+        if on {
+            let chats = Dictionary(AgentReads.readable(own: client.chat).map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
+            let named = { (ids: [String]) in ids.compactMap { chats[$0] }.map { "\(AgentReads.short($0.id.uuidString)) “\(AgentReads.title($0.title))”" }.joined(separator: ", ") }
+            switch AgentRefs.resolveID(ref, chats: chats.values.map { (id: $0.id.uuidString, title: $0.title) }) {
+            case .itself:
+                return archiveOpen(own, own, client, id)
+            case .chat(let found):
+                guard let chat = chats[found] else { break }
+                return archiveOpen(chat, own, client, id)
+            case .byTitle(let ids):
+                fail(client, id, .ambiguous, "Archive takes an id, never a title: " + named(ids))
+                return nil
+            case .ambiguous(let ids):
+                fail(client, id, .ambiguous, "Several chats have that short id: give the full one. " + named(ids))
+                return nil
+            case .none:
+                break
+            }
+        }
+        // A past chat, by its History id.
+        Task { @MainActor [weak self, weak client] in
+            let found = await home.arsenalPast(ref)
+            guard let self, let client, AgentChannel.current === self else { return }
+            let session: SessionSummary
+            switch found {
+            case .failure(let refusal):
+                return self.fail(client, id, .noChat, refusal.message)
+            case .success(let summary):
+                session = summary
+            }
+            if on, let chat = home.arsenalOpenChat(session: session.id) {
+                _ = self.archiveOpen(chat, own, client, id)
+                return
+            }
+            if self.tier(client) < .drive, on || !own.arsenalArchived.contains(session.id) {
+                return self.fail(client, id, .notOwn, on ? Chat.archiveLimitedLine : Chat.unarchiveLimitedLine)
+            }
+            let result = on ? await home.arsenalArchive(past: session) : await home.arsenalUnarchive(session)
+            guard AgentChannel.current === self else { return }
+            switch result {
+            case .failure(let refusal):
+                self.fail(client, id, .refused, refusal.message)
+            case .success(let said):
+                if on { own.arsenalKeepArchived(session.id) } else { own.arsenalArchived.removeAll { $0 == session.id } }
+                self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: session.id, message: said, short: Workspace.shortID(session.id))))
+            }
+        }
+        return nil
+    }
+
+    /// An open chat archived: the caller's own once its turn ends, one it opened at Act limited,
+    /// any other it drives (no freer than it) at Act unlimited.
+    private func archiveOpen(_ chat: Chat, _ own: Chat, _ client: Client, _ id: String) -> String? {
+        let chatId = chat.id.uuidString
+        // Itself: an agent opened it (else it's the user's); another: this chat opened it.
+        let opened = chat === own ? own.opener != nil : chat.opener?.by == Workspace.openerKey(own)
+        // The user's own chat (no agent opened it, or the user took it over), or one another chat opened.
+        if !opened, tier(client) < .drive {
+            fail(client, id, .notOwn, chat === own ? Chat.archiveOwnerLine : Chat.archiveLimitedLine)
+            return chatId
+        }
+        if chat !== own, !opened, !chat.noFreer(than: own) {
+            fail(client, id, .notOwn, chat.freerLine(than: own))
+            return chatId
+        }
+        guard tier(client) >= .device || chat.boxPlace?.connection === own.boxPlace?.connection else {
+            fail(client, id, .tier, "A chat on another device needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+            return chatId
+        }
+        guard let window = AgentReads.workspace(of: chat), let session = window.arsenalSession(of: chat) else {
+            fail(client, id, .refused, Chat.archiveNothingLine)
+            return chatId
+        }
+        let short = AgentReads.short(chatId)
+        if chat === own {
+            // Nothing is archived while it works: this turn ends first.
+            own.arsenalArchiveAtEnd = true
+            own.arsenalKeepArchived(session.id)
+            send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: Chat.archiveAtEndLine, short: short)))
+            return chatId
+        }
+        Task { @MainActor [weak self, weak client] in
+            let result = await window.arsenalArchive(chat)
+            guard let self, let client, AgentChannel.current === self else { return }
+            switch result {
+            case .failure(let refusal):
+                self.fail(client, id, .refused, refusal.message)
+            case .success(let said):
+                own.arsenalKeepArchived(session.id)
+                self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+            }
         }
         return chatId
     }
@@ -877,8 +1002,11 @@ package final class AgentChannel {
     /// against the caller's sends a minute.
     /// `named`: the answer carries the chat's short id (a chat it opened or woke; not one that was open).
     /// `reportTo`: the chat told once this one's work on it ends (`arsenalReportDone`).
+    /// `early`: a CLI not up yet doesn't hold the answer; it says the message goes once it is (the
+    /// chat works from the send on, so `chat.wait` waits for its turn).
     private func delivered(
-        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, reportTo: UUID?, _ client: Client, _ id: String
+        _ chat: Chat, _ text: String, lead: String, spend: Bool, opened: Bool = false, named: Bool = true, early: Bool = false, reportTo: UUID?,
+        _ client: Client, _ id: String
     ) {
         let chatId = chat.id.uuidString
         let short = AgentReads.short(chatId)
@@ -898,7 +1026,7 @@ package final class AgentChannel {
                 self.fail(client, id, refusal.code, lead + refusal.text + (opened && refusal.code != .noChat ? " It's open as \(short) (kore_close closes it)." : ""))
             }
         }
-        let outcome = chat.arsenalSend(text, from: callerName(client), reportTo: reportTo) { taken in
+        let outcome = chat.arsenalSend(text, from: callerName(client), sender: callerSender(client), reportTo: reportTo) { taken in
             switch taken {
             case .success: answer(.success(queued ? "Queued: it goes when the turn running there ends." : "Sent."))
             case .failure(let error):
@@ -916,6 +1044,10 @@ package final class AgentChannel {
             // Spent only by a message the chat takes.
             if spend { _ = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].take() }
             guard !once.answered else { return }
+            if early {
+                answer(.success("Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it)."))
+                return
+            }
             once.patience = Task { @MainActor in
                 try? await Task.sleep(for: Self.wakePatience)
                 guard !Task.isCancelled else { return }
@@ -1086,7 +1218,7 @@ package final class AgentChannel {
         case .failure(let refusal):
             refuseLine(asker, client, id, "fetched", refusal.line)
             return nil
-        case .success(let place): source = place
+        case .success(let place): source = Workspace.arsenalAbsolute(place)
         }
         let held = Workspace.arsenalBoxes(Set([source.alias, inbox.alias].compactMap { $0 }))
         let roots = Workspace.arsenalRoots(on: source.alias)
@@ -1216,6 +1348,14 @@ package final class AgentChannel {
         return "“\(title)” · \(AgentReads.short(chat))"
     }
 
+    /// The caller as a message's sender (its tag in the receiving chat); nil outside Kore.
+    private func callerSender(_ client: Client) -> MessageSender? {
+        guard let chat = client.chat, let own = AgentReads.chatsByID()[chat] else { return nil }
+        var sender = own.asSender
+        sender.name = Chat.senderName(AgentReads.title(own.title))
+        return sender
+    }
+
     /// A new chat in the caller's window, in front, at or below its mode; its first message, if given.
     /// A chat on a box opens it on that box, or with `place` `mac` in a window on this Mac; with
     /// `folder` (Act device), in that folder's window. `silent`: the tab in front stays.
@@ -1252,15 +1392,23 @@ package final class AgentChannel {
         }
     }
 
-    /// A new chat's answer: counted, its first message sent, its short id back.
-    private func made(_ chat: Chat, _ lead: String, _ args: AgentArgs, _ client: Client, _ id: String) -> String {
+    /// A new chat's answer: counted, its first message sent, its short id back. A chat no open
+    /// window of Kore's has (one made in a window Kore no longer lists) is refused, not answered
+    /// with an id nothing finds. `early`: answered once the chat exists, its first message going
+    /// once its CLI is up (`chat.wait` waits for it), not after the CLI's start.
+    private func made(_ chat: Chat, _ lead: String, _ args: AgentArgs, _ client: Client, _ id: String, early: Bool = false) -> String {
+        let chatId = chat.id.uuidString
+        guard AgentReads.workspace(of: chat) != nil else {
+            log("arsenal-new-unlisted", client, ["caller": client.callerClass, "chat": client.chat, "target": chatId])
+            fail(client, id, .noWindow, "Kore made the chat, but its window isn't one Kore lists as open: ask again in a moment.")
+            return chatId
+        }
         spentNew(chat, client)
         let message = lead + placed(chat, opened: true, args, client)
-        let chatId = chat.id.uuidString
         // Its first message: answered once its CLI has it, or with why not (a box that won't
         // start it), never "Sent." before it went.
         if let text = args.text, !text.isEmpty {
-            delivered(chat, text, lead: message + " ", spend: false, opened: true, reportTo: reportTo(args, client), client, id)
+            delivered(chat, text, lead: message + " ", spend: false, opened: true, early: early, reportTo: reportTo(args, client), client, id)
             return chatId
         }
         send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: message, short: AgentReads.short(chatId))))
@@ -1337,30 +1485,75 @@ package final class AgentChannel {
             return nil
         }
         let quiet = args.silent == true
-        Task { @MainActor [weak self, weak client] in
-            let found = await ArsenalWindows.window(folder, from: home, quiet: quiet)
-            // Its access and the limits again, after the wait for the window.
-            guard let self, let client, AgentChannel.current === self, self.tier(client) >= Self.folderTier, let own = self.callerChat(client) else { return }
-            let window: Workspace
-            let opened: Bool
+        let clock = ContinuousClock()
+        let start = clock.now
+        // The caller held until it's answered: a chat made after it went is still made and kept,
+        // and the outcome logged either way (`agent-cmd-done`).
+        Task { @MainActor [weak self] in
+            var times = ArsenalWindows.Times()
+            let found = await ArsenalWindows.window(folder, from: home, quiet: quiet, times: &times)
+            guard let self else { return }
+            let gone = AgentChannel.current !== self || self.clients[client.token] == nil
+            let chatStart = clock.now
+            self.lastResult = "ok"
+            var made: Chat?
             switch found {
-            case .failure(let refusal): return self.fail(client, id, .noWindow, refusal.message)
-            case .success(let found):
-                window = found.window
-                opened = found.opened
-            }
-            guard self.roomForNew(client, id) else { return }
-            switch window.arsenalNewChat(provider: args.provider ?? own.provider.id, model: args.model, mode: args.mode, under: own, quiet: quiet) {
             case .failure(let refusal):
-                self.fail(client, id, .refused, refusal.message)
-            case .success(let chat):
-                // A window open already comes to the front, as its chat does; a quiet one stays.
-                if !quiet, !opened, window !== home { ArsenalWindows.front(window) }
-                _ = self.made(chat, "Opened a \(chat.provider.name) chat in \(window.folder.lastPathComponent).", args, client, id)
+                self.fail(client, id, .noWindow, refusal.message)
+            case .success(let found):
+                made = self.newChat(in: found.window, opened: found.opened, args, from: home, client, id)
             }
+            let ms = { (d: Duration?) in d.map { String(Int(($0 / .milliseconds(1)).rounded())) } }
+            let windowResult = switch found {
+            case .failure: "failed"
+            case .success(let found): found.opened ? "opened" : "found"
+            }
+            self.log("arsenal-window", client, [
+                "kind": times.box ? "box" : "mac", "result": windowResult, "dial_ms": ms(times.dial), "window_ms": ms(times.window),
+                "chat_ms": made == nil ? nil : ms(clock.now - chatStart),
+            ])
+            self.log("agent-cmd-done", client, [
+                "caller": client.callerClass, "chat": client.chat, "cmd": AgentCommand.new.name, "target": made?.id.uuidString,
+                "result": gone ? "caller-gone" : self.lastResult, "ms": ms(clock.now - start),
+            ])
         }
-        // Its log line names no chat: the one it opens isn't known yet.
+        // Its log line names no chat and says no outcome: neither is known yet.
+        lastResult = "pending"
         return nil
+    }
+
+    /// `chat.new` with `folder`, once its window is found or opened: the chat made there, under the
+    /// caller's access and limits as they are now; nil when it wasn't (the caller told why).
+    private func newChat(in window: Workspace, opened: Bool, _ args: AgentArgs, from home: Workspace, _ client: Client, _ id: String) -> Chat? {
+        let quiet = args.silent == true
+        // Its access and the limits again, after the wait for the window.
+        guard AgentChannel.current === self, tier(client) >= Self.folderTier else {
+            fail(client, id, .tier, AgentTools.folderTierLine(has: tier(client).rawValue))
+            return nil
+        }
+        guard let own = callerChat(client) else {
+            fail(client, id, .noWindow, "The chat that asked for it closed.")
+            return nil
+        }
+        guard roomForNew(client, id) else { return nil }
+        switch window.arsenalNewChat(provider: args.provider ?? own.provider.id, model: args.model, mode: args.mode, under: own, quiet: quiet) {
+        case .failure(let refusal):
+            fail(client, id, .refused, refusal.message)
+            return nil
+        case .success(let chat):
+            // A window open already comes to the front, as its chat does; a quiet one stays.
+            if !quiet, !opened, window !== home { ArsenalWindows.front(window) }
+            let lead = "Opened a \(chat.provider.name) chat in \(window.windowName) (\(Self.startsWith(chat)))."
+            _ = made(chat, lead, args, client, id, early: true)
+            return chat
+        }
+    }
+
+    /// The model and mode a chat it opened starts in, for its answer: "model haiku, mode Auto".
+    static func startsWith(_ chat: Chat) -> String {
+        let model = chat.controls.currentModel?.name ?? chat.launchModel ?? "\(chat.provider.name)'s default"
+        let mode = chat.provider.modes.first { $0.id == chat.controls.mode }?.label ?? chat.controls.mode
+        return "model \(model), mode \(mode)"
     }
 
     /// Room for a chat it makes: fewer than `madeOpen` of them open, and `newPerHour` not spent.
@@ -1443,7 +1636,7 @@ package final class AgentChannel {
                 self.spentNew(fork, client)
                 var said = (across == nil ? "Forked it." : "Forked it into \(fork.provider.name).") + self.placed(fork, opened: true, args, client)
                 if let message {
-                    switch fork.arsenalSend(message, from: self.callerName(client), reportTo: self.reportTo(args, client)) {
+                    switch fork.arsenalSend(message, from: self.callerName(client), sender: self.callerSender(client), reportTo: self.reportTo(args, client)) {
                     case .success: said += " Sent."
                     case .failure(let refusal): said += " " + refusal.message
                     }
@@ -1703,8 +1896,36 @@ package final class AgentChannel {
 
     /// Encoded and masked on the channel's queue: a page of long rows costs the main thread
     /// nothing. Every line a caller gets comes through `encode`.
+    /// Every line to a caller. A result to a chat's agent carries the reports waiting for that
+    /// chat (`Chat.arsenalTakeReports`): given once, then chips in its transcript.
     private func send(_ client: Client, _ value: some Encodable & Sendable) {
-        client.send { Self.encode(value) }
+        guard let chat = callerChat(client), !chat.pendingReports.isEmpty else {
+            client.send { Self.encode(value) }
+            return
+        }
+        let line = Self.encode(value)
+        guard let carried = Self.carrying(line, reports: { chat.arsenalTakeReports() }) else {
+            client.send { line }
+            return
+        }
+        client.send { carried }
+    }
+
+    /// A report as a result carries it: its chat, how its work ended, its last line, and the line
+    /// the agent reads (`AgentTools.reportsNote`).
+    static func reportObject(_ report: MessageSender) -> [String: Any] {
+        var object: [String: Any] = ["name": report.name, "short": report.short, "outcome": report.outcome?.rawValue ?? "", "line": report.item ?? ""]
+        if let last = report.last { object["last"] = last }
+        return object
+    }
+
+    /// `line` with `reports` on it, when it's a result (nil otherwise, nothing taken).
+    static func carrying(_ line: Data, reports: () -> [MessageSender]) -> Data? {
+        guard var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any], object["type"] as? String == "result" else { return nil }
+        let taken = reports()
+        guard !taken.isEmpty else { return nil }
+        object["reports"] = taken.map(Self.reportObject)
+        return try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])
     }
 
     nonisolated static func encode(_ value: some Encodable) -> Data { ArsenalRules.encode(value) }

@@ -108,7 +108,25 @@ package enum LinkProjection {
             agent: e.agent.map { .init(id: $0.id, name: $0.name, status: $0.statusName) },
             attachments: chips.isEmpty ? nil : chips.enumerated().map { i, a in
                 LinkAttachment(ref: attachmentRef(entryId: e.id.uuidString, index: i), name: a.name, kind: attachmentKind(a.kind))
-            })
+            },
+            sender: e.sender.map { sender(e, $0) })
+    }
+
+    /// A message's sender as the wire carries it; `shown` only where the box hides a lead.
+    package static func sender(_ e: TranscriptLog.Entry, _ s: MessageSender) -> LinkSender {
+        let shown = MessageSender.shownText(e.text, sender: s)
+        var made = sender(s)
+        made.shown = shown == e.text ? nil : capped(shown, textCap).text
+        return made
+    }
+
+    /// A box's name for the wire (its KoreNet name; set by the Mac); its alias by default.
+    nonisolated(unsafe) package static var deviceName: @Sendable (String) -> String = { $0 }
+
+    static func sender(_ s: MessageSender) -> LinkSender {
+        LinkSender(
+            kind: s.kind.rawValue, name: s.name, short: s.short, at: (s.at.timeIntervalSince1970 * 1000).rounded(), outcome: s.outcome?.rawValue,
+            last: s.last, reports: s.reports?.map(sender), device: s.device, deviceName: s.device.map { deviceName($0) })
     }
 
     /// An attachment's ref: its message's id and its place there. It names nothing on disk.
@@ -177,8 +195,10 @@ package enum LinkProjection {
         return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : homeRelative(path)
     }
 
-    package static func homeRelative(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+    package static func homeRelative(_ path: String) -> String { homeRelative(path, home: FileManager.default.homeDirectoryForCurrentUser.path) }
+
+    /// `path` under `home` as `~/…`; anywhere else as it is.
+    package static func homeRelative(_ path: String, home: String) -> String {
+        path == home ? "~" : path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
     }
 }

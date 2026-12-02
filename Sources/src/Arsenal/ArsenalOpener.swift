@@ -121,6 +121,7 @@ extension Chat {
     /// and asks let go.
     func afterRollback(cut: Set<String>, stillDone: String?) {
         guard !cut.isEmpty else { return }
+        arsenalRolledBack(cut)
         if let stillDone { note(stillDone) }
         arsenalDeeds.removeAll { cut.contains($0.turn) }
         rollbackOrphans = Self.arsenalRolledBack?(self, cut) ?? []

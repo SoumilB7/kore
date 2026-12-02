@@ -160,17 +160,6 @@ struct ChatView: View {
                         .disabled(active == nil)
                 }
             }
-            // The offer to set a timer, just over the composer's lines: over the transcript's foot,
-            // so the transcript keeps its size as it comes and goes.
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .bottomLeading) {
-                    if chat.timerOffered, ChatPlaces.shared.replica(chat) == nil {
-                        SetTimerLine(chat: chat, window: window)
-                    }
-                }
-                .alignmentGuide(.top) { $0[.bottom] + Space.lg }
-                .animation(Motion.fade, value: chat.timerOffered)
-            }
             .padding(.horizontal, column.composerPadding)
             .padding(.bottom, Space.xxxl)
             .frame(maxWidth: column.composerMaxWidth)
@@ -547,6 +536,8 @@ extension TranscriptActions {
         // Held by the chat's selection: neither the chat nor the window is kept by it.
         let folder = chat.folder
         actions.openLink = { [weak workspace] in workspace?.openLink($0, from: folder) }
+        actions.showSender = { Workspace.showSender($0) }
+        actions.device = (chat.services as? BoxChatServices)?.connection.alias
         actions.folder = chat.folder
         actions.provider = chat.provider
         actions.signIn = { chat.signInAgain() }

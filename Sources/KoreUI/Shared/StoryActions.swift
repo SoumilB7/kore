@@ -20,9 +20,57 @@ package struct StoryRow: Sendable, Equatable {
     package let stopped: Bool
     /// A message the CLI took into a running turn.
     package let inTurn: Bool
+    /// Another chat's message: its sender's name (its tag); nil for the owner's and Kore's.
+    package var sender: String?
+}
+
+/// A report's chip as a storyline reads it: its row, its place there, the chat it tells of, its
+/// outcome and that outcome's tone (`ReportChip.Tone`), and whether its row is a message (a wake).
+package struct StoryReportChip: Sendable, Equatable {
+    package let entry: UUID
+    package let index: Int
+    package let name: String
+    package let short: String
+    package let outcome: String?
+    package let tone: String
+    package let wake: Bool
+    /// The box the reporting chat runs on; nil: this Mac.
+    package let device: String?
+    /// Its row's place among the transcript's entries, and the turn it sits in.
+    package let place: Int
+    package let turn: String?
+    package var id: StoryID { StoryID.Transcript.report(entry, index) }
 }
 
 extension Chat {
+    /// Every report chip in the transcript, in order.
+    package var storyReportChips: [StoryReportChip] {
+        transcript.entries.enumerated().filter { $0.element.isReportRow }.flatMap { place, e in
+            (e.sender?.chips ?? []).enumerated().map { i, r in
+                StoryReportChip(
+                    entry: e.id, index: i, name: r.name, short: r.short, outcome: r.outcome?.rawValue, tone: ReportChip.tone(r.outcome).rawValue,
+                    wake: e.kind == .user, device: r.device, place: place, turn: e.turn)
+            }
+        }
+    }
+
+    /// Messages with a sender tag (another chat's): their entries and the sender's name.
+    package var storySenderTags: [(entry: UUID, name: String, shown: String, text: String, label: String)] {
+        let viewer = (services as? BoxChatServices)?.connection.alias
+        return transcript.entries.filter { $0.kind == .user && $0.sentBy == .chat }.map { e in
+            (e.id, e.sender?.name ?? "", MessageSender.shownText(e.text, sender: e.sender), e.text, e.sender?.label(seenFrom: viewer) ?? "")
+        }
+    }
+
+    /// The owner's messages ↑ brings back, the rail's marks and the pinned header's candidates.
+    package var storySentMessages: [String] { transcript.sentMessages }
+    package var storyRailCount: Int { transcript.messageCount }
+    /// The messages that head a section (the pinned "your message" header's candidates), in order.
+    package var storyHeaders: [UUID] {
+        transcript.drawNow()
+        return transcript.sections.compactMap { $0.header?.id }
+    }
+
     /// The last compaction summary's entry, for its row's story id.
     package var storySummaryEntry: UUID? { transcript.entries.last { $0.kind == .summary }?.id }
 
@@ -30,7 +78,7 @@ extension Chat {
         transcript.entries.map { e in
             StoryRow(
                 kind: e.kind == .answer ? "assistant" : "\(e.kind)", tool: e.toolName, text: e.text, result: e.result,
-                done: e.done, isError: e.isError, stopped: e.stopped, inTurn: e.inTurn)
+                done: e.done, isError: e.isError, stopped: e.stopped, inTurn: e.inTurn, sender: e.sentBy == .chat ? e.sender?.name : nil)
         }
     }
 
@@ -209,6 +257,8 @@ extension Chat {
         return [account.plan, UsageText.who(account)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
     package var storyUsage: [String] { usage.lines }
+    /// The Usage popup's one line while the CLI is signed out (its login lapsed, say); nil otherwise.
+    package var storyUsageSignedOut: String? { usage.reading?.account.access == .signedOut ? provider.usage.signedOut : nil }
     /// The bars' titles as their rows show them ("Session", "5h").
     package var storyUsageTitles: [String] { (usage.reading?.limits?.bars ?? []).map { UsageText.label($0.title) } }
     /// A bar's tooltip, by its limit's title: Kore's share ("~12% in Kore"), else its reset.

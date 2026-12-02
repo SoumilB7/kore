@@ -48,16 +48,20 @@ extension Chat {
     /// A message from another chat's agent: shown with where it came from, then sent as the
     /// composer would, queued while a turn runs. A "/" command only from the chat's own "/" list,
     /// and never one of `userCommands` (the owner, 2026-11-15); a "!" shell line never.
-    package func arsenalSend(_ text: String, from caller: String, reportTo: UUID? = nil) -> Result<String, ArsenalRefusal> {
-        arsenalSend(text, from: caller, reportTo: reportTo, done: nil)
+    /// `sender`: the chat it's from, which its row's tag shows; without one (a caller outside
+    /// Kore, or a chat on the same box), a notice row before it says `caller`.
+    package func arsenalSend(_ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil) -> Result<String, ArsenalRefusal> {
+        arsenalSend(text, from: caller, sender: sender, reportTo: reportTo, done: nil)
     }
 
     /// `arsenalSend`, and `done` once its CLI is up to take the message (or the chat took it
     /// another way), or with why it didn't go: the caller is answered only then, so a CLI that
     /// doesn't start is said, not lost.
-    /// `reportTo`: the chat sending it, told once this chat's work on it ends (`arsenalReportDone`).
+    /// `reportTo`: the chat sending it, told once this chat's work on it ends (`arsenalReportDone`);
+    /// kept in the record by `sender`'s key, for after a relaunch.
     package func arsenalSend(
-        _ text: String, from caller: String, reportTo: UUID? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)?
+        _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil,
+        done: (@MainActor (Result<Bool, Error>) -> Void)?
     ) -> Result<String, ArsenalRefusal> {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let refusal = Self.arsenalRefusal(text) { return .failure(refusal) }
@@ -66,7 +70,8 @@ extension Chat {
             if case .failure(let refusal) = arsenalCommand(text) { return .failure(refusal) }
         }
         let queued = status.isRunning
-        note("Arsenal · sent by \(caller)")
+        let id = UUID().uuidString.lowercased()
+        if let sender { bindSender(sender, to: id, text: text, startsTurn: !queued) } else { note("Arsenal · sent by \(caller)") }
         // Not taken, it's its sender's to know, never left in this chat's composer for the user.
         var started: (@MainActor (Error?) -> Void)?
         var taken: (@MainActor (Result<Bool, Error>) -> Void)?
@@ -78,10 +83,11 @@ extension Chat {
             }
             taken = { (result: Result<Bool, Error>) in once(result) }
         }
-        guard sendFromLink(text, giveBack: false, started: started, done: taken) else {
+        guard sendFromLink(text, giveBack: false, id: id, started: started, done: taken) else {
             return .failure(.init("This chat can't take a message right now."))
         }
         arsenalReportTo = reportTo
+        keepReportTo(reportTo == nil ? nil : sender?.key)
         return .success(queued ? "Queued: it goes when the turn running there ends." : "Sent.")
     }
 

@@ -81,7 +81,7 @@ struct ResumeAfterCloseTests {
         #expect(w.work(of: w.tabs[0]) == nil, "idle: nothing to carry on")
         backend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
         try await until { chat.isBusy }
-        #expect(w.work(of: w.tabs[0]) == SavedWork(agents: nil, commands: nil))
+        #expect(w.work(of: w.tabs[0]) == SavedWork(agents: nil, commands: nil, turn: true))
         // Its turn ends with a helper still running: still working, with one sub-agent.
         backend.sink.yield(helper("scan"))
         backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
@@ -136,11 +136,9 @@ struct ResumeAfterCloseTests {
         defer { w.closeAll() }
         let offer = try #require(w.resumeOffer)
         #expect(offer.items.map(\.tab) == [w.tabs[0].id, w.tabs[3].id])
-        #expect(offer.line == "2 chats were working when Kore closed" && offer.action == "Resume with sub-agents")
-        // Unticked, the one with sub-agents doesn't make it "with sub-agents".
-        w.toggleResume(w.tabs[0].id)
-        #expect(w.resumeOffer?.action == "Resume" && w.resumeOffer?.picked == 1)
-        // A closed tab leaves the offer; × lets the rest go.
+        #expect(offer.title == "Resume 2 chats that were working?" && offer.action == "Resume with sub-agents")
+        #expect(offer.items.map(\.doing) == ["working · 2 sub-agents", "working"])
+        // A closed tab leaves the offer; Not now lets the rest go.
         w.tabs.remove(at: 3)
         #expect(w.resumeOffer?.items.map(\.tab) == [w.tabs[0].id])
         w.dismissResume()
@@ -169,10 +167,55 @@ struct ResumeAfterCloseTests {
         #expect(w.resumeOffer == nil)
     }
 
+    @Test func eachRowSaysWhatItsChatWasDoingShorterWhenNarrow() {
+        typealias Item = ResumeOffer.Item
+        let id = UUID()
+        let cases: [(Item, String, String)] = [
+            (Item(tab: id, agents: 2, commands: 1, turn: true, waiting: true), "waiting on you", "waiting"),
+            (Item(tab: id, agents: 2, commands: 1, turn: true), "working · 2 sub-agents", "working"),
+            (Item(tab: id, agents: 1, commands: 0), "working · 1 sub-agent", "working"),
+            (Item(tab: id, agents: 0, commands: 3, turn: true), "working", "working"),
+            (Item(tab: id, agents: 0, commands: 1), "1 command running", "1 command"),
+            (Item(tab: id, agents: 0, commands: 2), "2 commands running", "2 commands"),
+            (Item(tab: id, agents: 0, commands: 0, queued: 1), "1 queued message", "1 queued"),
+            // Noted by an older Kore (sub-agents and commands only): working.
+            (Item(tab: id, agents: 0, commands: 0), "working", "working"),
+        ]
+        for (item, doing, short) in cases {
+            #expect(item.doing == doing && item.shortDoing == short)
+        }
+        #expect(ResumeOffer(items: [cases[1].0]).title == "Resume the chat that was working?")
+    }
+
+    @Test func theSaveSaysWhenItWasMadeOnlyWhileAChatWorksAndTheOfferKeepsIt() {
+        var tab = Workspace.Saved.Tab(provider: "claude", session: "5e550011-0000-4000-8000-000000000000", title: "Fix the login bug")
+        tab.working = SavedWork(turn: true)
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        Workspace.restoreOnNextOpen(folder: Self.folder, snapshot: Workspace.Saved(tabs: [tab], active: 0, savedAt: at))
+        let w = Workspace(folder: Self.folder)
+        defer { w.closeAll() }
+        #expect(w.resumeOffer?.items.map(\.doing) == ["working"] && w.resumeClosedAt == at)
+        // Nothing working now (the chat hasn't started again): saved with no time and no note.
+        let snapshot = w.persistenceSnapshot()
+        #expect(snapshot.savedAt == nil && snapshot.tabs.allSatisfy { $0.working == nil })
+    }
+
+    @Test func resumeSendsOnlyTheTickedChats() async throws {
+        let backend = Backend()
+        let (w, _) = await window(backend)
+        defer { done(w) }
+        let other = ChatTab()
+        w.tabs.append(other)
+        w.resumeOffer = ResumeOffer(items: [.init(tab: w.tabs[0].id, agents: 0, commands: 0), .init(tab: other.id, agents: 0, commands: 0)])
+        w.resumeWork([w.tabs[0].id])
+        try await until { !backend.sent.isEmpty }
+        #expect(backend.sent == [Workspace.resumeText(agents: 0, commands: 0)] && w.resumeOffer == nil)
+    }
+
     @Test func theNoteIsShortAndTheSameForEitherCLI() {
         #expect(Workspace.resumeText(agents: 0, commands: 0) == "Kore closed while you were working. Continue where you left off.")
         #expect(Workspace.resumeText(agents: 3, commands: 0).hasSuffix("start them again where they were."))
         #expect(Workspace.resumeText(agents: 0, commands: 1).hasSuffix("rerun any you still need."))
-        #expect(ResumeOffer(items: [.init(tab: UUID(), agents: 0, commands: 0)]).line == "1 chat was working when Kore closed")
+        #expect(ResumeOffer(items: [.init(tab: UUID(), agents: 0, commands: 0)]).title == "Resume the chat that was working?")
     }
 }

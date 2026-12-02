@@ -147,6 +147,7 @@ package enum ChatCopyAsk {
         }
         if let transfer { TransferProgress.shared.finish(transfer) }
         if made.chatId == nil { ChatCopyMarks.shared.set(made.provider, made.session, mark) }
+        ArsenalRecords.carry(from: id, to: made.chatId ?? made.session)
         switch target {
         case .box(let alias, _):
             // The box's own chat now: its settings kept for when a window here shows it.

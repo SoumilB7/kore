@@ -48,9 +48,8 @@ final class ArsenalSlash: ChatStoryline {
             KoreAs(["send", "{b}", "!ls"], a, "a “!” line", status: 1, says: "Only you run a “!” shell line"),
             KoreAs(["send", "{b}", "/review the diff"], a, "one b lists", expect: ["Sent."]),
             TurnsDone("b", 2),
-            Expect.rows("b ran it, saying who sent it") { rows in
-                rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") }
-                    && rows.contains { $0.kind == "user" && $0.text.contains("review the diff") }
+            Expect.rows("b ran it, tagged with who sent it") { rows in
+                rows.contains { $0.kind == "user" && $0.text.contains("review the diff") && $0.sender != nil }
             },
         ]
     }

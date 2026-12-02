@@ -493,6 +493,7 @@ package final class HostDaemon {
     private func noted(_ chat: Chat, _ event: ChatEvent) {
         guard let hc = chats.first(where: { $0.chat === chat }) else { return }
         streamRow(hc, event)
+        archiveAtTurnEnd(hc, event)
         if case .requestUsage(let spent) = event {
             // The login it ran on: as the CLI's own report named it, else the chat's login as the
             // box knows it (Codex's one login, a Claude account).
@@ -884,12 +885,14 @@ package final class HostDaemon {
         if broadcast { broadcastWindows() }
     }
 
-    /// The box's windows: one per served folder, but a closed one only while a chat is in it.
+    /// The box's windows: one per served folder, but a closed one only while a chat is in it. A
+    /// folder under the box user's home is named from it ("~/app").
     var windows: [LinkWindow] {
-        config.folders.filter { folder in !isClosed(folder) || chats.contains { $0.record.folder == folder } }.map { folder in
+        let home = HostPaths.home(sessionEnv).path
+        return config.folders.filter { folder in !isClosed(folder) || chats.contains { $0.record.folder == folder } }.map { folder in
             let tabs = chats.filter { $0.record.folder == folder }.map { LinkTab(id: "t_" + $0.id, kind: .chat, title: $0.title, chatId: $0.id) }
             return LinkWindow(
-                id: Self.windowID(folder), name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder),
+                id: Self.windowID(folder), name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder, home: home),
                 tabs: tabs, activeTabId: tabs.last?.id)
         }
     }
@@ -1314,7 +1317,7 @@ package final class HostDaemon {
                 // Why a read failed goes with it (the CLI not found mid-update, an app-server that
                 // ended as it started): the box's line says it in one line.
                 let read = await Self.readAccount { if let login { try await accounts.status(login) } else { try await ops.calls.status() } }
-                reply(Self.told(id: id, provider: cli, reading: read.reply.map(ops.parse), why: read.why))
+                reply(Self.told(id: id, provider: cli, reading: read.lapsed ? .signedOut : read.reply.map(ops.parse), why: read.why))
             }
             return nil
         case .accountUsage where cli == "codex":
@@ -1355,7 +1358,7 @@ package final class HostDaemon {
                     _ = try await handle.wait()
                     self?.signIns[cli] = nil
                     let read = await Self.readAccount { try await HostAccounts.pinned(folder) { try await ops.calls.status() } }
-                    reply(Self.told(id: id + ":done", provider: cli, reading: read.reply.map(ops.parse), why: read.why))
+                    reply(Self.told(id: id + ":done", provider: cli, reading: read.lapsed ? .signedOut : read.reply.map(ops.parse), why: read.why))
                 } catch {
                     self?.signIns[cli] = nil
                     reply(.init(id: id, ok: false, code: .invalid, message: AccountReason.of(error) ?? "Couldn't sign in."))
@@ -1467,9 +1470,11 @@ package final class HostDaemon {
     static let boxMethod = ["claude": "claudeai", "codex": "chatgptDeviceCode"]
 
     /// A CLI's account status, or why it couldn't be read (one plain line; nil when the error
-    /// has none).
-    package static func readAccount(_ status: () async throws -> KoreCore.JSONValue) async -> (reply: KoreCore.JSONValue?, why: String?) {
-        do { return (try await status(), nil) } catch { return (nil, AccountReason.of(error)) }
+    /// has none); `lapsed`: the read said the login lapsed (`LoginLapse`), so it's signed out.
+    package static func readAccount(
+        _ status: () async throws -> KoreCore.JSONValue
+    ) async -> (reply: KoreCore.JSONValue?, why: String?, lapsed: Bool) {
+        do { return (try await status(), nil, false) } catch { return (nil, AccountReason.of(error), LoginLapse.of(error)) }
     }
 
     package static func told(id: String, provider: String, reading: AccountReading?, why: String? = nil) -> LinkMessage.Result {

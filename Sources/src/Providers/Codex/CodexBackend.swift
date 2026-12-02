@@ -796,7 +796,7 @@ package final class CodexBackend: ChatBackend {
         case .plan, nil:
             break
         }
-        if mayTitle, titlePrompt == nil {
+        if mayTitle, titlePrompt == nil, !KoreReportWords.isKore(text) {
             titlePrompt = FallbackTitle.from(text)
             titlePromptText = text
         }
