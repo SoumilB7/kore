@@ -668,6 +668,8 @@ package struct Approval: Identifiable, Sendable, Codable {
     /// isn't a critical removal (`KoreAlwaysRule.critical`). Nil where it isn't a command.
     package var command: String? = nil
     package var cwd: String? = nil
+    /// A helper chat's deletion (`KoreDeleteGuard`): only the owner allows it, never an agent.
+    package var deleteGuard = false
 
     package struct HeldSender: Equatable, Sendable, Codable {
         /// Its address (`uds:/tmp/cc-socks/<pid>.sock`) and name, as it gave them.
@@ -706,6 +708,7 @@ package struct Approval: Identifiable, Sendable, Codable {
         copy.retryMessage = retryMessage
         copy.command = command
         copy.cwd = cwd
+        copy.deleteGuard = deleteGuard
         if canAlwaysAllow { copy.alwaysAllowNote = note }
         return copy
     }
@@ -778,7 +781,7 @@ extension AgentID {
 extension Approval {
     enum CodingKeys: String, CodingKey {
         case id, title, detail, body, canAlwaysAllow, questions, plan, changes, agent, signIn, alwaysAllowNote, tool, held,
-            allowNote, autoStop, retryMessage, alwaysRule, command, cwd
+            allowNote, autoStop, retryMessage, alwaysRule, command, cwd, deleteGuard
     }
 
     // Written by hand only so `autoStop` (0.3.3) is optional on the wire: an older box or phone
@@ -804,6 +807,7 @@ extension Approval {
         alwaysRule = try c.decodeIfPresent(String.self, forKey: .alwaysRule)
         command = try c.decodeIfPresent(String.self, forKey: .command)
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        deleteGuard = try c.decodeIfPresent(Bool.self, forKey: .deleteGuard) ?? false
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -827,5 +831,6 @@ extension Approval {
         try c.encodeIfPresent(alwaysRule, forKey: .alwaysRule)
         try c.encodeIfPresent(command, forKey: .command)
         try c.encodeIfPresent(cwd, forKey: .cwd)
+        if deleteGuard { try c.encode(deleteGuard, forKey: .deleteGuard) }
     }
 }

@@ -63,27 +63,39 @@ package enum KoreAskList {
 
     /// The hook's answer for one call (the PreToolUse input): "ask" for a pass's command, so the
     /// CLI asks in place and Kore answers allow; nil (no decision, Claude's own check decides)
-    /// for anything else. Only in Auto.
-    package static func answer(_ input: [String: Any], passes: [Pass], now: Date = Date()) -> [String: Any]? {
-        guard input["permission_mode"] as? String == "auto", input["tool_name"] as? String == "Bash",
-            let command = (input["tool_input"] as? [String: Any])?["command"] as? String,
-            passes.contains(where: { $0.covers(command, at: now) })
-        else { return nil }
-        return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": passReason]]
+    /// for anything else. Only in Auto. `guardDeletes` (a chat an Arsenal chat opened,
+    /// `KoreDeleteGuard`): a command that deletes files asks too, in any mode, saying what goes.
+    package static func answer(
+        _ input: [String: Any], passes: [Pass], guardDeletes: Bool = false, now: Date = Date(),
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> [String: Any]? {
+        guard input["tool_name"] as? String == "Bash", let command = (input["tool_input"] as? [String: Any])?["command"] as? String else { return nil }
+        if input["permission_mode"] as? String == "auto", passes.contains(where: { $0.covers(command, at: now) }) { return ask(passReason) }
+        if guardDeletes, let paths = KoreDeleteGuard.deletes(command, cwd: input["cwd"] as? String, exists: exists) {
+            return ask(KoreDeleteGuard.reason(paths))
+        }
+        return nil
     }
 
-    /// `kore hook pretool [--once <pass>]…`: the hook's whole run. The call on stdin, the answer (or
-    /// nothing) on stdout; anything it can't read gets no decision, so the CLI goes on as without it.
+    static func ask(_ reason: String) -> [String: Any] {
+        ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason]]
+    }
+
+    /// `kore hook pretool [--guard-deletes] [--once <pass>]…`: the hook's whole run. The call on
+    /// stdin, the answer (or nothing) on stdout; anything it can't read gets no decision, so the
+    /// CLI goes on as without it.
     package static func runHook(_ arguments: [String] = []) -> Int32 {
         var passes: [Pass] = []
+        var guardDeletes = false
         var rest = arguments[...]
         while let flag = rest.popFirst() {
             if flag == "--once", let value = rest.popFirst(), let pass = Pass(argument: value) { passes.append(pass) }
+            if flag == KoreDeleteGuard.flag { guardDeletes = true }
         }
         // Read whole even without a pass: the CLI writes the call either way.
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        guard !passes.isEmpty, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            let answer = answer(input, passes: passes),
+        guard !passes.isEmpty || guardDeletes, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let answer = answer(input, passes: passes, guardDeletes: guardDeletes),
             let out = try? JSONSerialization.data(withJSONObject: answer)
         else { return 0 }
         FileHandle.standardOutput.write(out)

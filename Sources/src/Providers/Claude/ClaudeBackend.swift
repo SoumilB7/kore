@@ -154,8 +154,8 @@ package final class ClaudeBackend: ChatBackend {
             permissionMode: ClaudeSession.PermissionMode(rawValue: options.mode) ?? .default,
             fastMode: options.fastMode ?? false, resume: fork?.from ?? sessionId)
         launch.switchModelsOnFlag = RefusalFallback.saved
-        // Kore's hook rides only an Auto launch with a Run once pass open (`syncAskHook`).
-        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass)
+        // Kore's hook rides only an Auto launch with a Run once pass open, or a helper's (`syncAskHook`).
+        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardDeletes: options.guardDeletes)
         hookOn = launch.askHook
         if let environment = options.environment { launch.environment.merge(try environment()) { $1 } }
         if let fork {
@@ -305,6 +305,12 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     package func setModeCeiling(_ level: Int?) { options.modeCeiling = level }
+
+    package func setDeleteGuard(_ on: Bool) async {
+        guard options.guardDeletes != on else { return }
+        options.guardDeletes = on
+        await syncAskHook(options.mode)
+    }
 
     /// Through the running CLI; once it has exited, or before it starts, a short-lived one.
     package func usage() async throws -> PlanReading {
@@ -1346,11 +1352,13 @@ package final class ClaudeBackend: ChatBackend {
     /// The mode the running CLI was launched in.
     private var launchedMode = "default"
 
-    /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open; none otherwise
-    /// (a hook process runs for each Bash call).
-    package static func askHook(for mode: String, pass: KoreAskList.Pass?) -> String? {
-        guard mode == "auto", let pass, let askHook else { return nil }
-        return askHook + " --once " + pass.argument
+    /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open, or in any mode
+    /// for a helper's deletes (`guardDeletes`); none otherwise (a hook process runs for each Bash call).
+    package static func askHook(for mode: String, pass: KoreAskList.Pass?, guardDeletes: Bool = false) -> String? {
+        guard let askHook else { return nil }
+        let once = mode == "auto" ? pass : nil
+        guard once != nil || guardDeletes else { return nil }
+        return askHook + (guardDeletes ? " " + KoreDeleteGuard.flag : "") + (once.map { " --once " + $0.argument } ?? "")
     }
 
     /// The hook in this process's flag settings.
@@ -1359,7 +1367,7 @@ package final class ClaudeBackend: ChatBackend {
     /// Kore's hook as the mode and the pass are: on in Auto while a pass is open, off once it's
     /// spent, expired, or the mode changes (the user's pick, or the CLI's own switch).
     private func syncAskHook(_ mode: String) async {
-        let want = Self.askHook(for: mode, pass: stops.openPass)
+        let want = Self.askHook(for: mode, pass: stops.openPass, guardDeletes: options.guardDeletes)
         guard want != hookOn, let session else { return }
         let was = hookOn
         hookOn = want

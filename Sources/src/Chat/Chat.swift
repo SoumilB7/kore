@@ -176,8 +176,18 @@ package final class Chat: Identifiable {
     /// The chat whose agent opened this tab, and in which of its turns (`ArsenalOpener`): nil once
     /// the user takes it over. Its window keeps it with the tab (`onOpenerChanged`).
     @ObservationIgnored package var opener: ArsenalOpener? {
-        didSet { if opener != oldValue { onOpenerChanged?() } }
+        didSet {
+            guard opener != oldValue else { return }
+            onOpenerChanged?()
+            // A helper's deletes ask the owner first; taken over, they're the owner's chat's again.
+            if (opener == nil) != (oldValue == nil), let backend {
+                // In order, each with the value it was set to.
+                let on = opener != nil, before = deleteGuardSync
+                deleteGuardSync = Task { await before?.value; await backend.setDeleteGuard(on) }
+            }
+        }
     }
+    @ObservationIgnored private var deleteGuardSync: Task<Void, Never>?
     @ObservationIgnored package var onOpenerChanged: (() -> Void)?
     /// What this chat's agent did through Arsenal, by turn, for a rollback's "Still done" line.
     @ObservationIgnored package var arsenalDeeds: [ArsenalDeed] = []
@@ -680,6 +690,7 @@ package final class Chat: Identifiable {
                 folder: folder, resume: resume, mode: controls.mode, planMode: controls.planMode,
                 model: launchModel, effort: launchEffort, fork: fork, forkTitle: fork == nil ? nil : status.name)
             options.modeCeiling = modeCeiling
+            options.guardDeletes = opener != nil
             options.fastMode = launchFastMode
             options.environment = launchEnvironment
             options.started = { [weak self] in self?.noteActive() }

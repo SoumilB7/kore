@@ -897,15 +897,19 @@ package final class ClaudeTranslator {
         // Auto asks a person in place (a safety check, the classifier, a hook of the user's): Run once or Deny,
         // and for a Bash command the CLI lets keep, Always allow its kind (`KoreAlwaysRule`).
         if r.personOnly {
-            let rule = Self.alwaysRule(r, in: folder)
+            // A helper's deletion (Kore's own hook asked): its one line says what goes, and only
+            // the owner allows it, once.
+            let deletes = r.decisionReasonType == "hook" ? KoreDeleteGuard.line(fromReason: r.decisionReason) : nil
+            let rule = deletes == nil ? Self.alwaysRule(r, in: folder) : nil
             let keepable = rule != nil
             ask = Approval(
-                id: r.id, title: Self.autoStopTitle(r), detail: r.description, body: Self.summary(of: r.input, in: folder), canAlwaysAllow: keepable,
+                id: r.id, title: deletes ?? Self.autoStopTitle(r), detail: r.description, body: Self.summary(of: r.input, in: folder), canAlwaysAllow: keepable,
                 questions: [], changes: Self.proposedChange(r.toolName, r.input).map { [$0] } ?? [], agent: agent)
             ask.autoStop = true
             ask.alwaysRule = rule
             ask.command = r.input["command"]?.string
             ask.cwd = folder.path
+            ask.deleteGuard = deletes != nil
         }
         // An MCP server's sign-in (`mcp__<server>__authenticate`).
         ask.signIn = r.toolName.hasPrefix("mcp__") && r.toolName.hasSuffix("__authenticate")

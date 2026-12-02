@@ -45,6 +45,8 @@ package protocol ChatBackend: AnyObject {
     func setMode(_ id: String) async throws
     /// The owner moved the chat's ceiling (`ModeCeilings`); a box keeps its own chats'.
     func setModeCeiling(_ level: Int?)
+    /// The chat became a helper of another chat's, or the owner took it over (`BackendOptions.guardDeletes`).
+    func setDeleteGuard(_ on: Bool) async
     /// A no-op for providers without a plan toggle.
     func setPlanMode(_ on: Bool) async
     func setModel(_ id: String) async throws
@@ -160,6 +162,9 @@ package struct BackendOptions {
     package var planMode = false
     /// The highest mode level it may launch in or carry on from its history in (`ModeCeilings`).
     package var modeCeiling: Int?
+    /// A chat an Arsenal chat opened (until the owner takes it over): what deletes files asks the
+    /// owner first, whatever the mode (`KoreDeleteGuard`).
+    package var guardDeletes = false
     /// Launch on this model and effort instead of the CLI's defaults (a fork keeps the
     /// original's; the dev hook's cheap test models).
     package var model: String?
@@ -320,6 +325,7 @@ extension ChatBackend {
     /// For a backend whose chat's settings are this Mac's.
     package func keepAutoCompact(_ point: Int?) {}
     package func setModeCeiling(_ level: Int?) {}
+    package func setDeleteGuard(_ on: Bool) async {}
 
     package var keepsPlanAllow: Bool { false }
     package var tellsAnnouncedName: Bool { true }

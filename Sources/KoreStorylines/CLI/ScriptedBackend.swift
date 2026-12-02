@@ -1,3 +1,4 @@
+import AgentTools
 import CoreFoundation
 import Foundation
 import KoreCore
@@ -23,6 +24,8 @@ package final class ScriptedBackend: ChatBackend {
     /// A question card's answers, by approval id.
     package private(set) var answers: [String: [String: [String]]] = [:]
     package private(set) var sessionId: String?
+    /// Kore's delete guard (a helper chat): `.bash` beats that delete ask first.
+    package private(set) lazy var guardDeletes = options.guardDeletes
 
     /// Text deltas a second (`CLIScript.feed`); nil: one a run-loop pass.
     var rate: Double?
@@ -295,6 +298,34 @@ package final class ScriptedBackend: ChatBackend {
         return (history, false)
     }
 
+    package func setDeleteGuard(_ on: Bool) async { guardDeletes = on }
+
+    /// The card Claude's ask makes when Kore's hook asks about `command`: the real translator's.
+    static func deleteCard(_ command: String, reason: String, folder: URL) -> Approval {
+        let request: JSONValue = .object([
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": .object(["command": .string(command)]), "tool_use_id": .string(ToolID.make()),
+            "decision_reason_type": "hook", "decision_reason": .string(reason), "decision_reason_hook_event": "PreToolUse",
+        ])
+        let translator = ClaudeTranslator(folder: folder, sessionId: nil)
+        translator.translate(.permissionRequest(PermissionRequest(id: "delete-" + ToolID.make(), request)))
+        let card = translator.take().events.lazy.compactMap { if case .approvalRequested(let a) = $0 { a } else { nil } }.first
+        return card ?? Approval(id: "delete-" + ToolID.make(), title: reason, detail: nil, body: nil, canAlwaysAllow: false, questions: [])
+    }
+
+    /// Runs a scripted Bash line in the chat's folder: its output.
+    static func run(_ command: String, in folder: URL) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        process.currentDirectoryURL = folder
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        guard (try? process.run()) != nil else { return "" }
+        process.waitUntilExit()
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    }
+
     package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
     package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
 
@@ -550,6 +581,24 @@ package final class ScriptedBackend: ChatBackend {
                 record(.userMessage(text: message.text, attachments: [], id: message.id))
                 sends += 1
                 await emit(.queuedMessage(id: message.id, .inTurn(after: lastItem)))
+            case .bash(let command):
+                let id = ToolID.make()
+                if guardDeletes, let paths = KoreDeleteGuard.deletes(command, cwd: options.folder.path) {
+                    let card = Self.deleteCard(command, reason: KoreDeleteGuard.reason(paths), folder: options.folder)
+                    await emit(.approvalRequested(card))
+                    let answer = await waitFor(.respond(approval: card.id, allowed: true))
+                    guard case .respond(_, let allowed) = answer else { return false }
+                    if !allowed {
+                        await emit(.toolStarted(ToolCall(id: id, name: "Bash", detail: command)))
+                        await emit(.toolFinished(id: id, output: ClaudeTranslator.deniedCall, isError: true))
+                        lastItem = id
+                        continue
+                    }
+                }
+                await emit(.toolStarted(ToolCall(id: id, name: "Bash", detail: command)))
+                lastItem = id
+                let output = Self.run(command, in: options.folder)
+                await emit(.toolFinished(id: id, output: output, isError: false))
             case .fileEdit(let path, let content):
                 let id = ToolID.make()
                 let file = options.folder.appendingPathComponent(path)

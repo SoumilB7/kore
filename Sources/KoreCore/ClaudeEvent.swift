@@ -133,7 +133,7 @@ public struct PermissionRequest: Sendable, Identifiable {
     /// AskUserQuestion is routed through the permission channel; answer it with `.answers`.
     public var isQuestion: Bool { toolName == "AskUserQuestion" }
 
-    init(id: String, _ request: JSONValue) {
+    package init(id: String, _ request: JSONValue) {
         self.id = id
         toolName = request["tool_name"]?.string ?? ""
         toolUseId = request["tool_use_id"]?.string

@@ -195,6 +195,7 @@ extension Chat {
         if allow, let senders = card.held {
             return arsenalLetIn(card, senders: senders, by: caller)
         }
+        if allow || always, card.deleteGuard { return .failure(.init(Self.deleteGuardLine)) }
         if allow || always, let refusal = Self.startedRefusal(self, by: caller) { return .failure(refusal) }
         if allow || always, card.autoStop { return arsenalRunAutoAsk(card, always: always, by: caller, tier: tier) }
         if always { return .failure(.init("Only you choose Always allow here; an agent may Always allow only a card Auto asks about.")) }
@@ -230,6 +231,8 @@ extension Chat {
 extension Chat {
     /// What a chat's agent is told when it would allow a command in a chat it made.
     package static let startedLine = "Only you allow commands in a chat this one started."
+    /// What a chat's agent is told when it would allow a helper chat's deletion.
+    package static let deleteGuardLine = "Only you allow deleting files in a chat an agent opened."
 
     /// `caller` made this chat, or made, forked or woke one that did, while this one has been open:
     /// its agent could have the new chat run what it wants and allow that itself.
