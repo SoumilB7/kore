@@ -17,6 +17,10 @@ public actor ClaudeSession {
         case `default`, acceptEdits, plan, auto, dontAsk, bypassPermissions
     }
 
+    /// claude refuses every bypass flag as root (`--allow-dangerously-skip-permissions` too), unless
+    /// `IS_SANDBOX` says it's in a sandbox. Read once.
+    public static let bypassRefusedAsRoot = getuid() == 0 && ProcessInfo.processInfo.environment["IS_SANDBOX"] == nil
+
     public struct Options: Sendable {
         public var cwd: URL
         public var model: String?
@@ -39,6 +43,10 @@ public actor ClaudeSession {
         public var switchModelsOnFlag: Bool?
         /// The shell command of Kore's PreToolUse hook (`'<kore>' hook pretool`), its path quoted.
         public var askHook: String?
+        /// Launched with `--allow-dangerously-skip-permissions`, so `set_permission_mode`
+        /// bypassPermissions works in place, mid-turn too (claude 2.1.318 refuses it otherwise).
+        /// Never as root: the CLI won't start with any bypass flag then.
+        public var allowBypass = false
 
         public init(
             cwd: URL,
@@ -77,8 +85,9 @@ public actor ClaudeSession {
                 "--permission-prompt-tool", "stdio",
                 "--permission-mode", permissionMode.rawValue,
             ]
-            // Like the CLI and VS Code extension, Bypass is only available when explicitly launched in it.
-            if permissionMode == .bypassPermissions { args.append("--allow-dangerously-skip-permissions") }
+            // Full access (bypassPermissions) can be switched to in place only in a process launched
+            // with this flag; it starts in `permissionMode` all the same.
+            if permissionMode == .bypassPermissions || allowBypass { args.append("--allow-dangerously-skip-permissions") }
             if let model { args += ["--model", model] }
             if let effort { args += ["--effort", effort] }
             if let resume { args += ["--resume", resume] }

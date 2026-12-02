@@ -165,6 +165,9 @@ package struct BackendOptions {
     /// A chat an Arsenal chat opened (until the owner takes it over): what deletes files asks the
     /// owner first, whatever the mode (`KoreDeleteGuard`).
     package var guardDeletes = false
+    /// Kore runs as root (a box's kore-host can): Claude refuses every bypass flag then, so its
+    /// chats launch without one and Full access isn't offered (`ClaudeBackend.setMode`).
+    package var bypassRefusedAsRoot = ClaudeSession.bypassRefusedAsRoot
     /// Launch on this model and effort instead of the CLI's defaults (a fork keeps the
     /// original's; the dev hook's cheap test models).
     package var model: String?

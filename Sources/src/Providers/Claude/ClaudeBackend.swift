@@ -154,6 +154,9 @@ package final class ClaudeBackend: ChatBackend {
             permissionMode: ClaudeSession.PermissionMode(rawValue: options.mode) ?? .default,
             fastMode: options.fastMode ?? false, resume: fork?.from ?? sessionId)
         launch.switchModelsOnFlag = RefusalFallback.saved
+        // Every launch (a first one, a resume, a fork, a rollback, a relaunch) can go into Full
+        // access in place, whatever mode it starts in; not as root, where the CLI refuses the flag.
+        launch.allowBypass = !options.bypassRefusedAsRoot
         // Kore's hook rides only an Auto launch with a Run once pass open, or a helper's (`syncAskHook`).
         launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardDeletes: options.guardDeletes)
         hookOn = launch.askHook
@@ -268,11 +271,9 @@ package final class ClaudeBackend: ChatBackend {
         self.session = session
         options.started?()
         opening = nil
-        bypassReady = launch.permissionMode == .bypassPermissions
-        launchedMode = launch.permissionMode.rawValue
         // A resumed chat carries on in the mode its history ended in (the pill shows it), not
-        // the one it launched in. One the CLI refuses (Full access, when not launched in it) it
-        // reports at the first turn.
+        // the one it launched in. One the CLI refuses (Full access as root) it reports at the
+        // first turn.
         if let mode = pastMode, mode != options.mode, let permission = ClaudeSession.PermissionMode(rawValue: mode) {
             do {
                 try await session.setPermissionMode(permission)
@@ -1272,13 +1273,12 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     package func setMode(_ id: String) async throws {
-        let previous = options.mode
+        // As root the CLI launched with no bypass flag and won't take it: Full access isn't offered.
+        if id == ClaudeModes.fullAccess, options.bypassRefusedAsRoot { throw FullAccessRefused(description: Self.fullAccessAsRoot) }
         options.mode = id
-        if id == ClaudeModes.fullAccess {
-            // One still starting comes up in the mode it was started in: this waits for it.
-            if let starting { _ = try? await starting.value }
-            if session != nil, !bypassReady { return try await relaunchInFullAccess(from: previous) }
-        }
+        // One still starting comes up in the mode it was started in: this waits for it, then
+        // switches it in place (every launch can go into Full access, mid-turn too).
+        if id == ClaudeModes.fullAccess, let starting { _ = try? await starting.value }
         guard let session, let mode = ClaudeSession.PermissionMode(rawValue: id) else { return }
         translator.requestMode(id)
         do {
@@ -1291,66 +1291,14 @@ package final class ClaudeBackend: ChatBackend {
         await syncAskHook(id)
     }
 
-    /// The running CLI was launched in Full access, so it can go back into it (claude 2.1.318
-    /// takes `set_permission_mode` bypassPermissions only from a process launched in it or with
-    /// `--allow-dangerously-skip-permissions`; it answers others "the session was not launched
-    /// with --dangerously-skip-permissions").
-    private var bypassReady = false
-
-    /// Why Full access waits: the CLI starts again for it, which would end what it runs.
-    package nonisolated static let fullAccessBusy = "Full access starts Claude again. Pick it once this chat's turn, agents and commands have ended."
+    /// Why Full access isn't there: Kore runs as root (a box's kore-host can), and Claude refuses
+    /// bypassPermissions as root.
+    package nonisolated static let fullAccessAsRoot = "Full access isn't available here: Claude refuses it when running as root."
 
     package struct FullAccessRefused: Error, CustomStringConvertible {
         package let description: String
+        package init(description: String) { self.description = description }
     }
-
-    /// Full access picked for a CLI not launched able to bypass: it starts again for it, so it
-    /// waits while the chat's turn, its own agents or its commands run (they'd end with it). The
-    /// storylines' scripted Claude takes the same rule.
-    package nonisolated static func fullAccessRefusal(turn: Bool, agents: Bool, commands: Bool) -> FullAccessRefused? {
-        turn || agents || commands ? FullAccessRefused(description: fullAccessBusy) : nil
-    }
-
-    /// Full access for a CLI not launched able to bypass: it starts again in it, on the same
-    /// session, as an account change does. Every other launch keeps its flags: the CLI refuses
-    /// any bypass flag as root (`--allow-dangerously-skip-permissions` too), so a box running as
-    /// root would lose every Claude chat, not only this one. Between turns only: the process's
-    /// shells and agents end with it. A launch the CLI refuses goes back to `previous`.
-    private func relaunchInFullAccess(from previous: String) async throws {
-        let ownAgents = translator.unfinishedAgents().contains { !observed.contains($0.id) }
-        if let refused = Self.fullAccessRefusal(turn: translator.turn != nil, agents: ownAgents, commands: translator.commands.anyLive) {
-            options.mode = previous
-            throw refused
-        }
-        await relaunch(reason: "full access")
-        do {
-            try await start()
-        } catch {
-            // Back to where it was, unless another mode was picked meanwhile: it starts in that one.
-            if options.mode == ClaudeModes.fullAccess { options.mode = previous }
-            try? await start()
-            throw error
-        }
-        // Said as the mode it was launched in: a lower pick during the close launched it in that.
-        let launched = launchedMode
-        translator.modeLaunched(launched)
-        flush()
-        // A pick after the launch read its mode: in place now (a process launched in Full access takes any).
-        let wanted = options.mode
-        guard wanted != launched, let session, let mode = ClaudeSession.PermissionMode(rawValue: wanted) else { return }
-        translator.requestMode(wanted)
-        do {
-            try await session.setPermissionMode(mode)
-        } catch {
-            translator.modeRefused()
-            flush()
-            throw error
-        }
-        await syncAskHook(wanted)
-    }
-
-    /// The mode the running CLI was launched in.
-    private var launchedMode = "default"
 
     /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open, or in any mode
     /// for a helper's deletes (`guardDeletes`); none otherwise (a hook process runs for each Bash call).

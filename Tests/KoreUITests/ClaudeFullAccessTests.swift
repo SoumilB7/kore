@@ -8,9 +8,10 @@ import Testing
 
 /// Claude's Full access (owner, 2026-11-21): the CLI's bypassPermissions, named, drawn and ranked
 /// as Codex's Full access. claude 2.1.318 takes `set_permission_mode` bypassPermissions only from a
-/// process launched in it (or with `--allow-dangerously-skip-permissions`), so a chat not launched
-/// in it starts again in it, between turns; every other launch keeps its flags. Only a person
-/// raises a chat into it; Arsenal moves it only as high as the chat asking.
+/// process launched with `--allow-dangerously-skip-permissions`, so every Claude launch carries it
+/// (owner, 2026-12-03: "built on top of what claude itself has"), whatever mode it starts in, and
+/// Full access is a switch in place, mid-turn too; never as root, where the CLI refuses the flag.
+/// Only a person raises a chat into it; Arsenal moves it only as high as the chat asking.
 extension HostOverrideTests {
 @MainActor
 @Suite("Claude's Full access", .serialized)
@@ -55,16 +56,19 @@ struct ClaudeFullAccessTests {
 
     // MARK: Launch flags
 
-    @Test func onlyAFullAccessLaunchCarriesABypassFlag() {
+    @Test func everyLaunchCanBypassAndStartsInItsOwnMode() {
         let folder = URL(fileURLWithPath: "/tmp/kore-full-access")
-        for mode in ClaudeSession.PermissionMode.allCases where mode != .bypassPermissions {
-            let args = ClaudeSession.Options(cwd: folder, permissionMode: mode).arguments
-            #expect(!args.contains { $0.contains("dangerously") }, "\(mode)")
-            #expect(Self.value(of: "--permission-mode", in: args) == mode.rawValue)
+        for mode in ClaudeSession.PermissionMode.allCases {
+            var options = ClaudeSession.Options(cwd: folder, permissionMode: mode)
+            options.allowBypass = true
+            let args = options.arguments
+            #expect(Self.value(of: "--permission-mode", in: args) == mode.rawValue, "\(mode)")
+            #expect(args.filter { $0 == "--allow-dangerously-skip-permissions" }.count == 1, "\(mode)")
+            #expect(!args.contains("--dangerously-skip-permissions"), "\(mode)")
+            // As root: no flag but a Full access launch's own (which the CLI refuses there, so the box caps it first).
+            options.allowBypass = false
+            #expect(options.arguments.contains("--allow-dangerously-skip-permissions") == (mode == .bypassPermissions), "\(mode)")
         }
-        let args = ClaudeSession.Options(cwd: folder, permissionMode: .bypassPermissions).arguments
-        #expect(Self.value(of: "--permission-mode", in: args) == "bypassPermissions")
-        #expect(args.contains("--allow-dangerously-skip-permissions") && !args.contains("--dangerously-skip-permissions"))
     }
 
     // MARK: Hook
@@ -82,6 +86,8 @@ struct ClaudeFullAccessTests {
             return options.arguments.joined(separator: " ")
         }
         #expect(!args(.bypassPermissions).contains("PreToolUse") && args(.auto).contains("PreToolUse"))
+        // A helper's delete guard holds in Full access too.
+        #expect(ClaudeBackend.askHook(for: ClaudeModes.fullAccess, pass: nil, guardDeletes: true)?.contains(KoreDeleteGuard.flag) == true)
     }
 
     // MARK: Arsenal
@@ -126,7 +132,7 @@ struct ClaudeFullAccessTests {
 
     /// A claude stand-in: writes each launch's arguments to `ARGS`, answers every control request,
     /// and refuses bypassPermissions as claude 2.1.318 does when not launched able to bypass. With
-    /// `ROOT`, a bypass launch ends at once as the CLI does under root.
+    /// `ROOT`, a launch with any bypass flag ends at once as the CLI does under root.
     private static let script = #"""
         #!/usr/bin/python3
         import json, os, sys
@@ -204,36 +210,34 @@ struct ClaudeFullAccessTests {
         }
     }
 
-    @Test func pickingItStartsTheCLIAgainInItAndOnlyThen() async throws {
+    @Test func pickingItSwitchesInPlaceWithoutStartingAgain() async throws {
         let previous = CLIExecutable.standIns.value
         defer { CLIExecutable.standIns.value = previous }
         let rig = try rig()
         defer { try? FileManager.default.removeItem(at: rig.folder) }
-        let backend = ClaudeBackend(BackendOptions(folder: rig.folder, mode: "default"))
+        var options = BackendOptions(folder: rig.folder, mode: "default")
+        options.bypassRefusedAsRoot = false
+        let backend = ClaudeBackend(options)
         let changes = watch(backend)
         try await backend.start()
         #expect(rig.launches.count == 1 && Self.launchMode(rig.launches[0]) == "default")
-        #expect(!rig.launches[0].contains("dangerously"))
-        // Other modes switch in place.
+        #expect(rig.launches[0].contains("--allow-dangerously-skip-permissions"))
         try await backend.setMode("acceptEdits")
         try await until("acceptEdits") { changes.all.last?.mode == "acceptEdits" }
-        #expect(rig.launches.count == 1)
-        // Full access: the CLI starts again in it, and the transcript says so as a pick.
+        // Full access: in place, said as a pick.
         try await backend.setMode(ClaudeModes.fullAccess)
-        #expect(rig.launches.count == 2)
-        #expect(Self.launchMode(rig.launches[1]) == "bypassPermissions" && rig.launches[1].contains("--allow-dangerously-skip-permissions"))
         try await until("Full access said") { changes.all.last?.mode == ClaudeModes.fullAccess }
         #expect(changes.all.last == ModeChange(mode: ClaudeModes.fullAccess, previous: "acceptEdits", source: .user, at: changes.all.last?.at ?? .now))
-        // Down and up again: the process launched in it takes both in place.
+        // Down and up again, in place.
         try await backend.setMode("default")
         try await until("lowered") { changes.all.last?.mode == "default" }
         try await backend.setMode(ClaudeModes.fullAccess)
         try await until("raised in place") { changes.all.last?.mode == ClaudeModes.fullAccess }
-        #expect(rig.launches.count == 2)
+        #expect(rig.launches.count == 1, "never started again: \(rig.launches)")
         await backend.close()
     }
 
-    @Test func aTurnUnderWayKeepsTheCLIAndTheMode() async throws {
+    @Test func aTurnUnderWayGoesIntoItAtOnce() async throws {
         let previous = CLIExecutable.standIns.value
         defer { CLIExecutable.standIns.value = previous }
         let rig = try rig()
@@ -241,29 +245,72 @@ struct ClaudeFullAccessTests {
         let translator = ClaudeTranslator(folder: rig.folder, sessionId: nil)
         translator.translate(.textDelta("Working", parentToolUseId: nil))
         #expect(translator.turn != nil)
-        let backend = ClaudeBackend(BackendOptions(folder: rig.folder, mode: "default"), translator: translator)
+        var options = BackendOptions(folder: rig.folder, mode: "default")
+        options.bypassRefusedAsRoot = false
+        let backend = ClaudeBackend(options, translator: translator)
+        let changes = watch(backend)
         try await backend.start()
-        await #expect(throws: ClaudeBackend.FullAccessRefused.self) { try await backend.setMode(ClaudeModes.fullAccess) }
-        #expect(rig.launches.count == 1)
-        // The mode it was in stays the one a later launch takes.
+        try await backend.setMode(ClaudeModes.fullAccess)
+        try await until("Full access mid-turn") { changes.all.last?.mode == ClaudeModes.fullAccess }
+        #expect(translator.turn != nil && rig.launches.count == 1)
+        // A later launch starts in it.
         await backend.relaunch(reason: "test")
         try await backend.start()
-        #expect(rig.launches.count == 2 && Self.launchMode(rig.launches[1]) == "default")
+        #expect(rig.launches.count == 2 && Self.launchMode(rig.launches[1]) == ClaudeModes.fullAccess)
         await backend.close()
     }
 
-    @Test func aLaunchTheCLIRefusesGoesBackToTheModeItWasIn() async throws {
+    /// A resume, a fork and a relaunch all launch able to go into it.
+    @Test func aResumeAForkAndARelaunchCarryTheFlag() async throws {
+        let previous = CLIExecutable.standIns.value
+        defer { CLIExecutable.standIns.value = previous }
+        let rig = try rig()
+        defer { try? FileManager.default.removeItem(at: rig.folder) }
+        let session = UUID().uuidString.lowercased()
+        let past = SessionSummary(id: session, agent: .claude, title: "hi", updated: .now)
+        var resumed = BackendOptions(folder: rig.folder, resume: past, mode: "auto")
+        resumed.bypassRefusedAsRoot = false
+        let backend = ClaudeBackend(resumed)
+        try await backend.start()
+        await backend.relaunch(reason: "test")
+        try await backend.start()
+        await backend.close()
+        var forked = BackendOptions(folder: rig.folder, resume: past, mode: "plan", fork: ForkPoint(from: session, at: "m1", id: UUID().uuidString))
+        forked.bypassRefusedAsRoot = false
+        let fork = ClaudeBackend(forked)
+        try await fork.start()
+        await fork.close()
+        let launches = rig.launches
+        #expect(launches.count == 3)
+        #expect(launches[0].contains("--resume \(session)") && launches[1].contains("--resume \(session)"))
+        #expect(launches[2].contains("--fork-session"))
+        #expect(launches.map { Self.launchMode($0) } == ["auto", "auto", "plan"])
+        #expect(launches.allSatisfy { $0.contains("--allow-dangerously-skip-permissions") && !$0.contains("--dangerously-skip-permissions") }, "\(launches)")
+    }
+
+    /// As root the CLI refuses any bypass flag: its chats launch without one, and Full access is
+    /// refused at once in one plain line, the CLI and its mode untouched.
+    @Test func asRootNoFlagAndFullAccessIsRefusedInALine() async throws {
         let previous = CLIExecutable.standIns.value
         defer { CLIExecutable.standIns.value = previous }
         let rig = try rig(root: true)
         defer { try? FileManager.default.removeItem(at: rig.folder) }
-        let backend = ClaudeBackend(BackendOptions(folder: rig.folder, mode: "auto"))
+        var options = BackendOptions(folder: rig.folder, mode: "auto")
+        options.bypassRefusedAsRoot = true
+        let backend = ClaudeBackend(options)
         try await backend.start()
-        await #expect(throws: (any Error).self) { try await backend.setMode(ClaudeModes.fullAccess) }
-        // Started in Full access, refused (as under root), and back in Auto.
-        #expect(rig.launches.map { Self.launchMode($0) } == ["auto", "bypassPermissions", "auto"])
-        try await backend.setMode("acceptEdits")
-        #expect(rig.launches.count == 3)
+        #expect(rig.launches.count == 1 && !rig.launches[0].contains("dangerously"))
+        do {
+            try await backend.setMode(ClaudeModes.fullAccess)
+            Issue.record("took Full access as root")
+        } catch let refused as ClaudeBackend.FullAccessRefused {
+            #expect(refused.description == ClaudeBackend.fullAccessAsRoot)
+        }
+        #expect(rig.launches.count == 1)
+        // Still in Auto: a later launch takes it.
+        await backend.relaunch(reason: "test")
+        try await backend.start()
+        #expect(rig.launches.map { Self.launchMode($0) } == ["auto", "auto"])
         await backend.close()
     }
 }

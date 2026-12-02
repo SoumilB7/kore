@@ -22,6 +22,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   Once you send the chat a message yourself, it's yours and behaves as before.
 - After a chat stops on a card, the chat that sent the work is told again once the work really
   ends.
+- Claude's Full access is Claude's own bypass mode and switches on at once, mid-turn too, without
+  starting Claude again. A box running as root still can't use it, as Claude refuses it there.
 
 ### Fixed
 - A chat that sent work no longer gets an empty "ended its turn" report when the other chat's turn

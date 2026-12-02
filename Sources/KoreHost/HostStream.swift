@@ -575,7 +575,7 @@ extension HostDaemon {
         {
             return answer(ChatCallResult(id: call.id, ok: false, code: code, message: message))
         }
-        // Claude's Full access as root: refused before its CLI starts again, the chat as it was.
+        // Claude's Full access as root: refused before it reaches the CLI, the chat as it was.
         if case .setMode(let mode) = call.command, let line = Self.rootRefusal(hc.provider.id, mode) {
             return answer(ChatCallResult(id: call.id, ok: false, code: .raiseMode, message: line))
         }
