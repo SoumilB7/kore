@@ -147,6 +147,14 @@ package final class FakeNotebookEngine: NotebookEngine {
     package var installFailure: String?
     package var others: [KernelSpecInfo] = []
     package private(set) var paths: [String: URL] = [:]
+    /// nil: Kore's own server; else the existing server this fake stands for.
+    package var server: URL?
+    /// Existing servers `connect` reaches, by address as typed; with the token each wants ("" for none).
+    package var servers: [String: (token: String, engine: FakeNotebookEngine)] = [:]
+    package private(set) var known: [URL] = []
+    /// Kernels `close` shut down (it never shuts down one it joined).
+    package private(set) var shutDown: [String] = []
+    private var joined: Set<ObjectIdentifier> = []
 
     package init(specs: [KernelSpecInfo] = [KernelSpecInfo(name: "python3", displayName: "Python 3 (ipykernel)", language: "python", interpreter: "python")],
                  available: JupyterAvailability = .ready(python: "python3", jupyterServer: "2.17.0", ipykernel: "7.1.0"),
@@ -175,6 +183,25 @@ package final class FakeNotebookEngine: NotebookEngine {
         return kernel
     }
 
+    /// Joins a fake kernel this engine already runs.
+    package func open(notebook path: URL, running kernelID: String) async throws -> any KernelSession {
+        guard let kernel = open.first(where: { $0.id == kernelID }) else { throw NotebookEngineError("That kernel isn't running anymore.") }
+        joined.insert(ObjectIdentifier(kernel))
+        return kernel
+    }
+
+    package func connect(server address: String, token: String?, remember: Bool) async throws -> any NotebookEngine {
+        guard let s = servers[address] else { throw NotebookEngineError("Kore can't reach \(address).") }
+        guard (token ?? "") == s.token else { throw NotebookEngineError("The Jupyter server refused the token.") }
+        s.engine.servers = servers
+        if let url = s.engine.server, !known.contains(url) { known.insert(url, at: 0) }
+        s.engine.known = known
+        return s.engine
+    }
+
+    package func knownServers() -> [URL] { known }
+    package func forget(server: URL) { known.removeAll { $0 == server } }
+
     package func install() async throws {
         if let installFailure { throw NotebookEngineError(installFailure) }
         available = .ready(python: "python3", jupyterServer: "2.17.0", ipykernel: "7.1.0")
@@ -183,7 +210,9 @@ package final class FakeNotebookEngine: NotebookEngine {
     package func otherKernels(near folder: URL?) async -> [KernelSpecInfo] { others }
 
     package func close(_ session: any KernelSession) async {
+        if joined.remove(ObjectIdentifier(session)) != nil { return }
         await session.shutdown()
+        shutDown.append(session.id)
         open.removeAll { $0 === session }
         paths[session.id] = nil
     }

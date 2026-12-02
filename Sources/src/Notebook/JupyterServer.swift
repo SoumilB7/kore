@@ -13,8 +13,8 @@ package final class JupyterServer: @unchecked Sendable {
     let home: URL
     private let process: Process
     private let child: ProcessChild?
-    private let session = URLSession(configuration: .ephemeral)
-    var base: URL { URL(string: "http://127.0.0.1:\(port)/")! }
+    /// Its REST API and kernel channels.
+    let api: JupyterAPI
 
     private init(port: Int, token: String, home: URL, process: Process) {
         self.port = port
@@ -22,6 +22,7 @@ package final class JupyterServer: @unchecked Sendable {
         self.home = home
         self.process = process
         child = ProcessChild(process.processIdentifier)
+        api = JupyterAPI(base: URL(string: "http://127.0.0.1:\(port)/")!, token: token)
     }
 
     package var pid: pid_t { process.processIdentifier }
@@ -70,7 +71,7 @@ package final class JupyterServer: @unchecked Sendable {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             guard isAlive else { return false }
-            if (try? await call("GET", "api/status")) != nil { return true }
+            if (try? await api.call("GET", "api/status", timeout: 2)) != nil { return true }
             try await Task.sleep(for: .milliseconds(50))
         }
         return false
@@ -103,78 +104,11 @@ package final class JupyterServer: @unchecked Sendable {
         return text.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map { String($0.suffix(200)) }
     }
 
-    // MARK: REST
-
-    @discardableResult
-    func call(_ method: String, _ path: String, _ body: NotebookJSON? = nil) async throws -> NotebookJSON? {
-        var r = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: 30)
-        r.httpMethod = method
-        r.setValue("token \(token)", forHTTPHeaderField: "Authorization")
-        if let body { r.httpBody = Data(body.pythonJSON().utf8); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, response) = try await session.data(for: r)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else {
-            let message = (try? NotebookJSON.parse(data))?["message"]?.string ?? HTTPURLResponse.localizedString(forStatusCode: code)
-            throw NotebookEngineError("Jupyter said: \(message)")
-        }
-        return data.isEmpty ? nil : try? NotebookJSON.parse(data)
-    }
-
-    func kernelSpecs() async throws -> [KernelSpecInfo] {
-        JupyterLocator.parseSpecs(try await call("GET", "api/kernelspecs")?["kernelspecs"]?.object ?? [:])
-    }
-
-    func runningKernels() async throws -> [RunningKernelInfo] {
-        let sessions = try await call("GET", "api/sessions")?.array ?? []
-        let paths = sessions.reduce(into: [String: String]()) { out, s in
-            if let k = s["kernel"]?["id"]?.string, let p = s["path"]?.string { out[k] = "/" + p }
-        }
-        return (try await call("GET", "api/kernels")?.array ?? []).compactMap { k in
-            guard let id = k["id"]?.string else { return nil }
-            let state: KernelState = switch k["execution_state"]?.string {
-            case "busy": .busy
-            case "starting": .starting
-            case "dead": .dead(nil)
-            default: .idle
-            }
-            let last = k["last_activity"]?.string.flatMap { ISO8601DateFormatter.fractional.date(from: $0) }
-            return RunningKernelInfo(id: id, specName: k["name"]?.string ?? "", notebookPath: paths[id], state: state, lastActivity: last)
-        }
-    }
-
-    /// A session for the notebook (its kernel starts in the notebook's folder).
-    func createSession(path: String, kernel: String) async throws -> (session: String, kernel: String) {
-        let relative = String(path.drop { $0 == "/" })
-        let s = try await call("POST", "api/sessions", .object([
-            "path": .string(relative), "name": .string((path as NSString).lastPathComponent), "type": .string("notebook"),
-            "kernel": .object(["name": .string(kernel)]),
-        ]))
-        guard let sid = s?["id"]?.string, let kid = s?["kernel"]?["id"]?.string else { throw NotebookEngineError("Jupyter didn't start a kernel.") }
-        return (sid, kid)
-    }
-
-    func deleteSession(_ id: String) async throws { try await call("DELETE", "api/sessions/\(id)") }
-    func deleteKernel(_ id: String) async throws { try await call("DELETE", "api/kernels/\(id)") }
-    func interrupt(_ kernel: String) async throws { try await call("POST", "api/kernels/\(kernel)/interrupt") }
-    func restart(_ kernel: String) async throws { try await call("POST", "api/kernels/\(kernel)/restart") }
-
-    /// The kernel channels' WebSocket.
-    func channels(_ kernel: String, session clientSession: String) -> URLSessionWebSocketTask {
-        var c = URLComponents(url: base.appendingPathComponent("api/kernels/\(kernel)/channels"), resolvingAgainstBaseURL: false)!
-        c.scheme = "ws"
-        c.queryItems = [URLQueryItem(name: "session_id", value: clientSession)]
-        var r = URLRequest(url: c.url!)
-        r.setValue("token \(token)", forHTTPHeaderField: "Authorization")
-        let task = session.webSocketTask(with: r)
-        task.maximumMessageSize = 256 << 20
-        return task
-    }
-
     // MARK: Stopping
 
     /// Shuts down via the API (kernels first), then SIGTERM, then SIGKILL; then any kernel group left.
     func stop() async {
-        _ = try? await call("POST", "api/shutdown")
+        await api.shutdownServer()
         for _ in 0..<50 where isAlive { try? await Task.sleep(for: .milliseconds(100)) }
         if isAlive { kill(pid, SIGTERM) }
         for _ in 0..<30 where isAlive { try? await Task.sleep(for: .milliseconds(100)) }

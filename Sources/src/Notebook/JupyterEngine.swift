@@ -17,21 +17,25 @@ package final class JupyterEngine: NotebookEngine {
     /// How long the server outlives the last notebook (a reopen within it doesn't wait ~4 s).
     package var grace: Duration { get { life.grace } set { life.grace = newValue } }
     private let home: URL
-    private var server: JupyterServer?
+    private var own: JupyterServer?
     private var starting: Task<JupyterServer, Error>?
-    private var sessions: [String: (session: JupyterKernel, sessionID: String)] = [:]
+    private var sessions: [String: (session: JupyterKernel, sessionID: String?)] = [:]
+    /// Existing servers the owner connected ("Select another kernel…"), and their tokens.
+    package let remotes: JupyterRemotes
     private var life: ServerLifetime!
     private var python: String?
 
     /// `home`: Kore's folder for Jupyter (Caches/jupyter). `sleep` is the grace timer's clock.
     package init(home: URL = KoreFolders.caches.appendingPathComponent("jupyter", isDirectory: true),
                  grace: Duration = .seconds(60),
-                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                 remotes: JupyterRemotes? = nil) {
         self.home = home
+        self.remotes = remotes ?? JupyterRemotes()
         life = ServerLifetime(grace: grace, sleep: sleep) { [weak self] in await self?.stopServer() }
     }
 
-    package var isServerRunning: Bool { server != nil }
+    package var isServerRunning: Bool { own != nil }
 
     /// At launch: when the last run left a server record (it crashed or was killed with
     /// notebooks open), stop that server and its kernels' process groups, off the main thread.
@@ -43,6 +47,8 @@ package final class JupyterEngine: NotebookEngine {
 
     // MARK: NotebookEngine
 
+    package var server: URL? { nil }
+
     package func availability() async -> JupyterAvailability {
         let result = await JupyterLocator.availability()
         if case .ready(let python, _, _) = result { self.python = python }
@@ -50,14 +56,14 @@ package final class JupyterEngine: NotebookEngine {
     }
 
     package func kernelSpecs() async throws -> [KernelSpecInfo] {
-        if let server { return try await server.kernelSpecs() }
+        if let own { return try await own.api.kernelSpecs() }
         guard let python = try await pythonPath() else { throw NotebookEngineError("Jupyter isn't installed.") }
         return try await JupyterLocator.kernelSpecs(python: python, environment: environment())
     }
 
     package func runningKernels() async throws -> [RunningKernelInfo] {
-        guard let server else { return [] }
-        return try await server.runningKernels()
+        guard let own else { return [] }
+        return try await own.api.runningKernels()
     }
 
     package func open(notebook path: URL, spec: String) async throws -> any KernelSession {
@@ -65,12 +71,29 @@ package final class JupyterEngine: NotebookEngine {
         let server: JupyterServer
         do { server = try await startedServer() } catch { life.closed(); throw error }
         let sessionID: String, kernelID: String
-        do { (sessionID, kernelID) = try await server.createSession(path: path.path, kernel: spec) } catch { life.closed(); throw error }
-        let specs = (try? await server.kernelSpecs()) ?? []
+        do { (sessionID, kernelID) = try await server.api.createSession(path: path.path, kernel: spec) } catch { life.closed(); throw error }
+        let specs = (try? await server.api.kernelSpecs()) ?? []
         let info = specs.first { $0.name == spec } ?? KernelSpecInfo(name: spec, displayName: spec, language: "")
-        let kernel = JupyterKernel(id: kernelID, spec: info, server: server)
+        let kernel = JupyterKernel(id: kernelID, spec: info, api: server.api) { [weak server] in server?.isAlive ?? false }
         sessions[kernelID] = (kernel, sessionID)
         server.recordKernels()
+        do { try await kernel.connect() } catch {
+            await close(kernel)
+            throw error
+        }
+        return kernel
+    }
+
+    package func open(notebook path: URL, running kernelID: String) async throws -> any KernelSession {
+        guard let server = own, server.isAlive else { throw NotebookEngineError("That kernel isn't running anymore.") }
+        guard let info = try await server.api.runningKernels().first(where: { $0.id == kernelID }) else {
+            throw NotebookEngineError("That kernel isn't running anymore.")
+        }
+        let specs = (try? await server.api.kernelSpecs()) ?? []
+        let spec = specs.first { $0.name == info.specName } ?? KernelSpecInfo(name: info.specName, displayName: info.specName, language: "")
+        let kernel = JupyterKernel(id: kernelID, spec: spec, api: server.api, owned: false) { [weak server] in server?.isAlive ?? false }
+        life.opened()
+        sessions[kernel.id + "#" + UUID().uuidString] = (kernel, nil)
         do { try await kernel.connect() } catch {
             await close(kernel)
             throw error
@@ -102,17 +125,27 @@ package final class JupyterEngine: NotebookEngine {
     }
 
     package func close(_ session: any KernelSession) async {
-        guard let entry = sessions.removeValue(forKey: session.id) else { await session.shutdown(); return }
+        guard let key = sessions.first(where: { $0.value.session === session })?.key, let entry = sessions.removeValue(forKey: key) else {
+            await session.shutdown()
+            return
+        }
         entry.session.disconnect()
-        try? await server?.deleteSession(entry.sessionID)
+        if let id = entry.sessionID { try? await own?.api.deleteSession(id) }
         life.closed()
     }
+
+    package func connect(server address: String, token: String?, remember: Bool) async throws -> any NotebookEngine {
+        try await remotes.connect(address, token: token, remember: remember)
+    }
+
+    package func knownServers() -> [URL] { remotes.known() }
+    package func forget(server: URL) { remotes.forget(server) }
 
     // MARK: The server's life
 
     private func startedServer() async throws -> JupyterServer {
-        if let server, server.isAlive { return server }
-        server = nil
+        if let own, own.isAlive { return own }
+        own = nil
         if let starting { return try await starting.value }
         let home = home
         let task = Task { [weak self] () throws -> JupyterServer in
@@ -123,7 +156,7 @@ package final class JupyterEngine: NotebookEngine {
         starting = task
         defer { starting = nil }
         let s = try await task.value
-        server = s
+        own = s
         return s
     }
 
@@ -132,15 +165,15 @@ package final class JupyterEngine: NotebookEngine {
         life.reset()
         for (_, entry) in sessions { entry.session.disconnect() }
         sessions = [:]
-        guard let server else { return }
-        self.server = nil
+        guard let server = own else { return }
+        own = nil
         await server.stop()
     }
 
     /// Kore is quitting: SIGTERM, which shuts the kernels down; no waiting on the main thread.
     package func terminate() {
-        server?.terminate()
-        server = nil
+        own?.terminate()
+        own = nil
     }
 
     private func pythonPath() async throws -> String? {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One kernel on Kore's Jupyter server, over its channels WebSocket (URLSessionWebSocketTask,
+/// One kernel on a Jupyter server (Kore's own or one the owner runs), over its channels WebSocket (URLSessionWebSocketTask,
 /// JSON frames, protocol 5.3; no ZMQ). One task reads every frame for the socket's life
 /// (`receive()` can't be cancelled), and the main actor routes each to the running cell, the
 /// kernel's state or its widgets.
@@ -14,7 +14,11 @@ package final class JupyterKernel: KernelSession {
     package var onStateChange: ((KernelState) -> Void)?
     package let widgets = WidgetStore()
 
-    private let server: JupyterServer
+    private let api: JupyterAPI
+    /// Whether Kore started this kernel (its session); a kernel Kore joined is never shut down.
+    package let owned: Bool
+    /// Whether the server process is still there (Kore's own); a remote server counts as alive.
+    private let serverAlive: () -> Bool
     private let session = UUID().uuidString.lowercased()
     private var socket: URLSessionWebSocketTask?
     private var reader: Task<Void, Never>?
@@ -31,10 +35,12 @@ package final class JupyterKernel: KernelSession {
         var idle = false
     }
 
-    init(id: String, spec: KernelSpecInfo, server: JupyterServer) {
+    init(id: String, spec: KernelSpecInfo, api: JupyterAPI, owned: Bool = true, serverAlive: @escaping () -> Bool = { true }) {
         self.id = id
         self.spec = spec
-        self.server = server
+        self.api = api
+        self.owned = owned
+        self.serverAlive = serverAlive
     }
 
     // MARK: Connection
@@ -42,7 +48,7 @@ package final class JupyterKernel: KernelSession {
     /// Opens the socket and waits until the kernel answers `kernel_info_request` (REST says
     /// "starting" until a client connects, so the reply is the readiness signal).
     func connect(timeout: Double = 60) async throws {
-        let socket = server.channels(id, session: session)
+        let socket = api.channels(id, session: session)
         self.socket = socket
         socket.resume()
         reader = Task.detached { [weak self] in
@@ -93,7 +99,7 @@ package final class JupyterKernel: KernelSession {
         finishCurrent(.error)
         for (_, w) in waiting { w.resume(returning: nil) }
         waiting = [:]
-        state = server.isAlive ? .disconnected("Kore lost the connection to the kernel.") : .disconnected("Jupyter's server stopped.")
+        state = serverAlive() ? .disconnected("Kore lost the connection to the kernel.") : .disconnected("Jupyter's server stopped.")
     }
 
     private func send(_ data: Data) {
@@ -175,13 +181,13 @@ package final class JupyterKernel: KernelSession {
         lastInputRequest = nil
     }
 
-    package func interrupt() async throws { try await server.interrupt(id) }
+    package func interrupt() async throws { try await api.interrupt(id) }
 
     package func restart() async throws {
         finishCurrent(.aborted)
         widgets.removeAll()
         state = .restarting
-        try await server.restart(id)
+        try await api.restart(id)
         try await waitForKernel(timeout: 60)
     }
 
@@ -216,9 +222,10 @@ package final class JupyterKernel: KernelSession {
         }
     }
 
+    /// Ends the kernel when Kore started it; a kernel Kore joined only loses this connection.
     package func shutdown() async {
         disconnect()
-        try? await server.deleteKernel(id)
-        state = .dead(nil)
+        if owned { try? await api.deleteKernel(id) }
+        state = owned ? .dead(nil) : .disconnected(nil)
     }
 }

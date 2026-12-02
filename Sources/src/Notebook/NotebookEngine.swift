@@ -128,9 +128,13 @@ package enum JupyterAvailability: Hashable, Sendable {
     case noPython
 }
 
-/// Kore's notebook engine: one per app (`JupyterEngine.shared`), lazily started.
+/// Kore's notebook engine: one per app (`JupyterEngine.shared`), lazily started; or an existing
+/// Jupyter server the owner runs (`connect(server:token:remember:)` → `RemoteJupyterEngine`).
 @MainActor
 package protocol NotebookEngine: AnyObject {
+    /// Where this engine's kernels run: nil for Kore's own server, else the server's address
+    /// (no token), for the picker's label.
+    var server: URL? { get }
     /// Checks the login shell's Python for jupyter_server and ipykernel (~0.1 s). Starts nothing.
     func availability() async -> JupyterAvailability
     /// Jupyter's kernel specs. Reads them without starting the server when none runs.
@@ -140,8 +144,12 @@ package protocol NotebookEngine: AnyObject {
     /// A kernel for the notebook at `path`, starting the server first if needed. Returns once the
     /// kernel answers (state idle); throws with a one-line reason.
     func open(notebook path: URL, spec: String) async throws -> any KernelSession
-    /// The notebook's tab closed: its kernel shuts down, and the server stops after the grace
-    /// period when it was the last.
+    /// Joins a kernel already running on this engine's server (the picker's "Running" rows).
+    /// Closing it only disconnects: Kore didn't start it, so it keeps running.
+    func open(notebook path: URL, running kernelID: String) async throws -> any KernelSession
+    /// The notebook's tab closed: a kernel Kore started shuts down (one it joined keeps running),
+    /// and Kore's own server stops after the grace period when it was the last. A server Kore
+    /// didn't start is never shut down.
     func close(_ session: any KernelSession) async
     /// Runs `.missing`'s install command (after the owner pressed Install on Kore's card). Throws
     /// a one-line reason; `availability()` reads `.ready` after it succeeds.
@@ -149,6 +157,18 @@ package protocol NotebookEngine: AnyObject {
     /// "Select another kernel…": Python environments near the notebook (its folder's .venv/venv,
     /// ~/.venvs/*, conda envs) that have ipykernel, each startable with `open(notebook:spec:)`.
     func otherKernels(near folder: URL?) async -> [KernelSpecInfo]
+
+    /// "Select another kernel… → Existing Jupyter server": an engine on the server at `address`
+    /// (`http://host:8888`, or the whole `…/lab?token=…` link Jupyter prints). `token` nil or
+    /// empty: the link's token, else the one Kore has for that server, else none. Checks the
+    /// server answers and takes the token; throws a one-line reason. The token stays in memory;
+    /// `remember` also keeps it in a 0600 file in Kore's Application Support (never the Keychain),
+    /// so `knownServers()` offers it after a relaunch. The same server gives the same engine.
+    func connect(server address: String, token: String?, remember: Bool) async throws -> any NotebookEngine
+    /// Servers to offer again: connected this launch, then remembered ones. Addresses only.
+    func knownServers() -> [URL]
+    /// Drops a server from `knownServers()` and the token Kore kept for it.
+    func forget(server: URL)
 }
 
 /// An engine failure, said in one line for the notice bar.
