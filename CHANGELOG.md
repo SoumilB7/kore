@@ -2,6 +2,32 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.12] - 2026-12-03
+
+### Added
+- Arsenal can close windows (`kore_close_window`, `kore window close <name|folder>`). At Act device
+  a chat can close any window, on this Mac or a box. At Act limited and unlimited it can close a
+  window whose tabs it opened, and closing or archiving the last of them takes the window with it.
+  A window isn't closed while any chat in it works, a card waits, or a draft, file or terminal
+  would be lost, and never the chat's own window or Kore's last.
+
+### Changed
+- A chat that another chat opened gets one ground rule with each message it's sent: "If anything
+  is unclear, or something can't be undone (deleting, overwriting), ask before doing it." It's
+  hidden in the transcript, where the message reads as sent. `rules: false` sends a message
+  without it.
+- A Claude chat that another chat opened asks you before it deletes files (rm, git clean, find
+  -delete, mv over a file…), in any mode. The card names what would go, and only you can allow it.
+  Once you send the chat a message yourself, it's yours and behaves as before.
+- After a chat stops on a card, the chat that sent the work is told again once the work really
+  ends.
+
+### Fixed
+- A chat that sent work no longer gets an empty "ended its turn" report when the other chat's turn
+  closes with no work done, or just before Kore continues it after a compaction.
+- Codex chats' short ids are unique: chats started close together no longer share one, and an
+  older id that matches several chats is refused with each one listed.
+
 ## [0.3.11] - 2026-12-02
 
 ### Added
