@@ -12,7 +12,7 @@ import Testing
 /// The helper's ground rule (the owner via Kore-main, 2026-12-03): Kore puts "If anything is
 /// unclear, or something can't be undone (deleting, overwriting), ask before doing it." in front
 /// of a new chat's first message and each Arsenal message to a chat its sender opened; never in
-/// the owner's own, nor in one to a chat the sender didn't open; `rules: false` leaves it out. The
+/// the owner's own, nor in one to a chat the sender didn't open; no sender leaves it out. The
 /// CLI reads it, the view leaves it out, copy and fork keep it. Claude and Codex alike.
 extension AgentChannelTests {
     @MainActor
@@ -48,6 +48,8 @@ extension AgentChannelTests {
             let sender = MessageSender(kind: .chat, key: "k", name: "Lead", short: "abcd1234")
             #expect(MessageSender.shownText(Self.rule + "\n\nFrom Lead: go", sender: sender) == "go")
             #expect(MessageSender.shownText(Self.rule + "\n\ngo", sender: nil) == "go")
+            // No opt-out: no tool takes one.
+            #expect(AgentTools.tools().allSatisfy { !$0.args.contains { $0.0 == "rules" } })
         }
 
         @Test(arguments: ["claude", "codex"])
@@ -64,26 +66,27 @@ extension AgentChannelTests {
             let row = try #require(helper.transcript.entries.last { $0.kind == .user })
             #expect(row.text == Self.rule + "\n\nclean up the old backups")
             #expect(MessageSender.shownText(row.text, sender: row.sender) == "clean up the old backups")
-            // A send to it: the rule again; with rules false, none.
+            // A send to it: the rule again, whatever the caller passes (no opt-out).
             helper.status.setRunning(false)
             #expect(try await call(rig, "chat.send", ["chat": made.short ?? "", "text": "now the logs"]).ok)
             #expect(try await call(rig, "chat.send", ["chat": made.short ?? "", "text": "and the tmp", "rules": false]).ok)
             #expect(await until { backend.sent.count == 3 }, "\(backend.sent)")
-            #expect(Array(backend.sent.dropFirst()) == [Self.rule + "\n\nnow the logs", "and the tmp"], "\(backend.sent)")
+            #expect(Array(backend.sent.dropFirst()) == [Self.rule + "\n\nnow the logs", Self.rule + "\n\nand the tmp"], "\(backend.sent)")
             // The owner's own message never carries it.
             _ = helper.sendFromLink("my own words")
             #expect(await until { backend.sent.count == 4 } && backend.sent.last == "my own words", "\(backend.sent)")
         }
 
         @Test(arguments: ["claude", "codex"])
-        func aChatItDidntOpenAndAFirstMessageWithRulesFalseGoAsWritten(cli: String) async throws {
+        func aChatItNoLongerOpenedGetsItsMessageAsWritten(cli: String) async throws {
             let rig = try Rig([], callerCLI: cli)
             defer { rig.finish() }
             rig.caller.setMode(cli == "codex" ? "fullAccess" : "auto", remember: false)
-            let quiet = try await call(rig, "chat.new", ["silent": true, "text": "plain first", "rules": false])
+            // A "rules": false from an older caller is no opt-out: the rule stays.
+            let quiet = try await call(rig, "chat.new", ["silent": true, "text": "first", "rules": false])
             let helper = try chat(rig, short: quiet.short)
             let backend = try await helperCLI()
-            #expect(await until { backend.sent == ["plain first"] }, "\(backend.sent)")
+            #expect(await until { backend.sent == [Self.rule + "\n\nfirst"] }, "\(backend.sent)")
             // The user took it over: no longer this chat's, so no rule.
             helper.opener = nil
             helper.status.setRunning(false)

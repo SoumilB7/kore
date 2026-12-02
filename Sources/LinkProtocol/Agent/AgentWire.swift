@@ -211,9 +211,6 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var window: String?
     /// `chat.send` and `chat.new`: false, no report back once that chat's work on the message ends.
     package var report: Bool?
-    /// `chat.new`, `chat.send`, `chat.fork` and `chat.ask`: false, no ground rule in front of the
-    /// message to a chat the caller opened (`HelperRule`).
-    package var rules: Bool?
     /// `chat.remind`: when, as a span from now ("45m", "2h") or (`at`) a clock or ISO time; its note.
     package var after: String?
     package var note: String?

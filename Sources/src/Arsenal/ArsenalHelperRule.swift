@@ -4,7 +4,7 @@ import Foundation
 /// guessed, and deleted a backup unasked, until one line told them to ask). Kore puts it in front
 /// of each Arsenal message to a chat its sender opened: a new chat's first message, and each send,
 /// ask or fork's message to a chat that chat opened. Never in the owner's own messages, nor in a
-/// message to a chat its sender didn't open; `rules: false` leaves it out. The CLI reads it; the
+/// message to a chat its sender didn't open; no sender leaves it out. The CLI reads it; the
 /// view leaves it out (`MessageSender.shownText`), as it does a "From …:" lead; copy and fork keep it.
 package enum HelperRule {
     package static let line = "If anything is unclear, or something can't be undone (deleting, overwriting), ask before doing it."

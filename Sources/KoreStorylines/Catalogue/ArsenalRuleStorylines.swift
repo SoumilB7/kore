@@ -6,8 +6,8 @@ import src
 
 /// The helper's ground rule (the owner via Kore-main, 2026-12-03): a chat opens a helper with a
 /// first message; the helper's CLI reads "If anything is unclear, … ask before doing it." in front
-/// of it, while its tab shows only what a wrote, tagged as from a. A later send with rules false
-/// goes as written.
+/// of it, while its tab shows only what a wrote, tagged as from a. A later send reads it again; no
+/// caller leaves it out.
 final class ArsenalHelperRule: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -50,12 +50,12 @@ final class ArsenalHelperRule: ChatStoryline {
             },
             Expect("its answer in", timeout: .seconds(20)) { story in Self.helper(story, made.short)?.isBusy == false },
             Snapshot("helper-rule-hidden"),
-            // With rules false: as written.
-            ArsenalTabGroups.MCP(what: "a send with rules false", lines: {
+            // A later send: the rule again, even asked to leave it out (no opt-out).
+            ArsenalTabGroups.MCP(what: "a send asking for no rule", lines: {
                 [ArsenalReach.call(2, "kore_send", #"{"chat":"\#(made.short)","text":"Only the logs","rules":false}"#)]
             }) { replies, _ in !ArsenalReach.text(replies[2]).error },
-            Expect("sent as written", timeout: .seconds(20), found: { story in "\(tags(story).map(\.text))" }) { story in
-                tags(story).count == 2 && tags(story).last?.text == "Only the logs" && tags(story).last?.shown == "Only the logs"
+            Expect("the rule in front again, its tab shows a's words", timeout: .seconds(20), found: { story in "\(tags(story).map(\.text))" }) { story in
+                tags(story).count == 2 && tags(story).last?.text == HelperRule.line + "\n\nOnly the logs" && tags(story).last?.shown == "Only the logs"
             },
         ]
     }

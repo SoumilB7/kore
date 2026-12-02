@@ -114,8 +114,6 @@ package enum Reads {
                                      close a whole window, once nothing in it would be lost.
                                      Act limited: one whose tabs this chat all opened; Act device:
                                      any, a box's too. Never this chat's own window or the last one
-               --no-rules (new, send, fork, ask): no ground rule in front of a message to a chat
-                                     this one opened ("If anything is unclear, … ask before doing it.")
                kore archive [--undo] <id>
                                      archive a chat (its tab closes first); --undo puts it back
                                      in History. Act limited: this chat and the tabs it opened
@@ -172,8 +170,6 @@ package enum Reads {
         var after: String?
         var note: String?
         var clear = false
-        /// `new`, `send`, `fork`, `ask --no-rules`: no helper's ground rule in front.
-        var noRules = false
         /// `archive --undo`: put an archived chat back in History.
         var undo = false
         var positional: [String] = []
@@ -209,7 +205,6 @@ package enum Reads {
                 case "--silent": silent = true
                 case "--allow": allow = true
                 case "--always": always = true
-                case "--no-rules": noRules = true
                 case "--undo": undo = true
                 case "--at":
                     guard let m = rest.popFirst() else { problem = "--at takes a message"; return }

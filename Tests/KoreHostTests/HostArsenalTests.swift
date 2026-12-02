@@ -202,7 +202,8 @@ struct HostArsenalTests {
     }
 
     /// With no Mac, the box's own new chats and sends put the helper's ground rule in front of a
-    /// message to a chat this one opened, and never in front of one to a chat it didn't.
+    /// message to a chat this one opened, and never in front of one to a chat it didn't. No
+    /// argument leaves it out.
     @Test func aBoxChatsHelperReadsTheGroundRule() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
@@ -219,10 +220,10 @@ struct HostArsenalTests {
         #expect(sent.ok, "\(sent.text)")
         try await until { !users(target).isEmpty }
         #expect(users(target) == ["hello"], "\(users(target))")
-        let plain = Self.data(await ask("kore_new_chat", me, socket: socket, ["text": "as is", "rules": false]).text)
-        let second = try #require((plain["chat"] as? String).flatMap { rig.host.chat($0) })
+        let asked = Self.data(await ask("kore_new_chat", me, socket: socket, ["text": "as is", "rules": false]).text)
+        let second = try #require((asked["chat"] as? String).flatMap { rig.host.chat($0) })
         try await until { !users(second).isEmpty }
-        #expect(users(second) == ["as is"], "\(users(second))")
+        #expect(users(second) == [HelperRule.line + "\n\nas is"], "\(users(second))")
     }
 
     /// The box answers kore_set_compact itself: the live chat's point and the record kept for
