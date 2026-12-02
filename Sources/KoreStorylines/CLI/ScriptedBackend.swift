@@ -583,8 +583,8 @@ package final class ScriptedBackend: ChatBackend {
                 await emit(.queuedMessage(id: message.id, .inTurn(after: lastItem)))
             case .bash(let command):
                 let id = ToolID.make()
-                if guardDeletes, let paths = KoreDeleteGuard.deletes(command, cwd: options.folder.path) {
-                    let card = Self.deleteCard(command, reason: KoreDeleteGuard.reason(paths), folder: options.folder)
+                if guardDeletes, let found = KoreDeleteGuard.check(command, cwd: options.folder.path) {
+                    let card = Self.deleteCard(command, reason: KoreDeleteGuard.reason(found), folder: options.folder)
                     await emit(.approvalRequested(card))
                     let answer = await waitFor(.respond(approval: card.id, allowed: true))
                     guard case .respond(_, let allowed) = answer else { return false }

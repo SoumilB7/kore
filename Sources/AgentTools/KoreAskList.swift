@@ -71,8 +71,8 @@ package enum KoreAskList {
     ) -> [String: Any]? {
         guard input["tool_name"] as? String == "Bash", let command = (input["tool_input"] as? [String: Any])?["command"] as? String else { return nil }
         if input["permission_mode"] as? String == "auto", passes.contains(where: { $0.covers(command, at: now) }) { return ask(passReason) }
-        if guardDeletes, let paths = KoreDeleteGuard.deletes(command, cwd: input["cwd"] as? String, exists: exists) {
-            return ask(KoreDeleteGuard.reason(paths))
+        if guardDeletes, let found = KoreDeleteGuard.check(command, cwd: input["cwd"] as? String, exists: exists) {
+            return ask(KoreDeleteGuard.reason(found))
         }
         return nil
     }

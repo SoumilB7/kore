@@ -37,8 +37,6 @@ struct KoreDeleteGuardTests {
         ("ls && sudo rm -f /tmp/x", ["/tmp/x"]),
         ("bash -c 'rm -r old'", ["old"]),
         ("find . -name '*.log' | xargs rm", []),
-        ("mv kept.md old-notes.md", ["old-notes.md"]),
-        ("mv a.txt dir", ["dir/a.txt"]),
     ])
     func whatALineDeletes(_ command: String, _ expected: [String]) {
         #expect(Self.deletes(command) == expected, "\(command)")
@@ -50,6 +48,52 @@ struct KoreDeleteGuardTests {
     ])
     func whatDeletesNothing(_ command: String) {
         #expect(Self.deletes(command) == nil, "\(command)")
+    }
+
+    // MARK: Replacing an existing file whole (owner, 2026-12-03)
+
+    static func replaces(_ command: String) -> [String]? {
+        KoreDeleteGuard.check(command, cwd: folder, environment: ["HOME": "/Users/someone"])?.replaces
+    }
+
+    @Test(arguments: [
+        ("mv kept.md old-notes.md", ["old-notes.md"]),
+        ("mv a.txt dir", ["dir/a.txt"]),
+        ("cp kept.md old-notes.md", ["old-notes.md"]),
+        ("cp -f a.txt dir/", ["dir/a.txt"]),
+        ("echo hi > kept.md", ["kept.md"]),
+        ("echo hi >kept.md", ["kept.md"]),
+        ("make 2> kept.md", ["kept.md"]),
+        ("make &> kept.md", ["kept.md"]),
+        ("echo hi >| kept.md", ["kept.md"]),
+        ("echo x | tee kept.md", ["kept.md"]),
+        ("echo x | tee -i kept.md old-notes.md new.md", ["kept.md", "old-notes.md"]),
+        ("dd if=/dev/zero of=kept.md bs=1 count=1", ["kept.md"]),
+        ("truncate -s 0 kept.md", ["kept.md"]),
+        ("install -m 644 dir/a.txt kept.md", ["kept.md"]),
+        ("cd dir && cp ../kept.md a.txt", ["a.txt"]),
+        ("bash -c 'cat x > kept.md'", ["kept.md"]),
+    ])
+    func whatALineReplaces(_ command: String, _ expected: [String]) {
+        #expect(Self.replaces(command) == expected, "\(command)")
+        #expect(Self.deletes(command) == nil, "replacing isn't deleting: \(command)")
+    }
+
+    @Test(arguments: [
+        "echo hi >> kept.md", "echo x | tee -a kept.md", "sed -i '' s/a/b/ kept.md", "echo hi > new.md", "cp kept.md new.md",
+        "dd if=a.img of=kept.md conv=notrunc", "truncate -s 0 new.md", "install -d newdir", "make 2>&1", "make > /dev/null",
+        "echo hi >&2", "cp -n kept.md old-notes.md", "mv kept.md new-name.md", "mv -n kept.md old-notes.md",
+    ])
+    func editsInPlaceAndNewFilesAreLeftAlone(_ command: String) {
+        #expect(KoreDeleteGuard.check(command, cwd: Self.folder) == nil, "\(command)")
+    }
+
+    @Test func theCardSaysReplacesAndBothKindsInOneLine() {
+        #expect(KoreDeleteGuard.line(KoreDeleteGuard.Found(replaces: ["kept.md"])) == "Replaces kept.md")
+        #expect(KoreDeleteGuard.line(KoreDeleteGuard.Found(deletes: ["old"], replaces: ["kept.md", "./b"])) == "Deletes old; replaces kept.md and b")
+        let answer = KoreAskList.answer(Self.call("echo hi > kept.md", mode: "bypassPermissions"), passes: [], guardDeletes: true)
+        #expect(Self.reason(answer) == "Kore: Replaces kept.md")
+        #expect(KoreAskList.answer(Self.call("echo hi >> kept.md", mode: "bypassPermissions"), passes: [], guardDeletes: true) == nil)
     }
 
     // MARK: Codex's commands and patches
