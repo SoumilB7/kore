@@ -271,6 +271,12 @@ final class FileDocument: Identifiable {
             // Read again: only what changed comes (the box says `unchanged` otherwise).
             let result = await box.read(box.path, again && !discard ? box.stamp : nil)
             guard let self else { return }
+            // An image is decoded first (to a screen's width at most, off the main actor: its
+            // header can say any size), so it's loaded only once it can be shown.
+            var decoded: NSImage?
+            if case .success(let read) = result, read.kind == .image, !read.unchanged, let data = read.image {
+                decoded = await ImageDecode.decoded(data, side: ImageDecode.screenSide)
+            }
             self.box?.reading = false
             self.loaded = true
             if case .success(let read) = result, read.unchanged { return }
@@ -309,8 +315,7 @@ final class FileDocument: Identifiable {
                         self.setText(normal)
                     }
                 case .image:
-                    // Decoded to a screen's width at most, off the main actor: its header can say any size.
-                    if let data = read.image, let image = await ImageDecode.decoded(data, side: ImageDecode.screenSide) {
+                    if let data = read.image, let image = decoded {
                         self.keepPreview(data)
                         self.boxImage = image
                         self.file = TextFile(content: .image)
