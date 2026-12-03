@@ -147,6 +147,9 @@ package struct PipeArgv: Equatable, Sendable {
         return word
     }
 
+    /// The far end receives and deletes what the sender lacks (`--delete`, `--delete-during`, …).
+    package var deletes: Bool { !sender && options.contains { $0.hasPrefix("--del") } }
+
     /// The far end's command, as it runs: rsync, `--server`, `--sender` when it sends, the
     /// client's options, the forced ones, a timeout of its own when none was given, `.`, and the
     /// paths as the box resolved them.

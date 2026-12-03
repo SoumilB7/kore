@@ -158,16 +158,18 @@ package final class HostPipes: Sendable {
     /// Each path where it really leads, inside the home or a served folder (and inside `within`
     /// box to box). A path not there yet (what a copy makes) is checked by the deepest folder
     /// above it that is, and what's left of it may not climb out. The cwd: the first path's
-    /// folder.
+    /// folder. A receiving rsync that deletes (`--delete…`) must land inside a served folder, not
+    /// just the home: what it drops is the box's own doing, within what it serves.
     func resolve(_ argv: PipeArgv, within: String?, served: [String]) -> Result<(paths: [String], cwd: String), Refusal> {
         let files = HostFiles(home: home, served: served)
+        let need: HostFiles.Need = argv.deletes ? .served : .homeOrServed
         var out: [String] = []
         var cwd: String?
         for path in argv.paths {
             let slash = path.hasSuffix("/") ? "/" : ""
             let normal = LinkFiles.normalised(path)
             var real: String
-            switch files.place(normal, .homeOrServed) {
+            switch files.place(normal, need) {
             case .success(let place): real = place.real
             case .failure(let refusal) where refusal.code == .goneFile && !argv.sender:
                 // Not there yet: the deepest folder above it that is, and the rest as given.
@@ -177,8 +179,8 @@ package final class HostPipes: Sendable {
                     rest.insert((above as NSString).lastPathComponent, at: 0)
                     above = (above as NSString).deletingLastPathComponent
                 }
-                guard case .success(let place) = files.place(above, .homeOrServed), HostFiles.isFolder(place.real) else {
-                    return .failure(Refusal(code: .deniedPath, message: "Outside your home and the folders this box serves."))
+                guard case .success(let place) = files.place(above, need), HostFiles.isFolder(place.real) else {
+                    return .failure(Refusal(code: .deniedPath, message: argv.deletes ? "Outside the folders this box serves." : "Outside your home and the folders this box serves."))
                 }
                 real = ([place.real] + rest).joined(separator: "/")
             case .failure(let refusal):

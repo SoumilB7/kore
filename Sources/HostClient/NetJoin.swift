@@ -478,14 +478,24 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         }
     }
 
-    /// U1–U3 over SSH, this Mac's kore-host pushed first when the box's is older or missing: the
-    /// box's report, or nil with the join failed.
+    /// The box's `kore-host upgrade`: over this join's own link (Kore), or the test's stand-in.
+    private func ask(relogin: Bool) async -> BoxRan {
+        if shell.linked { return await BoxUpgradeShell.overLink(connection, relogin: relogin) }
+        let (alias, grant, command) = (connection.sshAlias, connection.grant, connection.sshCommand)
+        let run = relogin ? (shell.relogin ?? shell.upgrade) : shell.upgrade
+        return await run(alias, command, grant, want)
+    }
+
+    /// U1–U3 asked over the box's link (SSH's route), this Mac's kore-host put there first when
+    /// the box's is older or takes no job: the box's report, or nil with the join failed.
     private func upgrade(_ join: BoxNetJoin, _ mine: Int) async -> BoxUpgradeReport? {
         if connection.isOnline, connection.route?.isNet == true { return await upgradeOverNet(join, mine) }
-        let (alias, grant, command) = (connection.sshAlias, connection.grant, connection.sshCommand)
-        let first = relogin ? (shell.relogin ?? shell.upgrade) : shell.upgrade
-        var ran = await first(alias, command, grant, want)
+        var ran = await ask(relogin: relogin)
         guard live(mine) else { return nil }
+        if ran.status == BoxUpgradeShell.notLinked {
+            failed(join, ran.output, fix: .tryAgain)
+            return nil
+        }
         if ran.status == AttachExit.sshFailed {
             let why = BoxSetup.sshFailure(join.name, ran.output)
             failed(join, why.message, fix: why.fix ?? .tryAgain)
@@ -498,13 +508,13 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
             return nil
         }
         join.updating()
-        if let why = await shell.push(alias, grant) {
+        if let why = await shell.push(connection.sshAlias, connection.grant) {
             HostLog.note(join.key, "korenet upgrade push failed", why.message)
             if live(mine) { failed(join, "\(join.name) needs an update", fix: .update) }
             return nil
         }
         guard live(mine) else { return nil }
-        ran = await shell.upgrade(alias, command, grant, want)
+        ran = await ask(relogin: false)
         guard live(mine) else { return nil }
         guard let report = BoxUpgradeReport.parse(ran.output), !report.old(want: want) else {
             HostLog.note(join.key, "korenet upgrade", "still old after the push: " + (ran.output.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""))

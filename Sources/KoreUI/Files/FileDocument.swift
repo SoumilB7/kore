@@ -473,14 +473,20 @@ final class FileDocument: Identifiable {
                 return (shown.count, text, LineIndex.starts(of: text as NSString))
             }
             guard let (shown, text, starts) = head, case .tooLarge = self.file.content, self.url == url else { return }
-            self.readOnly = true
-            self.language = .plain
-            self.wrap = false
-            self.shownStart = size > shown ? shown : nil
-            self.file.content = .text(text)
-            self.setText(text, starts: starts)
+            self.mainStep {
+                self.readOnly = true
+                self.language = .plain
+                self.wrap = false
+                self.shownStart = size > shown ? shown : nil
+                self.file.content = .text(text)
+                self.setText(text, starts: starts)
+            }
         }
     }
+
+    /// Runs Open Anyway's main-thread step (its text set in the editor's storage): as it is, or
+    /// measured (tests: this thread's own CPU time across it, whatever else the process runs).
+    @ObservationIgnored var mainStep: @MainActor (() -> Void) -> Void = { $0() }
 
     /// Bytes of the file's start shown read-only by Open Anyway when it's longer than that; nil
     /// when the whole file shows.

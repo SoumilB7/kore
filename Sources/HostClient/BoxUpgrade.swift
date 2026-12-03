@@ -2,8 +2,8 @@ import Foundation
 import LinkProtocol
 import Observation
 
-// Phase 18 §2g: the SSH → KoreNet upgrade, run by this Mac over a box's SSH (`kore-host upgrade`
-// for U1–U3, then the link: `net.node` → enroll → the tailnet), with no click and no window.
+// Phase 18 §2g: the SSH → KoreNet upgrade, asked by this Mac over a box's link (its own `kore-host
+// upgrade` for U1–U3, then `net.node` → enroll → the tailnet), with no click and no window.
 
 /// What `kore-host upgrade` printed (`key: value` lines, U-f): the last of each key counts (a box
 /// that updated itself prints twice, the new binary after the old).
@@ -49,7 +49,7 @@ package struct BoxUpgradeReport: Equatable, Sendable {
     }
 }
 
-/// How this Mac reaches a box's shell for the upgrade (tests: in process).
+/// How this Mac asks a box for the upgrade (tests: in process).
 package struct BoxUpgradeShell: Sendable {
     /// `kore-host upgrade --grant <grant> [--want <version>]` on the box.
     package var upgrade: @Sendable (_ alias: String, _ command: String, _ grant: String, _ want: String?) async -> BoxRan
@@ -58,6 +58,8 @@ package struct BoxUpgradeShell: Sendable {
     /// The same upgrade with Kore's own tailnet there signed out first (`--relogin`: "Sign in
     /// again", for this Mac's account). Nil: the plain upgrade.
     package var relogin: (@Sendable (_ alias: String, _ command: String, _ grant: String, _ want: String?) async -> BoxRan)?
+    /// Kore's: the upgrade is asked over the join's own link (`overLink`), never these closures.
+    package var linked = false
 
     package init(
         upgrade: @escaping @Sendable (String, String, String, String?) async -> BoxRan, push: @escaping @Sendable (String, String) async -> BoxSetup.Failure?,
@@ -73,17 +75,42 @@ package struct BoxUpgradeShell: Sendable {
         "\(command) upgrade --grant '\(grant)'" + (want.map { " --want '\($0)'" } ?? "") + (relogin ? " --relogin" : "")
     }
 
-    package static let standard = BoxUpgradeShell(
-        upgrade: { alias, command, grant, want in await BoxShell().run(alias, line(command: command, grant: grant, want: want)) },
-        push: { alias, grant in
-            do {
-                try await BoxSetup(alias: alias, grant: grant).run(allow: false) { _ in }
-                return nil
-            } catch {
-                return (error as? BoxSetup.Failure) ?? BoxSetup.Failure(message: "\(error)")
-            }
-        },
-        relogin: { alias, command, grant, want in await BoxShell().run(alias, line(command: command, grant: grant, want: want, relogin: true)) })
+    /// The status of a run that never reached the box: its link didn't come up (`output`: the line).
+    package static let notLinked: Int32 = -2
+
+    /// The box's own `kore-host upgrade`, asked over its link (`host.job`, on SSH's route or
+    /// KoreNet), never run over SSH (the owner's rule: this Mac isn't the box's owner). A kore-host
+    /// too old for the job answers no report, so it's updated first (`push`: kore-host itself put
+    /// there, as Set up puts it).
+    @MainActor package static func overLink(_ link: HostConnection, relogin: Bool, wait: Duration = .seconds(20)) async -> BoxRan {
+        let name = NodeNames.name(link.alias)
+        link.retain()
+        defer { link.release() }
+        let until = ContinuousClock.now + wait
+        while !link.isOnline, ContinuousClock.now < until { try? await Task.sleep(for: .milliseconds(100)) }
+        guard link.isOnline else { return BoxRan(status: notLinked, output: BoxList.linkDownLine(name)) }
+        guard link.caps.contains(JobWire.cap) else { return BoxRan(status: 1, output: BoxRequests.updateLine(name)) }
+        guard let result = await link.job(JobWire.Ask(id: "", job: .upgrade, relogin: relogin ? true : nil)) else {
+            return BoxRan(status: notLinked, output: "\(name) didn't answer")
+        }
+        return BoxRan(status: result.status, output: result.output)
+    }
+
+    package static let standard: BoxUpgradeShell = {
+        var shell = BoxUpgradeShell(
+            upgrade: { alias, _, _, _ in await overLink(BoxList.shared.link(alias), relogin: false) },
+            push: { alias, grant in
+                do {
+                    try await BoxSetup(alias: alias, grant: grant).run(allow: false) { _ in }
+                    return nil
+                } catch {
+                    return (error as? BoxSetup.Failure) ?? BoxSetup.Failure(message: "\(error)")
+                }
+            },
+            relogin: { alias, _, _, _ in await overLink(BoxList.shared.link(alias), relogin: true) })
+        shell.linked = true
+        return shell
+    }()
 }
 
 /// A box row's upgrade, as the Devices popup says it.
