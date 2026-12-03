@@ -157,8 +157,7 @@ struct GuardLinuxSignatureTests {
                                  memoryLeft: left, swapTotal: 0))
             if case .extreme = sig.verdict, stoppedAt == nil { stoppedAt = t }
         }
-        let at = try? #require(stoppedAt)
-        #expect(at.map { $0 <= 114 } == true, "stopped at \(stoppedAt ?? -1)")  // the floor (64 MB) at 112 s
+        #expect((stoppedAt ?? .infinity) <= 114, "stopped at \(stoppedAt ?? -1)")  // the floor (64 MB) at 112 s
     }
 
     /// The stop floor scales with speed (20 s of the current growth): anonymous memory without
