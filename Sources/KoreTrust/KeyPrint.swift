@@ -18,7 +18,7 @@ package enum KeyPrint {
     }
 
     /// "a1b2c3d4": 8 hex digits, for journal lines.
-    package static func short(_ key: Data) -> String { String(hex(key).prefix(8)) }
+    package static func short(_ key: Data) -> String { String(hex(key).prefix(8)) }  // not a short id: a key print
 
     private static func hex(_ key: Data) -> String { SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined() }
 }
