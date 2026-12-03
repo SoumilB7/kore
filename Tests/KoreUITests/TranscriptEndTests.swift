@@ -248,6 +248,33 @@ struct TranscriptEndTests {
         #expect(!TranscriptTimeline.pinsEnd(grew: false, insetSettling: false, visibleMoved: false, magnified: false))
     }
 
+    /// Pins to the end that undo each other (a height back and forth, pin after pin: the loop that
+    /// stopped two 0.3.12 gates) are a flip after 12 falls, the other side creeping or not; a run
+    /// that settles sooner, growing content, or pins spread out never are.
+    @Test func pinsThatUndoEachOtherAreAFlip() {
+        let start = Date()
+        func run(_ heights: [CGFloat], every gap: TimeInterval = 0.02) -> Int? {
+            var flips = PinFlips()
+            for (i, h) in heights.enumerated() where flips.pinning(h, at: start + Double(i) * gap) { return i }
+            return nil
+        }
+        // Two heights in turn (bin-15's): the 12th fall, at the 24th pin (index 23).
+        let pair = (0..<40).map { CGFloat($0 % 2 == 0 ? 4117 : 2980) }
+        #expect(run(pair) == 23)
+        // The high side creeping as the estimate learns (a live run's 3943, 3960, …).
+        let creeping = (0..<40).map { $0 % 2 == 0 ? 3943 + CGFloat($0) * 3 : 2980 }
+        #expect(run(creeping) == 23)
+        // Rising twice now and then (bin-6's) still falls back each time.
+        let uneven = (0..<60).map { $0 % 3 == 2 ? 3108 : 4400 + CGFloat($0) }
+        #expect(run(uneven) != nil)
+        // One that settles by itself after 10 falls.
+        #expect(run(Array(pair.prefix(21)) + Array(repeating: 4117, count: 20)) == nil)
+        // A reply streaming in: the height only grows.
+        #expect(run((0..<60).map { 1000 + CGFloat($0) * 40 }) == nil)
+        // Back and forth, but pins apart by more than `apart`: not one run.
+        #expect(run(pair, every: 0.3) == nil)
+    }
+
     @Test func aFoldFollowedLooksAtTheEndAndAboveKeepsTheRowAtTheTop() {
         // Following: the end is looked at, whatever rows are on screen.
         #expect(FoldMove(following: true, kept: ("a", 100)) == .checkEnd)

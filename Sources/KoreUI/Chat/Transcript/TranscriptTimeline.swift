@@ -117,6 +117,11 @@ struct TranscriptTimeline: View, Equatable {
     /// up to `limit`): the offset it's held at, or none to only keep it within the measured end.
     @StateObject private var settling = Held((offset: CGFloat?, until: Date, limit: Date)?.none)
     @StateObject private var mount = Local(0)
+    /// Layout's pins to a followed end that undo each other (`PinFlips`), and when the view was
+    /// last built anew for them: a flip again soon after rests the pins instead (`pinRest`).
+    @StateObject private var pinFlips = Held(PinFlips())
+    @StateObject private var pinRenewedAt = Held(Date.distantPast)
+    @StateObject private var pinRest = Held(Date.distantPast)
     /// The view was taken up onto the rows' end (`checkBlank`): if the next check finds it past
     /// the end again, the scroll view is built again.
     @StateObject private var endPinned = Held(false)
@@ -524,10 +529,26 @@ struct TranscriptTimeline: View, Equatable {
                 // pinned to the end through layout (`pinsEnd`).
                 if !shift.zoomAdjusting, following.value, !widthHeld,
                     Self.pinsEnd(grew: height != geometry.value.height, insetSettling: insetSettling.value, visibleMoved: visibleMoved, magnified: shift.isMagnified),
-                    glidingUntil.value.map({ Date() >= $0 }) ?? true
+                    glidingUntil.value.map({ Date() >= $0 }) ?? true, Date() >= pinRest.value
                 {
-                    ScrollLog.write("move", "why=pin-end grew=\(height != geometry.value.height) inset=\(insetSettling.value) vis=\(visibleMoved)")
-                    pinEnd(proxy)
+                    // Pins that undo each other (a long row measured on the way down, estimated
+                    // again at the end) never settle: built anew at the end once; flipping again
+                    // soon after, the pins rest a while where layout left the view.
+                    let now = Date()
+                    if pinFlips.value.pinning(height, at: now) {
+                        pinFlips.value = PinFlips()
+                        if now.timeIntervalSince(pinRenewedAt.value) < PinFlips.renewedLately {
+                            ScrollLog.write("move", "why=pin-flips-rest h=\(ScrollLog.n(height))")
+                            pinRest.value = now + PinFlips.rest
+                        } else {
+                            ScrollLog.write("move", "why=pin-flips-renew h=\(ScrollLog.n(height))")
+                            pinRenewedAt.value = now
+                            renewAtEnd()
+                        }
+                    } else {
+                        ScrollLog.write("move", "why=pin-end grew=\(height != geometry.value.height) inset=\(insetSettling.value) vis=\(visibleMoved)")
+                        pinEnd(proxy)
+                    }
                 }
                 // Within a screen of the top on the way up: earlier turns go in above, as the top
                 // row's press does, with what's on screen kept where it is. Only the reader's own
@@ -1281,6 +1302,42 @@ extension TranscriptTimeline {
     /// One timeline per store: a chat view drawn again with new action closures doesn't draw it
     /// again.
     nonisolated static func == (a: Self, b: Self) -> Bool { a.store === b.store }
+}
+
+/// Layout's pins to a followed end that undo each other: the lazy stack measures a long row once
+/// the view reaches it and estimates it again once the pin takes the view past it, so the height
+/// goes back and forth, a pin each way, about 50 times a second: one side the same each time, the
+/// other often creeping as the estimate learns. Inside one AppKit display cycle (a tab's change
+/// redoes the titlebar's drag regions, which runs SwiftUI's update each pass) it never ends, and
+/// AppKit stops the app (two 0.3.12 gates, 2026-12-04). Content only grows as a reply comes in,
+/// so the height falling again and again, pin after pin, is a flip. Some settle by themselves
+/// within about 10 falls (0.3 s); the ones that stopped the app went on for thousands.
+struct PinFlips: Equatable {
+    /// The last pin's height and time, and the falls since pins started coming close together.
+    private var height: CGFloat?
+    private var last = Date.distantPast
+    private var falls = 0
+
+    /// Pins further apart than this aren't one run.
+    static let apart: TimeInterval = 0.25
+    /// Falls in one run that make a flip.
+    static let falls = 12
+    /// A flip again within this of building the view anew for one: the pins rest instead.
+    static let renewedLately: TimeInterval = 3
+    /// How long they rest.
+    static let rest: TimeInterval = 1
+
+    /// The height a pin is about to go to; true when the pins are flipping.
+    mutating func pinning(_ height: CGFloat, at now: Date) -> Bool {
+        if now.timeIntervalSince(last) > Self.apart {
+            falls = 0
+        } else if let before = self.height, height < before - 1 {
+            falls += 1
+        }
+        self.height = height
+        last = now
+        return falls >= Self.falls
+    }
 }
 
 /// What a turn folding does to the view: its work rows all go in one update.
