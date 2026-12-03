@@ -43,6 +43,7 @@ class NodeClientTest {
         scope: TestScope, plan: List<() -> Any>, signer: RaiseSigner? = null, device: dev.kore.link.trust.Device = mac(),
         logs: (() -> String)? = null, onLogsAsked: () -> Unit = {}, onRevoked: () -> Unit = {},
         records: (() -> List<dev.kore.link.trust.Device>)? = null,
+        onKeyChanged: (java.util.UUID, Long) -> Unit = { _, _ -> },
     ) {
         val clock = { scope.testScheduler.currentTime }
         val links = mutableListOf<FakeLink>()
@@ -63,7 +64,7 @@ class NodeClientTest {
         }, clock = clock, raiseSigner = signer, machineRandom = object : kotlin.random.Random() {
             override fun nextBits(bitCount: Int) = 0
             override fun nextDouble() = 0.5
-        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, records = records, onResumed = { ms, how -> heard += ms to how })
+        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, records = records, onKeyChanged = onKeyChanged, onResumed = { ms, how -> heard += ms to how })
     }
 
     private fun TestScope.link() = FakeLink(mac(), { testScheduler.currentTime })
@@ -741,6 +742,9 @@ class NodeClientTest {
         val answer = first.sent.single { it.s("t") == "device.rekey.result" }
         assertEquals("true", answer.s("ok"))
         assertArrayEquals(new.publicKey, rig.client.device.value.identityKey)
+        // Marked an enclave key, and when, for the phone's plain line (N5-3).
+        assertEquals(true, rig.client.device.value.enclaveKey)
+        assertEquals(testScheduler.currentTime, rig.client.device.value.keyChangedAt)
         assertEquals(1, rig.dials.size)
         // The Mac kept it and ends the link: dialled straight back.
         first.drop("rekeyed")
@@ -770,6 +774,36 @@ class NodeClientTest {
         assertArrayEquals(old.publicKey, rig.client.device.value.identityKey)
         assertEquals(1, rig.dials.size)
         assertEquals(State.Up, rig.client.state.value)
+    }
+
+    /** R1-N1: after its one handover a Mac's key never moves this way again: refused, the key kept. */
+    @Test fun aSecondHandoverIsRefused() = runTest {
+        val enclave = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val pinned = mac().copy(identityKey = enclave.publicKey, enclaveKey = true)
+        val first = FakeLink(pinned, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), device = pinned)
+        rig.client.start()
+        runCurrent()
+        first.push(rekey(rig.client.id, enclave, dev.kore.link.trust.SoftwareIdentity.fresh(), testScheduler.currentTime / 1000))
+        runCurrent()
+        val answer = first.sent.single { it.s("t") == "device.rekey.result" }
+        assertEquals("false", answer.s("ok"))
+        assertEquals("This Mac's key already moved once: pair this phone again to change it.", answer.s("message"))
+        assertArrayEquals(enclave.publicKey, rig.client.device.value.identityKey)
+    }
+
+    /** A box's word that a Mac's key changed there reaches the phone's book (its row's line). */
+    @Test fun aBoxsWordOfAKeyChangeIsKept() = runTest {
+        val heard = mutableListOf<Pair<java.util.UUID, Long>>()
+        val boxed = box()
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), device = boxed, onKeyChanged = { id, at -> heard += id to at })
+        rig.client.start()
+        runCurrent()
+        val mac = java.util.UUID.randomUUID()
+        first.push(buildJsonObject { put("t", "device.keyChanged"); put("device", mac.toString().uppercase()); put("name", "MacBook"); put("at", "2027-01-15T08:00:00Z") })
+        runCurrent()
+        assertEquals(listOf(mac to 1_800_000_000_000L), heard)
     }
 
     /** Only a Mac moves its own key here: a box's handover is never taken. */

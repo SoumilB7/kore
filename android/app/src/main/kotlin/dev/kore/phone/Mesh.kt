@@ -161,6 +161,9 @@ class Mesh(private val app: KoreApp) {
      * The Mac a device's words name: a Mac itself, or for a box the Mac whose directory lists it
      * (its [Device.via]), else the first Mac (T-A1/T-A3: never Mac A for Mac B's box).
      */
+    /** When a Mac's key last changed, as this phone heard or took it (ms); null when never. */
+    fun keyChangedAt(id: UUID): Long? = book.get(id)?.keyChangedAt
+
     fun macFor(n: NodeClient): String {
         val d = n.device.value
         if (d.kind == NodeKind.MAC) return n.name
@@ -224,6 +227,8 @@ class Mesh(private val app: KoreApp) {
                 d, app.scope, standIn?.dialer ?: dialer, raiseSigner = raiseSigner,
                 onRecord = { book.put(it) },
                 records = { book.all() },
+                // A box told of a Mac's key change: that Mac's row says so (R1-N1).
+                onKeyChanged = { id, at -> book.get(id)?.takeIf { it.kind == NodeKind.MAC }?.let { book.put(it.copy(keyChangedAt = at)) } },
                 onDirectory = { records ->
                     book.applyDirectory(d.id, deviceId, records)
                     syncNodes()

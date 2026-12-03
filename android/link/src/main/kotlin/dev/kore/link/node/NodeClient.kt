@@ -102,6 +102,8 @@ class NodeClient(
     private val onLogsAsked: () -> Unit = {},
     /** Every device this phone's book holds now: a key handover's new key mustn't be another's. */
     private val records: (() -> List<Device>)? = null,
+    /** A node said another device's key changed (its id, when in ms): kept for that device's line. */
+    private val onKeyChanged: (java.util.UUID, Long) -> Unit = { _, _ -> },
     /** A Mac said `bye revoked`: the owner removed this phone there (0.3.12: with no other Mac, it leaves KoreNet). */
     private val onRevoked: () -> Unit = {},
     /**
@@ -773,7 +775,8 @@ class NodeClient(
         when (val verdict = dev.kore.link.trust.Rekey.check(ask, node.id, listOf(node) + others, clock() / 1000)) {
             dev.kore.link.trust.Rekey.Verdict.Already -> link.send(Control.rekeyResult(ask.id, true).bytes())
             dev.kore.link.trust.Rekey.Verdict.Swap -> {
-                val next = node.copy(identityKey = ask.handover.newKey)
+                // Marked an enclave key (the one handover it takes), and when, for its plain line (N5-3).
+                val next = node.copy(identityKey = ask.handover.newKey, enclaveKey = true, keyChangedAt = clock())
                 deviceFlow.value = next
                 onRecord(next)
                 link.send(Control.rekeyResult(ask.id, true).bytes())
@@ -810,6 +813,12 @@ class NodeClient(
             }
             "logs.get" -> answerLogs(message)
             dev.kore.link.trust.Rekey.ASK -> takeRekey(message)
+            // A box (or the Mac) says a Mac's key changed there: that Mac's row says so (R1-N1).
+            dev.kore.link.trust.Rekey.CHANGED -> {
+                val device = message.str("device")?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+                val at = message.str("at")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+                if (device != null && at != null && device != deviceFlow.value.id) onKeyChanged(device, at)
+            }
             "snapshot" -> {
                 endedSince.clear()
                 snapshotFlow.value = oneWindowEach(message)

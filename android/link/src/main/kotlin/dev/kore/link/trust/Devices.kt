@@ -41,6 +41,13 @@ data class Device(
     val paused: Boolean = false,
     /** This phone's own note, never on the wire: the Macs whose directories list this box. */
     val via: Set<UUID> = emptySet(),
+    /**
+     * A Mac's key is its Secure Enclave key (KoreTrust's `enclaveKey`): such a key never moves by a
+     * handover (R1-N1); null for a pin from before 0.3.12 (a file key then).
+     */
+    val enclaveKey: Boolean? = null,
+    /** This phone's own note, never on the wire: when this Mac's key last changed (ms), for its line. */
+    val keyChangedAt: Long? = null,
 ) {
     /** `box-1.tail1234.ts.net.` → `box-1`. */
     val shortName: String get() = fqdn.substringBefore('.').ifEmpty { name }
@@ -62,7 +69,9 @@ data class Device(
         put("fqdn", fqdn)
         raiseKey?.let { put("raiseKey", b64(it)) }
         if (paused) put("paused", true)
+        enclaveKey?.let { put("enclaveKey", it) }
         if (local && via.isNotEmpty()) put("via", JsonArray(via.map { JsonPrimitive(it.toString()) }))
+        if (local) keyChangedAt?.let { put("keyChangedAt", it) }
     }
 
     override fun equals(other: Any?): Boolean = other is Device && toJson() == other.toJson()
@@ -87,6 +96,8 @@ data class Device(
                 raiseKey = o.s("raiseKey")?.let { Base64.getDecoder().decode(it) },
                 paused = (o["paused"] as? JsonPrimitive)?.booleanOrNull ?: false,
                 via = (o["via"] as? JsonArray)?.mapNotNull { runCatching { UUID.fromString((it as JsonPrimitive).content) }.getOrNull() }.orEmpty().toSet(),
+                enclaveKey = (o["enclaveKey"] as? JsonPrimitive)?.booleanOrNull,
+                keyChangedAt = (o["keyChangedAt"] as? JsonPrimitive)?.longOrNull,
             ).takeIf { it.identityKey.isNotEmpty() && it.nodeKeys.size <= MAX_NODE_KEYS }
         }.getOrNull()
 

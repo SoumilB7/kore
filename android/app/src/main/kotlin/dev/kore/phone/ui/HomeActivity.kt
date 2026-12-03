@@ -150,8 +150,10 @@ class HomeActivity : Activity() {
             val running = chats.count { it.str("state") == "working" }
             val mac = kore.mesh.macFor(n)
             val trouble = troubleWords(s, n.device.value.kind == NodeKind.MAC, n.name, mac)
+            val keyChanged = if (n.device.value.kind == NodeKind.MAC) keyChangedLine(n.name, kore.mesh.keyChangedAt(n.id)) else null
             val fact = when {
                 trouble != null -> trouble.fact
+                keyChanged != null -> keyChanged
                 up || (s == NodeMachine.State.Connecting && snap != null) -> (if (chats.size == 1) "1 chat" else "${chats.size} chats") + if (running > 0) " · $running running" else ""
                 s is NodeMachine.State.Away -> awayFact(s.why, n.name, mac, n.lastSeen)
                 else -> stateWords(s, mac).first.removePrefix("● ").lowercase()

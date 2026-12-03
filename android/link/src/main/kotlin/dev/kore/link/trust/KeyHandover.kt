@@ -44,6 +44,8 @@ class KeyHandover(val device: UUID, val oldKey: ByteArray, val newKey: ByteArray
 /** `device.rekey` and its answer. */
 object Rekey {
     const val ASK = "device.rekey"
+    /** A box (or Mac) telling its owner devices a Mac's key changed there. */
+    const val CHANGED = "device.keyChanged"
     const val RESULT = "device.rekey.result"
     /** The cap this phone lists: it takes `device.rekey`. */
     const val CAP = "device.rekey"
@@ -83,6 +85,8 @@ object Rekey {
         data class ClockOff(val by: Long) :
             Refusal("This Mac's clock is off by ${(Math.abs(by) + 59) / 60} min ${if (by > 0) "ahead" else "behind"}; set it right and try again.")
         data object KeyInUse : Refusal("Another device already has that key.")
+        /** The pinned key moved once already, or is an enclave key (R1-N1): only pairing again changes it. */
+        data object OwnerNeeded : Refusal("This Mac's key already moved once: pair this phone again to change it.")
     }
 
     sealed class Verdict {
@@ -103,6 +107,8 @@ object Rekey {
             h.oldKey.contentEquals(h.newKey)
         ) return Verdict.Refused(Refusal.BadSignature)
         if (record.identityKey.contentEquals(h.newKey)) return Verdict.Already
+        // Once only, from a file key: an enclave key never moves this way.
+        if (record.enclaveKey == true) return Verdict.Refused(Refusal.OwnerNeeded)
         if (!record.identityKey.contentEquals(h.oldKey)) return Verdict.Refused(Refusal.NotTheCurrentKey)
         val off = h.at - nowS
         if (Math.abs(off) > KeyHandover.SKEW_S) return Verdict.Refused(Refusal.ClockOff(off))

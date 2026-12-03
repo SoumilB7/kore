@@ -236,6 +236,16 @@ fun awayLine(why: NodeMachine.AwayWhy, name: String, mac: String, lastSeen: Long
     }
 }
 
+/**
+ * A Mac's key changed (a handover this phone took, or a box's word), said plainly for a day
+ * (R1-N1, N5-3): "MacBook's key changed at 14:05. If this wasn't you, remove it."
+ */
+fun keyChangedLine(name: String, at: Long?, now: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? {
+    if (at == null || now - at > 24 * 3600_000L || at > now + 60_000L) return null
+    val time = java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalTime()
+    return "$name's key changed at ${"%02d:%02d".format(time.hour, time.minute)}. If this wasn't you, remove it."
+}
+
 /** What a device row offers when the device won't take this phone: tapping the row does it. */
 enum class RowAction {
     /** Join again through the Add device window (removed there). */
