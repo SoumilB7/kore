@@ -141,6 +141,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   script); a copy brings no link leading out of it and no special files; a box reads served files
   without following a link swapped in. The phone decodes thumbnails at their shown size.
 - A chat copied or moved from History, with its tab closed, keeps its model, effort and mode.
+- KoreNet comes back by itself: when Kore's own tailnet helper stops, Kore starts it again (and a box's
+  kore-host its own), with "KoreNet's helper keeps stopping · Restart" in Devices if it can't; a box
+  link no longer flips between SSH and KoreNet while KoreNet is down. Before, a stopped helper left
+  the phone unable to reach the Mac until Kore was restarted.
 - A message queued while Kore compacted a chat could have its turn ended early by Claude's own
   "compaction done" reply; that reply now ends only the compaction.
 - A chat compacts early only at the point set on its context dial. Claude's CLI could compact a
