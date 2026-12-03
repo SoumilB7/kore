@@ -42,9 +42,11 @@ extension Chat {
     package var heldSends: [HeldSend] { arsenalRecord.queue }
     package var heldCount: Int { heldSends.count }
 
-    /// Its work has really ended, as a report's end is (`arsenalReportDone`): no turn, nothing
-    /// its CLI holds, no card, no background work, no compaction, nothing Kore carries on by
-    /// itself (a Continue, a limit's reset), its history in, and no send on its way.
+    /// Its work has really ended: the one rule for both the report to the chat that gave it
+    /// (`arsenalReportDone`) and Kore's queue (Verifier, 2026-12-03: two rules could disagree).
+    /// No turn, nothing its CLI holds, no card, no background work, no compaction and nothing
+    /// sent during one, nothing Kore carries on by itself (a Continue, a limit's reset), no
+    /// account switch, rollback or wait for the network, and its history in.
     package var workEnded: Bool { !awaitingHistory && idle }
 
     /// The same, its history in or not: a chat that's opening is idle (a message to it goes, and
@@ -52,15 +54,16 @@ extension Chat {
     private var idle: Bool {
         !closed && !accountRestartPending && !isRollingBack && !status.isRunning && !context.compacting
             && heldForCompactionCount == 0 && queuedCount == 0 && approvals.pending.isEmpty && !arsenalBackgroundBusy
-            && !arsenalCarriesOn && !isWaitingForNetwork && !limitBlocks
+            && !arsenalCarriesOn && !isWaitingForNetwork
     }
 
-    /// The last turn ended on the plan's limit, not reset yet: a message would only end on it too.
+    /// The last turn ended on the plan's limit, not reset yet: the work has ended (its sender is
+    /// told), but a queued message would only end on the limit too, so it waits for the reset.
     private var limitBlocks: Bool { limitReset.map { $0.at > Date() } ?? false }
 
-    /// A queued message goes now rather than wait: none waits before it and the work has ended
-    /// (a Stop holds what was queued then, not what comes after).
-    package var queueGoesNow: Bool { heldSends.isEmpty && idle }
+    /// A queued message goes now rather than wait: none waits before it, the work has ended and
+    /// no limit holds it (a Stop holds what was queued then, not what comes after).
+    package var queueGoesNow: Bool { heldSends.isEmpty && idle && !limitBlocks }
 
     /// Holds `text` until the chat's work has ended, then sends it as the composer would; at
     /// once when nothing waits and the work has ended already. Its row shows "Queued" meanwhile,
@@ -150,9 +153,8 @@ extension Chat {
     /// The first held message goes, if the work has ended; the next waits for its turn's end.
     /// Held by the plan's limit, it looks again at the reset.
     func releaseHeld() {
-        guard let item = heldSends.first, !heldPaused else { return }
-        if limitBlocks, workEndedButForLimit, let at = limitReset?.at { return releaseAt(at) }
-        guard workEnded else { return }
+        guard let item = heldSends.first, !heldPaused, workEnded else { return }
+        if limitBlocks, let at = limitReset?.at { return releaseAt(at) }
         changeArsenalRecord { record in
             record.queue.removeAll { $0.id == item.id }
             return true
@@ -160,10 +162,6 @@ extension Chat {
         // Its "Queued" row goes; the message's own row comes as it's sent.
         dispatch(.queuedMessage(id: item.id, .dropped))
         sendHeld(item)
-    }
-
-    private var workEndedButForLimit: Bool {
-        !closed && !status.isRunning && !context.compacting && approvals.pending.isEmpty && !arsenalBackgroundBusy
     }
 
     private func releaseAt(_ at: Date) {

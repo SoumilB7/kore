@@ -101,15 +101,18 @@ extension Chat {
         // Kore carries the work on by itself (its "Continue" after a compaction or a stalled
         // turn's restart, or at a limit's reset): that turn's end, not this one, is the work's.
         if outcome == .endedTurn || outcome == .stopped, arsenalCarriesOn { return }
-        if outcome == .endedTurn, arsenalBackgroundBusy {
+        // Not ended yet (background work, a compaction running past the turn, messages sent
+        // during one): the report waits, as Kore's queue does (`workEnded`, one rule for both).
+        if outcome == .endedTurn, !workEnded {
             arsenalReportHeld = true
             return
         }
         arsenalReport(outcome, after: event)
     }
 
-    /// Background work moved while a report waits on it: once none runs and the chat is idle,
-    /// the report goes after `arsenalBackgroundGrace`, unless a turn starts in it (its end
+    /// Work moved while a report waits on it (background work, a compaction, a card): once the
+    /// work has ended (`workEnded`), the report goes after `arsenalBackgroundGrace`, unless a
+    /// turn starts in it (its end
     /// reports). Work that was stopped says "stopped".
     private func arsenalHeldWorkMoved(_ event: ChatEvent) {
         switch event {
@@ -117,12 +120,14 @@ extension Chat {
             arsenalHeldStopped = Self.stopped(state)
         case .agentFinished(_, let status, _):
             arsenalHeldStopped = status == .stopped
+        case .compacted, .compactionFailed, .compactionStopped, .approvalWithdrawn:
+            break
         default:
             return
         }
-        guard !arsenalBackgroundBusy, !status.isRunning, queuedCount == 0 else { return }
+        guard workEnded else { return }
         Self.arsenalSchedule(Self.arsenalBackgroundGrace) { [weak self] in
-            guard let self, self.arsenalReportHeld, !self.closed, !self.status.isRunning, self.queuedCount == 0, !self.arsenalBackgroundBusy else { return }
+            guard let self, self.arsenalReportHeld, self.workEnded else { return }
             self.arsenalReport(self.arsenalHeldStopped ? .stopped : .endedTurn, after: event)
         }
     }
