@@ -40,10 +40,10 @@ extension AgentChannel {
         fail(client, id, .refused, text)
     }
 
-    /// `chat.ask`: a question to another Act unlimited chat, by its id, sent once it's idle
+    /// `chat.ask`: a question to another Workspace chat, by its id, sent once it's idle
     /// (`ArsenalAsks`). Answers with the ask's id at once; the answer comes to `chat.wait`. A box's
     /// chat asks a Mac's as a Mac's asks a box's (the owner, 2026-11-19): a message, as `chat.send`
-    /// sends one; only a fetch from another device needs Act device.
+    /// sends one; only a fetch from another device needs Device.
     func askChat(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         guard let asker = callerChat(client) else {
             fail(client, id, .noWindow, "Only a chat in Kore asks another.")
@@ -66,13 +66,20 @@ extension AgentChannel {
             refuseLine(asker, client, id, "asked", "a chat doesn't ask itself")
             return targetId
         }
+        // Another window's chat: Workspace's to ask.
+        guard inReach(target, of: asker, client) else {
+            fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
+            return targetId
+        }
         guard target.noFreer(than: asker) else {
             let always = target.alwaysAllowed && !asker.alwaysAllowed
             refuseLine(asker, client, id, "asked", always ? "\(name) was told Always allow and this chat wasn't" : "\(name)'s mode lets it do more on its own than this chat's")
             return targetId
         }
         let shared = ArsenalAsks.shared
-        if let why = shared.askRefusal(asker: asker.id.uuidString, target: targetId, targetName: name, targetTier: AgentGrants.tier(chat: targetId)) {
+        if let why = shared.askRefusal(
+            asker: asker.id.uuidString, target: targetId, targetName: name, targetTier: AgentGrants.tier(chat: targetId),
+            sameWindow: AgentReads.workspace(of: target) === AgentReads.workspace(of: asker)) {
             refuseLine(asker, client, id, "asked", why)
             return targetId
         }
@@ -104,6 +111,11 @@ extension AgentChannel {
             return nil
         }
         guard let ask = shared.asks[askId] else { return nil }
+        // An asker in another window: Workspace's to answer.
+        if let asker = AgentReads.chatsByID()[ask.asker], !inReach(asker, of: replier, client) {
+            fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
+            return ask.asker
+        }
         guard let path = args.path, !path.isEmpty else {
             if let done = shared.answer(askId, text: text, file: nil) {
                 shared.answered(done)
@@ -153,8 +165,8 @@ extension AgentChannel {
     }
 
     /// `file.fetch`: one file from a folder a Kore window has open, on this Mac or a box, into
-    /// this chat's `.kore/inbox/` (`ArsenalFetch`); from another device than the chat's, at Act
-    /// device only.
+    /// this chat's `.kore/inbox/` (`ArsenalFetch`); from another device than the chat's, at Device
+    /// only.
     func fetchFile(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         guard let asker = callerChat(client), let window = AgentReads.workspace(of: asker) else {
             fail(client, id, .noWindow, "Only a chat in Kore fetches, into its own folder.")
@@ -176,6 +188,11 @@ extension AgentChannel {
             refuseLine(asker, client, id, "fetched", refusal.line)
             return nil
         case .success(let place): source = Workspace.arsenalAbsolute(place)
+        }
+        // Window: its own window's folder only; Workspace: any open folder on its device.
+        if tier(client) < .drive, !window.arsenalHolds(source) {
+            fail(client, id, .tier, "A file outside this chat's window's folder needs Arsenal's \(AgentTools.tierName("drive")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+            return nil
         }
         let held = Workspace.arsenalBoxes(Set([source.alias, inbox.alias].compactMap { $0 }))
         let roots = Workspace.arsenalRoots(on: source.alias)

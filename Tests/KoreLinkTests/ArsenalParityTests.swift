@@ -373,8 +373,8 @@ extension AgentChannelTests {
             #expect(Set(Self.calls.map(\.tool)) == Set(AgentTools.tools().map(\.name)))
         }
 
-        /// kore_set_compact moves the chat's point as its context wheel does: its own at Act
-        /// limited, on the Mac and for a box chat alike; a point the wheel hasn't is refused.
+        /// kore_set_compact moves the chat's point as its context wheel does: its own at Window
+        /// , on the Mac and for a box chat alike; a point the wheel hasn't is refused.
         @Test(arguments: ["claude", "codex"])
         func setCompactMovesThePoint(_ cli: String) async throws {
             let rig = try Rig(cli)
@@ -466,8 +466,8 @@ extension AgentChannelTests {
         }
 
         /// What differs on purpose: a box chat opens chats on its box or the Mac (`place`). Asks go
-        /// both ways alike (the owner, 2026-11-19); files from another device, both ways, at Act
-        /// device only (the owner, 2026-11-20).
+        /// both ways alike (the owner, 2026-11-19); files from another device, both ways, at Device
+        /// only (the owner, 2026-11-20).
         @Test func whatABoxChatDoesDifferently() async throws {
             let rig = try Rig("claude")
             defer { rig.finish() }
@@ -490,11 +490,11 @@ extension AgentChannelTests {
                 let data = try #require((try JSONSerialization.jsonObject(with: Data(said.utf8))) as? [String: Any])
                 #expect(Set(data.keys) == ["ask", "chat", "message"])
             }
-            // The target chat isn't Act unlimited: refused alike.
+            // The target chat (another window's) is below Workspace: refused alike.
             AgentGrants.set(.watch, chat: rig.macTarget.id.uuidString)
             let notDrive = await call("kore_ask", ["chat": .string(AgentReads.short(rig.macTarget.id.uuidString)), "text": .string("q")])
-            #expect(!notDrive.ok && notDrive.text.hasPrefix("Not asked:") && notDrive.text.hasSuffix("isn't Act unlimited"), "\(notDrive.text)")
-            // A file from another device: refused at Act unlimited, box to Mac and Mac to box.
+            #expect(!notDrive.ok && notDrive.text.hasPrefix("Not asked:") && notDrive.text.hasSuffix("isn't at Workspace or above"), "\(notDrive.text)")
+            // A file from another device: refused at Workspace, box to Mac and Mac to box.
             let notes = rig.mac.folder.appendingPathComponent("notes.md")
             try Data("notes".utf8).write(to: notes)
             let needs = "Not fetched: " + ArsenalFetch.Refusal.otherDevice.line
@@ -506,7 +506,7 @@ extension AgentChannelTests {
             #expect(!fetched.ok && fetched.text == needs, "\(fetched.text)")
             let down = AgentTools.answer(try await fromBox("/home/me/app/notes.md"), box: false)
             #expect(!down.ok && down.text == needs, "\(down.text)")
-            // At Act device both pass the tier to fetch's own rules (each file here fails one before
+            // At Device both pass the tier to fetch's own rules (each file here fails one before
             // any copy: this box isn't online to carry it; ArsenalFetchTests carries them).
             AgentGrants.set(.device, chat: rig.boxCaller.id.uuidString)
             AgentGrants.set(.device, chat: rig.macCaller.id.uuidString)
@@ -526,7 +526,7 @@ extension AgentChannelTests {
                 let history = await call("kore_history", ["folder": .string(folder)])
                 #expect(history.ok, "\(folder): \(history.text)")
             }
-            // The Mac's folder, as the chat list shows it, with Act unlimited.
+            // The Mac's folder, as the chat list shows it, with Workspace.
             let macHistory = await call("kore_history", ["folder": .string(LinkSnapshot.homeRelative(rig.mac.folder.path))])
             #expect(macHistory.ok, "\(macHistory.text)")
         }

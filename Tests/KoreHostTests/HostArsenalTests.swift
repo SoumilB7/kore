@@ -160,9 +160,9 @@ struct HostArsenalTests {
         }
     }
 
-    /// With no Mac connected, the box archives its own open chats by the same rules: Act limited
-    /// the chats this one opened, and itself once its turn ends when an agent opened it; never the
-    /// user's own below Act unlimited. A past chat's archive, and putting one back, are the Mac's.
+    /// With no Mac connected, the box archives its own open chats by the same rules: Window
+    /// archives any chat in its box window (the user's too, and itself once its turn ends) and none
+    /// in another, which is Workspace's. A past chat's archive, and putting one back, are the Mac's.
     @Test func archiveWithTheLinkDownFollowsTheTiers() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
@@ -170,14 +170,24 @@ struct HostArsenalTests {
         rig.host.arsenalSaid("own", hc)
         let me = try caller(rig, hc)
         let socket = rig.paths.agentSocket.path
+        // Window on a box: the box window (folder) the chat is in. Another's chat: Workspace's.
+        let sub = rig.folder.appendingPathComponent("sub")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let served = try #require(rig.host.addFolder(sub.path))
+        let far = try #require(rig.host.newChat(folder: served, provider: "claude", modelId: nil))
+        // Arsenal on, so the caller sees it (a chat off in another folder isn't there to it).
+        rig.host.arsenalSaid("watch", far)
+        for tool in ["kore_archive", "kore_stop", "kore_compact"] {
+            let elsewhere = await ask(tool, me, socket: socket, ["chat": AgentRefs.short(far.id)])
+            #expect(!elsewhere.ok && elsewhere.text == AgentTools.otherWindowLine(has: "own"), "\(tool): \(elsewhere.text)")
+        }
+        // In its own: the user's chat beside it too.
         let theirs = await ask("kore_archive", me, socket: socket, ["chat": AgentRefs.short(target.id)])
-        #expect(!theirs.ok && theirs.text == Chat.archiveLimitedLine, "\(theirs.text)")
-        let itself = await ask("kore_archive", me, socket: socket, ["chat": "."])
-        #expect(!itself.ok && itself.text == Chat.archiveOwnerLine, "\(itself.text)")
+        #expect(theirs.ok && target.record.archived == true, "\(theirs.text)")
         let past = await ask("kore_unarchive", me, socket: socket, ["chat": "abc12345"])
         #expect(!past.ok && past.text == HostDaemon.notConnected, "\(past.text)")
 
-        // Two helpers it opens (Act unlimited), then archived at Act limited.
+        // Two helpers it opens (Workspace), then archived at Window.
         rig.host.arsenalSaid("drive", hc)
         var helpers: [HostChat] = []
         for text in ["one", "two"] {

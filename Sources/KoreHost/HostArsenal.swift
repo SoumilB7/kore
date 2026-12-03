@@ -83,7 +83,7 @@ extension HostDaemon {
         case _ where AgentTools.ownCommands.contains(tool.command): return resolvesHere(hc, chat ?? ".")
         case AgentCommand.history.name: return (args["folder"] as? String).map { historyFolder($0, of: hc) != nil } ?? true
         case AgentCommand.new.name:
-            // Another folder (Act device): one this box serves here; any other the Mac's, as its
+            // Another folder (Device): one this box serves here; any other the Mac's, as its
             // windows open folders.
             if let folder = args["folder"] as? String { return tier < .device || historyFolder(folder, of: hc) != nil || !mac }
             // Its tab is the Mac window's (where it goes, its group, the chat that opened it): the
@@ -340,12 +340,20 @@ extension HostDaemon {
         return Chat.noFreer(mine.id, unreviewed: mine.unreviewed, than: theirs.id, unreviewed: theirs.unreviewed)
     }
 
-    /// Act unlimited reaches a chat at or below its own mode (`AgentChannel.drivable`).
-    /// `takesAway`: a stop, a close or a lower mode reaches a freer chat too (`AgentChannel.drivable`).
+    /// Window reaches a chat in its box window (its folder), Workspace any, each at or below its
+    /// own mode (`AgentChannel.drivable`). `takesAway`: a stop, a close or a lower mode reaches a
+    /// freer chat too (`AgentChannel.drivable`).
     private func drivable(_ target: HostChat, _ hc: HostChat, takesAway: Bool = false) -> Data? {
-        guard tier(hc) >= .drive else { return Self.failed(.notOwn, "Act limited changes only this chat.") }
+        guard tier(hc) >= .own else { return Self.failed(.tier, AgentTools.tierLine("chat.send", has: tier(hc).rawValue)) }
+        guard inReach(target, of: hc) else { return Self.failed(.tier, AgentTools.otherWindowLine(has: tier(hc).rawValue)) }
         guard takesAway || noFreer(target, than: hc) else { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }
         return nil
+    }
+
+    /// Window reaches `target`: in the caller's box window (the folder it's in); Workspace and up,
+    /// any (`AgentChannel.inReach`).
+    func inReach(_ target: HostChat, of hc: HostChat) -> Bool {
+        tier(hc) >= .drive || Self.standard(target.record.folder) == Self.standard(hc.record.folder)
     }
 
     /// A chat other than the caller's that it may drive.
@@ -358,7 +366,7 @@ extension HostDaemon {
         }
     }
 
-    /// The caller's own chat (`.` when none is named), or with Act unlimited one it drives.
+    /// The caller's own chat (`.` when none is named), or one it drives (`drivable`).
     private func changeable(_ ref: String?, _ hc: HostChat, takesAway: Bool = false, _ then: (HostChat) -> Data) -> Data {
         resolved(ref ?? ".", hc) { target in
             if target !== hc, let refused = drivable(target, hc, takesAway: takesAway) { return refused }
@@ -445,7 +453,7 @@ extension HostDaemon {
             // Another device's folder, with no Mac to reach it through.
             guard let path = historyFolder(named, of: hc) else { return Self.failed(.noWindow, Self.notConnected) }
             if Self.standard(path) != Self.standard(hc.record.folder), tier(hc) < .drive {
-                return Self.failed(.noWindow, "Past chats can be read only for this chat's own folder: other folders need Act unlimited.")
+                return Self.failed(.noWindow, "Past chats can be read only for this chat's own folder: other folders need Workspace.")
             }
             folder = path
         }
@@ -620,8 +628,8 @@ extension HostDaemon {
         guard let target = found else { return Self.failed(.noWindow, HostDaemon.notConnected) }
         // Its helper record (`ArsenalHelpers`), as the Mac's channel asks it.
         let opened = target === hc ? hc.isHelper : target.isHelper(of: hc.id)
-        if tier(hc) < .drive, !opened {
-            return Self.failed(.notOwn, target === hc ? Chat.archiveOwnerLine : Chat.archiveLimitedLine)
+        if !opened, !inReach(target, of: hc) {
+            return Self.failed(.tier, AgentTools.otherWindowLine(has: tier(hc).rawValue))
         }
         if target !== hc, !opened, !noFreer(target, than: hc) { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }
         if target === hc {
@@ -660,7 +668,7 @@ extension HostDaemon {
     // MARK: History
 
     /// A folder a history read names, as a chat on this box names one: its own (`.`, a path, or the
-    /// folder as the list shows it), or with Act unlimited another the box serves. Nil: not one of
+    /// folder as the list shows it), or with Workspace another the box serves. Nil: not one of
     /// the box's.
     func historyFolder(_ folder: String, of hc: HostChat) -> String? {
         let own = hc.record.folder
@@ -681,7 +689,7 @@ extension HostDaemon {
             guard let found = historyFolder(named, of: hc) else { return Self.failed(.noWindow, "No Kore window has that folder open.") }
             if Self.standard(found) != Self.standard(folder) {
                 guard tier(hc) >= .drive else {
-                    return Self.failed(.noWindow, "Past chats can be read only for this chat's own folder: other folders need Act unlimited.")
+                    return Self.failed(.noWindow, "Past chats can be read only for this chat's own folder: other folders need Workspace.")
                 }
                 folder = found
             }

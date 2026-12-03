@@ -223,7 +223,7 @@ struct RawLines: Step {
             environment: helloExtra.map { ["RAW_HELLO_EXTRA": $0] } ?? [:])
         try await story.until("the raw client to finish", timeout: timeout) { run.status != nil }
         let objects = AgentJSON.objects(run.output)
-        guard try check(objects, cast) else { throw StoryFailure.expectation("\(what) (got: \(run.output.prefix(800)))") }
+        guard try check(objects, cast) else { throw StoryFailure.expectation("\(what) (got: \(run.output.prefix(400)) … \(run.output.suffix(800)))") }
     }
 }
 
@@ -648,7 +648,7 @@ final class AgentChannelAll: ChatStoryline {
 
             // 9. `kore mcp`.
             KoreAs(
-                ["mcp"], a, "9. initialize, every tool, each read tool once, Act unlimited's refused at Read",
+                ["mcp"], a, "9. initialize, every tool, each read tool once, Workspace's refused at Read",
                 input: [
                     #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
                     #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -685,7 +685,7 @@ final class AgentChannelAll: ChatStoryline {
                     && text(15)?["cards"] is [Any]
                     && text(16)?["sessions"] is [Any]
                     && AgentJSON.path(replies[17], "result", "isError") as? Bool == true
-                    && ((AgentJSON.path(replies[17], "result", "content") as? [[String: Any]])?.first?["text"] as? String ?? "").hasPrefix("This needs Arsenal's Act unlimited tier; this chat has Read.")
+                    && ((AgentJSON.path(replies[17], "result", "content") as? [[String: Any]])?.first?["text"] as? String ?? "").hasPrefix("This needs Arsenal's Workspace tier; this chat has Read.")
                     && AgentJSON.path(replies[18], "error", "code") as? Int == -32601
             },
             KoreAs(
@@ -875,13 +875,13 @@ final class AgentOwnLive: Storyline {
             },
             OpenFolder(), StartChat(),
         ] + codex + [
-            Do("Arsenal on, at Act limited, as the tiers popup picks it") { story in
+            Do("Arsenal on, at Window, as the tiers popup picks it") { story in
                 let chat = try story.activeChat()
                 AgentCast.of(story).chats["a"] = chat
                 Arsenal.shared.setAllowed(true)
                 Arsenal.shared.choose(.own, chat)
             },
-            Expect("Act limited, and the socket") { story in try story.activeChat().arsenal == .own && AgentChannel.current != nil },
+            Expect("Window, and the socket") { story in try story.activeChat().arsenal == .own && AgentChannel.current != nil },
             // The socket given in the command: a CLI's shell may not have Kore's environment, and
             // `kore` would otherwise find the owner's own Kore, which it refuses.
             Send("Run this exact shell command and reply with only its output, nothing else: export KORE_AGENT_SOCKET=\(directory.appendingPathComponent(AgentChannel.socketName).path); \(link) options; \(link) rename own-live"),
@@ -928,13 +928,13 @@ final class AgentDriveLive: Storyline {
             },
             OpenFolder(), StartChat(),
         ] + (codex ? [SetMode("fullAccess")] : []) + [
-            Do("Arsenal on, at Act unlimited, as the tiers popup picks it") { story in
+            Do("Arsenal on, at Workspace, as the tiers popup picks it") { story in
                 let chat = try story.activeChat()
                 AgentCast.of(story).chats["a"] = chat
                 Arsenal.shared.setAllowed(true)
                 Arsenal.shared.choose(.drive, chat)
             },
-            Expect("Act unlimited, and the socket") { story in try story.activeChat().arsenal == .drive && AgentChannel.current != nil },
+            Expect("Workspace, and the socket") { story in try story.activeChat().arsenal == .drive && AgentChannel.current != nil },
             Send("Run this exact shell command and reply with only its output, nothing else: export KORE_AGENT_SOCKET=\(directory.appendingPathComponent(AgentChannel.socketName).path); \(link) new --model \(model) '\(ask)'"),
             AllowUntilDone(),
             Expect("a new tab in front, Arsenal off, on \(model)", found: { story in try? story.activeChat().storyTitle }) { story in

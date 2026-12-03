@@ -58,38 +58,43 @@ package struct AgentCommand: Sendable, Equatable {
     /// Its auto-compact point, as the context wheel sets it: 50, 60, 70, 80, 90 or off.
     package static let autoCompact = Self(name: "chat.autocompact", tier: .own)
     /// A chat's one reminder, set or cleared: the caller's own at any tier (Off too, `atOff`);
-    /// another it drives with Act unlimited, on another device with Act device (`remindable`).
+    /// another it drives (Window in its window, Workspace in any), on another device with Device
+    /// (`remindable`).
     package static let remind = Self(name: "chat.remind", tier: .watch)
     package static let unremind = Self(name: "chat.unremind", tier: .watch)
 
-    // Drive: the caller's window, at or below its own mode. Own's changes reach those chats too.
-    package static let new = Self(name: "chat.new", tier: .drive)
+    // Window (`own`) and up (the owner, 2026-12-04): chats at or below the caller's mode, in its
+    // window at Window, in any window at Workspace (`drive`); Device (`device`) adds what crosses
+    // devices (a file, a reminder, an archive, another folder's window). Its changes (model, mode,
+    // …) reach the same chats.
+    package static let new = Self(name: "chat.new", tier: .own)
     /// A fork of a chat it reaches, in a tab of its own: a new chat for the limits.
-    package static let fork = Self(name: "chat.fork", tier: .drive)
-    package static let send = Self(name: "chat.send", tier: .drive)
-    package static let stop = Self(name: "chat.stop", tier: .drive)
-    package static let showTab = Self(name: "tab.show", tier: .drive)
-    package static let answer = Self(name: "cards.answer", tier: .drive)
+    package static let fork = Self(name: "chat.fork", tier: .own)
+    package static let send = Self(name: "chat.send", tier: .own)
+    package static let stop = Self(name: "chat.stop", tier: .own)
+    package static let showTab = Self(name: "tab.show", tier: .own)
+    package static let answer = Self(name: "cards.answer", tier: .own)
     /// A past chat opened as History opens it: a new chat for the limits.
-    package static let open = Self(name: "chat.open", tier: .drive)
+    package static let open = Self(name: "chat.open", tier: .own)
     /// A chat closed as its tab's close closes it, named by its id only.
-    package static let close = Self(name: "chat.close", tier: .drive)
+    package static let close = Self(name: "chat.close", tier: .own)
     /// A chat archived (its tab closed first, when open) and put back in History, named by its id
-    /// only (the owner via Kore-main, 2026-12-01). Act limited: this chat and the tabs it opened;
-    /// Act unlimited: any chat at or below its mode (`AgentChannel.archiveChat`).
+    /// only (the owner via Kore-main, 2026-12-01): any chat at or below its mode, in its window
+    /// at Window, in any at Workspace (`AgentChannel.archiveChat`).
     package static let archive = Self(name: "chat.archive", tier: .own)
     package static let unarchive = Self(name: "chat.unarchive", tier: .own)
     /// A whole window closed (the owner via Kore-main, for 0.3.12), named by its name or folder:
-    /// Act limited and unlimited one all of whose tabs the caller opened (or none), Act device any,
+    /// Window and Workspace one all of whose tabs the caller opened (or none), Device any,
     /// a box's too; refused while anything in it would be lost; never the caller's own or the last
     /// (`AgentChannel.closeWindow`).
     package static let closeWindow = Self(name: "window.close", tier: .own)
-    /// Chat to chat (the owner, 2026-11-17): a question to another Act unlimited chat, queued as its
-    /// next message; that chat's answer to one; a file from another open folder into the inbox.
-    package static let ask = Self(name: "chat.ask", tier: .drive)
-    package static let reply = Self(name: "chat.reply", tier: .drive)
-    package static let fetch = Self(name: "file.fetch", tier: .drive)
-    /// The caller's window's tabs and groups arranged: layout only, so Act limited's
+    /// Chat to chat (the owner, 2026-11-17): a question to another chat at Window or above in its
+    /// window (Workspace for another window's), queued as its next message; that chat's answer to
+    /// one; a file from an open folder into the inbox (Window: its window's folder).
+    package static let ask = Self(name: "chat.ask", tier: .own)
+    package static let reply = Self(name: "chat.reply", tier: .own)
+    package static let fetch = Self(name: "file.fetch", tier: .own)
+    /// The caller's window's tabs and groups arranged: layout only, so Window's
     /// (the owner via Kore-main, 2026-11-24).
     package static let arrange = Self(name: "tabs.arrange", tier: .own)
 
@@ -158,9 +163,9 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     /// Rows to read (`tx.read`, `tx.follow`), and the row to read back from.
     package var last: Int?
     package var before: String?
-    /// `history.list` and `chat.open`: the folder asked for: the caller's own chat's, or with Act
-    /// unlimited any folder a Kore window on this Mac has open. `chat.new`: another folder's
-    /// window, opened if none is (Act device).
+    /// `history.list` and `chat.open`: the folder asked for: the caller's own chat's, or with Workspace
+    /// any folder a Kore window on this Mac has open. `chat.new`: another folder's
+    /// window, opened if none is (Device).
     package var folder: String?
     package var query: String?
     package var archived: Bool?
@@ -182,7 +187,7 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var deny: Bool?
     /// `cards.answer`: a permission card allowed once (a caller at Auto or above).
     package var allow: Bool?
-    /// `cards.answer`: Always allow on an Auto-asks card (a caller at Auto or above, Act unlimited).
+    /// `cards.answer`: Always allow on an Auto-asks card (a caller at Auto or above, Workspace).
     package var always: Bool?
     /// `chat.fork`: the user message to fork from (its row id, or its text or a part only it
     /// has); none forks at the end. `chat.wait`: seconds to wait, 300 at most.

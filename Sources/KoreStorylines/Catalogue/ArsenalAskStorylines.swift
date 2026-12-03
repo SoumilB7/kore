@@ -8,7 +8,7 @@ import src
 /// answer that only b's agent reads. While b answers it asks no one (one hop). b answers with a
 /// file from its folder; a's wait gets the answer and the file in a's `.kore/inbox/`, and both
 /// chats show one quiet line. a fetches a file the same way (a taken name gets " 2"); a secret,
-/// a folder no window has, a title, and a chat below Act unlimited are refused with a line.
+/// a folder no window has, a title, and a chat below Window are refused with a line.
 final class ArsenalAsk: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -71,18 +71,18 @@ final class ArsenalAsk: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
         ] + full("a") + [
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             CastChat("b"), SendTo("b", "hello"), TurnsDone("b", 1),
         ] + full("b") + [
             // Refused, each with a line in a's chat.
-            As(role: "a", arguments: ["ask", "{b}", question], what: "b below Act unlimited") { status, out in status == 1 && out.contains("isn't Act unlimited") },
-            Do("b at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("b")) },
+            As(role: "a", arguments: ["ask", "{b}", question], what: "b below Window") { status, out in status == 1 && out.contains("isn't at Window or above") },
+            Do("b at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("b")) },
             As(role: "a", arguments: ["ask", "hello", question], what: "by a title (both chats have it)") { status, out in
                 status == 1 && out.contains("never a title")
             },
             As(role: "a", arguments: ["ask", ".", question], what: "itself") { status, out in status == 1 && out.contains("doesn't ask itself") },
             rows("a", "a's lines say why") { rows in
-                rows.contains { $0.kind == "notice" && $0.text.hasPrefix("⊘ Not asked:") && $0.text.contains("isn't Act unlimited") }
+                rows.contains { $0.kind == "notice" && $0.text.hasPrefix("⊘ Not asked:") && $0.text.contains("isn't at Window or above") }
                     && rows.contains { $0.kind == "notice" && $0.text.contains("never a title") }
             },
 

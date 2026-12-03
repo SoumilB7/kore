@@ -43,14 +43,14 @@ struct ArsenalMemoryTests {
         #expect((reread.array(forKey: ArsenalMemory.defaultsKey) as? [[String]])?.contains(["claude:s2", "own"]) == true)
     }
 
-    /// Act device, the top tier, is kept and read back as itself, by its wire id.
-    @Test func actDeviceIsKeptAsItself() {
+    /// Device, the top tier, is kept and read back as itself, by its wire id.
+    @Test func deviceIsKeptAsItself() {
         Self.fresh()
         ArsenalMemory.keep(.device, under: "codex:s3")
         #expect(ArsenalMemory.tier(key: "codex:s3") == .device)
         let reread = UserDefaults(suiteName: "arsenal-memory-tests")!
         #expect((reread.array(forKey: ArsenalMemory.defaultsKey) as? [[String]])?.contains(["codex:s3", "device"]) == true)
-        #expect(ArsenalTier.device.title == "Act device" && ArsenalTier.device.built)
+        #expect(ArsenalTier.device.title == "Device" && ArsenalTier.device.built)
         #expect(ArsenalTier.allCases.filter(\.built) == [.watch, .own, .drive, .device])
     }
 
@@ -73,7 +73,7 @@ struct ArsenalMemoryTests {
     /// it ends its own line: it can't run into what the user typed.
     @Test func claudesNoteEndsItsOwnLine() {
         Self.fresh()
-        let note = KoreReach.note(tier: "Act unlimited", chat: "1a2b3c4d")
+        let note = KoreReach.note(tier: "Workspace", chat: "1a2b3c4d")
         let blocks = [ClaudeBackend.noteBlock(note), .object(["type": "text", "text": .string("how long will it take?")])]
         let joined = blocks.compactMap { $0["text"]?.string }.joined()
         #expect(joined == note + "\n\nhow long will it take?")

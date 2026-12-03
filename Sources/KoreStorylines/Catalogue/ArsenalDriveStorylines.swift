@@ -7,7 +7,8 @@ import src
 /// first message, as a person opens one, at a mode no freer than the caller's; another chat is
 /// sent to, brought to the front, changed, stopped, its question answered and its approval denied.
 /// Nothing freer than the caller, nothing of its own chat's from inside its turn, no mode raised,
-/// approving stays the user's, and Drive's limits hold. Off, none of it.
+/// approving stays the user's, and Drive's limits hold. All of it at Window, in a's own window.
+/// Off, none of it.
 final class ArsenalDrive: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -85,10 +86,9 @@ final class ArsenalDrive: ChatStoryline {
             SendTo("a", "hello"), TurnsDone("a", 1),
             Do("a in \(codex ? "Full access" : "Manual")") { story in try AgentCast.of(story).chat("a").storySetMode(codex ? "fullAccess" : "default") },
             Key(.cmdOption("k")),
-            PickTier(role: "a", title: "Act limited"),
-            KoreAs(["new", "hi"], a, "Act limited can't open a chat", status: 5, says: "doesn't cover that"),
-            PickTier(role: "a", title: "Act unlimited"),
-            role("a", "Act unlimited") { $0.arsenal == .drive },
+            // Window: all of it, in a's own window (the owner, 2026-12-04).
+            PickTier(role: "a", title: "Window"),
+            role("a", "Window") { $0.arsenal == .own },
 
             // A new chat, as a person opens one: its own tab, in front, its message sent with who sent
             // it, its Arsenal off, its mode no freer than a's.

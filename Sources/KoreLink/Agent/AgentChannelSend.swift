@@ -140,7 +140,7 @@ extension AgentChannel {
                 past = await window.arsenalPast(fresh: true)
                 found = AgentRefs.resolvePast(ref, sessions: past.map { (id: $0.id, title: $0.title, archived: $0.archived) })
             }
-            guard let self, let client, AgentChannel.current === self, self.tier(client) >= .drive else { return }
+            guard let self, let client, AgentChannel.current === self, self.tier(client) >= .own else { return }
             let summary: SessionSummary
             switch found {
             case .none:
@@ -175,7 +175,7 @@ extension AgentChannel {
         let first = waking[key] == nil
         guard let own = callerChat(client) else { return fail(client, id, .noWindow, "This chat closed.") }
         waking[key, default: []].append { [weak self, weak client] result in
-            guard let self, let client, AgentChannel.current === self, self.tier(client) >= .drive else { return }
+            guard let self, let client, AgentChannel.current === self, self.tier(client) >= .own else { return }
             switch result {
             case .failure(let refusal):
                 self.fail(client, id, .refused, refusal.message)

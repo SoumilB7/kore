@@ -19,7 +19,7 @@ package struct ArsenalCloseHold: Equatable, Sendable {
     /// A box chat whose box isn't reachable: the box would keep it open, with no tab here.
     package var boxAway = false
     /// Its window's last tab, in a window the caller may not close (one with a tab it didn't open,
-    /// below Act device): the user's ⌘W there closes the window, which stays theirs.
+    /// below Device): the user's ⌘W there closes the window, which stays theirs.
     package var lastTab = false
 
     package init() {}

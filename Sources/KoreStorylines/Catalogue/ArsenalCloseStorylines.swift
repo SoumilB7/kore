@@ -5,7 +5,7 @@ import KoreLink
 import KoreUI
 import src
 
-/// Act unlimited closes a chat as its tab's close does (`kore_close`, the owner, 2026-11-17): a past
+/// Workspace closes a chat as its tab's close does (`kore_close`, the owner, 2026-11-17): a past
 /// chat opened, then closed by its short id, is gone from the tabs and back in History. A title
 /// never closes one, even the only chat with it: refused with the ids to pick from. A chat never
 /// closes itself.
@@ -76,7 +76,7 @@ final class ArsenalClose: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
         ] + (codex ? [Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") }] : []) + [
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
 
             // b: a chat said something in, then closed by the user: a past chat of the folder.
             CastChat("b"), SendTo("b", "plans"), TurnsDone("b", 1),
@@ -173,7 +173,7 @@ final class ArsenalCloseTimeOrdered: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
             Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") },
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             Do("Codex's sessions from here: UUIDv7s from one millisecond") { _ in ScriptedWorld.shared.timeOrderedCodex = true },
         ]
         for (n, name) in names.enumerated() {

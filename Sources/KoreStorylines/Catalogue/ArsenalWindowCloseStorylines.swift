@@ -4,10 +4,10 @@ import KoreLink
 import KoreUI
 import src
 
-/// Arsenal closes windows (the owner via Kore-main, for 0.3.12). A chat at Act device opens a helper
-/// in another folder's window; the helper does its work; at Act unlimited the chat closes it by its
+/// Arsenal closes windows (the owner via Kore-main, for 0.3.12). A chat at Device opens a helper
+/// in another folder's window; the helper does its work; at Workspace the chat closes it by its
 /// short id, and the window, all the chat's own, goes with its last tab. A window the owner opened
-/// stays theirs below Act device: its last tab's close and `kore window close` are refused, and it
+/// stays theirs below Device: its last tab's close and `kore window close` are refused, and it
 /// stays open.
 final class ArsenalWindowClose: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
@@ -92,7 +92,7 @@ final class ArsenalWindowClose: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
         ] + (codex ? [Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") }] : []) + [
-            Do("a at Act device, the helper's folder made") { story in
+            Do("a at Device, the helper's folder made") { story in
                 Arsenal.shared.choose(.device, try AgentCast.of(story).chat("a"))
                 AgentCast.of(story).otherFolder = try Self.folder(story, "helper").standardizedFileURL.path
             },
@@ -103,8 +103,8 @@ final class ArsenalWindowClose: ChatStoryline {
             KoreAs(["send", "{h}", "do the work"], a, "the helper's work") { status, _, _ in status == 0 },
             Answered(role: "h"),
 
-            // Its work done: closed at Act unlimited, and the window, all a's, goes with its last tab.
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            // Its work done: closed at Workspace, and the window, all a's, goes with its last tab.
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             KoreAs(["close", "{h}"], a, "the helper closed, its window with it") { status, out, _ in
                 status == 0 && out.contains("its window's last tab") && out.contains("window.")
             },
@@ -112,7 +112,7 @@ final class ArsenalWindowClose: ChatStoryline {
                 AgentCast.of(story).otherFolder.map { Self.window($0) == nil } ?? false
             },
 
-            // The owner's window: theirs below Act device.
+            // The owner's window: theirs below Device.
             OwnersWindow(),
             KoreAs(["close", "{u}"], a, "the owner's last tab: refused", status: 1, says: "in a window this chat didn't open all of"),
             KoreAs(["window", "close", "{d.folder}"], a, "the owner's window: refused", status: 5, says: "tabs this chat didn't open"),

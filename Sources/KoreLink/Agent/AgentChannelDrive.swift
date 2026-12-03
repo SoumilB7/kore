@@ -64,7 +64,7 @@ extension AgentChannel {
     // MARK: Windows
 
     /// Why this caller may not close `window` whole (the owner via Kore-main, for 0.3.12): never
-    /// its own window or the last one; below Act device only one all of whose tabs it opened (none
+    /// its own window or the last one; below Device only one all of whose tabs it opened (none
     /// the user's or another chat's, or no tabs at all), and never a box's. Nil: it may, once
     /// nothing in it would be lost (`Workspace.arsenalCloseWindow`). A last tab's close and archive
     /// take the window with it on the same rule.
@@ -123,9 +123,9 @@ extension AgentChannel {
     /// `chat.archive` / `chat.unarchive` (the owner via Kore-main, 2026-12-01), by id only, never a
     /// title. Archive: an open chat's tab closes as kore_close closes it, then History archives it;
     /// a past chat (this chat's window's History) is archived there. Unarchive: back in History, not
-    /// opened. Act limited: this chat (once its turn ends; never the user's own) and the open tabs
-    /// it opened, and puts back what it archived; Act unlimited: any chat at or below its mode, the
-    /// user's own too. Another device's chat needs Act device.
+    /// opened. Window: any chat in its window at or below its mode, the user's own too (this chat
+    /// once its turn ends), and its window's History; Workspace: in any window. Another device's
+    /// chat needs Device.
     func archiveChat(_ args: AgentArgs, _ client: Client, _ id: String, on: Bool) -> String? {
         guard let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 128 else {
             fail(client, id, .noChat, "Name the chat by its id: its short id (kore ls), its full id, or a past chat's (kore history).")
@@ -169,9 +169,6 @@ extension AgentChannel {
                 _ = self.archiveOpen(chat, own, client, id)
                 return
             }
-            if self.tier(client) < .drive, on || !own.arsenalArchived.contains(session.id) {
-                return self.fail(client, id, .notOwn, on ? Chat.archiveLimitedLine : Chat.unarchiveLimitedLine)
-            }
             let result = on ? await home.arsenalArchive(past: session) : await home.arsenalUnarchive(session)
             guard AgentChannel.current === self else { return }
             switch result {
@@ -185,15 +182,15 @@ extension AgentChannel {
         return nil
     }
 
-    /// An open chat archived: the caller's own once its turn ends, one it opened at Act limited,
-    /// any other it drives (no freer than it) at Act unlimited.
+    /// An open chat archived: the caller's own once its turn ends, one it opened, any other it
+    /// drives (no freer than it): in its window at Window, in any at Workspace.
     private func archiveOpen(_ chat: Chat, _ own: Chat, _ client: Client, _ id: String) -> String? {
         let chatId = chat.id.uuidString
         // Itself: an agent opened it (else it's the user's); another: this chat opened it.
         let opened = chat === own ? own.isHelper : chat.isHelper(of: Workspace.openerKey(own))
-        // The user's own chat (no agent opened it, or the user took it over), or one another chat opened.
-        if !opened, tier(client) < .drive {
-            fail(client, id, .notOwn, chat === own ? Chat.archiveOwnerLine : Chat.archiveLimitedLine)
+        // Another window's: Workspace's.
+        if !opened, !inReach(chat, of: own, client) {
+            fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return chatId
         }
         if chat !== own, !opened, !chat.noFreer(than: own) {
@@ -233,7 +230,7 @@ extension AgentChannel {
 
     /// A new chat in the caller's window, in front, at or below its mode; its first message, if given.
     /// A chat on a box opens it on that box, or with `place` `mac` in a window on this Mac; with
-    /// `folder` (Act device), in that folder's window. `silent`: the tab in front stays.
+    /// `folder` (Device), in that folder's window. `silent`: the tab in front stays.
     func newChat(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         guard let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }), let home = AgentReads.workspace(of: own) else {
             fail(client, id, .noWindow, "Only a chat in Kore opens chats, in its own window.")
@@ -319,11 +316,6 @@ extension AgentChannel {
         let tabs = args.tabs ?? []
         guard tabs.allSatisfy({ $0.utf8.count <= 64 }), [args.group, args.to, args.name].allSatisfy({ ($0 ?? "").utf8.count <= 256 }) else {
             fail(client, id, .invalid, "Tab ids, group names and places are short.")
-            return own.id.uuidString
-        }
-        // Showing brings a window forward: kore_show_tab's job, and its tier.
-        if args.show == true, tier(client) < .drive {
-            fail(client, id, .tier, AgentChannel.message(.tier))
             return own.id.uuidString
         }
         let ask = ArsenalArrange(
@@ -484,7 +476,7 @@ extension AgentChannel {
         Task { @MainActor [weak self, weak client] in
             let start = across == nil ? await chat.arsenalForkStart(at: at) : nil
             // Its access, its reach and the limits again, after the wait for the CLI.
-            guard let self, let client, AgentChannel.current === self, self.tier(client) >= .drive else { return }
+            guard let self, let client, AgentChannel.current === self, self.tier(client) >= .own else { return }
             guard let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }), chat === own || chat.noFreer(than: own),
                 let window = AgentReads.workspace(of: chat)
             else {
@@ -495,7 +487,7 @@ extension AgentChannel {
             let opened: Result<Chat, ArsenalRefusal>
             if let across {
                 opened = await window.arsenalForkAcross(chat, to: across, model: args.model, under: own)
-                guard AgentChannel.current === self, self.tier(client) >= .drive else { return }
+                guard AgentChannel.current === self, self.tier(client) >= .own else { return }
             } else {
                 switch start {
                 case .failure(let refusal): opened = .failure(refusal)

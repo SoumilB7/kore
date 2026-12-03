@@ -10,9 +10,8 @@ import Foundation
 ///
 /// Each rule asks it here:
 /// - any opener (`isHelper`): its deletes and overwrites ask the owner first (`HelperFileGuard`);
-///   a chat archives itself at Act limited only as a helper;
 /// - this caller as its opener (`isHelper(of:)`): the helper's ground rule in front of what the
-///   caller sends it (`HelperRule`); Act limited's archive and window close, and where its next
+///   caller sends it (`HelperRule`); its archive and window close, and where its next
 ///   tab opens; a rollback of the turns it was opened in takes it back (`opened(by:in:)`).
 ///
 /// A caller names itself by its opener key: `Workspace.openerKey` on the Mac, its box chat id on

@@ -11,8 +11,8 @@ import Testing
 @testable import KoreUI
 
 /// Arsenal closes windows (the owner via Kore-main, for 0.3.12): `window.close`, and a close or an
-/// archive of a window's last tab, which takes the window with it. Act limited and Act unlimited: a
-/// window whose tabs the caller all opened (or none); Act device: any, a box's too. Refused while
+/// archive of a window's last tab, which takes the window with it. Window and Workspace: a
+/// window whose tabs the caller all opened (or none); Device: any, a box's too. Refused while
 /// anything in it would be lost; never the caller's own window or Kore's last.
 extension AgentChannelTests {
     @MainActor
@@ -79,7 +79,7 @@ extension AgentChannelTests {
         // MARK: A last tab takes its window
 
         /// A helper alone in another folder's window, closed or archived when done: the window goes
-        /// with it, from Act limited up (archive) and Act unlimited up (close).
+        /// with it, from Window up (archive) and Workspace up (close).
         @Test(arguments: ["claude", "codex"]) func aHelpersWindowGoesWithItsLastTab(cli: String) async throws {
             for (tier, command) in [(AgentTier.own, "chat.archive"), (.drive, "chat.archive"), (.drive, "chat.close"), (.device, "chat.close")] {
                 let (rig, done) = try rig(cli, tier: tier)
@@ -93,9 +93,9 @@ extension AgentChannelTests {
             }
         }
 
-        /// The window has a tab the user opened: below Act device its last-tab close is refused
-        /// and the window stays; at Act device it closes.
-        @Test(arguments: ["claude", "codex"]) func aWindowWithTheUsersTabIsTheirsBelowActDevice(cli: String) async throws {
+        /// The window has a tab the user opened: below Device its last-tab close is refused
+        /// and the window stays; at Device it closes.
+        @Test(arguments: ["claude", "codex"]) func aWindowWithTheUsersTabIsTheirsBelowDevice(cli: String) async throws {
             for tier in [AgentTier.drive, .device] {
                 let (rig, done) = try rig(cli, tier: tier)
                 defer { done() }
@@ -151,7 +151,7 @@ extension AgentChannelTests {
                 #expect(!others.ok && others.code == "not_own", "\(tier): \(others)")
                 #expect(!mixed.isClosed && !another.isClosed)
             }
-            // Act device: any window on this Mac.
+            // Device: any window on this Mac.
             let (rig, done) = try rig(cli, tier: .device)
             defer { done() }
             let theirs = try window(rig, "theirs")
@@ -161,8 +161,8 @@ extension AgentChannelTests {
             #expect(said.ok && gone, "\(said)")
         }
 
-        /// A box's window: Act device's only (whoever opened its tabs), as another device's chats are.
-        @Test func aBoxsWindowNeedsActDevice() async throws {
+        /// A box's window: Device's only (whoever opened its tabs), as another device's chats are.
+        @Test func aBoxsWindowNeedsDevice() async throws {
             for tier in [AgentTier.own, .drive, .device] {
                 let (rig, done) = try rig("claude", tier: tier)
                 defer { done() }
@@ -179,7 +179,7 @@ extension AgentChannelTests {
                     let gone = await until { workspace.isClosed }
                     #expect(said.ok && gone, "\(said)")
                 } else {
-                    #expect(!said.ok && said.code == "tier" && said.message.hasPrefix("A box's window needs Arsenal's Act device tier"), "\(tier): \(said)")
+                    #expect(!said.ok && said.code == "tier" && said.message.hasPrefix("A box's window needs Arsenal's Device tier"), "\(tier): \(said)")
                 }
             }
         }

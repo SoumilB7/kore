@@ -40,7 +40,7 @@ extension AgentChannelTests {
         func chat(_ rig: Rig, short: String?) throws -> Chat { try #require(rig.tabs.first { AgentReads.short($0.id.uuidString) == short }) }
 
         /// One record says who is a helper, and whose (`ArsenalHelpers`): any opener for the delete
-        /// guard, this caller for the ground rule and Act limited's rights, a turn for a rollback.
+        /// guard, this caller for the ground rule and Window's rights, a turn for a rollback.
         @Test func oneRecordSaysWhoIsAHelperAndWhose() {
             let opened = ArsenalOpener(by: "k-lead", turn: "t1")
             #expect(ArsenalHelpers.isHelper(opened) && !ArsenalHelpers.isHelper(nil))

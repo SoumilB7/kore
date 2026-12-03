@@ -3,18 +3,21 @@ import SwiftUI
 
 extension Theme {
     enum Arsenal {
-        /// Tiers follow the mode ladder: deeper blue as a tier does more.
+        /// Each tier its own blue, deeper as it reaches further (the owner, 2026-12-04,
+        /// `z-docs/design/arsenal-tier-blues.html`): everything that shows a chat's Arsenal (its
+        /// CLI logo on the tab and in History, its working spinner and prompt mark, the top-row
+        /// bolt, the tiers popup) takes its tier's.
         static let watch = Blue.b200
-        static let own = Blue.b400
-        /// A chat's CLI logo while it has Arsenal on, whatever the tier: which chats have it, at a glance.
-        static let mark = Blue.b300
+        static let own = Blue.b300
+        static let drive = Blue.b400
+        static let device = Blue.royal
 
         static func color(_ tier: ArsenalTier) -> Color {
             switch tier {
             case .watch: watch
             case .own: own
-            case .drive: mark
-            case .device: Blue.b500
+            case .drive: drive
+            case .device: device
             case .full: Theme.warning
             }
         }

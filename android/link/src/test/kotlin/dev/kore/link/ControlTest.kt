@@ -36,6 +36,6 @@ class ControlTest {
         assertEquals(true, Control.arsenalRaises(null, "watch"))
         assertEquals(true, Control.arsenalRaises("drive", "device"))
         assertEquals(false, Control.arsenalRaises("device", "drive"))
-        assertEquals("Act device", Control.arsenalName("device"))
+        assertEquals("Device", Control.arsenalName("device"))
     }
 }

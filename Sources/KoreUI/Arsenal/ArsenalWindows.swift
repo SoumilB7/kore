@@ -4,7 +4,7 @@ import KoreCore
 import LinkProtocol
 import src
 
-/// Another folder's window for an agent's new chat (`kore new --folder`, Act device): the open one,
+/// Another folder's window for an agent's new chat (`kore new --folder`, Device): the open one,
 /// or one opened for it, in front or quietly (`--silent`: behind, not key, Kore not activated).
 /// Each way a window is opened, raised or a box is checked is a seam, so tests see what happened.
 @MainActor

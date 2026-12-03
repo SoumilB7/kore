@@ -6,7 +6,7 @@ import LinkProtocol
 /// Kore window has open, on this Mac or a box, into the asker's `.kore/inbox/`, through the carry
 /// engine (`FileCarry`), as Paste carries one. Copies only, `cap` at most, never a path that looks
 /// like a secret. A file on another device than the asker's (box to Mac, Mac to box, box to box)
-/// needs Act device (the owner, 2026-11-20): `acrossDevices`.
+/// needs Device (the owner, 2026-11-20): `acrossDevices`.
 package enum ArsenalFetch {
     package static let cap: Int64 = 50 * 1024 * 1024
     /// Inside the asker's folder.
@@ -27,7 +27,7 @@ package enum ArsenalFetch {
             switch self {
             case .secret(let name): "\(name) looks like a secret"
             case .outside(let path, let device): "\(path) is outside \(device)'s open folders"
-            case .otherDevice: "a file on another device needs Arsenal's Act device tier"
+            case .otherDevice: "a file on another device needs Arsenal's Device tier"
             case .noDevice(let name): "no open box is named \(name)"
             case .missing(let path): "\(path) isn't there"
             case .folder(let path): "\(path) is a folder: fetch takes one file"

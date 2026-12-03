@@ -27,8 +27,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   stopped and why; the chat is told on its next message. Your own Kore terminals are covered;
   Docker containers are only named. A box guards itself the same way through kore-host, and the
   Mac only shows what the box reports. A normal heavy build is never stopped.
-- Arsenal can close windows (`kore_close_window`, `kore window close <name|folder>`). At Act device
-  a chat can close any window, on this Mac or a box. At Act limited and unlimited it can close a
+- Arsenal can close windows (`kore_close_window`, `kore window close <name|folder>`). At Device
+  a chat can close any window, on this Mac or a box. At Window and Workspace it can close a
   window whose tabs it opened, and closing or archiving the last of them takes the window with it.
   A window isn't closed while any chat in it works, a card waits, or a draft, file or terminal
   would be lost, and never the chat's own window or Kore's last.
@@ -36,6 +36,17 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   its last change, counted as you watch; a box counts its own.
 
 ### Changed
+- Arsenal's tiers are now Read, Window, Workspace and Device. Window does everything in its own
+  window: opens, forks and starts chats, sends (queued or now), stops, closes, opens from History,
+  archives and unarchives; changes other chats' model, effort, mode, compaction and Allow commands
+  in Plan; asks and replies between chats in the window; answers cards; fetches from its window's
+  folder; shows tabs and arranges them. Workspace does the same in every window, and Device across
+  your devices. Every mode rule stays: a chat reaches only chats no freer than itself. Chats keep
+  the tier they had, under its new name.
+- Each Arsenal tier has its own blue, on the chat's logo, its working spinner and ">_", and the
+  Arsenal button: lighter for Read, deeper as a tier reaches further, a royal blue for Device.
+- A chat can fold or open any tab group in its window, yours too (`kore_arrange`, `kore group
+  fold|open`); renaming, ungrouping or moving your groups still needs your ask.
 - Rename fields open with the name selected, so typing replaces it; a file's extension is left out
   of the selection.
 - "Allow commands while planning" follows Auto's rails: commands Auto would stop for still raise
@@ -106,9 +117,9 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 
 ### Added
 - Arsenal: a chat can archive and unarchive chats (`kore_archive`, `kore_unarchive`, and
-  `kore archive [--undo]` in a terminal). At Act limited it can archive itself and the chats it
-  opened. At Act unlimited it can archive any chat, by id, whose mode is no freer than its own, and a
-  chat on another device needs Act device. A chat that's working, waiting on a card, or holding an
+  `kore archive [--undo]` in a terminal). At Window it can archive itself and the chats it
+  opened. At Workspace it can archive any chat, by id, whose mode is no freer than its own, and a
+  chat on another device needs Device. A chat that's working, waiting on a card, or holding an
   unsent draft or unsent files isn't archived.
 
 ### Changed
@@ -164,8 +175,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   sends it your message asking it to set its own reminder.
 - Arsenal: a chat can set, list and clear reminders (`kore_remind`, `kore_reminders`,
   `kore_remind_clear`, and `kore remind` in a terminal). Its own reminder works at any Arsenal
-  level, Off included. Another chat's needs Act unlimited, and a chat on another device needs Act
-  device. One reminder per chat; a reminder you set yourself is never replaced.
+  level, Off included. Another chat's needs Workspace, and a chat on another device needs Device
+  . One reminder per chat; a reminder you set yourself is never replaced.
 - Arsenal: when a chat finishes the turn another chat's message started, and that message was
   the last one sent to it, the chat that sent it is told: done, stopped, waiting on a card, or its
   CLI ended. The sender can turn this off per message.
@@ -397,7 +408,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ### Added
 - Shift-click selects a run of tabs, Cmd-click picks single ones; right-click groups them ("Group
   N Tabs", "Add N Tabs to Group"), closes them (Cmd-W, Cmd-Shift-T brings all back) or drags them together.
-- `kore new --folder <path>` (Arsenal's Act device tier) opens a chat in another folder or box folder,
+- `kore new --folder <path>` (Arsenal's Device tier) opens a chat in another folder or box folder,
   and `--silent` opens or wakes a chat without moving your focus; the chat picks which from what you asked.
 - Chats with Arsenal on show their CLI logo, working spinner and terminal cue in Arsenal's blue.
 - Claude chats have Full access, as Codex chats do: edits and every command without asking (Claude's
@@ -481,7 +492,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ## [0.3.5] - 2026-11-21
 
 ### Added
-- Arsenal has an Act device tier: a chat can fetch files from another of your devices.
+- Arsenal has a Device tier: a chat can fetch files from another of your devices.
 - A box answers its own chats' Arsenal calls, without the Mac; the tier is kept on both sides.
 - Phone: create a folder on a box from New → Window, open History from +, upload files to box
   chats, and see their images, diffs and earlier messages.
@@ -489,7 +500,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 - ⌘+ and ⌘− scale the whole window, file explorer included.
 - `kore send` reaches a closed chat in its folder: it reopens the chat, then sends.
 - Arsenal can answer another chat's Auto asks card: Run once or Always allow, from a chat at Auto
-  with Act unlimited or above. Removing the working folder, a home or system path stays yours.
+  with Workspace or above. Removing the working folder, a home or system path stays yours.
 
 ### Changed
 - Allowing a command on the phone is a plain tap; the fingerprint is only for raising a mode
@@ -564,7 +575,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   is the Mac's copy deleted. Nothing is run on a login while two copies exist.
 - The same login on your Mac and a box shows an amber point, with Keep here or Keep on the box.
   The copy that refreshed last is kept.
-- Arsenal: at Act unlimited, a chat can ask another chat a question and get its reply, or fetch a
+- Arsenal: at Workspace, a chat can ask another chat a question and get its reply, or fetch a
   file from it, without you in between. Asks and fetches are rate-limited, and secret files are
   refused.
 - Phone: a new look across every screen, with landscape and accessibility support. A chat's background

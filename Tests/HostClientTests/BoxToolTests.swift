@@ -77,7 +77,7 @@ struct BoxToolTests {
         var tier: String? = "own"
         backend.arsenal = { tier }
         try await backend.start()
-        let note = KoreReach.note(tier: "Act limited", chat: "abcd1234")
+        let note = KoreReach.note(tier: "Window", chat: "abcd1234")
         backend.noteNextTurn(note)
 
         async let first = backend.send("hi", files: [], queued: nil, id: "m1")

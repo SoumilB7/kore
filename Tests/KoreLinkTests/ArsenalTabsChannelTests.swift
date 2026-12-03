@@ -11,7 +11,7 @@ import Testing
 @testable import KoreUI
 
 /// Tab groups and the window view over the agent channel (the owner via Kore-main, 2026-11-24):
-/// `group` on new chats, `chats.list`'s windows, `tabs.arrange` at Act limited, from a Claude
+/// `group` on new chats, `chats.list`'s windows, `tabs.arrange` at Window, from a Claude
 /// chat and a Codex one alike; and what they cost an agent's context.
 extension AgentChannelTests {
     @MainActor
@@ -63,7 +63,7 @@ extension AgentChannelTests {
             #expect(rig.home.tabGroups.isEmpty && rig.home.tabs.count == 3, "groups empty \(rig.home.tabGroups.isEmpty), \(NewFolderSilentTests.state(rig.home, nil))")
         }
 
-        @Test func arrangingIsActLimitedAndGroupingANewChatStaysActUnlimited() async throws {
+        @Test func arrangingNewChatsAndShowingAreWindows() async throws {
             let (rig, done) = try rig("claude", tier: .watch)
             defer { done() }
             let read = try await call(rig, "tabs.arrange", ["tabs": ["."], "to": "end"])
@@ -72,14 +72,15 @@ extension AgentChannelTests {
             let own = try await call(rig, "tabs.arrange", ["tabs": [AgentReads.short(rig.caller.id.uuidString)], "group": "Mine"])
             #expect(own.ok && own.message.contains("[Mine: *"), "\(own.message)")
             let new = try await call(rig, "chat.new", ["group": "Mine"])
-            #expect(!new.ok)
-            // Showing a tab brings a window forward: kore_show_tab's job, at its tier (Act unlimited).
+            #expect(new.ok, "\(new.message)")
+            #expect(rig.home.tabGroups.groups.first { $0.name == "Mine" }.map { rig.home.members(of: $0.id).count } == 2)
+            // Showing a tab of its window: Window's too.
             let shown = try await call(rig, "tabs.arrange", ["tabs": [AgentReads.short(rig.caller.id.uuidString)], "show": true])
-            #expect(!shown.ok && shown.message == AgentChannel.message(.tier), "\(shown.message)")
+            #expect(shown.ok, "\(shown.message)")
             #expect(AgentTools.tierNeeded("tabs.arrange") == "own" && AgentCommand.arrange.tier == .own)
         }
 
-        /// The user's own group folds and opens at Act limited with no ask (the owner, 2026-12-04),
+        /// The user's own group folds and opens at Window with no ask (the owner, 2026-12-04),
         /// through the call a box chat makes too; renaming it still needs one.
         @Test(arguments: ["claude", "codex"]) func theUsersGroupFoldsAndOpensWithNoAsk(cli: String) async throws {
             let (rig, done) = try rig(cli, tier: .own)

@@ -38,7 +38,7 @@ final class ArsenalSlash: ChatStoryline {
             Do("a in \(codex ? "Full access" : "Edit automatically")") { story in
                 try AgentCast.of(story).chat("a").storySetMode(codex ? "fullAccess" : "acceptEdits")
             },
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             CastChat("b"), SendTo("b", "hello"), TurnsDone("b", 1),
             KoreAs(["send", "{b}", "/permissions"], a, "a permission command: the user's", status: 1, says: "Only you run /permissions"),
             KoreAs(["send", "{b}", "/config"], a, "a settings one", status: 1, says: "Only you run /config"),

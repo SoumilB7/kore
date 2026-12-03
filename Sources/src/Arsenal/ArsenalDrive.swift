@@ -163,9 +163,9 @@ extension Chat {
     /// question in order; `deny`, which any card takes; or `allow`, a permission card allowed once,
     /// by a caller at Auto or above (one whose own mode lets its CLI run commands without asking
     /// first), in a chat it reaches (the owner, 2026-11-15); an Auto-asks card run once or Always
-    /// allowed with Act unlimited or above too (`arsenalRunAutoAsk`). Never another card's Always
+    /// allowed with Window or above too (`arsenalRunAutoAsk`). Never another card's Always
     /// allow, a plan, a sign-in or a secret question: those stay the user's.
-    /// Held cross-session messages let in by another chat's agent at Act unlimited (the owner,
+    /// Held cross-session messages let in by another chat's agent at Window or above (the owner,
     /// 2026-11-18: ask here, answer there): never by a chat whose own message is held there, and
     /// never a hold a flag can't lift. The chat's line says who let them in.
     package func arsenalLetIn(_ card: Approval, senders: [Approval.HeldSender], by caller: Chat?) -> Result<String, ArsenalRefusal> {
@@ -260,12 +260,13 @@ extension Chat {
         return ArsenalRefusal(startedLine)
     }
 
-    /// The lowest tier that runs a command Auto asks about for another chat (the owner, 2026-11-21).
-    package static let autoAskFloor = ArsenalTier.drive
+    /// The lowest tier that runs a command Auto asks about for another chat (the owner, 2026-11-21;
+    /// Window since 2026-12-04, in its window: the channel's reach decides which chats).
+    package static let autoAskFloor = ArsenalTier.own
 
     /// An Auto card (Claude's "Claude stopped", Codex's review) run once, or Always allowed, by
     /// another chat's agent (the owner, 2026-11-21): a caller at Auto or above (`mayApprove`) with
-    /// Act unlimited or Act device, never in a chat it started (`arsenalOrigins`),
+    /// Window or above, never in a chat it started (`arsenalOrigins`),
     /// never a forced removal of the working folder or above, a home folder or a system path
     /// (`KoreAlwaysRule.critical`). The same answer as the person's Run once or Always allow.
     func arsenalRunAutoAsk(_ card: Approval, always: Bool, by caller: Chat?, tier: ArsenalTier?) -> Result<String, ArsenalRefusal> {

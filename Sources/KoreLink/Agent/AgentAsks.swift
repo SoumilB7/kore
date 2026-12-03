@@ -1,10 +1,12 @@
+import AgentTools
 import Foundation
 import KoreUI
 import LinkProtocol
 import src
 
-/// Chat to chat (the owner, 2026-11-17, `z-docs/design/arsenal-ask.html`): a chat at Act unlimited
-/// asks another at Act unlimited a question (`chat.ask`). Kore holds it until that chat is idle
+/// Chat to chat (the owner, 2026-11-17, `z-docs/design/arsenal-ask.html`): a chat at Window asks
+/// another in its window, at Window or above, a question (`chat.ask`); across windows both need
+/// Workspace. Kore holds it until that chat is idle
 /// (never mid-turn), then sends it as that chat's next message, marked "From <asker> · Arsenal",
 /// with a line only its agent reads saying how to answer (`chat.reply`). The answer goes back to
 /// the asker as a line in its chat and to `chat.wait`. One hop: a chat answering an ask asks no
@@ -72,12 +74,14 @@ package final class ArsenalAsks {
         return asks.values.filter { $0.target == chat && $0.open }.min { $0.created < $1.created }
     }
 
-    /// Why `asker` can't ask `target` now (after "Not asked: "); nil when it can. Both chats at Act
-    /// unlimited, never itself, never while it's answering an ask (one hop), 20 an hour.
-    package func askRefusal(asker: String, target: String, targetName: String, targetTier: AgentTier) -> String? {
+    /// Why `asker` can't ask `target` now (after "Not asked: "); nil when it can. The target at
+    /// Window or above in the asker's window, at Workspace or above in another (it answers back
+    /// across windows), never itself, never while it's answering an ask (one hop), 20 an hour.
+    package func askRefusal(asker: String, target: String, targetName: String, targetTier: AgentTier, sameWindow: Bool = true) -> String? {
         if asker == target { return "a chat doesn't ask itself" }
         if let open = answering(asker) { return "this chat is answering \(open.askerName)'s ask, so it asks no one until it has (one hop)" }
-        if targetTier < .drive { return "\(targetName) isn't Act unlimited" }
+        let needs: AgentTier = sameWindow ? .own : .drive
+        if targetTier < needs { return "\(targetName) isn't at \(AgentTools.tierName(needs.rawValue)) or above" }
         if let free = askBudgets[asker]?.nextFree(at: now()) {
             return "\(Self.asksPerHour) asks an hour at most: " + AgentChannel.freesUp(free, now: now())
         }

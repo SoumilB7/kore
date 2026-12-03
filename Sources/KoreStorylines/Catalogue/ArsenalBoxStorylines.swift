@@ -7,7 +7,7 @@ import KoreUI
 import src
 
 // A chat on this Mac opens a chat on a box through `kore mcp` (the box `chat.new` bug, 0.3.11):
-// chat a at Act device, a scripted box linked with no window of it open (`ScriptedDriveBox`,
+// chat a at Device, a scripted box linked with no window of it open (`ScriptedDriveBox`,
 // talking). The box's home is a folder on this Mac, shown as `~`, so a fetch from it lands.
 
 /// The box both storylines use: its home under /tmp, `notes.txt` in it; its chats talk, its CLIs
@@ -19,7 +19,7 @@ private func arsenalBox() -> DriveBoxSpec {
         tilde: true, onDisk: true, talking: true, models: ["haiku", "sonnet"])
 }
 
-/// a's chat at a socket of this run's, Arsenal at Act device, in a mode that opens chats of its CLI.
+/// a's chat at a socket of this run's, Arsenal at Device, in a mode that opens chats of its CLI.
 @MainActor
 private func deviceCast(_ story: StoryContext, directory: URL, codex: Bool) throws {
     let cast = AgentCast.of(story)
@@ -72,7 +72,7 @@ final class ArsenalBoxChat: ChatStoryline {
         let name = { NodeNames.name(spec.alias) }
         let made = BoxMade()
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act device") { story in try deviceCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Device") { story in try deviceCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             BoxStep("the box linked, no window of it open") { try await box($0).connect($0) },
 
@@ -175,7 +175,7 @@ final class ArsenalBoxCard: ChatStoryline {
         // a's whispers: each report's chat, outcome and device.
         let reports = { (story: StoryContext) in try AgentCast.of(story).chat("a").storyReportChips.map { "\($0.short) \($0.outcome ?? "") @\($0.device ?? "mac")" } }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act device") { story in try deviceCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Device") { story in try deviceCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             BoxStep("the box linked, no window of it open") { try await box($0).connect($0) },
 
@@ -239,7 +239,7 @@ final class ArsenalBoxFileGuard: ChatStoryline {
         let boxId = { (story: StoryContext) in box(story).talked.last?.id ?? "" }
         let card = { (story: StoryContext) in helper(story)?.approvals.pending.first { $0.fileGuard } }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act device") { story in try deviceCast(story, directory: directory, codex: false) },
+            Do("a's chat, at a socket of this run's, Arsenal at Device") { story in try deviceCast(story, directory: directory, codex: false) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             BoxStep("the box linked, no window of it open") { try await box($0).connect($0) },
 

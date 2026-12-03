@@ -88,6 +88,8 @@ enum Theme {
         static let b400 = Color(hex: 0x3C97DD)
         static let b500 = Color(hex: 0x257DC1)
         static let b600 = Color(hex: 0x1B6298)
+        /// Arsenal's Device tier (the owner, 2026-12-04: option B of arsenal-tier-blues.html).
+        static let royal = Color(hex: 0x4F6BED)
     }
 }
 
@@ -99,13 +101,13 @@ extension Color {
     }
 }
 
-/// A working chat tab's spinner, in its CLI's colour: Claude's orange, the others plain; Arsenal's
-/// one colour while the chat has it at any tier, as its logo.
+/// A working chat tab's spinner, in its CLI's colour: Claude's orange, the others plain; its
+/// Arsenal tier's colour while the chat has it on, as its logo.
 enum WorkingSpinner {
     static let claude = Color(hex: 0xF59A55)
 
     static func tint(_ provider: Provider, arsenal: ArsenalTier? = nil) -> Color {
-        if arsenal != nil { return Theme.Arsenal.mark }
+        if let arsenal { return Theme.Arsenal.color(arsenal) }
         return provider.id == "claude" ? claude : .white
     }
 }

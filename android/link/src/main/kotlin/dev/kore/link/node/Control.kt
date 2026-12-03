@@ -111,9 +111,9 @@ object Control {
     fun arsenalName(tier: String?): String = when (tier ?: "off") {
         "off" -> "Off"
         "watch" -> "Read"
-        "own" -> "Act limited"
-        "drive" -> "Act unlimited"
-        "device" -> "Act device"
+        "own" -> "Window"
+        "drive" -> "Workspace"
+        "device" -> "Device"
         else -> tier!!
     }
     /** Whether moving a chat from [from] to [to] raises it (and so needs the fingerprint). */

@@ -82,7 +82,7 @@ extension AgentChannelTests {
     @Suite("send wakes a dormant chat", .serialized)
     struct SendWakeTests {
         /// One past chat of each CLI (and those a test adds) in a Mac window's History, a caller in
-        /// that window at Act unlimited, and the scripted CLI the woken chat runs.
+        /// that window at Workspace, and the scripted CLI the woken chat runs.
         @MainActor
         final class Rig {
             let root: URL
@@ -357,15 +357,16 @@ extension AgentChannelTests {
             #expect(sent.code != "not_own", "\(sent)")
         }
 
-        /// Act unlimited only, as `chat.open` then `chat.send`; never above the caller's mode.
+        /// Window and up (its window's History), as `chat.open` then `chat.send`; never above the
+        /// caller's mode.
         @Test func tiersAndModesAreChatOpensThenChatSends() async throws {
             let rig = try Rig([Self.login, Self.thread])
             defer { rig.finish() }
-            AgentGrants.set(.own, chat: rig.caller.id.uuidString)
-            let own = try await rig.send("login page", "hello")
-            #expect(!own.ok && own.code == "tier")
+            AgentGrants.set(.watch, chat: rig.caller.id.uuidString)
+            let read = try await rig.send("login page", "hello")
+            #expect(!read.ok && read.code == "tier")
             #expect(rig.tabs.count == 1 && WakeBackend.made.isEmpty)
-            AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
+            AgentGrants.set(.own, chat: rig.caller.id.uuidString)
             // A caller in Plan: a Codex chat's lowest mode does more, so it isn't opened at all…
             rig.caller.setMode("plan", remember: false)
             let codex = try await rig.send("Refunds plan", "hello")

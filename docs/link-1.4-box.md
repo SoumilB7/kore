@@ -301,7 +301,7 @@ and never sees the new messages.
 
 - `kore-host mcp` lists the same tools and schemas as the Mac's `kore mcp`, and `kore_new_chat`
   takes `place`: `box` (the default: the same box and folder) or `mac` (the Mac window of the
-  folder this one syncs with, else the Mac's front window). With `folder` (Act device) the box
+  folder this one syncs with, else the Mac's front window). With `folder` (Device) the box
   answers itself for a folder it serves, and passes any other to the Mac; `silent` leaves the tab
   in front where it is.
 - Its environment holds `KORE_AGENT_CHAT` (the box chat's id), `KORE_AGENT_PASS` (a secret made
@@ -325,16 +325,16 @@ and never sees the new messages.
   chats an hour and 6 of them open, wherever they opened; 4 calls in flight at once, as a Mac
   chat's process holds 4 connections.
 - Chat to chat goes both ways alike: a box chat's `kore_ask` reaches a Mac chat as a Mac chat's
-  reaches a box chat's (both at Act unlimited, by id, one hop, 20 an hour). Only files across
+  reaches a box chat's (both at Workspace, by id, one hop, 20 an hour). Only files across
   devices need more: `kore_fetch` from another device (box to Mac, Mac to box, box to box) needs
-  Act device (`device`); below it, "Not fetched: a file on another device needs Arsenal's Act
-  device tier". A box whose welcome lacks the `arsenalDevice` cap is told `drive` for it.
+  Device (`device`); below it, "Not fetched: a file on another device needs Arsenal's Device
+  tier". A box whose welcome lacks the `arsenalDevice` cap is told `drive` for it.
 - `kore_send` (`kore send <chat> "message" [--folder F]`) reaches a chat that isn't open too. An
   open chat is named as before (title, short id, or `.`), or by its CLI session id; one no open
   chat matches is looked for in History (the caller's window's, or `folder`'s): its History id
   (`kore history`), the start of it (6 or more), or its title. Found, it opens as `kore_open_chat`
   opens it (in a box window on the box, through the Mac's box window), then takes the message:
-  the same tier (Act unlimited), the same limits (a new chat, and a message), its mode capped at
+  the same tier (Workspace), the same limits (a new chat, and a message), its mode capped at
   the caller's, its Arsenal off. A title several past chats share is refused with their ids, and
   nothing opens. A past chat in another folder isn't opened: opened, its Arsenal is off, so the
   caller couldn't reach it. The answer waits for the chat's CLI to take the message: one that

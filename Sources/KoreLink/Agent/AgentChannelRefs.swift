@@ -41,13 +41,18 @@ extension AgentChannel {
         return drivable(chat, client, id, takesAway: takesAway)
     }
 
-    /// Act unlimited (`drive`) reaches any chat it can read whose mode is at or below its own (the
-    /// owner's rule, 2026-11-08: "any chat at its level"). What it can read is Read's (`watch`) limit.
+    /// Window (`own`) reaches a chat in its own window, Workspace (`drive`) any chat it can read,
+    /// each whose mode is at or below its own (the owner's rules, 2026-11-08 "any chat at its
+    /// level", 2026-12-04 "everything … within that window"). What it can read is Read's limit.
     /// `takesAway`: a stop, a close or a lower mode only takes power away, so it reaches a chat
     /// freer than the caller too (the owner, 2026-11-28).
     func drivable(_ chat: Chat, _ client: Client, _ id: String, takesAway: Bool = false) -> Chat? {
-        guard tier(client) >= .drive, let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }) else {
-            fail(client, id, .notOwn, "Act limited changes only this chat.")
+        guard tier(client) >= .own, let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }) else {
+            fail(client, id, .tier, AgentTools.tierLine("chat.send", has: tier(client).rawValue))
+            return nil
+        }
+        guard inReach(chat, of: own, client) else {
+            fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return nil
         }
         guard takesAway || chat.noFreer(than: own) else {
@@ -57,14 +62,19 @@ extension AgentChannel {
         return chat
     }
 
-    /// The chat a reminder is for: the caller's own (any tier), another it drives (Act unlimited,
-    /// at or below its mode), and one on another device than the caller's (a box's chat for a Mac's,
-    /// the Mac's or another box's for a box's) with Act device (the owner via Kore-main, 2026-11-30).
+    /// Window reaches `chat`: in the caller's own window; Workspace and up, any window.
+    func inReach(_ chat: Chat, of own: Chat, _ client: Client) -> Bool {
+        tier(client) >= .drive || AgentReads.workspace(of: chat) === AgentReads.workspace(of: own)
+    }
+
+    /// The chat a reminder is for: the caller's own (any tier), another it drives (Window in its
+    /// window, Workspace in any; at or below its mode), and one on another device than the caller's (a box's chat for a Mac's,
+    /// the Mac's or another box's for a box's) with Device (the owner via Kore-main, 2026-11-30).
     func remindable(_ args: AgentArgs, _ client: Client, _ id: String) -> Chat? {
         guard let chat = resolve(args.chat ?? ".", client, id) else { return nil }
         if chat.id.uuidString == client.chat { return chat }
-        guard tier(client) >= .drive else {
-            fail(client, id, .tier, "Another chat's reminder needs Arsenal's \(AgentTools.tierName("drive")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
+        guard tier(client) >= .own else {
+            fail(client, id, .tier, "Another chat's reminder needs Arsenal's \(AgentTools.tierName("own")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
             return nil
         }
         guard let chat = drivable(chat, client, id), let own = callerChat(client) else { return nil }
@@ -145,7 +155,7 @@ extension AgentChannel {
         return (AgentRefs.resolve(ref, chats: titled, own: client.chat), chats)
     }
 
-    /// The window a history read or an open is for: the caller's own chat's, or with Act unlimited
+    /// The window a history read or an open is for: the caller's own chat's, or with Workspace
     /// that of any folder a Kore window has open (the owner, 2026-11-15). A caller outside Kore's
     /// chats has no folder of its own.
     func window(_ args: AgentArgs, _ client: Client, _ id: String) -> Workspace? {
@@ -157,7 +167,7 @@ extension AgentChannel {
         let named = Self.windows(named: folder, from: workspace)
         if named.contains(where: { $0 === workspace }) { return workspace }
         guard tier(client) >= .drive else {
-            fail(client, id, .noWindow, "Past chats can be read only for this chat's own folder: other folders need Act unlimited.")
+            fail(client, id, .noWindow, "Past chats can be read only for this chat's own folder: other folders need Workspace.")
             return nil
         }
         guard let other = named.first else {

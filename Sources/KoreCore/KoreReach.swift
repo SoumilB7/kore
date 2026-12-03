@@ -174,7 +174,7 @@ public enum KoreReach {
         kore_list_chats and kore_read_chat read chats, kore_set_model changes this chat's model, and more. \
         Ordinary coding needs none of them. Use them when the user asks for something in Kore, such as \
         another tab or agent. They work only while the user has Arsenal on for this chat, at a tier that \
-        covers the request (Read, Act limited, Act unlimited, Act device); otherwise a tool answers how the user turns it on: tell the user that. \
+        covers the request (Read, Window, Workspace, Device); otherwise a tool answers how the user turns it on: tell the user that. \
         kore_remind on this chat works with Arsenal off: a timer for the user to come back to it. Never \
         run the claude or codex CLI yourself in place of a Kore chat.
         """

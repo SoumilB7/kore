@@ -41,7 +41,7 @@ final class ArsenalPlanRails: ChatStoryline {
         let a = KoreCaller.chat("a")
         let on = KoreAs(["planallow", "{b}", "on"], a, "b's switch on, from \(codex ? "Full access" : "Auto")", expect: ["Allow commands in Plan on"])
         return [UseScript(Self.script(codex: codex)), OpenFolder(), StartChat()] + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in
                 let cast = AgentCast.of(story)
                 cast.directory = directory
                 let a = try story.activeChat()

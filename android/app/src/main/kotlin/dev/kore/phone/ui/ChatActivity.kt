@@ -380,7 +380,7 @@ class ChatActivity : NodeActivity(), dev.kore.phone.ChatContent {
         barAfter.showWaiting(if (prompt) waiting?.let { w -> Waiting(w.agents, 0).takeIf { it.agents > 0 } } else waiting)
         leadPrompt.visibility = if (prompt) View.VISIBLE else View.GONE
         leadPrompt.needsYou = prompt && chat?.str("state") == "needsYou"
-        val arsenal = arsenalOn(chat?.str("arsenal"))
+        val arsenal = chat?.str("arsenal")
         provider?.let { leadLogo.setImageResource(providerLogo(it)) }
         leadLogo.imageTintList = logoTint(arsenal)?.let { android.content.res.ColorStateList.valueOf(it) }
         leadSpin.tint = workTint(provider, arsenal)

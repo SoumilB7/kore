@@ -102,7 +102,7 @@ struct ChatSettingsLandingTests {
         defer { r.finish() }
         let sandboxed = try landed(r, .codex, ChatSettings(mode: "approveForMe", plan: true, autoCompact: 0, arsenal: "own"))
         #expect(sandboxed.controls.planMode && sandboxed.context.autoCompactAt == nil && sandboxed.ownsAutoCompact)
-        #expect(sandboxed.arsenal == nil && notices(sandboxed) == ["Arsenal Act limited is off · Codex needs Full access"])
+        #expect(sandboxed.arsenal == nil && notices(sandboxed) == ["Arsenal Window is off · Codex needs Full access"])
         r.window.close(try #require(r.window.tab(of: sandboxed)), remember: false)
         let full = try landed(r, .codex, ChatSettings(mode: CodexModes.fullAccess, plan: false, arsenal: "own"))
         #expect(!full.controls.planMode && full.arsenal == .own && notices(full).isEmpty)
@@ -129,7 +129,7 @@ struct ChatSettingsLandingTests {
         original.setAutoCompact(60)
         original.launchFastMode = true
         if provider.planToggle != nil { original.controls.planMode = true }
-        // Act limited: Act unlimited would ask the Codex CLI for its models.
+        // Window: Workspace would ask the Codex CLI for its models.
         Arsenal.shared.choose(.own, original)
         #expect(original.arsenal == .own)
 

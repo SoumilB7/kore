@@ -227,7 +227,7 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         return tiers[...at].last { allowed.contains($0) }
     }
 
-    /// A tier's name as Kore shows it ("Act unlimited").
+    /// A tier's name as Kore shows it ("Workspace").
     package static func tierName(_ tier: String) -> String { ArsenalTier(rawValue: tier)?.title ?? tier }
 
     package static func ms(_ date: Date) -> Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }

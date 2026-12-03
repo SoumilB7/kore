@@ -10,7 +10,7 @@ import src
 // timeline, or wakes an idle parent once, its reports one group. The record keeps both across
 // a restart.
 
-/// a's chat at a socket of this run's, Arsenal at Act unlimited, in a mode that opens chats of its CLI.
+/// a's chat at a socket of this run's, Arsenal at Workspace, in a mode that opens chats of its CLI.
 @MainActor
 private func messagesCast(_ story: StoryContext, directory: URL, codex: Bool) throws {
     let cast = AgentCast.of(story)
@@ -91,7 +91,7 @@ final class ArsenalSenderTag: ChatStoryline {
             return b
         }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             Do("a's ask, its name before it, as agents write") { story in
                 said.name = Chat.senderName(try AgentCast.of(story).chat("a").title)
@@ -148,7 +148,7 @@ final class ArsenalReportBusy: ChatStoryline {
         let made = ArsenalTabGroups.Made()
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             SendTo("a", "work"),
             Expect("a working", timeout: .seconds(10)) { story in try a(story).isBusy },
@@ -216,7 +216,7 @@ final class ArsenalReportWake: ChatStoryline {
         let before = Before()
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(held("Timers are back on mybox and the restore check passed (3/3)."), for: provider),
             helper(made, "restore mybox"),
@@ -262,7 +262,7 @@ final class ArsenalReportColours: ChatStoryline {
         let card = Approval(id: "push", title: "Allow git push to origin/next-0.3.11?", detail: nil, body: "git push", canAlwaysAllow: false, questions: [])
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(CLIScript(turns: [[.startTurn, .wait(.release), .approval(card, allow: [.finishTurn(.completed)], deny: [.finishTurn(.completed)])]]), for: provider),
             helper(made, "push it"),
@@ -305,7 +305,7 @@ final class ArsenalTagsRestart: ChatStoryline {
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         let shape = { (chat: Chat) in chat.storyReportChips.map { "\($0.short) \($0.outcome ?? "") wake=\($0.wake)" } }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             SendTo("a", "work"),
             Expect("a working", timeout: .seconds(10)) { story in try a(story).isBusy },
@@ -387,7 +387,7 @@ final class ArsenalReportBackground: ChatStoryline {
             return b
         }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(Self.helperScript, for: provider),
             helper(made, "run the storylines"),
@@ -445,7 +445,7 @@ final class ArsenalReportAfterCard: ChatStoryline {
         }
         let said = { (story: StoryContext) in (try? a(story).storyReportChips.map { "\($0.outcome ?? "")" }) ?? [] }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(Self.helperScript, for: provider),
             helper(made, "push it"),
@@ -555,7 +555,7 @@ final class ArsenalSendQueueOrNow: ChatStoryline {
             ArsenalReach.call(id, "kore_send", #"{"chat":"\#(made.ids.first ?? "")","text":"\#(text)"\#(when.map { #","when":"\#($0)""# } ?? "")}"#)
         }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(
                 CLIScript(turns: [

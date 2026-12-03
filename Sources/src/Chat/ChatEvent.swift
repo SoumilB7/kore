@@ -655,7 +655,7 @@ package struct Approval: Identifiable, Sendable, Codable {
     package var allowNote: String? = nil
     /// A call Auto asks a person about (the CLI's safety check or classifier asking in place, a
     /// Codex review) or Claude stopped for (`ClaudeAutoStops`): Allow reads Run once; a person
-    /// runs it, or another chat's agent at Auto with Act unlimited or above (`arsenalRunAutoAsk`),
+    /// runs it, or another chat's agent at Auto with Window or above (`arsenalRunAutoAsk`),
     /// never a critical removal.
     package var autoStop = false
     /// Run once's follow-up (a Codex review's one retry): sent once the answer's in, when the chat

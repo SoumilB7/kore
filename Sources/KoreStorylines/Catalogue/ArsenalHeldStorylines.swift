@@ -5,7 +5,7 @@ import src
 
 /// A cross-session message Claude held (`ClaudePeerHolds`, the owner via Kore-main 2026-11-18):
 /// b shows one card a line long, which waits through b's turns and is listed by `kore pending`.
-/// The chat whose message is held never lets it in; another chat at Act unlimited does, and b
+/// The chat whose message is held never lets it in; another chat at Workspace does, and b
 /// says who. A hold no flag can lift is Deny-only: Allow is dim, and refused to agents. The user's
 /// own Allow on the card works as any card's. The card here is the one `ClaudePeerHolds` makes:
 /// the CLI's frames and the policy window are its unit tests'.
@@ -51,9 +51,9 @@ final class ArsenalHeld: ChatStoryline {
                 Arsenal.shared.setAllowed(true)
             },
             SendTo("a", "first"), TurnsDone("a", 1),
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             CastChat("c"), SendTo("c", "third"), TurnsDone("c", 1),
-            Do("c at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("c")) },
+            Do("c at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("c")) },
             CastChat("b"), SendTo("b", "second"), TurnsDone("b", 1),
 
             // a's message held in b: the card, on screen, through a turn, in kore pending.

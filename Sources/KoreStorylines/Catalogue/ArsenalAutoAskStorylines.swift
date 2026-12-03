@@ -6,7 +6,7 @@ import src
 
 /// Auto's cards (the owner via Kore-main, 2026-11-19 and 11-22): Claude's "Claude stopped" card
 /// (the last call of a turn refused) and Codex's reviewer denial have Run once; another chat's
-/// agent runs one only from Auto with Act unlimited or above (`arsenalRunAutoAsk`'s unit tests),
+/// agent runs one only from Auto with Workspace or above (`arsenalRunAutoAsk`'s unit tests),
 /// so a's, below Auto, may only dismiss it. Run once asks the idle chat to go on. A critical
 /// removal's card has Dismiss (Claude) or OK (Codex) only. The cards here are the ones
 /// `ClaudeAutoStops` and `CodexAutoStops` make: the CLIs' frames are `AutoStopTests`' and the
@@ -60,7 +60,7 @@ final class ArsenalAutoAsk: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
         ] + (codex ? [Do("a in Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") }] : []) + [
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             CastChat("b"), SendTo("b", "hello"), TurnsDone("b", 1),
 
             // An ask: on screen with Run once; a's agent, below Auto, can't run it, only deny.

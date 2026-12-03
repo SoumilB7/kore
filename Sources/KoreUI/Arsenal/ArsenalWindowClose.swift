@@ -5,8 +5,8 @@ import src
 
 /// An agent closing a whole window (the owner via Kore-main, for 0.3.12): `window.close`, and a
 /// close or archive of a window's last tab. Who may is the agent channel's
-/// (`AgentChannel.windowRefusal`): Act limited and unlimited a window all of whose tabs the caller
-/// opened, Act device any. Here: whether nothing in it would be lost, and the close itself, as the
+/// (`AgentChannel.windowRefusal`): Window and Workspace a window all of whose tabs the caller
+/// opened, Device any. Here: whether nothing in it would be lost, and the close itself, as the
 /// phone's close does it (`linkCloseWindow`) but never forced. Never the caller's own window or the
 /// last one.
 extension Workspace {

@@ -69,7 +69,7 @@ package enum Reads {
                kore pending [<chat>] cards waiting on you
                kore history [--folder F] [--search Q] [--archived]
                                      a window's past chats
-               kore options          what Act limited may set on this chat now
+               kore options          what Window may set on this chat now
                kore rename <name>    rename this chat
                kore model <model>    switch this chat's model
                kore effort <level>   set its effort
@@ -86,23 +86,25 @@ package enum Reads {
                                      clear the reminder an agent set
                kore remind           the chats' reminders
                kore new [--claude|--codex] [--model M] [--mode X] [--folder F] [--silent] ["message"]
-                                     a new chat in this window, in front (Act unlimited); --folder:
+                                     a new chat in this window, in front (Window); --folder:
                                      another folder's window, opened if none is (path or device:path,
-                                     Act device); --silent: the tab in front stays, Kore stays behind.
+                                     Device); --silent: the tab in front stays, Kore stays behind.
                                      Silent for several chats, background workers, fan-out, tabs the
                                      user didn't ask to see; in front for one chat the user wants to
                                      read. Unclear: one in front, several silent
                kore fork <chat> [--at -N|<message>] [--claude|--codex] [--model M] ["message"]
-                                     fork a chat (. for this one) into a tab in front (Act unlimited)
+                                     fork a chat (. for this one) into a tab in front (Window)
                kore wait <chat> [--timeout s]
                                      until its turn ends or a card asks: its answer
                kore ask <short id> "question"
-                                     ask another Act unlimited chat; kore wait --ask <id> for the answer
+                                     ask another chat at Window or above in this window (Workspace:
+                                     any window's); kore wait --ask <id> for the answer
                kore reply <ask id> "answer" [file]
                                      answer an ask this chat was asked, a file of its folder with it
                kore fetch <device:path | path>
                                      copy a file from an open folder into .kore/inbox/ (50 MB, no secrets;
-                                     another device's needs Act device)
+                                     Window: this window's folder; Workspace: any; another device's
+                                     needs Device)
                kore send <chat> "message" [--folder F] [--silent]
                                      send to another chat, queued while it works; one that isn't
                                      open (closed, in History: its id or title) opens first
@@ -114,7 +116,7 @@ package enum Reads {
                                      Its window's last tab: the window closes with it, as below
                kore window close <name | folder>
                                      close a whole window, once nothing in it would be lost.
-                                     Act limited: one whose tabs this chat all opened; Act device:
+                                     Window and Workspace: one whose tabs this chat all opened; Device:
                                      any, a box's too. Never this chat's own window or the last one
                kore group fold|open <group>
                                      fold a tab group of this window to its chip, or open it: any
@@ -122,7 +124,7 @@ package enum Reads {
                                      the tab in front stays shown
                kore archive [--undo] <id>
                                      archive a chat (its tab closes first); --undo puts it back
-                                     in History. Act limited: this chat and the tabs it opened
+                                     in History. Window: a chat in this window; Workspace: any
                kore answer <chat> <card> <answer>... | --deny | --allow | --always
                                      answer a question card, one answer per question
                kore whoami           who Kore sees calling, and its access
@@ -130,8 +132,9 @@ package enum Reads {
         """
 
     package static let notes = """
-        Act limited's commands change the chat they run in, or with Act unlimited a chat named first:
-        kore model <chat> <model>. Act unlimited reaches the chats it can read at or below this chat's mode.
+        Arsenal's tiers: Read reads; Window acts on this chat and the chats in its window; Workspace
+        in every window; Device across your devices. A command acts on the chat it runs in, or on
+        one named first: kore model <chat> <model>. Only chats at or below this chat's mode.
         A chat is its title (any part only it has), its short id, or . for the chat this runs in.
         Every read takes --json.
         """

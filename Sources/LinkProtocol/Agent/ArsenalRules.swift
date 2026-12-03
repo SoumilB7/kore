@@ -7,7 +7,7 @@ import Foundation
 package enum ArsenalRules {
     /// A box chat's call before its command runs: why not, in the agent's terms (as `kore mcp`
     /// says it on the Mac); nil when its tier covers the tool.
-    /// `folder`: a `chat.new` for another folder's window, which names Act device as the tier it needs.
+    /// `folder`: a `chat.new` for another folder's window, which names Device as the tier it needs.
     /// `own`: the call is on the caller's own chat, which a reminder's (`AgentCommand.atOff`) needs
     /// no tier for.
     package static func refusal(tool name: String, tier: AgentTier, box: Bool, folder: Bool = false, own: Bool = false) -> (code: AgentCode, text: String)? {

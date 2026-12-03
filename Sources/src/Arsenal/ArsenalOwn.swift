@@ -72,7 +72,7 @@ extension Chat {
     /// automatically from Auto drops Auto's review of edits. A Codex chat compares its permissions
     /// (`arsenalRank`).
     ///
-    /// Moved by another chat's agent (`caller`, Act unlimited), up or down: to any mode that leaves
+    /// Moved by another chat's agent (`caller`, Window or above), up or down: to any mode that leaves
     /// it no freer than the caller (the owner, 2026-11-15: "only when the chat is on the same
     /// level"; a chat in Edit automatically can't put another in Auto). Its own chat only lowers.
     package func arsenalMayMove(to id: String, under caller: Chat? = nil) -> Bool {
@@ -198,7 +198,7 @@ extension Chat {
 
     /// "Allow commands in Plan" (the owner via Kore-main, 2026-12-03): on Auto's rails it ranks like
     /// Auto, so on is a chat at Auto or above's to give: its own at Auto, or another it may move
-    /// (`caller`, Act unlimited) at Auto or above. Off only takes power away.
+    /// (`caller`, Window or above) at Auto or above. Off only takes power away.
     package func arsenalPlanAllow(_ on: Bool, under caller: Chat? = nil) -> Result<String, ArsenalRefusal> {
         guard on != controls.planAllow else { return .success(on ? "Already on." : "Already off.") }
         if on {

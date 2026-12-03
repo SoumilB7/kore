@@ -46,7 +46,7 @@ final class RemindClock: AwakeClock {
 
 /// Reminders through Arsenal (the owner via Kore-main, 2026-11-30): a chat sets its own reminder at
 /// any tier, Off too ("not mandatory on a chat but doable nonetheless when I say"); another chat's
-/// at Act unlimited (never a freer one's), another device's at Act device; one a chat, 1 min to 7
+/// at Workspace (never a freer one's), another device's at Device; one a chat, 1 min to 7
 /// days off, the user's own left alone, and a due one wakes no one. A Mac chat calls as `kore mcp`
 /// does, a box chat as kore-host passes its calls to the Mac.
 extension AgentChannelTests.ArsenalParityTests {
@@ -141,16 +141,17 @@ extension AgentChannelTests.ArsenalParityTests {
         }
     }
 
-    /// Another chat on the caller's own device: Act unlimited sets it, the caller named as its
-    /// setter; Act limited doesn't; a chat freer than the caller is only the user's, at any tier.
+    /// Another chat on the caller's own device: Window sets it in its window (Workspace in any),
+    /// the caller named as its setter; Read doesn't; a chat freer than the caller is only the
+    /// user's, at any tier.
     @Test(arguments: clis)
-    func anotherChatNeedsActUnlimitedAndNoFreer(_ cli: String) async throws {
+    func anotherChatNeedsWindowAndNoFreer(_ cli: String) async throws {
         let rig = try remindRig(cli)
         defer { finishRemind(rig) }
         for mac in [true, false] {
             let (caller, target) = mac ? (rig.macCaller, rig.macTarget) : (rig.boxCaller, rig.boxTarget)
             let side = "\(cli) \(mac ? "mac" : "box")"
-            // Off: Off's refusal, nothing else; Read and Act limited: the tier it needs.
+            // Off: Off's refusal, nothing else; Read: the tier it needs.
             rig.open(.off)
             var said = await call(rig, mac: mac, "kore_remind", ["chat": short(target), "at": "19:30"])
             #expect(!said.ok && said.text == AgentTools.offLine(box: !mac), "\(side) \(said)")
@@ -159,14 +160,18 @@ extension AgentChannelTests.ArsenalParityTests {
             // Any other tool at Off says the same.
             said = await call(rig, mac: mac, "kore_list_chats")
             #expect(!said.ok && said.text == AgentTools.offLine(box: !mac), "\(side) \(said)")
-            for tier in [AgentTier.watch, .own] {
-                rig.open(tier)
-                for tool in ["kore_remind", "kore_remind_clear"] {
-                    said = await call(rig, mac: mac, tool, ["chat": short(target), "at": "19:30"])
-                    #expect(!said.ok && said.text.hasPrefix("Another chat's reminder needs Arsenal's Act unlimited tier; this chat has \(AgentTools.tierName(tier.rawValue))."), "\(side) \(said)")
-                }
+            rig.open(.watch)
+            for tool in ["kore_remind", "kore_remind_clear"] {
+                said = await call(rig, mac: mac, tool, ["chat": short(target), "at": "19:30"])
+                #expect(!said.ok && said.text.hasPrefix("Another chat's reminder needs Arsenal's Window tier; this chat has Read."), "\(side) \(said)")
             }
             #expect(target.reminder == nil, "\(side)")
+            // Window: a chat in its window.
+            rig.open(.own)
+            said = await call(rig, mac: mac, "kore_remind", ["chat": short(target), "at": "19:30"])
+            #expect(said.ok && target.reminder?.setBy == .chat(caller.title), "\(side) \(said)")
+            said = await call(rig, mac: mac, "kore_remind_clear", ["chat": short(target)])
+            #expect(said.ok && target.reminder == nil, "\(side) \(said)")
 
             rig.open(.drive)
             said = await call(rig, mac: mac, "kore_remind", ["chat": short(target), "at": "19:30", "note": "ship it"])
@@ -174,7 +179,7 @@ extension AgentChannelTests.ArsenalParityTests {
             #expect(target.reminder == ChatReminder(at: Self.six.addingTimeInterval(90 * 60), note: "ship it", setBy: .chat(caller.title)), "\(side)")
             #expect(caller.reminder == nil, "\(side)")
 
-            // Freer than the caller: refused, its reminder left as it was, at Act device too.
+            // Freer than the caller: refused, its reminder left as it was, at Device too.
             target.clearReminder()
             caller.setMode(cli == "codex" ? CodexModes.readOnly : "default", remember: false)
             target.setMode("auto", remember: false)
@@ -190,9 +195,9 @@ extension AgentChannelTests.ArsenalParityTests {
     }
 
     /// A chat on another device than the caller's (a box's for the Mac's chat, the Mac's for the
-    /// box's): Act device only; Act unlimited says so.
+    /// box's): Device only; Workspace says so.
     @Test(arguments: clis)
-    func aChatOnAnotherDeviceNeedsActDevice(_ cli: String) async throws {
+    func aChatOnAnotherDeviceNeedsDevice(_ cli: String) async throws {
         let rig = try remindRig(cli)
         defer { finishRemind(rig) }
         for mac in [true, false] {
@@ -201,7 +206,7 @@ extension AgentChannelTests.ArsenalParityTests {
             rig.open(.drive)
             var said = await call(rig, mac: mac, "kore_remind", ["chat": short(across), "after": "2h"])
             #expect(!said.ok, "\(side) \(said)")
-            #expect(said.text.hasPrefix("A chat on another device needs Arsenal's Act device tier; this chat has Act unlimited."), "\(side) \(said)")
+            #expect(said.text.hasPrefix("A chat on another device needs Arsenal's Device tier; this chat has Workspace."), "\(side) \(said)")
             #expect(across.reminder == nil, "\(side)")
 
             rig.open(.device)

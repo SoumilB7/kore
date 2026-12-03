@@ -26,7 +26,7 @@ final class ArsenalHelperRule: ChatStoryline {
         let made = Helper()
         let tags = { (story: StoryContext) in Self.helper(story, made.short)?.storySenderTags ?? [] }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in
                 let cast = AgentCast.of(story)
                 cast.directory = directory
                 let a = try story.activeChat()

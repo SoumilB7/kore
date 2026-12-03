@@ -209,7 +209,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored package var arsenalDeeds: [ArsenalDeed] = []
     /// This chat's agent archived it (`kore_archive .`): done once its turn ends (`arsenalArchiveDone`).
     @ObservationIgnored package var arsenalArchiveAtEnd = false
-    /// The chats this chat's agent archived, by their History ids: Act limited puts these back.
+    /// The chats this chat's agent archived, by their History ids: its agent puts these back.
     @ObservationIgnored package var arsenalArchived: [String] = []
     /// After a rollback: the chats it opened in the cut turns that still work (Stop them · Keep).
     package internal(set) var rollbackOrphans: [Chat] = []
@@ -342,7 +342,7 @@ package final class Chat: Identifiable {
     /// waits for the chat to be able to have it (a Codex chat's mode, not known yet).
     @ObservationIgnored package var arsenalKept: String?
     @ObservationIgnored package var arsenalWaiting = false
-    /// Opened by an agent (Act unlimited's open): a kept tier isn't brought back for it.
+    /// Opened by an agent (an agent's open): a kept tier isn't brought back for it.
     @ObservationIgnored package var arsenalByAgent = false
     /// The chats whose agents made it (a new chat, a fork, a woken one), nearest first, by
     /// `arsenalKey`, for as long as it's open: none of them allows its commands (`arsenalStarted`).
