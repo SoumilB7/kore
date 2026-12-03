@@ -93,7 +93,8 @@ package enum ControlKind: String, Sendable, CaseIterable {
     /// (what a copy across devices checks before its source goes).
     case fsCopy = "fs.copy"
     case fsCount = "fs.count"
-    /// 1.11: a running `fs.copy` stopped (its partial copy removed), named by its command's id.
+    /// 1.11: a running `fs.copy` stopped (its partial copy removed), named by its command's id;
+    /// a running `fs.usage` too.
     case fsCancel = "fs.cancel"
     /// 1.10: a chat moves between the box and a Mac (`LinkMoves.swift`), and the sync says when
     /// both ends have settled.
@@ -115,6 +116,10 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case syncApply = "sync.apply"
     case fsStat = "fs.stat"
     case fsFind = "fs.find"
+    /// A folder's Info (`FolderUsage`): its size, what it holds, its biggest entries and its
+    /// newest change, counted by the box as it goes (`fs.usage` events), before the `result`;
+    /// `fs.cancel` with its id stops it.
+    case fsUsage = "fs.usage"
     /// 1.14: a CLI login moved between the owner's devices, and its fingerprints
     /// (`LinkLogins.swift`). The owner's Mac over KoreNet only.
     case accountImport = "account.import"

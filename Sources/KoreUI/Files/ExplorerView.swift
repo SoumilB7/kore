@@ -1027,7 +1027,10 @@ private struct InlineNameField: View {
             OptionItem("Reveal in Finder") { StoryHost.reveal([URL(fileURLWithPath: path)]) },
             OptionItem("Open in Terminal") { workspace.terminals.newShell(folder: URL(fileURLWithPath: folder)) },
         ]
-        if isFolder { items.append(OptionItem("Find in Folder…") { TreeActions.find(in: path, store: store, workspace: workspace) }) }
+        if isFolder {
+            items.append(OptionItem("Find in Folder…") { TreeActions.find(in: path, store: store, workspace: workspace) })
+            items.append(OptionItem("Info") { FolderInfo.show(.mac(path)) })
+        }
         items += [
             OptionItem("Compress") { Task { if let failure = await store.compress([path]) { TreeActions.show(failure) } } }, .rule,
             OptionItem("Cut") { TreeActions.copy([path], cut: true, store: store) },

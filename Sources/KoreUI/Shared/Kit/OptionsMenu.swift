@@ -18,7 +18,17 @@ struct OptionItem {
     /// KoreNet's own glyph before the title instead (the device list's box, phone…).
     var netGlyph: NetGlyph.Kind?
     var key: String?
+    /// A line that says something (a folder's Info), its value where a key goes: in the text's
+    /// colour, never chosen or hovered.
+    var fact = false
     var separator: Bool { title.isEmpty && action == nil && children.isEmpty }
+
+    /// A fact line: `title`, then its `value`.
+    static func fact(_ title: String, _ value: String = "", glyph: String? = nil, tint: Color? = nil) -> Self {
+        var item = Self(title, enabled: false, tint: tint, glyph: glyph, key: value.isEmpty ? nil : value)
+        item.fact = true
+        return item
+    }
 
     init(_ title: String, enabled: Bool = true, checked: Bool = false, destructive: Bool = false, tint: Color? = nil,
          glyph: String? = nil, netGlyph: NetGlyph.Kind? = nil, key: String? = nil, children: [OptionItem] = [], action: (() -> Void)? = nil) {
@@ -71,6 +81,12 @@ final class OptionsMenu {
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var nativeMenu: NSMenu?
     @ObservationIgnored private var anchor = CGPoint.zero
+    /// Where the last menu opened, and in which window: a choice that opens a popup of its own
+    /// (a folder's Info) opens it there.
+    package var lastPlace: (point: CGPoint, window: NSWindow)? { lastWindow.map { (anchor, $0) } }
+    @ObservationIgnored private weak var lastWindow: NSWindow?
+    /// Told once when this menu closes, however it does (a count it shows stops).
+    @ObservationIgnored private var closed: (() -> Void)?
     @ObservationIgnored private var width: CGFloat?
     @ObservationIgnored private var source = ""
     /// Who opened the menu up now (its `source`), observed: a control lit while its own menu shows.
@@ -170,12 +186,14 @@ final class OptionsMenu {
     }
 
     /// `width`: a short menu's own (the Devices +'s two rows); else every option popup's.
-    func show(_ entries: [OptionItem], at point: CGPoint, in window: NSWindow, source: String, width: CGFloat? = nil) {
+    func show(_ entries: [OptionItem], at point: CGPoint, in window: NSWindow, source: String, width: CGFloat? = nil, closed: (() -> Void)? = nil) {
         close()
         Self.storyNote("show \(source): \(entries.count) entries")
         let entries = entries.ruled
         guard !entries.isEmpty, window.contentView != nil else { return }
         owner = window
+        lastWindow = window
+        self.closed = closed
         items = entries
         parents = []
         selected = nil
@@ -222,6 +240,15 @@ final class OptionsMenu {
                       y: min(max(flipped ? point.y : point.y - height, room.minY), room.maxY - height), width: width, height: height)
     }
 
+    /// The open popup's lines, new (a folder's Info as it counts); nothing when `source`'s isn't
+    /// the one open.
+    func update(_ entries: [OptionItem], source: String) {
+        guard host != nil, openSource == source else { return }
+        items = entries.ruled
+        selected = nil
+        place()
+    }
+
     /// A menu is up.
     var isOpen: Bool { host != nil }
 
@@ -264,6 +291,8 @@ final class OptionsMenu {
 
     func close() {
         if host != nil { Self.storyNote("close \(openSource ?? "?")") }
+        let done = closed
+        closed = nil
         host?.removeFromSuperview()
         host = nil
         if openSource != nil { openSource = nil }
@@ -276,6 +305,7 @@ final class OptionsMenu {
         monitor = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
+        done?()
     }
 
     private func handle(_ event: NSEvent) -> NSEvent? {
@@ -329,6 +359,10 @@ private struct OptionsList: View {
                     ForEach(Array(menu.items.enumerated()), id: \.offset) { index, item in
                         if item.separator {
                             Rectangle().fill(Theme.border).frame(height: Stroke.hairline).padding(.vertical, Space.xxs)
+                        } else if item.fact {
+                            label(item.title, symbol: nil, tint: item.tint ?? Theme.text, glyph: item.glyph, glyphWidth: Layout.Options.factGlyph, key: item.key)
+                                .tip(item.title)
+                                .storyID(StoryID.Options.item(index))
                         } else {
                             Button { menu.choose(index) } label: {
                                 label(item.title, symbol: item.checked ? "checkmark" : nil,
@@ -356,11 +390,11 @@ private struct OptionsList: View {
         .storyMark(StoryID.Options.panel)
     }
 
-    private func label(_ text: String, symbol: String?, tint: SwiftUI.Color, branch: Bool = false, glyph: String? = nil,
+    private func label(_ text: String, symbol: String?, tint: SwiftUI.Color, branch: Bool = false, glyph: String? = nil, glyphWidth: CGFloat? = nil,
                        netGlyph: NetGlyph.Kind? = nil, key: String? = nil) -> some View {
         HStack(spacing: Space.sm) {
             if gutter { Image(systemName: symbol ?? "checkmark").opacity(symbol == nil ? 0 : 1).font(Chrome.glyphCrumb) }
-            if let glyph { Image(systemName: glyph).font(Chrome.caption).foregroundStyle(Theme.secondary) }
+            if let glyph { Image(systemName: glyph).font(Chrome.caption).foregroundStyle(Theme.secondary).frame(width: glyphWidth) }
             if let netGlyph { NetGlyph(kind: netGlyph).foregroundStyle(Theme.secondary) }
             Text(text).font(Chrome.caption).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
@@ -473,6 +507,10 @@ extension Layout {
         @MainActor static var row: CGFloat { Zoom.pt(28) }
         /// A right-click menu's row: compact, so a folder's whole menu fits without scrolling.
         @MainActor static var menuRow: CGFloat { Zoom.pt(22) }
+        /// A folder's Info: room for "1,204 files · 88 folders" beside its label.
+        @MainActor static var infoWidth: CGFloat { Zoom.pt(320) }
+        /// A fact line's glyph: one width, so the names after a folder and a file line up.
+        @MainActor static var factGlyph: CGFloat { Zoom.pt(16) }
     }
 }
 extension StoryID {

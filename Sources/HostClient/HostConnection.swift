@@ -272,6 +272,8 @@ package final class HostConnection {
     @ObservationIgnored package var fileWatchers: [String: (folders: Set<String>, changed: (@MainActor (BoxChange) -> Void)?)] = [:]
     /// Running box copies' progress (1.11 `fs.progress`), by command id.
     @ObservationIgnored var fileCopies: [String: BoxCopyRun] = [:]
+    /// Running folder Info counts' totals (`fs.usage`), by command id.
+    @ObservationIgnored var fileUsages: [String: BoxUsageRun] = [:]
     /// Running searches' pages (1.8 `fs.hits`), by command id.
     @ObservationIgnored var fileHits: [String: @MainActor ([FileHit]) -> Void] = [:]
     /// `sync.changed`'s readers, by the box folder they sync.
@@ -1099,6 +1101,8 @@ package final class HostConnection {
             filesHits(raw)
         case .unknown(let type) where type == FilesProgress.type:
             filesProgress(raw)
+        case .unknown(let type) where type == FilesUsage.type:
+            filesUsage(raw)
         case .unknown(let type) where type == UpdateWire.result:
             if let result = try? JSONDecoder().decode(UpdateWire.Result.self, from: raw) { BoxUpdates.shared.answered(alias, result) }
         case .unknown(let type) where type == UpdateWire.get:

@@ -46,6 +46,8 @@ final class LinkClient {
     private var searching: SearchRun?
     /// Running `fs.copy`s by their command's id (`fs.cancel` stops one).
     private var copies: [String: CopyRun] = [:]
+    /// Folder Info counts under way (`fs.usage`), by command id.
+    private var usages: [String: UsageRun] = [:]
     /// `sync.watch`es, by folder; they end with the link.
     private var syncs: [String: SyncWatch] = [:]
     /// 1.12 `presence`: whether the client's user is looking at it, and at which chat. Off screen,
@@ -227,6 +229,8 @@ final class LinkClient {
         // A copy whose asker has gone stops, its partial copy removed.
         for copy in copies.values { copy.cancel() }
         copies = [:]
+        for usage in usages.values { usage.cancel() }
+        usages = [:]
         syncPieces = []
         boxAsksEnded()
         host.ended(self)
@@ -708,8 +712,16 @@ final class LinkClient {
         if kind == .fsCancel {
             let copy = args.copyId.flatMap { copies[$0] }
             copy?.cancel()
-            return sendRaw(StreamWire.encode(copy == nil ? FilesResult.refused(id, .goneFile, "That copy isn't running.") : FilesResult(id: id, ok: true)))
+            let usage = args.copyId.flatMap { usages[$0] }
+            usage?.cancel()
+            return sendRaw(StreamWire.encode(copy == nil && usage == nil ? FilesResult.refused(id, .goneFile, "That copy isn't running.") : FilesResult(id: id, ok: true)))
         }
+        // A folder's Info: its totals go as they're counted; `fs.cancel` stops it.
+        let counting = UsageRun(progress: { [weak self] usage in
+            let frame = StreamWire.encode(FilesUsage(id: id, usage: usage))
+            Task { @MainActor in self?.sendRaw(frame) }
+        })
+        if kind == .fsUsage { usages[id] = counting }
         // A copy's progress goes as it's made; `fs.cancel` stops it.
         let copying = CopyRun { [weak self] bytes, total in
             let frame = StreamWire.encode(FilesProgress(id: id, bytes: bytes, total: total))
@@ -753,12 +765,14 @@ final class LinkClient {
                 case .syncApply: return files.apply(id: id, root: args.root ?? "", deletes: args.deletes ?? [], mkdirs: args.mkdirs ?? [])
                 case .fsCopy: return files.copy(id: id, from: args.from ?? "", to: args.to ?? "", run: copying, resume: args.resume == true)
                 case .fsCount: return files.count(id: id, path: args.path ?? "")
+                case .fsUsage: return files.usage(id: id, path: args.path ?? "", run: counting)
                 case .fsSearch:
                     return files.search(id: id, root: args.root ?? "", query: args.query ?? "", text: args.mode == "text", max: args.max, run: run)
                 default: return .refused(id, .invalid, LinkPolicy.notTaken)
                 }
             }.value
             if kind == .fsCopy { self?.copies[id] = nil }
+            if kind == .fsUsage { self?.usages[id] = nil }
             self?.sendRaw(StreamWire.encode(result))
             if kind == .syncApply {
                 HostJournal.note("sync.apply", [

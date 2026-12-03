@@ -549,7 +549,11 @@ private struct BoxNameField: View {
             OptionItem("New Folder…") { store.pickOnly(path); store.startNew(folder: true) }, .rule,
         ]
         if !isFolder { items.append(OptionItem("Open") { workspace.openBoxFile(path, preview: false) }) }
-        if isFolder { items.append(OptionItem("Find in Folder…") { workspace.box?.search.scope(path); workspace.showSearch() }) }
+        if isFolder {
+            items.append(OptionItem("Find in Folder…") { workspace.box?.search.scope(path); workspace.showSearch() })
+            // Counted by the box (`fs.usage`): this Mac only asks and shows.
+            items.append(OptionItem("Info") { [source = store.source] in FolderInfo.show(.box(source, path)) })
+        }
         items += [
             .rule,
             OptionItem("Cut") { Self.put([path], cut: true, store: store) },

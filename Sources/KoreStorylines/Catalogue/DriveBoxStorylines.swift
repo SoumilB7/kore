@@ -2,6 +2,7 @@ import AgentTools
 import AppKit
 import Foundation
 import HostClient
+import KoreCore
 import KoreUI
 import LinkProtocol
 import src
@@ -552,6 +553,7 @@ final class ScriptedDriveBox: StoryFinishing {
         switch kind {
         case "chat.new" where talking: newChat(id, cmd)
         case "fs.count" where onDisk: count(id, path ?? "")
+        case "fs.usage": usage(id, path ?? "")
         case "fs.list": list(id, path)
         case "fs.watch":
             asked.append("fs.watch")
@@ -681,6 +683,25 @@ final class ScriptedDriveBox: StoryFinishing {
     }
 
     /// A file's bytes, or a folder's files and bytes, as a carry counts them.
+    /// A folder's Info, as kore-host counts it: a total on the way (an `fs.usage` event), then
+    /// the whole of it.
+    private func usage(_ id: String, _ path: String) {
+        asked.append("fs.usage " + path)
+        guard dirs.contains(path) else { return send(FilesResult.refused(id, .goneFile, "Not a folder on this box.")) }
+        var count = FolderCount()
+        count.add(FolderWalkEntry(top: nil, isFolder: true, bytes: 0))
+        let inside = (dirs.filter { $0.hasPrefix(path + "/") }.map { ($0, nil as String?) } + files.filter { $0.key.hasPrefix(path + "/") }.map { ($0.key, Optional($0.value)) })
+            .sorted { $0.0 < $1.0 }
+        for (index, (entry, text)) in inside.enumerated() {
+            let parts = entry.dropFirst(path.count + 1).split(separator: "/")
+            count.add(FolderWalkEntry(top: String(parts[0]), isTop: parts.count == 1, isFolder: text == nil, bytes: Int64(text?.utf8.count ?? 0), modified: 1_764_700_000_000))
+            if index == 0 { transport?.send((try? JSONEncoder().encode(FilesUsage(id: id, usage: count.snapshot()))) ?? Data()) }
+        }
+        var answer = FilesResult(id: id, ok: true, path: path)
+        answer.usage = count.snapshot(done: true)
+        send(answer)
+    }
+
     private func count(_ id: String, _ path: String) {
         asked.append("fs.count " + path)
         if let text = files[path] {

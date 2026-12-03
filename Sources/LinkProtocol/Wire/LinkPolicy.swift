@@ -412,7 +412,7 @@ package enum LinkPolicy {
                 return .deny(.invalid, "Only a carry's landing.")
             }
             return .allow
-        case .fsStat, .fsFind:
+        case .fsStat, .fsFind, .fsUsage:
             // 1.12: a folder's files and room (its home or a served folder), the paths under a
             // served folder. The box checks where the path leads.
             if case .deny(let code, let message) = full() { return .deny(code, message) }
