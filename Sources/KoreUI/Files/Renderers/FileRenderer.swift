@@ -64,6 +64,9 @@ struct RendererContext {
     var folder: URL
     /// Links to other files open them in Kore tabs (a preview tab).
     var openURL: (URL) -> Void
+    /// A link clicked in the file, and the folder a relative one starts from (the file's own):
+    /// where it goes is `SafeOpen`'s.
+    var follow: (_ link: URL, _ base: URL) -> Void = { _, _ in }
     var zoom: CGFloat
     /// What the renderer keeps with its tab while the tab hides.
     var memory: RendererMemory

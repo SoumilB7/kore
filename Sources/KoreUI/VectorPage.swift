@@ -75,6 +75,7 @@ import WebKit
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.mediaTypesRequiringUserActionForPlayback = .all
+        // The offline rules before anything loads: waited for below when not compiled yet.
         if let rules = OfflineRules.compiled { configuration.userContentController.add(rules) }
         let view = VectorWebView(frame: .zero, configuration: configuration)
         view.page = self
@@ -94,8 +95,11 @@ import WebKit
     private func load(into view: VectorWebView) {
         let (url, known) = (url, data)
         Task { [weak self, weak view] in
+            let ruled = OfflineRules.compiled != nil
             let page = await Task.detached(priority: .userInitiated) { Self.page(url: url, data: known) }.value
+            let rules = ruled ? nil : await OfflineRules.shared()
             guard let self, let view, view === self.view else { return }
+            if let rules { view.configuration.userContentController.add(rules) }
             guard let page else {
                 UILog.event("svg-unreadable", ["id": self.id])
                 return

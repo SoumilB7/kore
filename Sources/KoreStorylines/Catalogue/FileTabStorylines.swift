@@ -345,7 +345,7 @@ private struct ZoomedEditorSwitches: Step {
 
 /// An HTML preview zooms with ⌘= and ⌘0 as other previews do (its page magnified, not the app's
 /// text), and a page that names no charset is read as UTF-8: "›" shows as "›", not "â€º". A page
-/// that names one keeps it.
+/// that names one keeps it. Its script beside it runs once the owner runs the page's scripts.
 final class HTMLPreviewZoomCharset: FilesStoryline {
     override class var tags: Set<Tag> { [.files, .gate] }
     override class var files: [(path: String, text: String)] {
@@ -364,6 +364,9 @@ final class HTMLPreviewZoomCharset: FilesStoryline {
             Press(.treeRow("plain.html")),
             Expect("the page in the web renderer") { $0.app.workspace?.storyActiveRenderer == "html" },
             PageAnswer("“›” read as UTF-8", Self.arrow) { $0 == 1 },
+            // Its scripts are off until asked (the file audit's H1): then the one beside it runs.
+            PageAnswer("its script beside it not run yet", "document.readyState == 'complete' ? (window.koreAsset === 1 ? 1 : 0) : -1") { $0 == 0 },
+            Press(.id(StoryID.Editor.rendererNotice)),
             PageAnswer("its script beside it loaded", "window.koreAsset === 1 ? 1 : 0") { $0 == 1 },
             Expect("the page at its own size") { $0.app.workspace?.storyPageMagnification == 1 },
             Key(KeyChord(.character("="), .command)),
@@ -386,7 +389,7 @@ final class HTMLPreviewZoomCharset: FilesStoryline {
 }
 
 /// Waits for the active page's answer to a script to pass `check`.
-private struct PageAnswer: Step {
+struct PageAnswer: Step {
     let what: String
     let script: String
     let check: @Sendable (Double) -> Bool

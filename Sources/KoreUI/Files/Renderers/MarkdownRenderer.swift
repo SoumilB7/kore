@@ -165,30 +165,12 @@ private struct MarkdownFileView: View {
         }
     }
 
-    /// A link clicked in the preview's text.
-    private func follow(_ url: URL) {
-        if url.scheme == nil || url.scheme == "file" {
-            _ = open(url)
-        } else if StoryHost.installed {
-            TranscriptSelection.opened.append(url)
-        } else {
-            StoryHost.open(url)
-        }
-    }
+    /// A link clicked in the preview's text (or its keyboard's ↩): `SafeOpen`'s, from the
+    /// file's own folder; a bare `#anchor` does nothing.
+    private func follow(_ url: URL) { context.follow(url, base) }
 
-    /// Web and mail links go to the system; relative links open the file in Kore, inside the
-    /// folder; a bare `#anchor` does nothing.
     private func open(_ url: URL) -> OpenURLAction.Result {
-        if let scheme = url.scheme, scheme != "file" { return .systemAction }
-        let path = url.path(percentEncoded: false)
-        guard !path.isEmpty else { return .handled }
-        let target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : base.appendingPathComponent(path)
-        let resolved = target.standardizedFileURL
-        if resolved.path.hasPrefix(context.folder.standardizedFileURL.path),
-            FileManager.default.fileExists(atPath: resolved.path)
-        {
-            context.openURL(resolved)
-        }
+        follow(url)
         return .handled
     }
 }

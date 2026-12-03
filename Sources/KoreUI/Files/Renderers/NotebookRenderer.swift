@@ -177,6 +177,12 @@ private struct NotebookPage: View {
             if narrow, editor.variablesOpen { floating(variables) }
         }
         .background { NotebookKeys(editor: editor) }
+        // Links in Markdown cells and `text/markdown` outputs: `SafeOpen`'s, from the notebook's
+        // folder (SwiftUI's own opener would hand any of them to the system).
+        .environment(\.openURL, OpenURLAction { [context] url in
+            context.follow(url, context.document?.url.deletingLastPathComponent() ?? context.folder)
+            return .handled
+        })
         // ⌘F and ⌘S reach this notebook before the app's menus (which act on the key window's
         // tab), in both modes.
         .rendererKeys { key, flags, _ in

@@ -2,10 +2,10 @@ import AppKit
 import KoreCore
 import LinkProtocol
 
-/// Where a link clicked in a chat goes. A file that's there opens in a Kore tab (an HTML page in
-/// its web view), at the line the link names (`path:42`, `#L42`); a folder shows in the
-/// explorer; anything else (the web, mail, a file that isn't there) goes to the system, as it
-/// always did. A plain or relative path is the chat folder's.
+/// What a link names, read as a path where it can be: a file that's there (at the line the
+/// link names, `path:42`, `#L42`), a folder, or anything else (`system`: the web, mail, another
+/// scheme, a path that isn't there). A plain or relative path is `folder`'s. Where each goes is
+/// `SafeOpen`'s.
 enum ChatLink: Equatable {
     case file(URL, line: Int?)
     case folder(URL)
@@ -80,41 +80,24 @@ enum ChatLink: Equatable {
 }
 
 extension Workspace {
-    /// Opens a link clicked in one of this window's chats (`ChatLink`). Under storylines the
-    /// system gets nothing: each link is noted in `TranscriptSelection.opened`, and one Kore
-    /// opened itself in `openedInKore` too.
+    /// Opens a link clicked in one of this window's chats, as `SafeOpen` says.
     func openLink(_ url: URL, from chatFolder: URL?) {
         // A box's paths are on the box: a file there opens in its tab, read over the link; a web
-        // link opens here; nothing else does.
+        // link opens here; another scheme asks first, as on the Mac; nothing else does.
         if let box {
-            if ["http", "https", "mailto"].contains(url.scheme?.lowercased()) {
+            if SafeOpen.web.contains(url.scheme?.lowercased() ?? "") {
                 StoryHost.open(url)
                 return
             }
-            guard let (path, line) = Self.boxFile(url, box: box) else { return }
-            openBoxFile(path, preview: true)
-            if let line { activeFile?.reveal(FileDocument.Place(line: line, columns: 0..<0)) }
+            if let (path, line) = Self.boxFile(url, box: box) {
+                openBoxFile(path, preview: true)
+                if let line { activeFile?.reveal(FileDocument.Place(line: line, columns: 0..<0)) }
+            } else if case .other = SafeOpen.step(url, base: nil, folder: nil) {
+                follow(url, base: nil, source: .chat)
+            }
             return
         }
-        let story = StoryHost.installed
-        if story { TranscriptSelection.opened.append(url) }
-        switch ChatLink(url, folder: chatFolder ?? folder) {
-        case .file(let file, let line):
-            if story { TranscriptSelection.openedInKore.append(url) }
-            openFile(file, preview: true, select: line.map { FileDocument.Place(line: $0, columns: 0..<0) })
-        case .folder(let directory) where inTree(directory):
-            if story { TranscriptSelection.openedInKore.append(url) }
-            explorerOpen = true
-            sidebar = .explorer
-            let store = filesStore()
-            let path = realPath(directory.path)
-            Task {
-                await store.reveal(path)
-                store.expand(path)
-            }
-        default:
-            if !story { StoryHost.open(url) }
-        }
+        follow(url, base: chatFolder ?? folder, source: .chat)
     }
 
     /// A link's box file and line: a stand-in under the window's folder (a change's path), a
@@ -148,11 +131,5 @@ extension Workspace {
         }
         guard path.hasPrefix(box.folder + "/") else { return nil }
         return (path, line)
-    }
-
-    /// Inside the folder the explorer shows.
-    private func inTree(_ url: URL) -> Bool {
-        let root = realPath(folder.path), path = realPath(url.path)
-        return path == root || path.hasPrefix(root + "/")
     }
 }

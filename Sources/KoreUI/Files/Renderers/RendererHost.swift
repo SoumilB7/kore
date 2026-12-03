@@ -84,6 +84,23 @@ struct RendererHost<Fallback: View>: View {
             },
             readNear: Self.boxReader(document, in: workspace))
         context.document = document
+        context.follow = { [weak workspace] link, base in
+            guard let workspace else { return }
+            guard document.box != nil else { return workspace.follow(link, base: base, source: .document) }
+            // A box file's link: a path is the box file it names, in its tab; the web, or another
+            // scheme (asked first), as on the Mac.
+            let scheme = link.scheme?.lowercased()
+            if scheme == nil || scheme == "file" {
+                let path = link.path(percentEncoded: false)
+                guard !path.isEmpty else { return }
+                let target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : base.appendingPathComponent(path)
+                if let found = Self.boxPath(target, near: document, in: workspace) { workspace.openBoxFile(found, preview: true) }
+            } else if case .missing = SafeOpen.step(link, base: nil, folder: nil) {
+                return
+            } else {
+                workspace.follow(link, base: nil, source: .document)
+            }
+        }
         return context
     }
 

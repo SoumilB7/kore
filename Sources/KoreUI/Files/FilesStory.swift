@@ -284,6 +284,12 @@ extension Workspace {
         return await page.storyNumber(script)
     }
 
+    /// Storylines: a link in the active HTML tab's page clicked, by the owner (`real`) or by a
+    /// script of the page's.
+    package func storyPageClick(_ selector: String, real: Bool) async {
+        await (activeFile?.rendering.memory.current as? WebPageState)?.storyClick(selector, real: real)
+    }
+
     /// A script's answer from the active tab's diagram (a Mermaid file, or a Markdown file's
     /// first ```mermaid block); nil while it isn't shown.
     package func storyDiagram(_ script: String) async -> Any? {

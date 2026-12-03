@@ -42,7 +42,7 @@ struct RendererState: View {
     static func cantRender(_ file: FileInfo, reason: String, context: RendererContext, hasRaw: Bool) -> RendererState {
         var buttons: [(String, () -> Void)] = []
         if hasRaw { buttons.append(("Show Source", context.showSource)) }
-        buttons.append(("Open with Default App", { StoryHost.open(file.url) }))
+        buttons.append((SafeOpen.defaultAppTitle(file.url), { SafeOpen.openWithDefaultApp(file.url, in: nil) }))
         return RendererState(title: "Kore can't show this file.", line: reason, buttons: buttons)
     }
 

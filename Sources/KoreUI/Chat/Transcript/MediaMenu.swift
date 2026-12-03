@@ -58,7 +58,7 @@ enum MediaMenu {
         }
         items.append(.rule)
         items.append(OptionItem("Open", enabled: openInKore != nil, action: act("kore") { openInKore?() }))
-        items.append(OptionItem("Open with Default App", enabled: file != nil, action: act("open") { if let file { open(file) } }))
+        items.append(OptionItem(SafeOpen.defaultAppTitle(file), enabled: file != nil, action: act("open") { if let file { open(file) } }))
         items.append(OptionItem("Reveal in Finder", enabled: file != nil, action: act("reveal") { if let file { reveal(file) } }))
         return items
     }
@@ -126,9 +126,12 @@ enum MediaMenu {
         board.setString(url.path, forType: .string)
     }
 
-    /// Under storylines the system gets nothing: the link is noted, as a clicked one is.
+    /// Asked first when it would run (`SafeOpen.openWithDefaultApp`). Under storylines the system
+    /// gets nothing: the link is noted, as a clicked one is.
     private static func open(_ url: URL) {
-        if StoryHost.installed { TranscriptSelection.opened.append(url) } else { NSWorkspace.shared.open(url) }
+        SafeOpen.openWithDefaultApp(url, in: nil) { url in
+            if StoryHost.installed { TranscriptSelection.opened.append(url) } else { NSWorkspace.shared.open(url) }
+        }
     }
 
     /// Under storylines it's recorded (`StoryHost.revealed`), as Finder isn't asked.

@@ -249,11 +249,12 @@ private struct WindowActions: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) { QuitNotice() }
-            // Under a storyline host no link reaches the system, whatever view opens it.
+            // A link no view of Kore's takes itself (a diff's file, a file tab's changes) is
+            // `SafeOpen`'s too, never SwiftUI's own (which hands any URL to the system). Under a
+            // storyline host no link reaches the system, whatever view opens it.
             .transformEnvironment(\.openURL) { open in
-                guard StoryHost.installed else { return }
                 open = OpenURLAction { url in
-                    StoryHost.open(url)
+                    if StoryHost.installed { StoryHost.open(url) } else { Workspace.followAnywhere(url) }
                     return .handled
                 }
             }

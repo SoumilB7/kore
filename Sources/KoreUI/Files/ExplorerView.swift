@@ -1021,7 +1021,7 @@ private struct InlineNameField: View {
         ]
         if !isFolder {
             items += [OptionItem("Open") { workspace.openFile(URL(fileURLWithPath: path)) },
-                      OptionItem("Open with Default App") { StoryHost.open(URL(fileURLWithPath: path)) }]
+                      OptionItem(SafeOpen.defaultAppTitle(URL(fileURLWithPath: path))) { SafeOpen.openWithDefaultApp(URL(fileURLWithPath: path), in: workspace.window) }]
         }
         items += [
             OptionItem("Reveal in Finder") { StoryHost.reveal([URL(fileURLWithPath: path)]) },

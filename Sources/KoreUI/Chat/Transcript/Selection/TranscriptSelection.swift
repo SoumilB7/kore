@@ -428,7 +428,7 @@ package final class TranscriptSelection: ObservableObject {
         } else if StoryHost.installed {
             Self.opened.append(url)
         } else {
-            StoryHost.open(url)
+            Workspace.followAnywhere(url)
         }
     }
 

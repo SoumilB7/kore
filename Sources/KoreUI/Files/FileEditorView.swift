@@ -113,7 +113,7 @@ struct FileEditorView: View {
             case .image, .binary:
                 FileState(
                     symbol: "doc", title: "This file is binary.", line: "Kore shows text files and images.",
-                    buttons: [("Open with Default App", openDefault), ("Reveal in Finder", reveal)])
+                    buttons: [(SafeOpen.defaultAppTitle(document.url), openDefault), ("Reveal in Finder", reveal)])
             case .tooLarge(let bytes) where document.box != nil:
                 FileState(symbol: "photo", title: "\(document.name) is \(Self.size(bytes)).", line: "Too large to show from the box.", buttons: [])
             case .tooLarge(let bytes):
@@ -131,7 +131,7 @@ struct FileEditorView: View {
         }
     }
 
-    private func openDefault() { StoryHost.open(document.url) }
+    private func openDefault() { SafeOpen.openWithDefaultApp(document.url, in: workspace.window) }
     private func reveal() { StoryHost.reveal([document.url]) }
 
     static func size(_ bytes: Int) -> String {
