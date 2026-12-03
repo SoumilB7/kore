@@ -47,6 +47,13 @@ package struct KeyHandover: Codable, Equatable, Sendable {
     package var digest: Data { Data(SHA256.hash(data: preimage)) }
 }
 
+/// A key that answers per peer: a device mid-handover proves itself to each peer with the key
+/// that peer holds for it (the old one until it took the new). `publicKey` and `sign` are the
+/// key it gives a device that doesn't know it yet.
+package protocol PeerSigner: IdentitySigner {
+    func signer(for peer: UUID) -> any IdentitySigner
+}
+
 /// The handover's link messages: JSON told apart by `t`, in `DevicesWire`'s form.
 package enum RekeyWire {
     /// Device → peer (Mac → box, Mac → phone): take my new key.

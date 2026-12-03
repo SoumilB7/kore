@@ -158,7 +158,12 @@ package final class NetIdentityBox: Sendable {
     package func get(_ env: NetEnvironment) throws -> MacIdentity {
         try held.withLock { held in
             if let held { return held }
-            let made = try MacIdentity.loadOrCreate(secrets: env.secrets, defaults: env.defaults)
+            var made = try MacIdentity.loadOrCreate(secrets: env.secrets, defaults: env.defaults)
+            // Every device in the book took the enclave key (RC1): the old key goes, now, before
+            // this run gives anything out.
+            if made.handover != nil, let book = try? DeviceBook(url: env.support.appendingPathComponent("net/devices.json")).read() {
+                made = made.finished(peers: book.devices.map(\.id), secrets: env.secrets)
+            }
             held = made
             return made
         }
@@ -1511,6 +1516,45 @@ package final class KoreNetSwitch: NetRouter {
         let outcome = await rekey(connection, to: id)
         settled?("rekey \(outcome)")
     }
+
+    /// A box's link is up, its welcome's caps in: this Mac's key handed over if it's due there.
+    package func ready(_ connection: HostConnection) {
+        guard connection.route == .net, !handingOver.contains(ObjectIdentifier(connection)) else { return }
+        handingOver.insert(ObjectIdentifier(connection))
+        Task { @MainActor [weak self] in
+            await self?.handOver(connection)
+            self?.handingOver.remove(ObjectIdentifier(connection))
+        }
+    }
+
+    /// RC1: a box on KoreNet still holding this Mac's earlier file key is handed over to its
+    /// enclave key (`device.rekey`, both keys signing), and from then on proved to with it. A
+    /// kore-host too old to take it keeps the old key, and its row says to update it; a refusal
+    /// (this Mac's clock off) says why there.
+    private func handOver(_ connection: HostConnection) async {
+        guard let env, connection.route == .net, let device = directory.entry(forKey: connection.alias)?.device,
+              let handover = (try? identities.get(env))?.handover, handover.waits(device)
+        else { return connection.noteKey(nil) }
+        guard connection.caps.contains(RekeyWire.cap) else {
+            settled?("handover old")
+            return connection.noteKey(Self.oldHostKeyLine)
+        }
+        guard let ask = try? handover.ask(at: Date()) else { return }
+        guard let result = await connection.rekey(ask, taken: { handover.taken(by: device) }) else { return }
+        if result.ok {
+            connection.noteKey(nil)
+            HostLog.note(connection.alias, "korenet", "took this Mac's enclave key")
+        } else {
+            connection.noteKey(result.message ?? "refused this Mac's new key")
+            HostLog.note(connection.alias, "korenet", "refused this Mac's new key: \(result.message ?? "")")
+        }
+        settled?("handover \(result.ok ? "ok" : "refused")")
+    }
+
+    /// A box whose kore-host doesn't take `device.rekey` (0.3.11 or older).
+    package static let oldHostKeyLine = "update kore-host to finish moving this Mac's key"
+    /// Links whose handover is under way (one at a time each).
+    @ObservationIgnored private var handingOver: Set<ObjectIdentifier> = []
 
     /// The box's stores move to `id`, and the node its link reached with them: known under both
     /// keys while they move, so a pipe (or a node going offline) finds it throughout.

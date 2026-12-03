@@ -197,6 +197,10 @@ package final class HostConnection {
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var usageWaits: [String: CheckedContinuation<UsageWire.Page?, Never>] = [:]
     @ObservationIgnored private var netSwitchWaits: [String: CheckedContinuation<NetSwitchWire.Result?, Never>] = [:]
+    @ObservationIgnored private var rekeyWaits: [String: (wait: CheckedContinuation<RekeyWire.Result?, Never>, taken: @MainActor () -> Void)] = [:]
+    /// Moving this Mac's key to its enclave one at this box (RC1) isn't done, and why, in one line:
+    /// its kore-host is too old to take it, or it refused (this Mac's clock off). Nil otherwise.
+    package private(set) var keyNote: String?
     @ObservationIgnored private var jobWaits: [String: CheckedContinuation<JobWire.Result?, Never>] = [:]
     @ObservationIgnored private var usageCursor: Int?
     @ObservationIgnored private var usagePull: Task<Void, Never>?
@@ -818,6 +822,8 @@ package final class HostConnection {
         usageWaits = [:]
         for (_, wait) in netSwitchWaits { wait.resume(returning: nil) }
         netSwitchWaits = [:]
+        for (_, rekey) in rekeyWaits { rekey.wait.resume(returning: nil) }
+        rekeyWaits = [:]
         for (_, wait) in jobWaits { wait.resume(returning: nil) }
         jobWaits = [:]
         let was = ready
@@ -1012,6 +1018,10 @@ package final class HostConnection {
                 redialNow = true
                 drop("\(NodeNames.name(alias)) took this Mac's newer link")
             case .replaced: refuse(.replaced)
+            // It took this Mac's new key (`device.rekey`): straight back, proving that one.
+            case .rekeyed:
+                redialNow = true
+                drop("\(NodeNames.name(alias)) took this Mac's new key")
             // The box's own wait for this Mac's hello ran out (a Mac that slept mid-handshake): it
             // dials again.
             case .slow:
@@ -1135,6 +1145,12 @@ package final class HostConnection {
                 netSwitchWaits.removeValue(forKey: result.id)?.resume(returning: result)
                 if wantsNet { preferNet() }
             }
+        case .unknown(let type) where type == RekeyWire.result:
+            // Taken: kept at once, before the box's `bye rekeyed` dials again with the new key.
+            if let result = DevicesWire.decode(RekeyWire.Result.self, raw), let rekey = rekeyWaits.removeValue(forKey: result.id) {
+                if result.ok { rekey.taken() }
+                rekey.wait.resume(returning: result)
+            }
         case .unknown(let type) where type == DevicesWire.pending:
             if let list = DevicesWire.decode(DevicesWire.Pending.self, raw) {
                 if list.pending != pendingDevices { pendingDevices = list.pending }
@@ -1161,6 +1177,7 @@ package final class HostConnection {
         if !tried.isEmpty { tried = [] }
         if gaveUp { gaveUp = false }
         (linkId, linkUp) = (LogTurns.make(), Date())
+        activeRouter?.ready(self)
         if route == .net {
             clearNetHold()
             Self.netUps += 1
@@ -1556,6 +1573,18 @@ package final class HostConnection {
     }
 
     // MARK: KoreNet on the box
+
+    /// `device.rekey` to the box (RC1): its answer, or nil when the link isn't up or goes first.
+    /// `taken` runs as an ok answer is read, before the box's `bye rekeyed` can dial again.
+    package func rekey(_ ask: RekeyWire.Ask, taken: @escaping @MainActor () -> Void) async -> RekeyWire.Result? {
+        guard ready, let transport else { return nil }
+        transport.send(DevicesWire.encode(ask))
+        return await withCheckedContinuation { rekeyWaits[ask.id] = ($0, taken) }
+    }
+
+    package func noteKey(_ line: String?) {
+        if keyNote != line { keyNote = line }
+    }
 
     /// `net.set{on}` to the box, as its owner Mac (turning it on takes the SSH route): its answer,
     /// or nil when the link isn't up or goes before it comes.

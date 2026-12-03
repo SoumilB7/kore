@@ -106,6 +106,8 @@ package final class PhoneLink {
                 self.raise(raise)
             case .leave(let id):
                 return leave(id)
+            case .rekeyResult(let result):
+                rekeyAnswered(result)
             case .usageSince(let ask):
                 // A Mac's usage bookkeeping: never a phone's.
                 NetAudit.line("denied", ["device": self.id.uuidString.lowercased(), "kind": UsageWire.since])
@@ -115,6 +117,40 @@ package final class PhoneLink {
             case .link(let message):
                 link(message)
             }
+        }
+    }
+
+    // MARK: This Mac's key handover (RC1)
+
+    /// The `device.rekey` sent on this link, waiting for its answer.
+    private var rekeyAsk: String?
+    /// The phone refused this Mac's new key: its one line why (this Mac's clock off), for Devices.
+    package private(set) var keyNote: String?
+
+    /// A phone still holding this Mac's earlier file key is handed over to its enclave key, both
+    /// keys signing; on its ok it's kept, then the link ends `bye rekeyed` and the phone dials
+    /// straight back, proved to with the new key. A phone that doesn't take it (older Kore) just
+    /// never answers.
+    func offerRekey() {
+        guard !ended, !parked, !record.isPaused, rekeyAsk == nil, let handover = net.keyHandover, handover.waits(id),
+              let ask = try? handover.ask(at: net.clock()) else { return }
+        rekeyAsk = ask.id
+        client.sink.sendRaw(DevicesWire.encode(ask))
+    }
+
+    private func rekeyAnswered(_ result: RekeyWire.Result) {
+        guard result.id == rekeyAsk, let handover = net.keyHandover else { return }
+        rekeyAsk = nil
+        let who = id.uuidString.lowercased()
+        if result.ok {
+            handover.taken(by: id)
+            keyNote = nil
+            NetAudit.line("rekey", ["device": who, "ok": "1"])
+            end(LinkMessage.ByeReason.rekeyed.rawValue)
+        } else {
+            keyNote = result.message ?? "refused this Mac's new key"
+            NetAudit.line("rekey", ["device": who, "ok": "0", "why": result.message])
+            Devices.shared.changed()
         }
     }
 

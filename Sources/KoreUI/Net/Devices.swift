@@ -252,6 +252,7 @@ package final class Devices {
         facts.upgrade = upgrades?.facts(key)
         facts.update = BoxUpdates.shared.work[connection?.alias ?? key]
         facts.unsigned = connection?.hostUnsigned
+        facts.keyNote = connection?.keyNote
         return facts
     }
 

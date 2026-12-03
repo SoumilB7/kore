@@ -27,6 +27,8 @@ package final class PhoneConnection: @unchecked Sendable {
         case link(LinkMessage)
         /// Another of the owner's Macs asks for this Mac's usage (`usage.since`).
         case usageSince(UsageWire.Since)
+        /// Its answer to this Mac's key handover (`device.rekey.result`).
+        case rekeyResult(RekeyWire.Result)
         case invalid
     }
 
@@ -39,6 +41,13 @@ package final class PhoneConnection: @unchecked Sendable {
     private struct Leave: Decodable {
         var t: String
         var id: String
+    }
+
+    /// A `device.rekey.result`, looked at only when small and naming it.
+    static func rekeyResult(_ payload: Data) -> RekeyWire.Result? {
+        guard payload.count <= 1024, payload.range(of: Data(RekeyWire.result.utf8)) != nil,
+              let result = DevicesWire.decode(RekeyWire.Result.self, payload), result.t == RekeyWire.result, result.id.count <= 64 else { return nil }
+        return result
     }
 
     /// A `leave` message's id; nil for anything else (looked at only when small and naming it).
@@ -161,6 +170,8 @@ package final class PhoneConnection: @unchecked Sendable {
                     incoming.append(.raise(raise))
                 } else if let ask = Self.usageSince(message.payload) {
                     incoming.append(.usageSince(ask))
+                } else if let result = Self.rekeyResult(message.payload) {
+                    incoming.append(.rekeyResult(result))
                 } else if let decoded = try? LinkMessage.decode(message.payload) {
                     incoming.append(.link(decoded))
                 } else {

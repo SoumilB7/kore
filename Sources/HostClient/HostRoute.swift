@@ -42,6 +42,8 @@ package protocol NetRouter: AnyObject {
     /// A pipe's own session to the box (KoreNet service "pipe", `BoxPipe`): the node its link is
     /// on now, dialled when the returned closure runs (off the main actor). Nil: no pipe now.
     func pipeDial(for connection: HostConnection) -> (@Sendable () throws -> NetTransport.Opened)?
+    /// The link is up: the box's welcome (its caps) and first snapshot are in.
+    func ready(_ connection: HostConnection)
 }
 
 extension NetRouter {
@@ -51,6 +53,7 @@ extension NetRouter {
     package func otherNodeOnline(_ connection: HostConnection) -> Bool { false }
     package func canDial(_ connection: HostConnection) -> Bool { true }
     package func pipeDial(for connection: HostConnection) -> (@Sendable () throws -> NetTransport.Opened)? { nil }
+    package func ready(_ connection: HostConnection) {}
 }
 
 extension HostConnection {

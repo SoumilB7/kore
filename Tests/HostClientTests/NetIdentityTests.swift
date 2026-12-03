@@ -112,7 +112,7 @@ import Testing
             let defaults = UserDefaults(suiteName: "file-secrets-\(UUID().uuidString)")!
             try FileSecrets(folder: folder, enclave: .standIn).write(SoftwareIdentity().raw, MacIdentity.identityAccount)
             let first = try MacIdentity.loadOrCreate(secrets: FileSecrets(folder: folder, enclave: .standIn), defaults: defaults)
-            #expect(try FileSecrets(folder: folder, enclave: .standIn).create(SoftwareIdentity().raw, MacIdentity.identityAccount) == (first.signer as? SoftwareIdentity)?.raw)
+            #expect(try FileSecrets(folder: folder, enclave: .standIn).create(SoftwareIdentity().raw, MacIdentity.identityAccount) == first.fileKey?.raw)
         }
     }
 

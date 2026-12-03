@@ -18,11 +18,16 @@ package protocol NetSecrets: Sendable {
     /// Where this store's identity keys are made: the Secure Enclave for the real files (nil when
     /// this Mac has none), a stand-in in tests.
     var enclave: EnclaveKeys? { get }
+    /// The account's secret gone (a key every peer has moved off); nothing there is fine.
+    func remove(_ account: String) throws
 }
 
 extension NetSecrets {
     /// No enclave: identity keys are files, as before.
     package var enclave: EnclaveKeys? { nil }
+
+    /// A store that can't remove keeps what it has: the old key stays, never half gone.
+    package func remove(_ account: String) throws {}
 
     package func create(_ data: Data, _ account: String) throws -> Data {
         if let kept = try read(account) { return kept }
@@ -67,6 +72,10 @@ package struct FileSecrets: NetSecrets {
 
     package func write(_ data: Data, _ account: String) throws {
         try SecretFile.write(data, to: file(account), narrow: true)
+    }
+
+    package func remove(_ account: String) throws {
+        do { try FileManager.default.removeItem(at: file(account)) } catch CocoaError.fileNoSuchFile {}
     }
 
     /// Two Kore processes making a key at once: `link(2)` lets one file in, the other reads it.
@@ -195,6 +204,8 @@ package final class MemorySecrets: NetSecrets {
 
     package func write(_ data: Data, _ account: String) throws { kept.withLock { $0[account] = data } }
 
+    package func remove(_ account: String) throws { _ = kept.withLock { $0.removeValue(forKey: account) } }
+
     package func create(_ data: Data, _ account: String) throws -> Data {
         kept.withLock { kept in
             if let there = kept[account] { return there }
@@ -243,26 +254,28 @@ package struct MacIdentity: Sendable {
         defer { making.unlock() }
         // The lock is this process's; another Kore making one at once is `create`'s: the file
         // made first is the key, the other process reads it.
-        let signer: any IdentitySigner
-        var next: (any IdentitySigner)?
-        var file = true
-        if let raw = try secrets.read(identityAccount) {
-            // An earlier file key signs until the handover; the enclave's waits as `next`. An
-            // enclave that fails (a blob brought from another Mac) never stops the file key.
-            signer = try SoftwareIdentity(raw: raw)
-            next = try? enclaveKey(secrets)
-        } else if let enclave = try enclaveKey(secrets) {
-            signer = enclave
-            file = false
-        } else {
-            signer = try SoftwareIdentity(raw: secrets.create(SoftwareIdentity().raw, identityAccount))
-        }
         let device: UUID
         if let kept = defaults.string(forKey: deviceKey).flatMap(UUID.init(uuidString:)) {
             device = kept
         } else {
             device = UUID()
             defaults.set(device.uuidString.lowercased(), forKey: deviceKey)
+        }
+        let signer: any IdentitySigner
+        var next: (any IdentitySigner)?
+        var file = true
+        if let raw = try secrets.read(identityAccount) {
+            // An earlier file key signs until the handover: to each peer the key it holds
+            // (`MacKeyHandover`), the enclave's waiting as `next`. An enclave that fails (a blob
+            // brought from another Mac) never stops the file key.
+            let old = try SoftwareIdentity(raw: raw)
+            next = try? enclaveKey(secrets)
+            signer = next.map { MacKeyHandover(device: device, old: old, new: $0, secrets: secrets) } ?? old
+        } else if let enclave = try enclaveKey(secrets) {
+            signer = enclave
+            file = false
+        } else {
+            signer = try SoftwareIdentity(raw: secrets.create(SoftwareIdentity().raw, identityAccount))
         }
         return MacIdentity(device: device, signer: signer, next: next, signsWithFileKey: file)
     }
@@ -298,6 +311,79 @@ package struct MacIdentity: Sendable {
         return key
     }
 
+    /// The handover under way: the old file key, the enclave's, and who took it.
+    package var handover: MacKeyHandover? { signer as? MacKeyHandover }
+
+    /// The file key it signs with (to some peers, mid-handover); nil once it's the enclave's.
+    package var fileKey: SoftwareIdentity? { signsWithFileKey ? (handover?.old ?? signer) as? SoftwareIdentity : nil }
+
+    /// Every device in this Mac's book (`peers`, itself aside) took the enclave key, as the
+    /// handover's own record says: the old key's file goes, with that record, and the enclave key
+    /// signs for all. An empty book (or one that couldn't be read, which never gets here) never
+    /// lets it go: a device this Mac can't list may still hold the old key. Done when an identity
+    /// is first read (at launch), so one run never gives two keys out as its own.
+    package func finished(peers: [UUID], secrets: any NetSecrets) -> MacIdentity {
+        let others = Set(peers).subtracting([device])
+        guard let handover, !others.isEmpty, others.isSubset(of: handover.moved) else { return self }
+        do {
+            try secrets.remove(Self.identityAccount)
+        } catch {
+            return self
+        }
+        try? secrets.remove(MacKeyHandover.account)
+        return MacIdentity(device: device, signer: handover.new, next: nil, signsWithFileKey: false)
+    }
+
     /// What this Mac tells a box it enrolls at.
     package func enroll(name: String) -> (name: String, key: Data) { (name, signer.publicKey) }
+}
+
+/// A Mac moving from its earlier file key to its enclave key (RC1, `device.rekey`): to each peer
+/// it proves itself with the key that peer holds, the old one until the peer took the handover
+/// (both keys signing it). A device that doesn't know this Mac yet is given the old key too, and
+/// handed over like the rest: one rule, never a peer told a key it can't check. Who took it is
+/// kept in the secrets folder; once every device in the book has, the old key goes
+/// (`MacIdentity.finished`).
+package final class MacKeyHandover: PeerSigner {
+    package static let account = "identity-handover"
+
+    package let device: UUID
+    package let old: any IdentitySigner
+    package let new: any IdentitySigner
+    private let secrets: any NetSecrets
+    private let took: Mutex<Set<UUID>>
+
+    package init(device: UUID, old: any IdentitySigner, new: any IdentitySigner, secrets: any NetSecrets) {
+        self.device = device
+        self.old = old
+        self.new = new
+        self.secrets = secrets
+        let kept = (try? secrets.read(Self.account)).flatMap { try? JSONDecoder().decode([UUID].self, from: $0) } ?? []
+        took = Mutex(Set(kept))
+    }
+
+    package var publicKey: Data { old.publicKey }
+    package func sign(_ message: Data) throws -> Data { try old.sign(message) }
+    package func signer(for peer: UUID) -> any IdentitySigner { moved.contains(peer) ? new : old }
+
+    /// The peers that took the new key.
+    package var moved: Set<UUID> { took.withLock { $0 } }
+
+    /// Whether `peer` still holds the old key.
+    package func waits(_ peer: UUID) -> Bool { !moved.contains(peer) }
+
+    /// The handover, signed by both keys, as of `now`.
+    package func ask(at now: Date) throws -> RekeyWire.Ask {
+        try RekeyWire.Ask(id: "rekey-" + UUID().uuidString.prefix(8).lowercased(), device: device, old: old, new: new, at: now)
+    }
+
+    /// `peer` took the new key (its `device.rekey.result` said ok): kept, so a restart signs to it
+    /// with the new one.
+    package func taken(by peer: UUID) {
+        let all = took.withLock { took in
+            took.insert(peer)
+            return took
+        }
+        try? secrets.write(Data((try? JSONEncoder().encode(all.sorted { $0.uuidString < $1.uuidString })) ?? Data()), Self.account)
+    }
 }

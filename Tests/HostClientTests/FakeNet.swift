@@ -143,6 +143,8 @@ final class FakeNetBox: @unchecked Sendable {
     let received = Feed<Got>()
     /// Answers each session's link with a welcome and snapshot (false: never, a silent box).
     var welcomes = true
+    /// What its welcome offers; a kore-host that takes key handovers lists `device.rekey`.
+    var caps = ["tx", "control", "stream"]
     var minor = 12
     /// An SSH-route stranger with an enroll is taken (the grant upgrade).
     var takesEnroll = true
@@ -235,18 +237,40 @@ final class FakeNetBox: @unchecked Sendable {
             let object = (try? JSONSerialization.jsonObject(with: message.payload)) as? [String: Any] ?? [:]
             lock.withLock { got.append((index, object)) }
             received.send(Got(session: index, object: object))
+            if object["t"] as? String == RekeyWire.ask, case .established(let peer) = s.session.state,
+               let ask = DevicesWire.decode(RekeyWire.Ask.self, message.payload) {
+                rekey(index, ask, proven: peer.record.id)
+            }
         }
         if case .established = s.session.state, !s.welcomed, welcomes {
             s.welcomed = true
             send(index, json: [
                 "t": "welcome", "proto": ["major": 1, "minor": minor], "epoch": "e1", "host": ["name": "box-1", "koreVersion": "1", "kind": "box"],
-                "providers": [], "policy": ["sendMaxLevel": 4, "control": "full"], "caps": ["tx", "control", "stream"],
+                "providers": [], "policy": ["sendMaxLevel": 4, "control": "full"], "caps": caps,
             ])
             send(index, LinkMessage.snapshot(rev: 1, windows: [], chats: [], extras: nil))
         }
         if case .closed = s.session.state {
             s.source?.cancel()
             s.source = nil
+        }
+    }
+
+    /// `device.rekey` as kore-host takes it: checked, swapped in the book, answered, and the
+    /// link ended `bye rekeyed`.
+    private func rekey(_ index: Int, _ ask: RekeyWire.Ask, proven: UUID) {
+        do {
+            let verdict = try RekeyWire.check(ask, proven: proven, records: book.read().devices, now: Date())
+            guard verdict == .swap else {
+                return send(index, data: DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: try book.read().rev)))
+            }
+            let next = try book.swapKey(ask.handover.device, from: ask.handover.oldKey, to: ask.handover.newKey)
+            send(index, data: DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: next.rev)))
+            send(index, .bye(.rekeyed))
+            sessions[index].session.close("rekeyed")
+        } catch {
+            let why = (error as? RekeyWire.Refusal)?.description ?? "\(error)"
+            send(index, data: DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: false, rev: 0, message: why)))
         }
     }
 

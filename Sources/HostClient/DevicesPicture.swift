@@ -133,6 +133,8 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     package var update: String?
     /// A pushed, unsigned kore-host build runs there: who pushed it.
     package var unsigned: String?
+    /// This Mac's key not yet moved there (RC1): its kore-host too old, or its refusal.
+    package var keyNote: String?
     /// Kore's own tailnet there, as the box last said (`net.node`).
     package var own: NetNodeWire.Own?
     /// Claimed a moment ago: "Kore's tailnet on mybox · finish signing in…", then "Ready · …".
@@ -259,6 +261,8 @@ package struct BoxFacts: Equatable, Sendable {
     package var ownStep: String?
     /// The device whose unsigned kore-host build runs there (its welcome's).
     package var unsigned: String?
+    /// The link's `keyNote`: this Mac's key handover there not done, and why.
+    package var keyNote: String?
 
     package init(key: String, name: String) {
         self.key = key
@@ -347,6 +351,7 @@ extension DevicesPicture {
             row.enrolled = box.entry?.enrolled ?? false
             row.update = updateLine(box)
             row.unsigned = box.online ? box.unsigned : nil
+            row.keyNote = box.online ? box.keyNote : nil
             if net.on, let upgrade = box.upgrade {
                 row.upgrading = upgrade.working
                 row.upgradeNote = upgrade.note
@@ -526,6 +531,8 @@ package enum DevicesWords {
         if let step = row.ownStep { return step }
         if let upgrading = row.upgrading { return upgrading }
         if let update = row.update { return update }
+        // This Mac's key handover there isn't done: what to do about it (RC1).
+        if let key = row.keyNote { return key }
         if let at = row.joinedAt, now.timeIntervalSince(at) < Double(BoxUpgrades.shownFor.components.seconds) { return "on KoreNet" }
         // Kore's own tailnet there signed out: said until it's signed in (its hover has why).
         if let own = row.own, !own.signedIn, row.status != .offline { return ownOut }

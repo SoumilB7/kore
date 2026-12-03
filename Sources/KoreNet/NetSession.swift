@@ -17,6 +17,9 @@ package struct NetLocal: Sendable {
         self.nodeKey = nodeKey
         self.signer = signer
     }
+
+    /// The key `peer` holds for this device (`PeerSigner`, mid-handover); `signer` otherwise.
+    package func signer(for peer: UUID) -> any IdentitySigner { (signer as? any PeerSigner)?.signer(for: peer) ?? signer }
 }
 
 /// The peer as this side's own WhoIs saw it, never as the peer says.
@@ -578,7 +581,7 @@ package final class NetSession {
             }
         }
         verified = peer
-        guard let sig = try? IdentityProof.sign(binding, with: server.local.signer) else { return fail(NetControl.Reason.proof) }
+        guard let sig = try? IdentityProof.sign(binding, with: server.local.signer(for: record.id)) else { return fail(NetControl.Reason.proof) }
         let resumed = hello.ticket.map { server.tickets.redeem($0, for: record.id) } ?? false
         let ticket = server.tickets.issue(for: record.id)
         scheduler.grant(hello.credit)
@@ -627,7 +630,7 @@ package final class NetSession {
         guard let binding = try? Binding(
             route: client.route.rawValue, nonceS: challenge.nonce, nonceC: nonceC, deviceC: client.local.device, deviceS: challenge.device,
             nodeKeyC: client.local.nodeKey, nodeKeyS: client.peer.nodeKey),
-              let sig = try? IdentityProof.sign(binding, with: client.local.signer)
+              let sig = try? IdentityProof.sign(binding, with: client.local.signer(for: challenge.device))
         else { return fail(NetControl.Reason.proof) }
         self.binding = binding
         serverRecord = record

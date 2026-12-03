@@ -1062,7 +1062,11 @@ package final class MacNet {
         } else {
             phone.begin(cursors: nil)
         }
+        phone.offerRekey()
     }
+
+    /// This Mac's key handover under way (RC1): its signer, while some device holds the old key.
+    package var keyHandover: MacKeyHandover? { signer as? MacKeyHandover }
 
     /// Paired from this side: another Mac's Allow card took this Mac's knock, and its record is
     /// pinned here. That Mac's own knock, waiting here for a card, is welcomed as it is now (one
