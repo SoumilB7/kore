@@ -121,7 +121,7 @@ package enum BoxHostKey {
 
     /// The line for a box that shows another key than it had: never a Trust.
     package static func differentLine(_ ssh: String, _ fingerprints: [String]) -> String {
-        "\(ssh) shows a different key than before · this could be an attack, so Kore won't trust it · check with the box · "
+        "This could be an attack: \(ssh) shows a different key than before, so Kore won't trust it · check with the box · "
             + (fingerprints.first ?? "a key Kore couldn't read")
     }
 

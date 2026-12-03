@@ -432,6 +432,7 @@ struct DevicesPopup: View {
 
     @ViewBuilder private func runningLines(_ picture: DevicesPicture, now: Date) -> some View {
         if let note = devices.logsNote { NetLine { Text(note) } }
+        if let note = devices.claimNote { NetLine { Text(note) } }
         // A removal a box hasn't heard yet: said until it has (Devices never claims more).
         ForEach(picture.untold, id: \.self) { line in
             NetLine { Text(line) }.tip("Removed on this Mac. The box drops it the next time it hears from this Mac.")

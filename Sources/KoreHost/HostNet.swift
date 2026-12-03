@@ -777,34 +777,29 @@ package final class HostNet {
             nodeKey: whois.node.key, device: hello.device, name: hello.enroll?.name ?? Self.shortName(whois.node.name), kind: hello.enroll?.kind,
             identityKey: hello.enroll?.identityKey, raiseKey: hello.enroll?.raiseKey, userId: whois.userId, tags: whois.node.tags,
             fqdn: whois.node.name, login: whois.user.loginName, at: now)
-        // An unclaimed box: within 10 minutes of `kore-host join`, the first Mac of its own user
-        // (or, for a tagged box, one Kore's app capability lets run) waits as its claimant until
-        // its owner Allows it. Outside the window it's an ordinary pending device.
+        // An unclaimed box: within 10 minutes of `kore-host join`, any Mac of its own user (or,
+        // for a tagged box, one Kore's app capability lets run) is shown the claim card; its
+        // claim takes only with the code `join` printed here, typed on that Mac (0.3.12): the
+        // first knock decides nothing. Outside the window it's an ordinary pending device.
         let mayOwn = ownerUser == nil ? cap?.allows(.run) == true : sameUser
-        if mayOwn, let enroll = hello.enroll, enroll.kind == .mac, !store.claimed {
-            let window = NetJoin.open(host.paths, now: now)
-            if let claimant = store.claimant, claimant.device == hello.device {
-                // The claimant's device id is only the claimant's: its key, from its node.
-                guard claimant.identityKey == enroll.identityKey, claimant.nodeKey == whois.node.key else {
-                    HostJournal.audit("deny", ["node": whois.node.key, "device": hello.device.uuidString.lowercased(), "reason": "not the claimant"])
-                    return .refuse(NetControl.Reason.unknown)
+        if mayOwn, let enroll = hello.enroll, enroll.kind == .mac, !store.claimed, NetJoin.open(host.paths, now: now) {
+            var entry = fresh
+            entry.claim = true
+            if enroll.claim == true {
+                switch NetJoin.check(host.paths, code: enroll.joinCode) {
+                case .ok:
+                    return claim(entry, hello: hello)
+                case .none:
+                    HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "reason": "claim without a code (an older Kore)"])
+                    return .refuse(NetControl.Reason.code)
+                case .wrong:
+                    HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "node": whois.node.key, "reason": "wrong claim code"])
+                    return .refuse(NetControl.Reason.code)
                 }
-                if enroll.claim == true {
-                    guard window else {
-                        HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "reason": "claim window closed"])
-                        return .refuse(NetControl.Reason.unknown)
-                    }
-                    return claim(claimant, hello: hello)
-                }
-                // Its Mac asks again before its owner's Allow: still the claimant.
-                if window { return .refuse(NetControl.Reason.claim) }
-            } else if store.claimant == nil, window {
-                var entry = fresh
-                entry.claim = true
-                notePending(entry, at: now)
-                // The Mac shows its claim card on this answer; `unknown` tells it to run join again.
-                return .refuse(NetControl.Reason.claim)
             }
+            notePending(entry, at: now)
+            // The Mac shows its claim card on this answer; `unknown` tells it to run join again.
+            return .refuse(NetControl.Reason.claim)
         }
         notePending(fresh, at: now)
         return .refuse(NetControl.Reason.unknown)
@@ -842,6 +837,7 @@ package final class HostNet {
                     return false
                 }
                 store.dropPending(device: record.id, nodeKey: claimant.nodeKey)
+                NetJoin.spend(host.paths)
                 HostJournal.audit("allow", ["device": record.id.uuidString.lowercased(), "kind": "mac", "how": "claim"])
                 return true
             }

@@ -224,9 +224,13 @@ struct DevicesUITests {
 
     @Test func theCardsWords() {
         let box = DeviceCardInfo.box(
-            name: "box-2", node: "box-2", address: "100.88.14.3", login: "me", firstSeen: Date(), device: UUID(uuidString: "7f3a91c2-1111-4000-8000-000000000000"))
-        #expect(box.code == "7F3A 91C2" && box.kind == .box && box.title == "box-2 wants to join")
-        #expect(box.note.hasPrefix("Check that the device code matches what box-2 printed."))
+            name: "box-2", node: "box-2", address: "100.88.14.3", login: "me", firstSeen: Date(), device: UUID(uuidString: "7f3a91c2-1111-4000-8000-000000000000"),
+            claim: true)
+        #expect(box.code == "7F3A 91C2" && box.kind == .box && box.title == "box-2 wants to join" && box.asksCode)
+        #expect(box.note.hasPrefix("Check the key matches what kore-host join printed on box-2, and type its claim code."))
+        // A box waiting at a box only reads there.
+        let reader = DeviceCardInfo.box(name: "box-3", node: "box-3", address: "a", login: "me", firstSeen: Date(), device: nil)
+        #expect(!reader.asksCode && reader.note.hasSuffix("It could then read the chats on your boxes, nothing more."))
         let phone = DeviceCardInfo(title: "Pixel 9 wants to join", note: "n", node: "pixel-9", address: "a", login: "l", firstSeen: Date())
         #expect(phone.name == "Pixel 9" && phone.code == nil && phone.kind == .phone)
         let now = Date()

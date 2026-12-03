@@ -27,18 +27,18 @@ struct LinkSecurityTests {
 
     // MARK: RC2, kind caps
 
-    /// LS1-2: a box whose record says run (as an older Mac's Allow made it) only reads: a raw
-    /// chat call is refused.
-    @Test func aBoxWithRunInItsRecordOnlyReads() async throws {
-        let rig = try await NetRig.make()
-        defer { rig.finish() }
-        let other = Device("box-2", kind: .box)
-        try allowGreedy(rig, other, [.read, .ask, .run])
-        let hc = try #require(rig.rig.host.newChat(folder: rig.rig.folder.path, provider: "claude", modelId: "haiku"))
-        let dialled = try await up(rig, other)
-        try dialled.send(ChatCall(id: "x1", chatId: hc.id, command: .send(text: "hi", files: [], queued: nil, id: "m1")))
-        try await dialled.until { !dialled.decoded(ChatCallResult.self).isEmpty }
-        #expect(dialled.decoded(ChatCallResult.self).first?.code == .deniedControl)
+    /// LS1-2: whatever a record says, a box's abilities are its kind's cap (read), and a phone's
+    /// read+ask: what `LinkClient` checks on every command. (A box can't open a link at all,
+    /// PolicyTable's row; this holds if that ever changes.)
+    @Test func aRecordsAbilitiesStopAtItsKindsCap() {
+        var record = DeviceRecord(
+            id: UUID(), name: "box-2", kind: .box, abilities: [.read, .ask, .run], identityKey: SoftwareIdentity().publicKey, nodeKeys: ["nodekey:b"],
+            userId: 7, fqdn: "b.", added: Date())
+        #expect(record.allowed == [.read] && GrantControl(record.allowed) == .watch)
+        record.kind = .phone
+        #expect(record.allowed == [.read, .ask] && GrantControl(record.allowed) == .act)
+        record.kind = .mac
+        #expect(GrantControl(record.allowed) == .full)
     }
 
     /// LS3-5: a phone whose record says run stops at read+ask: a full-control verb is refused.
@@ -50,9 +50,10 @@ struct LinkSecurityTests {
         try allowGreedy(rig, phone, [.read, .ask, .run])
         let dialled = try await up(rig, phone)
         try dialled.send(UsageWire.Since(id: "u1", cursor: 0))
-        try await dialled.until { !journal.audit("denied").isEmpty || !dialled.decoded(UsageWire.Page.self).isEmpty }
-        #expect(dialled.decoded(UsageWire.Page.self).isEmpty)
-        #expect(journal.audit("denied").contains { $0.contains("kind=usage.since") })
+        // Answered either way (a refusal is an empty page): the journal says which.
+        try await dialled.until { dialled.decoded(UsageWire.Page.self).contains { $0.id == "u1" } }
+        let me = phone.id.uuidString.lowercased()
+        #expect(journal.audit("denied").contains { $0.contains(me) && $0.contains("kind=usage.since") })
     }
 
     /// LS1-7: `kore-host devices allow` refuses a device that never said its kind, and never

@@ -150,6 +150,9 @@ final class FakeNetBox: @unchecked Sendable {
     /// `bye claim` while the window is open (true), `bye unknown` once closed (false); its
     /// `enroll.claim` is taken while open. Nil: no claims here.
     var claimWindow: Bool?
+    /// 0.3.12: the code `kore-host join` printed; a claim takes only with it (nil: an older box,
+    /// which ignores it).
+    var joinCode: String?
 
     final class Session {
         let session: NetSession
@@ -192,10 +195,12 @@ final class FakeNetBox: @unchecked Sendable {
         let book = book
         let takes = takesEnroll
         let window = claimWindow
+        let code = joinCode
         setup.stranger = { hello in
             if route == .tailnet, let window, let enroll = hello.enroll, enroll.kind == .mac {
                 guard window else { return .refuse(NetControl.Reason.unknown) }
                 guard enroll.claim == true else { return .refuse(NetControl.Reason.claim) }
+                if let code, enroll.joinCode != code { return .refuse(NetControl.Reason.code) }
                 let record = DeviceRecord(
                     id: hello.device, name: enroll.name, kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: enroll.identityKey,
                     nodeKeys: ["nodekey:mac"], userId: 7, fqdn: "macbook.tail.ts.net.", added: Date())

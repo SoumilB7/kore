@@ -76,3 +76,74 @@ extension MacNetCatchUpTests {
         #expect(devices.untold == ["Studio removed · mybox needs an update to take it"])
     }
 }
+
+/// RC4 on the Mac: Allow cards show the device's key print, and a name that reads like another
+/// device's, or hides characters, gets no card at all.
+extension MacNetTests {
+    @Test func aPhonesCardShowsItsKeyPrint() async throws {
+        let rig = try MacRig()
+        defer { rig.finish() }
+        rig.net.openAddWindow()
+        let pixel = Phone()
+        let end = try rig.dial(pixel, enroll: true)
+        #expect(await rig.cards.next() == "Pixel 9 wants to join")
+        let card = try #require(rig.shown.first)
+        #expect(card.key == pixel.key.publicKey)
+        #expect(KeyPrint.groups(pixel.key.publicKey).count == 14)
+        rig.asks.answer(false)
+        #expect(await end.closed() == "bye refused")
+    }
+
+    @Test func aLookalikeNameGetsNoCard() async throws {
+        let rig = try MacRig()
+        defer { rig.finish() }
+        try rig.allow(Phone())
+        rig.net.openAddWindow()
+        for (i, name) in ["Pixe1 9", "Pіxel 9"].enumerated() {
+            var fake = Phone(nodeKey: "nodekey:fake-\(i)")
+            fake.name = name
+            let end = try rig.dial(fake, enroll: true)
+            // Bounded: a refusal or a card, whichever comes (a card would wait for its answer).
+            for _ in 0..<2000 where rig.net.refusals.count <= i && rig.shown.isEmpty && rig.asks.showing == nil {
+                await drainMain()
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(rig.net.refusals.count == i + 1 && rig.shown.isEmpty, "\(name): refusals \(rig.net.refusals.map(\.line)) cards \(rig.shown.map(\.title))")
+            guard rig.net.refusals.count == i + 1 else { return }
+            #expect(await end.closed().contains("refused"), "\(name)")
+        }
+        #expect(rig.shown.isEmpty)
+        #expect(rig.net.refusals.count == 2 && rig.net.refusals.allSatisfy { $0.why != nil })
+        #expect(rig.net.refusals.first?.line == "Pixe1 9 can't join · its name looks like Pixel 9")
+        // Hidden characters never reach a card here: the name is cleaned first (`MacNet.clean`),
+        // so this reads "Pixel 9" exactly, a reinstall's name, and its card shows its own key.
+        var hidden = Phone(nodeKey: "nodekey:fake-2")
+        hidden.name = "Pixel\u{202E} 9"
+        let end = try rig.dial(hidden, enroll: true)
+        #expect(await rig.cards.next() == "Pixel 9 wants to join")
+        #expect(rig.shown.first?.key == hidden.key.publicKey)
+        rig.asks.answer(false)
+        #expect(await end.closed() == "bye refused")
+    }
+}
+
+/// RC4 (LS1-4): names as an Allow card reads them.
+@Suite("name check")
+struct NameCheckTests {
+    @Test func hiddenMixedAndLookalikeNamesAreRefusedTheSameNameIsnt() {
+        #expect(NameCheck.refusal("Pixel 9", others: ["Pixel 9", "mybox"]) == nil)
+        #expect(NameCheck.refusal("Pixel 8", others: ["Pixel 9"]) == nil)
+        #expect(NameCheck.refusal("Pixe1 9", others: ["Pixel 9"]) == "its name looks like Pixel 9")
+        #expect(NameCheck.refusal("PIXEL 9", others: ["Pixel 9"]) == "its name looks like Pixel 9")
+        #expect(NameCheck.refusal("myb0x", others: ["mybox"]) == "its name looks like mybox")
+        #expect(NameCheck.refusal("Pіxel", others: []) == "its name mixes alphabets")
+        #expect(NameCheck.refusal("Pixel\u{200B} 9", others: []) == "its name has hidden characters")
+        #expect(NameCheck.refusal("Pixel\u{202E} 9", others: []) == "its name has hidden characters")
+        #expect(NameCheck.refusal("Галина", others: []) == nil)
+    }
+
+    /// The phone's Join screen prints the same digits (`KeyPrintTest` on Android: "abc").
+    @Test func keyPrintsAreTheSHA256sFirstDigits() {
+        #expect(KeyPrint.groups(Data("abc".utf8)) == "ba78 16bf 8f01" && KeyPrint.short(Data("abc".utf8)) == "ba7816bf")
+    }
+}

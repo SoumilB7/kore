@@ -123,8 +123,10 @@ class JoinActivity : Activity() {
                     quiet("Cancel") { flow.cancel() }
                 }
             }
-            is Step.Allowing -> screen(halo(R.drawable.i_laptop, pulse = true), "Allow on ${s.mac}", "Kore there is asking about this phone.") {
-                addView(facts(listOf("This phone" to dev.kore.phone.PhoneName.of(this@JoinActivity), "Tailscale" to s.self.shortName, "Address" to (s.self.ips.firstOrNull() ?: ""))))
+            is Step.Allowing -> screen(halo(R.drawable.i_laptop, pulse = true), "Allow on ${s.mac}", "Kore there is asking about this phone. Allow only if its card shows this key.") {
+                val key = runCatching { dev.kore.link.trust.KeyPrint.groups(dev.kore.phone.link.IdentityKey.publicKey) }.getOrNull()
+                addView(facts(listOfNotNull("This phone" to dev.kore.phone.PhoneName.of(this@JoinActivity), key?.let { "Key" to it },
+                    "Tailscale" to s.self.shortName, "Address" to (s.self.ips.firstOrNull() ?: ""))))
                 quiet("Cancel") { flow.cancel() }
             }
             is Step.Denied -> screen(halo(R.drawable.i_laptop), if (s.timedOut) "No answer on ${s.mac}" else "Not allowed on ${s.mac}",

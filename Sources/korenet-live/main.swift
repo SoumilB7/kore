@@ -351,7 +351,8 @@ func enroll(_ live: Live, _ admin: Admin) async -> Result<String, Why> {
     }
     let pinning = claim
     let finished = await Task.detached { () -> Result<Void, ClaimFailure> in
-        do { return NetClaim.finish(try made(), pinning) } catch { return .failure(.unreachable("\(error)")) }
+        // Allowed on the box already: its welcome comes before any claim, so no code is asked.
+        do { return NetClaim.finish(try made(), pinning, code: "") } catch { return .failure(.unreachable("\(error)")) }
     }.value
     if case .failure(let why) = finished { return .failure(Why("pin: \(why)")) }
     live.net.claimed(claim)

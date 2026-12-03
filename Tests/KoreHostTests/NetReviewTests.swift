@@ -22,10 +22,11 @@ struct NetReviewTests {
         let before = try #require(rig.store.claimant)
         var impostor = Device("evil")
         impostor.id = mac.id
+        // 0.3.12: shown a card like any Mac of the user, but its claim needs `join`'s code.
         for claim in [false, true] {
             let tried = try rig.dial(impostor, enroll: .init(name: "Evil", kind: .mac, identityKey: impostor.key.publicKey, claim: claim))
             try await tried.until { tried.closed != nil }
-            #expect(tried.closed == "bye unknown")
+            #expect(tried.closed == (claim ? "bye code" : "bye claim"))
         }
         // Not a Mac's enroll, so not the claim branch: the pending list refuses it too.
         let asPhone = try rig.dial(impostor, enroll: .init(name: "Evil", kind: .phone, identityKey: impostor.key.publicKey))

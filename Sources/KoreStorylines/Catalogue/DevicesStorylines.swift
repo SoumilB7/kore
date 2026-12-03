@@ -372,6 +372,9 @@ final class DevicesAddBoxOnTailnet: ChatStoryline {
             Press(.id(StoryID.Net.welcomePeer("box-2"))),
             WaitForElement(.id(StoryID.Net.card)),
             Expect("Allow armed", timeout: .seconds(3)) { _ in DeviceCardPanel.armed },
+            // The claim code `kore-host join` printed on box-2, typed on the card (0.3.12).
+            ExpectElement(.id(StoryID.Net.claimCode)),
+            Do("type the claim code") { _ in DeviceCardPanel.type(ScriptedClaims.code) },
             Press(.id(StoryID.Net.allow)),
             Expect("box-2 claimed and listed") { _ in
                 DevicesStory.claims?.allowed == ["box-2"] && DevicesStory.boxes?.log == ["add box-2"]

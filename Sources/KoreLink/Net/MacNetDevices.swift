@@ -123,9 +123,16 @@ package final class MacNetDevices: PhoneDevices {
         let device = pending.device
         let address = KoreNetSwitch.shared?.status?.peers.first { $0.publicKey == device.nodeKey }?.tailscaleIPs.first ?? "—"
         let node = MacNet.shortName(device.fqdn.isEmpty ? device.name : device.fqdn)
+        // A name that reads like another device's, or hides characters: no card (LS1-4).
+        if let why = mac.refusesName(device.name, id: device.device) {
+            NetAudit.line("deny", ["node": device.nodeKey, "at": pending.box, "reason": "name"])
+            Devices.shared.claimNote = "\(device.name) can't join · \(why)"
+            Devices.shared.changed()
+            return
+        }
         var info: DeviceCardInfo = pending.kind == .box
-            ? .box(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, device: device.device)
-            : .phone(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen)
+            ? .box(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, device: device.device, key: device.identityKey)
+            : .phone(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, key: device.identityKey)
         // A record this phone clearly replaces (reinstalled or left) shows on the card; Allow
         // looks at the tailnet again before retiring anything (`MacNet.replaced`).
         let probe = Self.probe(device, kind: pending.kind)

@@ -89,6 +89,7 @@ package enum HostStatus {
         row("net", on ? "on" : "off (kore-host net on)")
         if let me = BoxIdentity.load(paths) {
             row("device", "\(me.device.uuidString.lowercased()) (code \(me.code))")
+            row("key", KeyPrint.groups(me.signer.publicKey))
         } else {
             row("device", "none yet (kore-host join)")
         }

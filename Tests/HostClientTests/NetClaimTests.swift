@@ -22,6 +22,7 @@ struct NetClaimTests {
             try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             box = FakeNetBox(root: root)
             box.claimWindow = window
+            box.joinCode = "482913"
             tailnet.addBox()
             if user != 7 {
                 let who = #"{"Node":{"Key":"nodekey:box","Name":"box-1.tail.ts.net."},"UserProfile":{"ID":\#(user),"LoginName":"them@example.com"}}"#
@@ -62,7 +63,7 @@ struct NetClaimTests {
         let rig = Rig(window: true)
         defer { rig.finish() }
         let claim = try NetClaim.learn(rig.mac, nodeKey: "nodekey:box", name: "box-1").get()
-        try NetClaim.finish(rig.mac, claim).get()
+        try NetClaim.finish(rig.mac, claim, code: "482913").get()
         let pinned = try #require(try rig.mac.book.record(rig.box.device))
         #expect(pinned.kind == .box && pinned.identityKey == rig.box.identity.publicKey && pinned.nodeKeys == ["nodekey:box"] && pinned.userId == 7)
         let owner = try #require(try rig.box.book.record(rig.mac.device))
@@ -78,7 +79,7 @@ struct NetClaimTests {
         try rig.box.allow(mac: rig.mac.device, key: rig.mac.signer.publicKey)
         let claim = try NetClaim.learn(rig.mac, nodeKey: "nodekey:box", name: "box-1").get()
         #expect(claim.device == rig.box.device && claim.identityKey == rig.box.identity.publicKey && claim.nodeKey == "nodekey:box")
-        try NetClaim.finish(rig.mac, claim).get()
+        try NetClaim.finish(rig.mac, claim, code: "482913").get()
         let pinned = try #require(try rig.mac.book.record(rig.box.device))
         #expect(pinned.kind == .box && pinned.identityKey == rig.box.identity.publicKey)
     }
@@ -88,7 +89,18 @@ struct NetClaimTests {
         defer { rig.finish() }
         let claim = try NetClaim.learn(rig.mac, nodeKey: "nodekey:box", name: "box-1").get()
         rig.box.claimWindow = false
-        #expect(throws: ClaimFailure.notWaiting) { try NetClaim.finish(rig.mac, claim).get() }
+        #expect(throws: ClaimFailure.notWaiting) { try NetClaim.finish(rig.mac, claim, code: "482913").get() }
         #expect(try rig.mac.book.read().devices.isEmpty)
+    }
+
+    /// RC4 (LS1-1): a code that isn't the one `kore-host join` printed claims nothing and pins
+    /// nothing, and says so in its own words.
+    @Test func aWrongClaimCodeClaimsNothing() throws {
+        let rig = Rig(window: true)
+        defer { rig.finish() }
+        let claim = try NetClaim.learn(rig.mac, nodeKey: "nodekey:box", name: "box-1").get()
+        #expect(throws: ClaimFailure.wrongCode) { try NetClaim.finish(rig.mac, claim, code: "000000").get() }
+        #expect(try rig.mac.book.read().devices.isEmpty && rig.box.book.read().devices.isEmpty)
+        #expect(ClaimFailure.wrongCode.line == "the claim code didn't match · check kore-host join's and try again")
     }
 }

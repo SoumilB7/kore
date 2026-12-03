@@ -70,28 +70,30 @@ final class TailnetClaims: BoxClaims {
         switch result {
         case .success(let claim):
             learned[peer.nodeKey] = claim
-            return .success(.box(name: peer.name, node: peer.name, address: claim.address, login: peer.login, firstSeen: Date(), device: claim.device))
+            return .success(.box(
+                name: peer.name, node: peer.name, address: claim.address, login: peer.login, firstSeen: Date(), device: claim.device, key: claim.identityKey,
+                claim: true))
         case .failure(let why):
             HostLog.note("korenet", "claim", "\(peer.name): \(why)")
             return .failure(ClaimRefusal(why.line))
         }
     }
 
-    func allow(_ peer: ClaimPeer) async -> String? {
-        guard let claim = learned.removeValue(forKey: peer.nodeKey), let net, let mac = net.claimMac() else { return nil }
+    func allow(_ peer: ClaimPeer, code: String) async -> Result<String, ClaimRefusal> {
+        guard let claim = learned.removeValue(forKey: peer.nodeKey), let net, let mac = net.claimMac() else { return .failure(ClaimRefusal("Turn KoreNet on first")) }
         let result = await Task.detached { () -> Result<Void, ClaimFailure> in
             do {
-                return NetClaim.finish(try mac(), claim)
+                return NetClaim.finish(try mac(), claim, code: code)
             } catch {
                 return .failure(.unreachable("\(error)"))
             }
         }.value
-        guard case .success = result else {
-            HostLog.note("korenet", "claim", "\(peer.name): \(result)")
-            return nil
+        if case .failure(let why) = result {
+            HostLog.note("korenet", "claim", "\(peer.name): \(why)")
+            return .failure(ClaimRefusal(why.line))
         }
         net.claimed(claim)
-        return claim.id.raw
+        return .success(claim.id.raw)
     }
 
     private static func peer(_ box: TailnetBox) -> ClaimPeer {

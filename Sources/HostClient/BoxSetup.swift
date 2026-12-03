@@ -404,7 +404,7 @@ package struct BoxSetup: Sendable {
         let text = said.lowercased()
         if text.contains("remote host identification has changed") {
             let reset = "ssh-keygen -R \(address?.host ?? name)"
-            return Failure(message: "\(name)'s host key changed · this could be an attack, so Kore won't trust it · check with the box, then \(reset)", fix: .copy(reset))
+            return Failure(message: "This could be an attack: \(name)'s host key changed, so Kore won't trust it · check with the box, then \(reset)", fix: .copy(reset))
         }
         if text.contains("host key verification failed") || text.contains("host key is known") {
             return Failure(message: newKeyLine(name, ssh), fix: .copy(ssh))

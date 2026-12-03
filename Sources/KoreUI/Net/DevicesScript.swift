@@ -157,12 +157,18 @@ package final class ScriptedClaims: BoxClaims {
 
     package func claim(_ peer: ClaimPeer) async -> Result<DeviceCardInfo, ClaimRefusal> {
         if let refusal { return .failure(ClaimRefusal(refusal)) }
-        return .success(.box(name: peer.name, node: peer.name, address: peer.address, login: peer.login, firstSeen: Date().addingTimeInterval(-40), device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000")))
+        return .success(.box(
+            name: peer.name, node: peer.name, address: peer.address, login: peer.login, firstSeen: Date().addingTimeInterval(-40),
+            device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000"), key: Data("box-2 key".utf8), claim: true))
     }
 
-    package func allow(_ peer: ClaimPeer) async -> String? {
+    /// The code a script's box printed (`kore-host join`).
+    package static let code = "482913"
+
+    package func allow(_ peer: ClaimPeer, code: String) async -> Result<String, ClaimRefusal> {
+        guard code == Self.code else { return .failure(ClaimRefusal(ClaimFailure.wrongCode.line)) }
         allowed.append(peer.name)
-        return peer.name
+        return .success(peer.name)
     }
 }
 

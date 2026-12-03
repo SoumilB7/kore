@@ -34,10 +34,16 @@ enum WelcomeClaim {
         switch await claims.claim(peer) {
         case .failure(let refusal): return refusal.line
         case .success(let info):
-            DeviceCardPanel.show(info) { allow in
+            DeviceCardPanel.show(info) { allow, code in
                 guard allow else { return }
                 Task { @MainActor in
-                    if let key = await claims.allow(peer) {
+                    switch await claims.allow(peer, code: code) {
+                    case .failure(let refusal):
+                        // The one line where the claim began: a wrong code, a closed window.
+                        Devices.shared.claimNote = "\(peer.name): \(refusal.line)"
+                        Devices.shared.changed()
+                    case .success(let key):
+                        Devices.shared.claimNote = nil
                         Devices.shared.changed()
                         ready(key)
                         // Its Kore's tailnet signs in from here: the page opens once, the row says so.

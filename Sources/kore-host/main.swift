@@ -200,19 +200,21 @@ case "join":
     }
     do {
         let me = try BoxIdentity.loadOrCreate(paths)
-        // An unclaimed box takes its owner Mac's claim for the next 10 minutes.
-        try NetJoin.mark(paths, at: Date())
+        // An unclaimed box takes its owner Mac's claim for the next 10 minutes, with this code.
+        var code = try NetJoin.mark(paths, at: Date())
         setNet(true)
         print("KoreNet is on for this box (kore-host net off turns it off)")
         // Kore's own: signed in first, or no Mac can find this box.
         if case let choice = box.choice(), choice == .sidecar || choice == .beside, box.helper() != nil {
             guard BoxOwnRecord.join(wait: { BoxOwnRecord.wait(paths, within: $0, untilSignedIn: $1) }, say: { print($0) }) else { exit(1) }
             // Its 10 minutes for the claim start now that a Mac can find it.
-            try NetJoin.mark(paths, at: Date())
+            code = try NetJoin.mark(paths, at: Date())
         }
-        print("device  \(me.device.uuidString.lowercased())")
-        print("code    \(me.code)")
-        print("Within 10 minutes, open Devices in Kore on your Mac and check the code matches before you Allow this box.")
+        print("device      \(me.device.uuidString.lowercased())")
+        print("key         \(KeyPrint.groups(me.signer.publicKey))")
+        print("claim code  \(NetJoin.shown(code))")
+        print("Within 10 minutes, open Devices in Kore on your Mac, check the key matches, and type the claim code on its card.")
+        print("Only a Mac that types this code can claim this box.")
     } catch { fail("kore-host: \(error)") }
 case "upgrade":
     // U1–U3 of the SSH → KoreNet upgrade, each only when not done yet (HostUpgrade).

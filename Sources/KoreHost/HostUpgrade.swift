@@ -229,7 +229,7 @@ package struct HostUpgrade {
             }
         }
         // An unclaimed box takes its owner Mac's claim for the next 10 minutes (as `join`).
-        if !DeviceStore(paths: paths).claimed { try? NetJoin.mark(paths, at: now()) }
+        if !DeviceStore(paths: paths).claimed { _ = try? NetJoin.mark(paths, at: now()) }
         report.add("net", "on")
         report.add("os", os.rawValue)
         // The daemon looks again: a box turned on now binds (and starts Kore's own tailnet when

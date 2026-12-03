@@ -1,5 +1,6 @@
 import AppKit
 import HostClient
+import KoreTrust
 import SwiftUI
 
 /// A device asking this Mac (frame B): a phone or box joining, a box's claim, a phone's new
@@ -22,6 +23,11 @@ package struct DeviceCardInfo: Equatable, Sendable {
     package var device: UUID?
     /// The record this phone replaces (reinstalled, or left): "Replaces Pixel 9 · last seen 2 h ago".
     package var replaces: String?
+    /// Its identity key: the card shows its print (`KeyPrint`), which the device shows too
+    /// (`kore-host join`, the phone's Join screen); a device can choose its id, not its key's hash.
+    package var key: Data?
+    /// A box's claim: Allow takes the code `kore-host join` printed there, typed here (0.3.12).
+    package var asksCode = false
 
     package init(
         title: String, note: String, node: String, address: String, login: String, firstSeen: Date, kind: DeviceRow.Kind = .phone, name: String? = nil,
@@ -39,25 +45,43 @@ package struct DeviceCardInfo: Equatable, Sendable {
     }
 
     /// A phone joining from the Add device window.
-    package static func phone(name: String, node: String, address: String, login: String, firstSeen: Date) -> DeviceCardInfo {
-        DeviceCardInfo(
-            title: "\(name) wants to join", note: "It could read your chats and send in them, within each chat's mode.", node: node, address: address,
-            login: login, firstSeen: firstSeen, kind: .phone, name: name)
+    package static func phone(name: String, node: String, address: String, login: String, firstSeen: Date, key: Data? = nil) -> DeviceCardInfo {
+        var info = DeviceCardInfo(
+            title: "\(name) wants to join", note: "Check the key matches the one on the phone. It could read your chats and send in them, within each chat's mode.",
+            node: node, address: address, login: login, firstSeen: firstSeen, kind: .phone, name: name)
+        info.key = key
+        return info
     }
 
     /// Another of the owner's Macs joining from its Add device window.
-    package static func mac(name: String, node: String, address: String, login: String, firstSeen: Date) -> DeviceCardInfo {
-        DeviceCardInfo(
-            title: "\(name) wants to join", note: "It could move CLI logins to and from this Mac, and nothing else.", node: node, address: address,
-            login: login, firstSeen: firstSeen, kind: .mac, name: name)
+    package static func mac(name: String, node: String, address: String, login: String, firstSeen: Date, key: Data? = nil) -> DeviceCardInfo {
+        var info = DeviceCardInfo(
+            title: "\(name) wants to join", note: "Check the key matches the one on that Mac. It could move CLI logins to and from this Mac, and nothing else.",
+            node: node, address: address, login: login, firstSeen: firstSeen, kind: .mac, name: name)
+        info.key = key
+        return info
     }
 
-    /// A box's claim (New box…, or a peer in the Welcome "+" list), and a box waiting at a box.
-    package static func box(name: String, node: String, address: String, login: String, firstSeen: Date, device: UUID?) -> DeviceCardInfo {
-        DeviceCardInfo(
+    /// A box's claim (New box…, or a peer in the Welcome "+" list: `claim`, its join code typed
+    /// here), and a box waiting at a box (it only reads, as a box does on every box).
+    package static func box(
+        name: String, node: String, address: String, login: String, firstSeen: Date, device: UUID?, key: Data? = nil, claim: Bool = false
+    ) -> DeviceCardInfo {
+        var info = DeviceCardInfo(
             title: "\(name) wants to join",
-            note: "Check that the device code matches what \(name) printed. This Mac could then run chats, terminals and syncs there.", node: node,
-            address: address, login: login, firstSeen: firstSeen, kind: .box, name: name, device: device)
+            note: claim
+                ? "Check the key matches what kore-host join printed on \(name), and type its claim code. This Mac could then run chats, terminals and syncs there."
+                : "Check the key matches the one \(name) shows. It could then read the chats on your boxes, nothing more.",
+            node: node, address: address, login: login, firstSeen: firstSeen, kind: .box, name: name, device: device)
+        info.key = key
+        info.asksCode = claim
+        return info
+    }
+
+    /// "482913" from what was typed ("482 913", "482-913"), when it's six digits.
+    package static func joinCode(_ typed: String) -> String? {
+        let digits = typed.filter { $0 != " " && $0 != "-" }
+        return digits.count == 6 && digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber) ? digits : nil
     }
 
     /// "7F3A 91C2": the device id's first 8 hex digits, in two groups to compare by eye.
@@ -81,7 +105,11 @@ package struct DeviceCardInfo: Equatable, Sendable {
 final class DeviceCardState: ObservableObject {
     @Published var armed = false
     @Published var stopped = false
+    /// A claim's join code as typed.
+    @Published var code = ""
     let info: DeviceCardInfo
+    /// Allow does something: armed, and a claim's code is six digits.
+    var allows: Bool { armed && (!info.asksCode || DeviceCardInfo.joinCode(code) != nil) }
     init(_ info: DeviceCardInfo) { self.info = info }
 }
 
@@ -125,14 +153,26 @@ struct DeviceCardView: View {
                 }
                 Text(info.note).font(Theme.Net.line).foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, Space.xl)
+                    .padding(.bottom, info.asksCode ? Space.lg : Space.xl)
+                if info.asksCode {
+                    TextField("Claim code", text: $state.code)
+                        .textFieldStyle(.plain)
+                        .font(Theme.Net.mono)
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, Space.md)
+                        .padding(.vertical, Space.sm)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.Net.monoText.opacity(0.08)))
+                        .onSubmit { if state.allows { answer(true) } }
+                        .storyID(StoryID.Net.claimCode)
+                        .padding(.bottom, Space.xl)
+                }
                 HStack(spacing: Space.md) {
                     Spacer(minLength: 0)
-                    Button("Allow") { if state.armed { answer(true) } }
-                        .buttonStyle(NetButtonStyle(look: state.armed ? .plain : .dim))
+                    Button("Allow") { if state.allows { answer(true) } }
+                        .buttonStyle(NetButtonStyle(look: state.allows ? .plain : .dim))
                         .focusable(false)
-                        .animation(Motion.fade, value: state.armed)
-                        .storyID(StoryID.Net.allow) { if state.armed { answer(true) } }
+                        .animation(Motion.fade, value: state.allows)
+                        .storyID(StoryID.Net.allow) { if state.allows { answer(true) } }
                     Button { answer(false) } label: { hinted("Deny") }
                         .buttonStyle(NetButtonStyle(look: .go))
                         .keyboardShortcut(.defaultAction)
@@ -162,7 +202,9 @@ struct DeviceCardView: View {
             fact("Address", info.address, mono: true)
             fact("Signed in as", info.login)
             fact("First seen", DeviceCardInfo.seen(info.firstSeen, now: Date()))
-            if let code = info.code {
+            if let key = info.key {
+                fact("Key", KeyPrint.groups(key), mono: true, strong: true).tip(info.device?.uuidString.lowercased() ?? "")
+            } else if let code = info.code {
                 fact("Device", code, mono: true, strong: true).tip(info.device?.uuidString.lowercased() ?? "")
             }
         }
@@ -205,14 +247,20 @@ package enum DeviceCardPanel {
 
     /// Shows a card, answered once.
     package static func show(_ info: DeviceCardInfo, answer: @escaping (Bool) -> Void) {
+        show(info) { allow, _ in answer(allow) }
+    }
+
+    /// Shows a card, answered once, with the claim code typed on it (empty for other cards).
+    package static func show(_ info: DeviceCardInfo, coded answer: @escaping (Bool, String) -> Void) {
         close()
         let state = DeviceCardState(info)
         var answered = false
         let view = DeviceCardView(state: state) { allow in
             guard !answered else { return }
             answered = true
+            let code = DeviceCardInfo.joinCode(state.code) ?? ""
             close()
-            answer(allow)
+            answer(allow, code)
         } close: {
             close()
         }
@@ -283,6 +331,9 @@ package enum DeviceCardPanel {
         panel = nil
         state = nil
     }
+
+    /// Storylines: types `code` into the claim card's field, as a person would.
+    package static func type(_ code: String) { state?.code = code }
 
     /// A card is up (asking or stopped).
     package static var isOpen: Bool { panel != nil }

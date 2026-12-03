@@ -153,43 +153,67 @@ struct HostNetTests {
         #expect(peer.abilities == [.read, .ask])
     }
 
-    @Test func anUnclaimedBoxKeepsItsFirstMacUntilItsOwnerAllows() async throws {
+    /// An unclaimed box shows every Mac of its user the claim card while `join`'s window is open,
+    /// and takes a claim only with the code `join` printed (0.3.12, LS1-1): the first knock
+    /// decides nothing, a wrong code or none (an older Kore) is refused, the window's end ends it.
+    @Test func anUnclaimedBoxIsClaimedOnlyWithItsJoinCode() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
         let journal = Journal()
-        let mac = Device("mac")
-        let enroll = NetControl.Enroll(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey)
-        let first = try rig.dial(mac, enroll: enroll)
+        let code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        let squatter = Device("squat"), mac = Device("mac")
+        // A node of the owner's user knocks first: shown the card, nothing more.
+        let first = try rig.dial(squatter, enroll: .init(name: "MacBook", kind: .mac, identityKey: squatter.key.publicKey))
         try await first.until { first.closed != nil }
-        #expect(first.closed == "bye claim" && rig.store.claimant?.device == mac.id)
-        // A second Mac of the same user waits as an ordinary pending device.
-        let second = Device("mac2")
-        let other = try rig.dial(second, enroll: .init(name: "iMac", kind: .mac, identityKey: second.key.publicKey))
-        try await other.until { other.closed != nil }
-        #expect(rig.store.claimant?.device == mac.id && rig.store.pending().count == 2)
-        // Hours later the window has closed: its owner's Allow is refused.
-        rig.clock.advance(6 * 3600)
+        #expect(first.closed == "bye claim")
+        // The owner's Mac knocks second: shown the card too.
+        let enroll = NetControl.Enroll(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey)
+        let second = try rig.dial(mac, enroll: enroll)
+        try await second.until { second.closed != nil }
+        #expect(second.closed == "bye claim")
+        // The squatter's Allow, without the code or with a guess: refused.
+        for guess in [nil, "000000"] {
+            let tried = try rig.dial(squatter, enroll: .init(name: "MacBook", kind: .mac, identityKey: squatter.key.publicKey, claim: true, joinCode: guess))
+            try await tried.until { tried.closed != nil }
+            #expect(tried.closed == "bye code" && !rig.store.claimed)
+        }
+        #expect(journal.audit("deny").contains { $0.contains("wrong claim code") })
+        // The owner's, with the code: claimed.
         var allowed = enroll
         allowed.claim = true
-        let late = try rig.dial(mac, enroll: allowed)
-        try await late.until { late.closed != nil }
-        #expect(late.closed == "bye unknown" && !rig.store.claimed)
-        #expect(journal.audit("deny").contains { $0.contains("reason=\"claim window closed\"") })
-        // `kore-host join` again opens it: the Allow now takes.
-        try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        allowed.joinCode = NetJoin.shown(code)
         let claimed = try rig.dial(mac, enroll: allowed)
         try await claimed.until { claimed.types.contains("snapshot") || claimed.closed != nil }
         #expect(claimed.up)
         let record = try #require(try rig.store.book.record(mac.id))
         #expect(record.owner && record.kind == .mac && record.abilities.allows(.run) && record.nodeKeys == [mac.nodeKey])
-        #expect(rig.store.claimed && rig.store.claimant == nil)
+        #expect(try rig.store.book.record(squatter.id) == nil && rig.store.claimed)
         #expect(journal.audit("allow").contains { $0.contains("how=claim") })
-        // Claimed: the second Mac's own "claim" is just a pending device now.
-        var other2 = NetControl.Enroll(name: "iMac", kind: .mac, identityKey: second.key.publicKey)
-        other2.claim = true
-        let refused = try rig.dial(second, enroll: other2)
-        try await refused.until { refused.closed != nil }
-        #expect(refused.closed == "bye unknown" && rig.store.all().count == 1)
+        // Claimed: anyone's claim now is just a pending device.
+        let late = try rig.dial(squatter, enroll: .init(name: "MacBook", kind: .mac, identityKey: squatter.key.publicKey, claim: true, joinCode: code))
+        try await late.until { late.closed != nil }
+        #expect(late.closed == "bye unknown" && rig.store.all().count == 1)
+    }
+
+    /// The window's end, and `tries` wrong codes, close it: `join` again opens a new one.
+    @Test func wrongCodesAndTimeCloseTheClaimWindow() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let mac = Device("mac")
+        var code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        for _ in 0..<NetJoin.tries {
+            let tried = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey, claim: true, joinCode: "999999"))
+            try await tried.until { tried.closed != nil }
+        }
+        #expect(!NetJoin.open(rig.rig.paths, now: rig.clock.now))
+        let right = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey, claim: true, joinCode: code))
+        try await right.until { right.closed != nil }
+        #expect(right.closed == "bye unknown" && !rig.store.claimed)
+        code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        rig.clock.advance(NetJoin.window + 1)
+        let late = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey, claim: true, joinCode: code))
+        try await late.until { late.closed != nil }
+        #expect(late.closed == "bye unknown" && !rig.store.claimed)
     }
 
     @Test func aClaimNeedsTheSameUserAndKey() async throws {

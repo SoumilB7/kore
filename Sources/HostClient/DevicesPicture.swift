@@ -120,6 +120,8 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     package var koreTailnet = false
     /// A box that said another identity key under its id: refused until it's forgotten.
     package var identityChanged = false
+    /// Its keys' prints then: "was a1b2 c3d4 e5f6 · now 9f8e 7d6c 5b4a".
+    package var identityPrints: String?
     /// A box's SSH → KoreNet upgrade under way: "Upgrading mybox… · joining the tailnet".
     package var upgrading: String?
     /// Its upgrade stopped (or is on with a catch): the one line, and its action.
@@ -186,14 +188,24 @@ package struct DeviceRefusal: Equatable, Sendable {
     package var name: String
     /// Its first tag ("tag:ci").
     package var tag: String
+    /// Why else it was refused (0.3.12, `NameCheck`): "its name looks like Pixel 9".
+    package var why: String?
 
     package init(name: String, tag: String) {
         self.name = name
         self.tag = tag
     }
 
-    package var line: String { "\(name) can't join · it's tagged" }
-    package var help: String { "Give \(tag) the Kore grant in your tailnet policy" }
+    package init(name: String, why: String) {
+        self.name = name
+        tag = ""
+        self.why = why
+    }
+
+    package var line: String { "\(name) can't join · " + (why ?? "it's tagged") }
+    package var help: String {
+        why == nil ? "Give \(tag) the Kore grant in your tailnet policy" : "A device can't join under a name that reads like another's: rename it and join again"
+    }
 }
 
 /// A phone as the Mac's listener knows it (KoreLink's `MacNet`): its record, its link, the chat
@@ -329,6 +341,9 @@ extension DevicesPicture {
             row.canJoin = net.on && picture.net == .running && box.entry?.on != true && box.listed != nil
             row.tailscaleOff = box.entry.map { $0.on && !$0.listening } ?? false
             row.identityChanged = box.entry?.identityChanged ?? false
+            if row.identityChanged, let entry = box.entry {
+                row.identityPrints = "was \(KeyPrint.groups(entry.identityKey))" + (entry.changedKey.map { " · now \(KeyPrint.groups($0))" } ?? "")
+            }
             row.enrolled = box.entry?.enrolled ?? false
             row.update = updateLine(box)
             row.unsigned = box.online ? box.unsigned : nil
@@ -506,7 +521,7 @@ package enum DevicesWords {
     /// A row's detail, after its name: what it is, how it's reached, or why it isn't.
     package static func detail(_ row: DeviceRow, now: Date) -> String? {
         if row.paused { return "taken offline" }
-        if row.identityChanged { return "identity changed · Forget and set up again" }
+        if row.identityChanged { return "may be an attack · its identity changed" }
         if row.needsTailscale { return "needs Tailscale on" }
         if let step = row.ownStep { return step }
         if let upgrading = row.upgrading { return upgrading }
@@ -578,6 +593,11 @@ package enum DevicesWords {
     /// shows it as a line of its own), Kore's tailnet there, as it last said.
     package static func help(_ row: DeviceRow, hint: Bool = true) -> String? {
         var lines: [String] = []
+        if row.identityChanged {
+            lines.append("This may be an attack: \(row.name) shows another identity key, so Kore won't use it.")
+            if let prints = row.identityPrints { lines.append(prints) }
+            lines.append("Check the key kore-host status shows on the box, then Forget and set up again.")
+        }
         if row.kind == .box, row.status == .connected, row.route == .tailnet || row.route == .relayed, let node = row.node {
             lines.append(([node] + [route(row).map { "via " + $0 }].compactMap { $0 }).joined(separator: " · "))
         }

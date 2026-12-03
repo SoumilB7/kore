@@ -891,11 +891,19 @@ package final class MacNet {
         switch event {
         case .held(let record):
             NetAudit.line("enroll", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "node": connection.whois.node.key])
+            // A name that reads like another device's, or hides characters: no card (LS1-4).
+            if let why = refusesName(record.name, id: record.id) {
+                NetAudit.line("deny", ["device": record.id.uuidString.lowercased(), "reason": "name"])
+                if !refusals.contains(where: { $0.name == record.name }) { refusals.append(DeviceRefusal(name: record.name, why: why)) }
+                Devices.shared.changed()
+                return connection.admit(nil, reason: NetControl.Reason.refused)
+            }
             let node = Self.shortName(connection.whois.node.name)
             let login = connection.whois.user.loginName
             let info = record.kind == .mac
-                ? DeviceCardInfo.mac(name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen)
-                : DeviceCardInfo.phone(name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen)
+                ? DeviceCardInfo.mac(name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen, key: record.identityKey)
+                : DeviceCardInfo.phone(
+                    name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen, key: record.identityKey)
             // This Mac paired with it meanwhile (its own knock was Allowed there): no second card.
             if record.kind == .mac, let pinned = pairedMacs().first(where: { $0.id == record.id }) {
                 return pinned.identityKey == record.identityKey ? connection.admit(pinned) : connection.admit(nil, reason: NetControl.Reason.unknown)
@@ -1325,6 +1333,14 @@ package final class MacNet {
         let kept = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.map(Character.init))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return kept.isEmpty ? "A phone" : String(kept.prefix(64))
+    }
+
+    /// Why a device naming itself `name` gets no card (`NameCheck`): against this Mac's name and
+    /// every device it knows but `id` itself.
+    package func refusesName(_ name: String, id: UUID?) -> String? {
+        let book = ((try? host.book.read().devices) ?? []).filter { $0.id != id }.map(\.name)
+        let boxes = host.directory.all.values.filter { $0.device != id }.map(\.name)
+        return NameCheck.refusal(name, others: [host.macName] + book + boxes)
     }
 
     /// `box-1.tail1234.ts.net.` → `box-1`.

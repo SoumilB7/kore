@@ -47,12 +47,58 @@ package struct BoxIdentity: Sendable {
 }
 
 /// `kore-host join`'s time: an unclaimed box takes a claim only within `window` of it (running
-/// `join` again opens it again).
+/// `join` again opens it again), and (0.3.12, LS1-1) only with the code `join` printed on the
+/// box, typed on the claiming Mac: a node of the owner's tailnet that isn't the owner's Mac can't
+/// claim it, nor squat it (the first knock no longer decides). `tries` wrong codes close the window.
 package enum NetJoin {
     package static let window: TimeInterval = 600
+    /// Wrong codes a window takes before it closes.
+    package static let tries = 5
 
-    package static func mark(_ paths: HostPaths, at time: Date) throws {
+    /// Opens the window now with a new code, which it gives back (`join` prints it).
+    @discardableResult
+    package static func mark(_ paths: HostPaths, at time: Date) throws -> String {
+        var generator = SystemRandomNumberGenerator()
+        let code = String(format: "%06d", Int.random(in: 0..<1_000_000, using: &generator))
+        try PrivateFile.write(Data("\(code) 0\n".utf8), to: paths.netJoinCode)
         try PrivateFile.write(Data("\(Int(time.timeIntervalSince1970))\n".utf8), to: paths.netJoined)
+        return code
+    }
+
+    /// "482 913": the code as `join` prints it and the card takes it.
+    package static func shown(_ code: String) -> String { String(code.prefix(3)) + " " + String(code.dropFirst(3)) }
+
+    package enum Check: Equatable, Sendable {
+        case ok
+        /// No code came: a Mac older than 0.3.12.
+        case none
+        case wrong
+    }
+
+    /// The code is spent: the box is claimed.
+    package static func spend(_ paths: HostPaths) { try? FileManager.default.removeItem(at: paths.netJoinCode) }
+
+    /// A claim's code against the window's, in constant time; a wrong one counts, and the
+    /// `tries`-th closes the window (`join` again opens a new one).
+    package static func check(_ paths: HostPaths, code typed: String?) -> Check {
+        guard let typed else { return .none }
+        guard let data = try? PrivateFile.read(paths.netJoinCode) else { return .wrong }
+        let parts = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isWhitespace)
+        guard parts.count == 2, let wrong = Int(parts[1]), wrong < tries else { return .wrong }
+        let digits = typed.filter(\.isNumber)
+        let want = Array(String(parts[0]).utf8), got = Array(digits.utf8)
+        var diff: UInt8 = want.count == got.count ? 0 : 1
+        for i in want.indices { diff |= want[i] ^ (i < got.count ? got[i] : 0) }
+        // Spent once the claim is written (`HostNet.claim`), not before: a claim whose proof
+        // fails after this leaves the code good for another try.
+        if diff == 0 { return .ok }
+        if wrong + 1 >= tries {
+            try? FileManager.default.removeItem(at: paths.netJoined)
+            try? FileManager.default.removeItem(at: paths.netJoinCode)
+        } else {
+            try? PrivateFile.write(Data("\(parts[0]) \(wrong + 1)\n".utf8), to: paths.netJoinCode)
+        }
+        return .wrong
     }
 
     package static func at(_ paths: HostPaths) -> Date? {

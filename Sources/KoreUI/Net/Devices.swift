@@ -40,8 +40,9 @@ package protocol BoxClaims: AnyObject {
     func cancel()
     /// The box's claim: its facts for the claim card, or why it can't be claimed from here.
     func claim(_ peer: ClaimPeer) async -> Result<DeviceCardInfo, ClaimRefusal>
-    /// Allowed on the card: this Mac becomes the box's owner; its key once it's ready.
-    func allow(_ peer: ClaimPeer) async -> String?
+    /// Allowed on the card with the claim code typed there: this Mac becomes the box's owner; its
+    /// key once it's ready, or why not.
+    func allow(_ peer: ClaimPeer, code: String) async -> Result<String, ClaimRefusal>
 }
 
 /// A tailnet peer that runs kore-host.
@@ -97,6 +98,8 @@ package final class Devices {
     @ObservationIgnored package var macNameOverride: String?
     /// "Get logs" didn't get an answer: one line in the popup for a few seconds.
     package private(set) var logsNote: String?
+    /// A claim that didn't take (a wrong code, a closed window): one line until the next claim.
+    package var claimNote: String?
     /// Opens a page in the browser, or an app (storylines: recorded, nothing opens).
     @ObservationIgnored package var openURL: @MainActor (URL) -> Void = { StoryHost.open($0) }
     @ObservationIgnored package var openTailscaleApp: @MainActor () -> Void = { Devices.launchTailscale() }
@@ -652,6 +655,8 @@ extension StoryID {
         package static let allow = card.part(.allow)
         package static let deny = card.part(.deny)
         package static let cardClose = card.part(.close)
+        /// A claim card's join code field.
+        package static let claimCode = card.part(.field)
         /// The join sheet and its buttons.
         package static let sheet = StoryID(.welcome, "net.join")
         package static func sheetButton(_ name: String) -> StoryID { StoryID(.welcome, "net.join.button", key: name) }
