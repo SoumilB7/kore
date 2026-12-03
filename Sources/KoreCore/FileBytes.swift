@@ -120,6 +120,13 @@ public enum FileBytes {
         return read(fd, upTo: count)
     }
 
+    /// The file at `relative` under `root`, opened as `whole(beneath:)` opens it (no link at any
+    /// step, a regular file, reads blocking): its descriptor, the caller's to close, and its size.
+    /// For a read too long to hold (a copy, a MiB at a time).
+    public static func descriptor(beneath root: String, _ relative: [String]) -> Result<(Int32, Int64), Refusal> {
+        open(beneath: root, relative)
+    }
+
     /// The file mapped (its pages read as they're touched, not held), when it's at most `cap`.
     public static func mapped(_ url: URL, cap: Int) -> Result<Data, Refusal> {
         let opened = open(url, noLinks: false)

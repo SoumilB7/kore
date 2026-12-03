@@ -610,7 +610,7 @@ final class BoxChatServices: ChatServices {
     func releaseAwake(besides chat: Chat) {}
     func sleptThrough(since date: Date) -> Bool { false }
     func attachments(_ urls: [URL]) -> [Attachment] { app.attachments(urls) }
-    func reattach(_ sent: [Attachment]) -> [Attachment] { app.reattach(sent) }
+    func reattach(_ sent: [Attachment]) async -> [Attachment] { await app.reattach(sent) }
 }
 
 // MARK: - The window

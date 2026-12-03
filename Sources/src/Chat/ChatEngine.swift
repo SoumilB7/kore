@@ -78,8 +78,8 @@ package protocol ChatServices: AnyObject {
     /// Composer attachments for files on disk.
     func attachments(_ urls: [URL]) -> [Attachment]
     /// A sent message's files, to attach again: those still on disk, and pictures known only as
-    /// they were sent, saved again.
-    func reattach(_ sent: [Attachment]) -> [Attachment]
+    /// they were sent, saved again (off the main actor).
+    func reattach(_ sent: [Attachment]) async -> [Attachment]
 }
 
 extension ChatServices {

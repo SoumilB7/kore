@@ -39,6 +39,23 @@ struct FilesCopyTests {
         func finish() { try? FileManager.default.removeItem(atPath: root) }
     }
 
+    /// Audit L3: a file swapped for a link (to the secret, or through a linked folder) or a FIFO
+    /// after the copy looked at it is opened beneath its folder, never followed: refused, unread.
+    @Test func aFileSwappedAfterItWasLookedAtIsNeverFollowed() throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        let run = CopyRun()
+        try FileManager.default.createSymbolicLink(atPath: rig.work + "/swapped.txt", withDestinationPath: rig.outside + "/key.txt")
+        #expect(mkfifo(rig.work + "/pipe.txt", 0o600) == 0)
+        for (names, to) in [(["swapped.txt"], "/one"), (["escape", "key.txt"], "/two"), (["pipe.txt"], "/three")] {
+            #expect(!HostFiles.copyFile(rig.work, names, rig.other + to, run: run))
+            #expect(rig.text(rig.other + to) == nil || rig.text(rig.other + to) == "")
+        }
+        // A plain file still copies.
+        #expect(HostFiles.copyFile(rig.work, ["src", "a.swift"], rig.other + "/four", run: run))
+        #expect(rig.text(rig.other + "/four") == "let a = 1\n")
+    }
+
     @Test func aFolderCopiesWholeLinksAsLinksAndCountsTheSame() throws {
         let rig = try Rig()
         defer { rig.finish() }

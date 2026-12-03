@@ -54,7 +54,7 @@ final class DraftClipboardTests {
 
     /// Everything a composer can hold: a command chip, text with its pasted block and its
     /// "$skill" and "@path" tokens, and files of every kind (text, image, PDF, binary, folder).
-    @Test func everythingComesBackInItsOrder() throws {
+    @Test func everythingComesBackInItsOrder() async throws {
         let (image, file, second, bytes) = try files()
         let pdf = folder.appendingPathComponent("spec.pdf")
         try Data("%PDF-1.4\n".utf8).write(to: pdf)
@@ -65,8 +65,15 @@ final class DraftClipboardTests {
         let order = [file, image, pdf, binary, directory, second]
         let text = "look at these $review-skill and @src/a.swift\n```\nlet pasted = \"block\"\n```\n  trailing  "
         let command = SlashCommand(name: "review", description: "Review", hint: "objective", kind: .command)
-        let copied = DraftClipboard(provider: "claude", text: text, command: command, attachments: order.map(Attachment.init(url:)))
-        copied.write(to: board)
+        let attachments = order.map(Attachment.init(url:))
+        let copying = DraftClipboard.copy(provider: "claude", text: text, command: command, attachments: attachments, to: board)
+        // On the board at once, every file by its path: ⌘V right after pastes it all. No file
+        // was read on the main actor.
+        let atOnce = try #require(DraftClipboard.read(from: board))
+        #expect(atOnce.files.map(\.path) == order.map(\.path) && atOnce.files.allSatisfy { $0.image == nil })
+        await copying?.value
+        let copied = DraftClipboard(provider: "claude", text: text, command: command, attachments: attachments)
+            .reading(pictures: DraftClipboard.pictures(attachments))
 
         let pasted = try #require(DraftClipboard.read(from: board))
         #expect(pasted == copied)
@@ -83,10 +90,9 @@ final class DraftClipboardTests {
 
     /// A pasted image's temp file cleaned up before the paste: its bytes come back in a file of
     /// its own name, unchanged, still in its place among the others.
-    @Test func anImageWhoseFileHasGoneComesBackFromItsBytes() throws {
+    @Test func anImageWhoseFileHasGoneComesBackFromItsBytes() async throws {
         let (image, file, _, bytes) = try files()
-        DraftClipboard(provider: "codex", text: "", command: nil, attachments: [image, file].map(Attachment.init(url:)))
-            .write(to: board)
+        await DraftClipboard.copy(provider: "codex", text: "", command: nil, attachments: [image, file].map(Attachment.init(url:)), to: board)?.value
         try FileManager.default.removeItem(at: image)
 
         let urls = try #require(DraftClipboard.read(from: board)).urls()
@@ -98,17 +104,26 @@ final class DraftClipboardTests {
     }
 
     /// Other apps get the text, the files and the picture.
-    @Test func otherAppsGetTextFilesAndImages() throws {
+    @Test func otherAppsGetTextFilesAndImages() async throws {
         let (image, file, _, bytes) = try files()
         let command = SlashCommand(name: "review", description: "Review", hint: "", kind: .command)
-        DraftClipboard(provider: "claude", text: "this PR", command: command, attachments: [image, file].map(Attachment.init(url:)))
-            .write(to: board)
+        await DraftClipboard.copy(provider: "claude", text: "this PR", command: command, attachments: [image, file].map(Attachment.init(url:)), to: board)?.value
 
         #expect(board.string(forType: .string) == "/review this PR")
         let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         #expect(urls == [image, file])
         #expect(board.pasteboardItems?[1].data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier)) == bytes)
         #expect(try #require(DraftClipboard.read(from: board)).command?.name == "review")
+    }
+
+    /// A copy made meanwhile keeps the board: the pictures read late don't overwrite it.
+    @Test func aLaterCopyKeepsTheBoard() async throws {
+        let (image, _, _, _) = try files()
+        let copying = DraftClipboard.copy(provider: "claude", text: "first", command: nil, attachments: [Attachment(url: image)], to: board)
+        board.clearContents()
+        board.setString("later", forType: .string)
+        await copying?.value
+        #expect(board.string(forType: .string) == "later" && !DraftClipboard.isOn(board))
     }
 
     @Test func plainTextIsNoDraft() {

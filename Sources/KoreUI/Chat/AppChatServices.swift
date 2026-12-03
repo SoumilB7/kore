@@ -110,7 +110,7 @@ final class AppChatServices: ChatServices {
 
     func attachments(_ urls: [URL]) -> [Attachment] { urls.map(Attachment.init(url:)) }
 
-    func reattach(_ sent: [Attachment]) -> [Attachment] { Chat.reattach(sent) }
+    func reattach(_ sent: [Attachment]) async -> [Attachment] { await Chat.reattach(sent) }
 }
 
 /// Each request one of this Mac's own chats made, with its CLI session: the Mac's usage ledger

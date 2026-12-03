@@ -24,11 +24,24 @@ struct BoxGlueUITests {
         #expect(file("/home/me/app/../other/x") == nil)
     }
 
-    @Test func aBoxFilesChipNamesItAndReadsNothingHere() {
+    @Test func aBoxFilesChipNamesItAndReadsNothingHere() async {
         let url = BoxFileRef.url("/home/me/app/shot.png")
         let chip = Attachment(url: url)
         #expect(chip.name == "shot.png" && chip.kind == .image && chip.url == url)
         #expect(chip.thumbnail == nil)
-        #expect(Chat.reattach([chip]).first?.url == url)
+        #expect(await Chat.reattach([chip]).first?.url == url)
+    }
+
+    /// A past message's JPEG, known only by its bytes: saved again as a PNG off the main actor.
+    @Test func aPastPictureIsSavedAgainOffMain() async throws {
+        let rep = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let jpeg = try #require(rep.representation(using: .jpeg, properties: [:]))
+        let files = await Chat.reattach([Attachment(name: "Image", kind: .image, imageData: jpeg)])
+        let url = try #require(files.first?.url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(url.pathExtension == "png" && (try? Data(contentsOf: url))?.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)
     }
 }

@@ -812,7 +812,8 @@ package final class CodexBackend: ChatBackend {
         let input: JSONValue =
             files.isEmpty
             ? [["type": "text", "text": .string(text), "text_elements": []]]
-            : Attachments.codexInput(text: text, files: files, media: await Task.detached { await AttachedMedia.read(files) }.value)
+            // A text file goes whole (`fileNote`): read off the main actor, as Claude's are.
+            : await Task.detached { Attachments.codexInput(text: text, files: files, media: await AttachedMedia.read(files)) }.value
         if let queued {
             // While a turn runs, the message joins it (`turn/steer`); otherwise it's the next turn.
             if await session.activeTurnId != nil {

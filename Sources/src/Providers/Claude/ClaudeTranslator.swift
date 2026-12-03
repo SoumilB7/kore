@@ -893,7 +893,7 @@ package final class ClaudeTranslator {
         var ask = Approval(
             id: r.id, title: "Allow \(r.toolName)?", detail: r.description,
             body: Self.summary(of: r.input, in: folder), canAlwaysAllow: !r.suggestions.isEmpty,
-            questions: [], changes: Self.proposedChange(r.toolName, r.input).map { [$0] } ?? [], agent: agent)
+            questions: [], changes: Self.proposedChange(r.toolName, r.input, line: r.editLine).map { [$0] } ?? [], agent: agent)
         // Auto asks a person in place (a safety check, the classifier, a hook of the user's): Run once or Deny,
         // and for a Bash command the CLI lets keep, Always allow its kind (`KoreAlwaysRule`).
         if r.personOnly {
@@ -904,7 +904,7 @@ package final class ClaudeTranslator {
             let keepable = rule != nil
             ask = Approval(
                 id: r.id, title: deletes ?? Self.autoStopTitle(r), detail: r.description, body: Self.summary(of: r.input, in: folder), canAlwaysAllow: keepable,
-                questions: [], changes: Self.proposedChange(r.toolName, r.input).map { [$0] } ?? [], agent: agent)
+                questions: [], changes: Self.proposedChange(r.toolName, r.input, line: r.editLine).map { [$0] } ?? [], agent: agent)
             ask.autoStop = true
             ask.alwaysRule = rule
             ask.command = r.input["command"]?.string
@@ -942,8 +942,9 @@ package final class ClaudeTranslator {
     }
 
     /// The edit an Edit / Write approval asks about, shaped as the tool's own result would be.
-    /// Edit's line numbers come from finding `old_string` in the file.
-    package static func proposedChange(_ tool: String, _ input: JSONValue) -> FileChange? {
+    /// Edit's line numbers: `line`, where `old_string` was found in the file off the main actor
+    /// (`PermissionRequest.editLine`); 1 without it. Reads no file.
+    package static func proposedChange(_ tool: String, _ input: JSONValue, line: Int? = nil) -> FileChange? {
         guard let path = input["file_path"]?.string else { return nil }
         switch tool {
         case "Write":
@@ -951,12 +952,7 @@ package final class ClaudeTranslator {
             return FileChange(claudeToolResult: ["type": "create", "filePath": .string(path), "content": .string(content), "structuredPatch": []])
         case "Edit":
             guard let old = input["old_string"]?.string, let new = input["new_string"]?.string else { return nil }
-            var start = 1
-            if let data = FileBytes.read(URL(fileURLWithPath: path), cap: 2_000_000),
-                let text = String(data: data, encoding: .utf8), let range = text.range(of: old)
-            {
-                start = text[..<range.lowerBound].count { $0 == "\n" } + 1
-            }
+            let start = line ?? 1
             let removed = old.isEmpty ? [] : old.components(separatedBy: "\n").map { "-" + $0 }
             let added = new.isEmpty ? [] : new.components(separatedBy: "\n").map { "+" + $0 }
             let hunk: JSONValue = [

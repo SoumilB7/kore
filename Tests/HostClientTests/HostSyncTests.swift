@@ -175,6 +175,10 @@ struct HostSyncTests {
         #expect(await until { read(mac, "index.html") == "<p>" && read(mac, "css/s.css") == "p{}" })
         #expect(read(mac, ".git/HEAD") == nil)
         #expect(read(box, "index.html") == "<p>")
+        // What came from the box is quarantined, files and the folders it made; the Mac's own folder isn't.
+        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("index.html").path))
+        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("css").path) && BoxLanding.isQuarantined(mac.appendingPathComponent("css/s.css").path))
+        #expect(!BoxLanding.isQuarantined(mac.path))
         sync.stop()
     }
 
@@ -195,6 +199,10 @@ struct HostSyncTests {
         #expect(await until { read(mac, "same (testbox).txt") == "box version, longer" && read(box, "same (testbox).txt") == "box version, longer" })
         #expect(read(mac, "same.txt") == "mac version")
         #expect(await until { read(box, "same.txt") == "mac version" })
+        // The box's copy and its new file are quarantined; the Mac's own files aren't.
+        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("same (testbox).txt").path))
+        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("box.txt").path))
+        #expect(!BoxLanding.isQuarantined(mac.appendingPathComponent("same.txt").path) && !BoxLanding.isQuarantined(mac.appendingPathComponent("mac.txt").path))
         sync.stop()
     }
 

@@ -168,9 +168,21 @@ struct BigFileUITests {
         let url = try sparseFile("big.txt")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let input: JSONValue = ["file_path": .string(url.path), "old_string": "a line", "new_string": "one line"]
-        let (change, rise) = await peakRise { ClaudeTranslator.proposedChange("Edit", input) }
-        #expect(change != nil)
+        let (line, rise) = await peakRise { await FileBytes.off { PermissionRequest.editLine(input) } }
+        #expect(line == nil && ClaudeTranslator.proposedChange("Edit", input, line: line) != nil)
         #expect(rise < flat)
+    }
+
+    /// The card's line is found in the file off the main actor (`ClaudeBackend.locatingEdit`);
+    /// building the card reads nothing.
+    @Test func anEditsLineIsFoundOffMain() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("kore-edit-\(UUID().uuidString).swift")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("one\ntwo\nlet x = 1\nfour\n".utf8).write(to: url)
+        let input: JSONValue = ["file_path": .string(url.path), "old_string": "let x = 1", "new_string": "let x = 2"]
+        #expect(PermissionRequest.editLine(input) == 3)
+        #expect(ClaudeTranslator.proposedChange("Edit", input, line: 3)?.hunks.first?.oldStart == 3)
+        #expect(ClaudeTranslator.proposedChange("Edit", input)?.hunks.first?.oldStart == 1)
     }
 
     @Test func aFIFONeverHoldsAThread() throws {
@@ -201,7 +213,7 @@ struct BigFileUITests {
         let link = huge.deletingLastPathComponent().appendingPathComponent("small.png")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: huge)
         let (draft, rise) = await peakRise {
-            DraftClipboard(provider: "claude", text: "look", command: nil, attachments: [Attachment(url: link)])
+            DraftClipboard(provider: "claude", text: "look", command: nil, attachments: [Attachment(url: link)]).reading(pictures: [link.path])
         }
         #expect(draft.files.count == 1 && draft.files[0].image == nil)
         #expect(rise < flat)

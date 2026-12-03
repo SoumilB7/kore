@@ -1939,7 +1939,7 @@ package final class Chat: Identifiable {
                 dispatch(.notice(Self.rolledBack(offer)))
                 restoreOfferNotice = offer == nil ? nil : transcriptView.entries.last { $0.kind == .notice && Self.offeredRollback($0.text) }?.id
                 afterRollback(cut: cut, stillDone: stillDone)
-                if giveBack { giveBackToComposer(entry.text, services.reattach(files)) }
+                if giveBack { giveBackToComposer(entry.text, await services.reattach(files)) }
             } catch {
                 fail("Couldn't roll back: \(Self.reason(error))")
             }

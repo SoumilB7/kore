@@ -1018,19 +1018,33 @@ package final class HostSync {
             FileManager.default.createFile(atPath: list.path, contents: Data(plan.both.map { $0.path + "\n" }.joined().utf8))
             // All of them land before any is moved: a round cut short moves none.
             let landed = await batches(list) { @MainActor [self] chunk, _ in
-                ok(await runRsync(rsync + ["--files-from=" + chunk.path, remote, landing.path + "/"], low))
+                ok(await runRsync(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, landing.path + "/"], low))
             }
             guard landed else { return false }
+            let root = tree.root
+            let copies = plan.both.map(\.copy)
             for (path, copy) in plan.both where tree.plain(copy) {
                 let into = tree.url(copy)
                 try? FileManager.default.createDirectory(at: into.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? FileManager.default.moveItem(at: landing.appendingPathComponent(path), to: into)
             }
+            // The box's copies came from it: quarantined, as a download is (`BoxLanding`).
+            await FileBytes.off { BoxLanding.quarantine(pulled: copies, folders: [], under: root) }
         }
         // Lists go in batches; each one done counts, and the agreed list waits for the whole round.
+        // What comes from the box makes no link out of the folder, no FIFO, socket or device, and
+        // each file it brings, and each folder it makes, is quarantined (`BoxLanding`), off the
+        // main actor.
         if plan.pulls > 0 {
+            let root = tree.root
             let pulled = await batches(plan.pullList) { @MainActor [self] chunk, paths in
-                guard ok(await runRsync(rsync + ["--files-from=" + chunk.path, remote, mac], low)) else { return false }
+                let (names, made) = await FileBytes.off {
+                    let names = BoxLanding.listed(chunk)
+                    return (names, BoxLanding.missingFolders(names, under: root))
+                }
+                let went = ok(await runRsync(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, mac], low))
+                await FileBytes.off { BoxLanding.quarantine(pulled: names, folders: made, under: root) }
+                guard went else { return false }
                 carried += paths
                 return true
             }

@@ -10,8 +10,8 @@ import UniformTypeIdentifiers
 /// with its file URL, and an image's own bytes under the image's type, so another app pastes
 /// the text, the files or the pictures. The text comes first, where an app reading only text
 /// looks; in Kore the chips sit above the text whatever the order.
-struct DraftClipboard: Codable, Equatable {
-    struct File: Codable, Equatable {
+struct DraftClipboard: Codable, Equatable, Sendable {
+    struct File: Codable, Equatable, Sendable {
         let path: String
         let name: String
         /// An image's file as it is on disk, byte for byte (its EXIF orientation with it): put
@@ -41,18 +41,45 @@ struct DraftClipboard: Codable, Equatable {
         self.files = files
     }
 
+    /// The draft's files by their paths; no file is read (`reading(pictures:)` adds the bytes).
     init(provider: String, text: String, command: SlashCommand?, attachments: [Attachment]) {
-        let files = attachments.compactMap { attachment -> File? in
-            guard let url = attachment.url else { return nil }
-            var image: Data?
-            if attachment.kind == .image, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                size <= Self.maxImageBytes
-            {
-                image = FileBytes.read(url, cap: Self.maxImageBytes)
-            }
-            return File(path: url.path, name: attachment.name, image: image)
+        let files = attachments.compactMap { attachment in
+            attachment.url.map { File(path: $0.path, name: attachment.name, image: nil) }
         }
         self.init(provider: provider, text: text, command: command.map(ChatDraft.Command.init), files: files)
+    }
+
+    /// The paths of the attachments that are pictures.
+    static func pictures(_ attachments: [Attachment]) -> Set<String> {
+        Set(attachments.filter { $0.kind == .image }.compactMap { $0.url?.path })
+    }
+
+    /// The same draft with each picture's bytes (`pictures`: their paths), read from its file
+    /// when it's at most `maxImageBytes`. Blocking: call it off the main actor.
+    func reading(pictures: Set<String>) -> DraftClipboard {
+        DraftClipboard(
+            provider: provider, text: text, command: command,
+            files: files.map { file in
+                guard file.image == nil, pictures.contains(file.path) else { return file }
+                return File(path: file.path, name: file.name, image: FileBytes.read(URL(fileURLWithPath: file.path), cap: Self.maxImageBytes))
+            })
+    }
+
+    /// ⌘C of a whole draft: on `board` at once, its files by their paths, so ⌘V right after
+    /// pastes it; its pictures' bytes are read off the main actor and join it a moment later,
+    /// unless the board has changed meanwhile. The task: done once they have.
+    @MainActor @discardableResult
+    static func copy(provider: String, text: String, command: SlashCommand?, attachments: [Attachment], to board: NSPasteboard) -> Task<Void, Never>? {
+        let draft = DraftClipboard(provider: provider, text: text, command: command, attachments: attachments)
+        draft.write(to: board)
+        let pictures = Self.pictures(attachments)
+        guard !pictures.isEmpty else { return nil }
+        let written = board.changeCount
+        return Task { @MainActor in
+            let whole = await FileBytes.off { draft.reading(pictures: pictures) }
+            guard board.changeCount == written, whole != draft else { return }
+            whole.write(to: board)
+        }
     }
 
     /// The draft as one text, the command first, as it would be sent.

@@ -526,8 +526,8 @@ struct ComposerView: View {
         switch action {
         case .copy, .cut:
             guard view.wholeDraft, view.shown == chat.draft else { return false }
-            DraftClipboard(provider: chat.provider.id, text: chat.draft, command: chat.command, attachments: chat.attachments)
-                .write(to: DraftClipboard.pasteboard)
+            DraftClipboard.copy(
+                provider: chat.provider.id, text: chat.draft, command: chat.command, attachments: chat.attachments, to: DraftClipboard.pasteboard)
             UILog.event(action == .cut ? "composer-cut-all" : "composer-copy-all", Self.counts(chat.attachments, command: chat.command))
             if action == .cut {
                 if view.string.isEmpty {

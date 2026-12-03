@@ -111,7 +111,7 @@ struct AuditProofTests {
     @Test func m11LinksDoNotPassTheCaps() async throws {
         let link = proj.appendingPathComponent("small-looking.png")
         let (reads, _, rise) = await measure("M11 small-looking.png under 12 MB and 32 MB") {
-            (FileBytes.whole(link, cap: LinkUploads.maxSize), DraftClipboard(provider: "claude", text: "", command: nil, attachments: [Attachment(url: link)]))
+            (FileBytes.whole(link, cap: LinkUploads.maxSize), DraftClipboard(provider: "claude", text: "", command: nil, attachments: [Attachment(url: link)]).reading(pictures: [link.path]))
         }
         #expect(reads.0 == .failure(.tooLarge(1 << 30)) && reads.1.files.first?.image == nil && rise < 30 << 20)
     }

@@ -58,6 +58,42 @@ package enum BoxLanding {
         #endif
     }
 
+    /// A sync round's pull of `paths` (relative to `root`, as its `--files-from` list names
+    /// them): the folders it will make, those above each path not there yet. Blocking file IO.
+    package static func missingFolders(_ paths: [String], under root: URL) -> Set<String> {
+        let tree = SyncTree(root: root)
+        var missing: Set<String> = []
+        for path in paths where tree.plain(path) {
+            var folder = (path as NSString).deletingLastPathComponent
+            while !folder.isEmpty, !missing.contains(folder) {
+                var info = stat()
+                guard lstat(tree.url(folder).path, &info) != 0 else { break }
+                missing.insert(folder)
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+        }
+        return missing
+    }
+
+    /// After a sync round's pull: each of `paths` that landed as a file, and each of `folders`
+    /// (`missingFolders`, made by it) still a folder, quarantined; looked at with `lstat`, under
+    /// folders that are no links, following nothing. Blocking file IO.
+    package static func quarantine(pulled paths: [String], folders: Set<String>, under root: URL) {
+        let tree = SyncTree(root: root)
+        func mark(_ path: String, _ kind: mode_t) {
+            var info = stat()
+            guard tree.plain(path), lstat(tree.url(path).path, &info) == 0, info.st_mode & S_IFMT == kind else { return }
+            quarantine(tree.url(path).path)
+        }
+        for path in paths { mark(path, S_IFREG) }
+        for folder in folders { mark(folder, S_IFDIR) }
+    }
+
+    /// The paths of an rsync `--files-from` list.
+    package static func listed(_ list: URL) -> [String] {
+        (FileBytes.read(list, cap: 64 << 20)).map { String(decoding: $0, as: UTF8.self).split(separator: "\n").map(String.init) } ?? []
+    }
+
     /// The file's quarantine mark is there (for tests).
     package static func isQuarantined(_ path: String) -> Bool {
         #if os(macOS)

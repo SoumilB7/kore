@@ -287,7 +287,7 @@ package final class ClaudeBackend: ChatBackend {
         }
         // Ends when the process does; `close()` cancels it.
         pump = Task {
-            for await event in session.events { self.handle(event) }
+            for await event in session.events { self.handle(await Self.locatingEdit(event)) }
         }
         yield(.controlsLoaded(await controls(session)))
         if let fast = await session.fastMode { yield(.fastModeChanged(Self.report(fast))) }
@@ -600,6 +600,15 @@ package final class ClaudeBackend: ChatBackend {
         guard let session, let usage = try? await session.usage(), let snapshot = PlanSnapshot.claude(usage: usage, account: planAccount) else { return }
         PlanSnapshotLog.shared.append(snapshot)
         options.planWindows?(snapshot)
+    }
+
+    /// An Edit ask with its line found in the file on the I/O queue, never the main actor's
+    /// (its card shows where the edit goes); events keep their order.
+    private static func locatingEdit(_ event: ClaudeEvent) async -> ClaudeEvent {
+        guard case .permissionRequest(var request) = event, request.toolName == "Edit" else { return event }
+        let input = request.input
+        request.editLine = await FileBytes.off { PermissionRequest.editLine(input) }
+        return .permissionRequest(request)
     }
 
     private func handle(_ event: ClaudeEvent) {

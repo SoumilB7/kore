@@ -72,4 +72,30 @@ struct BoxLandingTests {
         #expect(Set(removed) == ["keys", "tools/up", "pipe"])
         #expect(kinds(landing) == ["run.py": "file", "again.py": "link", "tools/go.command": "file"])
     }
+
+    /// A sync round's pull (`HostSync.carry`): a box swapped a listed file for a FIFO and a link
+    /// out; neither is made, and each file it brings and each folder it makes is quarantined.
+    /// The Mac folder and its own file aren't.
+    @Test func aSyncPullIsQuarantined() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let mac = root.appendingPathComponent("mac/synced", isDirectory: true)
+        try FileManager.default.createDirectory(at: mac, withIntermediateDirectories: true)
+        try Data("mine\n".utf8).write(to: mac.appendingPathComponent("mine.txt"))
+        let list = root.appendingPathComponent("pull.txt")
+        try Data("run.py\ntools/go.command\npipe\nkeys\n".utf8).write(to: list)
+        let names = BoxLanding.listed(list)
+        let made = BoxLanding.missingFolders(names, under: mac)
+        #expect(names == ["run.py", "tools/go.command", "pipe", "keys"] && made == ["tools"])
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
+        process.arguments = ["-a"] + BoxLanding.rsyncSafety + ["--files-from=" + list.path, root.path + "/box/project/", mac.path + "/"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        BoxLanding.quarantine(pulled: names, folders: made, under: mac)
+        #expect(kinds(mac) == ["run.py": "file", "tools/go.command": "file"])
+        for path in ["run.py", "tools", "tools/go.command"] { #expect(BoxLanding.isQuarantined(mac.appendingPathComponent(path).path), "\(path)") }
+        #expect(!BoxLanding.isQuarantined(mac.path) && !BoxLanding.isQuarantined(mac.appendingPathComponent("mine.txt").path))
+    }
 }
