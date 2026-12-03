@@ -1,5 +1,5 @@
 {
-  "originHash" : "6d82a9c6a03c55afa3781407aae5a4e04a7e9d6c5c75c35ffd2180a55a211dfb",
+  "originHash" : "1bc5afc76af93405c4739758f56b28b5473f9e41770c9150ab569301a226f67f",
   "pins" : [
     {
       "identity" : "h",
@@ -44,6 +44,15 @@
       "state" : {
         "revision" : "2d17c6c51c098628574c0383f1119892655a73a2",
         "version" : "4.5.2"
+      }
+    },
+    {
+      "identity" : "swiftmath",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mgriebling/SwiftMath.git",
+      "state" : {
+        "revision" : "cd11ac420d1f064cea4b76378c82a9733d830da0",
+        "version" : "1.8.0"
       }
     },
     {

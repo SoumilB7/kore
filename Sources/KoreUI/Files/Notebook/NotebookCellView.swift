@@ -366,7 +366,7 @@ private struct NotebookMarkdownCell: View {
                 Text("Empty Markdown cell, double-click or press Return to edit.")
                     .font(TextStyle.label).foregroundStyle(Theme.tertiary)
             } else {
-                MarkdownView(text: cell.source, key: "nb:\(cell.id)")
+                MarkdownView(text: cell.source, key: "nb:\(cell.id)", math: true)
             }
         }
         .padding(.leading, Space.xl)

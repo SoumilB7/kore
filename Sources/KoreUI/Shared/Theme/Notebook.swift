@@ -151,9 +151,9 @@ extension TextStyle {
         @MainActor static var table: Font { .kore(12).monospacedDigit() }
         @MainActor static var tableHead: Font { .kore(12, .semibold) }
         @MainActor static var tableNote: Font { .kore(11) }
-        @MainActor static var math: Font { .custom("Times New Roman", size: 17 * Zoom.shared.scale).italic() }
-        @MainActor static var mathUpright: Font { .custom("Times New Roman", size: 17 * Zoom.shared.scale) }
-        @MainActor static var mathSmall: Font { .custom("Times New Roman", size: 11 * Zoom.shared.scale).italic() }
+        /// A formula's size as a block (KaTeX's display math, 1.21 × the text), and in a line of text.
+        @MainActor static var mathSize: CGFloat { 16 * Zoom.shared.scale }
+        @MainActor static var mathInlineSize: CGFloat { 14.5 * Zoom.shared.scale }
         @MainActor static var paneHeader: Font { .kore(12, .semibold) }
         @MainActor static var pane: Font { .kore(12) }
         @MainActor static var paneMono: Font { .koreMono(12, zoom: Zoom.shared.scale) }

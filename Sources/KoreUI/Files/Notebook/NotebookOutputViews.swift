@@ -167,7 +167,7 @@ private struct NotebookOutputItem: View {
         case .html(_, let plain):
             NotebookText(cell: cell, index: index, text: plain, tone: result ? .result : .plain, editor: editor, open: open)
         case .markdown(let text):
-            MarkdownView(text: text).padding(Size.Notebook.outputInset)
+            MarkdownView(text: text, math: true).padding(Size.Notebook.outputInset)
         case .latex(let tex):
             NotebookMath(tex: tex)
         case .text(let text):
@@ -509,25 +509,6 @@ struct NotebookTableView: View {
             .frame(maxWidth: .infinity, alignment: leading ? .leading : .trailing)
             .background(stripe ? Theme.Notebook.tableStripe : Color.clear)
             .overlay(alignment: .bottom) { Rectangle().fill(rule).frame(height: Stroke.hairline) }
-    }
-}
-
-// MARK: - LaTeX
-
-/// A formula as styled text (design §2d).
-private struct NotebookMath: View {
-    let tex: String
-
-    var body: some View {
-        NotebookLaTeX.runs(tex).reduce(Text("")) { text, run in
-            let font = run.shift == .none ? (run.italic ? TextStyle.Notebook.math : TextStyle.Notebook.mathUpright) : TextStyle.Notebook.mathSmall
-            let offset: CGFloat = run.shift == .up ? 6 : run.shift == .down ? -4 : 0
-            return text + Text(run.text).font(font).baselineOffset(offset * Zoom.shared.scale)
-        }
-        .foregroundStyle(Theme.Notebook.math)
-        .textSelection(.enabled)
-        .padding(.horizontal, Size.Notebook.outputInset.leading)
-        .padding(.vertical, Space.sm)
     }
 }
 

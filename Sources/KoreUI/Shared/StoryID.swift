@@ -637,6 +637,9 @@ extension StoryID {
         package static let pickerOther = StoryID(.notebook, "picker.other")
         package static let install = StoryID(.notebook, "picker").part(.install)
         package static let notice = StoryID(.notebook, "notice")
+        /// A typeset formula, by its LaTeX; `mathUnrendered`, one shown as written.
+        package static func math(_ tex: String) -> StoryID { StoryID(.notebook, "math", key: tex) }
+        package static func mathUnrendered(_ tex: String) -> StoryID { StoryID(.notebook, "math.unrendered", key: tex) }
         package static let noticeRestart = StoryID(.notebook, "notice").part(.reset)
         package static func cell(_ id: String) -> StoryID { StoryID(.notebook, "cell", key: id) }
         /// The gutter's run button (▶, spinner, stop; ✓ for a Markdown cell being edited).

@@ -5,7 +5,7 @@ import Testing
 @testable import src
 
 /// The readings behind a notebook's outputs (design §2): which MIME type shows, terminal text as
-/// a terminal leaves it, traceback colours, a DataFrame's HTML as rows, LaTeX as styled runs.
+/// a terminal leaves it, traceback colours, a DataFrame's HTML as rows. (LaTeX: MathTypesetTests.)
 @Suite("Notebook outputs: what each shows")
 struct NotebookOutputKitTests {
     // MARK: MIME
@@ -112,26 +112,5 @@ struct NotebookOutputKitTests {
 
     @Test func entitiesDecode() {
         #expect(NotebookTable.decode("a &lt; b &amp;&amp; c &#8805; d&nbsp;e") == "a < b && c ≥ d e")
-    }
-
-    // MARK: LaTeX
-
-    @Test func aFormulaReadsAsStyledRuns() {
-        let runs = NotebookLaTeX.runs(#"$\hat{y}_t = \alpha y_t + (1-\alpha)\hat{y}_{t-1}$"#)
-        let text = runs.map(\.text).joined()
-        #expect(text == "y\u{302}t = αyt + (1\u{2212}α)y\u{302}t\u{2212}1")
-        #expect(runs.first == .init(text: "y\u{302}", italic: true, shift: .none))
-        #expect(runs.contains(.init(text: "t", italic: true, shift: .down)))
-        #expect(runs.contains { $0.shift == .down && $0.text.contains("\u{2212}1") })
-    }
-
-    @Test func fractionsRootsTextAndPowers() {
-        #expect(NotebookLaTeX.runs(#"\frac{a+b}{2}"#).map(\.text).joined() == "(a + b)/2")
-        #expect(NotebookLaTeX.runs(#"\sqrt{x}"#).map(\.text).joined() == "√(x)")
-        #expect(NotebookLaTeX.runs(#"x^2"#).last == .init(text: "2", italic: false, shift: .up))
-        let text = NotebookLaTeX.runs(#"\text{MAPE} \leq 5\%"#)
-        #expect(text.first?.text.hasPrefix("MAPE") == true && text.first?.italic == false)
-        #expect(text.map(\.text).joined() == "MAPE ≤ 5%")
-        #expect(NotebookLaTeX.runs(#"\mathbb{R}"#).map(\.text).joined() == "ℝ")
     }
 }

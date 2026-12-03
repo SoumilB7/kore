@@ -11,13 +11,18 @@ struct MarkdownView: View {
     var streaming = false
     /// What the parse is kept under (a reply's entry id); nil keys it by the text itself.
     var key: String?
+    /// A notebook's Markdown: `$…$` and `$$…$$` are typeset (`MarkdownMath`).
+    var math = false
 
     var body: some View {
         let document = MarkdownCache.shared.document(key ?? "text:" + text)
-        document.update(streaming ? MarkdownParser.settled(text) : text[...])
+        let settled = streaming ? MarkdownParser.settled(text) : text[...]
+        let extracted = math ? MarkdownMath.extract(String(settled)) : nil
+        document.update(extracted.map { $0.text[...] } ?? settled)
         var blocks = document.blocks
         if streaming, blocks.last?.isOpen == true { blocks.removeLast() }
         return MarkdownBlocks(blocks: blocks, listDepth: 0, path: [])
+            .environment(\.markdownFormulas, extracted.flatMap { $0.formulas.isEmpty ? nil : $0.formulas })
     }
 }
 
@@ -64,8 +69,17 @@ private struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let listDepth: Int
     let path: [Int]
+    @Environment(\.markdownFormulas) private var formulas
 
     var body: some View {
+        if case .paragraph(let text) = block.kind, let formulas, let tex = MarkdownMath.displayed(String(text.characters), in: formulas) {
+            MathBlock(tex: tex, size: TextStyle.Notebook.mathSize)
+        } else {
+            kind
+        }
+    }
+
+    @ViewBuilder private var kind: some View {
         switch block.kind {
         case .heading(let level, let text):
             RunText(text: text)
@@ -475,9 +489,12 @@ private struct RunText: View {
     @Environment(\.transcriptSelection) private var selection
     @Environment(\.selectionEntry) private var entry
     @Environment(\.openURL) private var openURL
+    @Environment(\.markdownFormulas) private var formulas
 
     var body: some View {
-        if selection != nil, entry != nil, text.runs.contains(where: { $0.link != nil }) {
+        if let formulas, text.characters.contains(MarkdownMath.inline) {
+            MathRunText(text: text, formulas: formulas)
+        } else if selection != nil, entry != nil, text.runs.contains(where: { $0.link != nil }) {
             let links = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0) } }
             Text(Self.unlinked(text))
                 .accessibilityAddTraits(.isLink)
