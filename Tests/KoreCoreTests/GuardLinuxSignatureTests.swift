@@ -23,7 +23,7 @@ struct GuardLinuxSignatureTests {
     /// Runs `used(t)` (bytes the box's work holds at t seconds) for `seconds`; returns when the
     /// guard first said extreme (held its confirm), when it first gave notice, and when OOM came
     /// (nothing left).
-    func run(_ box: Box, seconds: Double, used: (Double) -> Int64) throws -> (extreme: Double?, notice: Double?, oom: Double?) {
+    func run(_ box: Box, seconds: Double, stalls: Bool = true, used: (Double) -> Int64) throws -> (extreme: Double?, notice: Double?, oom: Double?, leftAtStop: Int64?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kore-guard-sig-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         func put(_ path: String, _ text: String) throws {
@@ -39,7 +39,7 @@ struct GuardLinuxSignatureTests {
         }
         let linux = GuardLinux(root: root.path)
         var engine = GuardSignature(GuardThresholds(ram: limit))
-        var extreme: Double?, notice: Double?, oom: Double?
+        var extreme: Double?, notice: Double?, oom: Double?, leftAtStop: Int64?
         for t in stride(from: 0.0, through: seconds, by: 2) {
             let u = used(t)
             // Past RAM (a little kept for the kernel), the rest goes to swap; past both, OOM.
@@ -50,7 +50,7 @@ struct GuardLinuxSignatureTests {
             // Reclaim stalls (PSI some) near the edge: a box past 90% of RAM or swapping, a cgroup
             // past 85% of its limit. Below that, page cache gives way without stalling.
             let edge = box.cgroup == nil ? 0.9 : 0.85
-            let some = Double(u) > Double(limit) * edge || swapped > 0 ? 30.0 : 0.5
+            let some = stalls && (Double(u) > Double(limit) * edge || swapped > 0) ? 30.0 : 0.5
             let full = swapped > 0 ? 15.0 : 0
             let psi = "some avg10=\(some) avg60=0 avg300=0 total=1\nfull avg10=\(full) avg60=0 avg300=0 total=1\n"
             if box.cgroup != nil {
@@ -66,15 +66,16 @@ struct GuardLinuxSignatureTests {
             } else {
                 try put("proc/meminfo", "MemTotal: \(total / 1024) kB\nMemAvailable: \(available / 1024) kB\nSwapTotal: \(box.swap / 1024) kB\nSwapFree: \(max(0, box.swap - swapped) / 1024) kB\n")
             }
-            engine.add(linux.reading(at: t))
+            let reading = linux.reading(at: t)
+            engine.add(reading)
             switch engine.verdict {
-            case .extreme: if extreme == nil { extreme = t }; if notice == nil { notice = t }
+            case .extreme: if extreme == nil { extreme = t; leftAtStop = reading.memoryLeft }; if notice == nil { notice = t }
             case .notice: if notice == nil { notice = t }
             case .calm: break
             }
             if oom != nil { break }
         }
-        return (extreme, notice, oom)
+        return (extreme, notice, oom, leftAtStop)
     }
 
     /// Grows `perMinute` from `from`, without end.
@@ -158,6 +159,50 @@ struct GuardLinuxSignatureTests {
         }
         let at = try? #require(stoppedAt)
         #expect(at.map { $0 <= 114 } == true, "stopped at \(stoppedAt ?? -1)")  // the floor (64 MB) at 112 s
+    }
+
+    /// The stop floor scales with speed (20 s of the current growth): anonymous memory without
+    /// swap stalls nothing before the OOM (mybox, 2026-12-04: the cgroup's PSI stayed at 0 to 94%).
+    /// Here the cgroup never says it stalls; the faster the runaway, the more it's stopped with.
+    @Test(arguments: [(600, 150), (1_200, 300)])
+    func theStopFloorScalesWithSpeed(_ perMinuteMB: Int64, _ leftAtLeastMB: Int64) throws {
+        let box = Box(ram: 0, swap: 0, cgroup: Self.gb)
+        let r = try runNoStall(box, seconds: 300, used: runaway(from: 100 * Self.mb, perMinute: perMinuteMB * Self.mb))
+        let left = try #require(r.leftAtStop, "never stopped; OOM at \(r.oom ?? -1) s")
+        #expect(left >= leftAtLeastMB * Self.mb, "\(perMinuteMB) MB/min: stopped with \(left >> 20) MB left")
+        #expect(r.extreme.map { $0 < (r.oom ?? .infinity) } == true)  // (the fixture's runaway runs on: nothing ends it here)
+    }
+
+    @Test func aPlateauAt80PercentOfATight1GBCgroupIsNeverStopped() throws {
+        // mybox's live case: 5 MB/s to 80% of a 1 GB no-swap scope, then 2 minutes held.
+        let r = try runNoStall(Box(ram: 0, swap: 0, cgroup: Self.gb), seconds: 300,
+                               used: levelsOff(from: 15 * Self.mb, to: Self.gb * 80 / 100, perMinute: 300 * Self.mb))
+        #expect(r.extreme == nil && r.oom == nil)
+    }
+
+    /// As `run`, with the cgroup's PSI never rising (what mybox showed for anonymous memory).
+    func runNoStall(_ box: Box, seconds: Double, used: (Double) -> Int64) throws -> (extreme: Double?, notice: Double?, oom: Double?, leftAtStop: Int64?) {
+        try run(box, seconds: seconds, stalls: false, used: used)
+    }
+
+    @Test func aBoxChatGetsTheNoticeOnceWhileThePSIIsIdle() {
+        // Memory left falling 100 MB a minute in 1 GB (the projection: under 8 minutes), the box's
+        // PSI idle and a fifth free: the notice comes once, not at every tick.
+        let system = MadeUpGuardSystem(rootPID: 990_901)
+        var engine = GuardEngine(GuardThresholds(ram: Self.gb))
+        let roots = [system.root.identity: GuardOwner.chat("box-chat")]
+        var notices = 0, stops = 0
+        for t in stride(from: 0.0, through: 240, by: 2) {
+            _ = system.reading(at: t)
+            let left = 900 * Self.mb - Int64(t * 100 / 60) * Self.mb
+            let reading = GuardReading(at: t, pressure: 1, freePercent: 60, swapUsed: 0, compressed: 0, diskFree: 50 * Self.gb,
+                                       memoryLeft: left, swapTotal: 0)
+            for action in engine.tick(reading, processes: system.processes(), roots: roots, kore: 1) {
+                if case .notice = action { notices += 1 }
+                if case .stop = action { stops += 1 }
+            }
+        }
+        #expect(notices == 1 && stops == 0, "notices \(notices), stops \(stops)")
     }
 
     @Test func theCgroupsOwnPressureCounts() throws {

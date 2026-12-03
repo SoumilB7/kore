@@ -136,11 +136,20 @@ public struct GuardThresholds: Sendable, Equatable {
     /// Linux: memory left is read without the disk's noise (no file copies move it), so its
     /// window and holds are shorter (PSI's avg10 is a 10 s average already). A projection alone
     /// (running out within `noticeWithin`) only says so: a stop needs a real stall (PSI some ≥ 10
-    /// on the box or its cgroup, held `linuxSustain`), or memory left under `memoryReserve`. A
+    /// on the box or its cgroup, held `linuxSustain`), or memory left under the stop floor
+    /// (`stopFloor`: the reserve, or `floorSeconds` of the current growth, whichever is more:
+    /// anonymous memory without swap stalls nothing before the OOM, so a fast runaway's only
+    /// sign is how fast it goes; mybox, 10 MB/s in 1 GB: stopped with ~200 MB left). A
     /// normal heavy build is never stopped on a projection.
     public var linuxWindow: Double = 30
     public var linuxSustain: Double = 4
     public var linuxConfirm: Double = 4
+    public var floorSeconds: Double = 20
+
+    /// Linux: memory left under this, still growing, is a stop at once.
+    public func stopFloor(_ m: GuardMargins) -> Int64 {
+        max(memoryReserve, Int64(floorSeconds * Double(max(m.growthPerMinute, m.recentPerMinute, 0)) / 60))
+    }
     /// SIGTERM, then SIGKILL this long after for what's left.
     public var killGrace: Double = 3
 
@@ -219,7 +228,7 @@ public struct GuardSignature: Sendable {
         if r.memoryLeft != nil, r.pressure >= 2 { if stalledSince == nil { stalledSince = r.at } } else { stalledSince = nil }
         let verdict = raw
         underFloor = false
-        if case .extreme(let m) = verdict, let left = m.memoryLeft, left < thresholds.memoryReserve { underFloor = true }
+        if case .extreme(let m) = verdict, let left = m.memoryLeft, left < thresholds.stopFloor(m) { underFloor = true }
         switch verdict {
         case .calm: noticeSince = nil; extremeSince = nil
         case .notice: if noticeSince == nil { noticeSince = r.at }; extremeSince = nil
@@ -292,7 +301,7 @@ public struct GuardSignature: Sendable {
         if let left = m.memoryLeft {
             // Linux: the projection says so; a stall or the floor stops.
             guard m.growthPerMinute >= t.growthPerMinute, m.recentPerMinute >= t.growthPerMinute / 2 else { return .calm }
-            if left < t.memoryReserve { return .extreme(m) }
+            if left < t.stopFloor(m) { return .extreme(m) }
             if (m.stalledFor ?? 0) >= sustain {
                 if let s = m.secondsLeft, s < t.stopWithin { return .extreme(m) }
                 if let total = m.swapTotal, total > 0, Double(m.swapUsed) >= Double(total) * t.thrashSwapShare { return .extreme(m) }
@@ -487,7 +496,10 @@ public struct GuardEngine: Sendable {
         link: (GuardProcess) -> Int32? = { _ in nil }
     ) -> [GuardAction] {
         signature.add(reading)
-        if !reading.pressured {
+        // A new episode once memory is fine again: not under the kernel's pressure, and the
+        // signature calm (on Linux the notice comes from the projection while PSI is idle).
+        let calm = { if case .calm = signature.verdict { true } else { false } }()
+        if !reading.pressured && calm {
             noticed = []
             saidDocker = false
             saidNotOurs = false
