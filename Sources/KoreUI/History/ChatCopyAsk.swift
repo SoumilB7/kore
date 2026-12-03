@@ -124,7 +124,7 @@ package enum ChatCopyAsk {
             if let transfer { TransferProgress.shared.finish(transfer, failure: failure.line, cancelled: false) }
             return .failure(failure)
         }
-        let carried = ChatPasting.settings(of: clip)
+        let carried = await ChatPasting.settings(of: clip)
         let fromEnd: CopyEnd, toEnd: CopyEnd
         switch (
             await ChatPasting.end(source, held: held, transfer: transfer, stopper: stopper), await ChatPasting.end(target, held: held, transfer: transfer, stopper: stopper)
