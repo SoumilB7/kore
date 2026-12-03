@@ -57,6 +57,13 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   starting Claude again. A box running as root still can't use it, as Claude refuses it there.
 
 ### Fixed
+- kore-host no longer grows without bound while terminals flood a slow connection (it reached
+  1.5 GB in a minute; now it stays flat), and a paused terminal resumes as soon as its link drains.
+  The Mac's link queues let go of sent bytes the same way.
+- Terminals, kernels and helpers Kore starts no longer inherit a chat's agent credentials; only
+  that chat's own CLI holds them.
+- A chat that keeps working after its report (a background task's own follow-up turn) reports once
+  more when that work ends.
 - Kore could freeze or quit while switching or closing tabs when a chat following its end kept
   re-measuring a long message (since 0.3.10).
 - Git never runs commands from a folder's own git config (fsmonitor, filters, textconv, hooks), on
