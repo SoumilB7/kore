@@ -2,9 +2,31 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
-## [0.3.12] - 2026-12-03
+## [0.3.12] - 2026-12-04
 
 ### Added
+- Jupyter notebooks, as in VS Code: run cells on a Python kernel through Jupyter's own server,
+  with every kind of output (text, tables, pictures, HTML, LaTeX, tracebacks, progress bars), a
+  kernel picker that also connects to an existing Jupyter server, and "Cell In[n], line k" links.
+  Math is typeset natively. Notebooks on a box open read-only. Kore ends the kernels it started
+  when it quits, never yours or a server it joined.
+- Queued sending, held by Kore: ⌘↩ queues a message until the chat's work has really ended
+  (turn, background commands, cards, compaction); Return still sends now. The queue is kept with
+  the chat, so it survives closing the tab, quitting Kore or a CLI restart, and a message the CLI
+  dropped is held instead of put back in the composer. Queued rows offer Send now, Edit and
+  Delete. Chats choose too: `kore_send` / `kore send` take queue (the default) or now.
+- Delete archived chats: Delete on an archived chat, and Delete all, remove the chat's own
+  transcript files and Kore's record for good after one confirm that names the space it frees.
+  Only you can delete; a chat that's open, working or read by an open fork is kept and named.
+- Folder trust: a folder new to Kore asks once, Trust or Restricted. In a restricted folder chats
+  still work, but the folder's own Claude and Codex settings and hooks, its git config and its
+  Python environments stay off, and notebooks don't run ("This folder is restricted · Trust to
+  run"). Folders already in Kore count as trusted.
+- Resource guard: when the Mac is minutes from running out of memory, Kore ends only the command
+  that is growing, stops that chat's turn and marks its tab ⚠ with one line saying what it
+  stopped and why; the chat is told on its next message. Your own Kore terminals are covered;
+  Docker containers are only named. A box guards itself the same way through kore-host, and the
+  Mac only shows what the box reports. A normal heavy build is never stopped.
 - Arsenal can close windows (`kore_close_window`, `kore window close <name|folder>`). At Act device
   a chat can close any window, on this Mac or a box. At Act limited and unlimited it can close a
   window whose tabs it opened, and closing or archiving the last of them takes the window with it.
@@ -12,6 +34,15 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   would be lost, and never the chat's own window or Kore's last.
 
 ### Changed
+- "Allow commands while planning" follows Auto's rails: commands Auto would stop for still raise
+  its card ("Plan asks"); the rest run without asking. An Arsenal chat at Auto or above may turn
+  it on (`kore_set_plan_allow`, `kore planallow`).
+- Links open safely everywhere (chat, Markdown, notebooks, PDFs, HTML): web and mail links open
+  as usual, files in the folder open in Kore, and anything else (an app, a script, another
+  scheme) asks first and never launches on its own. HTML pages and notebook outputs run scripts
+  only after "Run scripts", with no WebRTC; an SVG never runs scripts.
+- The Mac asks a box's kore-host for box work (deletes, installs, upgrades, sync deletes) instead
+  of running it over ssh; ssh is used only to put kore-host on a box.
 - A chat that another chat opened gets one ground rule with each message it's sent: "If anything
   is unclear, or something can't be undone (deleting, overwriting), ask before doing it." It's
   hidden in the transcript, where the message reads as sent.
@@ -26,6 +57,17 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   starting Claude again. A box running as root still can't use it, as Claude refuses it there.
 
 ### Fixed
+- Kore could freeze or quit while switching or closing tabs when a chat following its end kept
+  re-measuring a long message (since 0.3.10).
+- Git never runs commands from a folder's own git config (fsmonitor, filters, textconv, hooks), on
+  the Mac or a box, and a send no longer waits to hash big untracked files.
+- Usage bookkeeping no longer stalls the window (it held it for up to minutes with a large week).
+- Pictures are decoded only as big as they're shown, so a small file claiming a huge size can't
+  exhaust memory; the image viewer opens at once.
+- Saving keeps hard links, permissions and symlinks (the link stays, its target changes), keeps a
+  UTF-16 file's byte order and follows the file's own line endings.
+- Folder watching ignores build output and node_modules unless you're looking at them.
+- The tab name's reminder tint has even padding in a narrow window.
 - A chat that sent work no longer gets an empty "ended its turn" report when the other chat's turn
   closes with no work done, or just before Kore continues it after a compaction.
 - Codex chats' short ids are unique: chats started close together no longer share one, and an
