@@ -255,7 +255,7 @@ package final class HostSocket {
         while !pending.isEmpty, !closed {
             let written = pending.withUnsafeBytes { raw in write(fd, raw.baseAddress!, raw.count) }
             if written > 0 {
-                pending.removeFirst(written)
+                pending.dropFront(written)
                 continue
             }
             if written < 0, errno == EINTR { continue }

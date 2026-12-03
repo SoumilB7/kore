@@ -311,7 +311,7 @@ final class HostPty {
         while !unwritten.isEmpty, fd >= 0 {
             let done = unwritten.withUnsafeBytes { raw in sysWrite(fd, raw.baseAddress!, raw.count) }
             if done > 0 {
-                unwritten.removeFirst(done)
+                unwritten.dropFront(done)
                 continue
             }
             if done < 0, errno == EINTR { continue }
@@ -408,7 +408,7 @@ final class HostPty {
         // Trimmed a slice at a time, not per read.
         if ring.count > PtyWire.scrollback + 64 * 1024 {
             let drop = ring.count - PtyWire.scrollback
-            ring.removeFirst(drop)
+            ring.dropFront(drop)
             kept += Int64(drop)
         }
     }

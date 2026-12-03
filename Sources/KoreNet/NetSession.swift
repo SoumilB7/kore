@@ -408,7 +408,7 @@ package final class NetSession {
                 return
             }
             guard n > 0 else { return }
-            out.removeFirst(n)
+            out.dropFront(n)
         }
     }
 

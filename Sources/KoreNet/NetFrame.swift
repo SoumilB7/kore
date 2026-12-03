@@ -1,4 +1,5 @@
 import Foundation
+import Tailnet
 
 /// Link 2.0's framing (phase 18 §1): `u32 len | u8 queue | u8 flags | u32 stream | payload`, big
 /// endian, `len` counting the payload only. A message longer than one frame is cut into fragments
@@ -154,7 +155,7 @@ package struct NetFrameDecoder: Sendable {
             }
             guard buffer.count >= NetFrame.headerSize + length else { break }
             let payload = Data(buffer[(base + NetFrame.headerSize)..<(base + NetFrame.headerSize + length)])
-            buffer.removeFirst(NetFrame.headerSize + length)
+            buffer.dropFront(NetFrame.headerSize + length)
             if preAuth { preAuthFrames += 1 }
             if queue == .stream { streamBytes += length }
             if let message = try take(queue: queue, flags: flags, stream: stream, payload: payload) { out.append(message) }

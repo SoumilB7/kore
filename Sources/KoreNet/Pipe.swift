@@ -321,7 +321,7 @@ package final class PipeSplice: @unchecked Sendable {
         while let output, !pending.isEmpty {
             let n = pending.withUnsafeBytes { write(output, $0.baseAddress, $0.count) }
             if n > 0 {
-                pending.removeFirst(n)
+                pending.dropFront(n)
                 continue
             }
             if n < 0, errno == EAGAIN || errno == EWOULDBLOCK {
