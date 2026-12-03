@@ -184,6 +184,7 @@ package final class HostSocket {
     private(set) var closed = false
     /// The queue drained below `lowWater`: a client paging a catch-up sends its next part.
     package var drained: (@MainActor () -> Void)?
+    private let cue = DrainCue()
 
     package static let outboundCap = 8 * 1024 * 1024
     package static let lowWater = 256 * 1024
@@ -246,6 +247,10 @@ package final class HostSocket {
             end()
             return false
         }
+        cue.sent(backlog: pending.count) { [weak self] in
+            guard let self, !self.closed else { return }
+            self.drained?()
+        }
         return !closed
     }
 
@@ -274,7 +279,9 @@ package final class HostSocket {
                 MainActor.assumeIsolated {
                     guard let self, !self.closed else { return }
                     self.flush()
-                    if self.pending.count < Self.lowWater { self.drained?() }
+                    guard !self.closed, self.pending.count < Self.lowWater else { return }
+                    self.cue.said()
+                    self.drained?()
                 }
             }
             self.writer = writer

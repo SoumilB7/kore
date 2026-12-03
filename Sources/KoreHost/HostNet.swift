@@ -1031,6 +1031,7 @@ final class NetLinkWire: LinkWire {
     private var ended: (@MainActor () -> Void)?
     private var done = false
     var drained: (@MainActor () -> Void)?
+    private let cue = DrainCue()
     /// The session's `bye` when this side ends it (the link's own reason).
     var reason = "quit"
 
@@ -1086,6 +1087,10 @@ final class NetLinkWire: LinkWire {
             return false
         }
         arm()
+        cue.sent(backlog: session.backlog) { [weak self] in
+            guard let self, !self.done else { return }
+            self.drained?()
+        }
         return true
     }
 
@@ -1106,7 +1111,9 @@ final class NetLinkWire: LinkWire {
         for message in messages where !done { frame?(message.payload) }
         if case .closed = session.state { return finish() }
         arm()
-        if session.backlog < HostSocket.lowWater { drained?() }
+        guard !done, session.backlog < HostSocket.lowWater else { return }
+        cue.said()
+        drained?()
     }
 
     /// A write source while frames wait, none otherwise.
