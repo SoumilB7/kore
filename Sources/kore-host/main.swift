@@ -23,7 +23,7 @@ let usage = """
            kore-host upgrade [--want <version>] [--grant <name>] [--relogin]
            kore-host tailnet [--within <seconds>] [--until-in]
            kore-host net on|off
-           kore-host devices [allow [--owner] <id|code> | remove <id|code|name>]   (a code: "0009 a0e9", or "0009")
+           kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes]]   (a code: "0009 a0e9", or "0009")
            kore-host status
            kore-host attach --as <name> [--proto 2]
            kore-host mcp
@@ -304,6 +304,48 @@ case "devices":
                 print("denied \(entry.name)")
             }
         } catch { fail("kore-host: \(error)") }
+    case "rekey":
+        // A Mac's key change this box refused for needing its owner (R1-N1): listed, or taken
+        // here, by whoever has this box's shell, after the keys' prints and a yes.
+        let asked = HostRekeys.asked(paths)
+        let typed = arguments.dropFirst(2).filter { $0 != "--yes" }.joined(separator: " ")
+        guard !typed.isEmpty else {
+            if asked.isEmpty { print("no key changes waiting") }
+            for ask in asked {
+                print([DeviceRecord.code(ask.device), ask.name, "was " + KeyPrint.groups(ask.oldKey), "now " + KeyPrint.groups(ask.newKey)].joined(separator: "\t"))
+            }
+            break
+        }
+        guard let digits = DeviceRecord.codePrefix(typed),
+              let ask = asked.last(where: { DeviceRecord.code($0.device).replacingOccurrences(of: " ", with: "").hasPrefix(digits) })
+        else { fail("kore-host: no key change waiting for \(typed) · kore-host devices rekey lists them") }
+        guard let record = try? store.book.record(ask.device), record.identityKey == ask.oldKey else {
+            HostRekeys.dropAsk(ask.device, paths: paths)
+            fail("kore-host: \(ask.name)'s key changed since it asked · nothing done")
+        }
+        print("\(ask.name) (\(DeviceRecord.code(ask.device))) asks to change its key")
+        print("  was \(KeyPrint.groups(ask.oldKey))")
+        print("  now \(KeyPrint.groups(ask.newKey))")
+        if !arguments.contains("--yes") {
+            print("Change it? Only if you just set this Mac up again. [y/N] ", terminator: "")
+            guard let answer = readLine(), answer.lowercased().hasPrefix("y") else {
+                print("left as it was")
+                break
+            }
+        }
+        do {
+            try store.book.swapKey(ask.device, from: ask.oldKey, to: ask.newKey, enclave: true)
+        } catch { fail("kore-host: \(error)") }
+        HostJournal.rekey(device: ask.device, how: "console", old: ask.oldKey, new: ask.newKey)
+        HostRekeys.note(ask.name, grant: "", at: Date(), paths: paths, how: "console", device: ask.device)
+        HostRekeys.dropAsk(ask.device, paths: paths)
+        // The running daemon hears it: the Mac's links end (rekeyed), owner devices are told.
+        if HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
+            let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        {
+            kill(pid, SIGUSR1)
+        }
+        print("\(ask.name)'s key changed")
     case "logs":
         // Phones send their own log to their Mac only (0.3.12, LSX-6).
         fail("kore-host: a phone sends its log to its Mac only · in Kore: Devices, the phone's ⋯, Get logs")

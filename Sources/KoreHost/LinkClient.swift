@@ -309,7 +309,14 @@ final class LinkClient {
             } catch {
                 read = device
             }
-            guard let now = read, now.identityKey == device.identityKey, let control = GrantControl(now.allowed) else {
+            // Its key changed (a handover on another link, the owner's console): this link proved
+            // the old one, so it ends, said as a rekey, and the device dials again with its key.
+            if let now = read, now.identityKey != device.identityKey {
+                HostJournal.audit("rekeyed", ["device": device.id.uuidString.lowercased()])
+                end(.rekeyed)
+                return nil
+            }
+            guard let now = read, let control = GrantControl(now.allowed) else {
                 HostJournal.audit("revoke", ["device": device.id.uuidString.lowercased(), "name": device.name])
                 end(.revoked)
                 return nil

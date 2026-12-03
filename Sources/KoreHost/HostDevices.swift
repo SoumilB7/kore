@@ -58,17 +58,42 @@ extension HostDaemon {
             case .already:
                 client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: devices.rev)))
             case .swap:
-                let next = try devices.book.swapKey(handover.device, from: handover.oldKey, to: handover.newKey)
+                // Marked an enclave key with it: the one handover this record takes (R1-N1).
+                let next = try devices.book.swapKey(handover.device, from: handover.oldKey, to: handover.newKey, enclave: true)
                 HostJournal.rekey(device: handover.device, how: "handover", old: handover.oldKey, new: handover.newKey)
+                let name = next.devices.first { $0.id == handover.device }?.name ?? "A Mac"
+                HostRekeys.note(name, grant: "", at: now(), paths: paths, how: "handover", device: handover.device)
                 client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: next.rev)))
                 // Its links proved the old key: each ends now, before a command reads the book
                 // and takes the new key for a revoke.
                 for link in provenClients where link.deviceId == handover.device { link.end(.rekeyed) }
+                tellKeyChanges()
             }
+        } catch RekeyWire.Refusal.ownerNeeded {
+            // Signed by both keys and proven, but its key moved once already: kept for the owner
+            // on this box, never taken here.
+            let name = devices.all().first { $0.id == handover.device }?.name ?? "A Mac"
+            HostRekeys.ask(.init(device: handover.device, name: name, oldKey: handover.oldKey, newKey: handover.newKey, at: Int(now().timeIntervalSince1970)), paths: paths)
+            HostJournal.audit("deny", ["device": id, "reason": "rekey: needs the owner"])
+            let why = RekeyWire.Refusal.ownerNeeded.description + " On \(deviceName): kore-host devices rekey \(DeviceRecord.code(handover.device))"
+            client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: false, rev: devices.rev, message: why)))
         } catch {
             let why = (error as? RekeyWire.Refusal)?.description ?? "\(error)"
             HostJournal.audit("deny", ["device": id, "reason": "rekey: \(why)"])
             client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: false, rev: devices.rev, message: why)))
+        }
+    }
+
+    /// Key changes noted since the last told (a handover here, the owner's console): each linked
+    /// owner device (Macs and phones, never the device itself) hears it, in the one plain line
+    /// it shows (R1-N1, R1-N2).
+    func tellKeyChanges() {
+        let fresh = HostRekeys.read(paths).filter { $0.how != nil && !keyChangesTold.contains(HostRekeys.told($0)) }
+        for change in fresh {
+            keyChangesTold.insert(HostRekeys.told(change))
+            guard let device = change.device else { continue }
+            let told = DevicesWire.encode(RekeyWire.Changed(device: device, name: change.name, at: Date(timeIntervalSince1970: Double(change.at))))
+            for link in provenClients where link.deviceId != device && [.mac, .phone].contains(link.device?.kind) { link.sendRaw(told) }
         }
     }
 
@@ -131,6 +156,7 @@ extension HostDaemon {
     package func devicesChanged() {
         endRevoked()
         dropRevokedBuild()
+        tellKeyChanges()
     }
 
     /// Every link whose device (or whose grant's device) has gone from the book ends now.

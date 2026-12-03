@@ -108,10 +108,15 @@ package enum NetControl: Equatable, Sendable {
         /// 0.3.12, with `claim`: the code `kore-host join` printed on the box, as its owner typed
         /// it on the Mac's card. A 0.3.12 box takes a claim only with it (an older one ignores it).
         package var joinCode: String?
+        /// 0.3.12: the key is the Mac's Secure Enclave key (`DeviceRecord.enclaveKey`), never
+        /// handed over without its owner; false: a file key. Absent from older Macs (a file key).
+        package var enclaveKey: Bool?
 
         package init(
-            name: String, model: String? = nil, kind: NodeKind? = nil, identityKey: Data, raiseKey: Data? = nil, claim: Bool? = nil, joinCode: String? = nil
+            name: String, model: String? = nil, kind: NodeKind? = nil, identityKey: Data, raiseKey: Data? = nil, claim: Bool? = nil, joinCode: String? = nil,
+            enclaveKey: Bool? = nil
         ) {
+            self.enclaveKey = enclaveKey
             self.name = name
             self.model = model
             self.kind = kind

@@ -33,6 +33,9 @@ package final class HostDaemon {
     /// Held from `start` to `stop`: one daemon per runtime folder.
     private var lock: HostLock?
     private var connections: [LinkClient] = []
+    /// The key changes (`HostRekeys`) told to the linked owner devices, by device and time: those
+    /// from before launch were said by `facts` and the box line already.
+    var keyChangesTold: Set<String> = []
     private let epoch = UUID().uuidString.lowercased()
     /// A chat's CLI stops after this long with nothing to do; the next send resumes it.
     package var idleAfter: TimeInterval = 600
@@ -214,6 +217,7 @@ package final class HostDaemon {
 
     package init(paths: HostPaths) {
         self.paths = paths
+        keyChangesTold = Set(HostRekeys.read(paths).map(HostRekeys.told))
         devices = DeviceStore(paths: paths)
         config = HostConfig.load(paths.config)
         services.folderTrust = Self.folderTrust(paths, config)

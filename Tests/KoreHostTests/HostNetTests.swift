@@ -591,8 +591,11 @@ struct HostUpgradeTests {
         #expect(rekeyed.up, "\(rekeyed.closed ?? "")")
         var after = try #require(try rig.store.book.record(mac.id))
         #expect(after.identityKey == fresh.key.publicKey)
+        // A key taken over SSH is the file key the Mac said (R1-N1): one handover still to come.
+        #expect(after.enclaveKey == false)
         after.identityKey = before.identityKey
         after.lastSeen = before.lastSeen
+        after.enclaveKey = before.enclaveKey
         #expect(after == before)
         #expect(journal.audit("rekey").contains { $0.contains(mac.id.uuidString.lowercased()) && $0.contains("grant=laptop") && $0.contains("how=ssh") && $0.contains("old=") && $0.contains("new=") })
         rekeyed.session.close("quit")

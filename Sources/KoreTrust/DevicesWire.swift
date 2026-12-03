@@ -106,11 +106,14 @@ package struct PendingDevice: Codable, Equatable, Sendable {
     package var lastSeen: Date
     /// When it was last noted (journal line, push to the owner Macs): once per cool-down.
     package var notedAt: Date
+    /// Its enroll said its key is a Secure Enclave key (`DeviceRecord.enclaveKey`).
+    package var enclaveKey: Bool?
 
     package init(
         nodeKey: String, device: UUID?, name: String, kind: NodeKind?, identityKey: Data?, raiseKey: Data? = nil, userId: Int64?, tags: [String],
-        fqdn: String, login: String, claim: Bool = false, at: Date
+        fqdn: String, login: String, claim: Bool = false, enclaveKey: Bool? = nil, at: Date
     ) {
+        self.enclaveKey = enclaveKey
         self.nodeKey = nodeKey
         self.device = device
         self.name = name

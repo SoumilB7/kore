@@ -97,6 +97,35 @@ struct KeyHandoverTests {
         #expect(RekeyWire.Refusal.clockOff(by: -3600).description == "This Mac's clock is off by 60 min behind; set it right and try again.")
     }
 
+    /// R1-N1: a record marked an enclave key (enrolled with one, or after its one handover) takes
+    /// no handover, whatever both keys signed: only its owner changes it.
+    @Test func anEnclaveKeyNeverMovesByAHandover() throws {
+        var book = records(old)
+        book[0].enclaveKey = true
+        #expect(throws: RekeyWire.Refusal.ownerNeeded) { try RekeyWire.check(ask(), proven: mac, records: book, now: now) }
+        // Its own answer again still reads ok (the record holds the new key).
+        book[0].identityKey = new.publicKey
+        #expect(try RekeyWire.check(ask(), proven: mac, records: book, now: now) == .already)
+        // A file key said so at enroll, or a record from before 0.3.12: once.
+        for marked in [false, nil] as [Bool?] {
+            var file = records(old)
+            file[0].enclaveKey = marked
+            #expect(try RekeyWire.check(ask(), proven: mac, records: file, now: now) == .swap)
+        }
+        // The mark survives the record's JSON.
+        let json = try TrustJSON.encoder().encode(book[0])
+        #expect(try TrustJSON.decoder().decode(DeviceRecord.self, from: json).enclaveKey == true)
+    }
+
+    /// The one plain line every owner device shows, in local time.
+    @Test func aKeyChangeIsSaidPlainly() {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)  // 08:00 UTC
+        let change = RekeyWire.Changed(device: mac, name: "MacBook", at: at)
+        #expect(change.line(zone: TimeZone(identifier: "UTC")!) == "MacBook's key changed at 08:00. If this wasn't you, remove it.")
+        #expect(change.line(zone: TimeZone(identifier: "Asia/Kolkata")!) == "MacBook's key changed at 13:30. If this wasn't you, remove it.")
+        #expect(DevicesWire.decode(RekeyWire.Changed.self, DevicesWire.encode(change)) == change)
+    }
+
     @Test func aKeyAnotherDeviceHoldsIsRefused() throws {
         var book = records(old)
         book[1].identityKey = new.publicKey

@@ -276,10 +276,11 @@ package struct DeviceStore: Sendable {
         guard let kind = entry.kind else { throw StoreError.noKind(entry.name) }
         var abilities = abilities(kind)
         if !entry.tags.isEmpty { abilities = abilities.effective.intersection(AppCap.taggedCap) }
-        let record = DeviceRecord(
+        var record = DeviceRecord(
             id: device, name: entry.name, kind: kind, abilities: abilities, owner: owner && kind == .mac && entry.tags.isEmpty, identityKey: key,
             nodeKeys: [entry.nodeKey], userId: entry.tags.isEmpty ? entry.userId : nil, tags: entry.tags, fqdn: entry.fqdn, raiseKey: entry.raiseKey,
             added: now, lastSeen: now)
+        record.enclaveKey = kind == .mac ? entry.enclaveKey : nil
         try record.validate()
         return record
     }

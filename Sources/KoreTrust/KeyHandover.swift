@@ -101,6 +101,33 @@ package enum RekeyWire {
     package static let cap = "device.rekey"
     /// The `bye` reason after a handover is taken.
     package static let bye = "rekeyed"
+    package static let changed = "device.keyChanged"
+
+    /// A device's key changed at a box (a handover, or its owner's console): pushed to every owner
+    /// device linked there, so a change nobody made is seen, never only journaled (R1-N1, R1-N2).
+    package struct Changed: Codable, Equatable, Sendable {
+        package var t = RekeyWire.changed
+        package var device: UUID
+        package var name: String
+        package var at: Date
+
+        package init(device: UUID, name: String, at: Date) {
+            self.device = device
+            self.name = name
+            self.at = at
+        }
+
+        /// "MacBook's key changed at 14:05. If this wasn't you, remove it." (local time)
+        package func line(zone: TimeZone = .current) -> String { RekeyWire.changedLine(name, at: at, zone: zone) }
+    }
+
+    /// The one plain line every owner device shows for a key change.
+    package static func changedLine(_ name: String, at: Date, zone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.hour, .minute], from: at)
+        return "\(name)'s key changed at \(String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)). If this wasn't you, remove it."
+    }
 
     /// Why a handover isn't taken, each one line the sender can show as it stands.
     package enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
@@ -114,6 +141,10 @@ package enum RekeyWire {
         case clockOff(by: TimeInterval)
         /// Another record already holds `newKey`.
         case keyInUse
+        /// The record's key moved once already, or is an enclave key from the start (R1-N1):
+        /// only the RC1 move from a pre-0.3.12 file key is taken this way, once. Any other change
+        /// needs the owner (the box's console, or claiming it again).
+        case ownerNeeded
 
         package var description: String {
             switch self {
@@ -124,6 +155,7 @@ package enum RekeyWire {
             case .clockOff(let by):
                 "This Mac's clock is off by \(Int((abs(by) / 60).rounded(.up))) min \(by > 0 ? "ahead" : "behind"); set it right and try again."
             case .keyInUse: "Another device already has that key."
+            case .ownerNeeded: "This Mac's key already moved once: another change needs the owner."
             }
         }
     }
@@ -144,6 +176,9 @@ package enum RekeyWire {
               IdentityProof.verify(ask.newSig, over: handover.digest, key: handover.newKey),
               handover.oldKey != handover.newKey else { throw .badSignature }
         if record.identityKey == handover.newKey { return .already }
+        // Once only, from a file key (R1-N1): an enclave key never moves this way, so a process
+        // that can have the enclave sign can't move the Mac's identity to a key of its own.
+        guard record.enclaveKey != true else { throw .ownerNeeded }
         guard record.identityKey == handover.oldKey else { throw .notTheCurrentKey }
         let off = handover.at.timeIntervalSince(now)
         guard abs(off) <= KeyHandover.skew else { throw .clockOff(by: off) }

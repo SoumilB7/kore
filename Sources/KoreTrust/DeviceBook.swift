@@ -241,12 +241,14 @@ package struct DeviceBook: Sendable {
     /// One device's identity key, `old` to `new`, in place (a Mac's SSH re-key, or a signed key
     /// handover): refused when its key isn't `old` any more (changed meanwhile, or a replay) or
     /// another record holds `new`. The rev rises.
+    /// `enclave`: the record's `enclaveKey` set with it, in the same write (a handover marks it).
     @discardableResult
-    package func swapKey(_ id: UUID, from old: Data, to new: Data) throws -> Contents {
+    package func swapKey(_ id: UUID, from old: Data, to new: Data, enclave: Bool? = nil) throws -> Contents {
         try update { devices in
             guard let i = devices.firstIndex(where: { $0.id == id }), devices[i].identityKey == old else { throw TrustError.refused("changed meanwhile") }
             guard !devices.contains(where: { $0.id != id && $0.identityKey == new }) else { throw TrustError.refused("key held by another device") }
             devices[i].identityKey = new
+            if let enclave { devices[i].enclaveKey = enclave }
         }
     }
 

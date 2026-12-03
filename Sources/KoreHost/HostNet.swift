@@ -776,7 +776,7 @@ package final class HostNet {
         let fresh = PendingDevice(
             nodeKey: whois.node.key, device: hello.device, name: hello.enroll?.name ?? Self.shortName(whois.node.name), kind: hello.enroll?.kind,
             identityKey: hello.enroll?.identityKey, raiseKey: hello.enroll?.raiseKey, userId: whois.userId, tags: whois.node.tags,
-            fqdn: whois.node.name, login: whois.user.loginName, at: now)
+            fqdn: whois.node.name, login: whois.user.loginName, enclaveKey: hello.enroll?.enclaveKey, at: now)
         // An unclaimed box: within 10 minutes of `kore-host join`, any Mac of its own user (or,
         // for a tagged box, one Kore's app capability lets run) is shown the claim card; its
         // claim takes only with the code `join` printed here, typed on that Mac (0.3.12): the
@@ -861,10 +861,11 @@ package final class HostNet {
         let kind = enroll.kind ?? .mac
         var abilities = grant.control.abilities
         if kind != .mac { abilities = abilities.intersection(DeviceStore.abilities(kind).effective) }
-        let record = DeviceRecord(
+        var record = DeviceRecord(
             id: hello.device, name: enroll.name, kind: kind, abilities: abilities, owner: kind == .mac && grant.control == .full,
             identityKey: enroll.identityKey, nodeKeys: [Binding.Route.sshNodeKey], userId: nil, fqdn: "", raiseKey: enroll.raiseKey, added: now,
             lastSeen: now)
+        record.enclaveKey = enroll.enclaveKey
         guard (try? record.validate()) != nil, !abilities.isEmpty else { return .refuse(NetControl.Reason.refused) }
         let host = host
         return .enroll(record) { _ in
@@ -919,6 +920,7 @@ package final class HostNet {
         let binds = grant.device == nil
         var record = known
         record.identityKey = enroll.identityKey
+        record.enclaveKey = enroll.enclaveKey ?? false
         guard (try? record.validate()) != nil else { return nil }
         let host = host
         let old = known.identityKey
@@ -931,7 +933,7 @@ package final class HostNet {
                     do { try grants.save(unbound) } catch { return false }
                 }
                 do {
-                    try host.devices.book.swapKey(record.id, from: old, to: record.identityKey)
+                    try host.devices.book.swapKey(record.id, from: old, to: record.identityKey, enclave: record.enclaveKey)
                 } catch {
                     if binds, var undo = grants.load(legacy.name), undo.device == record.id, undo.secret == grant.secret {
                         undo.device = nil
