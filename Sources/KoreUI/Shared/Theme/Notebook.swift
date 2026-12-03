@@ -49,6 +49,8 @@ extension Size {
         static let shownLines = 30
         /// "Scroll inside": the output keeps this height with its own scroller.
         static let scrollInside: CGFloat = 180
+        /// The tallest an HTML output may say it is (its page posts its height).
+        static let htmlMax: CGFloat = 20000
         /// The DataFrame table.
         static let tableCell = EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
         static let tableRows = 60

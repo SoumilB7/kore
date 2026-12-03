@@ -543,7 +543,7 @@ final class NotebookRichOutputs: NotebookStoryline {
 
     override class var cells: [(id: String, kind: String, source: String)] {
         [("svg", "code", "display(SVG(pipeline_svg))"), ("html", "code", "display(HTML(report))"),
-         ("bar", "code", "for fold in tqdm(folds): pass"), ("long", "code", long)]
+         ("chart", "code", "display(HTML(chart))"), ("bar", "code", "for fold in tqdm(folds): pass"), ("long", "code", long)]
     }
 
     @MainActor override class func engine() -> FakeNotebookEngine {
@@ -552,6 +552,10 @@ final class NotebookRichOutputs: NotebookStoryline {
             kernel.script["display(SVG(pipeline_svg))"] = [.output(.display(NotebookFixture.bundle(["image/svg+xml": svg, "text/plain": "<SVG>"]), metadata: [:], displayID: nil))]
             kernel.script["display(HTML(report))"] = [.output(.display(NotebookFixture.bundle([
                 "text/html": "<h3>Report</h3><p>Best model: <b>ETS(A,A,A)</b>, MAPE <i>4.2%</i></p><ul><li>13 weeks</li><li>3 folds</li></ul>",
+                "text/plain": "<IPython.core.display.HTML object>"]), metadata: [:], displayID: nil))]
+            // Its script grows it: off, it stays a line high.
+            kernel.script["display(HTML(chart))"] = [.output(.display(NotebookFixture.bundle([
+                "text/html": "<div id=c style=\"height:20px\">chart</div><script>document.getElementById('c').style.height = '300px'</script>",
                 "text/plain": "<IPython.core.display.HTML object>"]), metadata: [:], displayID: nil))]
             kernel.widgets.open(commID: "desc", modelName: "HTMLModel", state: ["value": .string("Backtest:&nbsp;62%")])
             kernel.widgets.open(commID: "prog", modelName: "FloatProgressModel", state: ["value": .number("620"), "min": .number("0"), "max": .number("1000")])
@@ -579,8 +583,22 @@ final class NotebookRichOutputs: NotebookStoryline {
             WaitForElement(.id(StoryID.Notebook.output("html", 0))),
             // WebKit's drawing isn't in a window snapshot: its measured height says it laid out.
             Until("the HTML laid out to its height", timeout: .seconds(10)) { _ in (StoryElement(StoryID.Notebook.output("html", 0))?.frame?.height ?? 0) > 90 },
+            // Scripts off (file audit N2): the chart's script hasn't run, and says so with its button.
+            WaitForElement(.id(StoryID.Notebook.runScripts("chart#0"))),
+            Expect("no Run scripts where there are none", found: { _ in "\(StoryElement(StoryID.Notebook.runScripts("html#0"))?.frame as Any)" }) { _ in
+                StoryElement(StoryID.Notebook.runScripts("html#0")) == nil
+            },
+            Expect("the chart's script hasn't run", found: { _ in "\(StoryElement(StoryID.Notebook.output("chart", 0))?.frame ?? .zero)" }) { _ in
+                (StoryElement(StoryID.Notebook.output("chart", 0))?.frame?.height ?? 999) < 120
+            },
+            Press(.id(StoryID.Notebook.runScripts("chart#0"))),
+            Until("Run scripts: it grows", timeout: .seconds(10)) { _ in (StoryElement(StoryID.Notebook.output("chart", 0))?.frame?.height ?? 0) > 290 },
+            Expect("its button is gone", found: { _ in "" }) { _ in StoryElement(StoryID.Notebook.runScripts("chart#0")) == nil },
+            Do("bring the bar into view") { $0.app.workspace?.storyNotebookShow("bar") },
             WaitForElement(.id(StoryID.Notebook.output("bar", 0))),
             Snapshot("notebook-rich-outputs"),
+            Do("bring the long line into view") { $0.app.workspace?.storyNotebookShow("long") },
+            WaitForElement(.id(StoryID.Notebook.source("long"))),
             Press(.id(StoryID.Notebook.source("long"))),
             Until("its editor has the keys", timeout: .seconds(5)) { $0.app.workspace?.storyNotebookEditorHasKeys() == true },
             Key(KeyChord(.down, .command)),
@@ -772,5 +790,76 @@ final class NotebookExistingServer: NotebookStoryline {
             Self.ran("imports"),
             Snapshot("notebook-on-server"),
         ]
+    }
+}
+
+// MARK: - The file audit's HTML proofs
+
+/// The file audit's notebook HTML proofs (N1, N2; scratch/file-audit/poc/nbhtml), on this view:
+/// its pages as a notebook's saved outputs, first as they open (scripts off), then after
+/// "Run scripts" on each. Only with KORE_NBHTML_POC=<the PoC folder>; its listeners
+/// (`listen.py`, `turn.py`) say whether anything got out. What the pages' scripts say goes in
+/// the report.
+final class NotebookHTMLAudit: NotebookStoryline {
+    static let pages = ["output", "exfil", "bypass"]
+    static var folder: String? { ProcessInfo.processInfo.environment["KORE_NBHTML_POC"] }
+    @MainActor static var said: [String] = []
+
+    override class var cells: [(id: String, kind: String, source: String)] {
+        pages.map { ($0, "code", "display(HTML(\($0)))") }
+    }
+
+    @MainActor override class func engine() -> FakeNotebookEngine {
+        FakeNotebookEngine { kernel in
+            for page in pages {
+                let html = folder.flatMap { try? String(contentsOfFile: $0 + "/\(page).html", encoding: .utf8) } ?? ""
+                kernel.script["display(HTML(\(page)))"] = [.output(.display(NotebookFixture.bundle([
+                    "text/html": html, "text/plain": "<IPython.core.display.HTML object>"]), metadata: [:], displayID: nil))]
+            }
+        }
+    }
+
+    override func steps() -> [any Step] {
+        [Do("the PoC folder (KORE_NBHTML_POC)") { _ in
+            guard Self.folder != nil else { throw StorySkip("runs only with KORE_NBHTML_POC=<folder>") }
+            Self.said = []
+            Workspace.storyNotebookHTMLLog { Self.said.append($0) }
+        }] + super.steps() + [
+            Press(.id(StoryID.Notebook.bar("runall"))),
+            Self.ran("bypass"),
+        ] + Self.pages.map { WaitForElement(.id(StoryID.Notebook.runScripts("\($0)#0"))) } + [
+            NotebookPause(.seconds(4)),
+            Expect("scripts off: none ran", found: { _ in Self.said.joined(separator: " | ") }) { _ in Self.said.isEmpty },
+        ] + Self.pages.flatMap { page -> [any Step] in
+            [Do("show \(page)") { $0.app.workspace?.storyNotebookShow(page) },
+             WaitForElement(.id(StoryID.Notebook.runScripts("\(page)#0"))),
+             Press(.id(StoryID.Notebook.runScripts("\(page)#0")))]
+        } + [
+            NotebookPause(.seconds(6)),
+            Expect("scripts on: no peer connection in any frame", found: { _ in Self.said.joined(separator: " | ") }) { _ in
+                Self.said.contains("main RTCPeerConnection=undefined") && Self.said.contains("fresh iframe RTCPeerConnection=undefined")
+                    && Self.said.contains { $0.hasPrefix("rtc-throw") } && !Self.said.contains { $0.hasPrefix("ice:") || $0 == "rtc-offer-set" || $0 == "rtc started" }
+            },
+            Expect("its posted height is its own, not the page's 1e9", found: { _ in "\(StoryElement(StoryID.Notebook.output("output", 0))?.frame ?? .zero)" }) { _ in
+                (StoryElement(StoryID.Notebook.output("output", 0))?.frame?.height ?? 0) < 2000
+            },
+            Do("what the pages said, for the report") { story in
+                Workspace.storyNotebookHTMLLog(nil)
+                try (Self.said.joined(separator: "\n") + "\n").write(to: story.outputs.appendingPathComponent("html-audit-said.txt"), atomically: true, encoding: .utf8)
+            },
+        ]
+    }
+}
+
+/// Waits a set time.
+private struct NotebookPause: Step {
+    let duration: Duration
+    var label: String { "Wait \(duration)" }
+    var timeout: Duration? { duration + .seconds(5) }
+    init(_ duration: Duration) { self.duration = duration }
+
+    func run(_ story: StoryContext) async throws {
+        let end = ContinuousClock.now + duration
+        try await story.until("the pause", timeout: duration + .seconds(3)) { ContinuousClock.now >= end }
     }
 }

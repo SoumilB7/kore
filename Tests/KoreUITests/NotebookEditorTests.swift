@@ -363,4 +363,28 @@ struct NotebookEditorTests {
         document.showsRaw = false
         #expect(document.showsRaw && document.rendering.failure != nil)
     }
+
+    /// HTML outputs' scripts (file audit N2): off until the owner trusts the folder or runs them;
+    /// a re-run or a clear asks again.
+    @Test func htmlScriptsWaitForTheOwnerAndARerunAsksAgain() {
+        #expect(NotebookHTML.scripted("<p>a</p><SCRIPT>x()</SCRIPT>"))
+        #expect(NotebookHTML.scripted("<img src=x onerror=\"go()\">"))
+        #expect(NotebookHTML.scripted("<svg><a\nonclick='go()'>a</a></svg>"))
+        #expect(NotebookHTML.scripted("<a href=\"javascript:go()\">a</a>"))
+        #expect(!NotebookHTML.scripted("<h3>Report</h3><p>MAPE <i>4.2%</i>, online = yes</p>"))
+        let e = Self.editor([(.code, "display(HTML(chart))"), (.code, "display(HTML(other))")])
+        let (a, b) = (e.cells[0].id, e.cells[1].id)
+        #expect(!e.scriptsAllowed("\(a)#0"))
+        e.runScripts("\(a)#0")
+        e.runScripts("\(b)#0")
+        #expect(e.scriptsAllowed("\(a)#0") && !e.scriptsAllowed("\(a)#1"))
+        e.clearOutput([a])
+        #expect(!e.scriptsAllowed("\(a)#0") && e.scriptsAllowed("\(b)#0"))
+        e.clearAllOutputs()
+        #expect(!e.scriptsAllowed("\(b)#0"))
+        let trusted = NotebookTrust.folderTrusted
+        defer { NotebookTrust.folderTrusted = trusted }
+        NotebookTrust.folderTrusted = { $0.path == "/tmp/kore-nb-tests" }
+        #expect(e.scriptsAllowed("\(a)#0"))
+    }
 }

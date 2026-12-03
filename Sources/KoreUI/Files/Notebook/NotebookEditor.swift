@@ -389,17 +389,34 @@ final class NotebookEditor: NotebookSaving {
     func clearOutput(_ ids: [String]? = nil) {
         runner.clearOutputs(ids ?? selectedIDs)
         for id in ids ?? selectedIDs { spans = spans.filter { !$0.key.hasPrefix(id + "#") } }
+        forgetScripts(ids ?? selectedIDs)
         changed()
     }
 
     func clearAllOutputs() {
         runner.clearOutputs()
         spans = [:]
+        scriptsRun = []
         changed()
     }
 
     func span(_ cell: String, _ output: Int) -> OutputSpan { spans["\(cell)#\(output)"] ?? .cut }
     func setSpan(_ cell: String, _ output: Int, _ span: OutputSpan) { spans["\(cell)#\(output)"] = span }
+
+    /// HTML outputs (cell#index) whose scripts the owner ran: until the notebook closes.
+    private(set) var scriptsRun: Set<String> = []
+
+    /// An HTML output's scripts run: the owner trusts the folder, or clicked "Run scripts" on it.
+    func scriptsAllowed(_ key: String) -> Bool {
+        scriptsRun.contains(key) || NotebookTrust.folderTrusted(url.deletingLastPathComponent())
+    }
+
+    func runScripts(_ key: String) { scriptsRun.insert(key) }
+
+    private func forgetScripts(_ ids: [String]) {
+        guard !scriptsRun.isEmpty else { return }
+        scriptsRun = scriptsRun.filter { key in !ids.contains { key.hasPrefix($0 + "#") } }
+    }
 
     // MARK: - Running
 
@@ -408,6 +425,8 @@ final class NotebookEditor: NotebookSaving {
         guard editable else { return }
         guard !ids.isEmpty else { return }
         runner.run(ids)
+        // New outputs: their scripts wait for the owner again.
+        forgetScripts(ids)
         observeRuns()
         changed()
         if runner.kernel == nil || runner.kernelState.map({ !$0.isLive && $0 != .starting && $0 != .restarting }) == true {

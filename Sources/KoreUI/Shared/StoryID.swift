@@ -674,6 +674,8 @@ extension StoryID {
         package static func outputTool(_ cell: String, _ index: Int, _ action: String) -> StoryID {
             StoryID(.notebook, "output.\(action)", key: "\(cell)#\(index)")
         }
+        /// An HTML output's "Run scripts" (its key: cell#index).
+        package static func runScripts(_ key: String) -> StoryID { StoryID(.notebook, "output.scripts", key: key) }
         package static func input(_ cell: String) -> StoryID { StoryID(.notebook, "cell.input", key: cell) }
         /// A traceback's first "Cell In[n], line k" link.
         package static func tracebackLink(_ cell: String) -> StoryID { StoryID(.notebook, "traceback.link", key: cell) }

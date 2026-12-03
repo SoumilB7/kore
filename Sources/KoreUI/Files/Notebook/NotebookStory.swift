@@ -102,6 +102,10 @@ extension Workspace {
     /// Brings the cell into view.
     package func storyNotebookShow(_ id: String) { storyNotebookEditor?.show(id) }
 
+    /// What HTML outputs' scripts post to `webkit.messageHandlers.poc` (the file audit's
+    /// proofs), from views made after this; nil stops it.
+    @MainActor package static func storyNotebookHTMLLog(_ log: (@MainActor (String) -> Void)?) { NotebookHTML.pocLog = log }
+
     /// Runs the cell (its run button).
     package func storyNotebookRun(_ id: String) { storyNotebookEditor?.run([id]) }
 

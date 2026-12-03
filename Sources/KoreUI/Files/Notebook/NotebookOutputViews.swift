@@ -186,7 +186,7 @@ private struct NotebookOutputItem: View {
         case .table(let table):
             NotebookTableView(table: table)
         case .html(let html, _):
-            NotebookHTML(html: html)
+            NotebookHTML(html: html, key: key, editor: editor)
         case .markdown(let text):
             MarkdownView(text: text, math: true).padding(Size.Notebook.outputInset)
         case .latex(let tex):
@@ -686,47 +686,114 @@ private struct NotebookInput: View {
 // MARK: - HTML
 
 /// Non-table HTML (design §2): drawn by WebKit with Kore's offline rules (files, data and blobs
-/// only: nothing from the network), its scripts on, sized to its content; the wheel goes on to
-/// the notebook. What needs the network (a CDN's plotly, ipywidgets' JavaScript) can't load.
+/// only), sized to its content; the wheel goes on to the notebook. Its scripts stay off (the
+/// file audit, N1/N2: a notebook from anywhere ran them on open) until the owner trusts the
+/// folder (`NotebookTrust`) or clicks "Run scripts" under it; where they run, WebRTC is taken
+/// out of every frame first (offline rules don't cover ICE, STUN or TURN). Nothing is kept
+/// between pages. What needs the network (a CDN's plotly, ipywidgets' JavaScript) can't load.
 struct NotebookHTML: View {
     let html: String
+    let key: String
+    let editor: NotebookEditor
     @StateObject private var height = Local<CGFloat>(Size.Notebook.collapsed)
     @StateObject private var rules = Local<WKContentRuleList?>(OfflineRules.compiled)
 
+    private var scripts: Bool { editor.scriptsAllowed(key) }
+
+    /// A storyline's listener for what a page's scripts say (`webkit.messageHandlers.poc`): the
+    /// file audit's proofs, run on this view. Nil outside them.
+    static var pocLog: (@MainActor (String) -> Void)?
+
     var body: some View {
-        Group {
-            if let rules = rules.value {
-                NotebookWebView(html: html, rules: rules) { measured in
-                    if abs(measured - height.value) > 0.5 { height.value = measured }
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                if let rules = rules.value {
+                    NotebookWebView(html: html, rules: rules, scripts: scripts) { measured in
+                        if abs(measured - height.value) > 0.5 { height.value = measured }
+                    }
+                    .frame(height: height.value)
+                } else {
+                    Color.clear.frame(height: height.value)
                 }
-                .frame(height: height.value)
-            } else {
-                Color.clear.frame(height: height.value)
             }
+            .padding(.horizontal, Size.Notebook.outputInset.leading)
+            .padding(.vertical, Size.Notebook.outputInset.top)
+            if !scripts, Self.scripted(html) { scriptsLine }
         }
-        .padding(.horizontal, Size.Notebook.outputInset.leading)
-        .padding(.vertical, Size.Notebook.outputInset.top)
         .task { if rules.value == nil { rules.value = await OfflineRules.shared() } }
     }
+
+    private var scriptsLine: some View {
+        HStack(spacing: Space.lg) {
+            Text("Scripts off ·").foregroundStyle(Theme.Notebook.cut)
+            Button("Run scripts") { editor.runScripts(key) }
+                .buttonStyle(.plain).foregroundStyle(Theme.Notebook.link)
+                .storyID(StoryID.Notebook.runScripts(key), press: { editor.runScripts(key) })
+        }
+        .font(TextStyle.Notebook.cut)
+        .padding(.horizontal, Size.Notebook.outputInset.leading)
+        .padding(.bottom, Size.Notebook.outputInset.bottom)
+    }
+
+    /// Whether the output has scripts to run: a script element, an event handler or a
+    /// `javascript:` URL.
+    static func scripted(_ html: String) -> Bool {
+        html.range(of: "<script", options: .caseInsensitive) != nil
+            || html.range(of: "javascript:", options: .caseInsensitive) != nil
+            || html.range(of: #"<[^>]*\son[a-z]+\s*="#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+/// Whether the owner trusts a folder's notebooks to run their outputs' scripts: folder trust
+/// (Chats) sets it; until then no folder is.
+@MainActor enum NotebookTrust {
+    static var folderTrusted: (URL) -> Bool = { _ in false }
 }
 
 private struct NotebookWebView: NSViewRepresentable {
     let html: String
     let rules: WKContentRuleList
+    let scripts: Bool
     let measured: @MainActor (CGFloat) -> Void
+
+    /// Set at document start in every frame where scripts run: no peer connections (the file
+    /// audit's WebRTC way out, N1).
+    static let noWebRTC = """
+        for (const n of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate', 'RTCSessionDescription']) {
+          try { Object.defineProperty(window, n, {value: undefined, writable: false, configurable: false}); } catch (_) {}
+        }
+        """
+
+    /// The page's height as it lays out, and again whenever it changes: from Kore's own script
+    /// world, where the page's scripts can't post a height of their own.
+    static let heightScript = """
+        new ResizeObserver(() => window.webkit.messageHandlers.height.postMessage(document.documentElement.scrollHeight)).observe(document.documentElement);
+        """
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var measured: @MainActor (CGFloat) -> Void = { _ in }
         var html = ""
+        var scripts = false
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let value = message.body as? Double else { return }
-            MainActor.assumeIsolated { measured(CGFloat(value)) }
+            MainActor.assumeIsolated {
+                if message.name == "poc" {
+                    NotebookHTML.pocLog?(String(describing: message.body))
+                    return
+                }
+                guard let value = message.body as? Double, value.isFinite, value >= 0 else { return }
+                measured(min(CGFloat(value), Size.Notebook.htmlMax))
+            }
         }
 
-        /// Only the output itself loads; a link goes nowhere (the notebook isn't a browser).
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            decisionHandler(action.navigationType == .other ? .allow : .cancel)
+        /// Only the output itself loads, its scripts on or off as the owner said; a link goes
+        /// nowhere (the notebook isn't a browser).
+        func webView(
+            _ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+        ) {
+            preferences.allowsContentJavaScript = scripts
+            decisionHandler(action.navigationType == .other ? .allow : .cancel, preferences)
         }
     }
 
@@ -734,12 +801,14 @@ private struct NotebookWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PassWheelWebView {
         let config = WKWebViewConfiguration()
-        config.userContentController.add(rules)
-        config.userContentController.add(context.coordinator, name: "height")
-        // Its height as it lays out, and again whenever it changes.
-        config.userContentController.addUserScript(WKUserScript(source: """
-            new ResizeObserver(() => window.webkit.messageHandlers.height.postMessage(document.documentElement.scrollHeight)).observe(document.documentElement);
-            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = scripts
+        let content = config.userContentController
+        content.add(rules)
+        content.addUserScript(WKUserScript(source: Self.noWebRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        content.add(context.coordinator, contentWorld: .defaultClient, name: "height")
+        content.addUserScript(WKUserScript(source: Self.heightScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        if NotebookHTML.pocLog != nil { content.add(context.coordinator, name: "poc") }
         let view = PassWheelWebView(frame: .zero, configuration: config)
         view.setValue(false, forKey: "drawsBackground")
         view.navigationDelegate = context.coordinator
@@ -750,11 +819,12 @@ private struct NotebookWebView: NSViewRepresentable {
 
     func updateNSView(_ view: PassWheelWebView, context: Context) {
         context.coordinator.measured = measured
-        if context.coordinator.html != html { load(view, context.coordinator) }
+        if context.coordinator.html != html || context.coordinator.scripts != scripts { load(view, context.coordinator) }
     }
 
     private func load(_ view: WKWebView, _ coordinator: Coordinator) {
         coordinator.html = html
+        coordinator.scripts = scripts
         let page = """
             <!doctype html><meta charset="utf-8"><style>
             :root { color-scheme: dark; } html, body { margin: 0; background: transparent; }
