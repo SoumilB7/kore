@@ -12,7 +12,7 @@ package enum LinkMessage: Sendable, Equatable {
     /// `replaced` (a box): a newer connection of the same grant took over.
     /// `restart`: kore-host is going and coming straight back (an update, a service restart):
     /// dial again at once, not after a stop's long wait. Older peers read it as `unknown`.
-    package enum ByeReason: String, LenientEnum { case quit, restart, disconnected, slow, auth, version, invalid, rateLimited, replaced, revoked, paused, stale, unknown }
+    package enum ByeReason: String, LenientEnum { case quit, restart, disconnected, slow, auth, version, invalid, rateLimited, replaced, revoked, paused, stale, rekeyed, unknown }
     package enum Field: String, LenientEnum { case text, input, result, unknown }
     package enum AttnOp: String, LenientEnum { case open, clear, turn, unknown }
     package enum Variant: String, LenientEnum { case thumb, full, unknown }

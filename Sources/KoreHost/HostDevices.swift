@@ -40,6 +40,38 @@ extension HostDaemon {
         }
     }
 
+    /// `device.rekey` (RC1): a device moving to a new identity key, its old key and new one both
+    /// signing the handover, over a session it proved over KoreNet with the old key (never an SSH
+    /// grant). Taken, the book's key swaps (compare-and-swap, the rev rises), the journal says so,
+    /// and every link of that device ends with `bye rekeyed`: it dials again with the new key.
+    /// Refused, the answer is the one line why (its clock off says by how much).
+    func deviceRekey(_ data: Data, from client: LinkClient) {
+        guard let ask = DevicesWire.decode(RekeyWire.Ask.self, data) else {
+            return client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: StreamWire.id(data) ?? "", ok: false, rev: devices.rev, message: "A malformed device.rekey.")))
+        }
+        let handover = ask.handover
+        let id = handover.device.uuidString.lowercased()
+        guard client.current() != nil else { return }
+        do {
+            let proven = client.route == .tailnet ? client.peer?.device : nil
+            switch try RekeyWire.check(ask, proven: proven, records: devices.all(), now: now()) {
+            case .already:
+                client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: devices.rev)))
+            case .swap:
+                let next = try devices.book.swapKey(handover.device, from: handover.oldKey, to: handover.newKey)
+                HostJournal.rekey(device: handover.device, how: "handover", old: handover.oldKey, new: handover.newKey)
+                client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: next.rev)))
+                // Its links proved the old key: each ends now, before a command reads the book
+                // and takes the new key for a revoke.
+                for link in provenClients where link.deviceId == handover.device { link.end(.rekeyed) }
+            }
+        } catch {
+            let why = (error as? RekeyWire.Refusal)?.description ?? "\(error)"
+            HostJournal.audit("deny", ["device": id, "reason": "rekey: \(why)"])
+            client.sendRaw(DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: false, rev: devices.rev, message: why)))
+        }
+    }
+
     /// `net.set{on}`: an owner Mac switches the box's KoreNet off (on any route), or on again
     /// over SSH only. A full grant's SSH link (`attach --as`, before or just after its Mac
     /// enrolled) may switch it on too: that grant has a shell here already. The answer goes before
