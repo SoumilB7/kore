@@ -92,6 +92,9 @@ extension Chat {
     func arsenalReportDone(_ event: ChatEvent, wasRunning: Bool) {
         guard let outcome = arsenalReportHow(event, wasRunning: wasRunning) else {
             if arsenalReportHeld { arsenalHeldWorkMoved(event) }
+            // A turn of the chat's own that ends having done nothing (or with a message queued
+            // after it, whose sender it is then): its report-to was only for this turn.
+            if case .turnFinished = event, arsenalRearmed, !arsenalReportHeld, !arsenalCarriesOn { arsenalReportTo = nil }
             return
         }
         guard arsenalReportTo != nil || arsenalRecord.reportTo != nil else { return }
@@ -132,6 +135,55 @@ extension Chat {
         }
     }
 
+    // MARK: Turns a chat starts by itself
+
+    /// How long after a report a turn the chat starts by itself still reports to the same chat.
+    package static let arsenalRearmWindow: TimeInterval = 2 * 3600
+    /// The time, for the window: a test's in place of the clock.
+    @MainActor package static var arsenalNow: () -> Date = { Date() }
+
+    /// A message came, from anyone: what the chat does next is its sender's, and a turn it
+    /// starts by itself later owes the last report's chat nothing more.
+    func arsenalNewMessage() {
+        arsenalReportTo = nil
+        arsenalReported = nil
+        arsenalRearmed = false
+        arsenalWakeTurnDue = false
+    }
+
+    /// A turn the chat starts by itself (its CLI's, for a background task's end, a scheduled
+    /// job or a turn it began; or Kore's wake for reports waiting), soon after its report went
+    /// and with no message since: the chat that sent that work hears once more, as this turn's
+    /// work ends (`arsenalReportDone`, `workEnded`). A report still owed (held) goes as it would.
+    /// Another session's message (a Claude peer's) is someone else's: nothing.
+    func arsenalRearm(_ event: ChatEvent) {
+        switch event {
+        case .turnStarted(_, let origin, _):
+            let woken = arsenalWakeTurnDue
+            arsenalWakeTurnDue = false
+            if origin == .peer {
+                arsenalReported = nil
+                return
+            }
+            guard woken || [.cli, .schedule, .agentFinished].contains(origin), arsenalReportTo == nil, !arsenalReportHeld,
+                let reported = arsenalReported, Self.arsenalNow().timeIntervalSince(reported.at) < Self.arsenalRearmWindow
+            else { return }
+            arsenalReportTo = reported.to
+            arsenalRearmed = true
+        case .turnOrigin(_, .peer):
+            arsenalReported = nil
+            if arsenalRearmed { arsenalReportTo = nil }
+        case .userMessage(_, _, let id?), .messageQueued(let id, _, _):
+            guard arsenalRearmed, status.isRunning, id != arsenalWakeID else { return }
+            // A message typed elsewhere (remote control, the Codex app) came into the turn: its
+            // work is that sender's now. Kore's own sends drop it as they go (`arsenalNewMessage`).
+            arsenalReported = nil
+            arsenalReportTo = nil
+        default:
+            break
+        }
+    }
+
     private static func stopped(_ state: ActiveCommand.State) -> Bool {
         switch state {
         case .stopped, .interrupted, .deleted: true
@@ -153,6 +205,9 @@ extension Chat {
             if let card = arsenalCardToReport { arsenalCardsReported.insert(card.id) }
             arsenalReportTo = to
         } else {
+            // Remembered for a turn the chat starts by itself soon after (`arsenalRearm`); a
+            // report such a turn earned doesn't move the window on.
+            if outcome == .endedTurn, !arsenalRearmed { arsenalReported = (to, Self.arsenalNow()) }
             arsenalReportTo = nil
             keepReportTo(nil)
         }

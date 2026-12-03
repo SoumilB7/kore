@@ -155,9 +155,20 @@ package final class Chat: Identifiable {
                 keepReportTo(nil)
                 arsenalReportHeld = false
                 arsenalCardsReported = []
+                arsenalRearmed = false
             }
         }
     }
+    /// The last report a message's work earned (`arsenalReport`): to whom and when, for a turn
+    /// the chat starts by itself soon after (`arsenalRearm`). Nil once a message comes.
+    @ObservationIgnored var arsenalReported: (to: UUID, at: Date)?
+    /// This turn's report-to was taken up again for a turn the chat started by itself: its end
+    /// reports once more, then it's dropped.
+    @ObservationIgnored package var arsenalRearmed = false
+    /// Kore's wake for waiting reports went (`arsenalWake`): the next turn is the chat's own.
+    @ObservationIgnored var arsenalWakeTurnDue = false
+    /// The last wake's message id: its echo isn't a message from someone.
+    @ObservationIgnored var arsenalWakeID: String?
     /// Its turn ended with background work still running: the report waits for that work's
     /// end (`arsenalReportDone`). The last of it to end was stopped (`arsenalHeldStopped`).
     @ObservationIgnored package var arsenalReportHeld = false
@@ -461,6 +472,7 @@ package final class Chat: Identifiable {
         let event = stoppedCompaction(sleptOutcome(event))
         let wasRunning = status.isRunning
         defer {
+            arsenalRearm(event)
             arsenalReportDone(event, wasRunning: wasRunning)
             arsenalWakeIfDue(event)
             arsenalArchiveDone(event)
@@ -1212,7 +1224,7 @@ package final class Chat: Identifiable {
         guard !text.isEmpty || !sent.isEmpty else { return }
         // The owner's message: what this chat does next is theirs, not another chat's to hear of
         // (a queued one: once it goes).
-        if !queue { arsenalReportTo = nil }
+        if !queue { arsenalNewMessage() }
         // The owner came back to it: its reminder is done.
         clearReminder()
         // Typed in by the owner: the tab is theirs now, no agent's to tidy; a rollback's offer goes.
@@ -1288,7 +1300,7 @@ package final class Chat: Identifiable {
     ) -> Bool {
         guard !closed, !accountRestartPending else { return false }
         // From the owner's phone, or another chat's agent (`arsenalSend` says which chat after).
-        arsenalReportTo = nil
+        arsenalNewMessage()
         restoreOffer = nil
         if let name = typedRename(text, files: !files.isEmpty) {
             renameTyped(name)

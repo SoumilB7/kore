@@ -179,6 +179,7 @@ extension Chat {
     /// again, first, until a turn starts or the owner sends it.
     private func sendHeld(_ item: HeldSend) {
         heldPaused = false
+        arsenalNewMessage()
         arsenalReportTo = item.reportTo.flatMap { Self.arsenalChat?($0)?.id }
         keepReportTo(item.reportTo)
         arsenalCardsReported = []

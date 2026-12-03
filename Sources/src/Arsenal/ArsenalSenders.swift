@@ -241,13 +241,17 @@ extension Chat {
         guard !reports.isEmpty, arsenalIdle else { return }
         let text = MessageSender.wakeText(reports)
         let id = UUID().uuidString.lowercased()
-        let (kept, keptKey) = (arsenalReportTo, arsenalRecordKept.reportTo)
+        let (kept, keptKey, reported) = (arsenalReportTo, arsenalRecordKept.reportTo, arsenalReported)
         changeArsenalRecord { record in
             record.pending = []
             return true
         }
         bindSender(.wake(reports), to: id, text: text, startsTurn: true)
-        if !sendFromLink(text, giveBack: false, id: id) {
+        if sendFromLink(text, giveBack: false, id: id) {
+            // Its turn is this chat's own: it may owe its last sender one more report.
+            arsenalWakeTurnDue = true
+            arsenalWakeID = id
+        } else {
             changeArsenalRecord { record in
                 record.pending = reports + record.pending
                 record.messages.removeAll { $0.ids.contains(id) }
@@ -256,6 +260,7 @@ extension Chat {
         }
         arsenalReportTo = kept
         keepReportTo(keptKey)
+        arsenalReported = reported
     }
 
     /// After each event: a chat that has just gone idle with reports waiting is woken for them.
