@@ -813,6 +813,12 @@ extension HostDaemon {
                 value.events = page?.events
                 value.more = page?.more
                 return ok(value)
+            case .history(let before, let turns):
+                let page = await backend.history(before: before, turns: min(max(turns, 1), 50))
+                var value = CallValue()
+                value.events = page?.events
+                value.unloadEarlier = page?.earlier
+                return ok(value)
             case .earlierMessages:
                 var value = CallValue()
                 value.messages = await backend.earlierMessages()

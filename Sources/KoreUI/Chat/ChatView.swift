@@ -576,6 +576,12 @@ extension TranscriptActions {
     /// but the image viewer and the changes modal, which the chat tab adds over its own view.
     @MainActor static func board(_ chat: Chat, workspace: Workspace) -> TranscriptActions {
         var actions = TranscriptActions()
+        // Find reads what isn't loaded through the chat's backend (`Chat.history`).
+        let store = chat.transcript
+        if store.findHistory == nil {
+            store.findHistory = { [weak chat] before, turns in await chat?.history(before: before, turns: turns) }
+            store.findHeldFrom = { [weak chat] in chat?.historyHeld(from: $0) }
+        }
         actions.toggleTurn = { chat.transcript.toggle(turn: $0) }
         actions.chips = { chat.transcript.chips($0) }
         actions.retry = { chat.retryStalled() }
@@ -611,8 +617,19 @@ extension TranscriptActions {
         actions.deleteHeld = { chat.deleteHeld($0) }
         actions.restoreOffer = { chat.restoreOffer(on: $0.id) }
         actions.restoreFiles = { FileRestoreAsk.ask(chat, in: workspace.window) }
-        actions.loadEarlierConversation = { chat.loadEarlierConversation() }
-        actions.loadEarlierTurns = { await chat.loadEarlier(turns: $0) }
+        // Over find's section, the page above it; the message scroller's jump lets it go first.
+        actions.loadEarlierConversation = {
+            if chat.transcript.findSection != nil {
+                Task { await chat.transcript.loadAboveSection() }
+            } else {
+                chat.loadEarlierConversation()
+            }
+        }
+        actions.loadEarlierTurns = {
+            chat.transcript.dropSection()
+            await chat.loadEarlier(turns: $0)
+        }
+        actions.loadGap = { Task { await chat.transcript.loadGap() } }
         actions.unloadOld = { chat.unloadOld() }
         actions.readEarlierMessages = { await chat.readEarlierMessages() }
         actions.openOriginal = workspace.openOriginal(of: chat)

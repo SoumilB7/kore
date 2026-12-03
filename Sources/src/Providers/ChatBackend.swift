@@ -99,6 +99,10 @@ package protocol ChatBackend: AnyObject {
     /// The user's messages before what's shown, oldest first, without loading the conversation
     /// around them: the message scroller's dim marks.
     func earlierMessages() async -> [EarlierMessage]
+    /// `turns` user turns of the conversation before `cursor` (nil: before what the chat holds,
+    /// where `earlier()` reads next), read without moving where `earlier()` reads: find's search
+    /// of what isn't loaded, and the stretch of it find loads. Nil when there's none.
+    func history(before cursor: String?, turns: Int) async -> HistoryPage?
     /// Where earlier history would go on from if this message were the first one held, and the
     /// messages before there; nil when the history can't give back what's before it (not written
     /// yet, no CLI to ask), and the chat keeps it. Nothing changes until `unloaded(to:)`.
@@ -279,6 +283,18 @@ package struct UnloadPoint: Sendable {
     }
 }
 
+/// A page of history read for find (`ChatBackend.history`): its events, oldest first, and the
+/// cursor of what comes before it (nil: it starts the conversation).
+package struct HistoryPage: Sendable {
+    package let events: [ChatEvent]
+    package let earlier: String?
+
+    package init(events: [ChatEvent], earlier: String?) {
+        self.events = events
+        self.earlier = earlier
+    }
+}
+
 package struct EarlierMessage: Equatable, Sendable, Codable {
     package let text: String
     /// How many turns `earlier(turns:)` has to go back to bring it in.
@@ -295,6 +311,7 @@ extension ChatBackend {
     package var peerAddress: String? { nil }
     package func earlier(turns: Int) async -> (events: [ChatEvent], more: Bool)? { await earlier() }
     package func earlierMessages() async -> [EarlierMessage] { [] }
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? { nil }
     package func unloadPoint(message id: String?, text: String) async -> UnloadPoint? { nil }
     package func unloaded(to earlier: String) {}
     package func restorePlan() async -> FileRestorePlan? { nil }

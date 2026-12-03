@@ -365,4 +365,24 @@ extension StoryTranscript {
     package var findCurrentIndex: Int? { store.find.currentHit.flatMap { store.index(of: $0.entry) } }
     /// Whether the end is followed (find moves the reader off it, as any scroll of Kore's does).
     package var findFollowsEnd: Bool { store.readerAtEnd?() ?? false }
+    /// The timeline follows the end itself (not only at it now).
+    package var followingEnd: Bool { store.storyEndWhy?().hasPrefix("following true") ?? false }
+    /// The search of what isn't loaded is on its way.
+    package var findHistorySearching: Bool { store.find.historySearching }
+    /// Find's section is in, and the turns not loaded between it and the end.
+    package var findHasSection: Bool { store.findSection != nil }
+    package var findGapTurns: Int { store.findSection?.turns ?? 0 }
+    /// For a failure: the matches held and where each is, the current one's, and the answers
+    /// with the query not done.
+    package var findDebug: String {
+        let find = store.find
+        let held = find.hits.map { hit in "\(store.index(of: hit.entry) ?? -1)" }.joined(separator: ",")
+        let open = store.entries.filter { $0.kind == .answer && !$0.done && $0.text.localizedCaseInsensitiveContains(find.query) }.count
+        return "held [\(held)] of \(find.matches.count), current \(find.current.map(String.init) ?? "nil"), open answers with it \(open)"
+    }
+    package var findGapText: String? { store.findGapIndex.map { store.entries[$0].text } }
+    /// The user messages the chat holds.
+    package var userTurns: Int { store.userTurns }
+    /// The scroll log written out now, for a storyline that reads it.
+    package static func flushScrollLog() { ScrollLog.flushNow() }
 }

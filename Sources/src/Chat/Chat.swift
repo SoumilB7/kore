@@ -2129,6 +2129,18 @@ package final class Chat: Identifiable {
         transcriptView.log.placeChips(arsenalRecord.chips)
     }
 
+    /// A page of history read for find, without moving where "Load earlier" reads
+    /// (`ChatBackend.history`); none while the chat replays or rolls back.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        guard !rollingBack, !closed, imported == nil else { return nil }
+        return await connect().history(before: cursor, turns: turns)
+    }
+
+    /// Find read the page above what's held in: "Load earlier" reads on from `earlier`.
+    package func historyHeld(from earlier: String) {
+        backend?.unloaded(to: earlier)
+    }
+
     /// The user's messages not loaded yet, for the message scroller.
     package func readEarlierMessages() async {
         guard transcriptView.earlierAvailable else {

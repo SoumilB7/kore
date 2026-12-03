@@ -57,5 +57,7 @@ extension Layout {
         /// column to its right).
         static let barTop: CGFloat = 8
         static let barTrailing: CGFloat = 28
+        /// The gap row's height under find's section: one line, never measured to another.
+        static let gapRow: CGFloat = 36
     }
 }

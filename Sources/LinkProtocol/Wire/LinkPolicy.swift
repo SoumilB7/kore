@@ -304,7 +304,7 @@ package enum LinkPolicy {
             // Kept, or let go (the owner took the chat over): only a full grant calls at all.
             return opener.map(plainOpener) ?? true ? .allow : .deny(.invalid, "Name the chat that opened it.")
         case .interrupt, .setModel, .setEffort, .setFastMode, .stopAgent, .stopCommand, .backgroundCommand, .commandOutput, .watchCommands,
-            .agentHistory, .fork, .forkAtEnd, .rollback, .restoreFiles, .earlier, .earlierMessages, .unloadPoint, .unloaded, .usage, .useReset, .relaunch,
+            .agentHistory, .fork, .forkAtEnd, .rollback, .restoreFiles, .earlier, .earlierMessages, .history, .unloadPoint, .unloaded, .usage, .useReset, .relaunch,
             .listModels, .close, .draft, .setPlanAllow:
             return .allow
         case .unknown:

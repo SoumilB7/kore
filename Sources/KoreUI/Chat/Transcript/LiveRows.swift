@@ -386,6 +386,33 @@ struct LoadEarlierRow: View {
     }
 }
 
+/// The turns between find's section and the chat's end, not loaded: the load row's look, at a
+/// height of its own (`Layout.Find.gapRow`) that's never measured to another; "Load" reads the
+/// newest of them in under it.
+struct GapRow: View {
+    let text: String
+    let load: () -> Void
+    @StateObject private var hovered = Local(false)
+
+    var body: some View {
+        Button(action: load) {
+            HStack(spacing: Space.xl) {
+                Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
+                Text(text + " · Load")
+                    .font(TextStyle.label)
+                    .foregroundStyle(hovered.value ? Theme.text : Theme.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
+            }
+            .frame(height: Layout.Find.gapRow)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered.value = $0 }
+    }
+}
+
 /// A quiet line across the transcript, the load row's geometry: "Conversation compacted ·
 /// 14:32", "Forked from "…"". Not a button, except a fork's line while its original chat is
 /// open: then its label switches to that chat (`secondary`, `text` under the pointer).

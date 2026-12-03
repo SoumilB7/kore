@@ -713,6 +713,12 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func earlierMessages() async -> [EarlierMessage] { (try? await call(.earlierMessages))?.messages ?? [] }
 
+    /// The box reads its own history (one call a page); a box before it searches what's loaded only.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        guard offers("history"), let value = try? await call(.history(before: cursor, turns: turns)), let events = value.events else { return nil }
+        return HistoryPage(events: events, earlier: value.unloadEarlier)
+    }
+
     package func unloadPoint(message id: String?, text: String) async -> UnloadPoint? {
         guard let value = try? await call(.unloadPoint(message: id, text: text)), let earlier = value.unloadEarlier else { return nil }
         return UnloadPoint(earlier: earlier, messages: value.messages ?? [])

@@ -335,6 +335,9 @@ extension ChatCommand: Codable {
             try t.put("message", message)
             try t.put("text", text)
         case .earlier(let turns): try t.put("turns", turns)
+        case .history(let before, let turns):
+            try t.put("before", before)
+            try t.put("turns", turns)
         case .unloaded(let earlier): try t.put("earlier", earlier)
         case .compact(let instructions): try t.put("instructions", instructions)
         case .useReset(let credit, let attempt):
@@ -377,6 +380,7 @@ extension ChatCommand: Codable {
         case "rollback": self = .rollback(message: try u.opt("message"), text: try u.get("text"))
         case "earlier": self = .earlier(turns: try u.opt("turns"))
         case "earlierMessages": self = .earlierMessages
+        case "history": self = .history(before: try u.opt("before"), turns: try u.get("turns"))
         case "unloadPoint": self = .unloadPoint(message: try u.opt("message"), text: try u.get("text"))
         case "unloaded": self = .unloaded(to: try u.get("earlier"))
         case "compact": self = .compact(instructions: try u.opt("instructions") ?? "")

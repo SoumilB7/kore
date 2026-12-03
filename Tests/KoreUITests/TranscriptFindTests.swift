@@ -168,6 +168,21 @@ struct TranscriptFindTests {
         #expect(find.hits.count == 4 && find.currentHit == current, "\(find.countLabel)")
     }
 
+    /// A search on its way when ⌘G goes on (the transcript changed): its answer keeps the match
+    /// gone to, not the one current as it set out.
+    @Test func aGoOnWhileASearchRunsStays() async {
+        let script = script()
+        let find = script.store.find
+        find.open()
+        find.query = "needle"
+        await settle(find)
+        #expect(find.countLabel == "1 of 2")
+        find.searchSoon(reveal: false)
+        find.next()
+        await settle(find)
+        #expect(find.countLabel == "2 of 2")
+    }
+
     /// A long chat opens on its last turns: a match above them moves the window up to it.
     @Test func aMatchAboveTheWindowMovesTheWindowToIt() async throws {
         let store = TranscriptStore()

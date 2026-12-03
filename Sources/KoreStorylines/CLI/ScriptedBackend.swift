@@ -361,6 +361,16 @@ package final class ScriptedBackend: ChatBackend {
 
     package func earlierMessages() async -> [EarlierMessage] { Self.messages(in: older) }
 
+    /// Pages of what isn't held for find, by "o<n>": the first n events of `older`.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        let all = older
+        let end = cursor.flatMap { $0.hasPrefix("o") ? Int($0.dropFirst()) : nil } ?? all.count
+        guard end > 0, end <= all.count else { return nil }
+        let starts = all[..<end].indices.filter { if case .userMessage = all[$0] { true } else { false } }
+        let start = starts.count > turns ? starts[starts.count - turns] : 0
+        return HistoryPage(events: Array(all[start..<end]), earlier: start > 0 ? "o\(start)" : nil)
+    }
+
     private static func messages(in events: [ChatEvent]) -> [EarlierMessage] {
         let texts = events.compactMap { event -> String? in
             if case .userMessage(let text, _, _) = event { return text }
@@ -375,6 +385,13 @@ package final class ScriptedBackend: ChatBackend {
     }
 
     package func unloaded(to earlier: String) {
+        // Find read the pages after `o<n>` in: what isn't held ends there.
+        if earlier.hasPrefix("o"), let end = Int(earlier.dropFirst()) {
+            let all = older
+            notHeld = Array(all.prefix(end))
+            heldFrom = max(heldFrom - (all.count - end), 0)
+            return
+        }
         guard let index = Int(earlier) else { return }
         notHeld = older + history[heldFrom..<index]
         heldFrom = index

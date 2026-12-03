@@ -61,7 +61,7 @@ struct StreamCodingTests {
         .setMode("plan"), .setPlanMode(true), .setModel("small"), .setEffort("high"), .setFastMode(false), .rename("Totals"),
         .stopAgent("ag1"), .stopCommand("cmd1"), .backgroundCommand("cmd1"), .commandOutput("cmd1"), .watchCommands(true),
         .agentHistory("ag1"), .fork(message: "m1", text: "hi"), .forkAtEnd, .rollback(message: nil, text: "hi"), .earlier(turns: 5),
-        .earlierMessages, .unloadPoint(message: "m1", text: "hi"), .unloaded(to: "e1"), .compact(instructions: "keep"), .usage,
+        .earlierMessages, .history(before: "c10", turns: 10), .history(before: nil, turns: 10), .unloadPoint(message: "m1", text: "hi"), .unloaded(to: "e1"), .compact(instructions: "keep"), .usage,
         .useReset(credit: "c1", attempt: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!), .setRemoteControl(true),
         .relaunch(reason: "stalled"), .listModels, .close, .keepRow(text: "/compact keep it", id: "m9"),
         .setAutoCompact(70), .setAutoCompact(nil), .setDraft("half a thought"), .draft, .setArsenal("own"), .setArsenal(nil),

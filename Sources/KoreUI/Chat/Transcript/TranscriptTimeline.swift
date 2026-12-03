@@ -737,9 +737,11 @@ struct TranscriptTimeline: View, Equatable {
                 shift.onReturn = { [shown] in if shown.value { checkBlank() } }
                 // Find's going to a match: a scroll of Kore's, the reader's place from then on (the
                 // end isn't followed after it, nothing restores over it).
-                store.findScroll = { [following, restore, restoreInRow, settling] id, anchor in
+                store.findScroll = { [following, restore, restoreInRow, settling, landingUntil] id, anchor in
                     ScrollLog.write("move", "why=find id=\(id)")
                     following.value = false
+                    // Find's own move, not the reader's: nearing the top this way reads nothing in.
+                    landingUntil.value = Date().addingTimeInterval(Self.landing)
                     restore.value = nil
                     restoreInRow.value = nil
                     settling.value = nil
@@ -749,6 +751,12 @@ struct TranscriptTimeline: View, Equatable {
                     withTransaction(instant) { proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: anchor)) }
                 }
                 store.findScrollView = { shift.current }
+                store.findReaderInputs = { shift.readerInputs }
+                // A page find reads in goes in with the end let go of (never while it's pinned).
+                store.findHold = { [following] in
+                    ScrollLog.write("move", "why=find-load")
+                    following.value = false
+                }
                 if StoryHost.installed {
                     store.storyScroll = { id in
                         ScrollLog.write("move", "why=story id=\(id)")

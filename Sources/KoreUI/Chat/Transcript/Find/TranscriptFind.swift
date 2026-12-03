@@ -140,10 +140,19 @@ final class FindRowMarks {
     }
 }
 
+/// A match in the conversation's order: one the chat holds (`hits`), or one in a page of history
+/// not loaded (`historyPages`), the `ordinal`th of that page's.
+enum FindMatch: Equatable {
+    case loaded(Int)
+    case unloaded(page: Int, ordinal: Int)
+}
+
 /// ⌘F over a chat's transcript (VS Code's find widget): every match of the whole conversation,
 /// counted and filled, the current one stronger and scrolled to, folds and boxes opened on the
 /// way. The texts are read and searched off the main actor, so typing never waits on a long
-/// transcript; each entry's texts are read once until it changes.
+/// transcript; each entry's texts are read once until it changes. What isn't loaded is searched
+/// too (`FindHistory`); going to a match there reads its page in (`TranscriptStore.loadFindPage`),
+/// never the whole chat. Typing never reads a page in: it goes to the first match the chat holds.
 @MainActor @Observable
 final class TranscriptFind {
     var isOpen = false
@@ -159,8 +168,15 @@ final class TranscriptFind {
     var regex = false {
         didSet { if regex != oldValue { searchSoon(reveal: true) } }
     }
+    /// The matches the chat holds, in order.
     private(set) var hits: [FindHit] = []
+    /// The pages of history not loaded with matches, oldest first.
+    private(set) var historyPages: [HistoryHits] = []
+    /// All of them, in the conversation's order: `current` is one of these.
+    private(set) var matches: [FindMatch] = []
     private(set) var current: Int?
+    /// The search of what isn't loaded is on its way.
+    private(set) var historySearching = false
     private(set) var invalid: FindError?
     /// Stopped counting at `cap`.
     private(set) var capped = false
@@ -185,6 +201,27 @@ final class TranscriptFind {
     @ObservationIgnored private(set) var searches = 0
     @ObservationIgnored private(set) var searching = false
 
+    @ObservationIgnored private let history = FindHistory()
+    @ObservationIgnored private var historyTask: Task<Void, Never>?
+    @ObservationIgnored private var historyRun = 0
+    /// The query and what's held the pages were found for.
+    @ObservationIgnored private var historyKey: String?
+    @ObservationIgnored private var historyBase: String?
+    @ObservationIgnored private var historyCapped = false
+    /// The match being gone to while its page is read in, then found among what came in.
+    @ObservationIgnored private var going: Held?
+    @ObservationIgnored private var goingTo = 0
+    @ObservationIgnored private var revealLanded = false
+
+    /// What the current match is, kept across searches.
+    enum Held: Equatable {
+        case hit(FindHit)
+        /// The `ordinal`th match of the page read before `before`.
+        case page(before: String?, ordinal: Int)
+        /// The `ordinal`th match of the rows a page put in.
+        case landed(Set<UUID>, ordinal: Int)
+    }
+
     /// More than this many matches stop counting ("10000+"), as the editor's.
     static let cap = FindModel.cap
     /// How long the transcript changing waits before it's searched again (a streaming reply).
@@ -194,12 +231,15 @@ final class TranscriptFind {
 
     var countLabel: String {
         if query.isEmpty { return "" }
-        if invalid != nil || hits.isEmpty { return "No results" }
-        let total = capped ? "\(Self.cap)+" : "\(hits.count)"
+        if invalid != nil || matches.isEmpty { return "No results" }
+        let total = capped || historyCapped || matches.count >= Self.cap ? "\(Self.cap)+" : "\(matches.count)"
         return "\(current.map { "\($0 + 1)" } ?? "?") of \(total)"
     }
 
-    var currentHit: FindHit? { current.map { hits[$0] } }
+    var currentHit: FindHit? {
+        guard let current, current < matches.count, case .loaded(let i) = matches[current] else { return nil }
+        return hits[i]
+    }
 
     // MARK: Open and close
 
@@ -227,7 +267,14 @@ final class TranscriptFind {
         Self.openFinds.remove(self)
         apply([], current: nil)
         hits = []
+        matches = []
         current = nil
+        stopHistory()
+        historyPages = []
+        historyKey = nil
+        history.forget()
+        going = nil
+        goingTo += 1
         onClose?()
     }
 
@@ -241,11 +288,68 @@ final class TranscriptFind {
             open()
             return
         }
-        guard !hits.isEmpty else { return }
-        current = ((current ?? (delta > 0 ? -1 : 0)) + delta + hits.count) % hits.count
-        searchFrom = currentHit.map { TextPoint(entry: $0.entry, path: $0.path, offset: $0.range.lowerBound) }
-        paint()
-        reveal()
+        guard !matches.isEmpty else { return }
+        let count = matches.count
+        let next: Int
+        if let current {
+            next = (current + delta + count) % count
+        } else if let from = searchFrom {
+            // "?": the first after where the reader is, or the last before it.
+            next = delta > 0
+                ? matches.indices.first { !precedes(position(matches[$0]), from) } ?? 0
+                : matches.indices.last { precedes(position(matches[$0]), from) } ?? count - 1
+        } else {
+            next = delta > 0 ? 0 : count - 1
+        }
+        go(next)
+    }
+
+    /// To a match: one the chat holds is shown; one not loaded has its page read in first, then
+    /// shown once it's among the rows.
+    private func go(_ index: Int) {
+        current = index
+        goingTo += 1
+        going = nil
+        switch matches[index] {
+        case .loaded:
+            searchFrom = currentHit.map { TextPoint(entry: $0.entry, path: $0.path, offset: $0.range.lowerBound) }
+            paint()
+            reveal()
+        case .unloaded(let page, let ordinal):
+            paint()
+            let place = historyPages[page].place
+            going = .page(before: place.before, ordinal: ordinal)
+            let run = goingTo
+            Task { @MainActor [weak self] in
+                guard let store = self?.store, let landed = await store.loadFindPage(place) else { return }
+                guard let self, run == goingTo, isOpen else { return }
+                going = .landed(landed, ordinal: ordinal)
+                revealLanded = true
+                searchSoon(reveal: false)
+            }
+        }
+    }
+
+    /// Where a match is, as the selection's points compare: a page above what's held (or above
+    /// the section) before every row, one in the gap at the gap's row.
+    private func position(_ match: FindMatch) -> (index: Int, path: [Int], offset: Int) {
+        switch match {
+        case .loaded(let i):
+            let hit = hits[i]
+            return (store?.index(of: hit.entry) ?? 0, hit.path, hit.range.lowerBound)
+        case .unloaded(let page, _):
+            guard let store, let section = store.findSection, let gap = store.findGapIndex, historyPages[page].place.gap < section.turns else {
+                return (-1, [], 0)
+            }
+            return (gap, [], 0)
+        }
+    }
+
+    private func precedes(_ a: (index: Int, path: [Int], offset: Int), _ point: TextPoint) -> Bool {
+        let at = store?.index(of: point.entry) ?? 0
+        if a.index != at { return a.index < at }
+        if a.path != point.path { return a.path.lexicographicallyPrecedes(point.path) }
+        return a.offset < point.offset
     }
 
     // MARK: Searching
@@ -273,18 +377,20 @@ final class TranscriptFind {
         switch options.expression() {
         case nil:
             invalid = nil
+            searchHistory(nil, store)
             take([], capped: false, keep: nil, reveal: false)
             return
         case .failure(let error)?:
             invalid = error
+            searchHistory(nil, store)
             take([], capped: false, keep: nil, reveal: false)
             return
-        case .success?:
+        case .success(let expression)?:
             invalid = nil
+            searchHistory((options, expression), store)
         }
         let sources = store.findSources()
         let known = cache
-        let keep = reveal ? nil : currentHit
         let start = reveal ? searchFrom : nil
         searches += 1
         searching = true
@@ -311,39 +417,154 @@ final class TranscriptFind {
                 guard let self, run == generation, isOpen else { return }
                 cache.merge(read) { $1 }
                 if cache.count > alive.count { cache = cache.filter { alive.contains($0.key) } }
-                take(hits, capped: capped, keep: keep, start: start, reveal: reveal)
+                // The match current as it lands, not as it set out: a ⌘G meanwhile stays.
+                take(hits, capped: capped, keep: reveal ? nil : held, start: start, reveal: reveal)
             }
         }
     }
 
-    /// The search's answer: the match kept where it was (a change), or the first at or after
-    /// where the reader is (`start`), as VS Code starts from the cursor.
-    private func take(_ found: [FindHit], capped: Bool, keep: FindHit?, start: TextPoint? = nil, reveal: Bool) {
+    /// The current match as it is, to keep through a search.
+    private var held: Held? {
+        if let going { return going }
+        guard let current, current < matches.count else { return nil }
+        switch matches[current] {
+        case .loaded(let i): return .hit(hits[i])
+        case .unloaded(let page, let ordinal): return .page(before: historyPages[page].place.before, ordinal: ordinal)
+        }
+    }
+
+    /// The search's answer: the match kept where it was (a change), or the first the chat holds
+    /// at or after where the reader is (`start`), as VS Code starts from the cursor.
+    private func take(_ found: [FindHit], capped: Bool, keep: Held?, start: TextPoint? = nil, reveal: Bool) {
         searching = false
         hits = found
         self.capped = capped
-        if found.isEmpty {
-            current = nil
-        } else if let keep {
-            current = found.firstIndex(of: keep) ?? nearest(to: keep, in: found)
-        } else if let start, let store, let from = store.index(of: start.entry) {
-            current = found.firstIndex { hit in
-                let at = store.index(of: hit.entry) ?? 0
-                if at != from { return at > from }
-                if hit.path != start.path { return start.path.lexicographicallyPrecedes(hit.path) }
-                return hit.range.lowerBound >= start.offset
-            } ?? 0
-        } else {
-            current = 0
-        }
-        paint()
-        if reveal { self.reveal() }
+        merge(keep: keep, start: start, reveal: reveal)
     }
 
-    private func nearest(to hit: FindHit, in found: [FindHit]) -> Int {
-        guard let store, let at = store.index(of: hit.entry) else { return 0 }
-        return found.firstIndex { (store.index(of: $0.entry) ?? 0) >= at } ?? found.count - 1
+    /// Puts the matches the chat holds among the pages of history not loaded: the pages above
+    /// the section (or above what's held), the section's, the gap's pages, then the end's.
+    private func merge(keep: Held?, start: TextPoint?, reveal: Bool) {
+        let section = store?.findSection
+        let gapAt = store?.findGapIndex
+        // The top page read in since the pages were found isn't counted twice.
+        let stale = historyBase != store?.findHistoryBase
+        var above: [FindMatch] = []
+        var end: [FindMatch] = []
+        for i in hits.indices {
+            if let gapAt, let at = store?.index(of: hits[i].entry), at < gapAt { above.append(.loaded(i)) } else { end.append(.loaded(i)) }
+        }
+        var all: [FindMatch] = []
+        var placed = section == nil
+        for (p, page) in historyPages.enumerated() {
+            if let section, let before = page.place.before, section.pages.contains(before) {
+                if !stale, before == section.page { store?.findSectionGap(page.place.gap) }
+                continue
+            }
+            if stale, page.place.before == nil { continue }
+            if !placed, let section, page.place.gap < section.turns {
+                all += above
+                placed = true
+            }
+            all += (0..<page.count).map { FindMatch.unloaded(page: p, ordinal: $0) }
+        }
+        if !placed { all += above }
+        all += end
+        if all.count > Self.cap { all.removeLast(all.count - Self.cap) }
+        matches = all
+        current = resolve(keep, start: start)
+        if case .landed? = keep, currentHit != nil { going = nil }
+        paint()
+        if reveal || (revealLanded && going == nil) {
+            if currentHit != nil {
+                revealLanded = false
+                self.reveal()
+            }
+        }
     }
+
+    /// The kept match among the matches now, or the first held one from `start`.
+    private func resolve(_ keep: Held?, start: TextPoint?) -> Int? {
+        guard !matches.isEmpty else { return nil }
+        let loaded = matches.indices.filter { if case .loaded = matches[$0] { true } else { false } }
+        switch keep {
+        case .hit(let hit)?:
+            if let at = loaded.first(where: { currentIs(hit, $0) }) { return at }
+            // Gone (the text changed): the next one the chat holds.
+            guard let store, let from = store.index(of: hit.entry) else { return loaded.first }
+            return loaded.first { position(matches[$0]).index >= from } ?? loaded.last
+        case .page(let before, let ordinal)?:
+            return matches.indices.first { index in
+                guard case .unloaded(let page, let n) = matches[index] else { return false }
+                return n == ordinal && historyPages[page].place.before == before
+            }
+        case .landed(let ids, let ordinal)?:
+            let came = loaded.filter { index in
+                guard case .loaded(let i) = matches[index] else { return false }
+                return ids.contains(hits[i].entry)
+            }
+            return came.isEmpty ? current : came[min(ordinal, came.count - 1)]
+        case nil:
+            // Typing reads no page in: the first the chat holds after the reader, round to its first.
+            guard let start else { return loaded.first }
+            return loaded.first { !precedes(position(matches[$0]), start) } ?? loaded.first
+        }
+    }
+
+    private func currentIs(_ hit: FindHit, _ index: Int) -> Bool {
+        guard case .loaded(let i) = matches[index] else { return false }
+        return hits[i] == hit
+    }
+
+    // MARK: What isn't loaded
+
+    /// Searches the history not loaded for the query when it or what's held changed; nil: none.
+    /// A new query's pages come in as they're read; the same query's, after what's held moved,
+    /// replace the old ones once all are read (the count doesn't jump meanwhile).
+    private func searchHistory(_ query: (options: FindQuery, expression: NSRegularExpression)?, _ store: TranscriptStore) {
+        let base = store.findHistoryBase
+        guard let query, let base, let read = store.findHistory else {
+            stopHistory()
+            if !historyPages.isEmpty { historyPages = [] }
+            historyKey = nil
+            return
+        }
+        let options = query.options
+        let key = "\(options.text)\u{0}\(options.caseSensitive)\(options.wholeWord)\(options.regex)"
+        guard key != historyKey || base != historyBase else { return }
+        let fresh = key != historyKey
+        historyKey = key
+        stopHistory()
+        if fresh {
+            historyPages = []
+            historyCapped = false
+            historyBase = base
+        }
+        historyRun += 1
+        let run = historyRun
+        historySearching = true
+        let expression = query.expression
+        historyTask = Task { @MainActor [weak self, history] in
+            await history.search(base: base, read: read, expression: expression, cap: Self.cap) { [weak self] pages, capped, done in
+                guard let self, run == historyRun else { return }
+                guard fresh || done else { return }
+                let keep = held
+                historyPages = pages
+                historyBase = base
+                historyCapped = capped
+                if done { historySearching = false }
+                merge(keep: keep, start: nil, reveal: false)
+            }
+        }
+    }
+
+    private func stopHistory() {
+        historyTask?.cancel()
+        historyTask = nil
+        historyRun += 1
+        historySearching = false
+    }
+
 
     // MARK: Fills
 
@@ -402,13 +623,14 @@ final class TranscriptFind {
     func reveal() {
         guard let hit = currentHit, let store else { return }
         store.revealForFind(hit.entry, path: hit.path)
-        place(hit, tries: 0)
+        place(hit, tries: 0, inputs: store.findReaderInputs?())
     }
 
     /// The row may not be built yet, or built at an estimate: looked at again a few passes on,
     /// until the match is on screen.
-    private func place(_ hit: FindHit, tries: Int) {
-        guard isOpen, currentHit == hit, let store else { return }
+    private func place(_ hit: FindHit, tries: Int, inputs: Int?) {
+        // The reader scrolled since: where they went wins.
+        guard isOpen, currentHit == hit, let store, store.findReaderInputs?() == inputs else { return }
         switch store.placeFindMatch(hit) {
         case .shown:
             return
@@ -420,7 +642,7 @@ final class TranscriptFind {
         guard tries < 6 else { return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(tries < 2 ? 16 : 60))
-            self?.place(hit, tries: tries + 1)
+            self?.place(hit, tries: tries + 1, inputs: inputs)
         }
     }
 

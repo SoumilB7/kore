@@ -33,6 +33,9 @@ package enum ChatCommand: Sendable {
     /// `turns` nil: the next page (`earlier()`); else `earlier(turns:)`.
     case earlier(turns: Int?)
     case earlierMessages
+    /// A page of history for find (`ChatBackend.history`), read without moving `earlier`; a box
+    /// that lists it in its calls takes it.
+    case history(before: String?, turns: Int)
     case unloadPoint(message: String?, text: String)
     case unloaded(to: String)
     case compact(instructions: String)
@@ -88,6 +91,7 @@ package enum ChatCommand: Sendable {
         case .restoreFiles: "restoreFiles"
         case .earlier: "earlier"
         case .earlierMessages: "earlierMessages"
+        case .history: "history"
         case .unloadPoint: "unloadPoint"
         case .unloaded: "unloaded"
         case .compact: "compact"
@@ -112,7 +116,7 @@ package enum ChatCommand: Sendable {
     package static let tags = [
         "send", "interrupt", "respond", "setMode", "setPlanMode", "setModel", "setEffort", "setFastMode", "rename", "stopAgent", "stopCommand",
         "backgroundCommand", "commandOutput", "watchCommands", "agentHistory", "fork", "forkAtEnd", "rollback", "earlier", "earlierMessages",
-        "unloadPoint", "unloaded", "compact", "usage", "useReset", "setRemoteControl", "relaunch", "listModels", "close", "keepRow",
+        "history", "unloadPoint", "unloaded", "compact", "usage", "useReset", "setRemoteControl", "relaunch", "listModels", "close", "keepRow",
         "setAutoCompact", "setDraft", "draft", "setArsenal", "setPlanAllow", "setOpener",
     ]
 

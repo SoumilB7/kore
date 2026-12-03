@@ -19,6 +19,8 @@
 {"text":"hi","type":"rollback"}
 {"turns":5,"type":"earlier"}
 {"type":"earlierMessages"}
+{"before":"c10","turns":10,"type":"history"}
+{"turns":10,"type":"history"}
 {"message":"m1","text":"hi","type":"unloadPoint"}
 {"earlier":"e1","type":"unloaded"}
 {"instructions":"keep","type":"compact"}

@@ -1164,6 +1164,14 @@ package final class ClaudeBackend: ChatBackend {
         return messages.reversed()
     }
 
+    /// A page read as `earlier(turns:)` reads it, nothing adopted or moved.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        guard let from = cursor ?? earlierFrom, let source else { return nil }
+        let older = await page(source, before: from, userTurns: turns)
+        let replayed = await ClaudeTranslator.replayed(older.messages, folder: options.folder, sessionId: source)
+        return HistoryPage(events: replayed.events, earlier: older.earlier)
+    }
+
     package func earlier(turns: Int) async -> (events: [ChatEvent], more: Bool)? {
         guard let from = earlierFrom, let source else { return nil }
         let older = await page(source, before: from, userTurns: turns)

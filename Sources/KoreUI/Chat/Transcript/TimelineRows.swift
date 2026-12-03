@@ -40,6 +40,8 @@ struct TranscriptActions {
     var restoreFiles: () -> Void = {}
     /// Loads the conversation before a compaction.
     var loadEarlierConversation: () -> Void = {}
+    /// The gap row under find's section: its newest turns.
+    var loadGap: () -> Void = {}
     /// The message scroller's: goes back that many turns, and lists what's still not loaded.
     var loadEarlierTurns: (Int) async -> Void = { _ in }
     /// The chat's oldest turns may leave memory now (`Chat.unloadOld`).
@@ -325,6 +327,7 @@ struct TimelineRow: View, Equatable {
         case .entry(let e):
             switch e.kind {
             case .answer: return StoryID.Transcript.answer(e.id)
+            case .divider where e.source == TranscriptStore.gapSource: return StoryID.Transcript.gap
             case .divider where e.source != TranscriptStore.forkSource: return StoryID.Transcript.compacted(e.id)
             default: return nil
             }
@@ -348,7 +351,9 @@ struct TimelineRow: View, Equatable {
     }
 
     @ViewBuilder private var content: some View {
-        if case .entry(let entry) = item.row, entry.kind == .divider {
+        if case .entry(let entry) = item.row, entry.source == TranscriptStore.gapSource {
+            GapRow(text: entry.text, load: actions.loadGap)
+        } else if case .entry(let entry) = item.row, entry.kind == .divider {
             DividerRow(text: entry.text, open: entry.source == TranscriptStore.forkSource ? actions.openOriginal : nil, help: entry.result)
         } else if case .entry(let entry) = item.row, entry.kind == .mode, entry.modeLead == nil, let mode = entry.mode {
             ModeDivider(mode: mode)

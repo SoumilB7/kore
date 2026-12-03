@@ -279,6 +279,8 @@ extension StoryID {
         /// A table, by its place in its markdown; `.part(.copy)` is its Copy, as under a code block.
         package static func table(_ path: [Int]) -> StoryID { StoryID(.transcript, "table", key: path.map(String.init).joined(separator: ".")) }
         package static let earlier = StoryID(.transcript, "earlier")
+        /// The row for the turns between find's section and what's held (`TranscriptStore.FindSection`).
+        package static let gap = StoryID(.transcript, "gap")
         /// The message scroller.
         package static let rail = StoryID(.transcript, "rail")
         /// The card for the message under the pointer, which counts it from the end ("-3").

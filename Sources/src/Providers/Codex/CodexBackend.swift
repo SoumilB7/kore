@@ -1212,6 +1212,15 @@ package final class CodexBackend: ChatBackend {
         }
     }
 
+    /// A page read as `earlier(turns:)` reads it, nothing adopted or moved.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        guard let from = cursor ?? earlierFrom else { return nil }
+        if session == nil { try? await start() }
+        guard let session, let thread = sessionId, let older = try? await session.turns(of: thread, before: from, limit: turns) else { return nil }
+        let replayed = await replay(older.turns, session)
+        return HistoryPage(events: replayed.events, earlier: older.earlier)
+    }
+
     package func earlier(turns: Int) async -> (events: [ChatEvent], more: Bool)? {
         guard let from = earlierFrom else { return nil }
         try? await start()
