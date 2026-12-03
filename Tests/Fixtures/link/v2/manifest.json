@@ -4,7 +4,8 @@
     "bind": "bind.json",
     "control": "control.json",
     "frames": "frames.json",
-    "raise": "raise.json"
+    "raise": "raise.json",
+    "rekey": "rekey.json"
   },
   "port": 47470,
   "proto": {
