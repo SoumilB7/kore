@@ -18,7 +18,7 @@ final class TerminalShell: NSObject, LocalProcessTerminalViewDelegate, TerminalS
     @ObservationIgnored let folder: URL
     @ObservationIgnored private let executable: String
     @ObservationIgnored private let arguments: [String]
-    @ObservationIgnored private var environment: [String: String]
+    @ObservationIgnored private(set) var environment: [String: String]
     @ObservationIgnored private var startup: TerminalDraft?
     /// What the screen shows before the shell's first prompt (`TerminalHistory`): written once, at start.
     @ObservationIgnored private var history: String?

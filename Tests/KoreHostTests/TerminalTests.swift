@@ -189,4 +189,26 @@ struct TerminalTests {
         #expect(rig.rig.host.terminals.count == 1)
         rig.rig.host.terminals.stopAll()
     }
+
+    /// A box terminal's shell never holds an agent credential, and the daemon started with one
+    /// drops it, so nothing it starts inherits it (Edge Cases, 2026-12-04).
+    @Test func noAgentCredentialReachesAShellOrAChild() throws {
+        let base = ["PATH": "/usr/bin:/bin", "HOME": "/home/me", "KORE_AGENT_PASS": "chats-pass", "KORE_AGENT_SOCKET": "/run/kore.sock", "KORE_AGENT_CHAT": "c1"]
+        let env = HostTerminals.environment(shell: "/bin/sh", cwd: "/home/me", base: base)
+        #expect(!env.keys.contains { $0.hasPrefix("KORE_AGENT_") }, "\(env.keys.sorted())")
+        #expect(env["PATH"] == "/usr/bin:/bin")
+        setenv("KORE_AGENT_PASS", "chats-pass", 1)
+        setenv("KORE_AGENT_LATER", "x", 1)
+        HostDaemon.dropInheritedAgentCredentials()
+        #expect(getenv("KORE_AGENT_PASS") == nil && getenv("KORE_AGENT_LATER") == nil)
+        // A child started with no environment of its own (as `open` and helpers are).
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        #expect(!out.contains("KORE_AGENT_"), "\(out)")
+    }
 }

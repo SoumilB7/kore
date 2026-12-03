@@ -193,6 +193,10 @@ package final class HostDaemon {
         return moves
     }()
 
+    /// The daemon's own environment without any agent credential it was started with
+    /// (`KoreReach.agentPrefix`): no terminal or helper it starts inherits one. At `run` only.
+    package static func dropInheritedAgentCredentials() { KoreReach.dropInheritedAgentCredentials() }
+
     package init(paths: HostPaths) {
         self.paths = paths
         devices = DeviceStore(paths: paths)

@@ -445,6 +445,21 @@ struct TerminalTests {
         #expect(box.boxPath(box.standIn("/home/me/app/src/a.swift")) == "/home/me/app/src/a.swift")
         #expect(box.boxPath(URL(fileURLWithPath: "/Users/someone/elsewhere")) == "/home/me/app")
     }
+
+    /// A terminal's shell never holds an agent credential (Edge Cases, 2026-12-04): Kore opened
+    /// from a chat's shell inherits that chat's pass, and the shell (or an npm script in it)
+    /// would pass as the chat's agent at its Arsenal tier.
+    @Test func aTerminalsShellHoldsNoAgentCredential() {
+        let folder = FileManager.default.temporaryDirectory
+        var inherited = environment(folder)
+        for (name, value) in ["KORE_AGENT_PASS": "chats-pass", "KORE_AGENT_SOCKET": "/tmp/kore.sock", "KORE_AGENT_CHAT": "c1", "KORE_AGENT_LATER": "x"] {
+            inherited[name] = value
+        }
+        let shell = TerminalShell(folder: folder, executable: "/bin/zsh", arguments: ["-f"], environment: inherited)
+        #expect(!shell.environment.keys.contains { $0.hasPrefix("KORE_AGENT_") }, "\(shell.environment.keys.sorted())")
+        #expect(shell.environment["PATH"] == inherited["PATH"] && shell.environment["KORE_TERMINAL"] != nil)
+        #expect(KoreReach.withoutAgentCredentials(inherited).keys.allSatisfy { !$0.hasPrefix("KORE_AGENT_") })
+    }
 }
 
 /// Set once an observed value says it changed.

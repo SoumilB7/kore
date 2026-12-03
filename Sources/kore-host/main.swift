@@ -93,6 +93,9 @@ case "pipe":
     exit(PipeClient.run(Array(arguments.dropFirst())))
 case "run":
     signal(SIGPIPE, SIG_IGN)
+    // Started from a chat's shell, the daemon would pass its agent pass to every terminal and
+    // helper: dropped (each box chat's CLI gets its own).
+    HostDaemon.dropInheritedAgentCredentials()
     if let problem = paths.runtimeProblem { fail("kore-host: \(problem)") }
     if HostLock.held(paths.lock) { fail("kore-host is already running\(runningPid()); this one stops here") }
     HostAskHook.install()

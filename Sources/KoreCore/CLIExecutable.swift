@@ -338,13 +338,15 @@ public enum CLIExecutable {
     /// (`CLAUDECODE` is in the environment).
     static let inheritedHostGeneric = ["GIT_EDITOR", "COREPACK_ENABLE_AUTO_PIN"]
 
-    /// `env` without what a claude CLI session Kore was started from left in it: what a CLI or
-    /// a terminal Kore starts gets, as if Kore had been opened from the Dock.
+    /// `env` without what a claude CLI session Kore was started from left in it, nor any agent
+    /// credential (`KoreReach.agentPrefix`; a chat's CLI gets its own after): what a CLI or a
+    /// terminal Kore starts gets, as if Kore had been opened from the Dock.
     public static func withoutHostSession(_ env: [String: String]) -> [String: String] {
         var env = env
         let hosted = env["CLAUDECODE"] != nil
         for name in env.keys
-        where inheritedHostVariables.contains(name) || name.hasPrefix(inheritedHostPrefix) || (hosted && inheritedHostGeneric.contains(name)) {
+        where inheritedHostVariables.contains(name) || name.hasPrefix(inheritedHostPrefix) || (hosted && inheritedHostGeneric.contains(name))
+            || KoreReach.isAgentCredential(name) {
             env[name] = nil
         }
         return env

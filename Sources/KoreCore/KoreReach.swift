@@ -111,6 +111,25 @@ public enum KoreReach {
     /// On a box, the chat's id goes with its pass.
     public static let chatVariable = "KORE_AGENT_CHAT"
 
+    /// Every agent credential's name starts so (the pass, the socket, a box chat's id): only a
+    /// chat's own CLI holds them, set where Kore starts it. Kore and kore-host drop any they
+    /// inherited at launch (`dropInheritedAgentCredentials`), and a terminal's shell never gets
+    /// them (`CLIExecutable.withoutHostSession`): a shell, or what it runs, would pass as that
+    /// chat's agent (Edge Cases, 2026-12-04).
+    public static let agentPrefix = "KORE_AGENT_"
+
+    public static func isAgentCredential(_ name: String) -> Bool { name.hasPrefix(agentPrefix) }
+
+    public static func withoutAgentCredentials(_ env: [String: String]) -> [String: String] {
+        env.filter { !isAgentCredential($0.key) }
+    }
+
+    /// This process's own environment without them, so nothing it starts inherits one. Kore and
+    /// kore-host's daemon, at launch (after Kore's trampoline, which becomes a chat's CLI).
+    public static func dropInheritedAgentCredentials() {
+        for name in ProcessInfo.processInfo.environment.keys where isAgentCredential(name) { unsetenv(name) }
+    }
+
     /// install.sh's and build-app.sh's own settings: the `open` that starts Kore after an install
     /// or an update passes them on, and Kore reads none of them.
     public static let installVariables: Set<String> = [
