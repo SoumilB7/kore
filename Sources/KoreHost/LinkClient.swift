@@ -743,6 +743,10 @@ final class LinkClient {
             searching?.cancel()
             searching = run
         }
+        // A folder's last work: one lookup in the box's book, its chat's title as it is now.
+        if kind == .fsWork {
+            return sendRaw(StreamWire.encode(files.work(id: id, path: args.path ?? "", look: { [host] in host.lastWorkSeen($0) })))
+        }
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () -> FilesResult in
                 switch kind {

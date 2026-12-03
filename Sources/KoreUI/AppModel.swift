@@ -59,6 +59,8 @@ package final class AppModel {
         OptionsMenu.install()
         AttachPanel.install()
         accounts.watch()
+        // Folders' last work, read off the main thread before a menu asks.
+        _ = LastWork.shared
         NetLiveness.start()
         // A box that takes logins comes up: what it's owed goes, and one sign-in held on both is found.
         if !StoryHost.installed {

@@ -69,6 +69,7 @@ final class AppChatServices: ChatServices {
         if case .requestUsage(let request) = event, let session = chat.sessionId { UsageTaps.request?(session, chat.provider.id, request) }
         StorylineSeams.events?(chat, event)
         if LinkTaps.on { LinkTaps.event?(chat, event) }
+        LastWork.shared.tap(chat, event)
         if AgentTaps.on { AgentTaps.event?(chat, event) }
         // A chat brought here from a box: its events go to the box's replica (1.10).
         if !(chat.services is BoxChatServices) { ChatMirrors.shared.event(session: chat.sessionId, event) }

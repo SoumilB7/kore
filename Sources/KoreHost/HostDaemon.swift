@@ -20,6 +20,15 @@ package final class HostDaemon {
     package private(set) var chats: [HostChat] = []
     /// Chats whose tabs were closed, oldest first: hidden from every client's state, kept to reopen.
     package private(set) var closedChats: [HostChat] = []
+    /// This box's folders' last work (`last-work.json` in its state folder): which of its chats last
+    /// edited a file there, and when. Read off the main thread at first use; the Mac asks (`fs.work`).
+    package private(set) lazy var lastWork: LastWorkFile = {
+        let file = LastWorkFile(url: paths.state.appendingPathComponent("last-work.json"), home: HostPaths.home(sessionEnv).path)
+        file.loadLater()
+        return file
+    }()
+    /// Each chat's edit calls under way (`EditPaths`), by its id.
+    private var edits: [String: EditPaths] = [:]
     private var listener: HostListener?
     /// Held from `start` to `stop`: one daemon per runtime folder.
     private var lock: HostLock?
@@ -276,6 +285,8 @@ package final class HostDaemon {
 
     package func stop(restarting: Bool = false) {
         ownRestart?.cancel()
+        // Folders' last work noted since the last write goes now, not a few seconds on.
+        if !edits.isEmpty { lastWork.flush() }
         ownRestart = nil
         let told = connections.count
         for connection in connections { connection.end(restarting ? .restart : .quit) }
@@ -404,6 +415,7 @@ package final class HostDaemon {
         sleep(hc, final: true)
         hc.markClosed(at: Date())
         hc.stream.close()
+        edits[hc.id] = nil
         chats.removeAll { $0 === hc }
         // Kept, hidden, so it can be reopened: the last `keptClosed`, and none past a month.
         closedChats.append(hc)
@@ -411,12 +423,30 @@ package final class HostDaemon {
         while let oldest = closedChats.first, closedChats.count > Self.keptClosed || oldest.closedAt < month {
             closedChats.removeFirst()
             oldest.remove()
+            lastWork.forget(chat: oldest.id, cli: oldest.record.provider)
         }
         noteAttention([hc])
         for connection in connections where connection.proven && connection.takesPushes() {
             connection.send(.delta(rev: connection.nextRev(), windows: windows, chats: nil, removed: [hc.id]))
         }
         arsenalNoted(hc)
+    }
+
+    /// A chat's edits, as they end well: its files' folders' last work.
+    private func noteEdits(_ hc: HostChat, _ event: ChatEvent) {
+        var watch = edits[hc.id] ?? EditPaths()
+        let files = watch.edited(event)
+        edits[hc.id] = watch
+        lastWork.note(files, chat: hc.id, cli: hc.record.provider, folder: hc.record.folder)
+    }
+
+    /// A folder's last work as the Mac shows it: its chat's title now (open or kept closed); none
+    /// when that chat is gone.
+    package func lastWorkSeen(_ folder: String) -> LastWorkSeen? {
+        guard let entry = lastWork.entry(folder),
+              let hc = chats.first(where: { $0.id == entry.chat }) ?? closedChats.first(where: { $0.id == entry.chat })
+        else { return nil }
+        return LastWorkSeen(chat: entry.chat, cli: entry.cli, title: hc.title, at: entry.at)
     }
 
     /// Closed chats kept for reopening.
@@ -428,6 +458,7 @@ package final class HostDaemon {
         if chats.contains(where: { $0 === hc }) { close(hc) }
         closedChats.removeAll { $0 === hc }
         hc.remove()
+        lastWork.forget(chat: hc.id, cli: hc.record.provider)
     }
 
     /// A closed chat back among the box's chats (a client's ⇧⌘T, or its History).
@@ -526,6 +557,7 @@ package final class HostDaemon {
             git.touched(hc.record.folder)
             if let ended = attention.turnEnded(hc, turn: turn, outcome: outcome, at: now()) { sendAttention([ended]) }
         }
+        if EditPaths.matters(event) { noteEdits(hc, event) }
         hc.noted(chat)
         arsenalNoted(hc)
         armIdle(hc)

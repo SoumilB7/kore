@@ -87,6 +87,9 @@ package protocol BoxFileSource: AnyObject {
     /// A folder's Info, counted by the box (`fs.usage`): its totals to `run` as they come, its
     /// Cancel there too; the last word, done or "at least".
     func usage(_ path: String, run: BoxUsageRun) async -> Result<FolderUsage, HostRefusal>
+    /// A folder's last work on the box (`fs.work`): the box chat that last edited there, its title
+    /// now, when. Nil for none, and from a box too old to say.
+    func lastWork(_ path: String) async -> LastWorkSeen?
 }
 
 /// A piece of a box file's bytes (`fs.read {offset}`): the file's whole size and its stamp.
@@ -159,6 +162,9 @@ extension BoxFileSource {
     package func count(_ path: String) async -> Result<CarryCount, HostRefusal> {
         .failure(HostRefusal(message: "\(NodeNames.name(alias)) needs an update to copy files"))
     }
+
+    /// A stand-in that keeps no last work: as a box from before `fs.work` answers.
+    package func lastWork(_ path: String) async -> LastWorkSeen? { nil }
 
     /// A stand-in that doesn't count: as a box from before `fs.usage` answers.
     package func usage(_ path: String, run: BoxUsageRun) async -> Result<FolderUsage, HostRefusal> {
@@ -375,6 +381,11 @@ extension HostConnection: BoxFileSource {
         let result = await files(.fsUsage, ControlArgs(path: path), usage: run)
         guard result.ok, let usage = result.usage else { return .failure(usageRefusal(result)) }
         return .success(usage)
+    }
+
+    package func lastWork(_ path: String) async -> LastWorkSeen? {
+        let result = await files(.fsWork, ControlArgs(path: path))
+        return result.ok ? result.work : nil
     }
 
     private func usageRefusal(_ result: FilesResult) -> HostRefusal {

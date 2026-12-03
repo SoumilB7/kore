@@ -89,6 +89,19 @@ extension HostFiles {
         return result
     }
 
+    /// `fs.work`: a folder's last work (`look`, the box's book and its chats' titles), in its home
+    /// or a served folder. None: ok, no `work`.
+    package func work(id: String, path: String, look: (String) -> LastWorkSeen?) -> FilesResult {
+        let place: (path: String, real: String)
+        switch self.place(path, .homeOrServed) {
+        case .failure(let refusal): return .refused(id, refusal.code, refusal.message)
+        case .success(let found): place = found
+        }
+        var result = FilesResult(id: id, ok: true, path: place.path)
+        result.work = look(place.path) ?? look(place.real)
+        return result
+    }
+
     /// `fs.find`: paths of files and links under a served folder, a walk that never follows a
     /// link; `more` past `LinkFsOps.findMax` paths or `findBytes` of them.
     package func find(id: String, path: String) -> FilesResult {

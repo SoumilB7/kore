@@ -554,6 +554,8 @@ private struct BoxNameField: View {
             OptionItem("New File…") { store.pickOnly(path); store.startNew(folder: false) },
             OptionItem("New Folder…") { store.pickOnly(path); store.startNew(folder: true) }, .rule,
         ]
+        // The box chat that last edited in it, atop: the box keeps it (`fs.work`), this Mac asks.
+        if isFolder { items = LastWork.shared.boxRow(path, box: store.source, workspace: workspace) { [self] in self.items } + items }
         if !isFolder { items.append(OptionItem("Open") { workspace.openBoxFile(path, preview: false) }) }
         if isFolder {
             items.append(OptionItem("Find in Folder…") { workspace.box?.search.scope(path); workspace.showSearch() })

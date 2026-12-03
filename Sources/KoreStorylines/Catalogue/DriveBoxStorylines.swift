@@ -226,6 +226,8 @@ struct DriveBoxSpec: Sendable {
     /// when empty, as a box from before 1.5. "setOpener": it keeps a helper's opener, and a
     /// helper's "delete" message asks the owner first, as kore-host's guarded CLI does.
     var calls: [String] = []
+    /// Its folders' last work (`fs.work`), by path; none for the rest.
+    var work: [String: LastWorkSeen] = [:]
 }
 
 struct DriveBoxChat: Sendable {
@@ -288,6 +290,8 @@ final class ScriptedDriveBox: StoryFinishing {
     private let talking: Bool
     private let models: [String]
     private let calls: [String]
+    /// Its folders' last work, by path (`fs.work`).
+    private let work: [String: LastWorkSeen]
     /// The chats made over the link, in order.
     private var talks: [Talk] = []
     /// Kore's own seams as they were before `connect` changed them, put back at `finish`.
@@ -337,6 +341,7 @@ final class ScriptedDriveBox: StoryFinishing {
         talking = spec.talking
         models = spec.models
         calls = spec.calls
+        work = spec.work
         var dirs = Set(spec.dirs + [spec.folder, spec.home, "/"])
         for path in spec.dirs + Array(spec.files.keys) + [spec.folder] {
             var parent = (path as NSString).deletingLastPathComponent
@@ -554,6 +559,11 @@ final class ScriptedDriveBox: StoryFinishing {
         case "chat.new" where talking: newChat(id, cmd)
         case "fs.count" where onDisk: count(id, path ?? "")
         case "fs.usage": usage(id, path ?? "")
+        case "fs.work":
+            asked.append("fs.work " + (path ?? ""))
+            var answer = FilesResult(id: id, ok: true, path: path)
+            answer.work = work[path ?? ""]
+            send(answer)
         case "fs.list": list(id, path)
         case "fs.watch":
             asked.append("fs.watch")

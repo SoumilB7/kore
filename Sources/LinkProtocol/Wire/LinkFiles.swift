@@ -149,6 +149,8 @@ package struct FilesResult: Codable, Sendable, Equatable {
     package var status: Int?
     /// `fs.usage`: the folder's Info, done (or "at least", `limited`).
     package var usage: FolderUsage?
+    /// `fs.work`: the folder's last work; nil when no chat has edited there.
+    package var work: LastWorkSeen?
 
     package init(
         id: String, ok: Bool, code: ResultCode? = nil, message: String? = nil, path: String? = nil, entries: [FileEntry]? = nil,

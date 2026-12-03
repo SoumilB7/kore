@@ -124,6 +124,7 @@ extension Workspace {
     /// a closed tab's draft, its History row. The usage log's lines stay (what was spent, not what was said).
     private func forgetRecords(provider: String, session: String) {
         KoreForks.shared.forget(cli: provider, id: session)
+        LastWork.shared.forget(cli: provider, chat: session)
         RollbackPoints.forget(session)
         ArsenalMemory.keep(nil, under: ArsenalMemory.key(cli: provider, session: session))
         ArsenalRecords.remove(session)

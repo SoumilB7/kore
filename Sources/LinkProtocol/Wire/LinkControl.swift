@@ -120,6 +120,9 @@ package enum ControlKind: String, Sendable, CaseIterable {
     /// newest change, counted by the box as it goes (`fs.usage` events), before the `result`;
     /// `fs.cancel` with its id stops it.
     case fsUsage = "fs.usage"
+    /// A folder's last work (`LastWorkSeen`): the box chat that last edited a file in it or under it,
+    /// when, and its title now. None, no `work`.
+    case fsWork = "fs.work"
     /// 1.14: a CLI login moved between the owner's devices, and its fingerprints
     /// (`LinkLogins.swift`). The owner's Mac over KoreNet only.
     case accountImport = "account.import"

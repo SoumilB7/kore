@@ -1025,6 +1025,8 @@ private struct InlineNameField: View {
             OptionItem("New File…") { store.pickOnly(path); store.startNew(folder: false) },
             OptionItem("New Folder…") { store.pickOnly(path); store.startNew(folder: true) }, .rule,
         ]
+        // The chat that last edited in it, atop (`LastWork`).
+        if isFolder { items = LastWork.shared.macRow(path, workspace: workspace) { [self] in self.items } + items }
         if !isFolder {
             items += [OptionItem("Open") { workspace.openFile(URL(fileURLWithPath: path)) },
                       OptionItem(SafeOpen.defaultAppTitle(URL(fileURLWithPath: path))) { SafeOpen.openWithDefaultApp(URL(fileURLWithPath: path), in: workspace.window) }]
