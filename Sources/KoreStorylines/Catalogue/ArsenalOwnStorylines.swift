@@ -96,10 +96,17 @@ final class ArsenalOwn: ChatStoryline {
             KoreAs(["rename", "Own\u{202E} test 2"], a, "a bidi override dropped", expect: ["Renamed."]),
             chat("the name without it") { $0.storyTitle == "Own test 2" },
 
-            // "Allow commands in Plan" on: Plan would approve commands by itself, so it's the user's.
+            // "Allow commands in Plan" on: Plan allows commands on Auto's rails, so it ranks like Auto:
+            // above Manual (the user's to give), under Codex's Full access (a lowering).
             Do("the user turns on Allow commands in Plan for a") { story in try AgentCast.of(story).chat("a").storySetPlanAllow(true) },
+        ] + (codex ? [
+            KoreAs(["mode", "plan"], a, "to Plan from Full access, though it allows commands", expect: ["Plan"]),
+            chat("planning") { $0.storyPlanning },
+            Do("the user leaves Plan") { story in try AgentCast.of(story).chat("a").setPlanMode(false) },
+        ] : [
             KoreAs(["mode", "plan"], a, "not to Plan while it allows commands", status: 1, says: "Allow commands in Plan"),
             chat("not planning") { !$0.storyPlanning },
+        ]) + [
             Do("and off again") { story in try AgentCast.of(story).chat("a").storySetPlanAllow(false) },
             KoreAs(["show", "{b}"], a, "still reads it") { status, _, _ in status == 0 },
 

@@ -168,7 +168,7 @@ extension HostDaemon {
         case AgentCommand.wait.name:
             return await wait(hc, args)
         case AgentCommand.options.name, AgentCommand.rename.name, AgentCommand.model.name, AgentCommand.effort.name,
-            AgentCommand.mode.name, AgentCommand.fast.name, AgentCommand.compact.name, AgentCommand.autoCompact.name:
+            AgentCommand.mode.name, AgentCommand.fast.name, AgentCommand.planAllow.name, AgentCommand.compact.name, AgentCommand.autoCompact.name:
             return change(hc, name, args)
         case AgentCommand.new.name:
             return newChat(hc, args)
@@ -376,7 +376,8 @@ extension HostDaemon {
 
     private func change(_ hc: HostChat, _ name: String, _ args: AgentArgs) -> Data {
         // A lower mode takes power away: it reaches a chat freer than the caller too, a raise never.
-        changeable(args.chat, hc, takesAway: name == AgentCommand.mode.name) { target in
+        // So does Allow commands in Plan off.
+        changeable(args.chat, hc, takesAway: name == AgentCommand.mode.name || (name == AgentCommand.planAllow.name && args.on == false)) { target in
             if name == AgentCommand.rename.name {
                 guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else { return Self.failed(.invalid, "Say what to set it to.") }
                 switch Chat.arsenalName(value, taken: chats.filter { $0 !== target }.map(\.title)) {
@@ -405,6 +406,12 @@ extension HostDaemon {
             case AgentCommand.fast.name:
                 guard let on = args.on else { return Self.failed(.invalid, "Say on or off.") }
                 return Self.done(chat.arsenalFast(on), target)
+            case AgentCommand.planAllow.name:
+                guard let on = args.on else { return Self.failed(.invalid, "Say on or off.") }
+                let outcome = chat.arsenalPlanAllow(on, under: caller)
+                // The box's record keeps it, as a client's change does.
+                if case .success = outcome { target.setPlanAllow(chat.controls.planAllow) }
+                return Self.done(outcome, target)
             case AgentCommand.compact.name:
                 return Self.done(chat.arsenalCompact(), target)
             case AgentCommand.autoCompact.name:

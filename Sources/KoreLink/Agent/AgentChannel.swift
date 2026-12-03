@@ -559,6 +559,15 @@ package final class AgentChannel {
             }
             done(chat.arsenalFast(on), chat, client, id)
             return chat.id.uuidString
+        case AgentCommand.planAllow.name:
+            guard let on = args.on else {
+                fail(client, id, .invalid, "Say on or off.")
+                return nil
+            }
+            // Off takes power away: it reaches a chat freer than the caller too.
+            guard let chat = changeable(args, client, id, takesAway: !on) else { return nil }
+            done(chat.arsenalPlanAllow(on, under: callerChat(client)), chat, client, id)
+            return chat.id.uuidString
         case AgentCommand.compact.name:
             guard let chat = changeable(args, client, id) else { return nil }
             done(chat.arsenalCompact(), chat, client, id)

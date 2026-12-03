@@ -21,7 +21,7 @@ package enum KoreAskList {
     }
 
     static let downloadReason = "a download piped into a shell"
-    static let criticalReason = "a forced removal of the working folder, a folder above it, a home folder or a system path"
+    package static let criticalReason = "a forced removal of the working folder, a folder above it, a home folder or a system path"
     static let unseenReason = "a removal of paths Kore can't see"
 
     /// A one-time pass (Run once): exactly this command, in this chat, once, until then (`cwd`:

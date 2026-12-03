@@ -42,7 +42,7 @@ package enum Reads {
             case "history": try history(client, options)
             case "options": try Own.options(client, options)
             case "remind": try Remind.run(client, options)
-            case "fast", "compact", "autocompact", "rename", "model", "effort", "mode": try Own.set(name, client, options)
+            case "fast", "planallow", "compact", "autocompact", "rename", "model", "effort", "mode": try Own.set(name, client, options)
             case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "ask", "reply", "fetch": try Drive.run(name, client, options)
             default: return fail("no such command: \(name)", code: 2)
             }
@@ -74,6 +74,8 @@ package enum Reads {
                kore model <model>    switch this chat's model
                kore effort <level>   set its effort
                kore fast on|off      its fast mode
+               kore planallow on|off Allow commands in Plan: commands run as in Auto while planning
+                                     (on: this chat at Auto or above, or one it reaches from there)
                kore mode <mode>      lower its mode (only you raise one)
                kore compact          compact it, once this turn ends
                kore autocompact <50..90|off>
@@ -132,7 +134,7 @@ package enum Reads {
 
     /// The commands that go to Kore (`run`), by name.
     package static let names: Set = [
-        "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "mode", "compact", "autocompact", "remind", "new", "fork",
+        "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "planallow", "mode", "compact", "autocompact", "remind", "new", "fork",
         "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "ask", "reply", "fetch",
     ]
 

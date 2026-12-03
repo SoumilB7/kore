@@ -483,7 +483,12 @@ package final class Chat: Identifiable {
         }
         if case .approvalRequested(let ask) = event, autoAllows(ask) {
             // Allow commands in Plan: answered at once, no card; the tool's row still shows what ran.
-            autoAllow(ask)
+            // What Auto would stop raises Auto's card instead (`PlanAllowRails`).
+            if let stop = railStop(ask) {
+                approvals.apply(.approvalRequested(PlanAllowRails.card(ask, stop, cwd: folder.path)))
+            } else {
+                autoAllow(ask)
+            }
         } else {
             approvals.apply(event)
         }
@@ -2260,8 +2265,11 @@ package final class Chat: Identifiable {
 
     /// Permissions already waiting when planning with the switch on starts: answered as later ones are.
     private func allowWaitingInPlan() {
-        for ask in approvals.pending where autoAllows(ask) { autoAllow(ask) }
+        for ask in approvals.pending where autoAllows(ask) && railStop(ask) == nil { autoAllow(ask) }
     }
+
+    /// Why Allow commands in Plan leaves it to the person: Auto's rails (`PlanAllowRails`).
+    private func railStop(_ ask: Approval) -> PlanAllowRails.Stop? { PlanAllowRails.stop(ask, cwd: folder.path, helper: isHelper) }
 
     /// This chat answers it itself (the switch is its own, not a box's).
     private func autoAllows(_ ask: Approval) -> Bool { controls.autoAllows(ask) && !(backend?.keepsPlanAllow ?? false) }

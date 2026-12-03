@@ -105,6 +105,10 @@ package enum AgentTools {
             name: "kore_set_fast", command: "chat.fast", description: "Turn a chat's fast mode on or off: this chat (Act limited), or another it reaches (Act unlimited).",
             args: [ownChatArg, ("on", "boolean", "On or off.")], required: ["on"]),
         Tool(
+            name: "kore_set_plan_allow", command: "chat.planallow",
+            description: "Turn a chat's Allow commands in Plan on or off: while planning, Kore allows its commands itself, except what Auto would stop (those still ask). It ranks like Auto, so on is for this chat at Auto or above (Act limited), or another it reaches from Auto or above (Act unlimited); off always.",
+            args: [ownChatArg, ("on", "boolean", "On or off.")], required: ["on"]),
+        Tool(
             name: "kore_lower_mode", command: "chat.mode",
             description: "Lower a chat's mode, to one kore_options marks allowed: this chat (Act limited), or another it reaches (Act unlimited). Only the user raises a mode.",
             args: [ownChatArg, ("to", "string", "The mode's id or label.")], required: ["to"]),
@@ -246,7 +250,7 @@ package enum AgentTools {
     /// answer, where the dot shows (a box only passes them on).
     package static let remindCommands = ["chat.remind", "chat.unremind"]
 
-    package static let ownCommands = ["chat.options", "chat.rename", "chat.model", "chat.effort", "chat.fast", "chat.mode", "chat.compact", "chat.autocompact"]
+    package static let ownCommands = ["chat.options", "chat.rename", "chat.model", "chat.effort", "chat.fast", "chat.planallow", "chat.mode", "chat.compact", "chat.autocompact"]
 
     /// A tier's name as the user sees it, from its wire id (`watch`, `own`, `drive`, `device`, `full`, `off`).
     package static func tierName(_ id: String) -> String {

@@ -150,7 +150,7 @@ extension AgentChannelTests {
             Call(tool: "kore_history", args: [:]), Call(tool: "kore_history", args: ["folder": "{own}"]),
             Call(tool: "kore_options", args: [:]), Call(tool: "kore_rename", args: ["to": "p-{tier}-{side}"]),
             Call(tool: "kore_set_model", args: ["to": "no-such-model"]), Call(tool: "kore_set_effort", args: ["to": "high"]),
-            Call(tool: "kore_set_fast", args: ["on": true]), Call(tool: "kore_lower_mode", args: ["to": "{mode}"]), Call(tool: "kore_compact", args: [:]),
+            Call(tool: "kore_set_fast", args: ["on": true]), Call(tool: "kore_set_plan_allow", args: ["on": true]), Call(tool: "kore_lower_mode", args: ["to": "{mode}"]), Call(tool: "kore_compact", args: [:]),
             Call(tool: "kore_set_compact", args: ["point": 50]),
             Call(tool: "kore_wait", args: ["chat": "{target}"]), Call(tool: "kore_stop", args: ["chat": "{target}"]),
             Call(tool: "kore_show_tab", args: ["chat": "{target}"]), Call(tool: "kore_answer", args: ["chat": "{target}", "card": "no-card"]),

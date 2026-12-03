@@ -825,6 +825,9 @@ package final class CodexTranslator {
             if !critical, let prefix = a.proposedAmendment { ask.alwaysRule = prefix.joined(separator: " ") + " *" }
             let network = a.params["networkApprovalContext"].map { $0 != .null } ?? false
             ask.tool = network ? "commandExecution.network" : "commandExecution"
+            // Its line and folder: what Allow commands in Plan's rails read (`PlanAllowRails`).
+            ask.command = line
+            ask.cwd = a.cwd ?? folder.path
             return ask
         case .fileChange:
             let changes = a.itemId.flatMap { itemChanges[$0] } ?? []

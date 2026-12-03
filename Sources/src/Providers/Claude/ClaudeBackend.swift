@@ -1260,8 +1260,9 @@ package final class ClaudeBackend: ChatBackend {
     package static func decision(_ decision: Decision, for request: PermissionRequest, in folder: URL) -> PermissionDecision {
         switch decision {
         case .allow: .allow
-        // A person-only ask keeps the kind its card showed (`ClaudeTranslator.alwaysRule`).
-        case .allowAlways where request.personOnly:
+        // A person-only ask keeps the kind its card showed (`ClaudeTranslator.alwaysRule`), and so
+        // does one Auto's rails stopped while planning (`PlanAllowRails`).
+        case .allowAlways where request.personOnly || railed(request, in: folder):
             ClaudeTranslator.alwaysRule(request, in: folder).map { .allowRule($0) } ?? .allow
         case .allowAlways: .allowAlways
         case .deny: .deny(message: ClaudeTranslator.deniedCall)
@@ -1270,6 +1271,12 @@ package final class ClaudeBackend: ChatBackend {
         case .approvePlan(let autoAcceptEdits): autoAcceptEdits ? .allowSettingMode("acceptEdits") : .allow
         case .keepPlanning: .deny(message: "The user wants to keep planning. Ask what to change.")
         }
+    }
+
+    /// A Bash call Auto's rails stop (`PlanAllowRails.railed`).
+    static func railed(_ request: PermissionRequest, in folder: URL) -> Bool {
+        guard request.toolName == "Bash", let command = request.input["command"]?.string else { return false }
+        return PlanAllowRails.railed(command, cwd: folder.path)
     }
 
     package func setMode(_ id: String) async throws {

@@ -364,9 +364,12 @@ package enum LinkPolicy {
                 if let mode = settings.mode, (levels[mode] ?? .danger) > (control == .full ? raiseTop(fullAccess) : leavePlanMaxLevel) {
                     return .deny(.raiseMode, "A new chat can't start in that mode from here.")
                 }
-                // What only a full grant sets on a chat: an Arsenal tier on, its login, commands
-                // allowed in Plan.
-                if control != .full, settings.arsenal != nil || settings.login != nil || settings.planAllow == true {
+                // What only a full grant sets on a chat: an Arsenal tier on, its login; commands
+                // allowed in Plan, as a raise to Auto (`mayAllowInPlan`).
+                if control != .full, settings.arsenal != nil || settings.login != nil {
+                    return .deny(.deniedControl, "That needs a grant with full control.")
+                }
+                if settings.planAllow == true, !mayAllowInPlan(control: control, fullAccess: fullAccess) {
                     return .deny(.deniedControl, "That needs a grant with full control.")
                 }
             }
@@ -481,9 +484,10 @@ package enum LinkPolicy {
             if (args.tier ?? "off") != "off", case .deny(let code, let message) = full() { return .deny(code, message) }
             return check(kind, args, chat, control: .full)
         case .chatSetPlanAllow:
-            // Off lowers; on lets the chat allow every command while planning: full grants only.
+            // Off lowers; on ranks like Auto (commands allowed on Auto's rails, `PlanAllowRails`):
+            // as raising a mode to Auto.
             guard let on = args.on else { return .deny(.invalid, "Name the chat and on or off.") }
-            if on, case .deny(let code, let message) = full() { return .deny(code, message) }
+            if on, !mayAllowInPlan(control: control, fullAccess: fullAccess) { return .deny(.deniedControl, "That needs a grant with full control.") }
             return .allow
         case .authGh:
             return full()
@@ -634,6 +638,12 @@ package enum LinkPolicy {
         guard let provider = Registry.provider(id) else { return nil }
         if let own = provider.modes.first(where: { $0.id == mode }), (ModeLevel(rawValue: own.level) ?? .danger) <= leavePlanMaxLevel { return own.id }
         return provider.modes[0].id
+    }
+
+    /// Allow commands in Plan on: it ranks like Auto (`PlanAllowRails`), so a link turns it on
+    /// where it may raise a chat's mode to Auto: with full control.
+    package static func mayAllowInPlan(control: LinkControlLevel, fullAccess: Bool) -> Bool {
+        control == .full && ModeLevel.auto <= raiseTop(fullAccess)
     }
 
     /// The highest a full-control client may raise a mode: Auto, or Full access for a Mac with

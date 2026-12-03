@@ -911,6 +911,11 @@ package final class ClaudeTranslator {
             ask.cwd = folder.path
             ask.deleteGuard = deletes != nil
         }
+        // A shell call's line and folder: what Allow commands in Plan's rails read (`PlanAllowRails`).
+        if r.toolName == "Bash", ask.command == nil {
+            ask.command = r.input["command"]?.string
+            ask.cwd = folder.path
+        }
         // An MCP server's sign-in (`mcp__<server>__authenticate`).
         ask.signIn = r.toolName.hasPrefix("mcp__") && r.toolName.hasSuffix("__authenticate")
         ask.tool = r.toolName

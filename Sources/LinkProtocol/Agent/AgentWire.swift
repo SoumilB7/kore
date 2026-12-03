@@ -51,6 +51,8 @@ package struct AgentCommand: Sendable, Equatable {
     package static let model = Self(name: "chat.model", tier: .own)
     package static let effort = Self(name: "chat.effort", tier: .own)
     package static let fast = Self(name: "chat.fast", tier: .own)
+    /// "Allow commands in Plan" on or off: on ranks like Auto (`Chat.arsenalPlanAllow`).
+    package static let planAllow = Self(name: "chat.planallow", tier: .own)
     package static let mode = Self(name: "chat.mode", tier: .own)
     package static let compact = Self(name: "chat.compact", tier: .own)
     /// Its auto-compact point, as the context wheel sets it: 50, 60, 70, 80, 90 or off.
@@ -92,7 +94,7 @@ package struct AgentCommand: Sendable, Equatable {
     package static let arrange = Self(name: "tabs.arrange", tier: .own)
 
     package static let all: [Self] = [
-        whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, reminders, options, rename, model, effort, fast, mode, compact,
+        whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, reminders, options, rename, model, effort, fast, planAllow, mode, compact,
         autoCompact, remind, unremind, arrange, archive, unarchive, closeWindow, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
     ]
 
@@ -164,7 +166,7 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var archived: Bool?
     package var offset: Int?
     /// Own's: what to set (`chat.rename`'s name, `chat.model`'s model, `chat.effort`'s level,
-    /// `chat.mode`'s mode), and `chat.fast` on or off.
+    /// `chat.mode`'s mode), and `chat.fast` and `chat.planallow` on or off.
     package var to: String?
     package var on: Bool?
     /// `chat.autocompact`: the point, "50" to "90" or "off".
