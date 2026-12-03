@@ -106,17 +106,34 @@ struct DraftClipboard: Codable, Equatable, Sendable {
         board.writeObjects(items)
     }
 
-    static func read(from board: NSPasteboard) -> DraftClipboard? {
-        guard board.availableType(from: [type]) != nil,
-            let data = board.pasteboardItems?.lazy.compactMap({ $0.data(forType: type) }).first
-        else { return nil }
-        return try? PropertyListDecoder().decode(DraftClipboard.self, from: data)
+    /// A draft's bytes on `board`, nil when there's none: the board read, nothing decoded.
+    @MainActor static func data(on board: NSPasteboard) -> Data? {
+        guard board.availableType(from: [type]) != nil else { return nil }
+        return board.pasteboardItems?.lazy.compactMap({ $0.data(forType: type) }).first
+    }
+
+    /// The draft in `data` (its pictures' bytes with it, up to 32 MB each).
+    static func decode(_ data: Data) -> DraftClipboard? {
+        try? PropertyListDecoder().decode(DraftClipboard.self, from: data)
+    }
+
+    /// The draft on `board`, decoded where it's asked (the tests).
+    @MainActor static func read(from board: NSPasteboard) -> DraftClipboard? {
+        data(on: board).flatMap(decode)
+    }
+
+    /// ⌘V of a whole draft: the board read on the main actor, the draft decoded and its files
+    /// placed (`urls`) on Kore's I/O queue. Nil when the board holds no draft.
+    @MainActor static func pasting(from board: NSPasteboard) -> Task<(DraftClipboard, [URL])?, Never>? {
+        guard let data = data(on: board) else { return nil }
+        return Task { await FileBytes.off { decode(data).map { ($0, $0.urls()) } } }
     }
 
     static func isOn(_ board: NSPasteboard) -> Bool { board.availableType(from: [type]) != nil }
 
     /// The files to attach, in their order: each where it is, as Finder's copy would give it;
-    /// an image whose file has gone, its bytes in a new file of the same name.
+    /// an image whose file has gone, its bytes in a new file of the same name. Blocking: call
+    /// it off the main actor (`pasting`).
     func urls() -> [URL] {
         files.compactMap { file in
             var folder: ObjCBool = false

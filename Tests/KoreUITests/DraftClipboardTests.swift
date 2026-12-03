@@ -103,6 +103,32 @@ final class DraftClipboardTests {
         #expect(urls[1] == file)
     }
 
+    /// ⌘V of a draft whose 24 MB picture's file has gone: the main actor only reads the board;
+    /// the draft is decoded and the picture written again off it, in its place among the files.
+    @Test func aPastedDraftIsDecodedAndPlacedOffMain() async throws {
+        let (_, file, _, _) = try files()
+        let picture = folder.appendingPathComponent("Shot.png")
+        let bytes = Data(repeating: 0x5A, count: 24 << 20)
+        try bytes.write(to: picture)
+        await DraftClipboard.copy(provider: "claude", text: "see", command: nil, attachments: [picture, file].map(Attachment.init(url:)), to: board)?.value
+        try FileManager.default.removeItem(at: picture)
+
+        let start = ContinuousClock.now
+        let pasting = try #require(DraftClipboard.pasting(from: board))
+        let held = ContinuousClock.now - start
+        let (draft, urls) = try #require(await pasting.value)
+        let took = ContinuousClock.now - start
+        defer { try? FileManager.default.removeItem(at: urls[0].deletingLastPathComponent()) }
+        print("paste of a draft with a 24 MB gone picture: main \(held), whole \(took)")
+        #expect(draft.text == "see" && urls.count == 2 && urls[1] == file)
+        #expect(urls[0].lastPathComponent == "Shot.png" && urls[0].path != picture.path)
+        #expect(try Data(contentsOf: urls[0]) == bytes)
+        #expect(held < .milliseconds(15))
+        board.clearContents()
+        board.setString("just text", forType: .string)
+        #expect(DraftClipboard.pasting(from: board) == nil)
+    }
+
     /// Other apps get the text, the files and the picture.
     @Test func otherAppsGetTextFilesAndImages() async throws {
         let (image, file, _, bytes) = try files()

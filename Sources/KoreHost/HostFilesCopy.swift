@@ -43,7 +43,10 @@ extension HostFiles {
             ? folder + "/" + (LinkFiles.copyLanding(target.path) as NSString).lastPathComponent
             : folder + "/." + name + ".kore-" + String(UUID().uuidString.prefix(8)).lowercased()
         run.start(total: Self.tally(source.real).bytes)
-        guard Self.copyTree(source.real, temp, run: run, resume: resume) else {
+        // Each file opened from the served folder itself, a name at a time, as `fs.read` opens
+        // it: no folder above the source swapped for a link since it was checked leads out.
+        let names = beneath(source, .served) ?? (source.real, [])
+        guard Self.copyTree(source.real, temp, run: run, resume: resume, beneath: names) else {
             if !resume { try? FileManager.default.removeItem(atPath: temp) }
             if run.cancelled { return .refused(id, .invalid, "Cancelled.") }
             return .refused(id, .deniedPath, "Can't copy it there on this box.")
@@ -111,7 +114,8 @@ extension HostFiles {
     /// same link. False at the first thing that can't be made. `resume`: what a copy before left
     /// is kept: its folders, and its files with the source's size and time (their bytes counted
     /// on `run` as copied); anything else there is made again. `beneath`: `from` as names under
-    /// a folder (default: its own folder), what a file is opened through (`copyFile`).
+    /// a folder (default: its own folder; `copy` gives the served folder), what a file is
+    /// opened through (`copyFile`).
     static func copyTree(_ from: String, _ to: String, run: CopyRun, resume: Bool = false, beneath: (root: String, names: [String])? = nil) -> Bool {
         guard !run.cancelled else { return false }
         let beneath = beneath ?? ((from as NSString).deletingLastPathComponent, [(from as NSString).lastPathComponent])
