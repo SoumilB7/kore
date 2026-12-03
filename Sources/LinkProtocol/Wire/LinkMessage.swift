@@ -43,11 +43,15 @@ package enum LinkMessage: Sendable, Equatable {
         package var kind: String?
         /// 1.4 (a box): whether `gh` is signed in to github.com there.
         package var ghSignedIn: Bool?
-        package init(name: String, koreVersion: String, kind: String? = nil, ghSignedIn: Bool? = nil) {
+        /// 0.3.12 (a box, additive): the device whose unsigned build of kore-host runs there
+        /// (`host.update.push`); absent for a signed release.
+        package var unsignedBy: String?
+        package init(name: String, koreVersion: String, kind: String? = nil, ghSignedIn: Bool? = nil, unsignedBy: String? = nil) {
             self.name = name
             self.koreVersion = koreVersion
             self.kind = kind
             self.ghSignedIn = ghSignedIn
+            self.unsignedBy = unsignedBy
         }
     }
 

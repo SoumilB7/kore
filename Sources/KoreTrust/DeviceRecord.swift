@@ -61,6 +61,19 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
 
     package var tagged: Bool { !tags.isEmpty }
 
+    /// The most a device of `kind` may do on a box, whoever issued its record: a Mac runs, a phone
+    /// reads and asks, a box only reads.
+    package static func cap(_ kind: NodeKind) -> Ability {
+        switch kind {
+        case .mac: [.read, .ask, .run]
+        case .phone: [.read, .ask]
+        case .box: [.read]
+        }
+    }
+
+    /// Its abilities within its kind's cap: what a box lets it do.
+    package var allowed: Ability { abilities.effective.intersection(Self.cap(kind)) }
+
     /// Enrolled over SSH and not seen on the tailnet yet: no user, no tags, only `"ssh"`.
     package var sshOnly: Bool { userId == nil && tags.isEmpty && nodeKeys == [Binding.Route.sshNodeKey] }
 

@@ -194,7 +194,9 @@ git init -q $tmp/norepo && print 9.9.9 > $tmp/norepo/VERSION && git -C $tmp/nore
     && git -C $tmp/norepo -c user.name=t -c user.email=t@t commit -qm v
 rm -rf $kdir
 out=$(mac); code=$?
-check "a release without a signature builds from git, with one note" '(( code == 0 )) && [[ -d $kdir/.git && $out == *"v9.9.9 has no signature"* ]]'
+check "a release without a signature installs nothing (no unsigned fallback)" '(( code != 0 )) && [[ ! -e $kdir && $out == *"Couldn'"'"'t get v9.9.9'"'"'s signature"* ]]'
+out=$(mac KORE_FROM_GIT=1); code=$?
+check "  KORE_FROM_GIT=1 builds git's main on purpose, with one note" '(( code == 0 )) && [[ -d $kdir/.git && $out == *"KORE_FROM_GIT"* ]]'
 
 # macOS's /bin/bash 3.2 in a UTF-8 locale reads a character like "…" right after `$name` as part
 # of the name (set -u: "version…: unbound variable", 0.3.0's install line). Shipped scripts

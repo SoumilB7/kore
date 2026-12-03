@@ -330,7 +330,7 @@ func enroll(_ live: Live, _ admin: Admin) async -> Result<String, Why> {
         let bin = "~/.local/bin"
         let allowed = await admin.run("enroll", "allow this run's test Mac (korenet-live, pending since its dial) on the box", [
             "\(bin)/kore-host devices",
-            "\(bin)/kore-host devices allow \"$(\(bin)/kore-host devices | awk -F'\\t' '$1==\"pending\" && $3==\"korenet-live\" {print $2; exit}')\"",
+            "\(bin)/kore-host devices allow --owner \"$(\(bin)/kore-host devices | awk -F'\\t' '$1==\"pending\" && $3==\"korenet-live\" {print $2; exit}')\"",
             "echo devices=$(\(bin)/kore-host devices | grep -v '^pending' | grep -c korenet-live)",
         ])
         guard allowed.ok else { return .failure(Why(allowed.out)) }

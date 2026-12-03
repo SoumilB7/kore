@@ -11,7 +11,7 @@ package enum BoxSSH {
     /// The words before `--`: `program`, `options`, the alias's options, the route now. On the
     /// main actor the route comes from the status KoreNet last heard (no socket round trip).
     package static func head(_ alias: String, program: String = SSHTransport.ssh, options: [String]) -> [String] {
-        [program] + SSHGuard.check(alias, program: program, options: options) + options + (BoxAddress(alias)?.options ?? [])
+        [program] + SSHGuard.check(alias, program: program, options: options) + options + closed + (BoxAddress(alias)?.options ?? [])
             + (Self.route?(alias) ?? SSHTailnetRoute.options(for: alias))
     }
 
@@ -19,8 +19,13 @@ package enum BoxSSH {
     package static func head(_ alias: String, program: String = SSHTransport.ssh, options: [String]) async -> [String] {
         let set = Self.route.map { $0(alias) }
         let now = if let set { set } else { await SSHTailnetRoute.options(forAlias: alias) }
-        return [program] + SSHGuard.check(alias, program: program, options: options) + options + (BoxAddress(alias)?.options ?? []) + now
+        return [program] + SSHGuard.check(alias, program: program, options: options) + options + closed + (BoxAddress(alias)?.options ?? []) + now
     }
+
+    /// No agent and no port forwarding on any of Kore's links, whatever the user's ssh config says
+    /// for that host: a box's agents (the box's own user) could sign with the Mac's ssh-agent, or
+    /// reach the Mac's ports, while a link is up. On the command line, so it beats the config.
+    package static let closed = ["-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes"]
 
     /// Tests: the route each alias gets, in place of `SSHTailnetRoute`'s (nil: its).
     /// Read by every suite's ssh while one sets it, so it's locked; the route itself runs outside

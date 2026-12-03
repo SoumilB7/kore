@@ -127,6 +127,8 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     package var joinedAt: Date?
     /// Its kore-host update from this Mac: "Updating mybox…", then "updated to 0.3.1".
     package var update: String?
+    /// A pushed, unsigned kore-host build runs there: who pushed it.
+    package var unsigned: String?
     /// Kore's own tailnet there, as the box last said (`net.node`).
     package var own: NetNodeWire.Own?
     /// Claimed a moment ago: "Kore's tailnet on mybox · finish signing in…", then "Ready · …".
@@ -241,6 +243,8 @@ package struct BoxFacts: Equatable, Sendable {
     package var update: BoxUpdates.Work?
     /// Claimed from here a moment ago: its Kore's tailnet signing in (`BoxOwnFollow`).
     package var ownStep: String?
+    /// The device whose unsigned kore-host build runs there (its welcome's).
+    package var unsigned: String?
 
     package init(key: String, name: String) {
         self.key = key
@@ -325,6 +329,7 @@ extension DevicesPicture {
             row.identityChanged = box.entry?.identityChanged ?? false
             row.enrolled = box.entry?.enrolled ?? false
             row.update = updateLine(box)
+            row.unsigned = box.online ? box.unsigned : nil
             if net.on, let upgrade = box.upgrade {
                 row.upgrading = upgrade.working
                 row.upgradeNote = upgrade.note
@@ -521,6 +526,8 @@ package enum DevicesWords {
         case .connected: break
         }
         if let expiry = row.keyExpiry, expiry.timeIntervalSince(now) < DevicesPicture.expirySoon { return "key expires " + expiresIn(expiry, now: now) }
+        // A pushed build no release key signed: said until a release replaces it.
+        if row.kind == .box, let by = row.unsigned { return "unsigned build from \(by)" }
         // A box: the route its link is on now, as it moves ("Kore's tailnet", "SSH (mybox-cf)").
         if row.kind == .box { return route(row) }
         switch row.route {

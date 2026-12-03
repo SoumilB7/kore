@@ -30,6 +30,7 @@ extension HostDaemon {
             }
             client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: set.id, ok: true, rev: next.rev)))
             endRevoked()
+            dropRevokedBuild()
             // A device waiting here that the set allowed leaves the list: the owner Macs hear.
             if devices.pending() != waiting { pushPending() }
         } catch {

@@ -158,7 +158,7 @@ package final class MacNetDevices: PhoneDevices {
         let kind = device.kind ?? .phone
         guard kind != .mac else { return }
         var record = DeviceRecord(
-            id: id, name: MacNet.clean(device.name), kind: kind, abilities: kind == .phone ? [.read, .ask] : [.read, .ask, .run], identityKey: key,
+            id: id, name: MacNet.clean(device.name), kind: kind, abilities: DeviceRecord.cap(kind), identityKey: key,
             nodeKeys: [device.nodeKey], userId: device.userId, tags: device.tags, fqdn: device.fqdn, raiseKey: device.raiseKey, issuedBy: issuer,
             added: Date())
         if kind == .phone { record.model = record.name }

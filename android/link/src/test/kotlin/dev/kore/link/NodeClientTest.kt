@@ -808,6 +808,18 @@ class NodeClientTest {
         assertEquals(1, asked)
     }
 
+    @Test fun aBoxAskingForTheLogGetsNothing() = runTest {
+        val link = FakeLink(box(), { testScheduler.currentTime })
+        var reads = 0
+        val rig = Rig(this, listOf({ link }), device = box(), logs = { reads++; "x" })
+        rig.client.start()
+        runCurrent()
+        link.push(kotlinx.serialization.json.buildJsonObject { put("t", "logs.get"); put("id", "L1"); put("offset", 0) })
+        runCurrent()
+        assertTrue(link.sent.none { it.s("t") == "logs.chunk" })
+        assertEquals(0, reads)
+    }
+
     @Test fun aClientWithNoLogAnswersNothing() = runTest {
         val link = link()
         val rig = Rig(this, listOf({ link }))

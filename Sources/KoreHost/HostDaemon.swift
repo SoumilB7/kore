@@ -88,6 +88,8 @@ package final class HostDaemon {
     var updating: (id: String, client: LinkClient)?
     /// A Mac's update whose files come from the Mac (`from: mac`), while they arrive.
     var receiving: UpdateReceive?
+    /// `dropRevokedBuild` started its update (once per daemon: the release restarts it).
+    var droppingBuild = false
     /// The release file this box runs (tests name another).
     package var updateAsset = HostUpdate(target: URL(fileURLWithPath: "/")).asset
     /// Where a Mac's files land before `kore-host update --file` reads them.
@@ -276,6 +278,7 @@ package final class HostDaemon {
         sweepUploads()
         findCLIs()
         HostJournal.note("start", ["version": Self.version, "link": HostVersion.link, "pid": "\(getpid())", "chats": "\(chats.count)"])
+        dropRevokedBuild()
     }
 
     /// Stops: links are told `quit`, or `restart` when it's coming straight back (an update, or
@@ -844,31 +847,6 @@ package final class HostDaemon {
         on ? startNet() : stopNet()
     }
 
-    /// `kore-host devices logs <code>` asked for a phone's log (it writes `asks/phone-logs-<id>` and
-    /// signals SIGUSR1): each ask is read from that phone's live link and written to
-    /// `phone-logs/<id>.log`, or `phone-logs/<id>.none` when it isn't linked or didn't answer.
-    package func phoneLogAsks() {
-        let asks = paths.state.appendingPathComponent("asks", isDirectory: true)
-        let out = paths.state.appendingPathComponent("phone-logs", isDirectory: true)
-        let files = (try? FileManager.default.contentsOfDirectory(at: asks, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("phone-logs-") {
-            try? FileManager.default.removeItem(at: file)
-            guard let id = UUID(uuidString: String(file.lastPathComponent.dropFirst("phone-logs-".count))) else { continue }
-            let phone = connections.first { $0.proven && $0.deviceId == id }
-            Task { @MainActor in
-                let text = await phone?.phoneLogs()
-                try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-                let name = id.uuidString.lowercased()
-                if let text {
-                    try? Data(text.utf8).write(to: out.appendingPathComponent(name + ".log"), options: .atomic)
-                    HostJournal.note("phone-logs", ["device": name, "bytes": "\(text.utf8.count)"])
-                } else {
-                    try? Data().write(to: out.appendingPathComponent(name + ".none"))
-                }
-            }
-        }
-    }
-
     /// The CLI changed `config.json`'s `net` (it signals the daemon, SIGHUP): applied now.
     package func reloadNet() {
         config.net = HostConfig.load(paths.config).net
@@ -918,7 +896,9 @@ package final class HostDaemon {
         findCLIs()
         return LinkMessage.Welcome(
             proto: LinkVersion(major: LinkProto.major, minor: LinkProto.boxMinor), epoch: epoch,
-            host: .init(name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn), providers: HostMeta.providers(calls: control == .full, installed: installed),
+            host: .init(
+                name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
+                unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
             caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap] + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))

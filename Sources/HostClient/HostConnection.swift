@@ -86,6 +86,8 @@ package final class HostConnection {
     package private(set) var hostOlder = false
     /// kore-host's version on the box, as its welcome said.
     @ObservationIgnored package private(set) var hostVersion: String?
+    /// The device whose unsigned kore-host build runs on the box, as its welcome said.
+    package private(set) var hostUnsigned: String?
     /// The devices waiting at the box for an owner Mac's Allow (`devices.pending`), as it last
     /// said: what the Devices popup lists under Waiting.
     package private(set) var pendingDevices: [PendingDevice] = []
@@ -995,6 +997,7 @@ package final class HostConnection {
         case .welcome(let welcome):
             hostOlder = HostWire.older(welcome)
             hostVersion = welcome.host.koreVersion
+            hostUnsigned = welcome.host.unsignedBy
             boxMinor = welcome.proto.major == LinkProto.major ? welcome.proto.minor : 0
             providers = welcome.providers
             caps = welcome.caps

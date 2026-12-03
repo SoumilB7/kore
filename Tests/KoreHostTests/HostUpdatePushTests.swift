@@ -166,7 +166,7 @@ struct HostUpdatePushTests {
         let served = try await serve(dialled, id: "p1", build, sha: sha) { !spawned.isEmpty }
         #expect(served == 2)
         #expect(dialled.decoded(UpdateWire.Get.self).filter { $0.t == UpdateWire.get }.allSatisfy { $0.name == name })
-        #expect(spawned == [["update", "--unsigned", inbox.appendingPathComponent(name).path, "--want", "99.0.0", "--sha256", sha, "--by", "Soumil's MacBook Air", "--commit", String(repeating: "c", count: 40)]])
+        #expect(spawned == [["update", "--unsigned", inbox.appendingPathComponent(name).path, "--want", "99.0.0", "--sha256", sha, "--by", "Soumil's MacBook Air", "--commit", String(repeating: "c", count: 40), "--device", mac.id.uuidString.lowercased()]])
         #expect(landed == build)
         try await dialled.until { results(dialled).count == 2 }
         #expect(results(dialled).map(\.outcome) == [.started, .failed])

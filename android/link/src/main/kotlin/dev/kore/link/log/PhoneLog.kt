@@ -11,7 +11,7 @@ import java.time.format.DateTimeFormatter
  * and times, never a message's, a title's or a file's text. A value shaped like a token is
  * redacted. One file a day (UTC), `<yyyy-MM-dd>.log` in [dir]; [TTL_MS] of them are kept (pruned
  * on start and once a day while the app runs), each capped at [FILE_MAX] bytes and all of them at
- * [ALL_MAX], so it never piles up. A Mac or box the phone is linked to asks for it (`logs.get`)
+ * [ALL_MAX], so it never piles up. The phone's Mac asks for it (`logs.get`; a box gets nothing)
  * to debug the phone without adb.
  *
  *   2026-11-17T10:41:03.118Z info link node=7f3a91c2 state=up ms=412

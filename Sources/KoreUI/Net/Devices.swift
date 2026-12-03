@@ -240,6 +240,7 @@ package final class Devices {
         facts.pending = connection?.pendingDevices ?? facts.entry?.pending ?? []
         facts.upgrade = upgrades?.facts(key)
         facts.update = BoxUpdates.shared.work[connection?.alias ?? key]
+        facts.unsigned = connection?.hostUnsigned
         return facts
     }
 

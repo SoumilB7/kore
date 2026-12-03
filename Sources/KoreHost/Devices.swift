@@ -94,14 +94,8 @@ package struct DeviceStore: Sendable {
     /// A Mac owns this box: an owner Mac record is held.
     package var claimed: Bool { all().contains { $0.kind == .mac && $0.owner } }
 
-    /// The abilities a device kind gets when it's allowed here (fixed by kind in v1).
-    package static func abilities(_ kind: NodeKind) -> Ability {
-        switch kind {
-        case .mac: [.read, .ask, .run]
-        case .phone: [.read, .ask]
-        case .box: [.read]
-        }
-    }
+    /// The abilities a device kind gets when it's allowed here (fixed by kind in v1): its cap.
+    package static func abilities(_ kind: NodeKind) -> Ability { DeviceRecord.cap(kind) }
 
     // MARK: Pending
 
@@ -176,6 +170,8 @@ package struct DeviceStore: Sendable {
     package enum StoreError: Error, Equatable, CustomStringConvertible {
         case noSuch(String)
         case noKey(String)
+        /// It never said what kind of device it is.
+        case noKind(String)
         /// What was typed, and each device it could be ("0009 a0e9 Pixel 9").
         case ambiguous(String, [String])
 
@@ -183,6 +179,7 @@ package struct DeviceStore: Sendable {
             switch self {
             case .noSuch(let what): "no device or pending device \(what)"
             case .noKey(let what): "\(what) hasn't said who it is yet: it needs to connect once more (from Kore's Add device)"
+            case .noKind(let what): "\(what) hasn't said what kind of device it is, so it isn't allowed"
             case .ambiguous(let what, let matches): "\(what) names more than one device: " + matches.joined(separator: ", ") + " · type more of its code"
             }
         }
@@ -193,10 +190,11 @@ package struct DeviceStore: Sendable {
         (device.map(DeviceRecord.code).map { $0 + " " } ?? "") + name
     }
 
-    /// The pending device `code` or id names, made a record: its abilities by kind, a Mac an
-    /// owner (whoever runs this is the box's owner).
+    /// The pending device `code` or id names, made a record: its abilities by kind, never an owner
+    /// (a Mac owns a box by claiming it: `kore-host join`) unless `owner`, the box user's own
+    /// `--owner` for a Mac.
     @discardableResult
-    package func allow(_ which: String, at now: Date) throws -> DeviceRecord {
+    package func allow(_ which: String, owner: Bool = false, at now: Date) throws -> DeviceRecord {
         let list = pending()
         let digits = DeviceRecord.codePrefix(which)
         let id = UUID(uuidString: which)
@@ -208,7 +206,7 @@ package struct DeviceStore: Sendable {
         }
         guard let entry = matches.first else { throw StoreError.noSuch(which) }
         guard matches.count == 1 else { throw StoreError.ambiguous(which, matches.map { Self.line($0.device, $0.name) }) }
-        let record = try Self.record(from: entry, at: now)
+        let record = try Self.record(from: entry, owner: owner, at: now)
         try book.update { devices in
             devices.removeAll { $0.id == record.id }
             devices.append(record)
@@ -217,14 +215,16 @@ package struct DeviceStore: Sendable {
         return record
     }
 
-    /// A record for an allowed pending device.
-    package static func record(from entry: PendingDevice, owner: Bool? = nil, at now: Date) throws -> DeviceRecord {
+    /// A record for an allowed pending device: its abilities by the kind it said, never an owner
+    /// unless `owner` (a claim). A device that named no kind isn't allowed: its kind is its own
+    /// word, and nothing it leaves out becomes a Mac.
+    package static func record(from entry: PendingDevice, owner: Bool = false, at now: Date) throws -> DeviceRecord {
         guard let device = entry.device, let key = entry.identityKey else { throw StoreError.noKey(entry.name) }
-        let kind = entry.kind ?? .mac
+        guard let kind = entry.kind else { throw StoreError.noKind(entry.name) }
         var abilities = abilities(kind)
         if !entry.tags.isEmpty { abilities = abilities.effective.intersection(AppCap.taggedCap) }
         let record = DeviceRecord(
-            id: device, name: entry.name, kind: kind, abilities: abilities, owner: owner ?? (kind == .mac && entry.tags.isEmpty), identityKey: key,
+            id: device, name: entry.name, kind: kind, abilities: abilities, owner: owner && kind == .mac && entry.tags.isEmpty, identityKey: key,
             nodeKeys: [entry.nodeKey], userId: entry.tags.isEmpty ? entry.userId : nil, tags: entry.tags, fqdn: entry.fqdn, raiseKey: entry.raiseKey,
             added: now, lastSeen: now)
         try record.validate()
@@ -272,7 +272,7 @@ package struct DeviceStore: Sendable {
         // an owner Mac: a set without one would leave nobody able to change it.
         let capped = records.map { record -> DeviceRecord in
             var record = record
-            record.abilities = record.abilities.effective.intersection(Self.abilities(record.kind).effective)
+            record.abilities = record.allowed
             return record
         }
         guard capped.contains(where: { $0.kind == .mac && $0.owner }) else { throw TrustError.refused("a set without an owner Mac") }
@@ -285,7 +285,7 @@ package struct DeviceStore: Sendable {
     package func merge(records: [DeviceRecord], from peer: VerifiedPeer) throws -> DeviceBook.Contents {
         let capped = records.map { record -> DeviceRecord in
             var record = record
-            record.abilities = record.abilities.effective.intersection(Self.abilities(record.kind).effective)
+            record.abilities = record.allowed
             return record
         }
         let next = try book.applyIssued(capped, from: peer)

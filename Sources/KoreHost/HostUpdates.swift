@@ -221,11 +221,27 @@ extension HostDaemon {
             let file = updateInbox.appendingPathComponent(at.names[0]).path
             let arguments = ["update", "--unsigned", file, "--want", push.version, "--sha256", sha, "--by", at.by]
                 + (push.commit.map { ["--commit", $0] } ?? []) + (push.downgrade ? ["--downgrade"] : [])
+                + (client.deviceId.map { ["--device", $0.uuidString.lowercased()] } ?? [])
             guard runUpdate(arguments, id: at.id, client: client, online: false) else { return fail("couldn't start kore-host update") }
             return
         }
         let asset = updateInbox.appendingPathComponent(updateAsset).path
         guard runUpdate(["update", "--file", asset, "--by", at.by], id: at.id, client: client, online: false) else { return fail("couldn't start kore-host update") }
+    }
+
+    /// The unsigned build running here (`host.update.push`) when the device that pushed it is no
+    /// longer in the book (removed on a Mac, or here): the latest signed release goes in its place,
+    /// now (`update --force --now`), once per daemon. Checked at start and after each book change.
+    /// The build itself does this, so it holds for an honest build only: what a hostile one does
+    /// can't be checked from inside it, and the owner's Devices shows "unsigned build" meanwhile.
+    package func dropRevokedBuild() {
+        guard droppingBuild == false, updating == nil, receiving == nil else { return }
+        let state = UpdateState.load(paths)
+        guard state.unsignedBy(current: Self.version) != nil, let id = state.pushed?.device.flatMap(UUID.init(uuidString:)) else { return }
+        guard (try? devices.book.record(id)) == nil, (try? devices.book.read()) != nil else { return }
+        droppingBuild = true
+        HostJournal.audit("unsigned dropped", ["device": id.uuidString.lowercased(), "by": state.pushed?.by, "build": Self.version])
+        _ = updateSpawn(["update", "--force", "--now", "--by", "a release (\(state.pushed?.by ?? "its Mac") was removed)"], paths.runtime.appendingPathComponent("update.out"))
     }
 
     /// A link gone: the files it was sending stop.

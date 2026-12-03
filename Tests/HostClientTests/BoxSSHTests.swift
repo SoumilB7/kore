@@ -27,7 +27,7 @@ struct BoxSSHTests {
         try await routed {
             let box = try #require(SyncBox.ssh(Self.alias))
             // ssh, Kore's options, then the route, then `--` and the alias.
-            #expect(box.ssh == ["/usr/bin/ssh"] + SyncBox.sshOptions + Self.route)
+            #expect(box.ssh == ["/usr/bin/ssh"] + SyncBox.sshOptions + BoxSSH.closed + Self.route)
             #expect(box.shellArgv("true").suffix(3) == ["--", Self.alias, "sh -c 'true' sh"])
             #expect(box.shellArgv("true").contains(Self.route[3]))
             #expect(box.masterArgv(socket: "/s").contains(Self.route[3]))
@@ -39,16 +39,18 @@ struct BoxSSHTests {
             #expect(held.ssh.suffix(4) == ["-o", "ControlMaster=no", "-o", "ControlPath=/sock"] && held.ssh.contains(Self.route[1]))
             let key = box.channelKey
             BoxSSH.route = { _ in [] }
-            #expect(box.ssh == ["/usr/bin/ssh"] + SyncBox.sshOptions && box.channelKey == key)
+            #expect(box.ssh == ["/usr/bin/ssh"] + SyncBox.sshOptions + BoxSSH.closed && box.channelKey == key)
         }
     }
 
     @Test func theAttachSetUpAndKeyScanGoOnTheRouteToo() async {
         await routed {
             let attach = SSHTransport.arguments(alias: Self.alias, grant: "mac")
+            // RC6 (LS2-2): the long-lived link forwards no agent and no ports.
+            #expect(attach.contains("ForwardAgent=no") && attach.contains("ClearAllForwardings=yes"))
             #expect(attach.starts(with: ["-T"]) && attach.contains(Self.route[3]) && attach.suffix(5) == [Self.alias, SSHTransport.defaultCommand, "attach", "--as", "mac"])
             let ran = await BoxSSH.argv(Self.alias, program: "/bin/ssh", options: ["-T"], ["sh -s"])
-            #expect(ran == ["/bin/ssh", "-T"] + Self.route + ["--", Self.alias, "sh -s"])
+            #expect(ran == ["/bin/ssh", "-T"] + BoxSSH.closed + Self.route + ["--", Self.alias, "sh -s"])
             // A typed destination: its user and port before the route, its host after `--`.
             #expect(await BoxSSH.argv("me@box.lan:2222", options: [], ["x"]).suffix(3) == ["--", "box.lan", "x"])
         }
@@ -69,6 +71,8 @@ struct BoxSSHTests {
             let words = try String(contentsOf: said, encoding: .utf8).split(separator: "\n").map(String.init)
             #expect(words.contains(Self.route[3]), "\(words)")
             #expect(words.contains("HostName=100.87.122.76"))
+            // RC6: no agent or port forwarding, whatever the user's config says for the host.
+            #expect(words.contains("ForwardAgent=no") && words.contains("ClearAllForwardings=yes"))
         }
     }
 

@@ -94,8 +94,9 @@ class NodeClient(
     private val onDirectory: (List<Device>) -> Unit = {},
     machineRandom: kotlin.random.Random = kotlin.random.Random.Default,
     /**
-     * The phone's own log, for a Mac or box that asks (`logs.get`, 1.13): every node this phone
-     * links to is the owner's. Null: this client answers nothing. [onLogsAsked] runs once per ask.
+     * The phone's own log, for its Mac when it asks (`logs.get`, 1.13): a box asking gets nothing
+     * (0.3.12, LSX-6: one compromised box mustn't learn the phone's other devices). Null: this
+     * client answers nothing. [onLogsAsked] runs once per ask.
      */
     private val logs: (() -> String)? = null,
     private val onLogsAsked: () -> Unit = {},
@@ -753,6 +754,7 @@ class NodeClient(
      * as `logs.chunk {id, offset, total, text}`. The first piece reads the log and says so on screen.
      */
     private fun answerLogs(message: JsonObject) {
+        if (deviceFlow.value.kind != dev.kore.link.trust.NodeKind.MAC) return
         val read = logs ?: return
         val link = session ?: return
         val id = message.str("id")?.takeIf { it.length <= 64 } ?: return
