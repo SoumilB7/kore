@@ -85,9 +85,17 @@ package struct NetEnvironment: @unchecked Sendable {
     /// `kore-tailnet`: built without Go, or not a signed release): the hover's words.
     package static let noHelper = "This copy of Kore has no tailnet of its own"
 
+    /// Kept out of Time Machine: Kore's secrets (the identity key or its enclave blob, the
+    /// tailnet's state key) and the tailnet's own state.
+    package static func backupExcluded(support: URL) -> [URL] {
+        [FileSecrets.folder(support: support), support.appendingPathComponent("net/tailnet", isDirectory: true)]
+    }
+
     /// The Mac's own: LocalAPI discovery, `Contents/Helpers/kore-tailnet`, Kore's secrets files, ssh.
     package static func standard(defaults: UserDefaults = .standard) -> NetEnvironment {
         let support = NodeMigration.standardRoot()
+        // The identity, the tailnet's state key and its sealed state never go into a backup.
+        for folder in backupExcluded(support: support) { BackupExclusion.exclude(folder) }
         return NetEnvironment(
             installed: { installedTailscale(LocalAPIClient()) },
             sidecar: { key in
