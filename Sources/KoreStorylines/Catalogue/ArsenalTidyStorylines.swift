@@ -32,7 +32,7 @@ private func arsenalCast(_ story: StoryContext, directory: URL, codex: Bool) thr
 
 /// A chat's short id, as an agent reads it.
 @MainActor
-private func short(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+private func short(_ chat: Chat) -> String { chat.shortID }
 
 /// The chat in the window with that short id.
 @MainActor

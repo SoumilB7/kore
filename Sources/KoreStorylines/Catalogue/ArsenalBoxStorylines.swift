@@ -42,7 +42,7 @@ private final class BoxMade: @unchecked Sendable {
 /// The box chat's tab in the box window, by its short id.
 @MainActor
 private func boxChat(_ box: ScriptedDriveBox, _ short: String) -> Chat? {
-    (try? box.workspace())?.tabs.compactMap(\.chat).first { String($0.id.uuidString.prefix(8)).lowercased() == short }
+    (try? box.workspace())?.tabs.compactMap(\.chat).first { $0.shortID == short }
 }
 
 /// kore_new_chat's answer: ok, the new chat's ids kept, its model said ("model haiku").

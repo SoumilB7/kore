@@ -91,7 +91,7 @@ struct ArsenalAutoAskTests {
             await reached(backend)
             #expect(backend.answered == person.answered, "\(tier): the same answer as Run once")
             #expect(chat.approvals.pending.isEmpty)
-            let short = String(agent.id.uuidString.prefix(8)).lowercased()
+            let short = agent.shortID
             #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text == "Arsenal · ran once “sudo reboot” · by \(short)" })
             chat.close()
         }
@@ -148,7 +148,7 @@ struct ArsenalAutoAskTests {
         await reached(backend)
         #expect(backend.answered == ["r-ask allowAlways"] && backend.answered == person.answered)
         #expect(chat.alwaysAllowed == theirs.alwaysAllowed)
-        let short = String(agent.id.uuidString.prefix(8)).lowercased()
+        let short = agent.shortID
         #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text == "Arsenal · always allowed “sudo apt install …” · by \(short)" })
         // The rule the CLI keeps in the project's local settings: the card's, from the same request.
         let payload = PermissionDecision.allowRule(try #require(ask.alwaysRule)).payload(

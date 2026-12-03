@@ -31,7 +31,7 @@ final class ArsenalClose: ChatStoryline {
         @MainActor func run(_ story: StoryContext) async throws {
             let past = story.stash(Past.self) { Past() }
             let fill = { (text: String) in
-                text.replacingOccurrences(of: "{session}", with: String(past.session.prefix(8))).replacingOccurrences(of: "{short}", with: past.short)
+                text.replacingOccurrences(of: "{session}", with: ShortID.of(past.session)).replacingOccurrences(of: "{short}", with: past.short)
             }
             let check = self.check
             var step = KoreAs(arguments.map(fill), .chat("a"), what, input: mcp.isEmpty ? nil : mcp.map(fill).joined(separator: "\n") + "\n") { status, out, _ in
@@ -95,7 +95,7 @@ final class ArsenalClose: ChatStoryline {
             AsA(arguments: ["open", "{session}"], what: "opens b") { status, out, _ in status == 0 && out.contains("Opened") },
             Do("the opened chat's short id") { story in
                 let shown = try story.activeChat()
-                story.stash(Past.self) { Past() }.short = String(shown.id.uuidString.prefix(8)).lowercased()
+                story.stash(Past.self) { Past() }.short = shown.shortID
             },
             Self.close("plans", "by its title: refused, with its id") { text, error, past in
                 error && text.contains("never a title") && text.contains(past.short)
@@ -106,7 +106,7 @@ final class ArsenalClose: ChatStoryline {
             },
             AsA(arguments: ["close", "."], what: "itself: refused") { status, out, _ in status == 1 && out.contains("never closes itself") },
             Self.close("{short}", "by its short id: closed") { text, error, past in
-                !error && text.contains("Closed “plans”") && text.contains("kore open \(past.session.prefix(8).lowercased())")
+                !error && text.contains("Closed “plans”") && text.contains("kore open \(ShortID.of(past.session))")
             },
             Expect("gone from the tabs") { story in
                 let session = story.stash(Past.self) { Past() }.session
@@ -114,7 +114,7 @@ final class ArsenalClose: ChatStoryline {
             },
             Reread(),
             AsA(arguments: ["history"], what: "back in History, not open") { status, out, past in
-                let line = out.split(separator: "\n").first { $0.contains(past.session.prefix(8)) }
+                let line = out.split(separator: "\n").first { $0.contains(ShortID.of(past.session)) }
                 return status == 0 && line != nil && line?.contains("(open)") == false
             },
             AsA(arguments: ["close", "{short}"], what: "closed already: no such chat") { status, out, _ in status == 1 && out.contains("No open chat has the id") },
@@ -189,7 +189,7 @@ final class ArsenalCloseTimeOrdered: ChatStoryline {
             Expect("their sessions start the same", found: { story in "\(names.map { (try? AgentCast.of(story).chat($0).sessionId) ?? nil })" }) { story in
                 let sessions = try names.map { try AgentCast.of(story).chat($0).sessionId ?? "" }
                 story.stash(Closed.self) { Closed() }.sessions = sessions
-                return Set(sessions.map { $0.prefix(8) }).count == 1 && Set(sessions).count == 3 && sessions.allSatisfy(ShortID.isTimeOrdered)
+                return Set(sessions.map { $0.prefix(8) }).count == 1 && Set(sessions).count == 3 && sessions.allSatisfy(ShortID.isTimeOrdered)  // the old start, on purpose
             },
         ]
         for (n, name) in names.enumerated() {
@@ -205,12 +205,12 @@ final class ArsenalCloseTimeOrdered: ChatStoryline {
         steps += [
             Expect("three short ids, each its own, none their shared start", found: { story in "\(story.stash(Closed.self) { Closed() }.shorts)" }) { story in
                 let closed = story.stash(Closed.self) { Closed() }
-                let start = String(closed.sessions[0].prefix(8))
+                let start = String(closed.sessions[0].prefix(8))  // the old start, on purpose
                 return Set(closed.shorts).count == 3 && !closed.shorts.contains(start)
                     && zip(closed.shorts, closed.sessions).allSatisfy { ShortID.names($0, $1) }
             },
             Reread(),
-            AsA(what: "open by their shared start: refused, the three listed", arguments: { _, closed in ["open", String(closed.sessions[0].prefix(8))] }) { status, out, closed in
+            AsA(what: "open by their shared start: refused, the three listed", arguments: { _, closed in ["open", String(closed.sessions[0].prefix(8))] }) { status, out, closed in  // the old start, on purpose
                 status != 0 && closed.shorts.allSatisfy { out.contains($0) }
             },
         ]

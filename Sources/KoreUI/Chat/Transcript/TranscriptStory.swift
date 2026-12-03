@@ -150,7 +150,7 @@ extension StoryTranscript {
         guard let view = selection.responder else { return "no responder" }
         let p = view.convert(point, from: nil)
         let frames = selection.slots.values.flatMap(\.values).map(\.frame)
-        let ys = frames.map { "\(Int($0.minY))–\(Int($0.maxY))" }.prefix(8)
+        let ys = frames.map { "\(Int($0.minY))–\(Int($0.maxY))" }.prefix(8)  // not a short id
         return "point \(Int(p.x)),\(Int(p.y)) in \(frames.count) texts, e.g. \(ys.joined(separator: " "))"
     }
 

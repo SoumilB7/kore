@@ -17,7 +17,7 @@ final class ArsenalHelperRule: ChatStoryline {
     }
 
     @MainActor private static func helper(_ story: StoryContext, _ short: String) -> Chat? {
-        story.app.workspace?.tabs.compactMap(\.chat).first { String($0.id.uuidString.prefix(8)).lowercased() == short }
+        story.app.workspace?.tabs.compactMap(\.chat).first { $0.shortID == short }
     }
 
     override func steps() -> [any Step] {

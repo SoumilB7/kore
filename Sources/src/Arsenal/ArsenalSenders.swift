@@ -52,7 +52,7 @@ extension Chat {
     /// This chat as a message's sender, now.
     package var asSender: MessageSender {
         MessageSender(
-            kind: .chat, key: arsenalSenderKey, name: Self.senderName(title), short: String(id.uuidString.prefix(8)).lowercased(),
+            kind: .chat, key: arsenalSenderKey, name: Self.senderName(title), short: shortID,
             device: Self.boxAlias(self))
     }
 

@@ -114,4 +114,29 @@ struct ShortIDTests {
         }
         #expect(AgentRefs.resolveID(String(ids[0].prefix(8)), chats: chats) == .ambiguous(ids))
     }
+
+    /// One helper makes every short id (Verifier via Kore-main, 2026-12-03): a first-8 cut written
+    /// inline anywhere in Sources fails here. A random token (`UUID().uuidString`) is fine; any other
+    /// `prefix(8)` that isn't an id says so on its line (`// not a short id`, or `old start` where
+    /// a storyline types the old form on purpose).
+    @Test func noShortIdIsCutInlineOutsideTheHelper() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let walk = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        var inline: [String] = []
+        var read = 0
+        for case let file as URL in walk where file.pathExtension == "swift" && file.lastPathComponent != "ShortID.swift" {
+            read += 1
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for (n, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                guard line.contains("prefix(8)") || line.contains("prefix(ShortID.length)") else { continue }
+                if line.trimmingCharacters(in: .whitespaces).hasPrefix("//") { continue }
+                if line.contains("UUID().uuidString") || line.contains("not a short id") || line.contains("old start") { continue }
+                inline.append("\(file.path.replacingOccurrences(of: sources.path + "/", with: "")):\(n + 1)")
+            }
+        }
+        #expect(read > 100, "Sources not found at \(sources.path)")
+        #expect(inline.isEmpty, "short ids cut inline, use ShortID.of / Chat.shortID: \(inline)")
+    }
 }

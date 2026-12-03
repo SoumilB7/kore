@@ -26,7 +26,7 @@ final class ArsenalArchiveHelper: ChatStoryline {
         @MainActor func run(_ story: StoryContext) async throws { await story.app.workspace?.storyRefreshHistory() }
     }
 
-    @MainActor private static func short(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+    @MainActor private static func short(_ chat: Chat) -> String { chat.shortID }
 
     @MainActor private static func tab(_ story: StoryContext, _ short: String) -> Chat? {
         story.app.workspace?.tabs.compactMap(\.chat).first { Self.short($0) == short }
@@ -95,7 +95,7 @@ final class ArsenalArchiveHelper: ChatStoryline {
             },
             Snapshot("helper-archived"),
             // Put back: in History, not opened.
-            ArsenalTabGroups.MCP(what: "put the helper back", lines: { [ArsenalReach.call(2, "kore_unarchive", #"{"chat":"\#(archived.session.prefix(8))"}"#)] }) { replies, _ in
+            ArsenalTabGroups.MCP(what: "put the helper back", lines: { [ArsenalReach.call(2, "kore_unarchive", #"{"chat":"\#(ShortID.of(archived.session))"}"#)] }) { replies, _ in
                 let said = ArsenalReach.text(replies[2])
                 guard !said.error, said.text.contains("is back in History") else { throw StoryFailure.expectation("kore_unarchive said: \(said.text)") }
                 return true

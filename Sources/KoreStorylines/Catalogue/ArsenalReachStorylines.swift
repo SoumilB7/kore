@@ -132,7 +132,7 @@ final class ArsenalReach: ChatStoryline {
                 let notes = ScriptedWorld.shared.backend(session: a.sessionId)?.log.compactMap { call -> String? in
                     if case .note(let note) = call { note } else { nil }
                 } ?? []
-                return notes.count == 1 && notes[0].hasPrefix("Kore note: Arsenal is now Act unlimited for this chat (\(String(a.id.uuidString.prefix(8)).lowercased()))")
+                return notes.count == 1 && notes[0].hasPrefix("Kore note: Arsenal is now Act unlimited for this chat (\(a.shortID))")
             },
 
             // A model by a loose name, as the CLI lists it.

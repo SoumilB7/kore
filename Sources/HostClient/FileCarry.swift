@@ -536,7 +536,7 @@ package final class FileCarry {
     }
 
     private var alias: String { folder.alias ?? items.lazy.compactMap(\.source.alias).first ?? "mac" }
-    private var shortId: String { String(id.uuidString.prefix(8)).lowercased() }
+    private var shortId: String { String(id.uuidString.prefix(8)).lowercased() }  // not a short id
 
     /// A box-to-box carry's bytes on this Mac between its legs: beside its checkpoint, or in a
     /// temporary folder when it has none.

@@ -30,9 +30,8 @@ extension Workspace {
     package static func showSender(_ sender: MessageSender) -> Bool {
         let windows = openWindows()
         let chats = windows.flatMap { window in window.tabs.compactMap { $0.agent == nil ? $0.chat : nil }.map { (window, $0) } }
-        let short = { (chat: Chat) in String(chat.id.uuidString.prefix(8)).lowercased() }
-        guard let (window, chat) = chats.first(where: { $0.1.arsenalSenderKey == sender.key || $0.1.id.uuidString == sender.key })
-            ?? chats.first(where: { short($0.1) == sender.short })
+                guard let (window, chat) = chats.first(where: { $0.1.arsenalSenderKey == sender.key || $0.1.id.uuidString == sender.key })
+            ?? chats.first(where: { $0.1.shortID == sender.short })
             ?? chats.first(where: { Chat.senderName($0.1.title) == sender.name })
         else { return false }
         guard window.arsenalShow(chat) else { return false }

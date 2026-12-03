@@ -10,7 +10,7 @@ struct TextPoint: Equatable, CustomStringConvertible {
     var path: [Int]
     var offset: Int
 
-    var description: String { "\(entry.uuidString.prefix(8))\(path)@\(offset)" }
+    var description: String { "\(entry.uuidString.prefix(8))\(path)@\(offset)" }  // not a short id
 }
 
 /// What a selection runs over: rows by entry, in order (a chat's transcript, a Markdown file's

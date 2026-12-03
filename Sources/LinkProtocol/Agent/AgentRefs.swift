@@ -56,7 +56,8 @@ package enum AgentRefs {
         if lower == "." { return .itself }
         guard !lower.isEmpty else { return .none }
         if let exact = chats.first(where: { $0.id.lowercased() == lower }) { return .chat(exact.id) }
-        let short = chats.filter { ShortID.of($0.id) == lower || $0.id.prefix(ShortID.length).lowercased() == lower || ShortID.names(lower, $0.id) && lower.count >= ShortID.length }
+        // Its short id, or the first 8 an older Kore showed: both `ShortID.names` it.
+        let short = lower.count >= ShortID.length ? chats.filter { ShortID.names(lower, $0.id) } : []
         if short.count == 1 { return .chat(short[0].id) }
         if short.count > 1 { return .ambiguous(short.map(\.id)) }
         let titled = chats.filter { $0.title.lowercased().contains(lower) }

@@ -67,7 +67,7 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
     /// The 8 hex digits people compare by eye (`kore-host join`, the claim card): the id's first
     /// eight, shown as two groups of four.
     package static func code(_ id: UUID) -> String {
-        let hex = String(id.uuidString.lowercased().prefix(8))
+        let hex = String(id.uuidString.lowercased().prefix(8))  // not a short id
         return hex.prefix(4) + " " + hex.suffix(4)
     }
 

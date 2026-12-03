@@ -606,7 +606,7 @@ package final class ScriptedBackend: ChatBackend {
                 let block = ToolID.make()
                 var rest = Substring(says)
                 while !rest.isEmpty, !interrupted, !closed {
-                    sink.yield(.text(block, .answer, String(rest.prefix(8)), agent: .sub(id)))
+                    sink.yield(.text(block, .answer, String(rest.prefix(8)), agent: .sub(id)))  // not a short id
                     rest = rest.dropFirst(8)
                     await pace(text: true)
                 }

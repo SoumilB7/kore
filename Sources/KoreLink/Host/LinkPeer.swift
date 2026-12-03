@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import KoreUI
@@ -265,7 +266,7 @@ final class LinkPeer {
                 UILog.event(
                     "link-arsenal",
                     [
-                        "chat": kind == .arsenalStopAll ? "all" : String((args.chatId ?? "").prefix(8)),
+                        "chat": kind == .arsenalStopAll ? "all" : ShortID.of(args.chatId ?? ""),
                         "tier": kind == .arsenalStopAll ? "off" : args.tier, "by": self.who, "code": outcome.code?.rawValue ?? "ok",
                     ])
             }

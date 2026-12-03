@@ -39,7 +39,7 @@ final class AgentCast: StoryFinishing {
     }
 
     func id(_ role: String) throws -> String { try chat(role).id.uuidString }
-    func short(_ role: String) throws -> String { String(try id(role).prefix(8)).lowercased() }
+    func short(_ role: String) throws -> String { ShortID.of(try id(role)) }
 
     /// `{a}` → chat a's short id, `{a.id}` → its id, `{a.title}` → its title, `{sock}` → the socket.
     func fill(_ text: String) throws -> String {
@@ -48,7 +48,7 @@ final class AgentCast: StoryFinishing {
         for (role, chat) in chats {
             out = out.replacingOccurrences(of: "{\(role).id}", with: chat.id.uuidString)
             out = out.replacingOccurrences(of: "{\(role).title}", with: chat.title)
-            out = out.replacingOccurrences(of: "{\(role)}", with: String(chat.id.uuidString.prefix(8)).lowercased())
+            out = out.replacingOccurrences(of: "{\(role)}", with: chat.shortID)
         }
         return out
     }
@@ -828,7 +828,7 @@ final class AgentWhoamiLive: Storyline {
             Expect("the answer names this chat, watching", found: { story in
                 (story.app.chat?.rows ?? []).last?.text ?? "no answer"
             }) { story in
-                let short = String(try story.activeChat().id.uuidString.prefix(8)).lowercased()
+                let short = try story.activeChat().shortID
                 return (story.app.chat?.rows ?? []).contains { $0.kind != "user" && $0.text.contains("chat \(short)") && $0.text.contains("watch") }
             },
             Do("off again") { story in
@@ -1687,7 +1687,7 @@ final class AgentQuitPath: ChatStoryline {
             },
             Expect("the socket") { _ in AgentChannel.current != nil },
             Do("tell the script") { story in
-                let short = String(try story.activeChat().id.uuidString.prefix(8)).lowercased()
+                let short = try story.activeChat().shortID
                 try "\(getpid()) \(short)\n".write(to: directory.appendingPathComponent("ready"), atomically: true, encoding: .utf8)
             },
             EndOnceFollowed(directory: directory, quits: quits),

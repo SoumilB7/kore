@@ -25,7 +25,7 @@ private func messagesCast(_ story: StoryContext, directory: URL, codex: Bool) th
 }
 
 @MainActor
-private func short(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+private func short(_ chat: Chat) -> String { chat.shortID }
 
 /// The open chat with that short id, in any window.
 @MainActor

@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreLink
 import KoreUI
@@ -22,7 +23,7 @@ final class ArsenalOpen: ChatStoryline {
         var timeout: Duration? { .seconds(20) }
 
         @MainActor func run(_ story: StoryContext) async throws {
-            let session = String(story.stash(Past.self) { Past() }.session.prefix(8))
+            let session = ShortID.of(story.stash(Past.self) { Past() }.session)
             let check = self.check
             try await KoreAs(arguments.map { $0.replacingOccurrences(of: "{session}", with: session) }, .chat("a"), what) { status, out, _ in
                 check(status, out, session)
@@ -113,7 +114,7 @@ final class ArsenalSendWake: ChatStoryline {
         @MainActor func run(_ story: StoryContext) async throws {
             let full = story.stash(Past.self) { Past() }.session
             let check = self.check
-            let filled = arguments.map { $0.replacingOccurrences(of: "{full}", with: full).replacingOccurrences(of: "{session}", with: String(full.prefix(8))) }
+            let filled = arguments.map { $0.replacingOccurrences(of: "{full}", with: full).replacingOccurrences(of: "{session}", with: ShortID.of(full)) }
             try await KoreAs(filled, .chat("a"), what) { status, out, _ in
                 check(status, out)
             }.run(story)

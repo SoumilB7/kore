@@ -31,7 +31,7 @@ extension AgentChannelTests {
         func rig() async throws -> (Rig, Archived, () -> Void) {
             let rig = try Rig([Self.login, Self.button, Self.refunds])
             let archived = Archived()
-            StorylineSeams.setArchived = { provider, id, on in archived.calls.append("\(provider) \(id.prefix(8)) \(on)") }
+            StorylineSeams.setArchived = { provider, id, on in archived.calls.append("\(provider) \(ShortID.of(id)) \(on)") }
             let saved = ArsenalWindows.front
             ArsenalWindows.front = { _ in }
             await rig.home.refresh()
@@ -138,27 +138,27 @@ extension AgentChannelTests {
             defer { done() }
             AgentGrants.set(.own, chat: rig.caller.id.uuidString)
             // A past chat no tab has: Act unlimited's.
-            let past = try await call(rig, "chat.archive", ["chat": String(Self.button.id.prefix(8))])
+            let past = try await call(rig, "chat.archive", ["chat": ShortID.of(Self.button.id)])
             #expect(!past.ok && past.message == Chat.archiveLimitedLine, "\(past)")
-            let back = try await call(rig, "chat.unarchive", ["chat": String(Self.refunds.id.prefix(8))])
+            let back = try await call(rig, "chat.unarchive", ["chat": ShortID.of(Self.refunds.id)])
             #expect(!back.ok && back.message == Chat.unarchiveLimitedLine, "\(back)")
             // What it archived itself it puts back: in History, not opened.
             AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
             let helper = try await opened(rig, Self.login)
             AgentGrants.set(.own, chat: rig.caller.id.uuidString)
             #expect(try await call(rig, "chat.archive", ["chat": AgentReads.short(helper.id.uuidString)]).ok)
-            let undone = try await call(rig, "chat.unarchive", ["chat": String(Self.login.id.prefix(8))])
+            let undone = try await call(rig, "chat.unarchive", ["chat": ShortID.of(Self.login.id)])
             #expect(undone.ok && undone.message == "“Fix the login page” is back in History. kore open 5e55f00d opens it.", "\(undone)")
             #expect(row(rig, Self.login)?.archived == false && !rig.tabs.contains { $0.listedId == Self.login.id })
             // Act unlimited: any, by id.
             AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
-            let archivedPast = try await call(rig, "chat.archive", ["chat": String(Self.button.id.prefix(8))])
+            let archivedPast = try await call(rig, "chat.archive", ["chat": ShortID.of(Self.button.id)])
             #expect(archivedPast.ok && row(rig, Self.button)?.archived == true, "\(archivedPast)")
-            let again = try await call(rig, "chat.archive", ["chat": String(Self.button.id.prefix(8))])
+            let again = try await call(rig, "chat.archive", ["chat": ShortID.of(Self.button.id)])
             #expect(!again.ok && again.message == "It's archived already.", "\(again)")
-            let theirs = try await call(rig, "chat.unarchive", ["chat": String(Self.refunds.id.prefix(8))])
+            let theirs = try await call(rig, "chat.unarchive", ["chat": ShortID.of(Self.refunds.id)])
             #expect(theirs.ok && row(rig, Self.refunds)?.archived == false, "\(theirs)")
-            #expect(archived.calls == ["claude 5e55f00d true", "claude 5e55f00d false", "claude 7a8b9c0d true", "codex 019a2b3c false"], "\(archived.calls)")
+            #expect(archived.calls == ["claude 5e55f00d true", "claude 5e55f00d false", "claude 7a8b9c0d true", "codex 000000a4 false"], "\(archived.calls)")
             let none = try await call(rig, "chat.archive", ["chat": "zzzzzzzz"])
             #expect(!none.ok && none.code == "no_chat", "\(none)")
         }

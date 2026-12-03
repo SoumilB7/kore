@@ -174,9 +174,9 @@ extension Chat {
         if Self.sentAny(senders, caller: caller) {
             return .failure(.init("This chat sent one of the held messages: only you or another chat lets them in."))
         }
-        let short = String(caller.id.uuidString.prefix(8)).lowercased()
+        let short = caller.shortID
         answerHeld(card, allow: true, by: short)
-        Self.heldLetIn(String(id.uuidString.prefix(8)).lowercased(), short, senders.count)
+        Self.heldLetIn(shortID, short, senders.count)
         return .success("Let in.")
     }
 
@@ -220,7 +220,7 @@ extension Chat {
                 return .failure(.init("Only a chat at \(Self.approvalFloorLabel) or above allows another's commands: this one is \(caller?.controls.activeMode.label ?? "outside Kore")."))
             }
             answer(card, .allow)
-            note("Arsenal · allowed “\(card.title)” · by \(String(caller.id.uuidString.prefix(8)).lowercased())")
+            note("Arsenal · allowed “\(card.title)” · by \(caller.shortID)")
             return .success("Allowed once.")
         }
         guard !card.questions.isEmpty else { return .failure(.init("Only you approve this. An agent may deny it.")) }
@@ -285,7 +285,7 @@ extension Chat {
         if card.command == nil, ["Bash", "commandExecution"].contains(card.tool ?? "") {
             return .failure(.init("Only you run this: the card doesn't say its command, so Kore can't check it."))
         }
-        let short = String(caller.id.uuidString.prefix(8)).lowercased()
+        let short = caller.shortID
         if always {
             guard card.canAlwaysAllow, let rule = card.alwaysRule else {
                 return .failure(.init(card.alwaysAllowNote ?? "This card has no Always allow: run it once."))

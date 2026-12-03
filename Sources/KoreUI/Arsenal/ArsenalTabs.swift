@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import src
@@ -62,7 +63,7 @@ extension Workspace {
     static let arsenalNameMax = 60
 
     /// A chat's short id, as the agent channel gives it.
-    static func arsenalShort(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+    static func arsenalShort(_ chat: Chat) -> String { chat.shortID }
 
     /// A tab's id for an agent: its chat's short id, else `t` and the start of its own.
     func arsenalTabID(_ tab: ChatTab) -> String {
@@ -85,7 +86,7 @@ extension Workspace {
         let groups = tabGroups.groups.compactMap { group -> ArsenalWindowView.Group? in
             let ids = shown.filter { tabGroups.member[$0.id] == group.id }.map(arsenalTabID)
             guard !ids.isEmpty else { return nil }
-            return .init(name: arsenalGroupName(group), by: group.madeBy.map { String($0.prefix(8)).lowercased() } ?? "user", folded: group.folded, tabs: ids)
+            return .init(name: arsenalGroupName(group), by: group.madeBy.map(ShortID.of) ?? "user", folded: group.folded, tabs: ids)
         }
         let front = shown.contains { $0.id == activeID } ? arsenalTabID(activeTab) : nil
         return ArsenalWindowView(name: windowName, selected: front, tabs: shown.map(arsenalTabID), groups: groups, other: other)

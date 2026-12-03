@@ -1,3 +1,5 @@
+import Foundation
+
 /// A chat's short id, as Kore prints it and takes it back (`kore open`, `kore archive --undo`,
 /// close and archive answers, kore_history). Most ids are random from their first letter, so their
 /// first 8 tell them apart. A UUIDv7 (Codex's thread ids) starts with the millisecond it was made,
@@ -19,6 +21,9 @@ package enum ShortID {
 
     /// Its short id: a UUIDv7's last 8 hex letters, any other id's first 8.
     package static func of(_ id: String) -> String { of(id, length: length) }
+
+    /// A Kore id's short id (a chat's, a tab group maker's): the same rules.
+    package static func of(_ id: UUID) -> String { of(id.uuidString) }
 
     /// Its short id, lengthened until no id in `others` has the same (its own id among them is fine).
     package static func of(_ id: String, among others: some Sequence<String>) -> String {

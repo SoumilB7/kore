@@ -63,7 +63,7 @@ package struct DeviceCardInfo: Equatable, Sendable {
     /// "7F3A 91C2": the device id's first 8 hex digits, in two groups to compare by eye.
     package var code: String? {
         guard let device else { return nil }
-        let hex = device.uuidString.replacingOccurrences(of: "-", with: "").prefix(8).uppercased()
+        let hex = device.uuidString.replacingOccurrences(of: "-", with: "").prefix(8).uppercased()  // not a short id
         return String(hex.prefix(4)) + " " + String(hex.suffix(4))
     }
 

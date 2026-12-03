@@ -244,7 +244,7 @@ extension Chat {
         Task { @MainActor [self] in
             // A Codex chat's plan is a switch over its permissions.
             if plan { setPlanMode(true) } else { setMode(mode.id, remember: false) }
-            note("Arsenal · mode \(mode.label)" + (caller.map { " · by \(String($0.id.uuidString.prefix(8)).lowercased())" } ?? ""))
+            note("Arsenal · mode \(mode.label)" + (caller.map { " · by \($0.shortID)" } ?? ""))
         }
         let ends = provider == .codex && !plan && mode.id != CodexModes.fullAccess && arsenal != nil && !services.onBox
         return .success(ends ? "Mode \(mode.label). Kore access ends with it: Codex's sandbox blocks it there." : "Mode \(mode.label).")

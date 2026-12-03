@@ -265,7 +265,7 @@ struct TranscriptTimeline: View, Equatable {
                 if ScrollLog.on {
                     let was = geometry.value
                     let top = new[1] + new[3]
-                    let anchor = widthHold.anchor(at: top).map { "\($0.id.prefix(8))@\(ScrollLog.n($0.y))" } ?? "-"
+                    let anchor = widthHold.anchor(at: top).map { "\($0.id.prefix(8))@\(ScrollLog.n($0.y))" } ?? "-"  // not a short id
                     ScrollLog.write(
                         "geo",
                         "h=\(ScrollLog.n(new[0])) dh=\(ScrollLog.d(new[0] - was.height)) off=\(ScrollLog.n(new[1])) doff=\(ScrollLog.d(new[1] - was.offset)) "
