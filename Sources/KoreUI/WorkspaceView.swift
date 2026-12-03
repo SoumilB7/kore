@@ -1598,10 +1598,15 @@ private struct TabMark: View {
                     status: running ? .running : (info.status == .running ? .stopped : info.status),
                     background: info.background, place: .tab)
                     .storyMark(story.part(running ? .working : .done))
+            } else if !running, tab.agent == nil, chat.interruptedForResources {
+                // Kore's resource guard ended its runaway command: the chat's line says which.
+                TabWarning()
+                    .tip(TabStopTip.of(chat) ?? "")
+                    .storyMark(story.part(.stoppedForResources))
             } else if !running, tab.agent == nil, chat.interruptedByAccount {
                 // Its work stopped for an account switch or sign-out: worth a look.
                 TabWarning()
-                    .tip("Stopped by an account change")
+                    .tip(TabStopTip.of(chat) ?? "")
                     .storyMark(story.part(.stoppedForAccount))
             } else if running, tab.agent == nil, chat.isBusy || chat.isWaitingForNetwork, chat.connection.stuck {
                 // Offline or stalled: nothing to spin for (the chat's row says which).
@@ -2035,5 +2040,14 @@ enum TabMenu {
         if !paste.isEmpty { items += paste + [.rule] }
         items.append(OptionItem("Close \(n) Tabs") { workspace.requestClose(many) })
         return items
+    }
+}
+
+/// The tip on a chat tab's ⚠ after Kore stopped its work (storylines read it too).
+@MainActor package enum TabStopTip {
+    package static func of(_ chat: Chat) -> String? {
+        if chat.interruptedForResources { return GuardLines.tabTip }
+        if chat.interruptedByAccount { return "Stopped by an account change" }
+        return nil
     }
 }

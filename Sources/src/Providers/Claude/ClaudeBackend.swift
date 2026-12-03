@@ -161,6 +161,7 @@ package final class ClaudeBackend: ChatBackend {
         launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardFiles: options.guardFiles)
         hookOn = launch.askHook
         if let environment = options.environment { launch.environment.merge(try environment()) { $1 } }
+        launch.environment.merge(options.guardVariables) { $1 }
         if let fork {
             launch.extraArgs += ["--fork-session", "--resume-session-at", fork.at]
             // The new session takes the id Kore lists the fork under (`KoreForks`) before it exists.

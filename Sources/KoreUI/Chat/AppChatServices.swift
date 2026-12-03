@@ -33,6 +33,7 @@ final class AppChatServices: ChatServices {
     func register(_ chat: Chat) {
         AccountStore.shared.register(chat)
         StayAwake.register(chat)
+        ResourceGuardApp.register(chat)
         chat.ownPopups()
         // Once it's in its window and its mode is restored: its Arsenal tier from before, if kept.
         Task { @MainActor [weak chat] in

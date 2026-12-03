@@ -187,6 +187,10 @@ package struct BackendOptions {
     /// The MCP server that goes with the pass: nil for the Mac's own (`KoreReach.mac`); a box's
     /// chat gets kore-host's (`ChatServices.agentServer`).
     package var agentServer: KoreReach.Server?
+    /// The variables naming its chat to Kore's resource guard (`GuardOwner.chatVariable`): every
+    /// process the CLI starts inherits them, so the guard can end a runaway command and stop only
+    /// that chat's turn.
+    package var guardVariables: [String: String] = [:]
     /// Variables the CLI starts with, read at each start, so a relaunch takes a change
     /// (`Chat.launchEnvironment`).
     package var environment: (@MainActor () throws -> [String: String])?

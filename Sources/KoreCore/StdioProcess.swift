@@ -117,6 +117,7 @@ package final class StdioProcess: @unchecked Sendable {
             Self.running.remove(key)
             ChildReaper.shared.forget(process.processIdentifier)
             AgentPasses.shared.ended(process.processIdentifier)
+            GuardRoots.shared.ended(process.processIdentifier)
             exitSink.yield(process.terminationStatus)
             exitSink.finish()
         }
@@ -130,6 +131,10 @@ package final class StdioProcess: @unchecked Sendable {
         }
         ChildReaper.shared.watch(process.processIdentifier)
         AgentPasses.shared.started(process.processIdentifier, environment: environment)
+        #if canImport(Darwin)
+        // A chat's CLI (`GuardOwner.chatVariable`): the resource guard's root for what it starts.
+        GuardRoots.shared.started(process.processIdentifier, environment: environment, start: GuardDarwin.start(process.processIdentifier))
+        #endif
 
         Task {
             var lines = LineSplitter()

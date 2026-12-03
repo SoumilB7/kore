@@ -51,6 +51,7 @@ package struct StoryID: Hashable, Sendable, CustomStringConvertible {
         case needsYou = "needsyou"
         /// A chat tab whose work an account switch or sign-out stopped: ⚠ until its next send.
         case stoppedForAccount
+        case stoppedForResources
         /// A list row's stand-in for the pointer entering it; there while it's lit; a popup
         /// button's keyboard focus ring.
         case hover, lit, focus

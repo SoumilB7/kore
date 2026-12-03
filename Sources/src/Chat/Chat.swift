@@ -227,6 +227,10 @@ package final class Chat: Identifiable {
     package private(set) var accountRestartPending = false
     /// An account switch or sign-out stopped its work: its tab shows ⚠ until the next send.
     package private(set) var interruptedByAccount = false
+    /// Kore's resource guard ended a command of its own (the Mac was about to run out of memory):
+    /// its tab shows ⚠ until the next send, which tells the model (`guardNote`).
+    package private(set) var interruptedForResources = false
+    @ObservationIgnored private var guardNote: String?
 
     private func currentWork(_ epoch: UInt64) -> Bool { engine.currentWork(epoch) }
     /// The turn running now, and when it began: a failure is the sleep's when the Mac slept since.
@@ -704,6 +708,7 @@ package final class Chat: Identifiable {
             options.guardFiles = isHelper
             options.fastMode = launchFastMode
             options.environment = launchEnvironment
+            options.guardVariables = GuardOwner.chat(id.uuidString).variables
             options.started = { [weak self] in self?.noteActive() }
             if services.agentTools {
                 options.agentPass = agentPass
@@ -734,6 +739,20 @@ package final class Chat: Identifiable {
     /// included), or a send queued. Resume after a close offers the chats that had it
     /// (`Workspace.work(of:)`); an idle CLI never rests while its chat has it.
     package var hasLiveWork: Bool { hasWork || (!closed && queuedCount > 0) }
+
+    /// Kore's resource guard ended `command`, which this chat started, because the Mac was about to
+    /// run out of memory: the turn stops (so the model doesn't start it again at once), the chat
+    /// says why in one line, its tab shows ⚠, and the model reads `modelNote` with the next message.
+    package func stopForResources(line: String, modelNote: String) {
+        cancelContinue()
+        interruptedForResources = true
+        guardNote = modelNote
+        if isBusy || waitingForNetwork { stop() }
+        dispatch(.notice("⚠ " + line, isError: true))
+    }
+
+    /// A quiet line from the guard: the Mac is short of memory and this chat's work is growing.
+    package func noteResources(_ line: String) { dispatch(.notice(line)) }
 
     /// Its login is going (a sign-out) or moving (a switch): the turn, the background agents
     /// and the commands stop, and the CLI starts again as the new login once they have.
@@ -1350,6 +1369,7 @@ package final class Chat: Identifiable {
             return
         }
         interruptedByAccount = false
+        interruptedForResources = false
         relaunchIfDue()
         let epoch = workEpoch
         if networkObserver == nil { watchNetwork() }
@@ -1416,6 +1436,11 @@ package final class Chat: Identifiable {
                 // Arsenal changed since the agent was last told: this message carries a line saying so,
                 // with the message's own note after it.
                 var notes = note.map { [$0] } ?? []
+                // Kore's guard ended a command of this chat's: the model hears it once, first.
+                if let guardNote = self.guardNote {
+                    notes.insert(guardNote, at: 0)
+                    self.guardNote = nil
+                }
                 if services.agentTools, arsenal != arsenalTold {
                     arsenalTold = arsenal
                     notes.insert(KoreReach.note(tier: arsenal?.title, chat: self.shortID), at: 0)

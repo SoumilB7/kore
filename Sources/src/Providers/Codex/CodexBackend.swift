@@ -120,7 +120,8 @@ package final class CodexBackend: ChatBackend {
                 cwd: options.folder, model: options.model, effort: options.effort,
                 permissions: CodexSession.Permissions(rawValue: options.mode) ?? .askForApproval,
                 plan: options.planMode, resume: resume, forkAt: forkAt, developerInstructions: instructions,
-                environment: options.agentPass.map { KoreReach.variables(pass: $0, server: options.agentServer ?? KoreReach.mac) } ?? [:])
+                environment: (options.agentPass.map { KoreReach.variables(pass: $0, server: options.agentServer ?? KoreReach.mac) } ?? [:])
+                    .merging(options.guardVariables) { $1 })
             if options.agentPass != nil {
                 // Kore's own tools for the agent (`KoreReach`).
                 let server = options.agentServer ?? KoreReach.mac
