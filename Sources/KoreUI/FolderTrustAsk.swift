@@ -40,7 +40,7 @@ extension Workspace {
         let name = folder.lastPathComponent
         let question = AskQuestion(
             title: "Trust “\(name)”?",
-            detail: "Its own settings can run commands: Claude Code hooks and MCP servers, and Python environments as notebook kernels. Restricted keeps them off; chats still work.",
+            detail: "Its own settings can run commands: Claude Code and Codex hooks and MCP servers, and Python environments as notebook kernels. Restricted keeps them off; chats still work.",
             choices: [AskChoice("Restricted", .cancel), AskChoice("Trust", .accent)],
             preferred: 1, key: "trust")
         let answer = await KoreAsk.shared.ask(question, in: window)
@@ -105,7 +105,7 @@ struct TrustCue: View {
             }
             .buttonStyle(.plain)
             .onHover { hovered.value = $0 }
-            .tip("This folder's own settings are off: Claude Code hooks and MCP servers, its Python environments")
+            .tip("This folder's own settings are off: Claude Code and Codex hooks and MCP servers, its Python environments")
             .storyID(StoryID.Titlebar.trust)
             .layoutPriority(-1)
         }

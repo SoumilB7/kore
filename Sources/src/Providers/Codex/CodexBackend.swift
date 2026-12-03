@@ -122,6 +122,8 @@ package final class CodexBackend: ChatBackend {
                 plan: options.planMode, resume: resume, forkAt: forkAt, developerInstructions: instructions,
                 environment: (options.agentPass.map { KoreReach.variables(pass: $0, server: options.agentServer ?? KoreReach.mac) } ?? [:])
                     .merging(options.guardVariables) { $1 })
+            // A restricted folder's own Codex config stays off (`FolderTrust`).
+            launch.untrusted = options.restricted?() ?? false
             if options.agentPass != nil {
                 // Kore's own tools for the agent (`KoreReach`).
                 let server = options.agentServer ?? KoreReach.mac

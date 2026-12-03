@@ -5,7 +5,8 @@ import Observation
 /// Folder trust (the owner, 2026-12-03, from the file audit's M3 and M4): asked once, the first
 /// time a folder opens in Kore. A restricted folder's chats still work, but what the folder itself
 /// says to run stays off: Claude's project and local settings (their hooks, status line, key
-/// helper, and the MCP servers `.mcp.json` names) and its Python environments as notebook kernels.
+/// helper, and the MCP servers `.mcp.json` names), its Codex `.codex` config (hooks and MCP servers
+/// among it) and its Python environments as notebook kernels.
 /// Kore keeps the answers in its own record (0600), never in the CLIs' homes. A box's folders are
 /// decided on the Mac and kept here by box; the box keeps a copy its own launches read
 /// (`folder.trust`).

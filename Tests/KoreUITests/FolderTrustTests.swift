@@ -94,6 +94,15 @@ struct FolderTrustTests {
         #expect(ClaudeBackend.trustArguments(restricted: false).isEmpty)
     }
 
+    @Test func aRestrictedCodexThreadTrustsNoProjectAboveIt() {
+        // Seen on codex-cli 0.170.0 in a temp CODEX_HOME: the folder's `.codex` layer used
+        // without it, not with it, also under a trusted repo root.
+        let config = CodexSession.untrustedProjects(URL(fileURLWithPath: "/u/repo/sub/"))
+        let projects = config["projects"]?.object ?? [:]
+        #expect(Set(projects.keys) == ["/u/repo/sub", "/u/repo", "/u", "/"])
+        #expect(projects.values.allSatisfy { $0["trust_level"]?.string == "untrusted" })
+    }
+
     @Test func aRestrictedFoldersOwnPythonIsntRunToLookForAKernel() async throws {
         let root = try Self.scratch()
         defer { try? FileManager.default.removeItem(at: root) }

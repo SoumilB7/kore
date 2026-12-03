@@ -60,6 +60,9 @@ public actor CodexSession {
         /// `codex app-server`'s own arguments (`-c` overrides, `KoreReach`) and the front of its PATH.
         public var serverArguments: [String] = []
         public var pathFirst: String?
+        /// The folder's own Codex config stays off (Kore's folder trust, restricted): each thread
+        /// is opened with `untrustedProjects(cwd)` as its config.
+        public var untrusted = false
 
         public init(
             cwd: URL,
@@ -580,6 +583,23 @@ public actor CodexSession {
         get async { (await server.processId, await server.processEnd, await server.closeAsked) }
     }
 
+    /// A thread's config that keeps the folder's own Codex config off (its `.codex` layer: config,
+    /// hooks, MCP servers), whatever the user's config.toml trusts. Codex takes a project's trust
+    /// from the folder or the repo root holding it, so the folder and every folder above it are
+    /// named untrusted. Seen on codex-cli 0.170.0 in a temp CODEX_HOME: a trusted folder's
+    /// `.codex/config.toml` model was used without it and not with it, in the folder and in a
+    /// trusted repo's subfolder; the same override on `codex app-server -c` didn't.
+    public static func untrustedProjects(_ folder: URL) -> JSONValue {
+        var path = folder.standardizedFileURL.path
+        var projects: [String: JSONValue] = [:]
+        while true {
+            projects[path] = ["trust_level": "untrusted"]
+            guard path != "/", !path.isEmpty else { break }
+            path = (path as NSString).deletingLastPathComponent
+        }
+        return ["projects": .object(projects)]
+    }
+
     // MARK: - Wiring
 
     private func openThread(page limit: Int?) async throws -> (turns: [JSONValue], earlier: String?)? {
@@ -591,6 +611,7 @@ public actor CodexSession {
         ]
         if let model = options.model { params["model"] = .string(model) }
         if let instructions = options.developerInstructions { params["developerInstructions"] = .string(instructions) }
+        if options.untrusted { params["config"] = Self.untrustedProjects(options.cwd) }
 
         let result: JSONValue
         var page: (turns: [JSONValue], earlier: String?)?
