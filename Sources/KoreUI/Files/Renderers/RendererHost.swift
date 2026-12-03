@@ -84,6 +84,7 @@ struct RendererHost<Fallback: View>: View {
             },
             readNear: Self.boxReader(document, in: workspace))
         context.document = document
+        context.askTrust = { [weak workspace] in await workspace?.askTrust(again: true) }
         context.follow = { [weak workspace] link, base in
             guard let workspace else { return }
             guard document.box != nil else { return workspace.follow(link, base: base, source: .document) }

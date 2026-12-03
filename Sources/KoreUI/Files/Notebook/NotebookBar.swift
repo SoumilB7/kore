@@ -109,6 +109,11 @@ private struct NotebookKernelChip: View {
     }
 
     private func toggle() {
+        if !editor.pickerOpen, editor.refusedRestricted(then: { [editor] in
+            editor.pickerOpen = true
+            editor.pickerPage = .kernels
+            Task { await editor.loadKernels() }
+        }) { return }
         editor.pickerOpen.toggle()
         if editor.pickerOpen {
             editor.pickerPage = .kernels
@@ -360,6 +365,34 @@ private struct NotebookServerForm: View {
 }
 
 // MARK: - The notice
+
+/// A restricted folder's notebook (`NotebookEditor.restricted`), once Run, Run All or the kernel
+/// picker was asked for: one line in the notice bar's place; "Trust to run" is the window's
+/// trust card.
+struct NotebookRestrictedLine: View {
+    let editor: NotebookEditor
+    @StateObject private var hovered = Local(false)
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            Text("This folder is restricted").foregroundStyle(Theme.secondary)
+            Text("·").foregroundStyle(Theme.tertiary)
+            Button { editor.trustToRun() } label: {
+                Text("Trust to run").foregroundStyle(hovered.value ? Theme.text : Theme.accent)
+            }
+            .buttonStyle(.plain)
+            .onHover { hovered.value = $0 }
+            .storyID(StoryID.Notebook.trustToRun, press: { editor.trustToRun() })
+            Spacer(minLength: Space.md)
+        }
+        .font(TextStyle.label)
+        .lineLimit(1)
+        .padding(.horizontal, Space.xl)
+        .frame(height: Size.Notebook.notice)
+        .overlay(alignment: .bottom) { Rule() }
+        .storyID(StoryID.Notebook.restricted)
+    }
+}
 
 /// The kernel died or couldn't start (design §4d): the renderer's notice bar, a red point, one
 /// line and Restart.

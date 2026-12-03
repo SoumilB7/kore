@@ -71,11 +71,14 @@ package final class JupyterEngine: NotebookEngine {
     }
 
     package func open(notebook path: URL, spec: String) async throws -> any KernelSession {
+        // A restricted folder's notebook runs nothing: no server, no kernel (`FolderTrust`; the
+        // notebook says so before it gets here).
+        if FolderTrust.shared.isRestricted(containing: path) { throw NotebookEngineError("This folder is restricted.") }
         life.opened()
         let server: JupyterServer
         do { server = try await startedServer() } catch { life.closed(); throw error }
         let sessionID: String, kernelID: String
-        do { (sessionID, kernelID) = try await server.api.createSession(path: server.sessionPath(for: path, restricted: FolderTrust.shared.isRestricted(containing: path)), kernel: spec) } catch { life.closed(); throw error }
+        do { (sessionID, kernelID) = try await server.api.createSession(path: server.sessionPath(for: path), kernel: spec) } catch { life.closed(); throw error }
         let specs = (try? await server.api.kernelSpecs()) ?? []
         let info = specs.first { $0.name == spec } ?? KernelSpecInfo(name: spec, displayName: spec, language: "")
         let kernel = JupyterKernel(id: kernelID, spec: info, api: server.api) { [weak server] in server?.isAlive ?? false }

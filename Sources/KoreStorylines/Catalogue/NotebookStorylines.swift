@@ -23,10 +23,15 @@ class NotebookStoryline: FilesStoryline {
     /// Runs on Jupyter itself (the Mac's python3), only with `KORE_REAL_JUPYTER=1`.
     class var real: Bool { false }
 
+    /// The story's folder is trusted, so its notebook runs (`FolderTrust`; a storyline's folder
+    /// is otherwise restricted).
+    class var trusted: Bool { true }
+
     override func steps() -> [any Step] {
         let engine = Self.real ? nil : Self.engine()
-        let real = Self.real
-        return [Do(real ? "Jupyter itself (KORE_REAL_JUPYTER=1)" : "the fake notebook engine") { _ in
+        let (real, trusted) = (Self.real, Self.trusted)
+        return [Do(real ? "Jupyter itself (KORE_REAL_JUPYTER=1)" : "the fake notebook engine") { story in
+            if trusted { FolderTrust.shared.set(story.folder, .trusted) }
             if real {
                 guard ProcessInfo.processInfo.environment["KORE_REAL_JUPYTER"] == "1" else { throw StorySkip("runs only with KORE_REAL_JUPYTER=1") }
                 Workspace.storyJupyterGrace(.seconds(2))
@@ -477,7 +482,10 @@ final class NotebookNavEdit: FilesStoryline {
             kernel.pace = .milliseconds(10)
             kernel.fallback = { _ in (1...40).map { .output(.stream(name: "stdout", text: "line \($0)\n")) } }
         }
-        return [Do("the fake notebook engine") { _ in Workspace.storyUseNotebookEngine(engine) }] + super.steps() + [MeasureNotebookEdit()]
+        return [Do("the fake notebook engine, the folder trusted") { story in
+            FolderTrust.shared.set(story.folder, .trusted)
+            Workspace.storyUseNotebookEngine(engine)
+        }] + super.steps() + [MeasureNotebookEdit()]
     }
 }
 
@@ -533,6 +541,37 @@ final class NotebookNarrow: NotebookStoryline {
     }
 }
 
+
+// MARK: - A restricted folder
+
+/// A restricted folder's notebook (the owner, 2026-12-03, as VS Code): it opens and edits, but
+/// Run gives one line, "This folder is restricted · Trust to run", and starts nothing; Trust
+/// (the window's trust card) runs what was asked.
+final class NotebookRestricted: NotebookStoryline {
+    override class var trusted: Bool { false }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Expect("restricted", found: { story in FolderTrust.shared.state(story.folder)?.rawValue ?? "undecided" }) { story in
+                FolderTrust.shared.isRestricted(story.folder)
+            },
+            Press(Self.cellButton("imports")),
+            WaitForElement(.id(StoryID.Notebook.restricted)),
+            Expect("nothing ran, no kernel", found: { story in
+                "run “\(Self.cell(story, "imports")?.run ?? "?")”, kernel “\(story.app.workspace?.storyNotebook?.kernel ?? "?")”"
+            }) { story in
+                Self.cell(story, "imports")?.run == "" && story.app.workspace?.storyNotebook?.kernel == ""
+            },
+            Snapshot("notebook-restricted"),
+            Press(.id(StoryID.Notebook.trustToRun)),
+            WaitForElement(.id(StoryID.Ask.card)),
+            Press(.id(StoryID.Ask.choice("Trust"))),
+            Self.ran("imports"),
+            Expect("trusted, and the line gone") { story in FolderTrust.shared.state(story.folder) == .trusted },
+            ExpectElement(.id(StoryID.Notebook.restricted), .absent),
+        ]
+    }
+}
 
 // MARK: - Rich outputs, long lines
 

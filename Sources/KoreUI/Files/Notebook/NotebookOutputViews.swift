@@ -687,10 +687,11 @@ private struct NotebookInput: View {
 
 /// Non-table HTML (design §2): drawn by WebKit with Kore's offline rules (files, data and blobs
 /// only), sized to its content; the wheel goes on to the notebook. Its scripts stay off (the
-/// file audit, N1/N2: a notebook from anywhere ran them on open) until the owner trusts the
-/// folder (`NotebookTrust`) or clicks "Run scripts" under it; where they run, WebRTC is taken
-/// out of every frame first (offline rules don't cover ICE, STUN or TURN). Nothing is kept
-/// between pages. What needs the network (a CDN's plotly, ipywidgets' JavaScript) can't load.
+/// file audit, N1/N2: a notebook from anywhere ran them on open) until the owner clicks "Run
+/// scripts" under it, in a trusted folder (`NotebookEditor.scriptsAllowed`); where they run,
+/// WebRTC is taken out of every frame first (offline rules don't cover ICE, STUN or TURN).
+/// Nothing is kept between pages. What needs the network (a CDN's plotly, ipywidgets'
+/// JavaScript) can't load.
 struct NotebookHTML: View {
     let html: String
     let key: String
@@ -742,12 +743,6 @@ struct NotebookHTML: View {
             || html.range(of: "javascript:", options: .caseInsensitive) != nil
             || html.range(of: #"<[^>]*\son[a-z]+\s*="#, options: [.regularExpression, .caseInsensitive]) != nil
     }
-}
-
-/// Whether the owner trusts a folder's notebooks to run their outputs' scripts: folder trust
-/// (Chats) sets it; until then no folder is.
-@MainActor enum NotebookTrust {
-    static var folderTrusted: (URL) -> Bool = { _ in false }
 }
 
 private struct NotebookWebView: NSViewRepresentable {

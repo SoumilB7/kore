@@ -17,8 +17,17 @@ struct NotebookEditorTests {
         return nb
     }
 
-    static func editor(_ sources: [(NotebookCell.Kind, String)], now: @escaping @MainActor () -> Date = Date.init) -> NotebookEditor {
-        NotebookEditor(notebook: notebook(sources), url: URL(fileURLWithPath: "/tmp/kore-nb-tests/forecast.ipynb"), clock: now)
+    static let folder = URL(fileURLWithPath: "/tmp/kore-nb-tests")
+
+    /// A trust record of the tests' own: the notebooks' folder trusted, or not.
+    static func trust(_ trusted: Bool) -> FolderTrust {
+        let record = FolderTrust(file: FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-trust-\(UUID().uuidString).json"))
+        if trusted { record.set(folder, .trusted) }
+        return record
+    }
+
+    static func editor(_ sources: [(NotebookCell.Kind, String)], trusted: Bool = true, now: @escaping @MainActor () -> Date = Date.init) -> NotebookEditor {
+        NotebookEditor(notebook: notebook(sources), url: folder.appendingPathComponent("forecast.ipynb"), trust: trust(trusted), clock: now)
     }
 
     static func noAutoSave() -> FileAutoSave {
@@ -382,9 +391,31 @@ struct NotebookEditorTests {
         #expect(!e.scriptsAllowed("\(a)#0") && e.scriptsAllowed("\(b)#0"))
         e.clearAllOutputs()
         #expect(!e.scriptsAllowed("\(b)#0"))
-        let trusted = NotebookTrust.folderTrusted
-        defer { NotebookTrust.folderTrusted = trusted }
-        NotebookTrust.folderTrusted = { $0.path == "/tmp/kore-nb-tests" }
-        #expect(e.scriptsAllowed("\(a)#0"))
+    }
+
+    /// A restricted folder (the owner, 2026-12-03, as VS Code): Run, and Run scripts, give the
+    /// one line and start nothing; Trust runs what was asked. Even trusted, scripts wait for
+    /// their own click.
+    @Test func aRestrictedFolderRunsNothingUntilTrusted() async {
+        await withEngine(FakeNotebookEngine { _ in }) { await restrictedThenTrusted() }
+    }
+
+    private func restrictedThenTrusted() async {
+        let e = Self.editor([(.code, "1 + 1"), (.code, "display(HTML(chart))")], trusted: false)
+        let (a, b) = (e.cells[0].id, e.cells[1].id)
+        #expect(e.restricted && !e.restrictedAsked)
+        e.runScripts("\(b)#0")
+        #expect(e.restrictedAsked && !e.scriptsAllowed("\(b)#0"))
+        e.run([a])
+        #expect(!e.runner.isRunning && e.runner.kernel == nil, "no kernel, no server")
+        await e.loadKernels()
+        #expect(e.availability == nil && e.specs.isEmpty, "the engine wasn't asked")
+        e.askTrust = { e.trust.set(Self.folder, .trusted) }
+        e.trustToRun()
+        await Self.settle { !e.restrictedAsked }
+        #expect(!e.restricted && e.runner.isRunning, "trusted: the run asked for goes on")
+        #expect(!e.scriptsAllowed("\(b)#0"), "its scripts still wait for Run scripts")
+        e.runScripts("\(b)#0")
+        #expect(e.scriptsAllowed("\(b)#0"))
     }
 }

@@ -75,6 +75,7 @@ private struct NotebookView: View {
         // Back to a tab that kept its notebook: as it was, unless the disk changed under it.
         if let editor = state.editor, state.token == context.reloadToken || editor.notebookDirty {
             state.token = context.reloadToken
+            editor.askTrust = context.askTrust
             loaded.value = .ready(editor)
             attach(editor)
             return
@@ -108,6 +109,7 @@ private struct NotebookView: View {
             }
             state.editor = editor
             state.token = context.reloadToken
+            editor.askTrust = context.askTrust
             attach(editor, read: bytes)
             loaded.value = .ready(editor)
             RenderTiming.ready(NotebookRenderer.id)
@@ -147,7 +149,9 @@ private struct NotebookPage: View {
         let narrow = width.value < Size.Notebook.narrow
         VStack(spacing: 0) {
             if editor.editable { NotebookBar(editor: editor, narrow: narrow) }
-            if let notice = editor.runner.notice {
+            if editor.restrictedAsked, editor.restricted {
+                NotebookRestrictedLine(editor: editor)
+            } else if let notice = editor.runner.notice {
                 NotebookNotice(message: notice, editor: editor)
             }
             HStack(spacing: 0) {

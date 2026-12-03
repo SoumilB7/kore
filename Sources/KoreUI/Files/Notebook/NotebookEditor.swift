@@ -106,9 +106,10 @@ final class NotebookEditor: NotebookSaving {
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var clock: @MainActor () -> Date
 
-    init(notebook: Notebook, url: URL, clock: @escaping @MainActor () -> Date = Date.init) {
+    init(notebook: Notebook, url: URL, trust: FolderTrust = .shared, clock: @escaping @MainActor () -> Date = Date.init) {
         runner = NotebookRunner(notebook: notebook)
         self.url = url
+        self.trust = trust
         self.clock = clock
         language = Self.language(of: notebook)
         cursor = notebook.cells.first?.id
@@ -406,16 +407,55 @@ final class NotebookEditor: NotebookSaving {
     /// HTML outputs (cell#index) whose scripts the owner ran: until the notebook closes.
     private(set) var scriptsRun: Set<String> = []
 
-    /// An HTML output's scripts run: the owner trusts the folder, or clicked "Run scripts" on it.
-    func scriptsAllowed(_ key: String) -> Bool {
-        scriptsRun.contains(key) || NotebookTrust.folderTrusted(url.deletingLastPathComponent())
-    }
+    /// An HTML output's scripts run only after "Run scripts" on it, and only in a trusted folder
+    /// (trust decides whether the notebook runs at all; each output's scripts still wait).
+    func scriptsAllowed(_ key: String) -> Bool { !restricted && scriptsRun.contains(key) }
 
-    func runScripts(_ key: String) { scriptsRun.insert(key) }
+    /// "Run scripts": in a restricted folder, the notebook's line first.
+    func runScripts(_ key: String) {
+        if refusedRestricted(then: { [weak self] in self?.scriptsRun.insert(key) }) { return }
+        scriptsRun.insert(key)
+    }
 
     private func forgetScripts(_ ids: [String]) {
         guard !scriptsRun.isEmpty else { return }
         scriptsRun = scriptsRun.filter { key in !ids.contains { key.hasPrefix($0 + "#") } }
+    }
+
+    // MARK: - A restricted folder
+
+    /// The notebook's folder is restricted (`FolderTrust`; the owner, 2026-12-03, as VS Code):
+    /// it can be read and edited, but nothing runs, and no kernel or Jupyter server starts.
+    var restricted: Bool { trust.isRestricted(containing: url) }
+    /// Kore's folder trust record (a test's own).
+    @ObservationIgnored let trust: FolderTrust
+    /// Run, Run All or the kernel picker was asked for in a restricted folder: the notebook's
+    /// one line, "This folder is restricted · Trust to run", is up.
+    private(set) var restrictedAsked = false
+    /// What was asked for, done once the folder is trusted.
+    @ObservationIgnored private var afterTrust: (() -> Void)?
+    /// The window's trust card (`Workspace.askTrust`), set by the renderer.
+    @ObservationIgnored var askTrust: () async -> Void = {}
+
+    /// In a restricted folder: the line instead of `action`, which waits for Trust. False when
+    /// the folder is trusted (the caller goes on).
+    func refusedRestricted(then action: @escaping () -> Void) -> Bool {
+        guard restricted else { return false }
+        restrictedAsked = true
+        afterTrust = action
+        return true
+    }
+
+    /// The line's "Trust to run": the trust card; trusted, what was asked for goes on.
+    func trustToRun() {
+        Task {
+            await askTrust()
+            guard !restricted else { return }
+            restrictedAsked = false
+            let action = afterTrust
+            afterTrust = nil
+            action?()
+        }
     }
 
     // MARK: - Running
@@ -424,6 +464,7 @@ final class NotebookEditor: NotebookSaving {
     func run(_ ids: [String]) {
         guard editable else { return }
         guard !ids.isEmpty else { return }
+        if refusedRestricted(then: { [weak self] in self?.run(ids) }) { return }
         runner.run(ids)
         // New outputs: their scripts wait for the owner again.
         forgetScripts(ids)
@@ -537,7 +578,8 @@ final class NotebookEditor: NotebookSaving {
 
     /// Reads the engine's specs, running kernels and whether Jupyter is there (the picker opens).
     func loadKernels() async {
-        guard let engine = engine ?? NotebookKernels.engine() else { return }
+        // A restricted folder's notebook starts no Jupyter server.
+        guard !restricted, let engine = engine ?? NotebookKernels.engine() else { return }
         self.engine = engine
         let available = await engine.availability()
         availability = available
@@ -548,7 +590,7 @@ final class NotebookEditor: NotebookSaving {
 
     /// Starts the notebook's kernel (or `spec`): queued cells wait with "Starting kernel".
     func startKernel(_ spec: KernelSpecInfo? = nil) async {
-        guard startingSpec == nil else { return }
+        guard startingSpec == nil, !restricted else { return }
         if engine == nil || specs.isEmpty { await loadKernels() }
         guard let engine else {
             runner.kernelFailed("Kore's notebook engine isn't ready.")
@@ -610,7 +652,7 @@ final class NotebookEditor: NotebookSaving {
         knownServers = (NotebookKernels.engine() ?? engine).knownServers()
         let folder = url.deletingLastPathComponent()
         // A restricted folder's own Pythons aren't run to see if they're kernels (`FolderTrust`).
-        let trusted = !FolderTrust.shared.isRestricted(containing: url)
+        let trusted = !restricted
         Task {
             let found = await (NotebookKernels.engine() ?? engine).otherKernels(near: folder, trusted: trusted)
             otherSpecs = found

@@ -87,6 +87,8 @@ struct RendererContext {
     var readNear: (@MainActor (URL) async -> Data?)? = nil
     /// The tab's document: an editable notebook saves through it (`FileDocument.attachNotebook`).
     weak var document: FileDocument?
+    /// The window's folder trust card, asked again (a restricted folder's notebook: "Trust to run").
+    var askTrust: () async -> Void = {}
 }
 
 /// What a renderer keeps with its tab, since its view is made again each time the tab shows:
