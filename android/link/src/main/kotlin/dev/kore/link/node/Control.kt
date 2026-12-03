@@ -240,6 +240,11 @@ object Control {
     fun appGet(id: String, part: String, offset: Long = 0): JsonObject = buildJsonObject {
         put("t", "app.get"); put("id", id); put("part", part); put("offset", offset)
     }
+    /** The answer to a Mac's `device.rekey`: taken (ok) or the one line why not. */
+    fun rekeyResult(id: String, ok: Boolean, message: String? = null): JsonObject = buildJsonObject {
+        put("t", dev.kore.link.trust.Rekey.RESULT); put("id", id); put("ok", ok); put("rev", 0)
+        if (message != null) put("message", message)
+    }
     /** A piece of this phone's log, answering a node's `logs.get` (1.13). */
     fun logsChunk(id: String, offset: Int, total: Int, text: String): JsonObject = buildJsonObject {
         put("t", "logs.chunk"); put("id", id); put("offset", offset); put("total", total); put("text", text)

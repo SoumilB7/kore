@@ -100,6 +100,8 @@ class NodeClient(
      */
     private val logs: (() -> String)? = null,
     private val onLogsAsked: () -> Unit = {},
+    /** Every device this phone's book holds now: a key handover's new key mustn't be another's. */
+    private val records: (() -> List<Device>)? = null,
     /** A Mac said `bye revoked`: the owner removed this phone there (0.3.12: with no other Mac, it leaves KoreNet). */
     private val onRevoked: () -> Unit = {},
     /**
@@ -756,6 +758,30 @@ class NodeClient(
      * `logs.get {id, offset}`: the piece of the log from `offset`, at most [LOG_PIECE] characters,
      * as `logs.chunk {id, offset, total, text}`. The first piece reads the log and says so on screen.
      */
+    /**
+     * A pinned Mac moving to a new identity key (RC1, `device.rekey`): taken only from that Mac,
+     * over this session it proved with the key this phone pinned, both keys signing; the record
+     * keeps the new key and the answer goes; the Mac, once it has kept that, ends the link with
+     * `bye rekeyed` and it's dialled again at once. Refused: the one line why.
+     */
+    private fun takeRekey(message: JsonObject) {
+        val node = deviceFlow.value
+        if (node.kind != dev.kore.link.trust.NodeKind.MAC) return
+        val link = session ?: return
+        val ask = dev.kore.link.trust.Rekey.Ask.fromJson(message) ?: return
+        val others = records?.invoke()?.filter { it.id != node.id }.orEmpty()
+        when (val verdict = dev.kore.link.trust.Rekey.check(ask, node.id, listOf(node) + others, clock() / 1000)) {
+            dev.kore.link.trust.Rekey.Verdict.Already -> link.send(Control.rekeyResult(ask.id, true).bytes())
+            dev.kore.link.trust.Rekey.Verdict.Swap -> {
+                val next = node.copy(identityKey = ask.handover.newKey)
+                deviceFlow.value = next
+                onRecord(next)
+                link.send(Control.rekeyResult(ask.id, true).bytes())
+            }
+            is dev.kore.link.trust.Rekey.Verdict.Refused -> link.send(Control.rekeyResult(ask.id, false, verdict.why.line).bytes())
+        }
+    }
+
     private fun answerLogs(message: JsonObject) {
         if (deviceFlow.value.kind != dev.kore.link.trust.NodeKind.MAC) return
         val read = logs ?: return
@@ -783,6 +809,7 @@ class NodeClient(
                 welcomeFlow.value = JsonObject(w + ("policy" to JsonObject(policy)))
             }
             "logs.get" -> answerLogs(message)
+            dev.kore.link.trust.Rekey.ASK -> takeRekey(message)
             "snapshot" -> {
                 endedSince.clear()
                 snapshotFlow.value = oneWindowEach(message)

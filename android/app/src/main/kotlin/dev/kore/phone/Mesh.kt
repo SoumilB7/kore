@@ -223,6 +223,7 @@ class Mesh(private val app: KoreApp) {
             have[d.id]?.also { if (it.device.value != d) it.recordChanged(d) } ?: NodeClient(
                 d, app.scope, standIn?.dialer ?: dialer, raiseSigner = raiseSigner,
                 onRecord = { book.put(it) },
+                records = { book.all() },
                 onDirectory = { records ->
                     book.applyDirectory(d.id, deviceId, records)
                     syncNodes()

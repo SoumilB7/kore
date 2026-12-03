@@ -150,6 +150,8 @@ class NodeMachine(private val random: Random = Random.Default, private val box: 
         "stale" -> slowly(now, AwayWhy.STALE)
         // A Mac brought this phone online again (its parked link ends so): dial straight back.
         "online" -> connecting(reset = true)
+        // This phone took the Mac's new identity key (`device.rekey`): dial straight back with it.
+        "rekeyed" -> connecting(reset = true)
         // A Mac going to sleep says so; it's tried again on the cap (or at once when the app opens).
         "sleep" -> State.Away(AwayWhy.ASLEEP, now + jitter(CAP_MS), lastSeen)
         "quit" -> State.Away(AwayWhy.UNREACHABLE, now + jitter(CAP_MS), lastSeen)
