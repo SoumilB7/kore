@@ -96,7 +96,7 @@ struct NotebookRemoteServerTests {
         #expect(try await remote.runningKernels().map(\.id) == ["owner-k"])
         #expect(fake.log.allSatisfy { !$0.contains("shutdown") })
         await #expect(throws: NotebookEngineError.self) { try await remote.install() }
-        #expect(await remote.otherKernels(near: nil).isEmpty)
+        #expect(await remote.otherKernels(near: nil, trusted: true).isEmpty)
         #expect(!engine.isServerRunning)  // Kore's own server never started
     }
 

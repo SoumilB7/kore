@@ -11,6 +11,10 @@ final class AppChatServices: ChatServices {
     static let shared = AppChatServices()
 
     func makeBackend(_ provider: ProviderDescriptor, _ options: BackendOptions) -> any ChatBackend {
+        var options = options
+        // Read at each start: trusting a folder takes effect at its chats' next launch.
+        let folder = options.folder
+        options.restricted = { FolderTrust.shared.isRestricted(folder) }
         if let seam = StorylineSeams.backend { return seam(provider.id, options) }
         return FeedBackend.enabled ? FeedBackend(options) : provider.makeBackend(options)
     }

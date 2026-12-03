@@ -621,6 +621,12 @@ package final class HostConnection {
         return .success(folder)
     }
 
+    /// Tells the box a folder's trust (`folder.trust`): sent once the link is up; a box from before
+    /// trust doesn't know the command, and keeps launching as it did.
+    package func setFolderTrust(_ path: String, trusted: Bool) async {
+        _ = await command { HostWire.folderTrust(id: $0, path: path, trusted: trusted) }
+    }
+
     /// `~/x` as the box's absolute path, from a folder whose window shows it under `~`; `path`
     /// as it was when none does.
     package func absolute(_ path: String) -> String {

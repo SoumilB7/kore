@@ -10,6 +10,8 @@ package enum StorylineSeams {
     /// Makes every chat's backend in place of its provider's (the scripted CLI), from the
     /// provider's id and what the chat would launch with.
     package static var backend: ((_ provider: String, BackendOptions) -> any ChatBackend)?
+    /// Whether a new folder's window asks to trust it (`Workspace.asksTrust`); nil: as Kore does.
+    package static var asksFolderTrust: Bool?
     /// Every event a chat applies, in order, once its stores have it.
     package static var events: ((Chat, ChatEvent) -> Void)?
     /// Each CLI's login calls (status, sign-in, sign-out) in place of the CLI's own, by

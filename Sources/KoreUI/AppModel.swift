@@ -52,6 +52,8 @@ package final class AppModel {
     init() {
         let paths = UserDefaults.standard.stringArray(forKey: Self.recentsKey) ?? []
         recents = paths.map { URL(fileURLWithPath: $0) }.filter(Self.isDirectory)
+        // Folder trust's first run: every folder Kore already had is trusted.
+        Workspace.seedFolderTrust(recents: paths.map { URL(fileURLWithPath: $0) })
         Self.shared = self
         UILog.start()
         OptionsMenu.install()

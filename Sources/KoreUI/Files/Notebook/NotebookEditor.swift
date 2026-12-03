@@ -590,8 +590,10 @@ final class NotebookEditor: NotebookSaving {
         guard let engine = engine ?? NotebookKernels.engine() else { return }
         knownServers = (NotebookKernels.engine() ?? engine).knownServers()
         let folder = url.deletingLastPathComponent()
+        // A restricted folder's own Pythons aren't run to see if they're kernels (`FolderTrust`).
+        let trusted = !FolderTrust.shared.isRestricted(containing: url)
         Task {
-            let found = await (NotebookKernels.engine() ?? engine).otherKernels(near: folder)
+            let found = await (NotebookKernels.engine() ?? engine).otherKernels(near: folder, trusted: trusted)
             otherSpecs = found
         }
     }

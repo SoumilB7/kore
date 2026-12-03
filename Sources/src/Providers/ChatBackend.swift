@@ -194,6 +194,9 @@ package struct BackendOptions {
     /// Variables the CLI starts with, read at each start, so a relaunch takes a change
     /// (`Chat.launchEnvironment`).
     package var environment: (@MainActor () throws -> [String: String])?
+    /// The folder is restricted (`FolderTrust`), read at each start, so a relaunch takes a change:
+    /// Claude starts without the folder's project and local settings (`--setting-sources user`).
+    package var restricted: (@MainActor () -> Bool)?
     /// Where the plan's windows a turn reports go besides the log (the app's usage mark).
     package var planWindows: (@MainActor @Sendable (PlanSnapshot?) -> Void)?
     /// Its CLI is up, whatever started it (a send, or a call that needs it: an earlier page, a

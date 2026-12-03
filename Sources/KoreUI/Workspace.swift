@@ -101,6 +101,8 @@ package final class Workspace {
     @ObservationIgnored var resumeClosedAt: Date?
     /// The popup was put up (once a window, whatever it's answered).
     @ObservationIgnored var resumeAsked = false
+    /// Trust's card is up in this window (`askTrust`).
+    @ObservationIgnored var trustAsking = false
     /// What was working as a quit began, kept for every save after it (`Workspace.ending`).
     @ObservationIgnored var workAtEnd: [UUID: SavedWork]?
     /// The folder's window, once it's on screen (a storyline host sizes and snapshots it). Its
@@ -110,8 +112,14 @@ package final class Workspace {
             if window !== oldValue, LinkTaps.on { LinkTaps.layout?() }
             guard let window, window !== oldValue else { return }
             terminals.window = window
-            // Chats that were working when it last went: asked once, in this window.
-            if resumeOffer != nil, !resumeAsked { Task { @MainActor [weak self] in await self?.askResume() } }
+            // A folder new to Kore: whether to trust it, asked once (`askTrust`); then chats that
+            // were working when it last went, asked once, in this window.
+            Task { @MainActor [weak self] in
+                await self?.askTrust()
+                if let self, self.resumeOffer != nil, !self.resumeAsked { await self.askResume() }
+            }
+            // A box keeps its copy of the folder's trust for its own launches.
+            tellBoxTrust()
             // A box window's link is checked while the window shows.
             box?.watchScreen(window)
             // Opened quietly (an agent's `--silent`): behind, the window that was key stays key.

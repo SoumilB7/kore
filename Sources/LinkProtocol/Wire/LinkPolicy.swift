@@ -382,6 +382,11 @@ package enum LinkPolicy {
             return args.on != nil ? .allow : .deny(.invalid, "Name the chat and on or off.")
         case .chatClose, .foldersList, .folderAdd:
             return .allow
+        case .folderTrust:
+            // Trust is the Mac's to give: never a phone's or another act grant's.
+            if case .deny(let code, let message) = full() { return .deny(code, message) }
+            guard LinkFiles.plainPath(args.path), args.on != nil else { return .deny(.invalid, "Name the folder and on or off.") }
+            return .allow
         case .syncWatch, .syncUnwatch:
             // The box also checks it serves the folder.
             guard let folder = args.folder, folder.hasPrefix("/"), !folder.contains("\0") else { return .deny(.invalid, "Name the folder.") }

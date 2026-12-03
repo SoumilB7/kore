@@ -197,6 +197,7 @@ package final class HostDaemon {
         self.paths = paths
         devices = DeviceStore(paths: paths)
         config = HostConfig.load(paths.config)
+        services.folderTrust = FolderTrust(file: paths.state.appendingPathComponent("folder-trust.json"), undecided: .trusted)
         services.onEvent = { [weak self] chat, event in self?.noted(chat, event) }
         services.onModels = { [weak self] cli, models in self?.listed(cli, models) }
         services.onPlanWindows = { [weak self] cli, snapshot in
@@ -1190,6 +1191,12 @@ package final class HostDaemon {
             }
             guard let path = args.path, let added = addFolder(path) else { return fail(.goneFolder, "An absolute path to a folder on the box.") }
             return .init(id: id, ok: true, windowId: Self.windowID(added), folders: folders)
+        case .folderTrust:
+            // The Mac's decision for this folder: its chats' next launches read it.
+            guard control == .full else { return fail(.deniedControl, "Only a Mac with full control decides a folder's trust.") }
+            guard let path = args.path, let on = args.on else { return fail(.invalid, "Name the folder and on or off.") }
+            services.folderTrust?.set(URL(fileURLWithPath: path), on ? .trusted : .restricted)
+            return .init(id: id, ok: true)
         case .authGh:
             guard control == .full else { return fail(.deniedControl, "GitHub's sign-in needs a grant with full control.") }
             return gitHub(id: id, reply: reply)

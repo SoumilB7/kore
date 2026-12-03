@@ -156,7 +156,9 @@ package protocol NotebookEngine: AnyObject {
     func install() async throws
     /// "Select another kernel…": Python environments near the notebook (its folder's .venv/venv,
     /// ~/.venvs/*, conda envs) that have ipykernel, each startable with `open(notebook:spec:)`.
-    func otherKernels(near folder: URL?) async -> [KernelSpecInfo]
+    /// Not `trusted` (`FolderTrust`): the folder's own and its parents' aren't run to find out,
+    /// only the home's (~/.venvs, conda).
+    func otherKernels(near folder: URL?, trusted: Bool) async -> [KernelSpecInfo]
 
     /// "Select another kernel… → Existing Jupyter server": an engine on the server at `address`
     /// (`http://host:8888`, or the whole `…/lab?token=…` link Jupyter prints). `token` nil or

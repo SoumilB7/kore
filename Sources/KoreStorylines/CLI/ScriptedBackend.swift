@@ -95,6 +95,7 @@ package final class ScriptedBackend: ChatBackend {
         }
         if let launching { return await launching.value }
         guard !started else { return }
+        world.launched(provider: provider, folder: options.folder, restricted: options.restricted?() ?? false)
         // A resumed chat's history (a fork's: the original's, to its fork point) shows once,
         // whether or not the CLI then comes up.
         if !historyShown {

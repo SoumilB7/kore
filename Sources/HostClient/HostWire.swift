@@ -106,6 +106,9 @@ package enum HostWire {
     /// folders again (`gone.folder` when there's no such folder).
     package static func addFolder(id: String, path: String) -> Data { command(id: id, type: "folder.add", ["path": path]) }
 
+    /// `folder.trust {path, on}`: the folder's trust as this Mac decided it (`FolderTrust`).
+    package static func folderTrust(id: String, path: String, trusted: Bool) -> Data { command(id: id, type: "folder.trust", ["path": path, "on": trusted]) }
+
     /// The `folders` a result carries (`folders.list`, `folder.add`).
     package static func folders(_ raw: Data?) -> [BoxFolder]? {
         guard let raw, let peek = try? JSONDecoder().decode(FoldersPeek.self, from: raw), let list = peek.folders else { return nil }

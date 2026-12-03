@@ -111,8 +111,8 @@ package final class JupyterEngine: NotebookEngine {
         guard case .ready = await availability() else { throw NotebookEngineError("Jupyter installed, but Kore can't find it on the login shell's PATH.") }
     }
 
-    package func otherKernels(near folder: URL?) async -> [KernelSpecInfo] {
-        let envs = JupyterLocator.environments(near: folder)
+    package func otherKernels(near folder: URL?, trusted: Bool) async -> [KernelSpecInfo] {
+        let envs = JupyterLocator.environments(near: trusted ? folder : nil)
         var out: [KernelSpecInfo] = []
         for python in envs {
             guard let version = await JupyterLocator.ipykernelPython(python) else { continue }

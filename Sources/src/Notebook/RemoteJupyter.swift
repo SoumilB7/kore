@@ -111,7 +111,7 @@ package final class RemoteJupyterEngine: NotebookEngine {
         throw NotebookEngineError("That server's Python is its own: install packages where it runs.")
     }
 
-    package func otherKernels(near folder: URL?) async -> [KernelSpecInfo] { [] }
+    package func otherKernels(near folder: URL?, trusted: Bool) async -> [KernelSpecInfo] { [] }
 
     package func connect(server address: String, token: String?, remember: Bool) async throws -> any NotebookEngine {
         guard let remotes else { throw NotebookEngineError("Kore's notebook engine isn't ready.") }

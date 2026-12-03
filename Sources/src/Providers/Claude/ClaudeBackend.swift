@@ -162,6 +162,9 @@ package final class ClaudeBackend: ChatBackend {
         hookOn = launch.askHook
         if let environment = options.environment { launch.environment.merge(try environment()) { $1 } }
         launch.environment.merge(options.guardVariables) { $1 }
+        // A restricted folder's own settings (hooks, status line, key helper, `.mcp.json`'s servers)
+        // stay off: only the user's load. Kore's own (`--settings`) still do.
+        launch.extraArgs += Self.trustArguments(restricted: options.restricted?() ?? false)
         if let fork {
             launch.extraArgs += ["--fork-session", "--resume-session-at", fork.at]
             // The new session takes the id Kore lists the fork under (`KoreForks`) before it exists.
@@ -1307,6 +1310,9 @@ package final class ClaudeBackend: ChatBackend {
         package let description: String
         package init(description: String) { self.description = description }
     }
+
+    /// What a launch adds for its folder's trust: restricted, the user's settings only.
+    package static func trustArguments(restricted: Bool) -> [String] { restricted ? ["--setting-sources", "user"] : [] }
 
     /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open, or in any mode
     /// for a helper's deletes (`guardFiles`); none otherwise (a hook process runs for each Bash call).

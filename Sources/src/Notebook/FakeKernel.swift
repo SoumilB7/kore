@@ -207,7 +207,12 @@ package final class FakeNotebookEngine: NotebookEngine {
         available = .ready(python: "python3", jupyterServer: "2.17.0", ipykernel: "7.1.0")
     }
 
-    package func otherKernels(near folder: URL?) async -> [KernelSpecInfo] { others }
+    package func otherKernels(near folder: URL?, trusted: Bool) async -> [KernelSpecInfo] {
+        askedTrusted.append(trusted)
+        return others
+    }
+    /// What each "Select another kernel…" said of the folder's trust (storylines).
+    package private(set) var askedTrusted: [Bool] = []
 
     package func close(_ session: any KernelSession) async {
         if joined.remove(ObjectIdentifier(session)) != nil { return }

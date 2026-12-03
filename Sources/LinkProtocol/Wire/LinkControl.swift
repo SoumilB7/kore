@@ -70,6 +70,9 @@ package enum ControlKind: String, Sendable, CaseIterable {
     // 1.4: a box's folders (its windows).
     case foldersList = "folders.list"
     case folderAdd = "folder.add"
+    /// A folder's trust as the Mac decided it (`FolderTrust`): `path`, `on` for trusted. The box
+    /// keeps it, and its chats' launches there read it. A Mac's grant only.
+    case folderTrust = "folder.trust"
     /// 1.4: `gh` signs in to github.com on the box, by its device code.
     case authGh = "auth.gh"
     /// 1.4: a served folder's changes, pushed to this client as `sync.changed` while it's linked.
