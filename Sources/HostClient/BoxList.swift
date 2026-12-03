@@ -138,6 +138,7 @@ package final class BoxList {
 
     package static let shared: BoxList = {
         let list = BoxList()
+        list.followLiveLinks()
         list.follow(.default)
         return list
     }()
@@ -167,19 +168,27 @@ package final class BoxList {
 
     /// The box's link on KoreNet, for Check again (a test's own: now and after its probe alike).
     @ObservationIgnored package var onNet: (@MainActor (String) -> Bool)?
-    /// The box as its link knows it while that link is up (on KoreNet or SSH's), for Update
-    /// (tests: theirs).
-    @ObservationIgnored package var netBox: @MainActor (String) -> BoxUpdates.Box? = { alias in
-        guard let link = HostConnection.live(alias), link.isOnline else { return nil }
-        return BoxUpdates.Box(link)
-    }
-    /// Whether the box's link is up on KoreNet (else on SSH's route; tests: theirs).
-    @ObservationIgnored package var linkOnNet: @MainActor (String) -> Bool = { HostConnection.live($0).map { $0.route?.isNet == true } ?? true }
-    /// A box's setup jobs over its link while that link is up, on KoreNet or SSH's route (tests:
-    /// theirs); nil when it isn't.
-    @ObservationIgnored package var netJobs: @MainActor (String) -> NetJobs? = { alias in
-        guard let link = HostConnection.live(alias), link.isOnline else { return nil }
-        return NetJobs(caps: link.caps) { await link.job($0) }
+    /// The box as its link knows it while that link is up (on KoreNet or SSH's), for Update.
+    /// Kore's list (`shared`) asks the alias's live link; any other list (a test's) has none
+    /// unless it sets its own, so another test's link to the same alias is never its.
+    @ObservationIgnored package var netBox: @MainActor (String) -> BoxUpdates.Box? = { _ in nil }
+    /// Whether the box's link is up on KoreNet, else on SSH's route (`shared`: the live link's).
+    @ObservationIgnored package var linkOnNet: @MainActor (String) -> Bool = { _ in true }
+    /// A box's setup jobs over its link while that link is up, on KoreNet or SSH's route; nil
+    /// when it isn't (`shared`: the live link's).
+    @ObservationIgnored package var netJobs: @MainActor (String) -> NetJobs? = { _ in nil }
+
+    /// `shared`'s: the alias's live link, whoever holds it.
+    private func followLiveLinks() {
+        netBox = { alias in
+            guard let link = HostConnection.live(alias), link.isOnline else { return nil }
+            return BoxUpdates.Box(link)
+        }
+        linkOnNet = { HostConnection.live($0).map { $0.route?.isNet == true } ?? true }
+        netJobs = { alias in
+            guard let link = HostConnection.live(alias), link.isOnline else { return nil }
+            return NetJobs(caps: link.caps) { await link.job($0) }
+        }
     }
     /// Box updates over the link (Kore: the shared one).
     @ObservationIgnored package var updates: @MainActor () -> BoxUpdates = { .shared }

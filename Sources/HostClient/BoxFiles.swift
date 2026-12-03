@@ -533,13 +533,16 @@ extension Array {
 /// and kore-host collaborate, this Mac isn't the box's owner). A box that can't take the request
 /// gets one plain line, never a shell instead.
 package enum BoxRequests {
-    /// Why `files` can't take a 1.12 request now: its kore-host is older (update it first), or
-    /// it isn't linked.
+    /// Why `files` can't take a 1.12 request now: it isn't linked, its grant for this Mac isn't full
+    /// (kore-host offers these on a full grant only; an update wouldn't help), or its kore-host is
+    /// older (update it first).
     @MainActor package static func unanswered(_ files: any BoxFileSource) -> String {
         let name = NodeNames.name(files.alias)
         if let link = files as? HostConnection, !link.isOnline { return "\(name) isn't connected" }
+        if let link = files as? HostConnection, link.control != .full, link.boxMinor >= 12 { return grantLine(name) }
         return updateLine(name)
     }
 
     package static func updateLine(_ name: String) -> String { "\(name) needs a kore-host update for this · Update it from its card" }
+    package static func grantLine(_ name: String) -> String { "\(name) gives this Mac less than full control · set it up again" }
 }

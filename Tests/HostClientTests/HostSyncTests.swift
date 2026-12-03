@@ -176,8 +176,9 @@ struct HostSyncTests {
         #expect(read(mac, ".git/HEAD") == nil)
         #expect(read(box, "index.html") == "<p>")
         // What came from the box is quarantined, files and the folders it made; the Mac's own folder isn't.
-        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("index.html").path))
-        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("css").path) && BoxLanding.isQuarantined(mac.appendingPathComponent("css/s.css").path))
+        // The mark goes on after the rsync, so a file can be read a moment before it has one.
+        #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("index.html").path) })
+        #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("css").path) && BoxLanding.isQuarantined(mac.appendingPathComponent("css/s.css").path) })
         #expect(!BoxLanding.isQuarantined(mac.path))
         sync.stop()
     }
@@ -200,8 +201,8 @@ struct HostSyncTests {
         #expect(read(mac, "same.txt") == "mac version")
         #expect(await until { read(box, "same.txt") == "mac version" })
         // The box's copy and its new file are quarantined; the Mac's own files aren't.
-        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("same (testbox).txt").path))
-        #expect(BoxLanding.isQuarantined(mac.appendingPathComponent("box.txt").path))
+        #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("same (testbox).txt").path) })
+        #expect(await until { BoxLanding.isQuarantined(mac.appendingPathComponent("box.txt").path) })
         #expect(!BoxLanding.isQuarantined(mac.appendingPathComponent("same.txt").path) && !BoxLanding.isQuarantined(mac.appendingPathComponent("mac.txt").path))
         sync.stop()
     }
@@ -393,6 +394,27 @@ struct HostSyncTests {
         sync.stop()
     }
 
+    /// A box that gives this Mac less than full control offers no `sync.apply`: a delete on the
+    /// Mac pauses the sync with why (an update wouldn't help), and the box's file stays; nothing
+    /// deletes it over SSH.
+    @Test(.enabled(if: binary != nil))
+    func aLimitedGrantPausesDeletesAndSaysWhy() async throws {
+        let rig = try await Rig(Self.binary!, control: "act")
+        defer { rig.end() }
+        let mac = rig.root.appendingPathComponent("lim")
+        try write(mac, "a.txt", "one")
+        try write(mac, "b.txt", "two")
+        let pair = try await rig.copy(mac)
+        let copy = URL(fileURLWithPath: pair.box)
+        let sync = try rig.sync(pair)
+        #expect(await until { read(copy, "a.txt") == "one" && read(copy, "b.txt") == "two" })
+        try await settle(sync)
+        try FileManager.default.removeItem(at: mac.appendingPathComponent("a.txt"))
+        #expect(await until { sync.notice == "Sync paused · " + BoxRequests.grantLine("testbox") })
+        #expect(read(copy, "a.txt") == "one")
+        sync.stop()
+    }
+
     /// On a real box, run on purpose only: `KORE_SYNC_BOX=<alias>` (and `KORE_SYNC_GRANT`, a grant
     /// there). Makes `~/Code/kore-sync-check` there, edits each way, and leaves the copy for the
     /// caller to remove.
@@ -457,7 +479,8 @@ struct HostSyncTests {
         let cache: URL
         private let daemon: Process
 
-        init(_ bin: String) async throws {
+        /// `control`: the grant this Mac gets, full as a box set up from Kore gives it (`BoxSetup`).
+        init(_ bin: String, control: String = "full") async throws {
             root = URL(fileURLWithPath: "/tmp/kbs-\(UUID().uuidString.prefix(6))")
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = FakeGh.path(env["PATH"])
@@ -469,7 +492,7 @@ struct HostSyncTests {
             try JSONSerialization.data(withJSONObject: ["folders": [String]()]).write(to: config)
             let allow = Process()
             allow.executableURL = URL(fileURLWithPath: bin)
-            allow.arguments = ["allow", "laptop", "--control", "act"]
+            allow.arguments = ["allow", "laptop", "--control", control]
             allow.environment = env
             try allow.run()
             allow.waitUntilExit()
