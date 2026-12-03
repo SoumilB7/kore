@@ -55,9 +55,10 @@ package struct ArsenalArrange: Equatable, Sendable {
 }
 
 /// Tab groups and the strip as an Arsenal ability: layout only, in the calling chat's own window.
-/// It never closes or reloads a chat. The user's own groups (no `madeBy`) keep their tabs, name,
-/// fold and place unless the user asked for it in that chat; a tab may still join one, and a
-/// shown tab in one opens it rather than leaving it.
+/// It never closes or reloads a chat. The user's own groups (no `madeBy`) keep their tabs, name
+/// and place unless the user asked for it in that chat; a tab may still join one, a shown tab in
+/// one opens it rather than leaving it, and any group folds or opens (the owner, 2026-12-04:
+/// nothing is lost, and the tab in front stays shown).
 extension Workspace {
     static let arsenalTabsMax = 64
     static let arsenalNameMax = 60
@@ -136,7 +137,7 @@ extension Workspace {
 
     private func ownedLine(_ group: TabGroup) -> String {
         let name = group.name.isEmpty ? "That group" : "“\(group.name)”"
-        return "\(name) is the user's group: change it only when the user asked for it in this chat (asked: true)."
+        return "\(name) is the user's group: change it only when the user asked for it in this chat (asked: true); folding or opening it needs no ask."
     }
 
     // MARK: Joining a group (new, open, fork)
@@ -212,7 +213,8 @@ extension Workspace {
                     return no(ownedLine(from!))
                 }
             }
-            if let subject, owned(subject), ask.fold != nil || ask.name != nil || ask.ungroup || (moving.isEmpty && place != nil) {
+            // Folding or opening theirs changes only what the strip shows: no ask needed.
+            if let subject, owned(subject), ask.name != nil || ask.ungroup || (moving.isEmpty && place != nil) {
                 return no(ownedLine(subject))
             }
         }

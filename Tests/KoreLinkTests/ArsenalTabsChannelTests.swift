@@ -79,6 +79,25 @@ extension AgentChannelTests {
             #expect(AgentTools.tierNeeded("tabs.arrange") == "own" && AgentCommand.arrange.tier == .own)
         }
 
+        /// The user's own group folds and opens at Act limited with no ask (the owner, 2026-12-04),
+        /// through the call a box chat makes too; renaming it still needs one.
+        @Test(arguments: ["claude", "codex"]) func theUsersGroupFoldsAndOpensWithNoAsk(cli: String) async throws {
+            let (rig, done) = try rig(cli, tier: .own)
+            defer { done() }
+            let w = rig.home
+            let tab = try #require(w.tabs.first)
+            let mine = w.newGroup(with: tab)
+            w.rename(group: mine, to: "Mine")
+            let front = w.activeID
+            let folded = try await call(rig, "tabs.arrange", ["group": "Mine", "fold": true])
+            #expect(folded.ok && folded.message.contains("[Mine, folded:"), "\(folded.message)")
+            #expect(w.tabGroups.group(mine)?.folded == true && w.activeID == front && w.tabGroups.group(mine)?.madeBy == nil)
+            let opened = try await call(rig, "tabs.arrange", ["group": "Mine", "fold": false])
+            #expect(opened.ok && w.tabGroups.group(mine)?.folded == false && w.activeID == front)
+            let renamed = try await call(rig, "tabs.arrange", ["group": "Mine", "name": "Theirs"])
+            #expect(!renamed.ok && renamed.message.contains("is the user's group") && w.tabGroups.group(mine)?.name == "Mine")
+        }
+
         @Test func aWindowCanBeAskedForAloneAndAnUnknownOneSaysSo() async throws {
             let (rig, done) = try rig("claude", tier: .own)
             defer { done() }

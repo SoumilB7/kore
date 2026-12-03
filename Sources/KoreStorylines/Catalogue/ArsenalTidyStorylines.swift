@@ -6,7 +6,7 @@ import src
 
 /// The user's group "Mine" of two tabs: what no agent moves, regroups or closes.
 @MainActor
-private func usersGroup(_ story: StoryContext) throws -> UUID {
+func usersGroup(_ story: StoryContext) throws -> UUID {
     guard let w = story.app.workspace else { throw StoryFailure.other("no window") }
     let provider = try story.activeChat().provider.id
     let chats = (0..<2).compactMap { _ in w.start(provider: provider, model: nil, select: false) }

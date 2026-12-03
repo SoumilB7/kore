@@ -43,6 +43,27 @@ struct KoreSendArgumentsTests {
         #expect(AgentTools.tool("kore_send", box: true)!.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report", "when"])
     }
 
+    /// `kore group fold|open <group>`: kore_arrange's fold, the same on the Mac and a box; anything
+    /// else is its usage, nothing sent. The tool says any group folds, the user's too.
+    @Test func groupFoldsAndOpensAGroup() {
+        let fold = Recorder()
+        #expect(Reads.run("group", ["fold", "Mine"], unreachable: "") { fold } == 0)
+        #expect(fold.calls.count == 1 && fold.calls[0].0 == "tabs.arrange")
+        #expect(fold.calls[0].1.keys.sorted() == ["fold", "group"] && fold.calls[0].1["group"] as? String == "Mine" && fold.calls[0].1["fold"] as? Bool == true)
+        let open = Recorder()
+        #expect(Reads.run("group", ["open", "@ab12cd34"], unreachable: "") { open } == 0)
+        #expect(open.calls[0].1["group"] as? String == "@ab12cd34" && open.calls[0].1["fold"] as? Bool == false)
+        for bad in [["fold"], ["close", "Mine"], ["fold", "Mine", "extra"], []] {
+            let none = Recorder()
+            #expect(Reads.run("group", bad, unreachable: "") { none } == 2 && none.calls.isEmpty, "\(bad)")
+        }
+        // A verb Kore answers, as `kore` on the Mac and kore-host's on a box both read it.
+        #expect(Reads.names.contains("group") && Reads.usage.contains("kore group fold|open <group>"))
+        let tool = AgentTools.tool("kore_arrange")!
+        #expect(tool.description.contains("Any group folds or opens, the user's too"))
+        #expect(AgentTools.tool("kore_arrange", box: true)?.description == tool.description)
+    }
+
     /// `kore new --folder F --silent`, `kore open --silent` and `kore send --silent`: each sent only
     /// when given; without them, what each sent before.
     @Test func newOpenAndSendTakeSilentAndNewAFolder() {

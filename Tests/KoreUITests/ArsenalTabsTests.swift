@@ -7,7 +7,8 @@ import Testing
 
 /// Tab groups and the strip as an Arsenal ability (the owner via Kore-main, 2026-11-24): a chat
 /// groups the tabs it opens, moves, folds, renames and shows them in its own window; the user's
-/// own groups stay as they are unless the user asked in that chat; nothing closes or reloads.
+/// own groups stay as they are unless the user asked in that chat, but any group folds or opens
+/// (the owner, 2026-12-04); nothing closes or reloads.
 @MainActor
 @Suite("Arsenal tabs", .serialized)
 struct ArsenalTabsTests {
@@ -93,7 +94,6 @@ struct ArsenalTabsTests {
         #expect(refused(w.arsenalArrange(.init(tabs: [id(c[1])], group: ""), by: c[0])).hasPrefix(owned))
         #expect(refused(w.arsenalArrange(.init(tabs: [id(c[2])], to: "start"), by: c[0])).hasPrefix(owned))
         #expect(refused(w.arsenalArrange(.init(group: "Mine", name: "Theirs"), by: c[0])).hasPrefix(owned))
-        #expect(refused(w.arsenalArrange(.init(group: "Mine", fold: true), by: c[0])).hasPrefix(owned))
         #expect(refused(w.arsenalArrange(.init(group: "Mine", ungroup: true), by: c[0])).hasPrefix(owned))
         #expect(refused(w.arsenalArrange(.init(group: "Mine", to: "end"), by: c[0])).hasPrefix(owned))
         #expect(refused(w.arsenalJoin(c[1], group: "Elsewhere", by: c[0], front: false)).hasPrefix(owned))
@@ -104,6 +104,32 @@ struct ArsenalTabsTests {
         // Asked in this chat: done.
         _ = ok(w.arsenalArrange(.init(group: "Mine", name: "Ours", asked: true), by: c[0]))
         #expect(w.tabGroups.group(mine)?.name == "Ours")
+    }
+
+    /// Folding or opening the user's group needs no ask: only what the strip shows changes; its
+    /// tabs, name, place and maker stay, and the tab in front (one of its own) stays in front.
+    /// Folded with anything else of theirs changing, it's still refused.
+    @Test func anyGroupFoldsAndOpensWithoutAnAskAndTheTabInFrontStays() throws {
+        let (w, c) = window(4)
+        let mine = w.newGroup(with: w.tabs[1])
+        w.rename(group: mine, to: "Mine")
+        w.add(w.tabs[2], to: mine)
+        w.select(w.tabs[1])
+        let (front, order, members) = (w.activeID, self.order(w), w.members(of: mine).map(\.id))
+        let folded = try #require(ok(w.arsenalArrange(.init(group: "Mine", fold: true), by: c[0])))
+        #expect(folded.contains("[Mine, folded:"), "\(folded)")
+        #expect(w.tabGroups.group(mine)?.folded == true && w.tabGroups.group(mine)?.madeBy == nil && w.tabGroups.group(mine)?.name == "Mine")
+        #expect(w.activeID == front && self.order(w) == order && w.members(of: mine).map(\.id) == members)
+        // By its first tab too, and open again: as it was.
+        _ = ok(w.arsenalArrange(.init(group: "@\(id(c[1]))", fold: false), by: c[0]))
+        #expect(w.tabGroups.group(mine)?.folded == false && w.activeID == front && self.order(w) == order)
+        // Anything else of theirs with it: still theirs to ask for, and nothing changes.
+        let owned = "“Mine” is the user's group"
+        #expect(refused(w.arsenalArrange(.init(group: "Mine", fold: true, name: "Theirs"), by: c[0])).hasPrefix(owned))
+        #expect(refused(w.arsenalArrange(.init(group: "Mine", to: "end", fold: true), by: c[0])).hasPrefix(owned))
+        #expect(refused(w.arsenalArrange(.init(group: "Mine", fold: true, ungroup: true), by: c[0])).hasPrefix(owned))
+        #expect(w.tabGroups.group(mine)?.folded == false && w.tabGroups.group(mine)?.name == "Mine" && w.members(of: mine).count == 2)
+        #expect(refused(w.arsenalArrange(.init(group: "Mine", name: "Theirs"), by: c[0])).hasSuffix("folding or opening it needs no ask."))
     }
 
     @Test func theUsersRenameMakesAChatsGroupTheirs() {

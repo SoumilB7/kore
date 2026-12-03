@@ -43,7 +43,7 @@ package enum Reads {
             case "options": try Own.options(client, options)
             case "remind": try Remind.run(client, options)
             case "fast", "planallow", "compact", "autocompact", "rename", "model", "effort", "mode": try Own.set(name, client, options)
-            case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "ask", "reply", "fetch": try Drive.run(name, client, options)
+            case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "group", "ask", "reply", "fetch": try Drive.run(name, client, options)
             default: return fail("no such command: \(name)", code: 2)
             }
             return 0
@@ -116,6 +116,10 @@ package enum Reads {
                                      close a whole window, once nothing in it would be lost.
                                      Act limited: one whose tabs this chat all opened; Act device:
                                      any, a box's too. Never this chat's own window or the last one
+               kore group fold|open <group>
+                                     fold a tab group of this window to its chip, or open it: any
+                                     group, the user's too (its name, or @<tab id>); nothing closes,
+                                     the tab in front stays shown
                kore archive [--undo] <id>
                                      archive a chat (its tab closes first); --undo puts it back
                                      in History. Act limited: this chat and the tabs it opened
@@ -135,7 +139,7 @@ package enum Reads {
     /// The commands that go to Kore (`run`), by name.
     package static let names: Set = [
         "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "planallow", "mode", "compact", "autocompact", "remind", "new", "fork",
-        "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "ask", "reply", "fetch",
+        "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "group", "ask", "reply", "fetch",
     ]
 
     package static func fail(_ message: String, code: Int32) -> Int32 {

@@ -211,15 +211,15 @@ package enum AgentTools {
         Tool(name: "kore_show_tab", command: "tab.show", description: "Bring a chat's tab to the front (Act unlimited).", args: [chatArg], required: ["chat"]),
         Tool(
             name: "kore_arrange", command: "tabs.arrange",
-            description: "Arrange tabs in this chat's window: group, move, fold, rename, show; never closes one. The user's own groups stay unless the user asked here. Returns the new order (Act limited).",
+            description: "Arrange tabs in this chat's window: group, move, fold, rename, show; never closes one. Any group folds or opens, the user's too; the user's own groups otherwise stay unless the user asked here. Returns the new order (Act limited).",
             args: [
                 ("tabs", "array", "Tab ids (kore_list_chats), in order."),
                 ("group", "string", "Group name (@<tab id>: its group): the tabs join it, made if new; \"\" takes them out."),
                 ("to", "string", "start, end, before:<tab|group> or after:<tab|group>: for the tabs, else the group."),
-                ("fold", "boolean", "Fold (true) or open the group."), ("name", "string", "Rename the group."),
+                ("fold", "boolean", "Fold (true) or open the group: any group here, the user's too; the tab in front stays shown."), ("name", "string", "Rename the group."),
                 ("ungroup", "boolean", "Dissolve the group; tabs stay put."),
                 ("show", "boolean", "Select the first tab (out of a chat's group) and bring its window forward; a group alone: open it (Act unlimited)."),
-                ("asked", "boolean", "The user asked here for this change to their own group."),
+                ("asked", "boolean", "The user asked here for this change to their own group or its tabs (rename, ungroup, move); folding or opening needs none."),
             ], required: []),
         Tool(
             name: "kore_answer", command: "cards.answer",
@@ -241,7 +241,7 @@ package enum AgentTools {
         Tabs: the tabs you open are yours to keep tidy, like sub-agents. Read the windows in kore_list_chats first; open in this \
         window unless the work belongs to another folder's. One chat: no group, it opens beside you. Several for one task: one \
         group named for the task (group). Join a group only if it's yours and the same work; never move, regroup or close the \
-        user's tabs or groups unless they asked. Reuse an idle tab you opened (kore_send) before opening another. Once its work \
+        user's tabs or groups unless they asked (folding or opening any group is fine). Reuse an idle tab you opened (kore_send) before opening another. Once its work \
         is done and you have its answer (Kore's done note says so) and have read it, archive it (kore_archive); close \
         (kore_close) keeps it in History, for one the user may want back; keep it open only if the user should read it, and \
         say so. Fold your group while it waits; archive its tabs when the task ends.
