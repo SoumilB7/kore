@@ -34,6 +34,15 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   would be lost, and never the chat's own window or Kore's last.
 - Folder Info: right-click a folder for its size on disk, what it holds, its three biggest items and
   its last change, counted as you watch; a box counts its own.
+- Find in a chat (⌘F), as in VS Code: matches fill as you type ("3 of 12"), Enter / ⌘G and ⇧⌘G
+  go round them, Match Case, Whole Word and Regex (click, or ⌥⌘C / ⌥⌘W / ⌥⌘R), a bad regex said
+  as VS Code says it, and ⌘F with text selected fills the bar. It searches the whole conversation:
+  folded steps and tool outputs open when a match is in them, and turns no longer in memory are
+  searched from the chat's history, off the main thread; going to one loads only its section
+  (with a "turns not loaded" row under it) and the chat's end, never the whole chat.
+- Last work: a folder's right-click menu says which chat last edited a file in it ("Last work —
+  MENA Arabic UI · 2h ago"); a click opens that chat. Only an agent's file edits count. Each device
+  keeps its own small record; a box answers for its folders.
 
 ### Changed
 - Arsenal's tiers are now Read, Window, Workspace and Device. Window does everything in its own
@@ -71,6 +80,29 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 - Claude's Full access is Claude's own bypass mode and switches on at once, mid-turn too, without
   starting Claude again. A box running as root still can't use it, as Claude refuses it there.
 
+### Security
+- The Mac's KoreNet identity key lives in the Secure Enclave, so it can't be copied off the Mac,
+  and Kore's secrets and tailnet state are kept out of Time Machine. Boxes and the phone take the
+  move to the new key once, from the old file key; any later key change needs you on the box
+  (`kore-host devices rekey`), and every key change is shown on all your devices: "MacBook's key
+  changed at 14:05. If this wasn't you, remove it."
+- A box caps every device by kind, whoever added it: another box can only read, a phone read and
+  ask, and a Mac added without `--owner` read and ask.
+- Removing a device reaches every box, and Devices says "box not told yet" until it does; a lost
+  Mac can be removed from your boxes from the phone (fingerprint). A box no Mac has reached for 3
+  days lets phones in read-only.
+- Claiming a new box needs the 10-digit code `kore-host join` prints, tied to the box's own key;
+  Allow cards show a key print and refuse lookalike names; an SSH host key change says first that
+  it could be an attack.
+- Kore's SSH links never forward your SSH agent or ports; updates install only when signed.
+- On a box, kore-host knows which chat calls it from the calling process (no pass in a chat's
+  environment), its memory can't be read by other processes, a key replaced over SSH needs a live
+  grant and is shown on the box line, and its KoreNet helper is checked before it starts.
+- Arsenal's file fetch refuses CLI logins and token files (Claude and Codex credentials, git,
+  npm, Docker, cloud and Kubernetes configs).
+- The phone hides chats from screenshots and the app switcher by default, and asks "Open <host>?"
+  with the link's real host before opening a link.
+
 ### Fixed
 - kore-host no longer grows without bound while terminals flood a slow connection (it reached
   1.5 GB in a minute; now it stays flat), and a paused terminal resumes as soon as its link drains.
@@ -107,6 +139,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   script); a copy brings no link leading out of it and no special files; a box reads served files
   without following a link swapped in. The phone decodes thumbnails at their shown size.
 - A chat copied or moved from History, with its tab closed, keeps its model, effort and mode.
+- A message queued while Kore compacted a chat could have its turn ended early by Claude's own
+  "compaction done" reply; that reply now ends only the compaction.
 - A chat compacts early only at the point set on its context dial. Claude's CLI could compact a
   resumed chat at about half its real size (a chat copied to a box compacted at 542k of 967k); its
   own early and idle compaction are now off, Kore counts the real context, and the CLI's own
