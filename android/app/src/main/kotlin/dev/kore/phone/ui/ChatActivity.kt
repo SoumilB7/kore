@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /** One chat: the last entries of its transcript, live, newest at the bottom, with a composer and its cards. */
-class ChatActivity : NodeActivity() {
+class ChatActivity : NodeActivity(), dev.kore.phone.ChatContent {
     private val chatId by lazy { intent.getStringExtra("chat") ?: "" }
     private val transcript by lazy { Transcript(chatId) }
     private lateinit var list: RecyclerView

@@ -8,7 +8,6 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
-import android.text.style.URLSpan
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -81,7 +80,7 @@ object DocViews {
     /** A text with a link: picks as before, and a tap on the link opens it. */
     private fun TextView.links() {
         val t = text as? Spanned ?: return
-        if (t.getSpans(0, t.length, URLSpan::class.java).isNotEmpty()) movementMethod = android.text.method.LinkMovementMethod.getInstance()
+        if (t.getSpans(0, t.length, HostLinkSpan::class.java).isNotEmpty()) movementMethod = android.text.method.LinkMovementMethod.getInstance()
     }
 
     /** A fenced block (spec §5): the well, radius 12, a hair edge, Mono, scrolling sideways so lines never wrap. */
@@ -282,9 +281,8 @@ object DocViews {
             if (link != null) {
                 setSpan(ForegroundColorSpan(K.accent), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 // Web and mail links open; anything else (a file path, a custom scheme) stays text.
-                if (link.startsWith("http://", true) || link.startsWith("https://", true) || link.startsWith("mailto:", true)) {
-                    setSpan(URLSpan(link), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
+                // A tap shows where it goes first (`LinkHost`): the text may name another place.
+                if (LinkHost.shown(link) != null) setSpan(HostLinkSpan(link), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
     }

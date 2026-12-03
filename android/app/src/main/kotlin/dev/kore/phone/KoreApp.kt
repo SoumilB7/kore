@@ -13,7 +13,8 @@ import kotlinx.coroutines.SupervisorJob
 /**
  * Holds the phone's KoreNet ([Mesh]): the tailnet and a link to each device, run while a Kore
  * screen shows and a few minutes after (see [dev.kore.link.node.TailnetKeeper]). Screenshots
- * are allowed unless turned off in Settings; backups stay off.
+ * are off until allowed in Settings, and a chat's screens never show in the recent apps
+ * ([ScreenPrivacy]); backups stay off.
  */
 class KoreApp : Application() {
     /** Background work: a failure is logged without its content, never a crash that drops a link. */
@@ -33,7 +34,7 @@ class KoreApp : Application() {
     val debuggable get() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     var screenshotsAllowed: Boolean
-        get() = getSharedPreferences("kore", MODE_PRIVATE).getBoolean("screenshots", true)
+        get() = getSharedPreferences("kore", MODE_PRIVATE).getBoolean("screenshots", ScreenPrivacy.SCREENSHOTS_DEFAULT)
         set(value) = getSharedPreferences("kore", MODE_PRIVATE).edit().putBoolean("screenshots", value).apply()
 
     /** The screen in front, for the fingerprint prompt. */
@@ -82,7 +83,10 @@ class KoreApp : Application() {
         }, android.content.Context.RECEIVER_NOT_EXPORTED)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, b: Bundle?) {
-                if (!screenshotsAllowed) a.window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                if (ScreenPrivacy.secure(screenshotsAllowed)) {
+                    a.window.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                if (ScreenPrivacy.hiddenFromRecents(a is ChatContent) && android.os.Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(false)
             }
             override fun onActivityPostCreated(a: Activity, b: Bundle?) = dev.kore.phone.ui.fitBars(a)
             override fun onActivityStarted(a: Activity) {

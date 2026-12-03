@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
  * drag to look around, × or Back to close. Decoded once at the screen's size, never larger; a
  * sent image shows its thumbnail at once, then its full picture from the Mac or box. No library.
  */
-class ImageActivity : Activity() {
+class ImageActivity : Activity(), dev.kore.phone.ChatContent {
     private lateinit var image: ZoomImage
     private var loading: Job? = null
 
