@@ -704,6 +704,7 @@ package final class ClaudeTranslator {
         let background = background ?? flag?.bool ?? (flag?.string == "true")
         if background { self.background.insert(id) }
         let shown = name ?? input?["description"]?.string ?? "Agent"
+        let type = type ?? input?["subagent_type"]?.string
         if !replaying {
             if turn != nil { turnAgents.insert(id) }
             log.spawned("claude", chat: sessionId, agent: id, name: shown, background: background, parent: toolAgent[id]?.sub)
@@ -712,8 +713,10 @@ package final class ClaudeTranslator {
             .agentSpawned(
                 AgentInfo(
                     id: id, parent: toolAgent[id] ?? .main, toolId: id,
-                    name: shown, type: type ?? input?["subagent_type"]?.string, model: input?["model"]?.string,
-                    prompt: prompt ?? input?["prompt"]?.string, background: background)))
+                    name: shown, type: type, model: input?["model"]?.string,
+                    prompt: prompt ?? input?["prompt"]?.string, background: background,
+                    // "fork" starts with the whole chat; every other type from its brief alone.
+                    kind: type == "fork" ? .fork : .fresh)))
     }
 
     /// Agents the transcript never saw end, and whether each runs in the background.

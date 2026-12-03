@@ -91,6 +91,8 @@ package enum ChatEvent: Sendable {
     /// A stopped or finished agent runs again (Claude's SendMessage, a Codex follow-up): the
     /// same agent, in its place, running.
     case agentResumed(id: String)
+    /// How it started, learnt after its spawn (a Codex child's thread, read once).
+    case agentKind(id: String, AgentKind)
     /// One still running when the turn that spawned it ended runs on in the background (a Codex
     /// child thread; Claude says so at the spawn).
     case agentBackgrounded(id: String)
@@ -515,6 +517,12 @@ package struct SlashCommand: Identifiable, Hashable, Sendable, Codable {
 
 // MARK: - Sub-agents
 
+/// How a sub-agent starts: with the chat's whole conversation (a fork), or from its brief alone
+/// (fresh).
+package enum AgentKind: String, Sendable, Codable {
+    case fork, fresh
+}
+
 package struct AgentInfo: Sendable, Codable {
     package let id: String
     /// The agent whose tool call spawned it.
@@ -530,8 +538,13 @@ package struct AgentInfo: Sendable, Codable {
     /// Runs on after its spawning call returns (Claude `run_in_background`). A Codex child thread
     /// becomes one when it outlives its parent's turn (`agentBackgrounded`).
     package let background: Bool
+    /// Fork or fresh; nil while the CLI hasn't said (a Codex child before its thread is read: `agentKind`).
+    package var kind: AgentKind?
 
-    package init(id: String, parent: AgentID, toolId: String?, name: String, type: String?, model: String?, prompt: String?, background: Bool) {
+    package init(
+        id: String, parent: AgentID, toolId: String?, name: String, type: String?, model: String?, prompt: String?, background: Bool,
+        kind: AgentKind? = nil
+    ) {
         self.id = id
         self.parent = parent
         self.toolId = toolId
@@ -540,6 +553,7 @@ package struct AgentInfo: Sendable, Codable {
         self.model = model
         self.prompt = prompt
         self.background = background
+        self.kind = kind
     }
 }
 

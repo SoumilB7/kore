@@ -59,7 +59,7 @@ extension TranscriptLog {
             agentSpawned(
                 id: info.id, name: info.name, type: info.type, model: info.model, prompt: info.prompt,
                 background: info.background,
-                tool: info.toolId, parent: info.parent.sub)
+                tool: info.toolId, parent: info.parent.sub, kind: info.kind)
         case .agentProgress(let id, let p):
             agentProgress(
                 id: id, tokens: p.tokens, tools: p.tools, lastTool: p.lastTool, duration: p.duration.map(Self.seconds),
@@ -75,6 +75,8 @@ extension TranscriptLog {
             agentResumed(id: id)
         case .agentBackgrounded(let id):
             agentBackgrounded(id: id)
+        case .agentKind(let id, let kind):
+            updateAgent(id) { $0.kind = kind }
         case .commandStarted, .commandChanged, .commandOutput, .commandEnded:
             break  // `CommandsStore`'s; their calls are tool rows already
 

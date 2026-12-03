@@ -587,8 +587,14 @@ private struct AgentGraphRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered.value = $0 }
-        .tip(node.background ? "\(info.name) · Background" : info.name)
+        .tip(Self.tip(info, background: node.background))
         .storyID(StoryID.AgentMap.row(info.id), press: { select() })
+    }
+
+    /// Fork or fresh once the CLI has said, else its name; "· Background" after.
+    static func tip(_ info: TranscriptStore.AgentInfo, background: Bool) -> String {
+        let line = info.kind?.hoverLine ?? info.name
+        return background ? "\(line) · Background" : line
     }
 
     /// Lit while it runs; else the spine's, a failed one's too (its word is the one red).

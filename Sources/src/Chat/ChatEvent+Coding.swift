@@ -169,6 +169,10 @@ extension ChatEvent: Codable {
         case .agentResumed(let id):
             var t = try Tagged(encoder, "agentResumed")
             try t.put("id", id)
+        case .agentKind(let id, let kind):
+            var t = try Tagged(encoder, "agentKind")
+            try t.put("id", id)
+            try t.put("kind", kind)
         case .agentBackgrounded(let id):
             var t = try Tagged(encoder, "agentBackgrounded")
             try t.put("id", id)
@@ -277,6 +281,7 @@ extension ChatEvent: Codable {
         case "agentProgress": self = .agentProgress(id: try u.get("id"), try u.get("progress"))
         case "agentFinished": self = .agentFinished(id: try u.get("id"), try u.get("status"), result: try u.opt("result"))
         case "agentResumed": self = .agentResumed(id: try u.get("id"))
+        case "agentKind": self = .agentKind(id: try u.get("id"), try u.get("kind"))
         case "agentBackgrounded": self = .agentBackgrounded(id: try u.get("id"))
         case "commandStarted": self = .commandStarted(try u.get("command"))
         case "commandChanged": self = .commandChanged(id: try u.get("id"), try u.get("change"))

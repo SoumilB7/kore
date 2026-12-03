@@ -120,6 +120,8 @@ package final class TranscriptLog {
         package var name: String
         package var type: String?
         package var model: String?
+        /// Fork or fresh; nil until the CLI has said.
+        package var kind: AgentKind?
         /// What it was asked to do.
         package var prompt: String?
         /// The agent that spawned it; nil for the chat's own agent.
@@ -928,11 +930,11 @@ package final class TranscriptLog {
 
     package func agentSpawned(
         id: String, name: String, type: String?, model: String? = nil, prompt: String? = nil, background: Bool = false,
-        tool: String?, parent: String? = nil, at date: Date = Date()
+        tool: String?, parent: String? = nil, kind: AgentKind? = nil, at date: Date = Date()
     ) {
         var entry = Entry(kind: .agent, text: name, toolId: tool)
         entry.agent = AgentInfo(
-            id: id, index: freeAgentIndex(), name: name, type: type, model: model, prompt: prompt,
+            id: id, index: freeAgentIndex(), name: name, type: type, model: model, kind: kind, prompt: prompt,
             parent: parent, background: background, startedAt: date)
         // One read back from history stays in its place.
         if !agentOrder.contains(id) { agentOrder.append(id) }

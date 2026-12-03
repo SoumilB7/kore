@@ -57,6 +57,8 @@ package struct StoryID: Hashable, Sendable, CustomStringConvertible {
         case hover, lit, focus
         /// An opened command's IN text (its OUT is `open`).
         case input
+        /// An agent card's name line: where its hover line shows.
+        case name
         /// A hover card, while it shows.
         case card
         /// A tab's title: the room its name gets in the strip.

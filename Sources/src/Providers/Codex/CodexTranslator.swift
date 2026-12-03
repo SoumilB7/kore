@@ -604,8 +604,13 @@ package final class CodexTranslator {
             for thread in receivers where finished.contains(thread) { resume(thread) }
         }
         if raw["tool"]?.string == "spawnAgent" {
+            // A full-history fork takes the parent's model and effort and accepts no other: one
+            // asked for means it starts from its brief alone (`fork_turns: "none"`).
+            let fresh = raw["model"]?.string != nil || raw["reasoningEffort"]?.string != nil
             for thread in receivers {
-                spawn(thread, parent: agent, toolId: item.id, name: nil, prompt: raw["prompt"]?.string, model: raw["model"]?.string)
+                spawn(
+                    thread, parent: agent, toolId: item.id, name: nil, prompt: raw["prompt"]?.string, model: raw["model"]?.string,
+                    kind: fresh ? .fresh : nil)
             }
         }
         for (thread, state) in raw["agentsStates"]?.object ?? [:] {
@@ -618,7 +623,9 @@ package final class CodexTranslator {
         }
     }
 
-    private func spawn(_ thread: String, parent: AgentID, toolId: String?, name: String?, prompt: String?, model: String?) {
+    private func spawn(
+        _ thread: String, parent: AgentID, toolId: String?, name: String?, prompt: String?, model: String?, kind: AgentKind? = nil
+    ) {
         // A child's activity can name a thread above it (the chat's own, at agent path /root):
         // no agent of its own, and one that would never end.
         guard thread != threadId, !isAncestor(thread, of: parent) else { return }
@@ -628,6 +635,8 @@ package final class CodexTranslator {
         // Its nickname ("Hume") or role names it; else its task, from an agent path like
         // /root/count_lines. Beside the name goes what's left: the role, else the task.
         let info = agentThreads[thread]
+        // Read with the thread's metadata (a replay); live, the backend reads it after (`agentKind`).
+        let kind = kind ?? info?.forked.map { $0 ? AgentKind.fork : .fresh }
         let task = name.map { $0.split(separator: "/").last.map(String.init) ?? $0 }
         let shown = info?.nickname ?? info?.role ?? task ?? "Agent"
         let beside = info?.nickname != nil ? info?.role ?? task : info?.role != nil ? task : nil
@@ -636,7 +645,7 @@ package final class CodexTranslator {
             .agentSpawned(
                 AgentInfo(
                     id: thread, parent: parent, toolId: toolId, name: shown, type: beside, model: model, prompt: prompt,
-                    background: false)))
+                    background: false, kind: kind)))
     }
 
     private func isAncestor(_ thread: String, of agent: AgentID) -> Bool {

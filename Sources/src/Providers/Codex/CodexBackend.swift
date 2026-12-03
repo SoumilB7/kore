@@ -743,6 +743,16 @@ package final class CodexBackend: ChatBackend {
         EventLog.write(event)
         sink.yield(event)
         EventLog.loadAgents(event, from: self)
+        if case .agentSpawned(let agent) = event, agent.kind == nil { readKind(agent.id) }
+    }
+
+    /// How a child started, from its thread's metadata (`forkedFromId`): one read, no turns.
+    private func readKind(_ id: String) {
+        guard let session else { return }
+        Task { [weak self] in
+            guard let forked = await session.agentForked(id) else { return }
+            self?.yield(.agentKind(id: id, forked ? .fork : .fresh))
+        }
     }
 
     // MARK: - Actions

@@ -7,6 +7,9 @@ import Foundation
 public struct CodexAgentThread: Sendable {
     public var nickname: String?
     public var role: String?
+    /// Started with its parent's whole history (`fork_turns` "all": `forkedFromId` is set), or from
+    /// its brief alone; nil when the thread isn't a sub-agent's.
+    public var forked: Bool?
     public var result: String?
     public var tokens: Int?
     public var duration: Duration?
@@ -97,6 +100,20 @@ extension CodexSession {
     /// Metadata only: no turns are read.
     private func agentThread(_ id: String) async -> (CodexAgentThread, String?)? {
         guard let thread = try? await threadInfo(id), thread["id"] != nil else { return nil }
-        return (CodexAgentThread(nickname: thread["agentNickname"]?.string, role: thread["agentRole"]?.string), thread["path"]?.string)
+        var info = CodexAgentThread(nickname: thread["agentNickname"]?.string, role: thread["agentRole"]?.string)
+        info.forked = Self.forked(thread)
+        return (info, thread["path"]?.string)
+    }
+
+    /// Whether a sub-agent's thread was forked from its parent's: nil for one that isn't a sub-agent's.
+    public static func forked(_ thread: JSONValue) -> Bool? {
+        guard thread["parentThreadId"]?.string != nil else { return nil }
+        return thread["forkedFromId"]?.string != nil
+    }
+
+    /// A sub-agent's thread, read for how it started (no turns, no rollout).
+    public func agentForked(_ id: String) async -> Bool? {
+        guard let thread = try? await threadInfo(id) else { return nil }
+        return Self.forked(thread)
     }
 }

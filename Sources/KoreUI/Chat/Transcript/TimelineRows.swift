@@ -1552,6 +1552,9 @@ private struct AgentHeader: View {
                         name: info.name, nameColor: AgentAvatar.hue(info.index), text: subtitle,
                         status: statusSuffix)
                         .layoutPriority(1)
+                        // Fork or fresh, once the CLI has said (nothing until then).
+                        .tip(info.kind?.hoverLine ?? "")
+                        .storyMark(StoryID.Transcript.agent(info.id).part(.name))
                     if hovered.value || focused {
                         // Built only on hover: a hidden view wouldn't take the click.
                         Button {
