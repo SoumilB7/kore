@@ -32,8 +32,12 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   window whose tabs it opened, and closing or archiving the last of them takes the window with it.
   A window isn't closed while any chat in it works, a card waits, or a draft, file or terminal
   would be lost, and never the chat's own window or Kore's last.
+- Folder Info: right-click a folder for its size on disk, what it holds, its three biggest items and
+  its last change, counted as you watch; a box counts its own.
 
 ### Changed
+- Rename fields open with the name selected, so typing replaces it; a file's extension is left out
+  of the selection.
 - "Allow commands while planning" follows Auto's rails: commands Auto would stop for still raise
   its card ("Plan asks"); the rest run without asking. An Arsenal chat at Auto or above may turn
   it on (`kore_set_plan_allow`, `kore planallow`).
