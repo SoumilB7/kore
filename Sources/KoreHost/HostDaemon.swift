@@ -895,7 +895,9 @@ package final class HostDaemon {
         }
     }
 
-    func welcome(control: GrantControl) -> LinkMessage.Welcome {
+    /// `stale`: a phone at a box no owner Mac has vouched for lately, which only reads (its
+    /// `stale` cap says why).
+    func welcome(control: GrantControl, stale: Bool = false) -> LinkMessage.Welcome {
         readGitHub()
         findCLIs()
         return LinkMessage.Welcome(
@@ -904,7 +906,7 @@ package final class HostDaemon {
                 name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap] + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 

@@ -284,7 +284,9 @@ case "devices":
             let owner = arguments.contains("--owner")
             let record = try store.allow(arguments[2...].filter { $0 != "--owner" }.joined(separator: " "), owner: owner, at: Date())
             HostJournal.audit("allow", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "how": "cli"])
-            print("allowed \(record.name) (\(record.kind.rawValue), \(record.abilities.names.joined(separator: "+"))\(record.owner ? ", owner" : ""))")
+            // A Mac that isn't an owner reads and asks here, never runs (LS3-10).
+            let can = record.kind == .mac && !record.owner ? "read+ask, not an owner" : record.abilities.names.joined(separator: "+") + (record.owner ? ", owner" : "")
+            print("allowed \(record.name) (\(record.kind.rawValue), \(can))")
         } catch { fail("kore-host: \(error)") }
     case "remove":
         guard arguments.count >= 3 else { fail(usage) }

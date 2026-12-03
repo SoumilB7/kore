@@ -29,7 +29,7 @@ class NodeMachine(private val random: Random = Random.Default, private val box: 
      * WAITING: a box that doesn't hold this phone yet (its Mac's push is on its way). NET_OFF: the
      * Mac's KoreNet is switched off.
      */
-    enum class AwayWhy { ASLEEP, OFFLINE, OFF, UNREACHABLE, WAITING, NET_OFF, STALE }
+    enum class AwayWhy { ASLEEP, OFFLINE, OFF, UNREACHABLE, WAITING, NET_OFF, UNREADABLE }
 
     sealed class State {
         /** Not running: the app is off screen, or KoreNet is off. */
@@ -146,8 +146,11 @@ class NodeMachine(private val random: Random = Random.Default, private val box: 
         // The Mac's KoreNet switched off: back by itself once it's on again.
         "off" -> slowly(now, AwayWhy.NET_OFF)
         "paused" -> State.Away(AwayWhy.OFF, null, lastSeen)
-        // A box no owner Mac has vouched for lately (0.3.12): back once the Mac reaches it.
-        "stale" -> slowly(now, AwayWhy.STALE)
+        // A box whose owner Mac's vouch went stale, or came again (0.3.12): it lets this phone
+        // read only, or fully again, from the next welcome, so dial straight back.
+        "stale" -> connecting(reset = true)
+        // A box that couldn't read its device list lets nothing through: tried again by backoff.
+        "unreadable" -> backoff(now, AwayWhy.UNREADABLE)
         // A Mac brought this phone online again (its parked link ends so): dial straight back.
         "online" -> connecting(reset = true)
         // This phone took the Mac's new identity key (`device.rekey`): dial straight back with it.
@@ -203,7 +206,7 @@ class NodeMachine(private val random: Random = Random.Default, private val box: 
             AwayWhy.UNREACHABLE -> "unreachable"
             AwayWhy.WAITING -> "waiting"
             AwayWhy.NET_OFF -> "net-off"
-            AwayWhy.STALE -> "stale"
+            AwayWhy.UNREADABLE -> "unreadable"
         }
 
         fun label(s: State): String = when (s) {

@@ -56,6 +56,49 @@ struct LinkSecurityTests {
         #expect(journal.audit("denied").contains { $0.contains(me) && $0.contains("kind=usage.since") })
     }
 
+    /// LS3-10: a Mac that isn't an owner (one `kore-host devices allow` let in without `--owner`)
+    /// keeps `run`, which its link needs, but only reads and asks: no build pushed, no Full access.
+    @Test func aMacThatIsntAnOwnerOnlyReadsAndAsks() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        rig.rig.host.updateSpawn = { _, _ in Issue.record("spawned"); return nil }
+        let owner = Device("mac"), second = Device("mac-2")
+        try rig.allow(owner)
+        try rig.allow(second, owner: false)
+        let held = try #require(try rig.store.book.record(second.id))
+        #expect(held.abilities.allows(.run) && !held.owner)
+        #expect(LinkClient.clamped(.full, held, stale: false) == .act)
+        #expect(LinkClient.clamped(.full, try #require(try rig.store.book.record(owner.id)), stale: false) == .full)
+        let dialled = try await up(rig, second)
+        try dialled.send(UpdateWire.Push(id: "p1", version: "99.0.0", commit: nil, by: second.name))
+        try await dialled.until { !dialled.decoded(UpdateWire.Result.self).isEmpty }
+        #expect(dialled.decoded(UpdateWire.Result.self).first?.line == "Putting a build on this box needs a Mac with full control.")
+        #expect(!dialled.types.contains(UpdateWire.get))
+    }
+
+    /// LS3-6: a device book the box can't read lets nothing through on a guess: the link ends
+    /// with `unreadable`, said in the journal; vouches it can't read count as stale.
+    @Test func anUnreadableBookEndsTheLink() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let journal = Journal()
+        let owner = Device("mac")
+        try rig.allow(owner)
+        let dialled = try await up(rig, owner)
+        let file = rig.rig.paths.devices.appendingPathComponent(owner.id.uuidString.lowercased() + ".json")
+        #expect(chmod(file.path, 0o644) == 0)
+        try dialled.send(UsageWire.Since(id: "u1", cursor: 0))
+        try await dialled.until { dialled.closed != nil }
+        #expect(dialled.closed?.contains("unreadable") == true, "\(dialled.closed ?? "")")
+        #expect(journal.lines.contains { $0.hasPrefix("device list unreadable") && $0.contains(owner.id.uuidString.lowercased()) })
+        #expect(chmod(file.path, 0o600) == 0)
+        // Vouches: none read as not stale; a file that's there but unreadable as stale.
+        #expect(!rig.store.stale(at: rig.clock.now))
+        let vouches = rig.rig.paths.devices.appendingPathComponent("vouches.json")
+        try PrivateFile.write(Data("not json".utf8), to: vouches)
+        #expect(rig.store.stale(at: rig.clock.now))
+    }
+
     /// LS1-7: `kore-host devices allow` refuses a device that never said its kind, and never
     /// makes an owner Mac (a Mac owns a box by claiming it).
     @Test func theCLIsAllowRefusesAnUnknownKindAndMakesNoOwner() throws {

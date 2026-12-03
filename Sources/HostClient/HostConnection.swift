@@ -1044,6 +1044,8 @@ package final class HostConnection {
                 // aren't failures to hold KoreNet off for.
                 netFailures = 0
                 drop("\(NodeNames.name(alias)) is restarting")
+            // The box couldn't read its device list (LS3-6): it lets nothing through until it can.
+            case .unreadable: drop("\(NodeNames.name(alias)) can't read its device list")
             default: drop("\(NodeNames.name(alias)) said \(reason.rawValue)")
             }
         case .snapshot(_, let windows, let chats, let extras):

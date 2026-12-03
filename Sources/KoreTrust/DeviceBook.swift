@@ -34,9 +34,13 @@ package struct DeviceBook: Sendable {
     /// the Mac's own book rev).
     private var vouchFile: URL { folder ? url.appendingPathComponent("vouches.json") : url.deletingPathExtension().appendingPathExtension("vouches.json") }
 
-    /// A box refuses phones when no owner Mac has vouched for its book for this long (0.3.12):
-    /// a removal made on a Mac that couldn't reach it then holds at most this long.
+    /// A box only lets phones read when no owner Mac has vouched for its book for this long
+    /// (0.3.12): a removal made on a Mac that couldn't reach it then holds at most this long.
     package static let vouchFor: TimeInterval = 72 * 3600
+
+    /// A box's welcome cap to a phone it only lets read for that reason (N3-1): the phone says why,
+    /// and its one raise there is removing a lost Mac.
+    package static let staleCap = "stale"
 
     package struct Vouch: Codable, Equatable, Sendable {
         package var rev: Int
@@ -53,9 +57,13 @@ package struct DeviceBook: Sendable {
         var macs: [String: Vouch]
     }
 
-    /// Each owner Mac's last vouch, by device id.
-    package func vouches() -> [UUID: Vouch] {
-        guard let data = try? PrivateFile.read(vouchFile), let kept = try? TrustJSON.decoder().decode(VouchFile.self, from: data), kept.v == 1 else { return [:] }
+    /// Each owner Mac's last vouch, by device id; none when the file can't be read.
+    package func vouches() -> [UUID: Vouch] { (try? readVouches()) ?? [:] }
+
+    /// Each owner Mac's last vouch; a file that's there but can't be read throws (LS3-6).
+    package func readVouches() throws -> [UUID: Vouch] {
+        guard let data = try PrivateFile.read(vouchFile) else { return [:] }
+        guard let kept = try? TrustJSON.decoder().decode(VouchFile.self, from: data), kept.v == 1 else { throw TrustError.io("vouches unreadable") }
         return Dictionary(kept.macs.compactMap { key, value in UUID(uuidString: key).map { ($0, value) } }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -67,11 +75,11 @@ package struct DeviceBook: Sendable {
     }
 
     /// The latest vouch of an owner Mac the book still holds; nil when none has vouched (an
-    /// older Mac's box: nothing is refused for it).
-    package func vouched() -> Date? {
-        guard let book = try? read() else { return nil }
+    /// older Mac's box: nothing is limited for it). A book or vouches it can't read throws.
+    package func vouched() throws -> Date? {
+        let book = try read()
         let owners = Set(book.devices.filter { $0.kind == .mac && $0.owner }.map(\.id))
-        return vouches().filter { owners.contains($0.key) }.map(\.value.at).max()
+        return try readVouches().filter { owners.contains($0.key) }.map(\.value.at).max()
     }
 
     private func recordFile(_ id: UUID) -> URL { url.appendingPathComponent(id.uuidString.lowercased() + ".json") }

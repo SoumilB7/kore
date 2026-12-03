@@ -154,6 +154,7 @@ class HomeActivity : Activity() {
             val fact = when {
                 trouble != null -> trouble.fact
                 keyChanged != null -> keyChanged
+                up && readOnly(n.welcome.value) -> (if (chats.size == 1) "1 chat" else "${chats.size} chats") + " · read only"
                 up || (s == NodeMachine.State.Connecting && snap != null) -> (if (chats.size == 1) "1 chat" else "${chats.size} chats") + if (running > 0) " · $running running" else ""
                 s is NodeMachine.State.Away -> awayFact(s.why, n.name, mac, n.lastSeen)
                 else -> stateWords(s, mac).first.removePrefix("● ").lowercase()

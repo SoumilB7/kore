@@ -137,17 +137,18 @@ extension HostDaemon {
     }
 
     /// A phone's signed removal of a lost Mac (`LinkRaiseWire.revokeMac`, checked by its raise
-    /// key already): the Mac's links end at once, the journal says who.
-    func revokeMac(_ id: String, mac: String, by phone: DeviceRecord) -> LinkMessage.Result {
-        guard let target = UUID(uuidString: mac) else { return .init(id: id, ok: false, code: .invalid) }
+    /// key already): the Mac's links end at once, the journal says who. The phone is answered
+    /// first: its own link may end next (a box no owner Mac is left on isn't stale, N3-1).
+    func revokeMac(_ id: String, mac: String, by phone: DeviceRecord, answer: (LinkMessage.Result) -> Void) {
+        guard let target = UUID(uuidString: mac) else { return answer(.init(id: id, ok: false, code: .invalid)) }
         do {
             let gone = try devices.revokeMac(target, by: phone)
             HostJournal.audit("revoke", ["device": mac.lowercased(), "kind": gone.kind.rawValue, "by": phone.id.uuidString.lowercased(), "how": "phone"])
+            answer(.init(id: id, ok: true, message: "\(gone.name) removed from this box"))
             endRevoked()
             dropRevokedBuild()
-            return .init(id: id, ok: true, message: "\(gone.name) removed from this box")
         } catch {
-            return .init(id: id, ok: false, code: .invalid, message: "\(error)")
+            answer(.init(id: id, ok: false, code: .invalid, message: "\(error)"))
         }
     }
 

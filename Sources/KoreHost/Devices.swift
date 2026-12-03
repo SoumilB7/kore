@@ -138,9 +138,17 @@ package struct DeviceStore: Sendable {
     package var rev: Int { (try? book.read().rev) ?? 0 }
 
     /// No owner Mac has vouched for the book for `DeviceBook.vouchFor` (one has before): phones
-    /// are refused until one does, so a removal a Mac couldn't bring here holds that long at most.
+    /// only read until one does, so a removal a Mac couldn't bring here holds that long at most.
+    /// A book or vouches it can't read count as stale (LS3-6: closed, not open).
     package func stale(at now: Date) -> Bool {
-        guard let vouched = book.vouched() else { return false }
+        let vouched: Date?
+        do {
+            vouched = try book.vouched()
+        } catch {
+            HostJournal.note("device list unreadable", ["reason": "\(error)"])
+            return true
+        }
+        guard let vouched else { return false }
         return now.timeIntervalSince(vouched) > DeviceBook.vouchFor
     }
 
@@ -270,7 +278,8 @@ package struct DeviceStore: Sendable {
 
     /// A record for an allowed pending device: its abilities by the kind it said, never an owner
     /// unless `owner` (a claim). A device that named no kind isn't allowed: its kind is its own
-    /// word, and nothing it leaves out becomes a Mac.
+    /// word, and nothing it leaves out becomes a Mac. (A Mac that isn't an owner keeps `run`, which
+    /// its link needs, but only reads and asks there: `LinkClient.clamped`, LS3-10.)
     package static func record(from entry: PendingDevice, owner: Bool = false, at now: Date) throws -> DeviceRecord {
         guard let device = entry.device, let key = entry.identityKey else { throw StoreError.noKey(entry.name) }
         guard let kind = entry.kind else { throw StoreError.noKind(entry.name) }
