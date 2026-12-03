@@ -40,6 +40,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   folded steps and tool outputs open when a match is in them, and turns no longer in memory are
   searched from the chat's history, off the main thread; going to one loads only its section
   (with a "turns not loaded" row under it) and the chat's end, never the whole chat.
+- Hovering a sub-agent's name (its card, the "Worked for" fold, the agent map) says how it
+  started: "Fork · knows this chat" or "Fresh · starts from its brief", on Claude and Codex.
 - Last work: a folder's right-click menu says which chat last edited a file in it ("Last work —
   MENA Arabic UI · 2h ago"); a click opens that chat. Only an agent's file edits count. Each device
   keeps its own small record; a box answers for its folders.
