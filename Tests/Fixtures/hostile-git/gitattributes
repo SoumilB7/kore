@@ -1,0 +1,3 @@
+a.txt filter=evil diff=evil
+z.txt filter=evilproc
+c.txt filter=inc

@@ -18,7 +18,7 @@ extension GitStatus {
     public static func states(in folder: URL, prefix: String) async -> [String: State]? {
         guard
             let status = await Git.run(
-                ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--ignored", "--untracked-files=normal", "--", "."], in: folder),
+                ["--no-optional-locks", "status", "--porcelain=v2", "-z", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty", "--", "."], in: folder),
             status.status == 0
         else { return nil }
         return parseV2(status.output, prefix: prefix)
@@ -63,7 +63,7 @@ public enum GitDiff {
     /// `git diff` under `folder` (paths relative to it), of `path` (relative) or all; `staged`:
     /// the index against HEAD. nil when git fails.
     public static func text(in folder: URL, path: String?, staged: Bool) async -> String? {
-        var args = ["--no-optional-locks", "diff", "--relative", "-M", "--no-color", "--no-ext-diff"]
+        var args = ["--no-optional-locks", "diff", "--relative", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"]
         if staged { args.append("--cached") }
         args += ["--", path ?? "."]
         guard let diff = await Git.run(args, in: folder), diff.status == 0 else { return nil }

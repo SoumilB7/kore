@@ -198,7 +198,7 @@ extension UnifiedDiff {
         let b = folder.appendingPathComponent("new")
         guard (try? old.write(to: a, atomically: false, encoding: .utf8)) != nil,
             (try? new.write(to: b, atomically: false, encoding: .utf8)) != nil,
-            let diff = await Git.run(["diff", "--no-index", "--no-color", "--no-ext-diff", "old", "new"], in: folder),
+            let diff = await Git.run(["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "old", "new"], in: folder),
             let file = files(diff.output).first
         else { return nil }
         return FileChange(path: path, kind: .update, hunks: file.hunks)

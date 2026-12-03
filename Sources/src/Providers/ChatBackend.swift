@@ -489,7 +489,7 @@ package final class TurnFiles: @unchecked Sendable {
         return Task {
             let begin = await start?.value
             let changes: [FileChange]
-            if let begin, let end = await GitSnapshot.take(folder) {
+            if let begin, let end = await GitSnapshot.take(folder, after: begin) {
                 changes = await begin.changes(to: end)
             } else if let diff {
                 changes = UnifiedDiff.files(diff, root: folder)

@@ -1,0 +1,2 @@
+[filter "inc"]
+	clean = "touch '@MARKS@/included'; cat"

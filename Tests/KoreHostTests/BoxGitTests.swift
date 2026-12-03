@@ -193,6 +193,35 @@ struct BoxGitTests {
         #expect(try await rig.answer("r5", as: GitTextResult.self).code == .invalid)
     }
 
+    /// A served folder's own git config (the file audit's PoC repo, `Tests/Fixtures/hostile-git`)
+    /// runs nothing a client's status, diff or baseline starts on the box; each still answers.
+    @Test func aServedFoldersOwnGitConfigRunsNothing() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect()
+        let repo = rig.folder + "/hostile"
+        let marks = rig.rig.root.appendingPathComponent("marks")
+        let make = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/hostile-git/make.sh")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [make.path, repo, marks.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+
+        rig.send(GitStatusAsk(id: "s", root: repo))
+        let status = try await rig.answer("s", as: GitStatusResult.self)
+        #expect(status.ok && status.states?.set?["a.txt"] == .modified)
+        rig.send(GitDiffAsk(id: "d", root: repo))
+        #expect(try await rig.answer("d", as: GitTextResult.self).diff?.contains("+change") == true)
+        rig.send(GitLineChangesAsk(id: "b", path: repo + "/a.txt"))
+        #expect(try await rig.answer("b", as: GitTextResult.self).base == "hello\n")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: marks.path) == [])
+    }
+
     @Test func onlyAFullGrantGetsGit() async throws {
         let rig = try Rig()
         defer { rig.finish() }

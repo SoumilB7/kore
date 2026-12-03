@@ -60,7 +60,7 @@ public enum GitBaseline {
     /// untracked: no bars, as in VS Code).
     public static func head(of file: URL) async -> String? {
         let folder = file.deletingLastPathComponent()
-        guard let show = await Git.run(["show", "HEAD:./" + file.lastPathComponent], in: folder), show.status == 0
+        guard let show = await Git.run(["show", "--no-textconv", "HEAD:./" + file.lastPathComponent], in: folder), show.status == 0
         else { return nil }
         return show.output
     }
@@ -79,7 +79,7 @@ public enum GitBaseline {
         }
         guard (try? base.write(to: old, atomically: false, encoding: .utf8)) != nil,
             (try? text.write(to: new, atomically: false, encoding: .utf8)) != nil,
-            let diff = await Git.run(["diff", "--no-index", "-U0", "--no-color", "--no-ext-diff", old.path, new.path], in: tmp)
+            let diff = await Git.run(["diff", "--no-index", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", old.path, new.path], in: tmp)
         else { return LineChanges() }
         // `--no-index` exits 1 when the files differ.
         guard diff.status == 0 || diff.status == 1 else { return LineChanges() }

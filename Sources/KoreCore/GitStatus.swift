@@ -35,11 +35,14 @@ public struct GitStatus: Sendable, Equatable {
 
     /// Reads `folder`'s work tree; nil outside one, or if git fails. Runs git off the caller.
     public static func read(_ folder: URL) async -> GitStatus? {
-        guard let top = await Git.run(["rev-parse", "--show-toplevel"], in: folder), top.status == 0 else { return nil }
+        guard let filters = await Git.filters(in: folder),
+            let top = await Git.run(["rev-parse", "--show-toplevel"], in: folder, filters: filters), top.status == 0
+        else { return nil }
         let root = top.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !root.isEmpty,
             let status = await Git.run(
-                ["status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal", "--", "."], in: folder),
+                ["status", "--porcelain=v1", "-z", "--ignored", "--untracked-files=normal", "--ignore-submodules=dirty", "--", "."], in: folder,
+                filters: filters),
             status.status == 0
         else { return nil }
         return parse(status.output, root: root)
