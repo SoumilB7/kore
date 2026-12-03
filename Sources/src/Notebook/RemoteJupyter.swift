@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Darwin
 import Foundation
 import KoreCore
@@ -268,3 +269,4 @@ package final class JupyterRemotes {
         if ok { rename(temp.path, file.path) } else { unlink(temp.path) }
     }
 }
+#endif

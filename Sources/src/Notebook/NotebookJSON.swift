@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 
 /// JSON as an .ipynb holds it, kept exactly enough to write the file back byte for byte as
@@ -253,3 +254,4 @@ extension NotebookJSON {
         out += "\""
     }
 }
+#endif

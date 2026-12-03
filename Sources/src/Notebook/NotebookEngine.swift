@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 
 // The notebook engine's interface: what the notebook tab (z-docs/design/notebook.html) builds on.
@@ -178,3 +179,4 @@ package struct NotebookEngineError: Error, Hashable, Sendable, CustomStringConve
     package let description: String
     package init(_ description: String) { self.description = description }
 }
+#endif

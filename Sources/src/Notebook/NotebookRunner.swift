@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 import Observation
 
@@ -313,3 +314,4 @@ package final class NotebookRunner {
     /// The tab saved the file itself (FileDocument's write): clears the dot without writing again.
     package func markSaved() { isDirty = false }
 }
+#endif

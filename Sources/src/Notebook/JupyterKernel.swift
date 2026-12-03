@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 
 /// One kernel on a Jupyter server (Kore's own or one the owner runs), over its channels WebSocket (URLSessionWebSocketTask,
@@ -229,3 +230,4 @@ package final class JupyterKernel: KernelSession {
         state = owned ? .dead(nil) : .disconnected(nil)
     }
 }
+#endif

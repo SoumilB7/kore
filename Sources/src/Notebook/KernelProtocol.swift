@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 
 /// Jupyter's kernel messaging protocol (5.3) as jupyter_server's WebSocket carries it: one JSON
@@ -233,3 +234,4 @@ package enum KernelProtocol {
         return out
     }
 }
+#endif

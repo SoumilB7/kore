@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 
 /// A Jupyter notebook (nbformat 4.x), read from and written to its .ipynb by Kore itself, byte for
@@ -256,3 +257,4 @@ package enum NotebookOutput: Hashable, Sendable {
         }
     }
 }
+#endif

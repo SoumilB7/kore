@@ -407,6 +407,7 @@ package final class HostChat {
         chat.copiedFrom = record.copied
         // Arsenal names it by its box chat id: the origins of the chats it makes, and its own.
         chat.hostKey = id
+        defer { HostResourceGuard.current?.track() }
         chat.arsenalOrigins = arsenalOrigins
         // A helper's deletes ask the owner first, from its CLI's first command (`connect()`).
         chat.opener = record.opener
@@ -660,6 +661,8 @@ package final class HostChat {
     /// (`streamRow`), and its notices and network are the box's alone.
     private func own(_ event: ChatEvent) {
         switch event {
+        // The box's guard stopped this chat's command: the Mac shows the line and ⚠ on its tab.
+        case .notice(let text, _) where GuardLines.isStop(text): stream.add(event, by: nil)
         case .userMessage, .messageQueued, .notice, .connection, .earlierHistory, .replayed, .historyReplaced: return
         default: stream.add(event, by: nil)
         }

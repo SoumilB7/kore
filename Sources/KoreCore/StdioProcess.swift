@@ -134,6 +134,9 @@ package final class StdioProcess: @unchecked Sendable {
         #if canImport(Darwin)
         // A chat's CLI (`GuardOwner.chatVariable`): the resource guard's root for what it starts.
         GuardRoots.shared.started(process.processIdentifier, environment: environment, start: GuardDarwin.start(process.processIdentifier))
+        #else
+        // kore-host's chats: its own guard's roots (`GuardLinux`).
+        GuardRoots.shared.started(process.processIdentifier, environment: environment, start: GuardLinux().start(process.processIdentifier))
         #endif
 
         Task {

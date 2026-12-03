@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 import Observation
 
@@ -71,3 +72,4 @@ package indirect enum WidgetView: Hashable, Sendable {
 extension NotebookJSON {
     package var double: Double? { if case .number(let n) = self { Double(n) } else { nil } }
 }
+#endif

@@ -230,6 +230,8 @@ package final class Chat: Identifiable {
     /// Kore's resource guard ended a command of its own (the Mac was about to run out of memory):
     /// its tab shows ⚠ until the next send, which tells the model (`guardNote`).
     package private(set) var interruptedForResources = false
+    /// Whose memory the stop kept: "the Mac", or "the box" for a box chat's (its tab's tip).
+    package private(set) var resourcesOn = "the Mac"
     @ObservationIgnored private var guardNote: String?
 
     private func currentWork(_ epoch: UInt64) -> Bool { engine.currentWork(epoch) }
@@ -465,6 +467,12 @@ package final class Chat: Identifiable {
             heldAfter(event)
         }
         if own { ownTap?(event) }
+        // A box's guard stopped this box chat's command (kore-host decided and did it): its tab
+        // shows ⚠ as a Mac stop would. The box tells its model itself.
+        if !own, case .notice(let text, true) = event, GuardLines.isStop(text) {
+            interruptedForResources = true
+            resourcesOn = GuardLines.box
+        }
         if case .historyReplaced(let events) = event {
             replaceHistory(events)
             services.tap(self, event)
@@ -743,9 +751,10 @@ package final class Chat: Identifiable {
     /// Kore's resource guard ended `command`, which this chat started, because the Mac was about to
     /// run out of memory: the turn stops (so the model doesn't start it again at once), the chat
     /// says why in one line, its tab shows ⚠, and the model reads `modelNote` with the next message.
-    package func stopForResources(line: String, modelNote: String) {
+    package func stopForResources(line: String, modelNote: String, on machine: String = GuardLines.mac) {
         cancelContinue()
         interruptedForResources = true
+        resourcesOn = machine
         guardNote = modelNote
         if isBusy || waitingForNetwork { stop() }
         dispatch(.notice("⚠ " + line, isError: true))

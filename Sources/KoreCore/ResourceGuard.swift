@@ -523,20 +523,28 @@ public enum GuardLines {
     }
 
     /// The chat's or terminal's line (and the log's).
-    public static func stopped(_ command: String, unit: GuardUnit, margins: GuardMargins) -> String {
-        "Kore stopped `\(command)` (\(gb(unit.footprint)), growing \(gb(margins.growthPerMinute))/min): the Mac was minutes from running out of memory."
+    public static func stopped(_ command: String, unit: GuardUnit, margins: GuardMargins, on machine: String = mac) -> String {
+        "\(stoppedLead)\(command)` (\(gb(unit.footprint)), growing \(gb(margins.growthPerMinute))/min): \(machine) was minutes from running out of memory."
     }
 
-    public static func notice(_ command: String, margins: GuardMargins) -> String {
-        "The Mac is running low on memory: `\(command)` here is growing \(gb(margins.growthPerMinute))/min."
+    public static func notice(_ command: String, margins: GuardMargins, on machine: String = mac) -> String {
+        "\(machine.prefix(1).uppercased() + machine.dropFirst()) is running low on memory: `\(command)` here is growing \(gb(margins.growthPerMinute))/min."
     }
 
     /// What the model reads with the next message, so it doesn't run the same thing again.
-    public static func modelNote(_ command: String, unit: GuardUnit) -> String {
-        "Kore stopped `\(command)` (it used \(gb(unit.footprint))) because the Mac was about to run out of memory; don't run it again as it was."
+    public static func modelNote(_ command: String, unit: GuardUnit, on machine: String = mac) -> String {
+        "Kore stopped `\(command)` (it used \(gb(unit.footprint))) because \(machine) was about to run out of memory; don't run it again as it was."
     }
 
-    public static let tabTip = "Stopped to keep the Mac running"
+    public static let tabTip = tabTip(on: mac)
+    public static func tabTip(on machine: String) -> String { "Stopped to keep \(machine) running" }
+
+    /// Whose memory the lines speak of: the Mac's guard's; kore-host's says "the box".
+    public static let mac = "the Mac"
+    public static let box = "the box"
+    /// How a stop's line starts (after "⚠ "): a box chat's line, read on the Mac, marks its tab.
+    public static let stoppedLead = "Kore stopped `"
+    public static func isStop(_ notice: String) -> Bool { notice.hasPrefix("⚠ " + stoppedLead) }
 }
 
 /// Where the guard reads the Mac and ends processes: the Mac itself (`DarwinGuardSystem`), or a

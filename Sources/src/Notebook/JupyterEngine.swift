@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 import KoreCore
 
@@ -407,3 +408,4 @@ package final class ServerLifetime {
         open = 0
     }
 }
+#endif

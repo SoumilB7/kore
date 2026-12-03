@@ -2048,7 +2048,7 @@ enum TabMenu {
 /// The tip on a chat tab's ⚠ after Kore stopped its work (storylines read it too).
 @MainActor package enum TabStopTip {
     package static func of(_ chat: Chat) -> String? {
-        if chat.interruptedForResources { return GuardLines.tabTip }
+        if chat.interruptedForResources { return GuardLines.tabTip(on: chat.resourcesOn) }
         if chat.interruptedByAccount { return "Stopped by an account change" }
         return nil
     }

@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 
 /// A kernel with no Python, for tests and storylines: each cell's events come from `script`
@@ -222,3 +223,4 @@ package final class FakeNotebookEngine: NotebookEngine {
         paths[session.id] = nil
     }
 }
+#endif

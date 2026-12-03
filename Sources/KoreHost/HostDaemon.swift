@@ -250,6 +250,7 @@ package final class HostDaemon {
         // Its pid is there before its socket is: whoever finds it running (the lock held, the
         // socket there) reads it at once, however long what follows takes on a busy box.
         try? HostPaths.privateFile(Data("\(getpid())\n".utf8), to: paths.pid)
+        HostResourceGuard.start(daemon: self)
         Self.startHeld?()
         try HostPaths.privateFolder(paths.state)
         listener = try HostListener(path: paths.socket) { [weak self] socket in self?.accepted(socket) }

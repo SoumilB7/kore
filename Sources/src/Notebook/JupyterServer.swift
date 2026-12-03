@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Darwin
 import Foundation
 import KoreCore
@@ -219,3 +220,4 @@ extension ISO8601DateFormatter {
         return f
     }()
 }
+#endif

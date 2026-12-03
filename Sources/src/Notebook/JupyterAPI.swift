@@ -1,3 +1,4 @@
+#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
 import Foundation
 
 /// A Jupyter server's REST API and kernel channels: Kore's own server (`JupyterServer`) or one
@@ -99,3 +100,4 @@ package final class JupyterAPI: @unchecked Sendable {
     /// Ends the server (Kore's own only: `JupyterServer.stop`).
     func shutdownServer() async { _ = try? await call("POST", "api/shutdown", timeout: 5) }
 }
+#endif
