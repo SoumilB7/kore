@@ -421,6 +421,7 @@ final class ReminderNarrow: ChatStoryline {
                 story.app.workspace?.tabs.first { $0.id == story.stash(Hidden.self) { Hidden() }.id }?.chat?.clearReminder()
             },
             ExpectElement(.id(StoryID.Titlebar.overflow.part(.reminder)), .absent),
+            Snapshot("remind-narrow-cleared"),
         ]
     }
 }

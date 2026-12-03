@@ -399,7 +399,8 @@ struct TabBar: View {
             }
             HStack(spacing: Size.tabGap) {
                 if strip.name > 0 {
-                    ActiveTabName(tab: workspace.activeTab, workspace: workspace, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files)).frame(width: strip.name, alignment: .leading)
+                    ActiveTabName(tab: workspace.activeTab, workspace: workspace, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files), height: tabHeight)
+                        .frame(width: strip.name, alignment: .leading)
                 }
                 tabs(strip, layout)
                 if strip.overflows {
@@ -1046,6 +1047,8 @@ private struct ActiveTabName: View {
     let tab: ChatTab
     let workspace: Workspace
     let tint: Color?
+    /// A tab's: the reminder's tint is a pill as tall as the tabs beside it.
+    let height: CGFloat
 
     var body: some View {
         HStack(spacing: Space.sm) {
@@ -1060,12 +1063,14 @@ private struct ActiveTabName: View {
                 ReminderMark(due: ChatReminders.due(tab), story: StoryID.Titlebar.tabName)
             }
         }
+            // Inside the tint, with or without one, so setting or clearing a reminder moves nothing.
+            .padding(.horizontal, Space.md)
+            .frame(height: height)
             .background {
                 if tab.agent == nil, tab.chat?.reminder != nil {
                     RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
                 }
             }
-            .padding(.leading, Space.sm)
             // The whole of its room takes a right-click, not just the text.
             .frame(maxWidth: .infinity, alignment: .leading)
             .tip([tab.title, tab.agent == nil ? ChatReminders.tip(tab.chat) : nil].compactMap { $0 }.joined(separator: "\n"))
@@ -1184,7 +1189,12 @@ private struct HiddenTabsList: View {
             }
             .padding(.horizontal, Space.md)
             .frame(height: Size.Picker.row)
-            .background { if tab.agent == nil, tab.chat?.reminder != nil { Theme.reminderTint.allowsHitTesting(false) } }
+            .background {
+                // The lit row's shape, under its fill.
+                if tab.agent == nil, tab.chat?.reminder != nil {
+                    RoundedRectangle(cornerRadius: Radius.chip).fill(Theme.reminderTint).allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
