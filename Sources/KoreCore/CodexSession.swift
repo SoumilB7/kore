@@ -63,12 +63,19 @@ public actor CodexSession {
         /// The folder's own Codex config stays off (Kore's folder trust, restricted): each thread
         /// is opened with `untrustedProjects(cwd)` as its config.
         public var untrusted = false
+        /// Codex's own early compactions pinned (`CompactionPin`): the post-turn one off, and its
+        /// auto-compact limit at `compactWindow`, the model's effective window, when known.
+        public var pinCompaction = true
+        public var compactWindow: Int?
 
         /// Every thread/start, thread/resume and thread/fork's params, made here and only here:
-        /// a restricted folder's `untrustedProjects` config on each, whichever path opens it.
+        /// a restricted folder's `untrustedProjects` config on each, whichever path opens it, and
+        /// the compaction pin.
         public func thread(_ params: [String: JSONValue]) -> JSONValue {
             var params = params
-            if untrusted { params["config"] = CodexSession.untrustedProjects(cwd) }
+            var config = untrusted ? CodexSession.untrustedProjects(cwd).object ?? [:] : [:]
+            if pinCompaction { config.merge(CompactionPin.codexConfig(window: compactWindow)) { $1 } }
+            if !config.isEmpty { params["config"] = .object(config) }
             return .object(params)
         }
 

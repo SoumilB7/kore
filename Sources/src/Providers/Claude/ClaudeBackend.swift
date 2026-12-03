@@ -10,6 +10,9 @@ package final class ClaudeBackend: ChatBackend {
     private var options: BackendOptions
     private let translator: ClaudeTranslator
     private var session: ClaudeSession?
+    /// The CLI's own auto-compact, off at each launch, on for the rest of a turn that crossed its
+    /// point (`CompactionBackstop`).
+    private var backstop = CompactionBackstop()
     private var starting: Task<Void, any Error>?
     private var opening: Task<ClaudeSession, any Error>?
     private var accountClosing: Task<Bool, Never>?
@@ -130,6 +133,7 @@ package final class ClaudeBackend: ChatBackend {
     private func launch() async throws {
         try Task.checkCancellation()
         translator.launching()
+        backstop.launched()
         options.mode = ProviderDescriptor.claude.held(options.mode, under: options.modeCeiling)
         // A resumed session's past is read while the CLI starts, and shown as soon as it's read
         // (a page takes a fraction of a second, the CLI a second or more).
@@ -713,8 +717,17 @@ package final class ClaudeBackend: ChatBackend {
             }
             // A stop can end background agents too, with no notification: their files say so.
             if case .turnFinished(_, .interrupted, _) = event { recheckAgents(via: "turn interrupt") }
+            if let change = backstop.take(event) { switchAutoCompact(change) }
         }
         for followup in followups { run(followup) }
+    }
+
+    /// The CLI's own auto-compact on or off (`CompactionBackstop`); a process gone since ignores it.
+    private func switchAutoCompact(_ change: CompactionBackstop.Switch) {
+        let session = session
+        let chat = sessionId
+        log.compaction("claude", chat: chat, change == .on ? "backstop-on" : "backstop-off")
+        Task { try? await session?.setAutoCompact(change == .on) }
     }
 
     private func yield(_ event: ChatEvent) {

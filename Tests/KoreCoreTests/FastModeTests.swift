@@ -19,9 +19,11 @@ struct FastModeTests {
         for on in [false, true] {
             let args = ClaudeSession.Options(cwd: folder, fastMode: on).arguments
             let at = args.firstIndex(of: "--settings")
-            #expect(at.map { args[$0 + 1] } == (on ? #"{"fastMode":true}"# : #"{"fastMode":false}"#))
+            #expect(at.map { args[$0 + 1] } == (on ? #"{"fastMode":true,"autoCompactEnabled":false,"idleCompaction":false,"autoCompactWindow":1000000}"# : #"{"fastMode":false,"autoCompactEnabled":false,"idleCompaction":false,"autoCompactWindow":1000000}"#))
         }
-        #expect(!ClaudeSession.Options(cwd: folder).arguments.contains("--settings"))
+        // Only Kore's compaction pin (`CompactionPin`) when fast mode isn't said.
+        let plain = ClaudeSession.Options(cwd: folder).arguments
+        #expect(plain.firstIndex(of: "--settings").map { plain[$0 + 1] } == #"{"autoCompactEnabled":false,"idleCompaction":false,"autoCompactWindow":1000000}"#)
     }
 
     @Test func ordinaryStartupDoesNotNeedASwitchAndAnExplicitRefusalSurfaces() async throws {

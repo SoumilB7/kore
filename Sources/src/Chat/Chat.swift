@@ -141,6 +141,10 @@ package final class Chat: Identifiable {
     /// a Stop, a failure or a limit.
     @ObservationIgnored private var continueAfterCompaction = false
     @ObservationIgnored private var lastTurnCompleted = false
+    /// The turn that just ended filled the context (`ContextOverflow`): it compacts and continues.
+    @ObservationIgnored private var overflowDue = false
+    /// A full context was compacted and continued since the user's last turn: once only.
+    @ObservationIgnored private var overflowRescued = false
     /// Arsenal's Own asked for a compaction during a turn (its agent asks from inside one).
     @ObservationIgnored package var compactAfterTurn = false
     /// The user said Always allow in this chat since Kore opened it: the CLI keeps a rule Arsenal
@@ -469,7 +473,7 @@ package final class Chat: Identifiable {
 
     /// Every event goes to every store; each takes what it shows. `own`: the chat made it, not its backend.
     func dispatch(_ event: ChatEvent, own: Bool = true) {
-        let event = stoppedCompaction(sleptOutcome(event))
+        let event = stoppedCompaction(sleptOutcome(overflowOutcome(event)))
         let wasRunning = status.isRunning
         defer {
             arsenalRearm(event)
@@ -1634,6 +1638,20 @@ package final class Chat: Identifiable {
         return event
     }
 
+    /// A turn that ended on a full context: the CLI's own rescue is off (`CompactionPin`), so Kore
+    /// compacts and continues it, once, saying so in one plain line in place of the CLI's error.
+    /// A turn after that which fills it again ends with a plain line too, and waits for the user.
+    private func overflowOutcome(_ event: ChatEvent) -> ChatEvent {
+        // A box's chat a Mac drives: that Mac's chat rescues it, once.
+        guard automatic, case .turnFinished(let id, .failed(let said), let duration) = event, ContextOverflow.matches(said) else { return event }
+        guard !overflowRescued else { return .turnFinished(id, .failed(ContextOverflow.stillFull), duration: duration) }
+        overflowRescued = true
+        overflowDue = true
+        SessionLog.shared.compaction(provider.id, chat: sessionId, "overflow")
+        dispatch(.notice(ContextOverflow.line, isError: false))
+        return .turnFinished(id, .completed, duration: duration)
+    }
+
     /// A compaction the user stopped ends as stopped, whatever the CLI calls its end.
     private func stoppedCompaction(_ event: ChatEvent) -> ChatEvent {
         switch event {
@@ -1699,12 +1717,14 @@ package final class Chat: Identifiable {
     /// `instructions`: what the summary should keep (`/compact <instructions>`); empty for none.
     /// The transcript's live row shows from here, before the CLI says it started. `point`: Kore
     /// compacts by itself, at the chat's auto-compact point.
-    package func compact(instructions: String = "", at point: Int? = nil) {
+    /// `continues`: "Continue" goes once it's done (Kore's own at the CLI's point, or after a
+    /// full context), whatever the point.
+    package func compact(instructions: String = "", at point: Int? = nil, continues: Bool = false) {
         guard canCompact else { return }
         autoCompactDue = false
         stoppingCompaction = false
         // Kore's own, after a turn that ran to its end: the work goes on after it.
-        continueAfterCompaction = point != nil && lastTurnCompleted
+        continueAfterCompaction = continues || (point != nil && lastTurnCompleted)
         context.begin()
         transcriptView.compacting(true, at: point)
         let backend = connect()
@@ -1761,7 +1781,10 @@ package final class Chat: Identifiable {
             if origin == .user && !context.compacting {
                 inContinueTurn = continueSent
                 continueSent = false
-                if !inContinueTurn { autoCompactDue = true }
+                if !inContinueTurn {
+                    autoCompactDue = true
+                    overflowRescued = false
+                }
                 compactedInTurn = false
             }
         case .compacted(_, _, let auto):
@@ -1776,10 +1799,19 @@ package final class Chat: Identifiable {
             compactAfterTurn = false
         case .compactionFailed, .compactionStopped, .exited:
             autoCompactDue = false
+            overflowDue = false
             if case .exited = event { compactAfterTurn = false }
             continueAfterCompaction = false
             compactedInTurn = false
         case .turnFinished(_, let outcome, _):
+            if overflowDue {
+                // A full context: compacted now, and the turn goes on after it (`overflowOutcome`).
+                overflowDue = false
+                compactedInTurn = false
+                autoCompactDue = false
+                if canCompact { compact(continues: true) }
+                return
+            }
             lastTurnCompleted = outcome == .completed && !context.compacting
             if continueAfterCompaction, !context.compacting {
                 sendContinueAfterCompaction()
@@ -1793,19 +1825,24 @@ package final class Chat: Identifiable {
                 if canCompact { return compact() }
             }
             guard automatic else { return }
-            if autoCompactDue, context.pastPoint, canCompact, waiting.isEmpty, let point = context.autoCompactAt {
-                compact(at: point)
+            if autoCompactDue, context.pastPoint, canCompact, waiting.isEmpty {
+                compactAtPoint()
             } else if stoppedByCompaction, waiting.isEmpty {
                 continueSent = true
                 deliver("Continue", [])
             }
         case .contextUsage:
-            guard automatic, autoCompactDue, context.pastPoint, canCompact, waiting.isEmpty, let point = context.autoCompactAt
-            else { return }
-            compact(at: point)
+            guard automatic, autoCompactDue, context.pastPoint, canCompact, waiting.isEmpty else { return }
+            compactAtPoint()
         default:
             break
         }
+    }
+
+    /// Kore's own compaction between turns: at the dial's point, or with the dial off at the CLI's
+    /// own point (the ring's end), where the CLI would have, had Kore not pinned its own off.
+    private func compactAtPoint() {
+        if let point = context.autoCompactAt { compact(at: point) } else { compact(continues: lastTurnCompleted) }
     }
 
     private func sendContinueAfterCompaction() {

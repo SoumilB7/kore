@@ -60,6 +60,6 @@ struct RefusalTests {
         options.switchModelsOnFlag = true
         let args = options.arguments
         let at = args.firstIndex(of: "--settings")
-        #expect(at.map { args[$0 + 1] } == #"{"fastMode":true,"switchModelsOnFlag":true}"#)
+        #expect(at.map { args[$0 + 1] } == #"{"fastMode":true,"switchModelsOnFlag":true,"autoCompactEnabled":false,"idleCompaction":false,"autoCompactWindow":1000000}"#)
     }
 }

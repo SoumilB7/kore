@@ -70,9 +70,10 @@ struct CodexUntrustedTests {
         options.forkAt = nil
         let reopen = CodexSession.reopenParams("t1", model: "gpt-6-luna", options, .askForApproval)
         #expect(reopen["config"]?["projects"]?[folder.path]?["trust_level"]?.string == "untrusted")
-        // A trusted folder's threads carry no config of Kore's.
+        // A trusted folder's threads carry only Kore's compaction pin (`CompactionPin`), no projects.
         options.untrusted = false
-        #expect(CodexSession.reopenParams("t1", model: "gpt-6-luna", options, .askForApproval)["config"] == nil)
+        let trusted = CodexSession.reopenParams("t1", model: "gpt-6-luna", options, .askForApproval)["config"]
+        #expect(trusted?["projects"] == nil && trusted?["model_post_turn_compact_threshold_percent"]?.int == 100)
     }
 
     /// Any thread request Kore makes, now or later, gets its params from `Options.thread` (or the
