@@ -39,15 +39,27 @@ package enum ArsenalFetch {
 
     /// Looks like a secret: any part of the path is a `.env*` file, a key (`*.pem`, `*.key`,
     /// `id_*`), `credentials*`, `.netrc`, a keychain, or inside `.ssh/`, `.aws/`, `.gnupg/` or a
-    /// Keychains folder.
+    /// Keychains folder; or a CLI's sign-in or token file (LS3-9): Claude's `.credentials.json`
+    /// and `.claude.json`, Codex's `auth.json`, gh's `hosts.yml`, git's, npm's, PyPI's, Docker's,
+    /// kube's and gcloud's, the box's Claude accounts, and Kore's and kore-host's own stores.
     package static func secret(_ path: String) -> Bool {
-        for part in path.split(separator: "/").map({ $0.lowercased() }) {
+        let parts = path.split(separator: "/").map { $0.lowercased() }
+        for part in parts {
             if part.hasPrefix(".env") || part.hasPrefix("credentials") || part.hasPrefix("id_") || part == ".netrc" { return true }
             if part.hasSuffix(".pem") || part.hasSuffix(".key") || part.hasSuffix(".keychain") || part.hasSuffix(".keychain-db") { return true }
-            if [".ssh", ".aws", ".gnupg", "keychains"].contains(part) { return true }
+            if [".ssh", ".aws", ".gnupg", "keychains", ".azure"].contains(part) { return true }
+            if part.hasPrefix(".credentials") || part.hasPrefix(".claude.json") || part.hasPrefix(".git-credentials") { return true }
+            if [".npmrc", ".pypirc", ".pgpass"].contains(part) { return true }
         }
-        return false
+        let joined = "/" + parts.joined(separator: "/") + "/"
+        return secretPlaces.contains { joined.contains("/" + $0 + "/") }
     }
+
+    /// Token files and stores known by where they are (`secret`), lowercased.
+    static let secretPlaces = [
+        ".codex/auth.json", ".config/gh/hosts.yml", ".config/claude-accounts", ".docker/config.json", ".kube/config", ".config/gcloud",
+        ".local/state/kore-host", ".config/kore-host", "application support/kore-host", "application support/kore",
+    ]
 
     /// A path with `.` and `..` worked out, as text: a box's (its own checks keep a copy inside
     /// the folders it serves).

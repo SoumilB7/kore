@@ -26,10 +26,20 @@ struct ArsenalFetchTests {
             "/w/.env", "/w/.env.local", "/w/config/server.pem", "/w/tls.key", "/home/me/.ssh/config", "/w/id_ed25519",
             "/home/me/.aws/config", "/w/credentials.json", "/home/me/.netrc", "/Users/me/Library/Keychains/login.keychain-db",
             "/home/me/.gnupg/pubring.kbx",
+            // LS3-9: the CLIs' sign-ins and tokens, and Kore's own stores.
+            "/home/me/.claude/.credentials.json", "/Users/me/.claude.json", "/Users/me/.claude.json.backup", "/home/me/.codex/auth.json",
+            "/home/me/.config/gh/hosts.yml", "/home/me/.git-credentials", "/home/me/.npmrc", "/home/me/.pypirc", "/home/me/.docker/config.json",
+            "/home/me/.kube/config", "/home/me/.config/gcloud/credentials.db", "/home/me/.config/claude-accounts/work/.credentials.json",
+            "/home/me/.config/claude-accounts/work/settings.json", "/home/me/.local/state/kore-host/grants/mac.json",
+            "/home/me/.config/kore-host/config.json", "/Users/me/Library/Application Support/Kore/net/identity",
+            "/Users/me/Library/Application Support/kore-host/devices/a.json", "/home/me/.azure/accessTokens.json", "/home/me/.CODEX/AUTH.JSON",
         ] {
             #expect(ArsenalFetch.secret(path), "\(path)")
         }
-        for path in ["/w/schema.sql", "/w/environment.md", "/w/keys.txt", "/w/README.md", "/w/docs/ssh.md"] {
+        for path in [
+            "/w/schema.sql", "/w/environment.md", "/w/keys.txt", "/w/README.md", "/w/docs/ssh.md", "/w/auth.json", "/w/.claude/settings.json",
+            "/w/Sources/kore-host/main.swift", "/w/gh/hosts.yml", "/w/codex/auth.json",
+        ] {
             #expect(!ArsenalFetch.secret(path), "\(path)")
         }
     }
