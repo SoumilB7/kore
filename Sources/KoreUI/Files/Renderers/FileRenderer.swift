@@ -31,20 +31,9 @@ struct FileInfo: Sendable, Equatable {
 
     func conforms(to type: UTType) -> Bool { self.type?.conforms(to: type) ?? false }
 
-    /// Decodes as text: no NUL bytes in the head, and valid UTF-8 or UTF-16 with a BOM (a UTF-8
-    /// sequence cut at the head's end still counts).
-    var isText: Bool {
-        if head.starts(with: [0xFF, 0xFE]) || head.starts(with: [0xFE, 0xFF]) { return true }
-        if head.contains(0) { return false }
-        var bytes = head
-        // Up to three bytes of a sequence the cut split.
-        for _ in 0..<4 {
-            if String(data: bytes, encoding: .utf8) != nil { return true }
-            guard !bytes.isEmpty, head.count == Self.headLength else { return false }
-            bytes.removeLast()
-        }
-        return false
-    }
+    /// Opens as text, by the editor's own rule (`TextDecoding`): a UTF-16 mark, or no NUL bytes
+    /// in the head; text that isn't UTF-8 (Latin-1, Shift-JIS) opens in the editor too.
+    var isText: Bool { TextDecoding.isText(head: head) }
 
     /// The size is the file's own (a link's target's); a FIFO, device or socket is never opened
     /// (`FileBytes`): it has no head and no size.

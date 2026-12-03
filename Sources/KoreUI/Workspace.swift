@@ -64,6 +64,8 @@ package final class Workspace {
     package internal(set) var tabs: [ChatTab] {
         didSet {
             bindTabs(previous: oldValue)
+            // Only when tabs open, close or move (a switch leaves the array alone): O(tabs).
+            files?.watch(open: Set(tabs.compactMap { $0.file?.path }))
             if !tabHistory.ids.isEmpty { tabHistory.prune(open: Set(tabs.map(\.id)), selected: activeID) }
             if !tabGroups.isEmpty { tabGroups.normalize(order: tabs.map(\.id)) }
             if keptBoxGroups != nil { adoptBoxGroups() }
@@ -1026,6 +1028,7 @@ package final class Workspace {
         store.onChange = { [weak self] paths in self?.diskChanged(paths) }
         store.onGitMove = { [weak self] trees in self?.gitMoved(trees) }
         store.onRootMoved = { [weak self] in self?.followFolder() }
+        store.watch(open: Set(tabs.compactMap { $0.file?.path }))
         files = store
         return store
     }

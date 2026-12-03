@@ -291,8 +291,8 @@ final class FileDocument: Identifiable {
                 switch read.kind {
                 case .text:
                     let text = read.text ?? ""
-                    let crlf = text.contains("\r\n")
-                    let normal = crlf ? text.replacingOccurrences(of: "\r\n", with: "\n") : text
+                    let crlf = TextFile.lineEnding(of: text) == .crlf
+                    let normal = text.replacingOccurrences(of: "\r\n", with: "\n")
                     if again, !discard {
                         guard read.stamp != self.box?.stamp else { return }
                         if isDirty {
@@ -766,7 +766,7 @@ final class FileDocument: Identifiable {
     private func writeNotebook(_ notebook: any NotebookSaving, automatically: Bool) -> Bool {
         let data = notebook.notebookData
         do {
-            try data.write(to: url, options: .atomic)
+            try FileSave.write(data, to: url)
         } catch {
             if automatically { autoSaveFailed(error.localizedDescription) }
             else {

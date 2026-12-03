@@ -102,7 +102,13 @@ final class FilesStore {
     /// where its folder went.
     @ObservationIgnored var onRootMoved: (() -> Void)?
 
-    @ObservationIgnored private var children: [String: [Node]] = [:]
+    /// A folder listed or dropped tells the watcher's scope; a listing read again doesn't.
+    @ObservationIgnored private var children: [String: [Node]] = [:] {
+        didSet { if children.count != scopeCount { noteScope() } }
+    }
+    @ObservationIgnored private var scopeCount = 0
+    /// What the watcher's queue keeps for main (`worth`): the listed folders, the open files.
+    @ObservationIgnored private let scope = WatchScope()
     @ObservationIgnored private var expanded: Set<String> = []
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var gitRefresh: Task<Void, Never>?
@@ -131,7 +137,10 @@ final class FilesStore {
         dropping.isOpen = { [weak self] in self?.isExpanded($0) ?? true }
         dropping.expand = { [weak self] in self?.expand($0) }
         dropping.collapse = { [weak self] in self?.collapse($0) }
-        watcher = FolderWatcher(URL(fileURLWithPath: root)) { [weak self] paths in self?.changed(paths) }
+        let scope = scope
+        watcher = FolderWatcher(URL(fileURLWithPath: root), filter: { Self.worth($0, scope: scope.now) }) { [weak self] paths in
+            self?.changed(paths)
+        }
         watcher?.rootChanged = { [weak self] in self?.onRootMoved?() }
         Task { await load(root) }
         refreshGit()
@@ -140,6 +149,35 @@ final class FilesStore {
     func stop() {
         watcher?.stop()
         watcher = nil
+    }
+
+    private func noteScope() {
+        scopeCount = children.count
+        scope.folders = Set(children.keys)
+    }
+
+    /// The files open in this window's tabs: a change to one always reaches it, wherever it is.
+    func watch(open files: Set<String>) {
+        scope.files = files
+    }
+
+    /// Paths `changed` needs, sorted on the watcher's queue: git's index, `HEAD` and refs (no
+    /// other `.git` churn), whatever is in an open file or a listed folder, and anything else
+    /// outside `node_modules` (it may change what git says). Each path once.
+    nonisolated static func worth(_ paths: [String], scope: (folders: Set<String>, files: Set<String>)) -> [String] {
+        var seen: Set<String> = []
+        var kept: [String] = []
+        for path in paths where seen.insert(path).inserted {
+            if path.range(of: "/.git/") != nil || path.hasSuffix("/.git") {
+                if path.hasSuffix("/index") || path.hasSuffix("/HEAD") || path.contains("/refs/") { kept.append(path) }
+                continue
+            }
+            let shown = scope.files.contains(path) || scope.folders.contains(path)
+                || scope.folders.contains((path as NSString).deletingLastPathComponent)
+            if !shown, path.contains("/node_modules/") || path.hasSuffix("/node_modules") { continue }
+            kept.append(path)
+        }
+        return kept
     }
 
     func isExpanded(_ path: String) -> Bool { expanded.contains(path) }
@@ -396,7 +434,7 @@ final class FilesStore {
             // Under an ignored folder (a build, node_modules, a venv) nothing git reports can
             // change, and builds and tests write thousands of files there: those don't ask git
             // again. `.gitignore` itself is never under one.
-            if git.state(of: path) != .ignored { gitChanged = true }
+            if !gitChanged, git.state(of: path) != .ignored { gitChanged = true }
             files.append(path)
             let parent = (path as NSString).deletingLastPathComponent
             if children[parent] != nil { folders.insert(parent) }
@@ -934,6 +972,8 @@ final class FilesStore {
                 Node(path: new + $0.path.dropFirst(old.count), name: $0.name, isFolder: $0.isFolder)
             }
         }
+        // Renamed: as many folders, under new names.
+        noteScope()
     }
 
     private func reloadAround(_ transfers: [Transfer]) {
@@ -983,3 +1023,23 @@ protocol TreeRowShape {
 }
 
 extension FilesStore.Row: TreeRowShape {}
+
+/// The listed folders and open files, as the watcher's queue reads them (`FilesStore.worth`):
+/// set on main, read under a lock.
+final class WatchScope: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _folders: Set<String> = []
+    private var _files: Set<String> = []
+
+    var folders: Set<String> {
+        get { lock.withLock { _folders } }
+        set { lock.withLock { _folders = newValue } }
+    }
+
+    var files: Set<String> {
+        get { lock.withLock { _files } }
+        set { lock.withLock { _files = newValue } }
+    }
+
+    var now: (folders: Set<String>, files: Set<String>) { lock.withLock { (_folders, _files) } }
+}

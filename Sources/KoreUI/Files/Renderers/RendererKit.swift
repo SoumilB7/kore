@@ -75,20 +75,13 @@ enum Loaded<Value> {
     case failed(String)
 }
 
-/// Reads a file's text off the main actor: UTF-8 (a BOM dropped), else UTF-16 with a BOM, else
-/// Latin-1.
+/// Reads a file's text off the main actor, decoded as the editor decodes it (`TextDecoding`);
+/// bytes that aren't text read as UTF-8 with replacement characters.
 func readText(_ url: URL) async throws -> String {
     try await Task.detached(priority: .userInitiated) {
         // Its size looked at again: one that grew past the page limit isn't read.
         let data = try FileBytes.mapped(url, cap: Limit.renderBytes).get()
-        if data.starts(with: [0xEF, 0xBB, 0xBF]) { return String(decoding: data.dropFirst(3), as: UTF8.self) }
-        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]),
-            let text = String(data: data, encoding: .utf16)
-        {
-            return text
-        }
-        if let text = String(data: data, encoding: .utf8) { return text }
-        return String(decoding: data, as: UTF8.self)
+        return TextDecoding.decode(data)?.text ?? String(decoding: data, as: UTF8.self)
     }.value
 }
 
