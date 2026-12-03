@@ -60,6 +60,8 @@ package enum MathTypeset {
         guard !body.isEmpty else { return .failed("an empty formula") }
         _ = asKaTeXDoes
         var image = MathImage(latex: named(body), fontSize: size, textColor: color, labelMode: display ? .display : .text, textAlignment: .left)
+        // The one font Kore.app ships of SwiftMath's (scripts/build-app.sh leaves the others out).
+        image.font = .latinModernFont
         let (error, picture, layout) = image.asImage()
         if let error { return .failed(error.localizedDescription) }
         guard let picture, let layout, picture.size.width > 0 else { return .failed("nothing to draw") }
@@ -106,15 +108,19 @@ package enum MathTypeset {
     /// side and a fraction's parts are a size smaller, so a formula keeps close to the text's height.
     private static let asKaTeXDoes: Void = { MTLayoutConventions.current = .tex }()
 
-    /// SwiftMath stops the app when its bundle (its fonts) isn't found: without it a formula
-    /// shows as written. The places are the ones SwiftPM's lookup tries: Kore.app's Resources, the
-    /// code's own bundle's, and beside a command-line binary.
+    /// SwiftMath stops the app when its bundle or font isn't found: without them a formula shows as
+    /// written. The places are the ones SwiftPM's lookup tries (Kore.app's Resources, the code's own
+    /// bundle's, beside a command-line binary), and the font is Latin Modern, the one Kore.app keeps.
     private static let fontsShipped: Bool = {
         var places = [Bundle.main.resourceURL, Bundle(for: Kept.self).resourceURL, Bundle.main.bundleURL]
         #if DEBUG
             if let path = ProcessInfo.processInfo.environment["PACKAGE_RESOURCE_BUNDLE_PATH"] { places.insert(URL(fileURLWithPath: path).deletingLastPathComponent(), at: 0) }
         #endif
-        return places.contains { $0.flatMap { Bundle(url: $0.appendingPathComponent("SwiftMath_SwiftMath.bundle")) } != nil }
+        guard let bundle = places.lazy.compactMap({ $0.flatMap { Bundle(url: $0.appendingPathComponent("SwiftMath_SwiftMath.bundle")) } }).first,
+            let fonts = bundle.url(forResource: "mathFonts", withExtension: "bundle").flatMap(Bundle.init(url:))
+        else { return false }
+        return fonts.path(forResource: MathFont.latinModernFont.rawValue, ofType: "otf") != nil
+            && fonts.url(forResource: MathFont.latinModernFont.rawValue, withExtension: "plist") != nil
     }()
 
     /// A formula's LaTeX without the delimiters around it (`$…$`, `$$…$$`, `\(…\)`, `\[…\]`), and
