@@ -78,11 +78,10 @@ private struct HTMLView: View {
             RenderTiming.ready(HTMLRenderer.id)
         }
         // Whether the page has scripts of its own, from its text (with them off, WebKit's page
-        // shows none), read once a version, off the main actor.
+        // shows none), read once a version on Kore's I/O queue, never past the render cap.
         .task(id: context.reloadToken) {
-            guard file.size <= Limit.renderBytes else { return }
             let url = file.url
-            hasScripts.value = await Task.detached { (try? Data(contentsOf: url)).map(PageScripts.has) ?? false }.value
+            hasScripts.value = await FileBytes.off { FileBytes.read(url, cap: Limit.renderBytes).map(PageScripts.has) ?? false }
         }
         .rendererKeys { key, flags, _ in PageZoom.keys(key, flags, page.view) }
     }
