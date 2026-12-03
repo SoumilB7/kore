@@ -6,6 +6,7 @@ import Testing
 import UniformTypeIdentifiers
 
 @testable import KoreUI
+@testable import src
 
 @Suite("Pictures decoded only as big as they're shown")
 struct ImageDecodeTests {
@@ -19,16 +20,32 @@ struct ImageDecodeTests {
             let body = Data(type.utf8) + data
             return be32(UInt32(data.count)) + body + be32(~body.reduce(UInt32.max) { table[Int(($0 ^ UInt32($1)) & 0xFF)] ^ ($0 >> 8) })
         }
-        let raw = Data(count: side * (side + 1))
-        var out = Data(count: raw.count / 100 + 4096)
-        let size = out.withUnsafeMutableBytes { dst in
-            raw.withUnsafeBytes { src in
-                compression_encode_buffer(
-                    dst.bindMemory(to: UInt8.self).baseAddress!, dst.count, src.bindMemory(to: UInt8.self).baseAddress!, src.count, nil,
-                    COMPRESSION_ZLIB)
+        // Deflated a row at a time, so making it never holds the pixels.
+        let row = Data(count: side + 1)
+        var deflated = Data()
+        let stream = UnsafeMutablePointer<compression_stream>.allocate(capacity: 1)
+        defer { stream.deallocate() }
+        _ = compression_stream_init(stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB)
+        defer { compression_stream_destroy(stream) }
+        let out = UnsafeMutablePointer<UInt8>.allocate(capacity: 1 << 16)
+        defer { out.deallocate() }
+        row.withUnsafeBytes { raw in
+            let base = raw.bindMemory(to: UInt8.self).baseAddress!
+            for y in 0..<side {
+                stream.pointee.src_ptr = base
+                stream.pointee.src_size = row.count
+                let last = y == side - 1
+                while true {
+                    stream.pointee.dst_ptr = out
+                    stream.pointee.dst_size = 1 << 16
+                    let status = compression_stream_process(stream, last ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0)
+                    deflated.append(out, count: (1 << 16) - stream.pointee.dst_size)
+                    if last ? status == COMPRESSION_STATUS_END : stream.pointee.src_size == 0 { break }
+                }
             }
         }
-        let idat = Data([0x78, 0x9C]) + out.prefix(size) + be32(UInt32(UInt64(raw.count) % 65521) << 16 | 1)
+        let total = UInt64(side) * UInt64(side + 1)
+        let idat = Data([0x78, 0x9C]) + deflated + be32(UInt32(total % 65521) << 16 | 1)
         return Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + chunk("IHDR", be32(UInt32(side)) + be32(UInt32(side)) + Data([8, 0, 0, 0, 0]))
             + chunk("IDAT", idat) + chunk("IEND", Data())
     }
@@ -126,5 +143,29 @@ struct ImageDecodeTests {
         #expect(board.data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier)) == data)
         #expect(board.data(forType: .tiff) != nil)
         #expect(board.canReadObject(forClasses: [NSImage.self], options: nil))
+    }
+
+    @Test @MainActor func copyingAHugeSVGDrawsItCapped() async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("huge.svg")
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="10000" height="10000"><rect width="10000" height="10000" fill="red"/></svg>"#
+        try Data(svg.utf8).write(to: url)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let started = ContinuousClock.now
+        #expect(await MediaMenu.copyImage(.init(url: url), to: board))
+        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(board.data(forType: NSPasteboard.PasteboardType(UTType.svg.identifier)) == Data(svg.utf8))
+        let rep = try #require(board.data(forType: .tiff).flatMap(NSBitmapImageRep.init(data:)))
+        #expect(rep.pixelsWide == 2048 && rep.pixelsHigh == 2048)
+    }
+
+    @Test @MainActor func theViewerOpensWithoutDecodingOnMain() throws {
+        let attachment = src.Attachment(name: "Image", kind: .image, imageData: Self.bomb(side: 6000))
+        let editor = try #require(ImageEditor(attachment, pending: false))
+        // A blank of its size until it's decoded for the view, off the main actor.
+        #expect(editor.image.size == NSSize(width: 6000, height: 6000))
+        #expect(editor.image.representations.isEmpty)
     }
 }

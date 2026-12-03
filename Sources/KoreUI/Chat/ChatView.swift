@@ -324,10 +324,17 @@ struct ChatView: View {
     /// A composer image takes its markup in place; a sent image (marked up or not) is added to
     /// the next message.
     private func finishViewing(_ editor: ImageEditor, in chat: Chat) {
+        // The markup is drawn off the main actor; the viewer closes now.
         if let id = editor.pendingID {
-            if !editor.strokes.isEmpty, let url = editor.render() { chat.replaceAttachment(id, with: url) }
-        } else if let url = editor.strokes.isEmpty ? (editor.url ?? editor.render()) : editor.render() {
+            if !editor.strokes.isEmpty {
+                let made = editor.render()
+                Task { if let url = await made.value { chat.replaceAttachment(id, with: url) } }
+            }
+        } else if editor.strokes.isEmpty, let url = editor.url {
             chat.attach([url])
+        } else {
+            let made = editor.render()
+            Task { if let url = await made.value { chat.attach([url]) } }
         }
         closeViewer()
     }

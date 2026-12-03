@@ -85,6 +85,24 @@ enum ImageDecode {
         return NSBitmapImageRep(cgImage: whole).representation(using: .png, properties: [:])
     }
 
+    /// An SVG drawn by the system to a bitmap at most `side` pixels on its longest side and
+    /// `maxPixels` in all: its declared size can be anything (116 bytes can say 10000 × 10000).
+    static func svg(_ data: Data, side: Int) -> NSBitmapImageRep? {
+        guard let svg = NSImage(data: data), svg.size.width > 0, svg.size.height > 0 else { return nil }
+        let scale = min(1, CGFloat(side) / max(svg.size.width, svg.size.height),
+                        (CGFloat(maxPixels) / (svg.size.width * svg.size.height)).squareRoot())
+        let width = max(1, Int(svg.size.width * scale)), height = max(1, Int(svg.size.height * scale))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        svg.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep
+    }
+
     /// `image(_:side:)` off the main actor.
     static func decoded(_ data: Data, side: Int) async -> NSImage? {
         await Task.detached(priority: .userInitiated) { Sent(image(data, side: side)) }.value.image

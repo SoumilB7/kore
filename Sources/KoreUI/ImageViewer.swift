@@ -71,8 +71,9 @@ final class ImageEditor: Identifiable {
 
     init?(_ attachment: Attachment, pending: Bool) {
         let picture = attachment.picture
-        // The chip's thumbnail stretched to the whole until the picture's decoded for the view.
-        guard let shown = attachment.thumbnail.map({ Self.stretched($0, to: picture?.size) }) ?? picture?.image(side: 1024),
+        // The chip's thumbnail stretched to the whole, else a blank of its size, until the
+        // picture's decoded for the view, off the main actor (`shown(at:backing:)`).
+        guard let shown = attachment.thumbnail.map({ Self.stretched($0, to: picture?.size) }) ?? picture.map({ NSImage(size: $0.size) }),
             shown.size.width > 0, shown.size.height > 0
         else { return nil }
         image = shown
@@ -159,16 +160,36 @@ final class ImageEditor: Identifiable {
     /// The window it shows in.
     var window: NSWindow? { canvas?.window ?? vector?.window }
 
-    /// The image with its markup, at full resolution, as a new PNG file.
-    func render() -> URL? {
-        renderPNG().flatMap(Attachments.saveImage)
+    /// The image with its markup as it is now, at full resolution, as a new PNG file: drawn off
+    /// the main actor (the whole picture is decoded for it).
+    func render() -> Task<URL?, Never> {
+        let markup = markup
+        return Task.detached(priority: .userInitiated) { markup?.png().flatMap(Attachments.saveImage) }
     }
 
-    /// The image with its markup, at full resolution, as PNG data.
-    func renderPNG() -> Data? {
-        // The whole picture (within `ImageDecode.maxPixels`), not the zoom's decode.
-        let whole = picture.flatMap { $0.image(side: $0.fullSide) } ?? image
-        guard vector == nil, let cgImage = whole.cgImage(forProposedRect: nil, context: nil, hints: nil),
+    /// The same as PNG data.
+    func renderPNG() -> Task<Data?, Never> {
+        let markup = markup
+        return Task.detached(priority: .userInitiated) { markup?.png() }
+    }
+
+    private var markup: Markup? { vector == nil ? Markup(picture: picture, image: image, strokes: strokes) : nil }
+
+    /// What `render` draws, taken on the main actor and drawn off it.
+    private struct Markup: @unchecked Sendable {
+        let picture: Picture?
+        let image: NSImage
+        let strokes: [Stroke]
+
+        func png() -> Data? {
+            // The whole picture (within `ImageDecode.maxPixels`), not the zoom's decode.
+            let whole = picture.flatMap { $0.image(side: $0.fullSide) } ?? image
+            return ImageEditor.png(whole, strokes)
+        }
+    }
+
+    nonisolated private static func png(_ whole: NSImage, _ strokes: [Stroke]) -> Data? {
+        guard let cgImage = whole.cgImage(forProposedRect: nil, context: nil, hints: nil),
             let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(
                 data: nil, width: cgImage.width, height: cgImage.height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -185,7 +206,7 @@ final class ImageEditor: Identifiable {
         return NSBitmapImageRep(cgImage: output).representation(using: .png, properties: [:])
     }
 
-    static func draw(_ stroke: Stroke, in context: CGContext) {
+    nonisolated static func draw(_ stroke: Stroke, in context: CGContext) {
         context.addPath(stroke.path)
         context.setStrokeColor(stroke.color.nsColor.cgColor)
         context.setLineWidth(stroke.width)

@@ -92,8 +92,13 @@ struct ImageFileView: View {
 
     private func addToChat(_ editor: ImageEditor) {
         guard let target = chat, let workspace else { return }
-        guard let image = editor.strokes.isEmpty ? url : editor.render() else { return }
-        target.chat.attach([image])
+        if editor.strokes.isEmpty {
+            target.chat.attach([url])
+        } else {
+            // Drawn off the main actor, as it's marked now (the markup clears below).
+            let made = editor.render()
+            Task { if let image = await made.value { target.chat.attach([image]) } }
+        }
         editor.clear()
         workspace.select(target.tab)
     }
@@ -116,8 +121,10 @@ struct ImageFileView: View {
             Task { await MediaMenu.copyImage(.init(url: url), to: board) }
             return
         }
-        board.clearContents()
-        if let png = editor.renderPNG() {
+        let made = editor.renderPNG()
+        Task {
+            guard let png = await made.value else { return }
+            board.clearContents()
             board.setData(png, forType: .png)
         }
     }

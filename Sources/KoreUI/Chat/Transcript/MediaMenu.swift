@@ -98,13 +98,16 @@ enum MediaMenu {
     private struct CopiedPicture: Sendable {
         let types: [(NSPasteboard.PasteboardType, Data)]
 
+        /// The most pixels a side an SVG's picture on the pasteboard is drawn at.
+        static let svgSide = 2048
+
         static func of(_ file: URL) -> CopiedPicture? {
             guard let bytes = FileBytes.read(file, cap: FileCap.image) else { return nil }
             return of(bytes, type: UTType(filenameExtension: file.pathExtension))
         }
 
         /// Its own bytes under its type, then TIFF and PNG decoded within `ImageDecode.maxPixels`
-        /// (an SVG drawn by the system, as vectors).
+        /// (an SVG drawn by the system, within `svgSide`).
         static func of(_ bytes: Data, type declared: UTType?) -> CopiedPicture? {
             let source = ImageDecode.source(bytes)
             let type = declared.flatMap { $0.conforms(to: .image) ? $0 : nil }
@@ -112,7 +115,8 @@ enum MediaMenu {
             var types: [(NSPasteboard.PasteboardType, Data)] = type.map { [(NSPasteboard.PasteboardType($0.identifier), bytes)] } ?? []
             var tiff: Data?
             if type?.conforms(to: .svg) == true {
-                tiff = NSImage(data: bytes)?.tiffRepresentation
+                // Drawn at most `svgSide` a side, whatever size it declares.
+                tiff = ImageDecode.svg(bytes, side: svgSide)?.tiffRepresentation
             } else if let source, let pixels = ImageDecode.pixels(source), pixels.width * pixels.height <= CGFloat(ImageDecode.maxPixels),
                 let whole = ImageDecode.decode(source, pixels: pixels, side: Int(max(pixels.width, pixels.height)))
             {
