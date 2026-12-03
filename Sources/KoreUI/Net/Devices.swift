@@ -139,7 +139,10 @@ package final class Devices {
     /// The install line New box… copies.
     package static let installLine = "curl -fsSL https://github.com/SoumilB7/kore/releases/latest/download/kore-host.sh | sh"
 
-    package init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    package init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        KeyChanges.shared.changed = { [weak self] in self?.changed() }
+    }
 
     package func changed() { revision += 1 }
 
@@ -209,7 +212,10 @@ package final class Devices {
         var picture = DevicesPicture.make(
             net: facts, macName: macNameOverride ?? macName, boxes: boxes?() ?? boxFacts(), phones: phones?.phones ?? [], addUntil: phones?.addUntil, refusals: phones?.refusals ?? [],
             signingIn: signingIn, nudge: nudge, now: now)
-        if facts.on { picture.untold = phones?.untold ?? [] }
+        if facts.on {
+            picture.untold = phones?.untold ?? []
+            picture.keyLines = KeyChanges.shared.lines(now: now) + [KoreNetSwitch.shared?.identities.current?.note].compactMap { $0 }
+        }
         return picture
     }
 

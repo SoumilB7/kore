@@ -160,7 +160,8 @@ import Testing
     }
 
     /// An enclave blob this Mac can't open (brought from another Mac) never stops the file key:
-    /// it signs, with nothing to hand over to. Without a file key, it's refused, never replaced.
+    /// it signs, Devices says why (R1-N3), and the blob is set aside, so the next launch makes a
+    /// fresh enclave key to hand over to.
     @Test func anEnclaveBlobFromElsewhereLeavesTheFileKeySigning() throws {
         try scratch { support in
             let secrets = FileSecrets(folder: FileSecrets.folder(support: support), enclave: .standIn)
@@ -170,9 +171,49 @@ import Testing
             try secrets.write(old.raw, MacIdentity.identityAccount)
             let identity = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
             #expect(identity.signer.publicKey == old.publicKey && identity.signsWithFileKey && identity.next == nil)
-            try FileManager.default.removeItem(at: secrets.file(MacIdentity.identityAccount))
-            #expect(throws: (any Error).self) { try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults) }
-            #expect(try secrets.read(MacIdentity.enclaveAccount) == Data("not this Mac's".utf8))
+            #expect(identity.note == MacIdentity.enclaveWontOpen)
+            #expect(try secrets.read(MacIdentity.unopenedAccount) == Data("not this Mac's".utf8))
+            let next = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
+            #expect(next.note == nil && next.handover?.old.publicKey == old.publicKey)
+        }
+    }
+
+    /// R1-N3: no file key and a blob that won't open, or an enclave that makes no key: a file key
+    /// signs (never a KoreNet with no identity), with one plain line.
+    @Test func anEnclaveThatFailsFallsBackToAFileKeyWithOneLine() throws {
+        try scratch { support in
+            let secrets = FileSecrets(folder: FileSecrets.folder(support: support), enclave: .standIn)
+            let defaults = UserDefaults(suiteName: "file-secrets-\(UUID().uuidString)")!
+            try secrets.write(Data("not this Mac's".utf8), MacIdentity.enclaveAccount)
+            let moved = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
+            #expect(moved.signsWithFileKey && moved.handover == nil && moved.note == MacIdentity.enclaveWontOpen)
+            #expect(try secrets.read(MacIdentity.identityAccount) != nil)
+        }
+        try scratch { support in
+            struct Refused: Error {}
+            let broken = EnclaveKeys(make: { throw Refused() }, open: { _ in throw Refused() })
+            let secrets = FileSecrets(folder: FileSecrets.folder(support: support), enclave: broken)
+            let defaults = UserDefaults(suiteName: "file-secrets-\(UUID().uuidString)")!
+            let made = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
+            #expect(made.signsWithFileKey && made.note == MacIdentity.enclaveMadeNoKey)
+            #expect(try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults).signer.publicKey == made.signer.publicKey)
+        }
+    }
+
+    /// This Mac's own Secure Enclave, a blob that isn't its own: the file-key fallback, checked on
+    /// the real hardware (skipped on a Mac without an enclave).
+    @Test(.enabled(if: EnclaveKeys.hardware != nil)) func thisMacsEnclaveRefusingABlobFallsBackToAFileKey() throws {
+        try scratch { support in
+            let secrets = FileSecrets(folder: FileSecrets.folder(support: support), enclave: EnclaveKeys.hardware)
+            let defaults = UserDefaults(suiteName: "file-secrets-\(UUID().uuidString)")!
+            try secrets.write(Data(repeating: 7, count: 284), MacIdentity.enclaveAccount)
+            let identity = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
+            #expect(identity.signsWithFileKey && identity.note == MacIdentity.enclaveWontOpen)
+            let sig = try identity.signer.sign(Data("probe".utf8))
+            #expect(IdentityProof.verify(sig, over: Data("probe".utf8), key: identity.signer.publicKey))
+            // Next launch: a fresh enclave key, handed over to.
+            let next = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
+            #expect(next.note == nil && next.handover != nil)
         }
     }
 

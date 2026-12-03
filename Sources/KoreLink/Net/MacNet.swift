@@ -129,7 +129,7 @@ package final class MacNet {
         var addUntil: Date?
         var ownUser: Int64?
         var selfNode: TailnetStatus.SelfNode?
-        var identity: (device: UUID, key: Data)?
+        var identity: (device: UUID, key: Data, enclave: Bool)?
         var macName = "Mac"
         var handshakes = 0
         /// How long a held stranger waits (a little past its card).
@@ -411,7 +411,7 @@ package final class MacNet {
                 $0.selfNode = status.selfNode
                 $0.ownUser = status.selfNode?.owner
             }
-            if let identity { $0.identity = (identity.device, identity.signer.publicKey) }
+            if let identity { $0.identity = (identity.device, identity.signer.publicKey, Self.isEnclave(identity.signer)) }
         }
         if let identity { signer = identity.signer }
         if let problem = found.problem {
@@ -814,7 +814,7 @@ package final class MacNet {
                 self.learning = false
                 guard let identity, self.device == nil else { return }
                 self.signer = identity.signer
-                self.shared.withLock { $0.identity = (identity.device, identity.signer.publicKey) }
+                self.shared.withLock { $0.identity = (identity.device, identity.signer.publicKey, Self.isEnclave(identity.signer)) }
                 self.identityLearned()
             }
         }
@@ -870,9 +870,11 @@ package final class MacNet {
     nonisolated static func directory(state: Shared, book: DeviceBook) -> [DeviceRecord]? {
         guard let identity = state.identity, let me = state.selfNode else { return nil }
         let tagged = !(me.tags ?? []).isEmpty
-        let mac = DeviceRecord(
+        var mac = DeviceRecord(
             id: identity.device, name: state.macName, kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: identity.key,
             nodeKeys: [me.publicKey], userId: tagged ? nil : me.userID, tags: me.tags ?? [], fqdn: me.dnsName, added: Date(timeIntervalSince1970: 0))
+        // A phone pinning an enclave key never takes a handover from it (R1-N1).
+        mac.enclaveKey = identity.enclave
         var out = [mac]
         // A paused box stays in the directory with `paused` (A7): phones list it "taken offline" and
         // don't dial it, rather than the row vanishing with no word.
@@ -1064,6 +1066,10 @@ package final class MacNet {
         }
         phone.offerRekey()
     }
+
+    /// Whether this Mac proves itself with its Secure Enclave key: not a file key, and not mid
+    /// handover (where what it gives out is still the file key).
+    nonisolated static func isEnclave(_ signer: any IdentitySigner) -> Bool { MacIdentity.isEnclave(signer) }
 
     /// This Mac's key handover under way (RC1): its signer, while some device holds the old key.
     package var keyHandover: MacKeyHandover? { signer as? MacKeyHandover }
@@ -1358,7 +1364,7 @@ package final class MacNet {
         shared.withLock {
             $0.selfNode = status.selfNode
             $0.ownUser = status.selfNode?.owner
-            $0.identity = (identity.device, identity.signer.publicKey)
+            $0.identity = (identity.device, identity.signer.publicKey, Self.isEnclave(identity.signer))
         }
     }
 

@@ -455,7 +455,7 @@ package final class MacPairing {
         setup.ownUser = own
         setup.pinFirst = true
         setup.window = window
-        setup.enroll = NetControl.Enroll(name: name, kind: .mac, identityKey: signer.publicKey)
+        setup.enroll = NetControl.Enroll(name: name, kind: .mac, identityKey: signer.publicKey, enclaveKey: MacIdentity.isEnclave(signer))
         guard let fd = try? tailnet.dial(address, port: NetListener.macPort) else { return .notNow }
         let session = NetSession(fd: fd, role: .client(setup))
         var early: [Data] = []

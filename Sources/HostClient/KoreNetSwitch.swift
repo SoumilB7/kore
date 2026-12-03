@@ -155,6 +155,9 @@ package final class NetIdentityBox: Sendable {
 
     package init() {}
 
+    /// The identity read so far, if any (nothing is read).
+    package var current: MacIdentity? { held.withLock { $0 } }
+
     package func get(_ env: NetEnvironment) throws -> MacIdentity {
         try held.withLock { held in
             if let held { return held }
@@ -1465,7 +1468,7 @@ package final class KoreNetSwitch: NetRouter {
                 book: book, server: server, service: "link")
             // Its key, said every time over SSH: a box that holds an older one for this Mac (kept
             // in the Keychain before 0.3.7) takes this one on the grant `attach` fills in (`rekey`).
-            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey)
+            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey, enclaveKey: MacIdentity.isEnclave(identity.signer))
             return NetTransport.Opened(fd: fd, setup: setup, onClose: onClose)
         }
     }
@@ -1519,6 +1522,12 @@ package final class KoreNetSwitch: NetRouter {
 
     /// A box's link is up, its welcome's caps in: this Mac's key handed over if it's due there.
     package func ready(_ connection: HostConnection) {
+        // Up proving the enclave key it was tried with: that box has it (kept, on any route).
+        if let handover = identities.current?.handover, let device = directory.entry(forKey: connection.alias)?.device,
+           handover.trying(device), handover.waits(device)
+        {
+            handover.taken(by: device)
+        }
         guard connection.route == .net, !handingOver.contains(ObjectIdentifier(connection)) else { return }
         handingOver.insert(ObjectIdentifier(connection))
         Task { @MainActor [weak self] in
@@ -1551,6 +1560,12 @@ package final class KoreNetSwitch: NetRouter {
         settled?("handover \(result.ok ? "ok" : "refused")")
     }
 
+    /// Another key took this Mac's place on a box (R1-N2).
+    package static func takenOverLine(_ box: String, mac: UUID?) -> String {
+        let remove = mac.map { "kore-host devices remove '\(DeviceRecord.code($0))'" } ?? "kore-host devices remove <this Mac>"
+        return "\(box) now trusts another key for this Mac. If this wasn't you, on \(box) run \(remove)"
+    }
+
     /// A box whose kore-host doesn't take `device.rekey` (0.3.11 or older).
     package static let oldHostKeyLine = "update kore-host to finish moving this Mac's key"
     /// Links whose handover is under way (one at a time each).
@@ -1578,7 +1593,19 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     package func oldKeyOnNet(_ connection: HostConnection) -> String? {
-        guard let entry = directory.entry(forKey: connection.alias), entry.ssh == nil else { return nil }
+        guard let entry = directory.entry(forKey: connection.alias) else { return nil }
+        // Turned away on KoreNet while its handover still waits: the box may hold the enclave key
+        // already (set up again, its console), so the next proof is with it. Turned away with
+        // both (R1-N2): another key took this Mac's place there, said plainly, never retried.
+        if let env, let handover = identities.current?.handover ?? (try? identities.get(env))?.handover, handover.waits(entry.device) {
+            guard handover.trying(entry.device) else {
+                handover.tryNew(entry.device)
+                HostLog.note(connection.alias, "korenet", "refused this Mac's file key · trying its enclave key")
+                return nil
+            }
+            return Self.takenOverLine(NodeNames.name(connection.alias), mac: defaults.string(forKey: MacIdentity.deviceKey).flatMap(UUID.init(uuidString:)))
+        }
+        guard entry.ssh == nil else { return nil }
         let device = defaults.string(forKey: MacIdentity.deviceKey).flatMap(UUID.init(uuidString:))
         return Self.oldKeyLine(NodeNames.name(connection.alias), mac: device)
     }
@@ -1726,7 +1753,7 @@ package final class KoreNetSwitch: NetRouter {
             var setup = NetSession.Client(
                 local: NetLocal(device: identity.device, kind: .mac, nodeKey: Binding.Route.sshNodeKey, signer: identity.signer), route: .ssh,
                 peer: .ssh, book: book, server: node.device, service: "link")
-            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey)
+            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey, enclaveKey: MacIdentity.isEnclave(identity.signer))
             return NetTransport.Opened(fd: fd, setup: setup, onClose: onClose)
         }
         try? transport.start()

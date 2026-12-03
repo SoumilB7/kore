@@ -77,7 +77,7 @@ package enum NetClaim {
         }
         var setup = facts.setup(mac, server: UUID())
         setup.learn = true
-        setup.enroll = NetControl.Enroll(name: mac.name, kind: .mac, identityKey: mac.signer.publicKey)
+        setup.enroll = NetControl.Enroll(name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, enclaveKey: MacIdentity.isEnclave(mac.signer))
         let session: NetSession
         do {
             session = NetSession(fd: try mac.tailnet.dial(facts.address, port: NetListener.port), role: .client(setup))
@@ -146,7 +146,8 @@ package enum NetClaim {
             if pinned { _ = try? mac.book.update { $0.removeAll { $0.id == claim.device } } }
         }
         var setup = facts.setup(mac, server: claim.device)
-        setup.enroll = NetControl.Enroll(name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, claim: true, joinCode: code)
+        setup.enroll = NetControl.Enroll(
+            name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, claim: true, joinCode: code, enclaveKey: MacIdentity.isEnclave(mac.signer))
         let session: NetSession
         do {
             session = NetSession(fd: try mac.tailnet.dial(facts.address, port: NetListener.port), role: .client(setup))

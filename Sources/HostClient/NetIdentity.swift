@@ -134,12 +134,13 @@ package struct EnclaveKeys: Sendable {
         #endif
     }
 
-    /// A software key in the enclave's place (tests): the blob is its scalar.
+    /// A software key in the enclave's place (tests): the blob is its scalar, the key reads as an
+    /// enclave key (`StandInEnclave`) as the real one does.
     package static let standIn = EnclaveKeys(
         make: {
             let made = SoftwareIdentity()
-            return (made, made.raw)
-        }, open: { try SoftwareIdentity(raw: $0) })
+            return (StandInEnclave(key: made), made.raw)
+        }, open: { StandInEnclave(key: try SoftwareIdentity(raw: $0)) })
 }
 
 #if canImport(CryptoKit) && os(macOS)
@@ -235,12 +236,31 @@ package struct MacIdentity: Sendable {
     package let next: (any IdentitySigner)?
     /// Whether `signer` is a file key, one anyone of this Mac's user could copy off it.
     package let signsWithFileKey: Bool
+    /// The Secure Enclave failed this Mac (R1-N3): why its key is a file, in one plain line.
+    package let note: String?
 
-    package init(device: UUID, signer: any IdentitySigner, next: (any IdentitySigner)? = nil, signsWithFileKey: Bool = true) {
+    package init(device: UUID, signer: any IdentitySigner, next: (any IdentitySigner)? = nil, signsWithFileKey: Bool = true, note: String? = nil) {
         self.device = device
         self.signer = signer
         self.next = next
         self.signsWithFileKey = signsWithFileKey
+        self.note = note
+    }
+
+    /// The enclave made no key: a file key signs (Devices says so).
+    package static let enclaveMadeNoKey = "This Mac's key is a file: the Secure Enclave didn't make one."
+    /// Its blob won't open here (another Mac's, a logic board changed): a file key signs.
+    package static let enclaveWontOpen = "This Mac's Secure Enclave key won't open here, so its key is a file now: set up boxes and phones again."
+
+    /// Where a blob that won't open is set aside: kept, never used, so the next launch makes a
+    /// fresh enclave key (and hands over to it) instead of failing on it again.
+    package static let unopenedAccount = "identity-enclave-unopened"
+
+    /// The line for an enclave that failed; a blob that won't open is set aside.
+    private static func enclaveLine(_ secrets: any NetSecrets) -> String {
+        guard let blob = try? secrets.read(enclaveAccount) else { return enclaveMadeNoKey }
+        if (try? secrets.write(blob, unopenedAccount)) != nil { try? secrets.remove(enclaveAccount) }
+        return enclaveWontOpen
     }
 
     /// One maker at a time: two first uses at once (the listener's read off the main actor, a box's
@@ -264,20 +284,40 @@ package struct MacIdentity: Sendable {
         let signer: any IdentitySigner
         var next: (any IdentitySigner)?
         var file = true
+        var note: String?
         if let raw = try secrets.read(identityAccount) {
             // An earlier file key signs until the handover: to each peer the key it holds
             // (`MacKeyHandover`), the enclave's waiting as `next`. An enclave that fails (a blob
-            // brought from another Mac) never stops the file key.
+            // brought from another Mac) never stops the file key; Devices says why it's a file.
             let old = try SoftwareIdentity(raw: raw)
-            next = try? enclaveKey(secrets)
+            do {
+                next = try enclaveKey(secrets)
+            } catch let file as NetSecretsError {
+                throw file
+            } catch {
+                note = enclaveLine(secrets)
+            }
             signer = next.map { MacKeyHandover(device: device, old: old, new: $0, secrets: secrets) } ?? old
-        } else if let enclave = try enclaveKey(secrets) {
-            signer = enclave
-            file = false
         } else {
-            signer = try SoftwareIdentity(raw: secrets.create(SoftwareIdentity().raw, identityAccount))
+            // The enclave's key; if it can't make one or open its blob (R1-N3), a file key, said
+            // in one plain line, never a KoreNet with no identity. The blob stays where it is.
+            var enclave: (any IdentitySigner)?
+            do {
+                enclave = try enclaveKey(secrets)
+            } catch let file as NetSecretsError {
+                // The blob's file itself (readable by others, unreadable): its own fix, never a new key.
+                throw file
+            } catch {
+                note = enclaveLine(secrets)
+            }
+            if let enclave {
+                signer = enclave
+                file = false
+            } else {
+                signer = try SoftwareIdentity(raw: secrets.create(SoftwareIdentity().raw, identityAccount))
+            }
         }
-        return MacIdentity(device: device, signer: signer, next: next, signsWithFileKey: file)
+        return MacIdentity(device: device, signer: signer, next: next, signsWithFileKey: file, note: note)
     }
 
     /// The enclave key: its blob read back, else made (another process's, kept first, wins);
@@ -311,6 +351,10 @@ package struct MacIdentity: Sendable {
         return key
     }
 
+    /// Whether `signer` is the Secure Enclave key alone: not a file key, and not mid handover
+    /// (where the key given out is still the file key). Enrolls and the phones' directory say so.
+    package static func isEnclave(_ signer: any IdentitySigner) -> Bool { !(signer is MacKeyHandover) && !(signer is SoftwareIdentity) }
+
     /// The handover under way: the old file key, the enclave's, and who took it.
     package var handover: MacKeyHandover? { signer as? MacKeyHandover }
 
@@ -331,11 +375,18 @@ package struct MacIdentity: Sendable {
             return self
         }
         try? secrets.remove(MacKeyHandover.account)
-        return MacIdentity(device: device, signer: handover.new, next: nil, signsWithFileKey: false)
+        return MacIdentity(device: device, signer: handover.new, next: nil, signsWithFileKey: false, note: note)
     }
 
     /// What this Mac tells a box it enrolls at.
     package func enroll(name: String) -> (name: String, key: Data) { (name, signer.publicKey) }
+}
+
+/// The stand-in enclave's key (tests): a software key that isn't a file key.
+package struct StandInEnclave: IdentitySigner {
+    package let key: SoftwareIdentity
+    package var publicKey: Data { key.publicKey }
+    package func sign(_ message: Data) throws -> Data { try key.sign(message) }
 }
 
 /// A Mac moving from its earlier file key to its enclave key (RC1, `device.rekey`): to each peer
@@ -352,6 +403,9 @@ package final class MacKeyHandover: PeerSigner {
     package let new: any IdentitySigner
     private let secrets: any NetSecrets
     private let took: Mutex<Set<UUID>>
+    /// Peers that turned the old key away, tried with the new one this run (not kept until one
+    /// takes it): a box that holds the enclave key already (set up again, its console).
+    private let tried = Mutex<Set<UUID>>([])
 
     package init(device: UUID, old: any IdentitySigner, new: any IdentitySigner, secrets: any NetSecrets) {
         self.device = device
@@ -364,7 +418,11 @@ package final class MacKeyHandover: PeerSigner {
 
     package var publicKey: Data { old.publicKey }
     package func sign(_ message: Data) throws -> Data { try old.sign(message) }
-    package func signer(for peer: UUID) -> any IdentitySigner { moved.contains(peer) ? new : old }
+    package func signer(for peer: UUID) -> any IdentitySigner { moved.contains(peer) || trying(peer) ? new : old }
+
+    /// `peer` turned the old key away: its next proof is with the new key.
+    package func tryNew(_ peer: UUID) { _ = tried.withLock { $0.insert(peer) } }
+    package func trying(_ peer: UUID) -> Bool { tried.withLock { $0.contains(peer) } }
 
     /// The peers that took the new key.
     package var moved: Set<UUID> { took.withLock { $0 } }

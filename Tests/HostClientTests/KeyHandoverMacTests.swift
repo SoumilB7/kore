@@ -65,6 +65,58 @@ struct KeyHandoverMacTests {
         #expect(next.handover == nil && next.signer.publicKey == handover.new.publicKey && next.fileKey == nil)
     }
 
+    /// What a Mac's enroll and its record for phones say of its key (R1-N1): only the enclave key
+    /// alone is one; a Mac mid handover, or with a file key, says file.
+    @Test func onlyTheEnclaveKeyAloneIsSaidToBeOne() throws {
+        let fresh = try MacIdentity.loadOrCreate(secrets: MemorySecrets(), defaults: suite())
+        #expect(MacIdentity.isEnclave(fresh.signer) && !fresh.signsWithFileKey)
+        let (_, mid, _) = try Self.earlierMac(suite())
+        #expect(!MacIdentity.isEnclave(mid.signer))
+        let file = try MacIdentity.loadOrCreate(secrets: MemorySecrets(enclave: nil), defaults: suite())
+        #expect(!MacIdentity.isEnclave(file.signer))
+    }
+
+    /// A box's word that a Mac's key changed: one plain line in Devices, once however many boxes
+    /// say it, for a day.
+    @Test func aKeyChangeABoxTellsIsOneLineInDevices() async throws {
+        let changes = KeyChanges()
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let mac = UUID()
+        changes.heard(RekeyWire.Changed(device: mac, name: "MacBook", at: at))
+        changes.heard(RekeyWire.Changed(device: mac, name: "MacBook", at: at.addingTimeInterval(2)))
+        let utc = TimeZone(identifier: "UTC")!
+        #expect(changes.lines(now: at.addingTimeInterval(60), zone: utc) == ["MacBook's key changed at 08:00. If this wasn't you, remove it."])
+        #expect(changes.lines(now: at.addingTimeInterval(86400 + 1), zone: utc).isEmpty)
+        // Over a box's link: heard by Kore's store.
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dials = Dials()
+        let connection = HostConnection(alias: "told-box", cache: HostCache(alias: "told-box", root: root.appendingPathComponent("hosts"))) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            dials.made.send(dials.hosts.count - 1)
+            return client
+        }
+        connection.sleep = VirtualClock().sleep
+        let up = links(connection)
+        connection.retain()
+        guard let host = await bounded(10, { await dials.next() }) else { return #expect(Bool(false), "no dial") }
+        await welcome112(host)
+        #expect(await bounded { await up.next() } == true)
+        let other = UUID()
+        host.send(json: try #require(try JSONSerialization.jsonObject(with: DevicesWire.encode(RekeyWire.Changed(device: other, name: "Studio", at: Date()))) as? [String: Any]))
+        #expect(await bounded {
+            while !KeyChanges.shared.heard.contains(where: { $0.device == other }) { await Task.yield() }
+            return true
+        } == true)
+        connection.release()
+    }
+
+    @Test func aTakenOverBoxSaysSoPlainly() {
+        let mac = UUID(uuidString: "0009A0E9-0000-0000-0000-000000000000")!
+        #expect(KoreNetSwitch.takenOverLine("mybox", mac: mac) == "mybox now trusts another key for this Mac. If this wasn't you, on mybox run kore-host devices remove '0009 a0e9'")
+    }
+
     /// The box took this Mac's key: `bye rekeyed` dials straight back, never refused.
     @Test func aRekeyedByeDialsAgainAtOnce() async throws {
         let root = netScratch()
@@ -148,6 +200,7 @@ extension NetUpgradeTests {
             #expect(await bounded { await settled.next { $0.hasPrefix("handover") } } == "handover ok")
             // The box holds the new key; the link came back proving it, on the tailnet again.
             #expect(try box.book.record(identity.device)?.identityKey == new.publicKey)
+            #expect(try box.book.record(identity.device)?.enclaveKey == true)
             #expect(await bounded { await box.accepted.next { $0 == 2 } } == 2)
             // Its third session (the redial) proves the new key: the box's book takes nothing else.
             #expect(await bounded {

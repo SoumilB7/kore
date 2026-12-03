@@ -193,7 +193,7 @@ struct MacPairTests {
         let key = SoftwareIdentity()
         var state = MacNet.Shared()
         state.ownUser = 7
-        state.identity = (me, SoftwareIdentity().publicKey)
+        state.identity = (me, SoftwareIdentity().publicKey, false)
         state.addUntil = Date().addingTimeInterval(60)
         let hello = NetControl.Hello(
             service: "link", device: UUID(), nonce: Data(), sig: Data(), credit: 1, enroll: .init(name: "MacBook A", kind: .mac, identityKey: key.publicKey))

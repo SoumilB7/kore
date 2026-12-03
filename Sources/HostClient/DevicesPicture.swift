@@ -50,6 +50,9 @@ package struct DevicesPicture: Equatable, Sendable {
     package var refusals: [DeviceRefusal] = []
     /// Removals a box hasn't taken yet: "Pixel 9 removed · mybox not told yet".
     package var untold: [String] = []
+    /// Key lines (RC1): a Mac's key changed at a box ("MacBook's key changed at 14:05. If this
+    /// wasn't you, remove it."), and why this Mac's own key is a file when its enclave failed.
+    package var keyLines: [String] = []
     /// Kore's own tailnet waits for the browser's sign-in.
     package var signingIn = false
     /// Kore's own tailnet waits for its sign-in while Tailscale carries the Mac's links.

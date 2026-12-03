@@ -443,8 +443,12 @@ struct KoreNetSystemTests {
                 w.mac.newIdentityKey(losePins: losePins)
                 w.mac.launch()
                 let me = w.mac.identity
+                // RC1: a new file key beside this Mac's enclave key is a Mac mid handover. The box
+                // takes the file key over SSH as before, then the handover moves it to the enclave
+                // key, and the link comes back on KoreNet proving that one.
+                let settledKey = me.handover?.new.publicKey ?? me.signer.publicKey
                 await w.step("a mybox window opens on the new key", .event("window"), until: {
-                    w.mac.link(box)?.route == .net && box.devices.first { $0.id == me.device }?.identityKey == me.signer.publicKey
+                    w.mac.link(box)?.route == .net && box.devices.first { $0.id == me.device }?.identityKey == settledKey
                 }) { w.mac.openWindow(box) }
                 await w.expectSettled(boxes: [box], phones: [], "re-keyed")
                 w.mac.closeWindow(box)

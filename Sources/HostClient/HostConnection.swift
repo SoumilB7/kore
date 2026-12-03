@@ -1145,6 +1145,9 @@ package final class HostConnection {
                 netSwitchWaits.removeValue(forKey: result.id)?.resume(returning: result)
                 if wantsNet { preferNet() }
             }
+        // A Mac's key changed at the box (a handover, its console): every owner device says so.
+        case .unknown(let type) where type == RekeyWire.changed:
+            if let change = DevicesWire.decode(RekeyWire.Changed.self, raw) { KeyChanges.shared.heard(change) }
         case .unknown(let type) where type == RekeyWire.result:
             // Taken: kept at once, before the box's `bye rekeyed` dials again with the new key.
             if let result = DevicesWire.decode(RekeyWire.Result.self, raw), let rekey = rekeyWaits.removeValue(forKey: result.id) {

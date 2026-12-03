@@ -264,7 +264,7 @@ final class FakeNetBox: @unchecked Sendable {
             guard verdict == .swap else {
                 return send(index, data: DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: try book.read().rev)))
             }
-            let next = try book.swapKey(ask.handover.device, from: ask.handover.oldKey, to: ask.handover.newKey)
+            let next = try book.swapKey(ask.handover.device, from: ask.handover.oldKey, to: ask.handover.newKey, enclave: true)
             send(index, data: DevicesWire.encode(RekeyWire.Result(id: ask.id, ok: true, rev: next.rev)))
             send(index, .bye(.rekeyed))
             sessions[index].session.close("rekeyed")
