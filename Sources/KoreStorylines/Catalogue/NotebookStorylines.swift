@@ -20,9 +20,19 @@ class NotebookStoryline: FilesStoryline {
     /// The engine: kernels and what each scripted cell sends.
     @MainActor class func engine() -> FakeNotebookEngine { NotebookFixture.engine() }
 
+    /// Runs on Jupyter itself (the Mac's python3), only with `KORE_REAL_JUPYTER=1`.
+    class var real: Bool { false }
+
     override func steps() -> [any Step] {
-        let engine = Self.engine()
-        return [Do("the fake notebook engine") { _ in Workspace.storyUseNotebookEngine(engine) }]
+        let engine = Self.real ? nil : Self.engine()
+        let real = Self.real
+        return [Do(real ? "Jupyter itself (KORE_REAL_JUPYTER=1)" : "the fake notebook engine") { _ in
+            if real {
+                guard ProcessInfo.processInfo.environment["KORE_REAL_JUPYTER"] == "1" else { throw StorySkip("runs only with KORE_REAL_JUPYTER=1") }
+                Workspace.storyJupyterGrace(.seconds(2))
+            }
+            Workspace.storyUseNotebookEngine(engine)
+        }]
             + super.steps()
             + FileTabState.open(Self.path)
             + [
@@ -519,6 +529,248 @@ final class NotebookNarrow: NotebookStoryline {
             Snapshot("notebook-narrow-outline"),
             Press(.id(StoryID.Notebook.paneClose("outline"))),
             Do("the window back") { story in story.window?.setContentSize(story.windowSize) },
+        ]
+    }
+}
+
+
+// MARK: - Rich outputs, long lines
+
+/// SVG, non-table HTML and tqdm's widget bar draw (design §2c, §2d, §2g); a long source line
+/// stays inside the column, clipped at rest and scrolling inside the editor.
+final class NotebookRichOutputs: NotebookStoryline {
+    static let long = "x = " + String(repeating: "\"a long string literal that goes on\" + ", count: 12) + "\"end\""
+
+    override class var cells: [(id: String, kind: String, source: String)] {
+        [("svg", "code", "display(SVG(pipeline_svg))"), ("html", "code", "display(HTML(report))"),
+         ("bar", "code", "for fold in tqdm(folds): pass"), ("long", "code", long)]
+    }
+
+    @MainActor override class func engine() -> FakeNotebookEngine {
+        FakeNotebookEngine { kernel in
+            let svg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="60"><rect x="2" y="12" width="90" height="36" rx="6" fill="#1D252A" stroke="#6AB1E7"/><text x="20" y="35" fill="#EDEDED" font-size="13">load</text><path d="M92 30 H140" stroke="#89959F"/><rect x="140" y="12" width="110" height="36" rx="6" fill="#1D252A" stroke="#6AB1E7"/><text x="160" y="35" fill="#EDEDED" font-size="13">ETS fit</text></svg>"##
+            kernel.script["display(SVG(pipeline_svg))"] = [.output(.display(NotebookFixture.bundle(["image/svg+xml": svg, "text/plain": "<SVG>"]), metadata: [:], displayID: nil))]
+            kernel.script["display(HTML(report))"] = [.output(.display(NotebookFixture.bundle([
+                "text/html": "<h3>Report</h3><p>Best model: <b>ETS(A,A,A)</b>, MAPE <i>4.2%</i></p><ul><li>13 weeks</li><li>3 folds</li></ul>",
+                "text/plain": "<IPython.core.display.HTML object>"]), metadata: [:], displayID: nil))]
+            kernel.widgets.open(commID: "desc", modelName: "HTMLModel", state: ["value": .string("Backtest:&nbsp;62%")])
+            kernel.widgets.open(commID: "prog", modelName: "FloatProgressModel", state: ["value": .number("620"), "min": .number("0"), "max": .number("1000")])
+            kernel.widgets.open(commID: "count", modelName: "HTMLModel", state: ["value": .string("620/1000 [00:14&lt;00:08, 43.1it/s]")])
+            kernel.widgets.open(commID: "bar", modelName: "HBoxModel", state: ["children": .array([.string("IPY_MODEL_desc"), .string("IPY_MODEL_prog"), .string("IPY_MODEL_count")])])
+            kernel.script["for fold in tqdm(folds): pass"] = [.output(.display(MimeBundle([
+                "application/vnd.jupyter.widget-view+json": .object(["model_id": .string("bar"), "version_major": .number("2")]),
+                "text/plain": .string("Backtest:  62%|██████▏   | 620/1000")]), metadata: [:], displayID: nil))]
+        }
+    }
+
+    @MainActor static func inColumn(_ story: StoryContext, _ id: StoryID) -> Bool {
+        guard let frame = StoryElement(id)?.frame, let width = story.window?.contentView?.bounds.width else { return false }
+        return frame.maxX <= width
+    }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Expect("the long line stays inside the column", found: { _ in "\(StoryElement(StoryID.Notebook.source("long"))?.frame ?? .zero)" }) {
+                Self.inColumn($0, StoryID.Notebook.source("long"))
+            },
+            Press(.id(StoryID.Notebook.bar("runall"))),
+            Self.ran("long"),
+            WaitForElement(.id(StoryID.Notebook.output("svg", 0))),
+            WaitForElement(.id(StoryID.Notebook.output("html", 0))),
+            // WebKit's drawing isn't in a window snapshot: its measured height says it laid out.
+            Until("the HTML laid out to its height", timeout: .seconds(10)) { _ in (StoryElement(StoryID.Notebook.output("html", 0))?.frame?.height ?? 0) > 90 },
+            WaitForElement(.id(StoryID.Notebook.output("bar", 0))),
+            Snapshot("notebook-rich-outputs"),
+            Press(.id(StoryID.Notebook.source("long"))),
+            Until("its editor has the keys", timeout: .seconds(5)) { $0.app.workspace?.storyNotebookEditorHasKeys() == true },
+            Key(KeyChord(.down, .command)),
+            Expect("editing, it still stays inside the column", found: { _ in "\(StoryElement(StoryID.Notebook.editor("long"))?.frame ?? .zero)" }) {
+                Self.inColumn($0, StoryID.Notebook.editor("long"))
+            },
+            Snapshot("notebook-long-line-editing"),
+            Key(.escape),
+        ]
+    }
+}
+
+// MARK: - The output toolbar, the grid, the traceback's link
+
+/// The output toolbar (design §2i): Copy Output, Open in a Tab and Clear Output, on a cell's
+/// outputs.
+final class NotebookOutputToolbar: NotebookStoryline {
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Press(Self.cellButton("quarters")),
+            Self.ran("quarters"),
+            Do("empty the host's pasteboard") { _ in StoryHost.pasteboard.clearContents() },
+            Press(.id(StoryID.Notebook.outputTool("quarters", 0, "copy"))),
+            Expect("Copy Output: the outputs' text", found: { _ in StoryHost.pasteboard.string(forType: .string) ?? "nothing" }) { _ in
+                StoryHost.pasteboard.string(forType: .string)?.hasPrefix("Q1: 301,224") == true
+            },
+            Press(.id(StoryID.Notebook.outputTool("quarters", 0, "tab"))),
+            Expect("Open in a Tab: the text in a tab of its own", found: { $0.app.workspace?.storyActiveFile ?? "none" }) {
+                ($0.app.workspace?.storyActiveFile ?? "").hasSuffix(".txt")
+            },
+            Do("back to the notebook") { $0.app.workspace?.storySelect(tabAt: 0) },
+            Until("the notebook shows again", timeout: .seconds(5)) { $0.app.workspace?.storyActiveRenderer == "notebook" },
+            Press(.id(StoryID.Notebook.outputTool("quarters", 0, "clear"))),
+            Self.expectNotebook("Clear Output: none left") { $0.cells.first { $0.id == "quarters" }?.outputs.isEmpty == true },
+        ]
+    }
+}
+
+/// "Open in the grid" (design §4g): a DataFrame from Variables opens in Kore's CSV grid.
+final class NotebookOpenInGrid: NotebookStoryline {
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Press(Self.cellButton("imports")),
+            Self.ran("imports"),
+            Press(.id(StoryID.Notebook.bar("variables"))),
+            WaitForElement(.id(StoryID.Notebook.variable("weekly"))),
+            Press(.id(StoryID.Notebook.variableGrid("weekly"))),
+            Until("the frame in the CSV grid", timeout: .seconds(5)) {
+                $0.app.workspace?.storyActiveRenderer == "delimited" && ($0.app.workspace?.storyActiveFile ?? "").contains("weekly")
+            },
+            Snapshot("notebook-open-in-grid"),
+        ]
+    }
+}
+
+/// "Cell In[2], line 2" in a traceback goes to that cell, caret on that line (design §2e).
+final class NotebookTracebackLink: NotebookStoryline {
+    override class var cells: [(id: String, kind: String, source: String)] {
+        [("first", "code", "a = 1"), ("boom", "code", "b = 2\nweekly.revenue[\"2027-01-03\"]")]
+    }
+
+    @MainActor override class func engine() -> FakeNotebookEngine {
+        FakeNotebookEngine { kernel in
+            kernel.script["b = 2\nweekly.revenue[\"2027-01-03\"]"] = [
+                .output(.error(name: "KeyError", value: "'2027-01-03'", traceback: [
+                    "\u{1B}[0;31mKeyError\u{1B}[0m                                  Traceback (most recent call last)",
+                    "\u{1B}[0;32mCell In[2], line 2\u{1B}[0m",
+                    "\u{1B}[0;32m----> 2\u{1B}[0m weekly.revenue[\"2027-01-03\"]",
+                    "\u{1B}[0;31mKeyError\u{1B}[0m: '2027-01-03'",
+                ])),
+                .finished(.error, executionCount: nil),
+            ]
+        }
+    }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Press(Self.cellButton("first")),
+            Self.ran("first"),
+            Press(Self.cellButton("boom")),
+            Self.ran("boom", "error"),
+            Press(.id(StoryID.Notebook.tracebackLink("boom"))),
+            Until("the cell's editor, caret at line 2", timeout: .seconds(5)) { story in
+                Self.notebook(story)?.editing == "boom" && Self.notebook(story)?.caret == "b = 2\n".utf16.count
+            },
+        ]
+    }
+}
+
+// MARK: - Jupyter itself
+
+/// Once, on the Mac's real python3 kernel through the UI (`KORE_REAL_JUPYTER=1`): run a cell,
+/// a matplotlib plot, interrupt a sleep, then close; no Jupyter or kernel process is left.
+final class NotebookRealJupyter: NotebookStoryline {
+    override class var real: Bool { true }
+    override class var cells: [(id: String, kind: String, source: String)] {
+        [("sum", "code", "1 + 1"), ("plot", "code", "import matplotlib.pyplot as plt\nplt.plot([1, 3, 2])\nplt.show()"),
+         ("sleep", "code", "import time\ntime.sleep(60)")]
+    }
+
+    /// Processes of this run's Jupyter: the server (a child of this process) and kernels whose
+    /// connection files are in this run's runtime folder.
+    static func leftovers() -> [String] {
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-axo", "pid=,ppid=,command="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        try? ps.run()
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        ps.waitUntilExit()
+        let me = String(ProcessInfo.processInfo.processIdentifier)
+        let runtime = Workspace.storyJupyterRuntime
+        return out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { line in
+            let fields = line.split(separator: " ", maxSplits: 2)
+            guard fields.count == 3 else { return false }
+            let command = String(fields[2])
+            return (fields[1] == me && command.contains("jupyter")) || command.contains(runtime)
+        }
+    }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Press(Self.cellButton("sum")),
+            Self.ran("sum", timeout: .seconds(120)),
+            Self.expectNotebook("1 + 1 is 2") { $0.cells.first { $0.id == "sum" }?.outputs == ["2"] },
+            Press(Self.cellButton("plot")),
+            Self.ran("plot", timeout: .seconds(120)),
+            Self.expectNotebook("the plot: a figure") { $0.cells.first { $0.id == "plot" }?.outputs.contains { $0.contains("Figure") } == true },
+            Do("bring the plot into view") { $0.app.workspace?.storyNotebookShow("plot") },
+            WaitForElement(.id(StoryID.Notebook.output("plot", 0))),
+            Snapshot("notebook-real-plot"),
+            Do("bring the sleep cell into view") { $0.app.workspace?.storyNotebookShow("sleep") },
+            WaitForElement(Self.cellButton("sleep")),
+            Press(Self.cellButton("sleep")),
+            Until("the sleep runs", timeout: .seconds(30)) { Self.cell($0, "sleep")?.run == "running" },
+            Press(.id(StoryID.Notebook.bar("interrupt"))),
+            Self.ran("sleep", "error", timeout: .seconds(30)),
+            Self.expectNotebook("KeyboardInterrupt") { $0.cells.first { $0.id == "sleep" }?.outputs.joined().contains("KeyboardInterrupt") == true },
+            Key(KeyChord(.character("s"), .command)),
+            Self.expectNotebook("saved") { !$0.dirty },
+            Do("close the notebook's tab") { $0.app.workspace?.storyCloseActiveTab() },
+            Until("no Jupyter server or kernel of this run left", timeout: .seconds(30)) { _ in
+                !Workspace.storyJupyterServerRunning && Self.leftovers().isEmpty
+            },
+        ]
+    }
+}
+
+// MARK: - An existing Jupyter server
+
+/// "Select another kernel…" (design §3a): Python environments near the notebook, then an
+/// existing server's address and token; a wrong token says so in one line; the right one lists
+/// that server's kernels, and the picker names the server.
+final class NotebookExistingServer: NotebookStoryline {
+    @MainActor override class func engine() -> FakeNotebookEngine {
+        let engine = NotebookFixture.engine()
+        engine.others = [KernelSpecInfo(name: "kore-forecast-1a2b", displayName: "Python 3.12 (forecast)", language: "python", interpreter: NSHomeDirectory() + "/forecast/.venv/bin/python")]
+        let remote = FakeNotebookEngine(specs: [KernelSpecInfo(name: "gpu-py", displayName: "Python 3.11 (gpu)", language: "python")])
+        remote.server = URL(string: "http://localhost:8899")
+        engine.servers["localhost:8899"] = ("abc123", remote)
+        return engine
+    }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Press(.id(StoryID.Notebook.kernel)),
+            WaitForElement(.id(StoryID.Notebook.pickerOther)),
+            Press(.id(StoryID.Notebook.pickerOther)),
+            WaitForElement(.id(StoryID.Notebook.pickerSpec("kore-forecast-1a2b"))),
+            Press(.id(StoryID.Notebook.pickerExisting)),
+            WaitForElement(.id(StoryID.Notebook.serverAddress)),
+            Click(.id(StoryID.Notebook.serverAddress)),
+            TypeText("localhost:8899"),
+            Click(.id(StoryID.Notebook.serverToken)),
+            TypeText("wrong"),
+            Press(.id(StoryID.Notebook.serverConnect)),
+            Until("the refusal, in one line", timeout: .seconds(5)) { story in
+                (story.app.workspace?.storyNotebookConnectError ?? "") == "The Jupyter server refused the token."
+            },
+            Snapshot("notebook-existing-server"),
+            Do("the right token") { $0.app.workspace?.storyNotebookConnect("localhost:8899", token: "abc123") },
+            WaitForElement(.id(StoryID.Notebook.pickerSpec("gpu-py"))),
+            Press(.id(StoryID.Notebook.pickerSpec("gpu-py"))),
+            Until("its kernel, named with the server", timeout: .seconds(5)) { story in
+                Self.notebook(story)?.kernelName == "gpu-py" && Self.notebook(story)?.kernel == "idle"
+            },
+            Press(Self.cellButton("imports")),
+            Self.ran("imports"),
+            Snapshot("notebook-on-server"),
         ]
     }
 }

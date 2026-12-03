@@ -42,6 +42,8 @@ struct NotebookOutline: View {
         .frame(width: Size.Notebook.outline)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.background)
+        .onAppear { place.tracking = true }
+        .onDisappear { place.tracking = false }
         .storyID(StoryID.Notebook.outline)
     }
 }
@@ -125,7 +127,7 @@ private struct NotebookVariableRow: View {
                         .buttonStyle(.plain)
                         .font(TextStyle.Notebook.pane)
                         .foregroundStyle(Theme.Notebook.link)
-                        .storyID(StoryID.Notebook.variableGrid(variable.name), press: grid)
+
                 } else {
                     Text(" ").font(TextStyle.Notebook.pane)
                 }
@@ -137,6 +139,7 @@ private struct NotebookVariableRow: View {
             .overlay(alignment: .bottom) { Rule() }
         }
         .onHover { hovered.value = $0 }
+        .storyAction(StoryID.Notebook.variableGrid(variable.name)) { if variable.isDataFrame { grid() } }
         .storyID(StoryID.Notebook.variable(variable.name))
     }
 

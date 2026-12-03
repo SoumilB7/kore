@@ -635,6 +635,14 @@ extension StoryID {
         package static func pickerSpec(_ name: String) -> StoryID { StoryID(.notebook, "picker.spec", key: name) }
         package static func pickerRunning(_ id: String) -> StoryID { StoryID(.notebook, "picker.running", key: id) }
         package static let pickerOther = StoryID(.notebook, "picker.other")
+        /// Back to Kore's own Jupyter from a server.
+        package static let pickerKore = StoryID(.notebook, "picker.kore")
+        package static let pickerExisting = StoryID(.notebook, "picker.existing")
+        package static func pickerServer(_ address: String) -> StoryID { StoryID(.notebook, "picker.server", key: address) }
+        package static let serverAddress = StoryID(.notebook, "server.address")
+        package static let serverToken = StoryID(.notebook, "server.token")
+        package static let serverRemember = StoryID(.notebook, "server.remember")
+        package static let serverConnect = StoryID(.notebook, "server.connect")
         package static let install = StoryID(.notebook, "picker").part(.install)
         package static let notice = StoryID(.notebook, "notice")
         /// A typeset formula, by its LaTeX; `mathUnrendered`, one shown as written.
@@ -666,6 +674,8 @@ extension StoryID {
             StoryID(.notebook, "output.\(action)", key: "\(cell)#\(index)")
         }
         package static func input(_ cell: String) -> StoryID { StoryID(.notebook, "cell.input", key: cell) }
+        /// A traceback's first "Cell In[n], line k" link.
+        package static func tracebackLink(_ cell: String) -> StoryID { StoryID(.notebook, "traceback.link", key: cell) }
         package enum Find {
             package static let bar = StoryID(.notebook, "find")
             package static let field = StoryID(.notebook, "find").part(.field)

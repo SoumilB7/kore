@@ -3,6 +3,47 @@ import KoreCore
 import SwiftUI
 import src
 
+/// Where the pointer is on a cell's row: one tracker per row (a long notebook scrolls past
+/// hundreds), told apart by height.
+enum NotebookHover: Equatable { case none, cell, outputs, band }
+
+/// A cell and the band under it, with one hover tracker for both.
+struct NotebookRow: View {
+    let cell: NotebookCell
+    let index: Int
+    let editor: NotebookEditor
+    let language: Language
+    let narrow: Bool
+    let open: (URL) -> Void
+    @StateObject private var hover = Local(NotebookHover.none)
+    @StateObject private var height = Local<CGFloat>(0)
+    @StateObject private var outputsTop = Local<CGFloat>(.infinity)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            NotebookCellView(cell: cell, index: index, editor: editor, language: language, narrow: narrow, hover: hover.value, open: open) { top in
+                if outputsTop.value != top { outputsTop.value = top }
+            }
+            .equatable()
+            NotebookInsertBand(index: index + 1, editor: editor, lit: hover.value == .band)
+        }
+        .coordinateSpace(.named(NotebookRow.space))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height.value = $0 }
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            let zone: NotebookHover
+            switch phase {
+            case .active(let at):
+                zone = at.y >= height.value - Size.Notebook.insertBand ? .band : at.y >= outputsTop.value ? .outputs : .cell
+            case .ended:
+                zone = .none
+            }
+            if zone != hover.value { hover.value = zone }
+        }
+    }
+
+    nonisolated static let space = "notebook.row"
+}
+
 /// One cell (design §1): the gutter (run button and `[n]`), the selection edge, the source in
 /// its well (or a Markdown cell rendered), VS Code's status bar under it, the outputs, and the
 /// hover toolbar at the top right.
@@ -12,12 +53,16 @@ struct NotebookCellView: View, Equatable {
     let editor: NotebookEditor
     let language: Language
     let narrow: Bool
+    let hover: NotebookHover
     let open: (URL) -> Void
-    @StateObject private var hovered = Local(false)
+    /// Where its outputs start in the row (`NotebookRow` tells hovering them apart).
+    let outputsAt: (CGFloat) -> Void
 
     nonisolated static func == (a: NotebookCellView, b: NotebookCellView) -> Bool {
-        a.cell == b.cell && a.index == b.index && a.narrow == b.narrow && a.language == b.language
+        a.cell == b.cell && a.index == b.index && a.narrow == b.narrow && a.language == b.language && a.hover == b.hover
     }
+
+    private var hovered: Bool { hover == .cell || hover == .outputs }
 
     var body: some View {
         let id = cell.id
@@ -26,7 +71,7 @@ struct NotebookCellView: View, Equatable {
         let editing = editor.editing == id
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
-                NotebookGutter(cell: cell, editor: editor, lit: selected || hovered.value)
+                NotebookGutter(cell: cell, editor: editor, lit: selected || hovered)
                 input(editing: editing)
             }
             if cell.kind == .code, let status = NotebookStatus.of(cell, run: editor.runner.runs[id]) {
@@ -44,34 +89,36 @@ struct NotebookCellView: View, Equatable {
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .onTapGesture { editor.toggleOutputs([id]) }
-                    NotebookOutputs(cell: cell, editor: editor, open: open)
+                    NotebookOutputs(cell: cell, editor: editor, hovered: hover == .outputs, open: open)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(NotebookRow.space)).minY } action: { outputsAt($0) }
                 }
             }
         }
         .padding(.vertical, Size.Notebook.cellPadding)
         .contentShape(Rectangle())
-        .onTapGesture { pick() }
+        // A click on the left edge folds the input (design §2j); elsewhere it selects the cell.
+        .onTapGesture(coordinateSpace: .local) { at in
+            if at.x < Size.Notebook.gutterLeading { editor.toggleInput([id]) } else { pick() }
+        }
+        .storyAction(StoryID.Notebook.edge(id)) { editor.toggleInput([id]) }
         .background(alignment: .leading) {
-            // The edge: blue when selected (fainter for a ⇧ selection), a hairline on hover. A
-            // click on it folds the input.
-            Rectangle()
-                .fill(selected ? Theme.Notebook.edgeSelected : multi ? Theme.Notebook.edgeMulti : hovered.value ? Theme.Notebook.edgeHover : Color.clear)
-                .frame(width: Size.Notebook.edge)
-                .padding(.vertical, Size.Notebook.cellPadding)
-                .frame(width: Size.Notebook.gutterLeading, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { editor.toggleInput([id]) }
-                .storyID(StoryID.Notebook.edge(id), press: { editor.toggleInput([id]) })
+            // The edge: blue when selected (fainter for a ⇧ selection), a hairline on hover;
+            // nothing drawn otherwise.
+            if selected || multi || hovered {
+                Rectangle()
+                    .fill(selected ? Theme.Notebook.edgeSelected : multi ? Theme.Notebook.edgeMulti : Theme.Notebook.edgeHover)
+                    .frame(width: Size.Notebook.edge)
+                    .padding(.vertical, Size.Notebook.cellPadding)
+            }
         }
         .overlay(alignment: .topTrailing) {
-            if hovered.value || editor.moreOpen == id {
+            if hovered || editor.moreOpen == id {
                 NotebookCellTools(cell: cell, index: index, editor: editor, narrow: narrow)
                     .offset(y: -Size.Notebook.toolLift)
                     .padding(.trailing, Size.Notebook.toolTrailing)
             }
         }
-        .zIndex(hovered.value || editor.moreOpen == id ? 1 : 0)
-        .onHover { hovered.value = $0 }
+        .zIndex(hovered || editor.moreOpen == id ? 1 : 0)
         .storyID(StoryID.Notebook.cell(id), press: { pick() })
     }
 
@@ -139,6 +186,12 @@ private struct NotebookGutter: View {
 
     @ViewBuilder private func button(_ run: NotebookRunner.CellRun?) -> some View {
         switch run {
+        case nil where !lit, .finished? where !lit:
+            // At rest the button is invisible: its room only, no button, tip or hover tracking
+            // (a long notebook scrolls past hundreds of these).
+            Color.clear
+                .frame(width: Size.Notebook.runButton, height: Size.Notebook.runButton)
+                .storyAction(StoryID.Notebook.run(cell.id)) { editor.select(cell.id); editor.run([cell.id]) }
         case .running?, .input?:
             Button { editor.interrupt() } label: {
                 if hovered.value { glyph("stop.fill") } else { NotebookSpinner().frame(width: Size.Notebook.runButton, height: Size.Notebook.runButton) }
@@ -271,12 +324,14 @@ private struct NotebookWell: View {
 
     var body: some View {
         let numbers = editor.lineNumbers && cell.kind == .code
-        Group {
+        // The numbers' column, then the code: the same in both modes, so nothing moves when
+        // the editor opens. Long lines never widen the cell (they clip, or scroll in the editor).
+        HStack(alignment: .top, spacing: 0) {
+            if numbers { NotebookLineNumbers(source: cell.source) }
             if editing {
-                NotebookCellEditor(id: cell.id, text: cell.source, language: language, editor: editor, zoom: Zoom.shared.scale, numbers: numbers)
-                    .padding(.leading, numbers ? 0 : Size.Notebook.wellLeading)
+                NotebookCellEditor(id: cell.id, text: cell.source, language: language, editor: editor, zoom: Zoom.shared.scale)
             } else {
-                NotebookSourceText(cell: cell, editor: editor, language: language, numbers: numbers)
+                NotebookSourceText(cell: cell, editor: editor, language: language)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         editor.startCaret = nil
@@ -285,17 +340,22 @@ private struct NotebookWell: View {
                     .storyID(StoryID.Notebook.source(cell.id), press: { editor.enterEdit(cell.id) })
             }
         }
+        .padding(.leading, numbers ? 0 : Size.Notebook.wellLeading)
         .padding(.vertical, Size.Notebook.wellVertical)
         .padding(.trailing, Size.Notebook.wellTrailing)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)  // lint:allow a long line clips, never widens the cell
+        .clipped()
         .background(Theme.Notebook.well, in: RoundedRectangle(cornerRadius: Radius.chip))
         .overlay {
             if editing { RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(Theme.Notebook.wellFocused, lineWidth: Stroke.hairline) }
         }
         .overlay(alignment: .bottomTrailing) {
+            // On the well's colour, so a long line's end goes under it rather than through it.
             Text(language == .plain ? "Raw" : language.name)
                 .font(TextStyle.Notebook.language)
                 .foregroundStyle(Theme.tertiary)
+                .padding(.leading, Space.xs)
+                .background(Theme.Notebook.well)
                 .padding(.trailing, Size.Notebook.languageInset.width)
                 .padding(.bottom, Size.Notebook.languageInset.height)
                 .allowsHitTesting(false)
@@ -303,35 +363,18 @@ private struct NotebookWell: View {
     }
 }
 
-/// The source as text: one row per line with its number (so a wrapped line keeps its one
-/// number), or one text without numbers.
-private struct NotebookSourceText: View {
-    let cell: NotebookCell
-    let editor: NotebookEditor
-    let language: Language
-    let numbers: Bool
+/// A cell's line numbers, right-aligned in their column (both modes).
+struct NotebookLineNumbers: View {
+    let source: String
 
     var body: some View {
-        // Two texts, unwrapped and clipped at the well's edge as the design's `pre` is: the
-        // numbers' column and the code. A cell costs the same however many lines it has.
-        HStack(alignment: .top, spacing: 0) {
-            if numbers {
-                Text(Self.numbers(cell.source))
-                    .font(TextStyle.Notebook.source)
-                    .lineSpacing(NotebookMetrics.lineSpacing)
-                    .foregroundStyle(Theme.Notebook.lineNumber)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: Size.Notebook.lineNumbers, alignment: .trailing)
-                    .padding(.trailing, Size.Notebook.lineNumberGap)
-            }
-            Text(attributed)
-                .font(TextStyle.Notebook.source)
-                .lineSpacing(NotebookMetrics.lineSpacing)
-                .fixedSize()
-                .frame(maxWidth: .infinity, minHeight: Size.Notebook.line * Zoom.shared.scale, alignment: .topLeading)
-                .clipped()
-        }
-        .padding(.leading, numbers ? 0 : Size.Notebook.wellLeading)
+        Text(Self.numbers(source))
+            .font(TextStyle.Notebook.source)
+            .lineSpacing(NotebookMetrics.lineSpacing)
+            .foregroundStyle(Theme.Notebook.lineNumber)
+            .multilineTextAlignment(.trailing)
+            .frame(width: Size.Notebook.lineNumbers, alignment: .trailing)
+            .padding(.trailing, Size.Notebook.lineNumberGap)
     }
 
     /// "1\n2\n3" for a three-line source.
@@ -339,9 +382,25 @@ private struct NotebookSourceText: View {
         let count = source.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
         return (1...count).map(String.init).joined(separator: "\n")
     }
+}
+
+/// The source as text, unwrapped and clipped at the well's edge as the design's `pre` is.
+private struct NotebookSourceText: View {
+    let cell: NotebookCell
+    let editor: NotebookEditor
+    let language: Language
+
+    var body: some View {
+        Text(attributed)
+            .font(TextStyle.Notebook.source)
+            .lineSpacing(NotebookMetrics.lineSpacing)
+            .fixedSize()
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: Size.Notebook.line * Zoom.shared.scale, alignment: .topLeading)  // lint:allow a long line clips
+            .clipped()
+    }
 
     private var attributed: AttributedString {
-        var value = SyntaxText.attributed(cell.source, language)
+        var value = editor.richCache.colored(cell.id, cell.source, language)
         let (all, current) = editor.find.ranges(cell.id, .source)
         let length = (cell.source as NSString).length
         for range in all where range.upperBound <= length {
@@ -549,31 +608,47 @@ struct NotebookMenuRow: View {
 // MARK: - Between cells
 
 /// The band between two cells (design §1a): on hover, a hairline and "+ Code" / "+ Markdown".
+/// Its row tells it the pointer is on it (`NotebookRow`).
 struct NotebookInsertBand: View {
     let index: Int
+    let editor: NotebookEditor
+    let lit: Bool
+
+    var body: some View {
+        Color.clear
+            .frame(height: Size.Notebook.insertBand)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                if lit {
+                    ZStack {
+                        Rectangle().fill(Theme.Notebook.insertLine).frame(height: Stroke.hairline)
+                        HStack(spacing: Space.sm) {
+                            button("Code", .code)
+                            button("Markdown", .markdown)
+                        }
+                    }
+                    .padding(.leading, Size.Notebook.gutter)
+                }
+            }
+            .storyAction(StoryID.Notebook.insert(index, "code")) { editor.insert(.code, at: index) }
+            .storyAction(StoryID.Notebook.insert(index, "markdown")) { editor.insert(.markdown, at: index) }
+    }
+
+    private func button(_ title: String, _ kind: NotebookCell.Kind) -> some View {
+        // Named for storylines on the band itself, shown or not.
+        NotebookInsertButton(title: title) { editor.insert(kind, at: index) }
+    }
+}
+
+/// The band above the first cell, which has no row: its own tracker.
+struct NotebookFirstBand: View {
     let editor: NotebookEditor
     @StateObject private var hovered = Local(false)
 
     var body: some View {
-        ZStack {
-            if hovered.value {
-                Rectangle().fill(Theme.Notebook.insertLine).frame(height: Stroke.hairline)
-                HStack(spacing: Space.sm) {
-                    button("Code", .code)
-                    button("Markdown", .markdown)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: Size.Notebook.insertBand)
-        .padding(.leading, Size.Notebook.gutter)
-        .contentShape(Rectangle())
-        .onHover { hovered.value = $0 }
-    }
-
-    private func button(_ title: String, _ kind: NotebookCell.Kind) -> some View {
-        NotebookInsertButton(title: title) { editor.insert(kind, at: index) }
-            .storyID(StoryID.Notebook.insert(index, kind == .code ? "code" : "markdown"), press: { editor.insert(kind, at: index) })
+        NotebookInsertBand(index: 0, editor: editor, lit: hovered.value)
+            .contentShape(Rectangle())
+            .onHover { hovered.value = $0 }
     }
 }
 

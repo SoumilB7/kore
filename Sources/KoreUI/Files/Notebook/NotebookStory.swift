@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import src
 
 /// A notebook tab as a storyline reads it, and the fake engine it runs on. Only the storyline
@@ -33,6 +34,8 @@ package struct StoryNotebook: Sendable, Equatable {
     package let outlineOpen: Bool
     package let variablesOpen: Bool
     package let lineNumbers: Bool
+    /// The edited cell's caret (UTF-16 offset).
+    package let caret: Int
 }
 
 extension Workspace {
@@ -48,7 +51,8 @@ extension Workspace {
             },
             cursor: e.cursor, selection: e.selectedIDs, editing: e.editing, kernel: Self.storyKernel(e.runner.kernelState),
             kernelName: e.kernelLabel.name, notice: e.runner.notice, dirty: file.isDirty, pickerOpen: e.pickerOpen,
-            findCount: e.find.count, outlineOpen: e.outlineOpen, variablesOpen: e.variablesOpen, lineNumbers: e.lineNumbers)
+            findCount: e.find.count, outlineOpen: e.outlineOpen, variablesOpen: e.variablesOpen, lineNumbers: e.lineNumbers,
+            caret: e.caret)
     }
 
     private static func storyRun(_ run: NotebookRunner.CellRun?) -> String {
@@ -86,11 +90,32 @@ extension Workspace {
     /// The cell's editor, brought into view (as a click in its source does).
     package func storyNotebookEdit(_ id: String) { storyNotebookEditor?.enterEdit(id) }
 
+    /// Why connecting to a server failed, as the picker says it.
+    package var storyNotebookConnectError: String? { storyNotebookEditor?.connectError }
+
+    /// Connects the active notebook to an existing server, as the form's Connect does.
+    package func storyNotebookConnect(_ address: String, token: String) {
+        guard let editor = storyNotebookEditor else { return }
+        Task { await editor.connect(address, token: token, remember: false) }
+    }
+
     /// Brings the cell into view.
     package func storyNotebookShow(_ id: String) { storyNotebookEditor?.show(id) }
 
     /// Runs the cell (its run button).
     package func storyNotebookRun(_ id: String) { storyNotebookEditor?.run([id]) }
+
+    /// Closes the active tab as its × does (its questions ask first).
+    package func storyCloseActiveTab() { close(activeTab) }
+
+    /// The real engine's server is up (storylines on real Jupyter).
+    @MainActor package static var storyJupyterServerRunning: Bool { JupyterEngine.shared.isServerRunning }
+
+    /// The real engine stops its server this soon after the last notebook closes.
+    @MainActor package static func storyJupyterGrace(_ grace: Duration) { JupyterEngine.shared.grace = grace }
+
+    /// Where Kore's own Jupyter keeps its runtime files (kernels' connection files name it).
+    package static var storyJupyterRuntime: String { KoreFolders.caches.appendingPathComponent("jupyter/runtime").path }
 
     /// The engine notebooks use now.
     @MainActor package static var storyNotebookEngine: (any NotebookEngine)? { NotebookKernels.engine() }

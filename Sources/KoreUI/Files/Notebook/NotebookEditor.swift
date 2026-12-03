@@ -84,6 +84,25 @@ final class NotebookEditor: NotebookSaving {
     private(set) var availability: JupyterAvailability?
     private(set) var startingSpec: KernelSpecInfo?
     @ObservationIgnored private var engine: (any NotebookEngine)?
+    /// The engine the attached kernel came from (closing it goes there).
+    @ObservationIgnored private var kernelEngine: (any NotebookEngine)?
+
+    /// The picker's pages (design §3a): Jupyter's kernels; "Select another kernel…" (Python
+    /// environments, known servers); an existing server's address.
+    enum PickerPage: Equatable { case kernels, another, server }
+    var pickerPage = PickerPage.kernels
+    /// Python environments with ipykernel near the notebook ("Select another kernel…").
+    private(set) var otherSpecs: [KernelSpecInfo] = []
+    private(set) var knownServers: [URL] = []
+    private(set) var connecting = false
+    /// Why the last connection to a server failed, in one line.
+    private(set) var connectError: String?
+    /// The existing server the kernels run on ("localhost:8888"); nil for Kore's own.
+    var serverLabel: String? { engine?.server.map(Self.address) }
+
+    static func address(_ url: URL) -> String {
+        [url.host, url.port.map(String.init)].compactMap { $0 }.joined(separator: ":")
+    }
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var clock: @MainActor () -> Date
 
@@ -191,6 +210,22 @@ final class NotebookEditor: NotebookSaving {
         startCaret = atEnd ? -1 : 0
         enterEdit(cells[i + by].id)
         return true
+    }
+
+    /// A traceback's "Cell In[n], line k" (`kore-notebook-cell://n/k`): the cell that ran as [n]
+    /// opens with the caret at the start of line k.
+    func jump(to url: URL) {
+        guard url.scheme == "kore-notebook-cell", let count = url.host.flatMap(Int.init),
+            let line = Int(url.lastPathComponent),
+            let cell = cells.last(where: { $0.kind == .code && $0.executionCount == count })
+        else { return }
+        var offset = 0
+        for (n, text) in cell.source.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            if n == line - 1 { break }
+            offset += text.utf16.count + 1
+        }
+        startCaret = min(offset, cell.source.utf16.count)
+        enterEdit(cell.id)
     }
 
     /// Esc: back to command mode, the cell stays selected (a Markdown cell renders again).
@@ -471,7 +506,7 @@ final class NotebookEditor: NotebookSaving {
         guard let spec else { return ("Select a kernel", nil) }
         switch runner.kernelState {
         case .disconnected?, .dead?: return (spec.name, "disconnected")
-        default: return (spec.name, Self.version(spec))
+        default: return (spec.name, serverLabel.map { "on " + $0 } ?? Self.version(spec))
         }
     }
 
@@ -509,13 +544,28 @@ final class NotebookEditor: NotebookSaving {
             runner.kernelFailed("Jupyter has no kernels.")
             return
         }
+        let url = url
+        await attach(spec, from: engine) { try await engine.open(notebook: url, spec: spec.name) }
+    }
+
+    /// A kernel already running on the server ("Running" rows): joined, not started again.
+    func join(_ kernel: RunningKernelInfo) {
+        pickerOpen = false
+        guard let engine, startingSpec == nil else { return }
+        let spec = specs.first { $0.name == kernel.specName } ?? KernelSpecInfo(name: kernel.specName, displayName: kernel.specName, language: "")
+        let url = url
+        Task { await attach(spec, from: engine) { try await engine.open(notebook: url, running: kernel.id) } }
+    }
+
+    /// Opens a kernel and uses it: cells queued while it started run on it, in order.
+    private func attach(_ spec: KernelSpecInfo, from engine: any NotebookEngine, _ open: () async throws -> any KernelSession) async {
         startingSpec = spec
         runner.kernelStarting()
-        let old = runner.kernel
+        let old = runner.kernel, oldEngine = kernelEngine
         do {
-            let session = try await engine.open(notebook: url, spec: spec.name)
+            let session = try await open()
             startingSpec = nil
-            // Cells queued while it started run on it, in order (attaching drops a queue).
+            // Attaching drops a queue: what waited runs after.
             let waiting = cells.map(\.id).filter { id in
                 switch runner.runs[id] {
                 case .waitingForKernel?, .queued?: true
@@ -523,7 +573,8 @@ final class NotebookEditor: NotebookSaving {
                 }
             }
             runner.attach(session)
-            if let old, old !== session { await engine.close(old) }
+            kernelEngine = engine
+            if let old, old !== session { await (oldEngine ?? engine).close(old) }
             runner.run(waiting)
             running = (try? await engine.runningKernels()) ?? running
             changed()
@@ -533,9 +584,53 @@ final class NotebookEditor: NotebookSaving {
         }
     }
 
+    /// The picker's second page: Python environments near the notebook and servers Kore knows.
+    func showAnother() {
+        pickerPage = .another
+        guard let engine = engine ?? NotebookKernels.engine() else { return }
+        knownServers = (NotebookKernels.engine() ?? engine).knownServers()
+        let folder = url.deletingLastPathComponent()
+        Task {
+            let found = await (NotebookKernels.engine() ?? engine).otherKernels(near: folder)
+            otherSpecs = found
+        }
+    }
+
+    /// An existing Jupyter server's address (and token): its kernels from now on.
+    func connect(_ address: String, token: String?, remember: Bool) async {
+        guard let base = NotebookKernels.engine() else { return }
+        connecting = true
+        connectError = nil
+        defer { connecting = false }
+        do {
+            let remote = try await base.connect(server: address.trimmingCharacters(in: .whitespaces), token: token?.isEmpty == true ? nil : token, remember: remember)
+            engine = remote
+            specs = []
+            await loadKernels()
+            knownServers = base.knownServers()
+            pickerPage = .kernels
+        } catch {
+            connectError = "\(error)"
+        }
+    }
+
+    /// Back to Kore's own Jupyter from a server.
+    func useKoreServer() {
+        engine = NotebookKernels.engine()
+        specs = []
+        pickerPage = .kernels
+        Task { await loadKernels() }
+    }
+
+    func forget(_ server: URL) {
+        NotebookKernels.engine()?.forget(server: server)
+        knownServers = NotebookKernels.engine()?.knownServers() ?? []
+    }
+
     /// The picker's choice.
     func choose(_ spec: KernelSpecInfo) {
         pickerOpen = false
+        pickerPage = .kernels
         if runner.kernel?.spec.name == spec.name, runner.kernelState?.isLive == true { return }
         Task { await startKernel(spec) }
     }
@@ -559,14 +654,6 @@ final class NotebookEditor: NotebookSaving {
         }
     }
 
-    /// "Select another kernel…": other environments' kernels join the list.
-    func otherKernels() async {
-        guard let engine = engine ?? NotebookKernels.engine() else { return }
-        let found = await engine.otherKernels(near: url.deletingLastPathComponent())
-        for spec in found where !specs.contains(where: { $0.name == spec.name }) { specs.append(spec) }
-        pickerOpen = true
-    }
-
     /// The notice's Restart after the kernel died: the same kernel again, or a new one.
     func restartAfterDeath() async {
         if runner.kernel != nil {
@@ -580,7 +667,7 @@ final class NotebookEditor: NotebookSaving {
 
     /// The tab closed: its kernel ends.
     func shutdown() {
-        guard let kernel = runner.kernel, let engine else { return }
+        guard let kernel = runner.kernel, let engine = kernelEngine ?? engine else { return }
         Task { await engine.close(kernel) }
     }
 

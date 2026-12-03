@@ -27,12 +27,29 @@ enum NotebookRenderer: FileRenderer {
     let place = NotebookPlace()
 }
 
-/// Where the reader is in the notebook: the cell at the top of the view (SwiftUI's scroll
-/// position, no per-cell measuring), and where it was left.
+/// Where the reader is in the notebook: the rows laid out now (as they appear and go, no
+/// measuring while scrolling), the cell at the top for the Outline, and where it was left.
 @MainActor final class NotebookPlace: ObservableObject {
     fileprivate var left: String?
-    /// The cell at the top of the view, for the Outline's lit heading.
-    @Published var top: String?
+    private var shown: [String: Int] = [:]
+    /// The Outline is open: only then is `top` kept current.
+    var tracking = false {
+        didSet { if tracking { top = first } }
+    }
+    /// The first cell laid out (the one at the top, or just above it), for the Outline.
+    @Published private(set) var top: String?
+
+    fileprivate var first: String? { shown.min { $0.value < $1.value }?.key }
+
+    fileprivate func appeared(_ id: String, at index: Int) {
+        shown[id] = index
+        if tracking, first != top { top = first }
+    }
+
+    fileprivate func gone(_ id: String) {
+        shown[id] = nil
+        if tracking, first != top { top = first }
+    }
 }
 
 private struct NotebookView: View {
@@ -181,23 +198,19 @@ private struct NotebookPage: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    NotebookInsertBand(index: 0, editor: editor)
+                    NotebookFirstBand(editor: editor)
                     ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
-                        VStack(alignment: .leading, spacing: 0) {
-                            NotebookCellView(cell: cell, index: index, editor: editor, language: language, narrow: narrow, open: context.openURL)
-                                .equatable()
-                            NotebookInsertBand(index: index + 1, editor: editor)
-                        }
-                        .id(cell.id)
+                        NotebookRow(cell: cell, index: index, editor: editor, language: language, narrow: narrow, open: context.openURL)
+                            .id(cell.id)
+                            .onAppear { place.appeared(cell.id, at: index) }
+                            .onDisappear { place.gone(cell.id) }
                     }
                 }
-                .scrollTargetLayout()
                 // The transcript's sides for this width (no message rail here), no width cap.
                 .padding(.horizontal, ChatColumn.fitting(width.value).composerPadding + Space.xl)
                 .padding(.top, Size.Notebook.columnTop)
                 .padding(.bottom, Size.Notebook.columnBottom)
             }
-            .scrollPosition(id: Binding(get: { place.top }, set: { place.top = $0 }), anchor: .top)
             .onChange(of: editor.reveal?.token) {
                 guard let id = editor.reveal?.id else { return }
                 proxy.scrollTo(id)
@@ -207,7 +220,7 @@ private struct NotebookPage: View {
                     DispatchQueue.main.async { proxy.scrollTo(left, anchor: .top) }
                 }
             }
-            .onDisappear { place.left = place.top }
+            .onDisappear { place.left = place.first }
         }
         .overlay(alignment: .topTrailing) {
             if editor.find.isOpen {

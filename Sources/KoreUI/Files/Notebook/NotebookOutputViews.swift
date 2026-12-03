@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import WebKit
 import KoreCore
 import SwiftUI
 import src
@@ -9,7 +11,7 @@ import src
     private struct Entry {
         let output: NotebookOutput
         let rich: NotebookRich
-        var image: NSImage?
+        var image: NotebookBitmap?
     }
 
     private var entries: [String: Entry] = [:]
@@ -26,8 +28,19 @@ import src
         return rich
     }
 
-    func image(_ key: String) -> NSImage? { entries[key]?.image }
-    func keep(_ image: NSImage, _ key: String) { entries[key]?.image = image }
+    /// A cell's source in the editor's colours, kept per cell (SyntaxText's own cache is smaller
+    /// than a long notebook, so scrolling would colour cells again).
+    private var colored: [String: (source: String, language: String, value: AttributedString)] = [:]
+
+    func colored(_ cell: String, _ source: String, _ language: Language) -> AttributedString {
+        if let kept = colored[cell], kept.language == language.id, kept.source == source { return kept.value }
+        let value = SyntaxText.attributed(source, language)
+        colored[cell] = (source, language.id, value)
+        return value
+    }
+
+    func image(_ key: String) -> NotebookBitmap? { entries[key]?.image }
+    func keep(_ image: NotebookBitmap, _ key: String) { entries[key]?.image = image }
     func forget(cell: String) { entries = entries.filter { !$0.key.hasPrefix(cell + "#") } }
 }
 
@@ -37,9 +50,38 @@ import src
 struct NotebookOutputs: View {
     let cell: NotebookCell
     let editor: NotebookEditor
+    /// The pointer is on them (their row tells: `NotebookRow`).
+    let hovered: Bool
     let open: (URL) -> Void
 
     var body: some View {
+        content
+            // The output toolbar, at the outputs' top right while the pointer is on them (design §2i).
+            .overlay(alignment: .topTrailing) {
+                if hovered, !cell.outputs.isEmpty, !cell.outputsHidden, !running {
+                    let id = cell.id
+                    NotebookToolbar(buttons: [
+                        .init(symbol: "text.badge.xmark", tip: "Clear Output", id: StoryID.Notebook.outputTool(id, 0, "clear")) { editor.clearOutput([id]) },
+                        .init(symbol: "doc.on.doc", tip: "Copy Output", id: StoryID.Notebook.outputTool(id, 0, "copy")) { NotebookOutputActions.copy(cell, editor) },
+                        .init(symbol: "arrow.up.forward.square", tip: "Open in a Tab", id: StoryID.Notebook.outputTool(id, 0, "tab")) { NotebookOutputActions.openInTab(cell, editor, open) },
+                    ])
+                    .padding(.top, Size.Notebook.outputToolInset.height)
+                    .padding(.trailing, Size.Notebook.outputToolInset.width)
+                }
+            }
+            .storyAction(StoryID.Notebook.outputTool(cell.id, 0, "clear")) { editor.clearOutput([cell.id]) }
+            .storyAction(StoryID.Notebook.outputTool(cell.id, 0, "copy")) { NotebookOutputActions.copy(cell, editor) }
+            .storyAction(StoryID.Notebook.outputTool(cell.id, 0, "tab")) { NotebookOutputActions.openInTab(cell, editor, open) }
+    }
+
+    private var running: Bool {
+        switch editor.runner.runs[cell.id] {
+        case .running?, .input?: true
+        default: false
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         let outputs = cell.outputs
         VStack(alignment: .leading, spacing: 0) {
             if cell.outputsHidden, !outputs.isEmpty {
@@ -99,39 +141,18 @@ struct NotebookFolded: View {
     }
 }
 
-/// One output, and its toolbar while the pointer is on it.
+/// One output.
 private struct NotebookOutputItem: View {
     let cell: String
     let index: Int
     let output: NotebookOutput
     let editor: NotebookEditor
     let open: (URL) -> Void
-    @StateObject private var hovered = Local(false)
 
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onHover { hovered.value = $0 }
-            .overlay(alignment: .topTrailing) {
-                if hovered.value, editor.runner.runs[cell].map(Self.isLive) != true {
-                    NotebookToolbar(buttons: [
-                        .init(symbol: "text.badge.xmark", tip: "Clear Output", id: StoryID.Notebook.outputTool(cell, index, "clear")) { editor.clearOutput([cell]) },
-                        .init(symbol: "doc.on.doc", tip: "Copy Output", id: StoryID.Notebook.outputTool(cell, index, "copy")) { copy() },
-                        .init(symbol: "arrow.up.forward.square", tip: "Open in a Tab", id: StoryID.Notebook.outputTool(cell, index, "tab")) { openInTab() },
-                    ])
-                    .padding(.top, Size.Notebook.outputToolInset.height)
-                    .padding(.trailing, Size.Notebook.outputToolInset.width)
-                }
-            }
             .storyID(StoryID.Notebook.output(cell, index))
-    }
-
-    private static func isLive(_ run: NotebookRunner.CellRun) -> Bool {
-        switch run {
-        case .running, .input: true
-        default: false
-        }
     }
 
     private var key: String { "\(cell)#\(index)" }
@@ -164,8 +185,8 @@ private struct NotebookOutputItem: View {
             NotebookPicture(key: key, data: Data(svg.utf8), cache: editor.richCache) { openPicture(Data(svg.utf8), ext: "svg") }
         case .table(let table):
             NotebookTableView(table: table)
-        case .html(_, let plain):
-            NotebookText(cell: cell, index: index, text: plain, tone: result ? .result : .plain, editor: editor, open: open)
+        case .html(let html, _):
+            NotebookHTML(html: html)
         case .markdown(let text):
             MarkdownView(text: text, math: true).padding(Size.Notebook.outputInset)
         case .latex(let tex):
@@ -177,48 +198,49 @@ private struct NotebookOutputItem: View {
         }
     }
 
-    // MARK: Copy, Open in a Tab
-
-    /// A plot copies as an image, a table as text (design §2i).
-    private func copy() {
-        let board = StoryHost.pasteboard
-        board.clearContents()
-        switch output {
-        case .display, .result:
-            switch editor.richCache.rich(output, key) {
-            case .image(let data):
-                if let image = NSImage(data: data) { board.writeObjects([image]) }
-            case .table(let table): board.setString(table.tsv, forType: .string)
-            default: board.setString(text, forType: .string)
-            }
-        default:
-            board.setString(text, forType: .string)
-        }
-    }
-
-    private var text: String {
-        let texts = NotebookFind.outputTexts(NotebookCell.with(outputs: [output]))
-        return texts.first ?? ""
-    }
-
-    private func openInTab() {
-        switch output {
-        case .display, .result:
-            switch editor.richCache.rich(output, key) {
-            case .image(let data): return openPicture(data)
-            case .svg(let svg): return openPicture(Data(svg.utf8), ext: "svg")
-            case .table(let table):
-                if let url = NotebookScratch.write(Data(table.csv.utf8), name: "Output \(index + 1)", ext: "csv") { open(url) }
-                return
-            default: break
-            }
-        default: break
-        }
-        if let url = NotebookScratch.write(Data(text.utf8), name: "Output \(index + 1)", ext: "txt") { open(url) }
-    }
-
     private func openPicture(_ data: Data, ext: String = "png") {
         if let url = NotebookScratch.write(data, name: "Output \(index + 1)", ext: ext) { open(url) }
+    }
+}
+
+/// The output toolbar's Copy Output and Open in a Tab, for a cell's outputs: one output as it
+/// is (a plot as an image, a table as text), several as their text together.
+@MainActor enum NotebookOutputActions {
+    static func copy(_ cell: NotebookCell, _ editor: NotebookEditor) {
+        let board = StoryHost.pasteboard
+        board.clearContents()
+        let outputs = cell.outputs
+        if outputs.count == 1, let only = outputs.first, case .image(let data) = rich(only, cell.id, 0, editor), let image = NSImage(data: data) {
+            board.writeObjects([image])
+        } else if outputs.count == 1, let only = outputs.first, case .table(let table) = rich(only, cell.id, 0, editor) {
+            board.setString(table.tsv, forType: .string)
+        } else {
+            board.setString(text(cell), forType: .string)
+        }
+    }
+
+    static func openInTab(_ cell: NotebookCell, _ editor: NotebookEditor, _ open: (URL) -> Void) {
+        let outputs = cell.outputs
+        if outputs.count == 1, let only = outputs.first {
+            switch rich(only, cell.id, 0, editor) {
+            case .image(let data): if let url = NotebookScratch.write(data, name: "Output", ext: "png") { open(url) }; return
+            case .svg(let svg): if let url = NotebookScratch.write(Data(svg.utf8), name: "Output", ext: "svg") { open(url) }; return
+            case .table(let table): if let url = NotebookScratch.write(Data(table.csv.utf8), name: "Output", ext: "csv") { open(url) }; return
+            default: break
+            }
+        }
+        if let url = NotebookScratch.write(Data(text(cell).utf8), name: "Output", ext: "txt") { open(url) }
+    }
+
+    private static func rich(_ output: NotebookOutput, _ cell: String, _ index: Int, _ editor: NotebookEditor) -> NotebookRich {
+        switch output {
+        case .display, .result: editor.richCache.rich(output, "\(cell)#\(index)")
+        default: .nothing
+        }
+    }
+
+    static func text(_ cell: NotebookCell) -> String {
+        NotebookFind.outputTexts(cell).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
 
@@ -354,10 +376,20 @@ private struct NotebookTraceback: View {
     let editor: NotebookEditor
 
     var body: some View {
-        Text(attributed)
+        let text = attributed
+        Text(text)
             .font(TextStyle.Notebook.source)
             .lineSpacing(NotebookMetrics.lineSpacing)
             .foregroundStyle(Theme.Notebook.errorText)
+            // "Cell In[8], line 1" goes to that cell and line (design §2e), in its own green.
+            .tint(Theme.Notebook.ansiGreen)
+            .environment(\.openURL, OpenURLAction { url in
+                editor.jump(to: url)
+                return .handled
+            })
+            .storyAction(StoryID.Notebook.tracebackLink(cell)) {
+                if let url = Self.firstLink(text) { editor.jump(to: url) }
+            }
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .padding(Size.Notebook.outputInset)
@@ -374,12 +406,23 @@ private struct NotebookTraceback: View {
             if run.bold { piece.inlinePresentationIntent = .stronglyEmphasized }
             out += piece
         }
-        let (all, current) = editor.find.ranges(cell, .output(index))
         let plain = String(out.characters) as NSString
+        // Each "Cell In[n], line k" links to that cell's line.
+        if let pattern = try? NSRegularExpression(pattern: "Cell In ?\\[([0-9]+)\\], line ([0-9]+)") {
+            for match in pattern.matches(in: plain as String, range: NSRange(location: 0, length: plain.length)) {
+                let count = plain.substring(with: match.range(at: 1)), line = plain.substring(with: match.range(at: 2))
+                if let r = Range(match.range, in: out), let url = URL(string: "kore-notebook-cell://\(count)/\(line)") { out[r].link = url }
+            }
+        }
+        let (all, current) = editor.find.ranges(cell, .output(index))
         for range in all where range.upperBound <= plain.length {
             if let r = Range(range, in: out) { out[r].backgroundColor = range == current ? Theme.Notebook.findCurrent : Theme.Notebook.findMatch }
         }
         return out
+    }
+
+    static func firstLink(_ text: AttributedString) -> URL? {
+        text.runs.lazy.compactMap(\.link).first
     }
 
     private static func color(_ tone: NotebookANSI.Tone) -> Color? {
@@ -416,16 +459,18 @@ private struct NotebookPicture: View {
     let data: Data
     let cache: NotebookRichCache
     let open: () -> Void
-    @StateObject private var image = Local<NSImage?>(nil)
+    @StateObject private var image = Local<NotebookBitmap?>(nil)
 
     var body: some View {
         Group {
-            if let image = image.value ?? cache.image(key), image.size.width > 0 {
-                Image(nsImage: image)
+            if let bitmap = image.value ?? cache.image(key) {
+                // Drawn at its own size in points (a figure's pixels; an SVG's points), never scaled up.
+                let size = CGSize(width: CGFloat(bitmap.image.width) / bitmap.scale, height: CGFloat(bitmap.image.height) / bitmap.scale)
+                Image(decorative: bitmap.image, scale: bitmap.scale)
                     .resizable()
                     .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: image.size.width, alignment: .leading)
+                    .aspectRatio(size.width / max(size.height, 1), contentMode: .fit)
+                    .frame(maxWidth: size.width, alignment: .leading)
                     .onTapGesture(perform: open)
                     .padding(.horizontal, Size.Notebook.outputInset.leading)
                     .padding(.vertical, Size.Notebook.outputInset.top)
@@ -441,21 +486,42 @@ private struct NotebookPicture: View {
             }
         }
         .task(id: key) {
-            guard image.value == nil else { return }
-            if let kept = cache.image(key) { image.value = kept; return }
+            guard image.value == nil, cache.image(key) == nil else { return }
             let data = data
-            let decoded = await Task.detached(priority: .userInitiated) { () -> NSImage? in
-                guard let image = NSImage(data: data) else { return nil }
-                // Decode now, not on the first draw.
-                _ = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
-                return image
-            }.value
+            // Decoded once, off the main actor, to a bitmap that draws as is.
+            let decoded = await Task.detached(priority: .userInitiated) { NotebookPicture.decode(data) }.value
             if let decoded {
                 cache.keep(decoded, key)
                 image.value = decoded
             }
         }
     }
+
+    /// PNG, JPEG, GIF through ImageIO, decoded now; SVG through NSImage, drawn once to a bitmap
+    /// at twice its size (sharp on Retina).
+    nonisolated static func decode(_ data: Data) -> NotebookBitmap? {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
+            let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        {
+            return NotebookBitmap(image: image, scale: 1)
+        }
+        guard let svg = NSImage(data: data), svg.size.width > 0, svg.size.height > 0,
+            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(svg.size.width * 2), pixelsHigh: Int(svg.size.height * 2),
+                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        rep.size = svg.size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        svg.draw(in: NSRect(origin: .zero, size: svg.size))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage.map { NotebookBitmap(image: $0, scale: 2) }
+    }
+}
+
+/// A decoded picture and the pixels it has per point.
+struct NotebookBitmap: @unchecked Sendable {
+    let image: CGImage
+    let scale: CGFloat
 }
 
 // MARK: - Tables
@@ -606,4 +672,92 @@ private struct NotebookInput: View {
         editor.sendInput(text.value)
         text.value = ""
     }
+}
+
+// MARK: - HTML
+
+/// Non-table HTML (design §2): drawn by WebKit with Kore's offline rules (files, data and blobs
+/// only: nothing from the network), its scripts on, sized to its content; the wheel goes on to
+/// the notebook. What needs the network (a CDN's plotly, ipywidgets' JavaScript) can't load.
+struct NotebookHTML: View {
+    let html: String
+    @StateObject private var height = Local<CGFloat>(Size.Notebook.collapsed)
+    @StateObject private var rules = Local<WKContentRuleList?>(OfflineRules.compiled)
+
+    var body: some View {
+        Group {
+            if let rules = rules.value {
+                NotebookWebView(html: html, rules: rules) { measured in
+                    if abs(measured - height.value) > 0.5 { height.value = measured }
+                }
+                .frame(height: height.value)
+            } else {
+                Color.clear.frame(height: height.value)
+            }
+        }
+        .padding(.horizontal, Size.Notebook.outputInset.leading)
+        .padding(.vertical, Size.Notebook.outputInset.top)
+        .task { if rules.value == nil { rules.value = await OfflineRules.shared() } }
+    }
+}
+
+private struct NotebookWebView: NSViewRepresentable {
+    let html: String
+    let rules: WKContentRuleList
+    let measured: @MainActor (CGFloat) -> Void
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var measured: @MainActor (CGFloat) -> Void = { _ in }
+        var html = ""
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let value = message.body as? Double else { return }
+            MainActor.assumeIsolated { measured(CGFloat(value)) }
+        }
+
+        /// Only the output itself loads; a link goes nowhere (the notebook isn't a browser).
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(action.navigationType == .other ? .allow : .cancel)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> PassWheelWebView {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(rules)
+        config.userContentController.add(context.coordinator, name: "height")
+        // Its height as it lays out, and again whenever it changes.
+        config.userContentController.addUserScript(WKUserScript(source: """
+            new ResizeObserver(() => window.webkit.messageHandlers.height.postMessage(document.documentElement.scrollHeight)).observe(document.documentElement);
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        let view = PassWheelWebView(frame: .zero, configuration: config)
+        view.setValue(false, forKey: "drawsBackground")
+        view.navigationDelegate = context.coordinator
+        context.coordinator.measured = measured
+        load(view, context.coordinator)
+        return view
+    }
+
+    func updateNSView(_ view: PassWheelWebView, context: Context) {
+        context.coordinator.measured = measured
+        if context.coordinator.html != html { load(view, context.coordinator) }
+    }
+
+    private func load(_ view: WKWebView, _ coordinator: Coordinator) {
+        coordinator.html = html
+        let page = """
+            <!doctype html><meta charset="utf-8"><style>
+            :root { color-scheme: dark; } html, body { margin: 0; background: transparent; }
+            body { font: 13px -apple-system, sans-serif; color: #EDEDED; overflow: hidden; }
+            a { color: #6AB1E7; } table { border-collapse: collapse; } th, td { padding: 4px 12px; }
+            </style><body>
+            """ + html
+        view.loadHTMLString(page, baseURL: nil)
+    }
+}
+
+/// A web view that leaves the wheel to the notebook around it.
+final class PassWheelWebView: WKWebView {
+    override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
 }

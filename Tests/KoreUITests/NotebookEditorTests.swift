@@ -240,6 +240,42 @@ struct NotebookEditorTests {
         }
     }
 
+    @Test func aRunningKernelIsJoinedNotStartedAndClosingLeavesItRunning() async throws {
+        let engine = FakeNotebookEngine()
+        try await withEngine(engine) {
+            let other = try await engine.open(notebook: URL(fileURLWithPath: "/tmp/other.ipynb"), spec: "python3")
+            let e = Self.editor([(.code, "a")])
+            await e.loadKernels()
+            #expect(e.running.map(\.id) == [other.id])
+            e.join(e.running[0])
+            await Self.settle { e.runner.kernel != nil }
+            #expect(e.runner.kernel === other, "the same kernel, not a new one")
+            #expect(engine.open.count == 1)
+            e.shutdown()
+            await Self.settle { false }
+            #expect(engine.shutDown.isEmpty, "a joined kernel keeps running")
+        }
+    }
+
+    @Test func anExistingServersKernelsAndAWrongToken() async {
+        let engine = FakeNotebookEngine()
+        let remote = FakeNotebookEngine(specs: [KernelSpecInfo(name: "gpu-py", displayName: "Python 3.11", language: "python")])
+        remote.server = URL(string: "http://box:8888")
+        engine.servers["box:8888"] = ("t0k", remote)
+        await withEngine(engine) {
+            let e = Self.editor([(.code, "a")])
+            await e.connect("box:8888", token: "nope", remember: false)
+            #expect(e.connectError == "The Jupyter server refused the token.")
+            await e.connect("box:8888", token: "t0k", remember: false)
+            #expect(e.connectError == nil && e.serverLabel == "box:8888")
+            #expect(e.specs.map(\.name) == ["gpu-py"])
+            e.choose(e.specs[0])
+            await Self.settle { e.runner.kernel != nil }
+            #expect(e.kernelLabel.detail == "on box:8888")
+            #expect(remote.open.count == 1 && engine.open.isEmpty, "the kernel runs on the server")
+        }
+    }
+
     // MARK: Outline and Find
 
     @Test func theOutlineListsHeadingsButNotFencedOnes() {

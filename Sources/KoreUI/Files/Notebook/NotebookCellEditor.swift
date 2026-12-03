@@ -11,35 +11,35 @@ struct NotebookCellEditor: NSViewRepresentable {
     let language: Language
     let editor: NotebookEditor
     let zoom: CGFloat
-    /// Line numbers in the well's left margin.
-    var numbers = false
 
-    func makeNSView(context: Context) -> NotebookTextView {
+    func makeNSView(context: Context) -> NotebookEditorScroll {
         let view = NotebookTextView.make()
         view.cell = id
         view.notebook = editor
         view.language = language
         view.zoom = zoom
-        view.numbers = numbers
         view.setUp()
         view.setText(text)
         if let caret = editor.startCaret {
             editor.startCaret = nil
             let at = caret < 0 ? (text as NSString).length : min(caret, (text as NSString).length)
             view.setSelectedRange(NSRange(location: at, length: 0))
+            view.scrollRangeToVisible(NSRange(location: at, length: 0))
         }
         view.setStoryID(StoryID.Notebook.editor(id))
+        let scroll = NotebookEditorScroll()
+        scroll.documentView = view
         DispatchQueue.main.async { view.takeKeyboard() }
-        return view
+        return scroll
     }
 
-    func updateNSView(_ view: NotebookTextView, context: Context) {
+    func updateNSView(_ scroll: NotebookEditorScroll, context: Context) {
+        guard let view = scroll.documentView as? NotebookTextView else { return }
         view.cell = id
         view.notebook = editor
-        if view.language != language || view.zoom != zoom || view.numbers != numbers {
+        if view.language != language || view.zoom != zoom {
             view.language = language
             view.zoom = zoom
-            view.numbers = numbers
             view.setUp()
             view.recolor()
         }
@@ -47,10 +47,33 @@ struct NotebookCellEditor: NSViewRepresentable {
         if view.string != text, !view.hasMarkedText() { view.setText(text) }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: NotebookTextView, context: Context) -> CGSize? {
-        let width = proposal.width ?? view.bounds.width
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NotebookEditorScroll, context: Context) -> CGSize? {
+        guard let view = scroll.documentView as? NotebookTextView else { return nil }
+        let width = proposal.width ?? scroll.bounds.width
         guard width > 0, width.isFinite else { return nil }
-        return CGSize(width: width, height: view.height(for: width))
+        return CGSize(width: width, height: view.height())
+    }
+}
+
+/// The edited cell's well: its lines don't wrap (as the other cells', design `pre`), a long one
+/// scrolls sideways inside the well; a mostly vertical wheel turn goes on to the notebook.
+final class NotebookEditorScroll: NSScrollView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        drawsBackground = false
+        hasVerticalScroller = false
+        hasHorizontalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        verticalScrollElasticity = .none
+        horizontalScrollElasticity = .none
+        borderType = .noBorder
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func scrollWheel(with event: NSEvent) {
+        if abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
     }
 }
 
@@ -60,17 +83,7 @@ final class NotebookTextView: NSTextView {
     weak var notebook: NotebookEditor?
     var language: Language = .plain
     var zoom: CGFloat = 1
-    var numbers = false
-    private var margin: CGFloat = 0
     private var coloring = false
-
-    /// The text starts after the numbers' margin, on the left only.
-    override var textContainerOrigin: NSPoint { NSPoint(x: margin, y: 0) }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        textContainer?.containerSize = NSSize(width: max(1, newSize.width - margin), height: CGFloat.greatestFiniteMagnitude)
-    }
 
     /// A text view on TextKit 1 (its line fragments number the lines).
     static func make() -> NotebookTextView {
@@ -95,10 +108,12 @@ final class NotebookTextView: NSTextView {
         isGrammarCheckingEnabled = false
         smartInsertDeleteEnabled = false
         drawsBackground = false
-        isVerticallyResizable = false
-        isHorizontallyResizable = false
-        // The numbers' column: as wide as the static text's (`NotebookSourceText`).
-        margin = numbers ? Size.Notebook.lineNumbers + Size.Notebook.lineNumberGap : 0
+        // Grows sideways with its longest line inside its scroll view; never wraps.
+        isVerticallyResizable = true
+        isHorizontallyResizable = true
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        autoresizingMask = []
+        textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textContainerInset = .zero
         textContainer?.lineFragmentPadding = 0
         insertionPointColor = NSColor(Theme.Editor.caret)
@@ -151,47 +166,13 @@ final class NotebookTextView: NSTextView {
         storage.endEditing()
     }
 
-    func height(for width: CGFloat) -> CGFloat {
+    /// Its lines' height (they don't wrap).
+    func height() -> CGFloat {
         let line = Size.Notebook.line * zoom
         guard let container = textContainer, let layout = layoutManager else { return line }
-        container.containerSize = NSSize(width: max(1, width - margin), height: CGFloat.greatestFiniteMagnitude)
         layout.ensureLayout(for: container)
         // The used rect holds the empty line after a last newline too.
         return max(line, ceil(layout.usedRect(for: container).height))
-    }
-
-    /// Each line's number, right-aligned in the margin, on its first fragment.
-    override func drawBackground(in rect: NSRect) {
-        super.drawBackground(in: rect)
-        guard numbers, let layout = layoutManager, let container = textContainer else { return }
-        MainActor.assumeIsolated {
-            let font = NSFont.monospacedSystemFont(ofSize: 12 * zoom, weight: .regular)
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(Theme.Notebook.lineNumber)]
-            let text = string as NSString
-            let width = Size.Notebook.lineNumbers
-            var line = 1
-            var index = 0
-            let line18 = Size.Notebook.line * zoom
-            func draw(_ n: Int, top: CGFloat) {
-                let label = "\(n)" as NSString
-                let size = label.size(withAttributes: attributes)
-                label.draw(at: NSPoint(x: width - size.width, y: top + (line18 - size.height) / 2), withAttributes: attributes)
-            }
-            while index < text.length {
-                let paragraph = text.paragraphRange(for: NSRange(location: index, length: 0))
-                let glyph = layout.glyphIndexForCharacter(at: paragraph.location)
-                let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-                if fragment.maxY >= rect.minY, fragment.minY <= rect.maxY { draw(line, top: fragment.minY) }
-                line += 1
-                index = paragraph.upperBound
-            }
-            // The empty line after a last newline, or an empty cell.
-            if text.length == 0 || text.hasSuffix("\n") {
-                let extra = layout.extraLineFragmentRect
-                draw(line, top: text.length == 0 ? 0 : extra.minY)
-            }
-            _ = container
-        }
     }
 
     @MainActor func takeKeyboard() {

@@ -110,7 +110,10 @@ private struct NotebookKernelChip: View {
 
     private func toggle() {
         editor.pickerOpen.toggle()
-        if editor.pickerOpen { Task { await editor.loadKernels() } }
+        if editor.pickerOpen {
+            editor.pickerPage = .kernels
+            Task { await editor.loadKernels() }
+        }
     }
 
     /// "python3 · Python 3.12 · ~/.venvs/kore · idle".
@@ -174,8 +177,12 @@ struct NotebookKernelPicker: View {
                         .storyID(StoryID.Notebook.install, press: { install(command) })
                 }
                 .padding(Space.md)
+            case .ready? where editor.pickerPage == .another:
+                another
+            case .ready? where editor.pickerPage == .server:
+                NotebookServerForm(editor: editor)
             case .ready?:
-                header("Jupyter kernels")
+                header(editor.serverLabel.map { "Kernels on \($0)" } ?? "Jupyter kernels")
                 ForEach(editor.specs) { spec in
                     let current = (editor.runner.kernel?.spec ?? editor.preferredSpec)?.name == spec.name
                     NotebookPickerRow(title: "\(spec.name) · \(NotebookEditor.version(spec))", detail: spec.interpreter.map { ($0 as NSString).abbreviatingWithTildeInPath }, checked: current) {
@@ -188,14 +195,18 @@ struct NotebookKernelPicker: View {
                     header("Running")
                     ForEach(others) { kernel in
                         NotebookPickerRow(title: "\(kernel.specName) · \(kernel.notebookPath.map { ($0 as NSString).lastPathComponent } ?? "no notebook")", detail: Self.idle(kernel), checked: false) {
-                            if let spec = editor.specs.first(where: { $0.name == kernel.specName }) { editor.choose(spec) }
+                            editor.join(kernel)
                         }
-                        .storyID(StoryID.Notebook.pickerRunning(kernel.id))
+                        .storyID(StoryID.Notebook.pickerRunning(kernel.id), press: { editor.join(kernel) })
                     }
                 }
                 Rule().padding(.vertical, Space.xs).padding(.horizontal, Space.sm)
-                NotebookPickerRow(title: "Select another kernel…", detail: nil, checked: false) { other() }
-                    .storyID(StoryID.Notebook.pickerOther, press: other)
+                if editor.serverLabel != nil {
+                    NotebookPickerRow(title: "Kore's own Jupyter", detail: nil, checked: false) { editor.useKoreServer() }
+                        .storyID(StoryID.Notebook.pickerKore, press: editor.useKoreServer)
+                }
+                NotebookPickerRow(title: "Select another kernel…", detail: nil, checked: false) { editor.showAnother() }
+                    .storyID(StoryID.Notebook.pickerOther, press: editor.showAnother)
             }
         }
         .padding(Space.sm)
@@ -229,9 +240,34 @@ struct NotebookKernelPicker: View {
         Task { await editor.install(command) }
     }
 
-    private func other() {
-        editor.pickerOpen = false
-        Task { await editor.otherKernels() }
+    /// "Select another kernel…" (design §3a): Python environments with ipykernel near the
+    /// notebook, servers Kore knows, and an existing server's address.
+    @ViewBuilder private var another: some View {
+        header("Python environments")
+        if editor.otherSpecs.isEmpty {
+            Text("None found near this notebook.").font(TextStyle.caption).foregroundStyle(Theme.tertiary)
+                .padding(.horizontal, Space.md).padding(.vertical, Space.xs)
+        }
+        ForEach(editor.otherSpecs) { spec in
+            NotebookPickerRow(title: spec.displayName, detail: spec.interpreter.map { ($0 as NSString).abbreviatingWithTildeInPath }, checked: false) {
+                editor.choose(spec)
+            }
+            .storyID(StoryID.Notebook.pickerSpec(spec.name), press: { editor.choose(spec) })
+        }
+        if !editor.knownServers.isEmpty {
+            header("Jupyter servers")
+            ForEach(editor.knownServers, id: \.self) { server in
+                NotebookPickerRow(title: NotebookEditor.address(server), detail: nil, checked: false) {
+                    Task { await editor.connect(server.absoluteString, token: nil, remember: false) }
+                }
+                .storyID(StoryID.Notebook.pickerServer(NotebookEditor.address(server)), press: {
+                    Task { await editor.connect(server.absoluteString, token: nil, remember: false) }
+                })
+            }
+        }
+        Rule().padding(.vertical, Space.xs).padding(.horizontal, Space.sm)
+        NotebookPickerRow(title: "Existing Jupyter server…", detail: nil, checked: false) { editor.pickerPage = .server }
+            .storyID(StoryID.Notebook.pickerExisting, press: { editor.pickerPage = .server })
     }
 }
 
@@ -261,6 +297,65 @@ private struct NotebookPickerRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered.value = $0 }
+    }
+}
+
+/// An existing Jupyter server (design §3a): its address (or the whole link Jupyter prints), a
+/// token if the link has none, and whether Kore keeps the token.
+private struct NotebookServerForm: View {
+    let editor: NotebookEditor
+    @StateObject private var address = Local("")
+    @StateObject private var token = Local("")
+    @StateObject private var remember = Local(false)
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            Text("Existing Jupyter server").font(TextStyle.Notebook.status).foregroundStyle(Theme.tertiary)
+            field("http://localhost:8888/lab?token=…", text: address, id: StoryID.Notebook.serverAddress)
+                .focused($focused)
+            field("Token, if the link has none", text: token, id: StoryID.Notebook.serverToken, secure: true)
+            Toggle("Remember this server", isOn: Binding(get: { remember.value }, set: { remember.value = $0 }))
+                .toggleStyle(.checkbox)
+                .font(TextStyle.label)
+                .storyID(StoryID.Notebook.serverRemember, press: { remember.value.toggle() })
+            if let error = editor.connectError {
+                Text(error).font(TextStyle.caption).foregroundStyle(Theme.danger).lineLimit(2)
+            }
+            HStack {
+                Button("Back") { editor.pickerPage = .another }.buttonStyle(SubtleButtonStyle())
+                Spacer()
+                Button(editor.connecting ? "Connecting…" : "Connect", action: connect)
+                    .buttonStyle(SubtleButtonStyle())
+                    .disabled(address.value.trimmingCharacters(in: .whitespaces).isEmpty || editor.connecting)
+                    .storyID(StoryID.Notebook.serverConnect, press: connect)
+            }
+        }
+        .padding(Space.md)
+        .onAppear { focused = true }
+    }
+
+    private func field(_ prompt: String, text: Local<String>, id: StoryID, secure: Bool = false) -> some View {
+        Group {
+            if secure {
+                SecureField("", text: Binding(get: { text.value }, set: { text.value = $0 }), prompt: Text(prompt).foregroundStyle(Theme.tertiary))
+            } else {
+                TextField("", text: Binding(get: { text.value }, set: { text.value = $0 }), prompt: Text(prompt).foregroundStyle(Theme.tertiary))
+                    .onSubmit(connect)
+            }
+        }
+        .textFieldStyle(.plain)
+        .font(TextStyle.label)
+        .padding(.horizontal, Space.md)
+        .frame(height: Size.Notebook.inputField)
+        .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.chip))
+        .overlay(RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(Theme.border, lineWidth: Stroke.hairline))
+        .storyID(id)
+    }
+
+    private func connect() {
+        let (a, t, r) = (address.value, token.value, remember.value)
+        Task { await editor.connect(a, token: t, remember: r) }
     }
 }
 
