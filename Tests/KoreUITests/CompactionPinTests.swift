@@ -309,12 +309,53 @@ struct CompactionPinTests {
         try await Self.until("compacted, continued, and full again") {
             rig.messages == ["go", "/compact", "Continue"] && !rig.chat.status.isRunning && rig.failures == [ContextOverflow.stillFull]
         }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(rig.messages == ["go", "/compact", "Continue"], "once only")
+        // Nothing more went: a message sent now is the next thing the CLI hears.
+        rig.send("after")
+        try await Self.until("the next message") { rig.messages.count == 4 && !rig.chat.status.isRunning }
+        #expect(rig.messages == ["go", "/compact", "Continue", "after"], "once only")
         #expect(rig.notices.contains(ContextOverflow.line))
         rig.chat.transcript.drawNow()
         #expect(rig.failures == [ContextOverflow.stillFull], "\(rig.failures)")
         #expect(!rig.chat.transcript.entries.contains { $0.text.contains("Prompt is too long") }, "never the CLI's own line")
+    }
+
+    // MARK: Kore's /compact ends with a result of its own
+
+    /// Claude ends Kore's /compact with a result after its boundary and summary
+    /// (cassettes/claude-compact.jsonl). The chat's "Continue" goes as the boundary comes, so its
+    /// turn may open before that result is read: the result ends the compaction, not that turn.
+    @Test func koresCompactResultEndsNoTurnSentAfterItsBoundary() throws {
+        let t = ClaudeTranslator(folder: URL(fileURLWithPath: "/tmp/compaction-pin"), sessionId: "s")
+        t.compactSent()
+        _ = try ActiveCommandsTests.claude(t, [Self.compacting, Self.boundary])
+        t.openTurn(.user)
+        let opened = t.take().events.compactMap { if case .turnStarted(let id, .user, _) = $0 { id } else { nil } }
+        #expect(opened.count == 1)
+        let compactEnd = try ActiveCommandsTests.claude(t, [Self.result(nil)])
+        #expect(!compactEnd.contains { if case .turnFinished = $0 { true } else { false } }, "\(compactEnd)")
+        let full = "Prompt is too long: 1012000 tokens > 1000000 maximum"
+        let turnEnd = try ActiveCommandsTests.claude(t, [Self.result(full)])
+        #expect(turnEnd.contains { if case .turnFinished(let id, .failed(full), _) = $0 { id == opened.first } else { false } }, "\(turnEnd)")
+    }
+
+    /// Read before the next message opens its turn, the result ends no turn either, and the next
+    /// result is that message's.
+    @Test func koresCompactResultReadFirstLeavesTheNextTurnItsOwn() throws {
+        let t = ClaudeTranslator(folder: URL(fileURLWithPath: "/tmp/compaction-pin"), sessionId: "s")
+        t.compactSent()
+        let compactEnd = try ActiveCommandsTests.claude(t, [Self.compacting, Self.boundary, Self.result(nil)])
+        #expect(compactEnd.contains { if case .turnFinished(nil, .completed, _) = $0 { true } else { false } }, "\(compactEnd)")
+        t.openTurn(.user)
+        let opened = t.take().events.compactMap { if case .turnStarted(let id, .user, _) = $0 { id } else { nil } }
+        let turnEnd = try ActiveCommandsTests.claude(t, [Self.result(nil)])
+        #expect(turnEnd.contains { if case .turnFinished(let id, .completed, _) = $0 { id == opened.first } else { false } }, "\(turnEnd)")
+    }
+
+    static let compacting = #"{"type":"system","subtype":"status","status":"compacting","session_id":"s"}"#
+    static let boundary = #"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":990000},"session_id":"s"}"#
+    static func result(_ error: String?) -> String {
+        #"{"type":"result","subtype":"success","is_error":"# + (error == nil ? "false" : "true") + #","result":""# + (error ?? "done")
+            + #"","session_id":"s","duration_ms":1}"#
     }
 
     // MARK: Both CLIs: the chat's rescue

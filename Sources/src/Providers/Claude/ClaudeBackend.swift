@@ -1181,8 +1181,13 @@ package final class ClaudeBackend: ChatBackend {
     package func compact(instructions: String) async throws {
         try await start()
         guard let session else { return }
-        translator.compactRequested = true
-        try await session.send(instructions.isEmpty ? "/compact" : "/compact \(instructions)", uuid: translator.ownSend())
+        translator.compactSent()
+        do {
+            try await session.send(instructions.isEmpty ? "/compact" : "/compact \(instructions)", uuid: translator.ownSend())
+        } catch {
+            translator.compactSent(false)
+            throw error
+        }
     }
 
     // MARK: - Actions

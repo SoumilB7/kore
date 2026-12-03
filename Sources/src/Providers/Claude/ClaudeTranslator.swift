@@ -135,6 +135,12 @@ package final class ClaudeTranslator {
     private var reportedContext: ContextUsage?
     /// Kore asked for this compaction (`compact()` or a typed /compact): not an automatic one.
     package var compactRequested = false
+    /// Kore's own /compact (`ClaudeBackend.compact`) opens no turn and ends with a result of its
+    /// own, after its boundary and summary. A message sent once the compaction ended (the chat's
+    /// "Continue", one held while it ran) opens its turn before that result comes: the result is
+    /// the compaction's, and the message's turn goes on to its own.
+    private var compactResultDue = false
+    private var openedBeforeCompactResult: TurnID?
     /// A request failed and the CLI is trying it again (`api_retry`): said until the model streams.
     private var retrying = false
     /// Live: a compaction's boundary came; its summary is the next synthetic user message.
@@ -152,6 +158,13 @@ package final class ClaudeTranslator {
             followups = []
         }
         return (out, followups)
+    }
+
+    /// Kore's own /compact went to the CLI (`compactResultDue`); `sent` false when it didn't go.
+    package func compactSent(_ sent: Bool = true) {
+        compactRequested = sent
+        compactResultDue = sent
+        openedBeforeCompactResult = nil
     }
 
     package func request(_ id: String) -> PermissionRequest? { pending.removeValue(forKey: id) }
@@ -174,6 +187,7 @@ package final class ClaudeTranslator {
         turnKey = nil
         turnAgents = []
         if replaying { replayChanges = [] } else { files.begin() }
+        if compactResultDue, origin == .user { openedBeforeCompactResult = id }
         out.append(.turnStarted(id, origin: origin, at: date))
     }
 
@@ -374,6 +388,13 @@ package final class ClaudeTranslator {
                 contextWindow = Self.effectiveWindow(window, maxOutput: usage["maxOutputTokens"]?.int ?? 0)
                 if let used = contextUsed { reportContext(used, at: .now) }
             }
+            if compactResultDue {
+                compactResultDue = false
+                let opened = openedBeforeCompactResult
+                openedBeforeCompactResult = nil
+                // The compaction ended at its boundary; this ends its command, not the turn after it.
+                if let opened, opened == turn { return }
+            }
             var outcome: TurnOutcome =
                 !result.isError
                 ? .completed
@@ -408,6 +429,8 @@ package final class ClaudeTranslator {
             turn = nil
             turnItems = []
             block = nil
+            compactResultDue = false
+            openedBeforeCompactResult = nil
             commands.endAll(at: .now, into: &out)
             out.append(.exited(status: status))
         default:
