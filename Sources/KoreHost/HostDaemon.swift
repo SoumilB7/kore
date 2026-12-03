@@ -637,6 +637,9 @@ package final class HostDaemon {
             return
         }
         guard let box = boxTailnet, !choosingTailnet else { return }
+        box.exits.listen { [weak self] how in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ownHelperExited(how) } }
+        }
         choosingTailnet = true
         tailnetChoices += 1
         let mine = tailnetChoices
@@ -755,6 +758,13 @@ package final class HostDaemon {
     private var ownRestarts = 0
     private var ownRestartedAt: Date?
     private var ownRestart: DispatchWorkItem?
+
+    /// Kore's own helper ended by itself: journaled with how, and started again as when its listen
+    /// breaks (whichever is heard first; the other finds nothing left to do).
+    package func ownHelperExited(_ how: String) {
+        HostJournal.note("korenet own helper exited", ["how": how])
+        ownTailnetEnded()
+    }
 
     package func ownTailnetEnded(lookedAgain: Bool = false) {
         guard config.netOn, let net, net.tailnet != nil, net.userspace, let kore = koreTailnet else { return }

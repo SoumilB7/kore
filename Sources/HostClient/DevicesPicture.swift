@@ -53,6 +53,8 @@ package struct DevicesPicture: Equatable, Sendable {
     /// Key lines (RC1): a Mac's key changed at a box ("MacBook's key changed at 14:05. If this
     /// wasn't you, remove it."), and why this Mac's own key is a file when its enclave failed.
     package var keyLines: [String] = []
+    /// Kore's own helper keeps stopping: "KoreNet's helper keeps stopping · Restart".
+    package var helperStops = false
     /// Kore's own tailnet waits for the browser's sign-in.
     package var signingIn = false
     /// Kore's own tailnet waits for its sign-in while Tailscale carries the Mac's links.
@@ -282,8 +284,11 @@ package struct NetFacts: Equatable, Sendable {
     package var ownSignIn: String?
     /// Kore's own tailnet on this Mac (signed in as whom, or out and why).
     package var own: NetNodeWire.Own?
+    /// Kore's own helper ended again and again (`KoreNetSwitch.helperKeepsStopping`).
+    package var helperStops = false
 
-    package init(on: Bool, state: NetState, status: TailnetStatus?, ownSignIn: String? = nil, own: NetNodeWire.Own? = nil) {
+    package init(on: Bool, state: NetState, status: TailnetStatus?, ownSignIn: String? = nil, own: NetNodeWire.Own? = nil, helperStops: Bool = false) {
+        self.helperStops = helperStops
         self.on = on
         self.state = state
         self.status = status
@@ -325,6 +330,7 @@ extension DevicesPicture {
         picture.ownSignIn = net.on && net.ownSignIn != nil
         picture.usingTailscale = net.on && net.state == .installed
         picture.own = net.own
+        picture.helperStops = net.helperStops
         picture.signingIn = signingIn && (picture.net == .notJoined || picture.ownSignIn)
         picture.nudge = nudge && picture.net == .running
         if net.on, picture.net.adds {

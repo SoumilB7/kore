@@ -38,6 +38,9 @@ package final class ScriptedNet: DevicesNet {
 
     package func readStatus() { reads += 1 }
 
+    /// Restart pressed: the line goes, as Kore's does.
+    package func restartHelper() { facts.helperStops = false }
+
     /// The tailnet changes (Tailscale stopped, signed in, a key expiring).
     package func set(state: NetState, status: TailnetStatus?) {
         facts.state = state

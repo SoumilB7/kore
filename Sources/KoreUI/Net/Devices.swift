@@ -424,6 +424,12 @@ package final class Devices {
 
     package func openTailscale() { openTailscaleApp() }
 
+    /// "KoreNet's helper keeps stopping · Restart".
+    package func restartHelper() {
+        net?.restartHelper()
+        changed()
+    }
+
     /// Renew: installed Tailscale's app, or Kore's own tailnet's re-auth page.
     package func renew() {
         if case .sidecar = net?.facts.state, let page = net?.authURL.flatMap(URL.init(string:)) { return openURL(page) }

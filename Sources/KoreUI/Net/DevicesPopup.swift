@@ -395,6 +395,17 @@ struct DevicesPopup: View {
             ForEach(picture.pending) { row in pendingRow(row, now: now) }
             ForEach(signatures) { row in signatureRow(row) }
         }
+        // Kore's own helper ended again and again (it's still started again on its own).
+        if picture.helperStops {
+            NetRule()
+            NetLine {
+                Text(KoreNetSwitch.helperStopsLine)
+                Text("·")
+                Button("Restart") { devices.restartHelper() }.buttonStyle(.plain).foregroundStyle(Theme.accent).netHit()
+                    .storyID(StoryID.Net.lineAction, press: { devices.restartHelper() })
+            }
+            .storyID(StoryID.Net.line)
+        }
         // Off, starting and Kore's tailnet's sign-in are the "Kore's tailnet" row's (`settings`).
         switch picture.net {
         case .off, .starting, .notJoined:

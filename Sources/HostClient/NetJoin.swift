@@ -17,12 +17,14 @@ package protocol DevicesNet: AnyObject {
     func hold(_ key: String, _ held: Bool)
     /// One status read, off the main actor; the popup draws from the cache meanwhile.
     func readStatus()
+    /// Kore's own helper started afresh (Devices' Restart, once it keeps stopping).
+    func restartHelper()
 }
 
 extension KoreNetSwitch: DevicesNet {
     package var facts: NetFacts {
         _ = nodeRevision
-        return NetFacts(on: on, state: state, status: status, ownSignIn: state == .installed ? ownSignIn : nil, own: own)
+        return NetFacts(on: on, state: state, status: status, ownSignIn: state == .installed ? ownSignIn : nil, own: own, helperStops: helperKeepsStopping)
     }
     package var authURL: String? { state == .installed ? ownSignIn : status?.authURL }
 }

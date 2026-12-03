@@ -69,14 +69,18 @@ package struct BoxTailnet: Sendable {
     package var comingUp: @Sendable () -> Bool = { false }
     /// How long a starting tailscaled is waited for.
     package static let bootGrace: TimeInterval = 45
+    /// Kore's own helper ended by itself (killed, crashed), with how: the daemon starts it again,
+    /// listened for or not (a node waiting for its sign-in has no listen to break).
+    package var exits = SidecarExits()
 
     package init(
         installed: @escaping @Sendable () -> (TailnetChooser.Installed, (any Tailnet)?), helper: @escaping @Sendable () -> URL?,
         start: @escaping @Sendable (URL, Data) throws -> (tailnet: any Tailnet, alive: @Sendable () -> Bool, stop: @Sendable () -> Void),
         key: @escaping @Sendable () throws -> Data, forced: Bool = false,
         appears: @escaping @Sendable (@escaping @Sendable () -> Void) -> (@Sendable () -> Void)? = { _ in nil },
-        comingUp: @escaping @Sendable () -> Bool = { false }
+        comingUp: @escaping @Sendable () -> Bool = { false }, exits: SidecarExits = SidecarExits()
     ) {
+        self.exits = exits
         self.appears = appears
         self.installed = installed
         self.helper = helper
@@ -131,6 +135,7 @@ package struct BoxTailnet: Sendable {
     /// This box's own: LocalAPI discovery, the helper beside kore-host, its key file.
     package static func standard(_ paths: HostPaths, environment: [String: String] = ProcessInfo.processInfo.environment) -> BoxTailnet {
         let extra = arguments(environment)
+        let exits = SidecarExits()
         return BoxTailnet(
             installed: { TailnetChooser.installed(LocalAPIClient()) },
             helper: { helper(executable: URL(fileURLWithPath: HostService.executable()), environment: environment) },
@@ -138,19 +143,19 @@ package struct BoxTailnet: Sendable {
                 try verify(helper, pin: paths.tailnetPin)
                 let sidecar: NetSidecar
                 do {
-                    sidecar = try NetSidecar.start(helper: helper, folder: paths.tailnetFolder, key: key, arguments: extra)
+                    sidecar = try NetSidecar.start(helper: helper, folder: paths.tailnetFolder, key: key, arguments: extra, exited: { exits.fire($0) })
                 } catch let error as TailnetError where error.wrongKey {
                     // Sealed under a key this box no longer has: started afresh, its sign-in gone
                     // (the owner is told: "its saved sign-in couldn't be opened").
                     HostJournal.note("korenet own", ["state": "unreadable", "action": "started afresh"])
                     try? FileManager.default.removeItem(at: paths.tailnetFolder.appendingPathComponent("state"))
                     BoxOwnRecord.unreadable(paths)
-                    sidecar = try NetSidecar.start(helper: helper, folder: paths.tailnetFolder, key: key, arguments: extra)
+                    sidecar = try NetSidecar.start(helper: helper, folder: paths.tailnetFolder, key: key, arguments: extra, exited: { exits.fire($0) })
                 }
                 return (sidecar.tailnet, { sidecar.running }, { sidecar.stop() })
             },
             key: { try key(paths) },
-            forced: forced(environment), appears: { TailscaledAppears.watch($0) }, comingUp: { tailscaledStarting() })
+            forced: forced(environment), appears: { TailscaledAppears.watch($0) }, comingUp: { tailscaledStarting() }, exits: exits)
     }
 
     /// Linux: tailscaled's unit is activating, active with its LocalAPI not up yet, or enabled

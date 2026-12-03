@@ -221,6 +221,35 @@ struct BoxOwnTailnetTests {
         #expect(rig.host.net?.listening == true && rig.host.net?.userspace == true)
     }
 
+    /// Its helper ended while its node waited for a sign-in (no listen to break): the end itself
+    /// starts it again, journaled with how it ended (2026-12-04: a Mac's killed helper stayed gone).
+    @Test func anEndedHelperStartsAgainWithNoListenToBreak() async throws {
+        final class Run: Sendable { let dead = Mutex(false) }
+        let starts = Mutex<[Run]>([])
+        let exits = SidecarExits()
+        let box = BoxTailnet(
+            installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
+            start: { _, _ in
+                let own = try ScriptTailnet(.init(backendState: .needsLogin, selfNode: nil, authURL: "https://login.tailscale.com/a/9"))
+                let run = Run()
+                starts.withLock { $0.append(run) }
+                return (own, { !run.dead.withLock { $0 } }, {})
+            }, key: { Data(repeating: 7, count: 32) }, exits: exits)
+        let said = Mutex<[String]>([])
+        let watch = HostJournal.watch { line in said.withLock { $0.append(line) } }
+        defer { HostJournal.unwatch(watch) }
+        let rig = try rig(box)
+        defer { rig.finish() }
+        rig.host.ownRestartWaits = [0]
+        try rig.host.start()
+        await until("started, waiting for its sign-in") { starts.withLock { $0.count } == 1 && rig.host.net?.userspace == true }
+        #expect(rig.host.net?.listening != true)
+        try #require(starts.withLock { $0.first }).dead.withLock { $0 = true }
+        exits.fire("signal 15")
+        await until("started again") { starts.withLock { $0.count } == 2 && rig.host.net?.userspace == true }
+        #expect(said.withLock { $0 }.contains { $0.contains("korenet own helper exited") && $0.contains("signal 15") })
+    }
+
     /// A listen its helper ended is closed by its thread; the daemon leaving after it never shuts
     /// that number down: by then it can be any other socket's (another suite's links ended with no
     /// `bye` while this one ran beside them, more often the busier the machine).
