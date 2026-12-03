@@ -106,40 +106,20 @@ package final class JupyterServer: @unchecked Sendable {
     /// The notebook's path on the server: `<link>/<name>`, where `<link>` in the root points at
     /// the notebook's folder (made here, kept while the server runs). The kernel starts in that
     /// folder; the server reaches no other folder than those linked.
-    /// `restricted` (the folder isn't trusted, `FolderTrust`): the link points at Kore's scratch
-    /// folder instead, so the kernel doesn't start in the folder (its `json.py` can't shadow
-    /// the standard library's).
-    func sessionPath(for notebook: URL, restricted: Bool = false) -> String {
-        guard restricted else { return Self.sessionPath(for: notebook, root: root) }
-        let scratch = Self.scratch(home)
-        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let path = Self.sessionPath(for: notebook, root: root, cwd: scratch.path)
-        restrictedFolders[String(path.split(separator: "/")[0])] = notebook.deletingLastPathComponent().standardizedFileURL.path
-        return path
-    }
-    static func sessionPath(for notebook: URL, root: URL, cwd: String? = nil) -> String {
+    func sessionPath(for notebook: URL) -> String { Self.sessionPath(for: notebook, root: root) }
+    static func sessionPath(for notebook: URL, root: URL) -> String {
         let folder = notebook.deletingLastPathComponent().standardizedFileURL.path
-        let link = Self.linkName(folder) + (cwd == nil ? "" : "-r")
-        let target = cwd ?? folder
+        let link = Self.linkName(folder)
         let at = root.appendingPathComponent(link).path
-        if (try? FileManager.default.destinationOfSymbolicLink(atPath: at)) != target {
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: at)) != folder {
             unlink(at)
-            symlink(target, at)
+            symlink(folder, at)
         }
         return link + "/" + notebook.lastPathComponent
     }
 
-    /// Where a restricted folder's kernel starts: Kore's own, empty.
-    static func scratch(_ home: URL) -> URL { home.appendingPathComponent("scratch", isDirectory: true) }
-    /// Restricted links → their notebooks' folders (`notebookPath`).
-    private var restrictedFolders: [String: String] = [:]
-
     /// A session's path back to the notebook's own path (`runningKernels`).
-    func notebookPath(_ sessionPath: String) -> String? {
-        let parts = sessionPath.split(separator: "/", maxSplits: 1).map(String.init)
-        if parts.count == 2, let folder = restrictedFolders[parts[0]] { return folder + "/" + parts[1] }
-        return Self.notebookPath(sessionPath, root: root)
-    }
+    func notebookPath(_ sessionPath: String) -> String? { Self.notebookPath(sessionPath, root: root) }
     static func notebookPath(_ sessionPath: String, root: URL) -> String? {
         let parts = sessionPath.split(separator: "/", maxSplits: 1).map(String.init)
         guard parts.count == 2, let folder = try? FileManager.default.destinationOfSymbolicLink(atPath: root.appendingPathComponent(parts[0]).path) else { return nil }

@@ -49,7 +49,14 @@ struct GuardLinuxSignatureTests {
             let available = max(0, limit - inRAM)
             let some = Double(u) > Double(limit) * 0.8 ? 30.0 : 0.5
             let full = swapped > 0 ? 15.0 : 0
-            try put("proc/pressure/memory", "some avg10=\(some) avg60=0 avg300=0 total=1\nfull avg10=\(full) avg60=0 avg300=0 total=1\n")
+            let psi = "some avg10=\(some) avg60=0 avg300=0 total=1\nfull avg10=\(full) avg60=0 avg300=0 total=1\n"
+            if box.cgroup != nil {
+                // A tight cgroup stalls itself, not the box: the box's PSI stays idle.
+                try put("proc/pressure/memory", "some avg10=0.00 avg60=0 avg300=0 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=1\n")
+                try put("sys/fs/cgroup/kore-host.service/memory.pressure", psi)
+            } else {
+                try put("proc/pressure/memory", psi)
+            }
             if box.cgroup != nil {
                 try put("proc/meminfo", "MemTotal: \(total / 1024) kB\nMemAvailable: \(14 * Self.gb / 1024) kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
                 try put("sys/fs/cgroup/kore-host.service/memory.current", "\(min(u, limit))\n")
@@ -96,18 +103,51 @@ struct GuardLinuxSignatureTests {
         #expect(stop < oom - 20, "stopped at \(stop) s, OOM at \(oom) s")
     }
 
+    @Test func aFastRunawayInATight1GBCgroupIsStoppedBeforeTheKernelsOOM() throws {
+        // 600 MB a minute from 100 MB: the cgroup's OOM in about 90 s; the box's PSI idle.
+        let box = Box(ram: 0, swap: 0, cgroup: Self.gb)
+        let r = try run(box, seconds: 300, used: runaway(from: 100 * Self.mb, perMinute: 600 * Self.mb))
+        let oom = try #require(r.oom)
+        let stop = try #require(r.extreme, "never stopped; OOM at \(oom) s")
+        #expect(stop < oom - 30, "stopped at \(stop) s, OOM at \(oom) s")
+    }
+
+    /// A heavy build that levels off with at least the stop window's room at its rate (3 min) is
+    /// never stopped; it may get the notice line. (One still growing that fast with less room left
+    /// is, by design: the kernel's OOM is then under 3 minutes away.)
     @Test func aHeavyBuildThatLevelsOffIsNeverStopped() throws {
-        // To 80% without swap, 92% of RAM with small swap (pressured: a notice may come, no stop),
-        // 80% of a cgroup: each then holds.
-        let none = try run(Box(ram: Self.mybox.ram, swap: 0), seconds: 900,
-                           used: levelsOff(from: 1_200 * Self.mb, to: Self.mybox.ram * 80 / 100, perMinute: 300 * Self.mb))
-        #expect(none.extreme == nil && none.oom == nil)
-        let small = try run(Self.mybox, seconds: 900,
-                            used: levelsOff(from: 1_500 * Self.mb, to: Self.mybox.ram * 92 / 100, perMinute: 300 * Self.mb))
-        #expect(small.extreme == nil && small.oom == nil)
-        let cgroup = try run(Box(ram: 0, swap: 0, cgroup: 2 * Self.gb), seconds: 900,
-                             used: levelsOff(from: 600 * Self.mb, to: 2 * Self.gb * 80 / 100, perMinute: 200 * Self.mb))
-        #expect(cgroup.extreme == nil && cgroup.oom == nil)
+        let cases: [(String, Box, (Double) -> Int64)] = [
+            ("no swap: 250 MB/min to 70%", Box(ram: Self.mybox.ram, swap: 0),
+             levelsOff(from: 1_200 * Self.mb, to: Self.mybox.ram * 70 / 100, perMinute: 250 * Self.mb)),
+            ("mybox: 300 MB/min to 92% of RAM", Self.mybox,
+             levelsOff(from: 1_500 * Self.mb, to: Self.mybox.ram * 92 / 100, perMinute: 300 * Self.mb)),
+            ("2 GB cgroup: 150 MB/min to 70%", Box(ram: 0, swap: 0, cgroup: 2 * Self.gb),
+             levelsOff(from: 600 * Self.mb, to: 2 * Self.gb * 70 / 100, perMinute: 150 * Self.mb)),
+            ("1 GB cgroup: 80 MB/min to 65%", Box(ram: 0, swap: 0, cgroup: Self.gb),
+             levelsOff(from: 200 * Self.mb, to: Self.gb * 65 / 100, perMinute: 80 * Self.mb)),
+        ]
+        for (name, box, used) in cases {
+            let r = try run(box, seconds: 900, used: used)
+            #expect(r.extreme == nil && r.oom == nil, "\(name): stopped at \(r.extreme ?? -1) s")
+        }
+    }
+
+    @Test func theCgroupsOwnPressureCounts() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kore-guard-psi-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func put(_ path: String, _ text: String) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        try put("proc/meminfo", "MemTotal: 16777216 kB\nMemAvailable: 14000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")
+        try put("proc/pressure/memory", "some avg10=0.00 avg60=0 avg300=0 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=1\n")
+        try put("proc/self/cgroup", "0::/kore-host.service\n")
+        try put("sys/fs/cgroup/kore-host.service/memory.max", "1073741824\n")
+        try put("sys/fs/cgroup/kore-host.service/memory.current", "536870912\n")
+        try put("sys/fs/cgroup/kore-host.service/memory.pressure", "some avg10=42.00 avg60=0 avg300=0 total=1\nfull avg10=20.00 avg60=0 avg300=0 total=1\n")
+        let r = GuardLinux(root: root.path).reading(at: 0)
+        #expect(r.pressure == 4 && r.memoryLeft == 512 * Self.mb && r.freePercent == 50)
     }
 
     @Test func swapNearlyFullIsAThrashWhateverItsSize() {

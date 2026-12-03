@@ -133,6 +133,12 @@ public struct GuardThresholds: Sendable, Equatable {
     /// (of SwapTotal: a box's swap is fixed, often smaller than its RAM, or none).
     public var memoryReserve: Int64
     public var thrashSwapShare: Double = 0.9
+    /// Linux: memory left is read without the disk's noise (no file copies move it), so its
+    /// window and holds are shorter; running out within `noticeWithin` counts as pressure too.
+    /// A runaway in a 1 GB cgroup is minutes, not tens of minutes, from the kernel's OOM.
+    public var linuxWindow: Double = 30
+    public var linuxSustain: Double = 10
+    public var linuxConfirm: Double = 5
     /// SIGTERM, then SIGKILL this long after for what's left.
     public var killGrace: Double = 3
 
@@ -189,10 +195,19 @@ public struct GuardSignature: Sendable {
 
     public init(_ thresholds: GuardThresholds) { self.thresholds = thresholds }
 
+    /// Linux readings (memory left before OOM) use the shorter window and holds.
+    private var linux: Bool { readings.last?.memoryLeft != nil }
+    private var window: Double { linux ? thresholds.linuxWindow : thresholds.window }
+    private var sustain: Double { linux ? thresholds.linuxSustain : thresholds.sustain }
+    private var confirm: Double { linux ? thresholds.linuxConfirm : thresholds.confirm }
+
     public mutating func add(_ r: GuardReading) {
-        if r.pressured { if pressuredSince == nil { pressuredSince = r.at } } else { pressuredSince = nil }
         readings.append(r)
-        readings.removeAll { $0.at < r.at - thresholds.window - 10 }
+        let keep = r.at - window - 10
+        readings.removeAll { $0.at < keep }
+        // On Linux, memory running out within the notice window is pressure, whatever PSI says.
+        let runningOut = r.memoryLeft != nil && (margins?.secondsLeft).map { $0 < thresholds.noticeWithin } == true
+        if r.pressured || runningOut { if pressuredSince == nil { pressuredSince = r.at } } else { pressuredSince = nil }
         switch raw {
         case .calm: noticeSince = nil; extremeSince = nil
         case .notice: if noticeSince == nil { noticeSince = r.at }; extremeSince = nil
@@ -212,8 +227,9 @@ public struct GuardSignature: Sendable {
         guard let now = readings.last else { return nil }
         let t = thresholds
         // The window: the reading nearest `window` seconds back; there must be one that old.
-        guard let then = readings.last(where: { $0.at <= now.at - t.window + 2 }), now.at - then.at >= t.window - 2 else { return nil }
-        let recentFrom = readings.last(where: { $0.at <= now.at - t.window / 3 + 1 }) ?? then
+        let window = window
+        guard let then = readings.last(where: { $0.at <= now.at - window + 2 }), now.at - then.at >= window - 2 else { return nil }
+        let recentFrom = readings.last(where: { $0.at <= now.at - window / 3 + 1 }) ?? then
         // Linux: memory left before OOM, and how fast it goes.
         if let left = now.memoryLeft, let leftThen = then.memoryLeft {
             func perMinute(_ a: GuardReading, _ b: GuardReading) -> Int64 {
@@ -248,8 +264,8 @@ public struct GuardSignature: Sendable {
     /// The verdict once it has held `confirm` seconds.
     public var verdict: GuardVerdict {
         guard let now = readings.last?.at, let m = margins else { return .calm }
-        if let since = extremeSince, now - since >= thresholds.confirm { return .extreme(m) }
-        if let since = noticeSince, now - since >= thresholds.confirm { return .notice(m) }
+        if let since = extremeSince, now - since >= confirm { return .extreme(m) }
+        if let since = noticeSince, now - since >= confirm { return .notice(m) }
         return .calm
     }
 
@@ -257,7 +273,7 @@ public struct GuardSignature: Sendable {
     private var raw: GuardVerdict {
         guard let m = margins else { return .calm }
         let t = thresholds
-        guard m.pressuredFor >= t.sustain, m.growthPerMinute >= t.growthPerMinute, m.recentPerMinute >= t.growthPerMinute / 2 else { return .calm }
+        guard m.pressuredFor >= sustain, m.growthPerMinute >= t.growthPerMinute, m.recentPerMinute >= t.growthPerMinute / 2 else { return .calm }
         if let left = m.secondsLeft, left < t.stopWithin { return .extreme(m) }
         if let total = m.swapTotal {
             // Linux: swap nearly full (none at all: memory left alone says it).

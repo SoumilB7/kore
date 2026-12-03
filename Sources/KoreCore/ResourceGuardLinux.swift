@@ -52,9 +52,12 @@ public struct GuardLinux: Sendable {
     }
 
     /// This process's memory cgroup (v2): its limit and use, when it has a limit.
+    private var cgroupDir: String? {
+        text("proc/self/cgroup")?.split(separator: "\n").first(where: { $0.hasPrefix("0::") }).map { "sys/fs/cgroup" + $0.dropFirst(3) }
+    }
+
     func cgroup() -> (max: Int64, current: Int64)? {
-        guard let own = text("proc/self/cgroup")?.split(separator: "\n").first(where: { $0.hasPrefix("0::") }) else { return nil }
-        let dir = "sys/fs/cgroup" + own.dropFirst(3)
+        guard let dir = cgroupDir else { return nil }
         guard let max = text(dir + "/memory.max").flatMap({ Int64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }),
               let current = text(dir + "/memory.current").flatMap({ Int64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) else { return nil }
         return (max, current)
@@ -79,7 +82,9 @@ public struct GuardLinux: Sendable {
             free = min(free, Int(Double(room) / Double(cg.max) * 100))
             left = min(left, room)
         }
-        let pressure = text("proc/pressure/memory").flatMap(Self.pressure) ?? 1
+        // The box's PSI, or its cgroup's own (a tight limit stalls the cgroup, not the box).
+        let pressure = max(text("proc/pressure/memory").flatMap(Self.pressure) ?? 1,
+                           cgroupDir.flatMap { text($0 + "/memory.pressure") }.flatMap(Self.pressure) ?? 1)
         let swapTotal = mem["SwapTotal"] ?? 0
         let swap = max(swapTotal - (mem["SwapFree"] ?? 0), 0)
         let disk = (try? FileManager.default.attributesOfFileSystem(forPath: root))?[.systemFreeSize] as? NSNumber

@@ -59,21 +59,6 @@ struct NotebookServerSafetyTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link) == a.path)
     }
 
-    @Test func aRestrictedFoldersLinkPointsAtKoresScratch() throws {
-        let dir = try scratch()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let root = dir.appendingPathComponent("root")
-        let scratchFolder = dir.appendingPathComponent("scratch")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let repo = dir.appendingPathComponent("repo")
-        let trusted = JupyterServer.sessionPath(for: repo.appendingPathComponent("a.ipynb"), root: root)
-        let restricted = JupyterServer.sessionPath(for: repo.appendingPathComponent("a.ipynb"), root: root, cwd: scratchFolder.path)
-        #expect(trusted != restricted && restricted.hasSuffix("-r/a.ipynb") || restricted.contains("-r/"))
-        let link = root.appendingPathComponent(String(restricted.split(separator: "/")[0])).path
-        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link) == scratchFolder.path)
-        #expect(JupyterServer.notebookPath(trusted, root: root) == repo.path + "/a.ipynb")
-    }
-
     @Test(arguments: [
         ("https://jupyter.example.com/", false), ("http://127.0.0.1:8888", false), ("localhost:8888", false),
         ("http://[::1]:8888/", false), ("100.101.102.103:8888", false), ("http://[fd7a:115c:a1e0::5]:8888", false),

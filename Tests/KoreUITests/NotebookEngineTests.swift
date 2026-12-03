@@ -407,7 +407,7 @@ struct NotebookEngineTests {
         let folder = home.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        // The folder trusted (L15: a restricted one's kernel starts in Kore's scratch, below).
+        // The folder trusted (a restricted one's notebook runs nothing, below).
         let trust = FolderTrust.shared
         FolderTrust.shared = FolderTrust(file: home.appendingPathComponent("trust.json"), undecided: .trusted)
         defer { FolderTrust.shared = trust }
@@ -436,19 +436,12 @@ struct NotebookEngineTests {
         #expect(!String(decoding: try Data(contentsOf: jupyter.appendingPathComponent("config/jupyter_server_config.json")), as: UTF8.self).contains("IdentityProvider"))
         let links = try FileManager.default.contentsOfDirectory(atPath: jupyter.appendingPathComponent("root").path)
         #expect(links.count == 1 && (try? FileManager.default.destinationOfSymbolicLink(atPath: jupyter.appendingPathComponent("root/\(links[0])").path)) == folder.path)
-        // L15: a restricted folder's kernel starts in Kore's scratch folder, not the folder.
+        // A restricted folder's notebook starts no kernel (L15).
         let restricted = home.appendingPathComponent("repo")
         try FileManager.default.createDirectory(at: restricted, withIntermediateDirectories: true)
-        try Data("raise SystemExit('shadowed')\n".utf8).write(to: restricted.appendingPathComponent("json.py"))
         FolderTrust.shared = FolderTrust(file: home.appendingPathComponent("trust2.json"), undecided: .restricted)
-        let shut = try await engine.open(notebook: restricted.appendingPathComponent("r.ipynb"), spec: "python3")
-        let r2 = NotebookRunner(notebook: Notebook(cells: [.new(.code, source: "import os, json; print(os.getcwd().endswith('jupyter/scratch'), json.dumps(1))")]))
-        r2.attach(shut)
-        r2.runAll()
-        await settle(r2)
-        #expect(r2.cells[0].outputs.first == .stream(name: "stdout", text: "True 1\n"), "\(r2.cells[0].outputs)")
-        #expect(try await engine.runningKernels().contains { $0.notebookPath == restricted.path + "/r.ipynb" })
-        await engine.close(shut)
+        await #expect(throws: NotebookEngineError.self) { _ = try await engine.open(notebook: restricted.appendingPathComponent("r.ipynb"), spec: "python3") }
+        #expect(try await engine.runningKernels().count == 1)
         await engine.close(kernel)
         try await Task.sleep(for: .milliseconds(300))
         for _ in 0..<100 where engine.isServerRunning { try await Task.sleep(for: .milliseconds(100)) }
