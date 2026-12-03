@@ -55,7 +55,17 @@ extension ProviderDescriptor {
                 name: "security-review", description: "Complete a security review of the pending changes on the current branch", hint: "",
                 kind: .command),
         ],
-        pastPage: PastPage.claude)
+        pastPage: PastPage.claude,
+        // No delete of the CLI's own: exactly the session's transcript and its folder.
+        sessionFiles: { session, folder in
+            SessionDelete.claudeFiles(session.id, transcript: session.file ?? ClaudeHistory.transcript(sessionId: session.id, in: folder))
+        },
+        deleteSession: { session, folder in
+            let files = SessionDelete.claudeFiles(session.id, transcript: session.file ?? ClaudeHistory.transcript(sessionId: session.id, in: folder))
+            guard SessionDelete.remove(files) else { return "Its files couldn't all be removed." }
+            ClaudeArchive.set(session.id, archived: false)
+            return nil
+        })
 }
 
 /// the claude CLI's permission modes as its VS Code extension's picker shows them (labels, icons,

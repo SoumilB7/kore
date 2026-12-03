@@ -79,6 +79,8 @@ package final class KoreAsk {
     package static let shared = KoreAsk()
 
     private(set) var question: AskQuestion?
+    /// The question up now, as a storyline reads it.
+    package var storyQuestion: (title: String, detail: String?)? { question.map { ($0.title, $0.detail) } }
     package var text = ""
     package var note = ""
     package var ticked = false

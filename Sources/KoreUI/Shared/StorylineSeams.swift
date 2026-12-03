@@ -34,6 +34,10 @@ package enum StorylineSeams {
     /// A chat archived or put back in History, by provider id, in place of the CLI's own (Codex's
     /// is its app server's: a scripted Codex has none).
     package static var setArchived: ((_ provider: String, _ id: String, _ archived: Bool) -> Void)?
+    /// An archived chat's own files, and its deletion for good (nil done, else why not), by
+    /// provider id, in place of the CLI's (a scripted CLI keeps none in the owner's home).
+    package static var sessionFiles: ((_ provider: String, _ id: String) -> [URL])?
+    package static var deleteSession: ((_ provider: String, _ id: String) -> String?)?
     /// Whether the SSH config names a host (the Welcome shows its switcher), in place of reading it.
     package static var sshHosts: (() -> Bool)?
     /// The link and SSH a file carry reaches each box by (`FileCarries.reach`): a scripted box's

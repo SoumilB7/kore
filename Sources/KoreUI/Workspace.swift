@@ -1854,6 +1854,13 @@ package final class Workspace {
         return true
     }
 
+    /// A chat gone for good (`deleteForGood`): its History row, and its closed tab's draft and
+    /// attachments.
+    func forgetDeleted(provider: String, session: String) {
+        chats.removeAll { $0.id == session }
+        discardRecovery(provider: provider, session: session)
+    }
+
     private func discardRecovery(provider: String, session: String) {
         closedTabs.removeAll { $0.tab.provider == provider && $0.tab.session == session }
         let ids = Set(closedTabs.map(\.id))

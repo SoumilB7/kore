@@ -46,7 +46,7 @@ package final class ScriptedWorld {
         StorylineSeams.sessions = { [unowned self] provider, folder in
             let path = folder.standardizedFileURL.path
             let extra = listed.filter { $0.value.provider == provider && $0.value.folder == path }.map { id, chat in
-                SessionSummary(id: id, agent: provider == "codex" ? .codex : .claude, title: chat.title, updated: .now, file: chat.file)
+                SessionSummary(id: id, agent: provider == "codex" ? .codex : .claude, title: chat.title, updated: .now, archived: archived.contains(id), file: chat.file)
             }
             return (own: provider != "codex", extra: extra)
         }
@@ -56,6 +56,19 @@ package final class ScriptedWorld {
     func list(_ id: String, provider: String, folder: URL, title: String, file: URL? = nil) {
         guard listed[id] == nil else { return }
         listed[id] = (provider, folder.standardizedFileURL.path, title, file)
+    }
+
+    /// The sessions archived in its list (`StorylineSeams.setArchived`, where a storyline puts it).
+    private(set) var archived: Set<String> = []
+
+    func setArchived(_ id: String, _ on: Bool) {
+        if on { archived.insert(id) } else { archived.remove(id) }
+    }
+
+    /// A session deleted for good: no longer listed.
+    func unlist(_ id: String) {
+        listed[id] = nil
+        archived.remove(id)
     }
 
     /// A rename, as the CLI saves it.
@@ -73,6 +86,7 @@ package final class ScriptedWorld {
         backends = []
         sessions = [:]
         listed = [:]
+        archived = []
         imports = []
         scripts = [:]
         script = .echo

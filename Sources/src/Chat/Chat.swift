@@ -335,7 +335,7 @@ package final class Chat: Identifiable {
     /// CLI names one (`KoreForks`).
     package var listedId: String? { sessionId ?? fork?.id }
     /// The session it was reopened from (History, a restored tab), before its CLI says its own.
-    var resumedId: String? { fork == nil ? resume?.id : nil }
+    package var resumedId: String? { fork == nil ? resume?.id : nil }
     package var resumed: Bool { status.resumed }
     package var hasConversation: Bool { status.hasConversation }
     package var title: String { status.title(fallback: provider.name) }

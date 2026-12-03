@@ -39,6 +39,11 @@ package struct ProviderDescriptor: Identifiable, Sendable {
     /// A past session's newest page, read without starting its CLI (`PastPage`); nil when
     /// there's none to read.
     package var pastPage: @Sendable (_ id: String, _ folder: URL) async -> PastPage? = { _, _ in nil }
+    /// An archived chat's own files on this Mac, what deleting it frees (`SessionDelete`).
+    package var sessionFiles: @Sendable (_ session: SessionSummary, _ folder: URL) -> [URL] = { _, _ in [] }
+    /// Deletes an archived chat for good, its CLI's own way where it has one: nil when it's gone,
+    /// else why not. Only the owner's Delete in History calls it.
+    package var deleteSession: @Sendable (_ session: SessionSummary, _ folder: URL) async -> String? = { _, _ in "This CLI's chats can't be deleted from Kore." }
 }
 
 /// The install card's words for one CLI's official installer.

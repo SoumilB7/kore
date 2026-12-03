@@ -30,6 +30,9 @@ struct KoreSendArgumentsTests {
         #expect(Reads.run("send", ["work"], unreachable: "") { Recorder() } == 2)
         #expect(Reads.run("send", ["work", "hi", "--folder"], unreachable: "") { Recorder() } == 2)
         // The helper's ground rule has no opt-out: --no-rules is no option, nothing sent.
+        // Deleting a chat for good is the owner's alone (History): no `kore` verb does it.
+        let deleting = Recorder()
+        #expect(Reads.run("delete", ["5e55d0a1"], unreachable: "") { deleting } == 2 && deleting.calls.isEmpty)
         let unruled = Recorder()
         #expect(Reads.run("send", ["work", "hi", "--no-rules"], unreachable: "") { unruled } == 2 && unruled.calls.isEmpty)
         // The tool takes the same, and passes folder through.
