@@ -17,6 +17,8 @@ struct HostResourceGuardTests {
              modeMemory: ModeMemory(defaults: nil), compactMemory: AutoCompactMemory(defaults: nil), services: HostServices())
     }
 
+    /// Readings 2 s apart on a made-up clock; endings run in place (`ending: { $0() }`), so each
+    /// reading sees what the last one ended: no real time, no waits, the same under any load.
     func run(_ g: HostResourceGuard, _ system: MadeUpGuardSystem) -> [GuardAction] {
         var out: [GuardAction] = []
         for at in stride(from: 0.0, through: 240, by: 2) { out += g.decide(system.reading(at: at), processes: system.processes()) }
@@ -30,7 +32,7 @@ struct HostResourceGuardTests {
         let system = MadeUpGuardSystem(rootPID: provider == "claude" ? 990_801 : 990_802)
         GuardRoots.shared.register(system.root.pid, start: system.root.start, owner: .chat(c.id.uuidString))
         defer { GuardRoots.shared.ended(system.root.pid) }
-        let g = HostResourceGuard(system: system, ram: 8 << 30, chats: { [c] }, terminals: { [] }, showOnTerminal: { _, _ in })
+        let g = HostResourceGuard(system: system, ram: 8 << 30, chats: { [c] }, terminals: { [] }, showOnTerminal: { _, _ in }, ending: { $0() })
         let actions = run(g, system)
         #expect(actions.filter { if case .stop = $0 { true } else { false } }.count == 1)
         #expect(Set(system.ended.map(\.pid)) == [system.shell.pid, system.runaway.pid])
@@ -42,7 +44,7 @@ struct HostResourceGuardTests {
         GuardRoots.shared.register(system.root.pid, start: system.root.start, owner: .terminal("p1"))
         defer { GuardRoots.shared.ended(system.root.pid) }
         var shown: [(String, String)] = []
-        let g = HostResourceGuard(system: system, ram: 8 << 30, chats: { [] }, terminals: { ["p1"] }, showOnTerminal: { shown.append(($0, $1)) })
+        let g = HostResourceGuard(system: system, ram: 8 << 30, chats: { [] }, terminals: { ["p1"] }, showOnTerminal: { shown.append(($0, $1)) }, ending: { $0() })
         _ = run(g, system)
         #expect(Set(system.ended.map(\.pid)) == [system.shell.pid, system.runaway.pid])
         #expect(shown.contains { $0.0 == "p1" && $0.1.hasPrefix("⚠ Kore stopped `node server.js`") })
@@ -52,7 +54,7 @@ struct HostResourceGuardTests {
         let system = MadeUpGuardSystem(rootPID: 990_804)
         GuardRoots.shared.register(system.root.pid, start: system.root.start, owner: .chat("closed-chat"))
         defer { GuardRoots.shared.ended(system.root.pid) }
-        let g = HostResourceGuard(system: system, ram: 8 << 30, chats: { [] }, terminals: { [] }, showOnTerminal: { _, _ in })
+        let g = HostResourceGuard(system: system, ram: 8 << 30, chats: { [] }, terminals: { [] }, showOnTerminal: { _, _ in }, ending: { $0() })
         #expect(!run(g, system).contains { if case .stop = $0 { true } else { false } })
         #expect(system.ended.isEmpty)
     }

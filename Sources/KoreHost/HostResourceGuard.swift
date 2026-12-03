@@ -20,6 +20,9 @@ package final class HostResourceGuard {
     private let chats: () -> [Chat]
     private let terminals: () -> [String]
     private let showOnTerminal: (String, String) -> Void
+    /// Where an ending runs (SIGTERM, then SIGKILL after the grace: it blocks): off main; tests
+    /// run it in place, so the next reading already has the tree gone.
+    private let ending: @Sendable (@escaping @Sendable () -> Void) -> Void
     private let tick: Duration
     private let origin = ContinuousClock.now
     private var loop: Task<Void, Never>?
@@ -29,12 +32,14 @@ package final class HostResourceGuard {
     /// `chats`: the box's live chats; `terminals`: its open terminals' ids; `showOnTerminal`: a
     /// line into a terminal (id, line).
     package init(system: any GuardSystem, ram: Int64, tick: Duration = .seconds(2), chats: @escaping () -> [Chat],
-                 terminals: @escaping () -> [String], showOnTerminal: @escaping (String, String) -> Void) {
+                 terminals: @escaping () -> [String], showOnTerminal: @escaping (String, String) -> Void,
+                 ending: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { end in Task.detached(priority: .userInitiated) { end() } }) {
         self.system = system
         self.tick = tick
         self.chats = chats
         self.terminals = terminals
         self.showOnTerminal = showOnTerminal
+        self.ending = ending
         engine = GuardEngine(GuardThresholds(ram: ram))
     }
 
@@ -109,7 +114,8 @@ package final class HostResourceGuard {
             if !unit.isRoot { for m in unit.members where !targets.contains(m) { targets.append(m) } }
             let system = system
             let grace = engine.thresholds.killGrace
-            Task.detached(priority: .userInitiated) { system.end(targets, grace: grace) }
+            let ends = targets
+            ending { system.end(ends, grace: grace) }
             switch unit.owner {
             case .chat(let id): chat(id)?.stopForResources(line: line, modelNote: GuardLines.modelNote(command, unit: unit, on: GuardLines.box), on: GuardLines.box)
             case .terminal(let id): showOnTerminal(id, "⚠ " + line)
