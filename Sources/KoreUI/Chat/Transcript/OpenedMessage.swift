@@ -38,6 +38,8 @@ struct OpenedMessageText: NSViewRepresentable {
         view.style = style
         view.lines = lines
         view.show(text, color: NSColor(color))
+        // An open find fills its matches in it (its text may have changed).
+        if view.window != nil { OpenedTexts.shown(view) }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: OpenedMessageView, context: Context) -> CGSize? {
@@ -158,7 +160,11 @@ final class OpenedMessageView: NSScrollView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let window else { return }
+        guard let window else {
+            OpenedTexts.gone(self)
+            return
+        }
+        OpenedTexts.shown(self)
         // The one the click opened takes the keys, once it's in the window (SwiftUI can make a
         // view to measure that never gets there).
         if OpenedMessageText.opening == key {
@@ -171,7 +177,8 @@ final class OpenedMessageView: NSScrollView {
         monitor = WindowEvents.monitor([.leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self, let window = self.window, event.window === window, let content = window.contentView else { return event }
             let point = CGPoint(x: event.locationInWindow.x, y: content.bounds.height - event.locationInWindow.y)
-            if !self.box.value.contains(point) { self.closeSoon() }
+            // The find bar's buttons go through the matches in it: not a press outside.
+            if !self.box.value.contains(point), !TranscriptFind.barFrame.contains(point) { self.closeSoon() }
             return event
         }
     }
@@ -186,6 +193,7 @@ final class OpenedMessageView: NSScrollView {
     /// Gone from the transcript: the monitor goes, and the keys go back where they were.
     func closeDown() {
         closing = true
+        OpenedTexts.gone(self)
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         guard let window, window.firstResponder === textView else { return }

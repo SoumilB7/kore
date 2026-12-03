@@ -146,8 +146,17 @@ package final class TranscriptSelection: ObservableObject {
             let on = pool.filter { Self.on(row, $0.slot.frame) }
             if !on.isEmpty { pool = on }
         }
-        if let chosen = pool.max(by: { $0.stamp < $1.stamp }) { slots[entry, default: [:]][path] = chosen.slot }
+        if let chosen = pool.max(by: { $0.stamp < $1.stamp }) {
+            let was = slots[entry]?[path]
+            slots[entry, default: [:]][path] = chosen.slot
+            if was?.frame != chosen.slot.frame || was?.text != chosen.slot.text { textLaidOut?(entry) }
+        }
     }
+
+    /// A text's place or content changed (find's fills are worked out afresh).
+    var textLaidOut: ((UUID) -> Void)?
+    /// The transcript's find, once it was opened: rows' fills read it.
+    weak var find: TranscriptFind?
 
     private static func on(_ row: CGRect, _ text: CGRect) -> Bool { text.minY >= row.minY - 1 && text.minY <= row.maxY + 1 }
 
@@ -403,6 +412,44 @@ package final class TranscriptSelection: ObservableObject {
             }
         }
         return out
+    }
+
+    // MARK: Find
+
+    /// Where the selection starts, for find's first match.
+    var selectionStart: TextPoint? { range?.start }
+
+    /// Built rows' frames, in the content space.
+    var rowFrames: [UUID: CGRect] { rows }
+
+    /// Find's fills for a row, in its own coordinates: every match, and the current one.
+    func findRects(_ entry: UUID, _ ranges: [[Int]: [Range<Int>]], current: FindRowMarks.Current?) -> (all: [CGRect], current: [CGRect]) {
+        guard let row = rows[entry], let texts = slots[entry] else { return ([], []) }
+        var all: [CGRect] = []
+        var now: [CGRect] = []
+        for (path, list) in ranges {
+            guard let slot = texts[path], let layout = layout(entry, path) else { continue }
+            let dx = slot.frame.minX - row.minX, dy = slot.frame.minY - row.minY
+            let shown = CGRect(origin: CGPoint(x: dx, y: dy), size: slot.visible.size)
+            for range in list {
+                let rects = layout.rects(range).map { $0.offsetBy(dx: dx, dy: dy).intersection(shown) }.filter { !$0.isEmpty }
+                if current == FindRowMarks.Current(path: path, range: range) { now += rects } else { all += rects }
+            }
+        }
+        return (all, now)
+    }
+
+    /// A match's place in the content space once its text is built: its rect and its row's
+    /// frame; `hidden` when it's past what a stopped text shows.
+    func findPlace(_ entry: UUID, _ path: [Int], _ range: Range<Int>) -> (rect: CGRect, row: CGRect, hidden: Bool)? {
+        guard let row = rows[entry], let slot = slots[entry]?[path], let layout = layout(entry, path) else { return nil }
+        // Past a stopped text's end (a long message's first lines): it shows none of it.
+        if range.upperBound > layout.length { return slot.shown == nil ? nil : (slot.frame, row, true) }
+        let rects = layout.rects(range)
+        guard let first = rects.first else { return nil }
+        let local = rects.dropFirst().reduce(first) { $0.union($1) }
+        let hidden = slot.shown.map { local.minY >= $0 - 1 } ?? false
+        return (local.offsetBy(dx: slot.frame.minX, dy: slot.frame.minY), row, hidden)
     }
 
     // MARK: Links and copy

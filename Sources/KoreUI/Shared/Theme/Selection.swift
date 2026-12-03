@@ -45,3 +45,17 @@ extension Layout {
         static let offscreenRows = 200
     }
 }
+
+extension Layout {
+    /// ⌘F over a chat's transcript (`TranscriptFind`).
+    enum Find {
+        /// The bands at the top and bottom of the transcript a match isn't counted on screen in:
+        /// the pinned message header's, and the composer's shadow.
+        static let topMargin: CGFloat = 72
+        static let bottomMargin: CGFloat = 24
+        /// The bar's distance from the transcript's top and right edges (the message rail's
+        /// column to its right).
+        static let barTop: CGFloat = 8
+        static let barTrailing: CGFloat = 28
+    }
+}

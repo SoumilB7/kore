@@ -713,7 +713,25 @@ package final class TranscriptStore {
     var composerGrowth: CGFloat = 0
 
     /// The transcript's one text selection.
-    @ObservationIgnored lazy var selection = TranscriptSelection(store: self)
+    @ObservationIgnored lazy var selection: TranscriptSelection = {
+        let made = TranscriptSelection(store: self)
+        made.textLaidOut = { [weak self] entry in self?.findIfMade?.laidOut(entry) }
+        // Rows' fills read it from the first row built.
+        made.find = find
+        return made
+    }()
+    /// ⌘F over this transcript: its last query and toggles stay with the chat.
+    @ObservationIgnored lazy var find: TranscriptFind = {
+        let made = TranscriptFind(store: self)
+        findIfMade = made
+        return made
+    }()
+    @ObservationIgnored private(set) var findIfMade: TranscriptFind?
+    /// Scrolls the timeline to a row, the row's point `anchor` of the way down to the view's same point, as a
+    /// scroll of Kore's (the end isn't followed after it). Set by the timeline while it's up.
+    @ObservationIgnored var findScroll: ((String, CGFloat) -> Void)?
+    /// The timeline's scroll view while it's up, for what's on screen.
+    @ObservationIgnored var findScrollView: (() -> NSScrollView?)?
 
     /// Scrolls the timeline to a row by its id: set by the timeline for storylines only
     /// (`StoryTranscript.show`).
@@ -1334,6 +1352,8 @@ package final class TranscriptStore {
             let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6
             RebuildStats.shared.record(ms)
             if built, RebuildCount.on { RebuildCount.add(hidden: hidden, ms: ms) }
+            // An open find reads what changed once it settles.
+            if built, let find = findIfMade, find.isOpen { find.contentChanged() }
         }
         // Only the window is built (a long chat costs what its last turns cost), and of it only
         // the sections from the first change down; the ones above are kept as they are.
@@ -1867,4 +1887,136 @@ package enum RebuildCount {
     }
 
     package static func reset() { shown = 0; hidden = 0; shownMs = 0; hiddenMs = 0 }
+}
+
+// MARK: - Find (`TranscriptFind`)
+
+extension TranscriptStore {
+    /// What find reads of every entry, in order: the texts each row shows, folded or not, in the
+    /// window or above it. Plans are read here (their inline markdown is cached on the main
+    /// actor); everything else off it.
+    func findSources() -> [FindSource] {
+        var out: [FindSource] = []
+        out.reserveCapacity(entries.count)
+        for e in entries {
+            let kind: FindSource.Kind
+            switch e.kind {
+            case .user, .peer:
+                kind = .plain(TextPrefix.of(MessageSender.shownText(e.text, sender: e.sender), lines: .max, bytes: .max).text)
+            case .answer:
+                kind = .answer(e.text, done: e.done)
+            case .plan:
+                kind = .texts([FindText(path: [0], text: String(planMarkdown(e.text).characters))])
+            case .notice where !e.isReportRow && !Chat.offeredRollback(e.text):
+                kind = .plain(e.text)
+            case .thinking, .summary:
+                kind = .plain(e.text)
+            case .tool where e.changes.isEmpty:
+                kind = .tool(header: ToolItem.isShell(e) ? ToolItem.headerText(e) : nil, parts: ToolItem.parts(e).map(\.text))
+            default:
+                continue
+            }
+            var hasher = Hasher()
+            hasher.combine(e.kind == .answer ? 1 : 0)
+            hasher.combine(e.text.utf8.count)
+            hasher.combine(e.done)
+            hasher.combine(e.result?.utf8.count ?? -1)
+            hasher.combine(e.input?.utf8.count ?? -1)
+            hasher.combine(e.summary)
+            hasher.combine(e.text.utf8.suffix(64).reduce(0) { $0 &* 31 &+ Int($1) })
+            out.append(FindSource(entry: e.id, kind: kind, signature: hasher.finalize()))
+        }
+        return out
+    }
+
+    /// Where the reader is, for the first match: the selection's start, or the first row on
+    /// screen; nil when neither is known (the first match is taken).
+    func findStart() -> TextPoint? {
+        if let start = selection.selectionStart { return start }
+        // The text at the top of what's on screen, as the selection's press finds it (a row's
+        // frame alone can be its pinned copy's, over the top).
+        guard let visible = findVisible() else { return nil }
+        return selection.hit(CGPoint(x: visible.minX, y: visible.minY + 1))
+    }
+
+    /// The transcript's visible part in the rows' content space, less the pinned header's band.
+    func findVisible() -> CGRect? {
+        guard let responder = selection.responder, let scroll = findScrollView?() ?? responder.enclosingScrollView, responder.window != nil else { return nil }
+        let clip = scroll.contentView
+        let rect = responder.convert(clip.bounds, from: clip)
+        // The pinned header's band only once the view is down from the top, the composer's
+        // shadow only while it's up from the end.
+        let document = scroll.documentView?.frame.height ?? .infinity
+        let top = clip.bounds.minY > 1 ? Layout.Find.topMargin : 0
+        let bottom = clip.bounds.maxY < document - 1 ? Layout.Find.bottomMargin : 0
+        return CGRect(x: rect.minX, y: rect.minY + top, width: rect.width, height: max(0, rect.height - top - bottom))
+    }
+
+    /// Opens what hides an entry's text: the window moved up to it, its turn's fold, its
+    /// "Explored" group, its box or its thinking, a summary. Built again once, if anything opened.
+    func revealForFind(_ id: UUID, path: [Int]) {
+        guard let at = index(of: id) else { return }
+        var opened = false
+        if at < windowStartIndex {
+            // The window starts at the user turn the entry is in.
+            windowStart = entries[...at].last { $0.kind == .user }?.id
+            if windowStart == entries.first?.id { windowStart = nil }
+            countHidden()
+            invalidateAll()
+            opened = true
+        }
+        let e = entries[at]
+        if let turnID = e.turn, var turn = turns[turnID], !Self.isOpen(turn), findRow(id) == nil {
+            turn.open = true
+            turn.touched = true
+            turns[turnID] = turn
+            mark(turnIndex(turnID))
+            opened = true
+        }
+        if opened { rebuild() }
+        var keys: [String] = []
+        switch findRow(id)?.row {
+        case .explored(let calls, false)?:
+            if let first = calls.first { keys.append("explored-\(first.id.uuidString)") }
+        default: break
+        }
+        switch e.kind {
+        case .tool where path != [-1]: if !openKeys.contains(e.id.uuidString) { keys.append(e.id.uuidString) }
+        case .thinking: if !openKeys.contains(e.id.uuidString) { keys.append(e.id.uuidString) }
+        case .summary: if !openKeys.contains(MessageHeader.expandKey(e)) { keys.append(MessageHeader.expandKey(e)) }
+        default: break
+        }
+        guard !keys.isEmpty else { return }
+        for key in keys { openKeys.insert(key) }
+        mark(at)
+        rebuild()
+    }
+
+    /// A long message stopped at its first lines whose match is past them: opened whole.
+    func openMessageForFind(_ id: UUID) {
+        guard let at = index(of: id) else { return }
+        let key = MessageHeader.expandKey(entries[at])
+        guard !openKeys.contains(key) else { return }
+        openKeys.insert(key)
+        mark(at)
+        rebuild()
+    }
+
+    /// The built row an entry is in, and its id: its own, or its "Explored" group's.
+    func findRow(_ id: UUID) -> Item? {
+        var group: Item?
+        for section in sections {
+            for item in section.items {
+                switch item.row {
+                case .entry(let e), .tool(let e, _), .thinking(let e, _), .file(let e, _, _), .message(let e, _, _), .summary(let e, _):
+                    if e.id == id { return item }
+                case .explored(let calls, _):
+                    if group == nil, calls.contains(where: { $0.id == id }) { group = item }
+                default:
+                    break
+                }
+            }
+        }
+        return group
+    }
 }

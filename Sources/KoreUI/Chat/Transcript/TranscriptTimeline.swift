@@ -735,6 +735,20 @@ struct TranscriptTimeline: View, Equatable {
                 widthHold.order = { [weak store = store] in store?.sections.flatMap { $0.items.map(\.id) } ?? [] }
                 // Back from behind other windows, a scroll view has come back with nothing drawn.
                 shift.onReturn = { [shown] in if shown.value { checkBlank() } }
+                // Find's going to a match: a scroll of Kore's, the reader's place from then on (the
+                // end isn't followed after it, nothing restores over it).
+                store.findScroll = { [following, restore, restoreInRow, settling] id, anchor in
+                    ScrollLog.write("move", "why=find id=\(id)")
+                    following.value = false
+                    restore.value = nil
+                    restoreInRow.value = nil
+                    settling.value = nil
+                    var instant = Transaction()
+                    instant.disablesAnimations = true
+                    shift.aim()
+                    withTransaction(instant) { proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: anchor)) }
+                }
+                store.findScrollView = { shift.current }
                 if StoryHost.installed {
                     store.storyScroll = { id in
                         ScrollLog.write("move", "why=story id=\(id)")
