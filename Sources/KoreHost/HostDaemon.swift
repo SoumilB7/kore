@@ -55,6 +55,10 @@ package final class HostDaemon {
     /// `agent.sock`, where box chats' `kore-host mcp` ask (link 1.6, `HostAgent`), its connections
     /// (each answered once), and the calls waiting for the Mac.
     var agentListener: HostListener?
+    /// Which chat a call on `agent.sock` comes from: the chat whose CLI the calling process runs
+    /// under (`GuardRoots`, by identity, its pid from the socket), its `Chat.id`. Nil: none of
+    /// kore-host's. Never the call's own say: a pass anyone of the user could read once.
+    package var callerChat: @MainActor (_ pid: Int32, _ ask: BoxToolAsk) -> String? = { pid, _ in HostDaemon.chatByAncestry(pid) }
     var askers: [ObjectIdentifier: (socket: HostSocket, asked: Bool)] = [:]
     var toolCalls: [String: HostToolCall] = [:]
     var toolSerial = 0

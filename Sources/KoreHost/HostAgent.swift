@@ -33,9 +33,11 @@ extension HostDaemon {
     func server(for chat: Chat) -> KoreReach.Server? {
         guard let hc = chats.first(where: { $0.chat === chat }) else { return nil }
         hc.serverGiven = true
-        return KoreReach.Server(
+        var server = KoreReach.Server(
             command: mcpCommand, arguments: ["mcp"], pathFolder: koreFolder(), instructions: HostServices.toolInstructions,
             variables: ["KORE_AGENT_SOCKET": paths.agentSocket.path, KoreReach.chatVariable: hc.id], approved: true)
+        server.passInEnvironment = false
+        return server
     }
 
     /// `kore` for a box chat's shell, as a Mac chat has it (`HostCommand`): a folder in the runtime
@@ -98,12 +100,12 @@ extension HostDaemon {
             })
     }
 
-    /// One call: from a chat's own CLI, by the secret kore-host gave it, to a connected Mac.
+    /// One call: from a process under a chat's own CLI (`callerChat`), to a connected Mac.
     private func ask(_ data: Data, _ socket: HostSocket) {
         func reply(_ text: String) { socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, text: text))) }
         guard let ask = try? JSONDecoder().decode(BoxToolAsk.self, from: data), ask.t == BoxToolAsk.type else { return reply("Not a tool call.") }
-        guard let hc = chat(ask.chatId), let pass = hc.chat?.agentPass, Self.same(pass, ask.pass) else {
-            HostJournal.note("tool refused", ["reason": "pass"])
+        guard let hc = chat(ask.chatId), let live = hc.chat, callerChat(socket.peerPid, ask) == live.id.uuidString else {
+            HostJournal.note("tool refused", ["reason": "caller", "pid": "\(socket.peerPid)"])
             return reply("This process isn't one of kore-host's chats.")
         }
         // As many at once as a chat on the Mac holds (`AgentTools.callsAtOnce`), here and at the Mac.
@@ -173,10 +175,16 @@ extension HostDaemon {
         call.socket.send(BoxTools.encode(result))
     }
 
+    /// The chat whose CLI `pid` runs under, by its ancestry (`GuardRoots`).
+    package static func chatByAncestry(_ pid: Int32) -> String? {
+        guard pid > 1, case .chat(let id)? = GuardRoots.shared.owner(under: pid, process: GuardHere.process) else { return nil }
+        return id
+    }
+
     static var notConnected: String { "Kore isn't connected to \(ProcessInfo.processInfo.hostName) right now." }
 
     /// Compared in constant time.
-    static func same(_ a: String, _ b: String) -> Bool {
+    package static func same(_ a: String, _ b: String) -> Bool {
         let (x, y) = (Array(a.utf8), Array(b.utf8))
         guard x.count == y.count, !x.isEmpty else { return false }
         return zip(x, y).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0

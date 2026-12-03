@@ -578,6 +578,20 @@ public final class GuardRoots: @unchecked Sendable {
 
     public func ended(_ pid: Int32) { lock.withLock { _ = roots.removeValue(forKey: pid) } }
 
+    /// The owner of the nearest root at or above `pid` (itself, its parent, …), each matched by
+    /// identity (`process`: a pid's parent and start time). What a caller on kore-host's agent
+    /// socket runs under: a process that left its chat's tree (double-forked away) has none.
+    public func owner(under pid: Int32, process: (Int32) -> (parent: Int32, start: Double)?) -> GuardOwner? {
+        let snapshot = lock.withLock { roots }
+        var at = pid
+        for _ in 0..<64 where at > 1 {
+            guard let found = process(at) else { return nil }
+            if let r = snapshot[at], r.start == 0 || abs(r.start - found.start) < 1 { return r.owner }
+            at = found.parent
+        }
+        return nil
+    }
+
     /// By identity; a root registered without its start time matches the live process's.
     public func identities(_ processes: [GuardProcess]) -> [GuardProcess.Identity: GuardOwner] {
         let snapshot = lock.withLock { roots }

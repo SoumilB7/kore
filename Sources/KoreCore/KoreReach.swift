@@ -55,6 +55,10 @@ public enum KoreReach {
         /// (Claude's are always allowed; Codex asks outside Full access, the only mode the Mac's
         /// Codex chats have Arsenal in, and a box's Codex chats have it in any mode.)
         public var approved: Bool
+        /// The chat's pass goes in the CLI's environment (the Mac's `kore mcp`). kore-host's
+        /// doesn't: its agent socket knows a chat by the caller's process (`HostDaemon.callerChat`),
+        /// and an environment is readable by every process of the user (/proc/<pid>/environ).
+        public var passInEnvironment = true
 
         public init(command: URL?, arguments: [String], pathFolder: String?, instructions: String, variables: [String: String], approved: Bool = false) {
             self.command = command
@@ -103,7 +107,7 @@ public enum KoreReach {
 
     /// A chat's variables for `server`: its pass and the server's own.
     public static func variables(pass: String, server: Server) -> [String: String] {
-        server.variables.merging(["KORE_AGENT_PASS": pass]) { $1 }
+        server.passInEnvironment ? server.variables.merging(["KORE_AGENT_PASS": pass]) { $1 } : server.variables
     }
 
     /// The pass and a test's socket go by name (`env_vars`), never on a command line.

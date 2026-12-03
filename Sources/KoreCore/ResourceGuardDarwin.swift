@@ -71,6 +71,14 @@ public enum GuardDarwin {
         return out
     }
 
+    /// A process's parent, or nil when it's gone.
+    public static func parent(_ pid: Int32) -> Int32? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != SZOMB else { return nil }
+        return Int32(info.pbi_ppid)
+    }
+
     /// A process's start time (seconds since 1970), or nil when it's gone.
     public static func start(_ pid: Int32) -> Double? {
         var info = proc_bsdinfo()

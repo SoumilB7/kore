@@ -117,6 +117,11 @@ public struct GuardLinux: Sendable {
         return bootTime + s.ticks / Self.ticksPerSecond
     }
 
+    public func parent(_ pid: Int32) -> Int32? {
+        guard let s = text("proc/\(pid)/stat").flatMap(Self.stat), s.state != "Z" else { return nil }
+        return s.ppid
+    }
+
     /// This user's processes (others' aren't the box chats' and can't be read anyway).
     public func processes(uid: UInt32 = getuid()) -> [GuardProcess] {
         let boot = bootTime
@@ -198,6 +203,18 @@ public struct LinuxGuardSystem: GuardSystem {
 
 /// This machine's guard readers: Darwin's on a Mac, Linux's on a box.
 public enum GuardHere {
+    /// A live process's parent and start time.
+    public static func process(_ pid: Int32) -> (parent: Int32, start: Double)? {
+        #if canImport(Darwin)
+        guard let start = GuardDarwin.start(pid), let parent = GuardDarwin.parent(pid) else { return nil }
+        return (parent, start)
+        #else
+        let linux = GuardLinux()
+        guard let start = linux.start(pid), let parent = linux.parent(pid) else { return nil }
+        return (parent, start)
+        #endif
+    }
+
     public static func start(_ pid: Int32) -> Double? {
         #if canImport(Darwin)
         GuardDarwin.start(pid)
