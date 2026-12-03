@@ -197,6 +197,7 @@ fun stateWords(s: State, mac: String = "your Mac"): Pair<String, Int> = when (s)
         NodeMachine.AwayWhy.UNREACHABLE -> "● Not answering" to K.warn
         NodeMachine.AwayWhy.WAITING -> "● Waiting for $mac" to K.dim
         NodeMachine.AwayWhy.NET_OFF -> "● KoreNet is off" to K.dim
+        NodeMachine.AwayWhy.STALE -> "● Waiting for $mac" to K.dim
     }
     is State.Denied -> (if (s.reason == "key-changed") "● Key changed · Pair again" else "● Not allowed") to K.err
     State.Removed -> "● Removed" to K.err
@@ -217,6 +218,7 @@ fun awayFact(why: NodeMachine.AwayWhy, name: String, mac: String, lastSeen: Long
         NodeMachine.AwayWhy.OFF -> "taken offline on $mac"
         NodeMachine.AwayWhy.WAITING -> "waiting for $mac"
         NodeMachine.AwayWhy.NET_OFF -> "KoreNet is off on $name"
+        NodeMachine.AwayWhy.STALE -> "hasn't heard from $mac lately"
     }
 }
 
@@ -230,6 +232,7 @@ fun awayLine(why: NodeMachine.AwayWhy, name: String, mac: String, lastSeen: Long
         NodeMachine.AwayWhy.OFF -> "$mac took this phone offline · Bring it online in Devices there" to false
         NodeMachine.AwayWhy.WAITING -> "Waiting for $mac" to true
         NodeMachine.AwayWhy.NET_OFF -> "KoreNet is off on $name" to true
+        NodeMachine.AwayWhy.STALE -> "$name hasn't heard from $mac for 3 days · open Kore on $mac" to true
     }
 }
 

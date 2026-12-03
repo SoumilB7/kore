@@ -20,7 +20,9 @@ extension HostDaemon {
         let before = devices.all()
         let waiting = devices.pending()
         do {
-            let next = set.merge == true ? try devices.merge(records: set.records, from: peer) : try devices.set(rev: set.rev, records: set.records, from: peer)
+            let next = set.merge == true
+                ? try devices.merge(records: set.records, removed: set.removed ?? [], rev: set.rev, from: peer, at: now())
+                : try devices.set(rev: set.rev, records: set.records, from: peer, at: now())
             let ids = Set(next.devices.map(\.id))
             for gone in before where !ids.contains(gone.id) {
                 HostJournal.audit("revoke", ["device": gone.id.uuidString.lowercased(), "kind": gone.kind.rawValue, "by": peer.device.uuidString.lowercased()])
@@ -75,6 +77,28 @@ extension HostDaemon {
             await self?.net?.settled()
             client.sendRaw(done)
         }
+    }
+
+    /// A phone's signed removal of a lost Mac (`LinkRaiseWire.revokeMac`, checked by its raise
+    /// key already): the Mac's links end at once, the journal says who.
+    func revokeMac(_ id: String, mac: String, by phone: DeviceRecord) -> LinkMessage.Result {
+        guard let target = UUID(uuidString: mac) else { return .init(id: id, ok: false, code: .invalid) }
+        do {
+            let gone = try devices.revokeMac(target, by: phone)
+            HostJournal.audit("revoke", ["device": mac.lowercased(), "kind": gone.kind.rawValue, "by": phone.id.uuidString.lowercased(), "how": "phone"])
+            endRevoked()
+            dropRevokedBuild()
+            return .init(id: id, ok: true, message: "\(gone.name) removed from this box")
+        } catch {
+            return .init(id: id, ok: false, code: .invalid, message: "\(error)")
+        }
+    }
+
+    /// `kore-host devices remove` changed the book (it signals SIGUSR1): links of devices gone
+    /// end now, not at their next command (live follows never send one).
+    package func devicesChanged() {
+        endRevoked()
+        dropRevokedBuild()
     }
 
     /// Every link whose device (or whose grant's device) has gone from the book ends now.

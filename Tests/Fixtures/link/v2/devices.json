@@ -1,0 +1,13 @@
+{
+  "about": "devices.set merges an owner Mac sends a box (DevicesWire, sorted keys, ISO 8601 dates). 0.3.11: no rev (0) and no removed. 0.3.12, to a box listing devices.vouch in its caps: the Mac's book rev and the devices it removed. A 0.3.11 box reads the 0.3.12 form as the 0.3.11 one (unknown keys are ignored); a 0.3.12 box reads both.",
+  "messages": [
+    {
+      "json": "{\"id\":\"s1\",\"merge\":true,\"records\":[],\"rev\":0,\"t\":\"devices.set\"}",
+      "name": "devices.set.merge.0.3.11"
+    },
+    {
+      "json": "{\"id\":\"s2\",\"merge\":true,\"records\":[],\"removed\":[{\"at\":\"2026-12-04T10:00:00Z\",\"id\":\"6F1C3A52-0B7E-4C1D-9A3F-2E5B8D7C1A01\"}],\"rev\":12,\"t\":\"devices.set\"}",
+      "name": "devices.set.merge.0.3.12"
+    }
+  ]
+}

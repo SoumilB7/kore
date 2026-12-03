@@ -319,6 +319,12 @@ final class LinkClient {
                 end(.paused)
                 return nil
             }
+            // A phone at a box no owner Mac has vouched for lately (0.3.12): refused until one does.
+            if now.kind == .phone, host.devices.stale(at: host.now()) {
+                HostJournal.audit("stale", ["device": device.id.uuidString.lowercased()])
+                end(.stale)
+                return nil
+            }
             self.device = now
             return control
         }
@@ -584,6 +590,11 @@ final class LinkClient {
             }
         }
         let control = control ?? .watch
+        // A phone at a box no owner Mac has vouched for lately: refused before it reads anything.
+        if isPhone, host.devices.stale(at: host.now()) {
+            HostJournal.audit("stale", ["device": deviceId.map { $0.uuidString.lowercased() }])
+            return end(.stale)
+        }
         send(.welcome(host.welcome(control: control)))
         rev += 1
         let full = control == .full
@@ -629,6 +640,9 @@ final class LinkClient {
                 return send(.result(.init(id: id, ok: false, code: code, message: message)))
             }
             HostJournal.audit("raise", ["device": who, "mode": signed.modeId, "ok": "1"])
+            if signed.modeId == LinkRaiseWire.revokeMac, let phone = device {
+                return send(.result(host.revokeMac(id, mac: signed.chatId, by: phone)))
+            }
             let command: LinkCommand =
                 if let tier = LinkRaiseGate.arsenalTier(signed.modeId) {
                     .control(.chatSetArsenal, ControlArgs(chatId: signed.chatId, tier: tier))

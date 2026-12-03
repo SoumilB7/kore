@@ -47,6 +47,8 @@ package final class MacNetDevices: PhoneDevices {
         }
     }
 
+    package var untold: [String] { net()?.untold() ?? [] }
+
     package var addUntil: Date? { net()?.addOpen == true ? net()?.addUntil : nil }
     package var refusals: [DeviceRefusal] { net()?.refusals ?? [] }
 
@@ -59,11 +61,12 @@ package final class MacNetDevices: PhoneDevices {
         update(id) { $0.name = name }
     }
 
-    /// Removed: its record goes, the boxes hear (`bye revoked` there at once), its link ends.
+    /// Removed: its record goes (noted, so every box hears it, a Mac's too: `untold` until then),
+    /// the boxes hear (`bye revoked` there at once), its link ends.
     package func remove(_ id: UUID) {
         guard let mac = net() else { return }
         do {
-            try mac.host.book.update { $0.removeAll { $0.id == id } }
+            try mac.host.book.remove(id, noting: Date())
         } catch {
             return
         }

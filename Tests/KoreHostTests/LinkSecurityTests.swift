@@ -117,4 +117,94 @@ struct LinkSecurityTests {
         host.dropRevokedBuild()
         #expect(spawned.count == 1)
     }
+
+    // MARK: RC3, removals that reach
+
+    /// The owner Mac's merge, as a 0.3.12 Mac sends it to a `devices.vouch` box.
+    func merge(_ owner: Dialled, _ id: String, rev: Int, records: [DeviceRecord], removed: [DevicesWire.Removed] = []) async throws -> DevicesWire.Result {
+        let before = owner.decoded(DevicesWire.Result.self).count
+        try owner.sendRaw(DevicesWire.encode(DevicesWire.Set(id: id, rev: rev, records: records, merge: true, removed: removed)))
+        try await owner.until { owner.decoded(DevicesWire.Result.self).count > before }
+        return try #require(owner.decoded(DevicesWire.Result.self).last)
+    }
+
+    /// LS4-2: a second Mac removed on the owner Mac leaves every box that hears it (a merge's
+    /// `removed`), with the phones it allowed; its live link ends at once. A device allowed again
+    /// after its removal stays.
+    @Test func aSecondMacRemovedOnTheOwnerMacLeavesTheBox() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let owner = Device("mac"), second = Device("mac-2"), its = Device("tablet", kind: .phone)
+        try rig.allow(owner)
+        try rig.allow(second)
+        try rig.store.book.update { $0.append(rig.record(its, issuedBy: second.id)) }
+        #expect(rig.rig.host.welcome(control: .full).caps.contains(DevicesWire.vouchCap))
+        let ownerLink = try await up(rig, owner)
+        let secondLink = try await up(rig, second)
+        let result = try await merge(ownerLink, "m1", rev: 4, records: [], removed: [.init(id: second.id, at: rig.clock.now)])
+        #expect(result.ok)
+        #expect(try rig.store.book.record(second.id) == nil && rig.store.book.record(its.id) == nil)
+        try await secondLink.until { secondLink.closed != nil }
+        // Allowed again after that removal (a later `added`): the same note doesn't take it.
+        rig.clock.advance(60)
+        try rig.allow(second)
+        _ = try await merge(ownerLink, "m2", rev: 5, records: [], removed: [.init(id: second.id, at: rig.clock.now.addingTimeInterval(-60))])
+        #expect(try rig.store.book.record(second.id) != nil)
+        // Never the Mac sending it.
+        _ = try await merge(ownerLink, "m3", rev: 6, records: [], removed: [.init(id: owner.id, at: rig.clock.now)])
+        #expect(try rig.store.book.record(owner.id) != nil)
+    }
+
+    /// LS4-5: a merge carries the Mac's book rev: an older one landing late (another route, a
+    /// redial) is refused and changes nothing; an older Mac's (rev 0) isn't compared.
+    @Test func aLateOlderMergeIsRefused() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let mac = Device("mac"), phone = Device("pixel", kind: .phone)
+        try rig.allow(mac)
+        let link = try await up(rig, mac)
+        let allowed = rig.record(phone, issuedBy: mac.id)
+        #expect(try await merge(link, "a", rev: 7, records: []).ok)
+        let late = try await merge(link, "b", rev: 6, records: [allowed])
+        let notAdded = try rig.store.book.record(phone.id)
+        #expect(!late.ok && notAdded == nil)
+        #expect(try await merge(link, "c", rev: 0, records: [allowed]).ok)
+        #expect(try rig.store.book.record(phone.id) != nil)
+    }
+
+    /// LS4-6: `kore-host devices remove` pokes the daemon: the removed device's live link ends
+    /// now, not at its next command (a phone following a chat sends none).
+    @Test func aRemovalAtTheBoxEndsTheLiveLinkAtOnce() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let mac = Device("mac"), phone = Device("pixel", kind: .phone)
+        try rig.allow(mac)
+        try rig.store.book.update { $0.append(rig.record(phone, issuedBy: mac.id)) }
+        let link = try await up(rig, phone)
+        _ = try rig.store.remove(phone.id.uuidString)
+        rig.rig.host.devicesChanged()
+        try await link.until { link.closed != nil }
+        #expect(link.closed?.contains("revoked") == true)
+    }
+
+    /// The one key swap (an SSH re-key, Tokens' handover): only from the key held now, never to a
+    /// key another device holds, the rev raised; a replay of the same swap is refused.
+    @Test func aKeySwapIsComparedAndNeverReplays() throws {
+        let rig = try HostRig()
+        defer { rig.finish() }
+        let book = DeviceStore(paths: rig.paths).book
+        let a = SoftwareIdentity(), b = SoftwareIdentity(), other = SoftwareIdentity()
+        let mac = DeviceRecord(
+            id: UUID(), name: "mac", kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: a.publicKey, nodeKeys: ["nodekey:m"], userId: 7,
+            fqdn: "m.", added: Date())
+        let phone = DeviceRecord(
+            id: UUID(), name: "pixel", kind: .phone, abilities: [.read, .ask], identityKey: other.publicKey, nodeKeys: ["nodekey:p"], userId: 7, fqdn: "p.",
+            added: Date())
+        try book.update { $0 = [mac, phone] }
+        let rev = try book.read().rev
+        #expect(throws: TrustError.self) { try book.swapKey(mac.id, from: a.publicKey, to: other.publicKey) }
+        #expect(try book.swapKey(mac.id, from: a.publicKey, to: b.publicKey).rev == rev + 1)
+        #expect(try book.record(mac.id)?.identityKey == b.publicKey)
+        #expect(throws: TrustError.self) { try book.swapKey(mac.id, from: a.publicKey, to: b.publicKey) }
+    }
 }

@@ -145,11 +145,14 @@ package final class NodeDirectory: Sendable {
         package var by: UUID
         package var bookRev: Int
         package var boxRev: Int
+        /// The box took it as a `devices.vouch` box (0.3.12): its `removed` too, a Mac's among them.
+        package var vouch: Bool?
 
-        package init(by: UUID, bookRev: Int, boxRev: Int) {
+        package init(by: UUID, bookRev: Int, boxRev: Int, vouch: Bool? = nil) {
             self.by = by
             self.bookRev = bookRev
             self.boxRev = boxRev
+            self.vouch = vouch
         }
     }
 

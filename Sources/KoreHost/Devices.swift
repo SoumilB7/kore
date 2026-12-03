@@ -91,6 +91,13 @@ package struct DeviceStore: Sendable {
 
     package var rev: Int { (try? book.read().rev) ?? 0 }
 
+    /// No owner Mac has vouched for the book for `DeviceBook.vouchFor` (one has before): phones
+    /// are refused until one does, so a removal a Mac couldn't bring here holds that long at most.
+    package func stale(at now: Date) -> Bool {
+        guard let vouched = book.vouched() else { return false }
+        return now.timeIntervalSince(vouched) > DeviceBook.vouchFor
+    }
+
     /// A Mac owns this box: an owner Mac record is held.
     package var claimed: Bool { all().contains { $0.kind == .mac && $0.owner } }
 
@@ -237,6 +244,16 @@ package struct DeviceStore: Sendable {
         case pending(PendingDevice)
     }
 
+    /// A phone's signed removal of a lost Mac (`LinkRaiseWire.revokeMac`): the Mac goes with what
+    /// it issued, but the phone asking stays (the owner keeps a way in). Once no owner Mac is
+    /// left, `kore-host join` claims the box again.
+    package func revokeMac(_ mac: UUID, by phone: DeviceRecord) throws -> DeviceRecord {
+        guard phone.kind == .phone, !phone.isPaused, phone.raiseKey != nil else { throw StoreError.noSuch("a phone") }
+        guard let record = try book.record(mac), record.kind == .mac else { throw StoreError.noSuch(mac.uuidString.lowercased()) }
+        try book.update { devices in devices.removeAll { $0.id == mac || ($0.issuedBy == mac && $0.id != phone.id) } }
+        return record
+    }
+
     /// Removes a device by id, code or name (a Mac takes what it issued), or a pending one.
     package func remove(_ which: String) throws -> Removed {
         let digits = DeviceRecord.codePrefix(which)
@@ -267,7 +284,7 @@ package struct DeviceStore: Sendable {
     /// `devices.set{rev, records}` from a proven owner Mac: the book becomes the set (records whose
     /// issuing Mac isn't in it dropped), pending entries now allowed leave the list.
     @discardableResult
-    package func set(rev: Int, records: [DeviceRecord], from peer: VerifiedPeer) throws -> DeviceBook.Contents {
+    package func set(rev: Int, records: [DeviceRecord], from peer: VerifiedPeer, at now: Date? = nil) throws -> DeviceBook.Contents {
         // Each kind's abilities at most (a phone never runs, a box only reads), and the box keeps
         // an owner Mac: a set without one would leave nobody able to change it.
         let capped = records.map { record -> DeviceRecord in
@@ -276,19 +293,22 @@ package struct DeviceStore: Sendable {
             return record
         }
         guard capped.contains(where: { $0.kind == .mac && $0.owner }) else { throw TrustError.refused("a set without an owner Mac") }
-        let next = try book.apply(rev: rev, devices: capped, from: peer)
+        let next = try book.apply(rev: rev, devices: capped, from: peer, at: now)
         dropAllowed(next.devices)
         return next
     }
 
-    /// A merging `devices.set`: the phones this owner Mac issued, capped to their kind's abilities.
-    package func merge(records: [DeviceRecord], from peer: VerifiedPeer) throws -> DeviceBook.Contents {
+    /// A merging `devices.set`: the phones this owner Mac issued, capped to their kind's abilities,
+    /// with what it removed and its book's rev (`DeviceBook.applyIssued`).
+    package func merge(
+        records: [DeviceRecord], removed: [DevicesWire.Removed] = [], rev: Int = 0, from peer: VerifiedPeer, at now: Date? = nil
+    ) throws -> DeviceBook.Contents {
         let capped = records.map { record -> DeviceRecord in
             var record = record
             record.abilities = record.allowed
             return record
         }
-        let next = try book.applyIssued(capped, from: peer)
+        let next = try book.applyIssued(capped, removed: removed, rev: rev, from: peer, at: now)
         dropAllowed(next.devices)
         return next
     }

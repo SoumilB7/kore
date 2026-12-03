@@ -41,7 +41,7 @@ class NodeClientTest {
     /** A node client whose dials are answered, in order, by [plan] (a link, or a failure). */
     private class Rig(
         scope: TestScope, plan: List<() -> Any>, signer: RaiseSigner? = null, device: dev.kore.link.trust.Device = mac(),
-        logs: (() -> String)? = null, onLogsAsked: () -> Unit = {},
+        logs: (() -> String)? = null, onLogsAsked: () -> Unit = {}, onRevoked: () -> Unit = {},
     ) {
         val clock = { scope.testScheduler.currentTime }
         val links = mutableListOf<FakeLink>()
@@ -62,7 +62,7 @@ class NodeClientTest {
         }, clock = clock, raiseSigner = signer, machineRandom = object : kotlin.random.Random() {
             override fun nextBits(bitCount: Int) = 0
             override fun nextDouble() = 0.5
-        }, logs = logs, onLogsAsked = onLogsAsked, onResumed = { ms, how -> heard += ms to how })
+        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, onResumed = { ms, how -> heard += ms to how })
     }
 
     private fun TestScope.link() = FakeLink(mac(), { testScheduler.currentTime })
@@ -393,6 +393,23 @@ class NodeClientTest {
         assertEquals(State.Up, rig.client.state.value)
         assertEquals(listOf("presence", "tx.open"), second.types())
         assertEquals("40", second.sent[1].s("last"))
+    }
+
+    /** 0.3.12: a Mac's `bye revoked` is told once (the phone leaves KoreNet when no Mac keeps it); a box's isn't. */
+    @Test fun aMacsRevokeIsToldABoxsIsnt() = runTest {
+        var told = 0
+        val mac = link()
+        Rig(this, listOf({ mac }), onRevoked = { told++ }).client.start()
+        runCurrent()
+        mac.drop("revoked")
+        runCurrent()
+        assertEquals(1, told)
+        val box = FakeLink(box(), { testScheduler.currentTime })
+        Rig(this, listOf({ box }), device = box(), onRevoked = { told++ }).client.start()
+        runCurrent()
+        box.drop("revoked")
+        runCurrent()
+        assertEquals(1, told)
     }
 
     @Test fun revokedStopsDialing() = runTest {

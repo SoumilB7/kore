@@ -48,6 +48,8 @@ package struct DevicesPicture: Equatable, Sendable {
     package var addUntil: Date?
     /// Tagged devices turned away while the window is open.
     package var refusals: [DeviceRefusal] = []
+    /// Removals a box hasn't taken yet: "Pixel 9 removed · mybox not told yet".
+    package var untold: [String] = []
     /// Kore's own tailnet waits for the browser's sign-in.
     package var signingIn = false
     /// Kore's own tailnet waits for its sign-in while Tailscale carries the Mac's links.

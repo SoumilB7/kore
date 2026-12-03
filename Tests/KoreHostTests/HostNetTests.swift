@@ -570,7 +570,7 @@ struct HostUpgradeTests {
         after.identityKey = before.identityKey
         after.lastSeen = before.lastSeen
         #expect(after == before)
-        #expect(journal.audit("rekey").contains { $0.contains(mac.id.uuidString.lowercased()) && $0.contains("grant=laptop") && $0.contains("route=ssh") })
+        #expect(journal.audit("rekey").contains { $0.contains(mac.id.uuidString.lowercased()) && $0.contains("grant=laptop") && $0.contains("how=ssh") && $0.contains("old=") && $0.contains("new=") })
         rekeyed.session.close("quit")
         let said = HostRekeys.lines(rig.rig.paths, now: rig.clock.now)
         #expect(said.count == 1 && said[0].hasPrefix("\(after.name)'s key was replaced over SSH at "), "\(said)")

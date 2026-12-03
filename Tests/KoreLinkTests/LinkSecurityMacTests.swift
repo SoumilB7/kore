@@ -30,3 +30,49 @@ extension MacNetTests {
         #expect(rig.pushed.last?.first { $0.id == record.id }?.abilities == [.read])
     }
 }
+
+/// RC3 on the Mac: a removal is noted in the book and travels to every box, a Mac's too; Devices
+/// says which box hasn't taken it yet, or can't (an older kore-host).
+extension MacNetCatchUpTests {
+    func secondMac(_ rig: MacRig) throws -> DeviceRecord {
+        let record = DeviceRecord(
+            id: UUID(), name: "Studio", kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: SoftwareIdentity().publicKey,
+            nodeKeys: ["nodekey:studio"], userId: 7, fqdn: "studio.tail.ts.net.", added: Date())
+        try rig.host.book.update { $0.append(record) }
+        return record
+    }
+
+    @Test func aRemovedMacTravelsToTheBoxesAndDevicesSaysUntilEachTookIt() throws {
+        let (rig, box) = try rig()
+        defer { rig.finish() }
+        let studio = try secondMac(rig)
+        let devices = MacNetDevices { rig.net }
+        devices.remove(studio.id)
+        #expect(try rig.host.book.read().removed.map(\.id) == [studio.id])
+        #expect(devices.untold == ["Studio removed · mybox not told yet"])
+        // A 0.3.12 box: the push names it, at this book's rev.
+        let link = FakeBoxLink(box: box, rev: 2)
+        link.takesVouch = true
+        rig.net.catchUp(link)
+        let set = try #require(link.posted.last)
+        let rev = try rig.host.book.read().rev
+        #expect(set.removed?.map(\.id) == [studio.id] && set.rev == rev)
+        ok(link, rev: 3, rig)
+        #expect(devices.untold.isEmpty)
+    }
+
+    @Test func anOlderBoxCantTakeAMacsRemovalAndDevicesSaysSo() throws {
+        let (rig, box) = try rig()
+        defer { rig.finish() }
+        let studio = try secondMac(rig)
+        let devices = MacNetDevices { rig.net }
+        devices.remove(studio.id)
+        // 0.3.11: no `devices.vouch`, so no `removed` and no rev on the wire (it'd ignore them).
+        let link = FakeBoxLink(box: box, rev: 2)
+        rig.net.catchUp(link)
+        let set = try #require(link.posted.last)
+        #expect(set.removed == nil && set.rev == 0)
+        ok(link, rev: 3, rig)
+        #expect(devices.untold == ["Studio removed · mybox needs an update to take it"])
+    }
+}

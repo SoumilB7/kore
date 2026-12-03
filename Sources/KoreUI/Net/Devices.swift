@@ -20,6 +20,12 @@ package protocol PhoneDevices: AnyObject {
     func fetchLogs(_ id: UUID, name: String) async -> URL?
     /// A device waiting at a box: its Allow card (Allow makes its record and tells the boxes).
     func ask(_ pending: PendingRow)
+    /// Removals some box hasn't taken yet, one line each.
+    var untold: [String] { get }
+}
+
+extension PhoneDevices {
+    package var untold: [String] { [] }
 }
 
 /// Boxes on the tailnet that run kore-host and aren't this Mac's yet (the Welcome "+" list, New
@@ -197,9 +203,11 @@ package final class Devices {
         _ = revision
         // Off: only the boxes added by SSH, from what the list holds (nothing is read or dialled).
         let facts = net?.facts ?? NetFacts(on: false, state: .off, status: nil)
-        return DevicesPicture.make(
+        var picture = DevicesPicture.make(
             net: facts, macName: macNameOverride ?? macName, boxes: boxes?() ?? boxFacts(), phones: phones?.phones ?? [], addUntil: phones?.addUntil, refusals: phones?.refusals ?? [],
             signingIn: signingIn, nudge: nudge, now: now)
+        if facts.on { picture.untold = phones?.untold ?? [] }
+        return picture
     }
 
     /// The icon's look: off costs one read.

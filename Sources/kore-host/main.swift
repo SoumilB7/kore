@@ -111,6 +111,12 @@ case "run":
     reload.setEventHandler { MainActor.assumeIsolated { host.reloadNet() } }
     reload.resume()
     keep.append(reload)
+    // `kore-host devices remove`: the book changed (SIGUSR1): links of devices gone end now.
+    signal(SIGUSR1, SIG_IGN)
+    let devicesChanged = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+    devicesChanged.setEventHandler { MainActor.assumeIsolated { host.devicesChanged() } }
+    devicesChanged.resume()
+    keep.append(devicesChanged)
     #if DEBUG
     let test = ProcessInfo.processInfo.environment
     if let hold = test["KORE_TEST_HOLD_START"] {
@@ -284,7 +290,12 @@ case "devices":
             switch try store.remove(arguments[2...].joined(separator: " ")) {
             case .device(let record, let dropped):
                 HostJournal.audit("revoke", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "how": "cli"])
-                // The daemon reads the book on each command: its links end at their next one.
+                // The running daemon hears it: the device's links end now.
+                if HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
+                    let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                {
+                    kill(pid, SIGUSR1)
+                }
                 print("removed \(record.name)" + (dropped.isEmpty ? "" : " and what it added: " + dropped.map(\.name).joined(separator: ", ")))
             case .pending(let entry):
                 HostJournal.audit("deny", ["node": entry.nodeKey, "device": entry.device.map { $0.uuidString.lowercased() }, "how": "cli"])

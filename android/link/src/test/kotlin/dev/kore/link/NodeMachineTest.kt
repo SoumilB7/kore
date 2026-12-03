@@ -192,6 +192,8 @@ class NodeMachineTest {
         assertEquals(State.Removed, after("unknown"))
         assertEquals(State.Denied("refused"), after("refused"))
         assertEquals(AwayWhy.OFF, (after("paused") as State.Away).why)
+        // 0.3.12: a box no owner Mac vouched for lately: away, back once the Mac reaches it.
+        assertEquals(AwayWhy.STALE, (after("stale") as State.Away).why)
         assertEquals(300_000L, (after("quit") as State.Away).at)
         assertEquals(State.Connecting, after("abandoned"))
         assertEquals(1_000L, (after(null) as State.Away).at)

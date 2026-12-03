@@ -935,12 +935,7 @@ package final class HostNet {
                     do { try grants.save(unbound) } catch { return false }
                 }
                 do {
-                    try host.devices.book.update { devices in
-                        guard let i = devices.firstIndex(where: { $0.id == record.id }), devices[i].identityKey == old else {
-                            throw TrustError.refused("changed meanwhile")
-                        }
-                        devices[i].identityKey = record.identityKey
-                    }
+                    try host.devices.book.swapKey(record.id, from: old, to: record.identityKey)
                 } catch {
                     if binds, var undo = grants.load(legacy.name), undo.device == record.id, undo.secret == grant.secret {
                         undo.device = nil
@@ -950,7 +945,7 @@ package final class HostNet {
                     return false
                 }
                 if binds { HostJournal.audit("bind", ["device": id, "grant": legacy.name, "how": "rekey"]) }
-                HostJournal.audit("rekey", ["device": id, "grant": legacy.name, "route": "ssh"])
+                HostJournal.rekey(device: record.id, how: "ssh", old: old, new: record.identityKey, ["grant": legacy.name])
                 HostRekeys.note(record.name, grant: legacy.name, at: now, paths: host.paths)
                 return true
             }

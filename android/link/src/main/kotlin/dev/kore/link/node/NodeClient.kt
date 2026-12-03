@@ -100,6 +100,8 @@ class NodeClient(
      */
     private val logs: (() -> String)? = null,
     private val onLogsAsked: () -> Unit = {},
+    /** A Mac said `bye revoked`: the owner removed this phone there (0.3.12: with no other Mac, it leaves KoreNet). */
+    private val onRevoked: () -> Unit = {},
     /**
      * Back on screen ([resume]): how long until the node was heard again (ms), and on what: `same`
      * (the kept link answered), `new` (a new link, the old one dead) or `cold` (no link was kept).
@@ -261,6 +263,7 @@ class NodeClient(
                 session = null
                 parked = false
                 machine.on(NodeMachine.Event.Ended(event.reason), clock())
+                if (event.reason == "revoked" && deviceFlow.value.kind == dev.kore.link.trust.NodeKind.MAC) onRevoked()
             }
             is Internal.DialFailed -> {
                 dialing = null

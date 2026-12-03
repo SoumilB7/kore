@@ -10,14 +10,31 @@ package enum DevicesWire {
         package var rev: Int
         package var records: [DeviceRecord]
         /// Only the records the sending Mac issued (its phones) are set; the rest of the box's
-        /// book stays, and `rev` isn't compared. Sent to boxes that say `devices.merge` in their caps.
+        /// book stays. Sent to boxes that say `devices.merge` in their caps. To a box that says
+        /// `devices.vouch` too, `rev` is the Mac's book rev: never lower than the last it took
+        /// from that Mac (0: an older Mac, not compared).
         package var merge: Bool?
+        /// 0.3.12 (merge, to `devices.vouch` boxes): devices this Mac removed, of any kind or
+        /// issuer (a second Mac too), each gone from the box unless allowed again after `at`.
+        package var removed: [Removed]?
 
-        package init(id: String, rev: Int, records: [DeviceRecord], merge: Bool? = nil) {
+        package init(id: String, rev: Int, records: [DeviceRecord], merge: Bool? = nil, removed: [Removed]? = nil) {
             self.id = id
             self.rev = rev
             self.records = records
             self.merge = merge
+            self.removed = removed
+        }
+    }
+
+    /// A device an owner Mac removed, and when.
+    package struct Removed: Codable, Equatable, Sendable {
+        package var id: UUID
+        package var at: Date
+
+        package init(id: UUID, at: Date) {
+            self.id = id
+            self.at = at
         }
     }
 
@@ -48,6 +65,10 @@ package enum DevicesWire {
     package static let set = "devices.set"
     /// The cap a box lists when it takes a merging `devices.set`.
     package static let mergeCap = "devices.merge"
+    /// 0.3.12: the box takes a merge's `rev` (never lower than the Mac's last) and `removed`,
+    /// keeps when each owner Mac last vouched for its book, and refuses phones when none has for
+    /// `DeviceBook.vouchFor`.
+    package static let vouchCap = "devices.vouch"
     package static let result = "devices.result"
     package static let pending = "devices.pending"
 

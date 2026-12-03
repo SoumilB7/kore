@@ -109,6 +109,10 @@ package enum LinkRaiseWire {
         e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return (try? e.encode(value)) ?? Data()
     }
+
+    /// A phone's signed removal of a lost Mac at a box (0.3.12): `modeId` this, `chatId` the
+    /// Mac's device id.
+    package static let revokeMac = "devices.revoke"
 }
 
 /// One session's raises: the nonces it handed out (60 s, single use, `RaiseCheck`) and the check
