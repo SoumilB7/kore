@@ -25,8 +25,8 @@ package final class FolderTrust {
     }
 
     @ObservationIgnored package let file: URL
-    /// What an undecided folder counts as: restricted on the Mac (it asks), trusted on a box
-    /// (one no Mac has told keeps what it did before).
+    /// What an undecided folder counts as: restricted, on the Mac (it asks) and on a box (until a
+    /// Mac decides; the folders a box served before trust are seeded trusted).
     @ObservationIgnored private let undecided: State
     private var record: Record
     /// No record yet when this one was read: the folders Kore already had are trusted (`seed`).

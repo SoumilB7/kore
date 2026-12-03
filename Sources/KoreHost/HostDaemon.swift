@@ -197,7 +197,7 @@ package final class HostDaemon {
         self.paths = paths
         devices = DeviceStore(paths: paths)
         config = HostConfig.load(paths.config)
-        services.folderTrust = FolderTrust(file: paths.state.appendingPathComponent("folder-trust.json"), undecided: .trusted)
+        services.folderTrust = Self.folderTrust(paths, config)
         services.onEvent = { [weak self] chat, event in self?.noted(chat, event) }
         services.onModels = { [weak self] cli, models in self?.listed(cli, models) }
         services.onPlanWindows = { [weak self] cli, snapshot in
@@ -289,6 +289,16 @@ package final class HostDaemon {
         self.lock = nil
         // How the links' byes went: how many were told, and how long their ends took to go.
         HostJournal.note("stop", ["restart": restarting ? "yes" : "no", "told": "\(told)", "ending": "\(lastSettle.ending)", "settled_ms": "\(Int(lastSettle.waited / .milliseconds(1)))"])
+    }
+
+    /// The box's copy of its folders' trust, as the Mac decides it (`folder.trust`). A folder no
+    /// Mac decided is restricted, as on the Mac. The folders served before trust are trusted, once,
+    /// when there's no record yet (as the Mac's first run trusts its own); not while `config.json`
+    /// can't be read, so they're taken at the next start that reads it.
+    static func folderTrust(_ paths: HostPaths, _ config: HostConfig) -> FolderTrust {
+        let trust = FolderTrust(file: paths.state.appendingPathComponent("folder-trust.json"), undecided: .restricted)
+        if config.unreadable == nil { trust.seed(config.folders.map { URL(fileURLWithPath: $0) }) }
+        return trust
     }
 
     // MARK: Folders and chats
