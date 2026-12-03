@@ -159,6 +159,56 @@ package enum JupyterAddress {
 
     /// The key a server is kept under: its base URL as text.
     static func key(_ base: URL) -> String { base.absoluteString }
+
+    /// The one line to show before connecting over plain http to a host that isn't this Mac or
+    /// on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48, `*.ts.net`); nil for https and those.
+    /// A name is looked up (each address it has must be local or tailnet).
+    package static func plainWarning(_ address: String) async -> String? {
+        guard let (base, _) = parse(address), base.scheme == "http", let host = base.host,
+              !isPrivate(host: host, addresses: []) else { return nil }
+        let addresses = await Task.detached(priority: .userInitiated) { resolve(host) }.value
+        return isPrivate(host: host, addresses: addresses) ? nil
+            : "Plain http to \(label(base)): its token and your code cross the network unencrypted."
+    }
+
+    /// Whether `host` (and the addresses it has) is this Mac or on the tailnet.
+    static func isPrivate(host: String, addresses: [[UInt8]]) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        if h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".ts.net") { return true }
+        return !addresses.isEmpty && addresses.allSatisfy { a in
+            if a.count == 4 { return a[0] == 127 || (a[0] == 100 && a[1] & 0xC0 == 64) }
+            if a.count == 16 {
+                if a == Array(repeating: 0, count: 15) + [1] { return true }
+                if Array(a.prefix(12)) == Array(repeating: 0, count: 10) + [0xFF, 0xFF] { return isPrivate(host: "", addresses: [Array(a.suffix(4))]) }
+                return Array(a.prefix(6)) == [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]
+            }
+            return false
+        }
+    }
+
+    /// The host's addresses: an address as written, else the names' lookup ([] when it fails).
+    static func resolve(_ host: String) -> [[UInt8]] {
+        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        var v4 = in_addr(), v6 = in6_addr()
+        if inet_pton(AF_INET, h, &v4) == 1 { return [withUnsafeBytes(of: &v4) { Array($0) }] }
+        if inet_pton(AF_INET6, h, &v6) == 1 { return [withUnsafeBytes(of: &v6) { Array($0) }] }
+        var hints = addrinfo()
+        hints.ai_socktype = SOCK_STREAM
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(h, nil, &hints, &list) == 0 else { return [] }
+        defer { freeaddrinfo(list) }
+        var out: [[UInt8]] = []
+        var cur = list
+        while let ai = cur?.pointee {
+            if ai.ai_family == AF_INET, let sa = ai.ai_addr {
+                out.append(sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { p in withUnsafeBytes(of: p.pointee.sin_addr) { Array($0) } })
+            } else if ai.ai_family == AF_INET6, let sa = ai.ai_addr {
+                out.append(sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { p in withUnsafeBytes(of: p.pointee.sin6_addr) { Array($0) } })
+            }
+            cur = ai.ai_next
+        }
+        return out
+    }
 }
 
 /// The existing servers the owner connected: one engine per server, tokens in memory, and the

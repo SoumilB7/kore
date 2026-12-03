@@ -407,6 +407,10 @@ struct NotebookEngineTests {
         let folder = home.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
+        // The folder trusted (L15: a restricted one's kernel starts in Kore's scratch, below).
+        let trust = FolderTrust.shared
+        FolderTrust.shared = FolderTrust(file: home.appendingPathComponent("trust.json"), undecided: .trusted)
+        defer { FolderTrust.shared = trust }
         let engine = JupyterEngine(home: home.appendingPathComponent("jupyter"), grace: .milliseconds(10))
         guard case .ready = await engine.availability() else { Issue.record("Jupyter isn't installed here"); return }
         #expect(try await engine.kernelSpecs().contains { $0.name == "python3" })
@@ -423,7 +427,28 @@ struct NotebookEngineTests {
         #expect(parts.count == 3)
         #expect(try await kernel.variables().contains { $0.name == "tqdm" } == false)
         let server = try #require(await engine.runningKernels().first)
-        #expect(server.notebookPath?.hasSuffix("probe.ipynb") == true)
+        #expect(server.notebookPath == folder.path + "/probe.ipynb")
+        // L5: no token in the server's arguments or left in its config; its root is links only.
+        let jupyter = home.appendingPathComponent("jupyter")
+        let record = try JSONSerialization.jsonObject(with: Data(contentsOf: jupyter.appendingPathComponent("server.json"))) as? [String: Any]
+        let args = JupyterServer.arguments(try #require((record?["pid"] as? NSNumber)?.int32Value))
+        #expect(args.contains { $0.contains("jupyter_server") } && !args.contains { $0.localizedCaseInsensitiveContains("token") }, "\(args)")
+        #expect(!String(decoding: try Data(contentsOf: jupyter.appendingPathComponent("config/jupyter_server_config.json")), as: UTF8.self).contains("IdentityProvider"))
+        let links = try FileManager.default.contentsOfDirectory(atPath: jupyter.appendingPathComponent("root").path)
+        #expect(links.count == 1 && (try? FileManager.default.destinationOfSymbolicLink(atPath: jupyter.appendingPathComponent("root/\(links[0])").path)) == folder.path)
+        // L15: a restricted folder's kernel starts in Kore's scratch folder, not the folder.
+        let restricted = home.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: restricted, withIntermediateDirectories: true)
+        try Data("raise SystemExit('shadowed')\n".utf8).write(to: restricted.appendingPathComponent("json.py"))
+        FolderTrust.shared = FolderTrust(file: home.appendingPathComponent("trust2.json"), undecided: .restricted)
+        let shut = try await engine.open(notebook: restricted.appendingPathComponent("r.ipynb"), spec: "python3")
+        let r2 = NotebookRunner(notebook: Notebook(cells: [.new(.code, source: "import os, json; print(os.getcwd().endswith('jupyter/scratch'), json.dumps(1))")]))
+        r2.attach(shut)
+        r2.runAll()
+        await settle(r2)
+        #expect(r2.cells[0].outputs.first == .stream(name: "stdout", text: "True 1\n"), "\(r2.cells[0].outputs)")
+        #expect(try await engine.runningKernels().contains { $0.notebookPath == restricted.path + "/r.ipynb" })
+        await engine.close(shut)
         await engine.close(kernel)
         try await Task.sleep(for: .milliseconds(300))
         for _ in 0..<100 where engine.isServerRunning { try await Task.sleep(for: .milliseconds(100)) }

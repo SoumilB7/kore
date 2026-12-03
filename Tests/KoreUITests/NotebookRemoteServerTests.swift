@@ -187,17 +187,18 @@ struct NotebookRemoteServerTests {
         for sub in ["root", "config", "runtime", "data"] {
             try FileManager.default.createDirectory(at: dir.appendingPathComponent(sub), withIntermediateDirectories: true)
         }
-        try Data(JupyterServer.config.utf8).write(to: dir.appendingPathComponent("config/jupyter_server_config.json"))
+        try Data(JupyterServer.config(token: nil).utf8).write(to: dir.appendingPathComponent("config/jupyter_server_config.json"))
         let port = try #require(JupyterServer.freePort())
         let token = JupyterServer.randomToken()
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python)
         p.arguments = ["-m", "jupyter_server", "--no-browser", "--ServerApp.ip=127.0.0.1", "--ServerApp.port=\(port)",
-                       "--ServerApp.port_retries=0", "--IdentityProvider.token=\(token)", "--ServerApp.root_dir=\(dir.appendingPathComponent("root").path)"]
+                       "--ServerApp.port_retries=0", "--ServerApp.root_dir=\(dir.appendingPathComponent("root").path)"]
         var env = ProcessInfo.processInfo.environment
         env["JUPYTER_CONFIG_DIR"] = dir.appendingPathComponent("config").path
         env["JUPYTER_RUNTIME_DIR"] = dir.appendingPathComponent("runtime").path
         env["JUPYTER_DATA_DIR"] = dir.appendingPathComponent("data").path  // nothing in ~/Library/Jupyter
+        env["JUPYTER_TOKEN"] = token
         p.environment = env
         let log = dir.appendingPathComponent("server.log")
         FileManager.default.createFile(atPath: log.path, contents: nil)

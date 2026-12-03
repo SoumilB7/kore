@@ -6,12 +6,17 @@ import KoreCore
 /// The `jupyter server` process and its REST API. Started with Kore's own config and runtime
 /// folders, extensions off (Kore needs only kernels and sessions), the notary in memory (Kore saves
 /// notebooks itself), on 127.0.0.1 at a port Kore picked (`--port 0` is reported as 0), with a
-/// random token. It records itself and its kernels in `home`, so a launch after a crash can stop
-/// what a SIGKILL left (a kernel's own child processes outlive a killed server).
+/// random token. The token is in a 0600 config file only while the server starts, never in its
+/// arguments. Its root is a folder of Kore's holding one link per open notebook's folder, so the
+/// server sees those folders only and a kernel starts in its notebook's folder. It records
+/// itself and its kernels in `home`, so a launch after a crash can stop what a SIGKILL left (a
+/// kernel's own child processes outlive a killed server).
 package final class JupyterServer: @unchecked Sendable {
     package let port: Int
     let token: String
     let home: URL
+    /// The server's root: links to the open notebooks' folders (`sessionPath(for:)`).
+    let root: URL
     private let process: Process
     private let child: ProcessChild?
     /// Its REST API and kernel channels.
@@ -21,6 +26,7 @@ package final class JupyterServer: @unchecked Sendable {
         self.port = port
         self.token = token
         self.home = home
+        root = Self.root(home)
         self.process = process
         child = ProcessChild(process.processIdentifier)
         api = JupyterAPI(base: URL(string: "http://127.0.0.1:\(port)/")!, token: token)
@@ -34,18 +40,26 @@ package final class JupyterServer: @unchecked Sendable {
     static func start(python: String, home: URL, environment: [String: String]) async throws -> JupyterServer {
         let files = FileManager.default
         for dir in ["config", "runtime"] { try files.createDirectory(at: home.appendingPathComponent(dir), withIntermediateDirectories: true) }
-        try Data(config.utf8).write(to: home.appendingPathComponent("config/jupyter_server_config.json"))
+        // A fresh root each start: no links left from notebooks of an earlier run.
+        let root = Self.root(home)
+        // Each entry unlinked, never followed: they're links to the owner's folders.
+        for name in (try? files.contentsOfDirectory(atPath: root.path)) ?? [] { unlink(root.appendingPathComponent(name).path) }
+        try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let configFile = home.appendingPathComponent("config/jupyter_server_config.json")
         var lastError = "it didn't start"
         for _ in 0..<2 {  // a second port if another process took the first between pick and bind
             guard let port = freePort() else { throw NotebookEngineError("Kore found no free local port for Jupyter.") }
             let token = randomToken()
+            try writePrivate(Data(config(token: token).utf8), to: configFile)
+            // Read once at start: the token leaves the file once the server has it (or failed).
+            defer { try? writePrivate(Data(config(token: nil).utf8), to: configFile) }
             let log = home.appendingPathComponent("server.log")
             files.createFile(atPath: log.path, contents: nil)
             let handle = try FileHandle(forWritingTo: log)
             let p = Process()
             let (exe, args) = Disclaim.wrap(python, ["-m", "jupyter_server", "--no-browser", "--ServerApp.ip=127.0.0.1",
                                                      "--ServerApp.port=\(port)", "--ServerApp.port_retries=0",
-                                                     "--IdentityProvider.token=\(token)", "--ServerApp.root_dir=/"])
+                                                     "--ServerApp.root_dir=\(root.path)"])
             p.executableURL = URL(fileURLWithPath: exe)
             p.arguments = args
             p.environment = environment
@@ -63,10 +77,83 @@ package final class JupyterServer: @unchecked Sendable {
         throw NotebookEngineError("Jupyter's server didn't start: \(lastError)")
     }
 
-    /// Server config in Kore's own config folder: only what kernels need.
-    static let config = """
-        {"ServerApp": {"jpserver_extensions": {"jupyterlab": false, "notebook": false, "jupyter_lsp": false, "jupyter_server_terminals": false, "notebook_shim": false}, "terminals_enabled": false, "open_browser": false}, "ContentsManager": {"allow_hidden": true}, "NotebookNotary": {"db_file": ":memory:"}}
-        """
+    /// Server config in Kore's own config folder: only what kernels need, and the token while
+    /// the server starts.
+    static func config(token: String?) -> String {
+        let identity = token.map { #", "IdentityProvider": {"token": "\#($0)"}"# } ?? ""
+        return #"{"ServerApp": {"jpserver_extensions": {"jupyterlab": false, "notebook": false, "jupyter_lsp": false, "jupyter_server_terminals": false, "notebook_shim": false}, "terminals_enabled": false, "open_browser": false}, "ContentsManager": {"allow_hidden": true}, "NotebookNotary": {"db_file": ":memory:"}"#
+            + identity + "}"
+    }
+
+    /// Written whole, 0600 from the first byte (created with that mode, then renamed over).
+    static func writePrivate(_ data: Data, to file: URL) throws {
+        let temp = file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).\(getpid()).tmp")
+        unlink(temp.path)
+        let fd = Darwin.open(temp.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw NotebookEngineError("Kore can't write Jupyter's config.") }
+        let ok = data.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) } == data.count
+        Darwin.close(fd)
+        guard ok, rename(temp.path, file.path) == 0 else {
+            unlink(temp.path)
+            throw NotebookEngineError("Kore can't write Jupyter's config.")
+        }
+    }
+
+    // MARK: The root
+
+    static func root(_ home: URL) -> URL { home.appendingPathComponent("root", isDirectory: true) }
+
+    /// The notebook's path on the server: `<link>/<name>`, where `<link>` in the root points at
+    /// the notebook's folder (made here, kept while the server runs). The kernel starts in that
+    /// folder; the server reaches no other folder than those linked.
+    /// `restricted` (the folder isn't trusted, `FolderTrust`): the link points at Kore's scratch
+    /// folder instead, so the kernel doesn't start in the folder (its `json.py` can't shadow
+    /// the standard library's).
+    func sessionPath(for notebook: URL, restricted: Bool = false) -> String {
+        guard restricted else { return Self.sessionPath(for: notebook, root: root) }
+        let scratch = Self.scratch(home)
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let path = Self.sessionPath(for: notebook, root: root, cwd: scratch.path)
+        restrictedFolders[String(path.split(separator: "/")[0])] = notebook.deletingLastPathComponent().standardizedFileURL.path
+        return path
+    }
+    static func sessionPath(for notebook: URL, root: URL, cwd: String? = nil) -> String {
+        let folder = notebook.deletingLastPathComponent().standardizedFileURL.path
+        let link = Self.linkName(folder) + (cwd == nil ? "" : "-r")
+        let target = cwd ?? folder
+        let at = root.appendingPathComponent(link).path
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: at)) != target {
+            unlink(at)
+            symlink(target, at)
+        }
+        return link + "/" + notebook.lastPathComponent
+    }
+
+    /// Where a restricted folder's kernel starts: Kore's own, empty.
+    static func scratch(_ home: URL) -> URL { home.appendingPathComponent("scratch", isDirectory: true) }
+    /// Restricted links → their notebooks' folders (`notebookPath`).
+    private var restrictedFolders: [String: String] = [:]
+
+    /// A session's path back to the notebook's own path (`runningKernels`).
+    func notebookPath(_ sessionPath: String) -> String? {
+        let parts = sessionPath.split(separator: "/", maxSplits: 1).map(String.init)
+        if parts.count == 2, let folder = restrictedFolders[parts[0]] { return folder + "/" + parts[1] }
+        return Self.notebookPath(sessionPath, root: root)
+    }
+    static func notebookPath(_ sessionPath: String, root: URL) -> String? {
+        let parts = sessionPath.split(separator: "/", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let folder = try? FileManager.default.destinationOfSymbolicLink(atPath: root.appendingPathComponent(parts[0]).path) else { return nil }
+        return folder + "/" + parts[1]
+    }
+
+    /// The folder's name (letters, digits, `-_.` only, no leading dot) and a hash of its path.
+    static func linkName(_ folder: String) -> String {
+        let last = (folder as NSString).lastPathComponent
+        let name = String(last.map { $0.isASCII && ($0.isLetter || $0.isNumber || "-_.".contains($0)) ? $0 : "_" }.drop { $0 == "." }.prefix(40))
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325  // FNV-1a
+        for b in folder.utf8 { hash = (hash ^ UInt64(b)) &* 0x100_0000_01b3 }
+        return (name.isEmpty ? "folder" : name) + "-" + String(hash, radix: 16)
+    }
 
     private func waitReady(timeout: Double) async throws -> Bool {
         let end = Date().addingTimeInterval(timeout)

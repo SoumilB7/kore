@@ -63,8 +63,8 @@ package final class JupyterAPI: @unchecked Sendable {
         }
     }
 
-    /// A session for the notebook; its kernel starts in the notebook's folder when that folder is
-    /// under the server's root (Kore's server: root /), else in the root.
+    /// A session for the notebook at `path` on the server; its kernel starts in that path's folder
+    /// when the server has it (Kore's server: the link to the notebook's folder), else in the root.
     func createSession(path: String, kernel: String) async throws -> (session: String, kernel: String) {
         let relative = String(path.drop { $0 == "/" })
         let s = try await call("POST", "api/sessions", .object([

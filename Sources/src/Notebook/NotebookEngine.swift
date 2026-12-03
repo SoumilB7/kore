@@ -174,6 +174,13 @@ package protocol NotebookEngine: AnyObject {
     func forget(server: URL)
 }
 
+extension NotebookEngine {
+    /// Before `connect(server:)`: the one plain line to show when `address` is plain http to a
+    /// host that isn't this Mac or on the tailnet (the token and the code would cross the network
+    /// unencrypted); nil when there's nothing to say.
+    package func warning(connecting address: String) async -> String? { await JupyterAddress.plainWarning(address) }
+}
+
 /// An engine failure, said in one line for the notice bar.
 package struct NotebookEngineError: Error, Hashable, Sendable, CustomStringConvertible {
     package let description: String

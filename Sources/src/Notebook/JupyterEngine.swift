@@ -64,7 +64,10 @@ package final class JupyterEngine: NotebookEngine {
 
     package func runningKernels() async throws -> [RunningKernelInfo] {
         guard let own else { return [] }
-        return try await own.api.runningKernels()
+        return try await own.api.runningKernels().map {
+            RunningKernelInfo(id: $0.id, specName: $0.specName, notebookPath: $0.notebookPath.flatMap { own.notebookPath(String($0.dropFirst())) },
+                              state: $0.state, lastActivity: $0.lastActivity)
+        }
     }
 
     package func open(notebook path: URL, spec: String) async throws -> any KernelSession {
@@ -72,7 +75,7 @@ package final class JupyterEngine: NotebookEngine {
         let server: JupyterServer
         do { server = try await startedServer() } catch { life.closed(); throw error }
         let sessionID: String, kernelID: String
-        do { (sessionID, kernelID) = try await server.api.createSession(path: path.path, kernel: spec) } catch { life.closed(); throw error }
+        do { (sessionID, kernelID) = try await server.api.createSession(path: server.sessionPath(for: path, restricted: FolderTrust.shared.isRestricted(containing: path)), kernel: spec) } catch { life.closed(); throw error }
         let specs = (try? await server.api.kernelSpecs()) ?? []
         let info = specs.first { $0.name == spec } ?? KernelSpecInfo(name: spec, displayName: spec, language: "")
         let kernel = JupyterKernel(id: kernelID, spec: info, api: server.api) { [weak server] in server?.isAlive ?? false }
