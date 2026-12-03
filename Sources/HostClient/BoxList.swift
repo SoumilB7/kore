@@ -113,6 +113,8 @@ package final class BoxList {
             case .ready:
                 if older { return Note(line: "\(NodeNames.name(alias)) needs an update", action: .update) }
                 if let warning { return Note(line: warning) }
+                // A Mac's key replaced there over SSH: the owner's to know, whoever did it.
+                if let rekeyed = machine?.facts?.rekeyed?.first { return Note(line: "On \(NodeNames.name(alias)): \(rekeyed)") }
                 if fresh {
                     guard let own else { return Note(line: "Ready") }
                     return Note(line: "Ready · " + own.line, action: own.signedIn ? nil : own.page.map { .signIn($0) })

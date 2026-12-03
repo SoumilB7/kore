@@ -115,12 +115,15 @@ package struct GrantStore: Sendable {
     /// that device: Set up runs `allow` again, and the Mac's record and its SSH re-key stay tied
     /// to it. A device gone from the book lets the grant go back to unbound.
     @discardableResult
-    package func allow(_ name: String, control: GrantControl, socket: URL, known: (UUID) -> Bool = { _ in true }) throws -> Grant {
+    package func allow(_ name: String, control: GrantControl, socket: URL, known: (UUID) -> Bool = { _ in true }, now: Date = Date()) throws -> Grant {
         guard Grant.valid(name) else { throw GrantError.badName }
         let bound = load(name).flatMap { old in old.device.map { (device: $0, expires: old.expires) } }.flatMap { known($0.device) ? $0 : nil }
+        // An expired one gets a fresh window: the owner vouched again over SSH (its Mac's
+        // re-key needs an unexpired grant, `HostNet.rekeys`).
+        let expires = bound?.expires.map { Double($0) <= now.timeIntervalSince1970 ? Int(now.timeIntervalSince1970 + Grant.upgradeGrace) : $0 }
         let grant = Grant(
             name: name, socket: socket.path, secret: LinkProof.random(32), control: control,
-            created: Int(Date().timeIntervalSince1970), device: bound?.device, expires: bound?.expires)
+            created: Int(now.timeIntervalSince1970), device: bound?.device, expires: expires)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try HostPaths.privateFile(encoder.encode(grant), to: file(name))
@@ -138,4 +141,38 @@ package struct GrantStore: Sendable {
 package enum GrantError: Error, CustomStringConvertible {
     case badName
     package var description: String { "A grant's name is letters, digits and ._- (up to 64)." }
+}
+
+/// The owner's Macs whose KoreNet key was replaced here over SSH (`HostNet.rekey`), the last few:
+/// `kore-host facts` says the last day's, and the Mac's box line shows them. A rekey the owner
+/// didn't make (a stolen grant) is said where they look.
+package enum HostRekeys {
+    package struct Rekey: Codable, Equatable, Sendable {
+        package var name: String
+        package var grant: String
+        package var at: Int
+    }
+
+    static func file(_ paths: HostPaths) -> URL { paths.state.appendingPathComponent("rekeys.json") }
+
+    package static func note(_ name: String, grant: String, at now: Date, paths: HostPaths) {
+        var all = read(paths)
+        all.append(Rekey(name: name, grant: grant, at: Int(now.timeIntervalSince1970)))
+        guard let data = try? JSONEncoder().encode(Array(all.suffix(20))) else { return }
+        try? HostPaths.privateFile(data, to: file(paths))
+    }
+
+    package static func read(_ paths: HostPaths) -> [Rekey] {
+        (try? Data(contentsOf: file(paths))).flatMap { try? JSONDecoder().decode([Rekey].self, from: $0) } ?? []
+    }
+
+    /// The box line's words for the last `within` seconds' rekeys, newest first.
+    package static func lines(_ paths: HostPaths, now: Date = Date(), within: TimeInterval = 86400) -> [String] {
+        let time = DateFormatter()
+        time.dateFormat = "HH:mm"
+        time.timeZone = TimeZone(identifier: "UTC")
+        return read(paths).filter { now.timeIntervalSince1970 - Double($0.at) <= within }.reversed().map {
+            "\($0.name)'s key was replaced over SSH at \(time.string(from: Date(timeIntervalSince1970: Double($0.at)))) UTC"
+        }
+    }
 }

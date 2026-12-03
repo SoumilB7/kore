@@ -392,7 +392,10 @@ case "start":
     print(HostService.waitForDaemon(paths) ? "kore-host is running" : "kore-host is starting")
 case "facts":
     // Names only, never a value from inside a config: the Mac compares them with its own.
-    print(String(decoding: AgentFacts.read(home: home).json(), as: UTF8.self))
+    var facts = AgentFacts.read(home: home)
+    let rekeyed = HostRekeys.lines(paths)
+    facts.rekeyed = rekeyed.isEmpty ? nil : rekeyed
+    print(String(decoding: facts.json(), as: UTF8.self))
 case "uninstall":
     var lines = HostService.uninstall(home: home, paths: paths)
     if arguments.contains("--purge") { lines += HostService.purge(paths) }

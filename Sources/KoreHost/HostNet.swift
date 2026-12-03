@@ -899,10 +899,12 @@ package final class HostNet {
 
     /// Over SSH only: a Mac this book holds, with a new identity key (Kore 0.3.7 keeps it in a
     /// file and made a new one, never reading the Keychain's). The grant it came in on (`attach`
-    /// fills it in, so the secret never left this box) must be the one that Mac enrolled with:
-    /// the same trust as its first enroll, given by the SSH login that runs `attach`. An expired
-    /// grant counts (its Mac proves itself on it from then on). Only the key changes: its name,
-    /// abilities, owner and node keys stay. Anything else is refused as unknown.
+    /// fills it in, so the secret never left this box) must be the one that Mac enrolled with,
+    /// and unexpired: the same trust as its first enroll, given by the SSH login that runs
+    /// `attach`. An expired one never is (RC1, 2026-12-04: whoever read it on the box took the
+    /// Mac's place): Set up's `allow` gives it a fresh window. Only the key changes: its name,
+    /// abilities, owner and node keys stay; the journal and the owner's box line say it.
+    /// Anything else is refused as unknown.
     func rekey(_ hello: NetControl.Hello, _ known: DeviceRecord) -> NetSession.Stranger? {
         let id = known.id.uuidString.lowercased()
         guard let enroll = hello.enroll, let legacy = hello.legacyGrant, known.kind == .mac, enroll.kind ?? .mac == .mac else {
@@ -949,17 +951,19 @@ package final class HostNet {
                 }
                 if binds { HostJournal.audit("bind", ["device": id, "grant": legacy.name, "how": "rekey"]) }
                 HostJournal.audit("rekey", ["device": id, "grant": legacy.name, "route": "ssh"])
+                HostRekeys.note(record.name, grant: legacy.name, at: now, paths: host.paths)
                 return true
             }
         }
     }
 
-    /// The grants a Mac's SSH re-key may come in on: the one it enrolled with (expired too), or
-    /// an unexpired one issued again with no device yet, while no grant here is that Mac's
-    /// own. Another device's grant never is.
+    /// The grants a Mac's SSH re-key may come in on, unexpired only: the one it enrolled with, or
+    /// one issued again with no device yet, while no grant here is that Mac's own. Another
+    /// device's grant never is.
     nonisolated static func rekeys(_ grant: Grant, for device: UUID, among all: [Grant], at now: Date) -> Bool {
+        guard !grant.expired(at: now) else { return false }
         if let bound = grant.device { return bound == device }
-        return !grant.expired(at: now) && !all.contains { $0.device == device }
+        return !all.contains { $0.device == device }
     }
 
     /// Equal secrets, compared in constant time.

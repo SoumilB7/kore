@@ -550,10 +550,18 @@ struct HostUpgradeTests {
         #expect(net.closed == "bye unknown" && wrong.closed == "bye unknown" && silent.closed == "bye unknown")
         #expect(try rig.store.book.record(mac.id)?.identityKey == mac.key.publicKey)
         #expect(journal.audit("deny").contains { $0.contains("grant=desk") && $0.contains("rekey grant") })
-        // On its own grant, expired too (SSH vouches, as for its first enroll): the key is taken,
-        // nothing else of the record changes.
+        // On its own grant once expired: refused (RC1, 2026-12-04: whoever read that grant on the
+        // box took the Mac's place with it), in the journal.
         rig.clock.advance(Grant.upgradeGrace + 1)
-        let expired = try #require(grants.load("laptop"))
+        let stale = try #require(grants.load("laptop"))
+        let late = try rig.dialAttach(fresh, grant: stale, enroll: enroll)
+        try await late.until { late.closed != nil }
+        #expect(try late.closed == "bye unknown" && rig.store.book.record(mac.id)?.identityKey == mac.key.publicKey)
+        #expect(journal.audit("deny").contains { $0.contains("grant=laptop") && $0.contains("rekey grant") })
+        // Set up's `allow` (the owner, over SSH) gives it a fresh window: then the key is taken,
+        // nothing else of the record changes, and the owner's box line says it.
+        let expired = try grants.allow("laptop", control: .full, socket: rig.rig.paths.socket, now: rig.clock.now)
+        #expect(expired.device == mac.id && !expired.expired(at: rig.clock.now))
         let rekeyed = try rig.dialAttach(fresh, grant: expired, enroll: enroll)
         try await rekeyed.until { rekeyed.types.contains("snapshot") || rekeyed.closed != nil }
         #expect(rekeyed.up, "\(rekeyed.closed ?? "")")
@@ -564,6 +572,9 @@ struct HostUpgradeTests {
         #expect(after == before)
         #expect(journal.audit("rekey").contains { $0.contains(mac.id.uuidString.lowercased()) && $0.contains("grant=laptop") && $0.contains("route=ssh") })
         rekeyed.session.close("quit")
+        let said = HostRekeys.lines(rig.rig.paths, now: rig.clock.now)
+        #expect(said.count == 1 && said[0].hasPrefix("\(after.name)'s key was replaced over SSH at "), "\(said)")
+        #expect(HostRekeys.lines(rig.rig.paths, now: rig.clock.now.addingTimeInterval(86400 + 1)).isEmpty)
         // The old key no longer proves it, and the new one gets in with no enroll.
         let old = try rig.dialAttach(mac, grant: expired, enroll: nil)
         try await old.until { old.closed != nil }
