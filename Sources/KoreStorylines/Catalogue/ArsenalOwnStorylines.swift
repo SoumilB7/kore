@@ -92,7 +92,9 @@ final class ArsenalOwn: ChatStoryline {
             // No name another open chat has; format characters dropped.
             CastChat("b"),
             // Another chat in its window: Window's too (the owner, 2026-12-04).
-            KoreAs(["model", "{b}", "haiku"], a, "another chat in its window", expect: ["Model Haiku."]),
+            Expect("b on Haiku") { story in try AgentCast.of(story).chat("b").storyModel == "haiku" },
+            KoreAs(["model", "{b}", "verse"], a, "another chat in its window", expect: ["Model Verse."]),
+            Expect("b's composer has it") { story in try AgentCast.of(story).chat("b").storyModel == "verse" },
             KoreAs(["rename", "{b.title}"], a, "b's name", status: 1, says: "Another open chat is named that."),
             KoreAs(["rename", "Own\u{202E} test 2"], a, "a bidi override dropped", expect: ["Renamed."]),
             chat("the name without it") { $0.storyTitle == "Own test 2" },
