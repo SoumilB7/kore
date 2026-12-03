@@ -47,7 +47,10 @@ struct GuardLinuxSignatureTests {
             let swapped = max(0, u - inRAM)
             if oom == nil, u >= limit + box.swap { oom = t }
             let available = max(0, limit - inRAM)
-            let some = Double(u) > Double(limit) * 0.8 ? 30.0 : 0.5
+            // Reclaim stalls (PSI some) near the edge: a box past 90% of RAM or swapping, a cgroup
+            // past 85% of its limit. Below that, page cache gives way without stalling.
+            let edge = box.cgroup == nil ? 0.9 : 0.85
+            let some = Double(u) > Double(limit) * edge || swapped > 0 ? 30.0 : 0.5
             let full = swapped > 0 ? 15.0 : 0
             let psi = "some avg10=\(some) avg60=0 avg300=0 total=1\nfull avg10=\(full) avg60=0 avg300=0 total=1\n"
             if box.cgroup != nil {
@@ -104,32 +107,57 @@ struct GuardLinuxSignatureTests {
     }
 
     @Test func aFastRunawayInATight1GBCgroupIsStoppedBeforeTheKernelsOOM() throws {
-        // 600 MB a minute from 100 MB: the cgroup's OOM in about 90 s; the box's PSI idle.
+        // 600 MB a minute from 100 MB: the cgroup's OOM in about 90 s; the box's PSI idle, the
+        // cgroup's own showing the stall near its limit.
         let box = Box(ram: 0, swap: 0, cgroup: Self.gb)
         let r = try run(box, seconds: 300, used: runaway(from: 100 * Self.mb, perMinute: 600 * Self.mb))
         let oom = try #require(r.oom)
         let stop = try #require(r.extreme, "never stopped; OOM at \(oom) s")
-        #expect(stop < oom - 30, "stopped at \(stop) s, OOM at \(oom) s")
+        let notice = try #require(r.notice)
+        #expect(notice < stop && stop < oom - 4, "notice \(notice) s, stop \(stop) s, OOM \(oom) s")
     }
 
-    /// A heavy build that levels off with at least the stop window's room at its rate (3 min) is
-    /// never stopped; it may get the notice line. (One still growing that fast with less room left
-    /// is, by design: the kernel's OOM is then under 3 minutes away.)
+    /// A normal heavy build is never stopped (owner's want): it may get the notice line while
+    /// the projection says memory runs out, but a stop needs a real stall or the floor.
     @Test func aHeavyBuildThatLevelsOffIsNeverStopped() throws {
         let cases: [(String, Box, (Double) -> Int64)] = [
-            ("no swap: 250 MB/min to 70%", Box(ram: Self.mybox.ram, swap: 0),
-             levelsOff(from: 1_200 * Self.mb, to: Self.mybox.ram * 70 / 100, perMinute: 250 * Self.mb)),
+            ("no swap: 300 MB/min to 80% (a Swift build on mybox without swap)", Box(ram: Self.mybox.ram, swap: 0),
+             levelsOff(from: 1_200 * Self.mb, to: Self.mybox.ram * 80 / 100, perMinute: 300 * Self.mb)),
+            ("mybox: 300 MB/min to 80%", Self.mybox,
+             levelsOff(from: 1_200 * Self.mb, to: Self.mybox.ram * 80 / 100, perMinute: 300 * Self.mb)),
             ("mybox: 300 MB/min to 92% of RAM", Self.mybox,
              levelsOff(from: 1_500 * Self.mb, to: Self.mybox.ram * 92 / 100, perMinute: 300 * Self.mb)),
-            ("2 GB cgroup: 150 MB/min to 70%", Box(ram: 0, swap: 0, cgroup: 2 * Self.gb),
-             levelsOff(from: 600 * Self.mb, to: 2 * Self.gb * 70 / 100, perMinute: 150 * Self.mb)),
-            ("1 GB cgroup: 80 MB/min to 65%", Box(ram: 0, swap: 0, cgroup: Self.gb),
-             levelsOff(from: 200 * Self.mb, to: Self.gb * 65 / 100, perMinute: 80 * Self.mb)),
+            ("2 GB cgroup: 200 MB/min to 80%", Box(ram: 0, swap: 0, cgroup: 2 * Self.gb),
+             levelsOff(from: 600 * Self.mb, to: 2 * Self.gb * 80 / 100, perMinute: 200 * Self.mb)),
+            ("1 GB cgroup: 150 MB/min to 80%", Box(ram: 0, swap: 0, cgroup: Self.gb),
+             levelsOff(from: 200 * Self.mb, to: Self.gb * 80 / 100, perMinute: 150 * Self.mb)),
         ]
         for (name, box, used) in cases {
             let r = try run(box, seconds: 900, used: used)
             #expect(r.extreme == nil && r.oom == nil, "\(name): stopped at \(r.extreme ?? -1) s")
         }
+    }
+
+    @Test func aProjectionAloneOnlyGivesTheNotice() throws {
+        // The 300 MB/min build to 80% without swap: the projection says under 3 minutes at its
+        // peak, so the notice comes; no stall, memory left above the floor: no stop.
+        let r = try run(Box(ram: Self.mybox.ram, swap: 0), seconds: 900,
+                        used: levelsOff(from: 1_200 * Self.mb, to: Self.mybox.ram * 80 / 100, perMinute: 300 * Self.mb))
+        #expect(r.notice != nil && r.extreme == nil)
+    }
+
+    @Test func underTheFloorStillGoingIsAStopAtOnce() {
+        // No stall reported at all (PSI idle), memory left under the reserve and falling.
+        var sig = GuardSignature(GuardThresholds(ram: Self.gb))
+        var stoppedAt: Double?
+        for t in stride(from: 0.0, through: 120, by: 2) {
+            let left = max(0, 400 * Self.mb - Int64(t * 3) * Self.mb)
+            sig.add(GuardReading(at: t, pressure: 1, freePercent: 40, swapUsed: 0, compressed: 0, diskFree: 50 * Self.gb,
+                                 memoryLeft: left, swapTotal: 0))
+            if case .extreme = sig.verdict, stoppedAt == nil { stoppedAt = t }
+        }
+        let at = try? #require(stoppedAt)
+        #expect(at.map { $0 <= 114 } == true, "stopped at \(stoppedAt ?? -1)")  // the floor (64 MB) at 112 s
     }
 
     @Test func theCgroupsOwnPressureCounts() throws {
