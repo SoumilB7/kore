@@ -96,6 +96,8 @@ case "run":
     // Started from a chat's shell, the daemon would pass its agent pass to every terminal and
     // helper: dropped (each box chat's CLI gets its own).
     HostDaemon.dropInheritedAgentCredentials()
+    // Its memory (keys, grants) isn't readable by the user's other processes.
+    HostMemory.keepPrivate()
     if let problem = paths.runtimeProblem { fail("kore-host: \(problem)") }
     if HostLock.held(paths.lock) { fail("kore-host is already running\(runningPid()); this one stops here") }
     HostAskHook.install()

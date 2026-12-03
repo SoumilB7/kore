@@ -22,6 +22,25 @@ package enum HostMemory {
     /// Small pages only (Linux): a huge page an idle daemon touched once stays resident whole.
     package static func smallPages() { _ = kore_host_disable_thp() }
 
+    /// The daemon's keys, grants and every chat's state live in its memory: no other process of
+    /// the user (a chat's agent among them) may ptrace it or read its `/proc/<pid>/{environ,mem,
+    /// maps,fd}` (Linux `PR_SET_DUMPABLE` 0; it also makes no core file). What it starts is
+    /// dumpable again from its exec on, as before (RC1, Edge Cases link-security, 2026-12-04).
+    package static func keepPrivate() {
+        #if os(Linux)
+        if kore_set_dumpable(0) != 0 { HostJournal.note("not private", ["reason": String(cString: strerror(errno))]) }
+        #endif
+    }
+
+    /// Whether this process is dumpable (Linux; nil elsewhere).
+    package static var dumpable: Bool? {
+        #if os(Linux)
+        kore_dumpable() == 1
+        #else
+        nil
+        #endif
+    }
+
     /// Once, after what's running now has let go of its memory.
     package static func releaseSoon() {
         #if os(Linux)
