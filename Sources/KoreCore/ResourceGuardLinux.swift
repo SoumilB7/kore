@@ -13,6 +13,8 @@ import Musl
 ///   → 2 (warning), else 1. No PSI (old kernels): from free memory alone.
 /// - free: MemAvailable of MemTotal, or of the cgroup's memory.max when that's lower.
 /// - swap: SwapTotal − SwapFree; compressed: zswap isn't readable unprivileged, so 0.
+/// - memory left (the signature's room on Linux): MemAvailable + SwapFree, or the cgroup's
+///   max − current when lower; swap is fixed there, so the disk isn't its room.
 /// - processes: this user's, from /proc/<pid>/stat, status (VmRSS + VmSwap), io (write_bytes).
 public struct GuardLinux: Sendable {
     public let root: String
@@ -68,15 +70,21 @@ public struct GuardLinux: Sendable {
     public func reading(at: Double) -> GuardReading {
         let mem = text("proc/meminfo").map(Self.meminfo) ?? [:]
         let total = max(mem["MemTotal"] ?? 0, 1)
-        var free = Int(Double(mem["MemAvailable"] ?? total) / Double(total) * 100)
+        let available = mem["MemAvailable"] ?? total
+        var free = Int(Double(available) / Double(total) * 100)
+        // Memory left before OOM: what's available plus swap's room, or the cgroup's room.
+        var left = available + (mem["SwapFree"] ?? 0)
         if let cg = cgroup(), cg.max > 0, cg.max < total {
-            free = min(free, Int(Double(max(cg.max - cg.current, 0)) / Double(cg.max) * 100))
+            let room = max(cg.max - cg.current, 0)
+            free = min(free, Int(Double(room) / Double(cg.max) * 100))
+            left = min(left, room)
         }
         let pressure = text("proc/pressure/memory").flatMap(Self.pressure) ?? 1
-        let swap = max((mem["SwapTotal"] ?? 0) - (mem["SwapFree"] ?? 0), 0)
+        let swapTotal = mem["SwapTotal"] ?? 0
+        let swap = max(swapTotal - (mem["SwapFree"] ?? 0), 0)
         let disk = (try? FileManager.default.attributesOfFileSystem(forPath: root))?[.systemFreeSize] as? NSNumber
         return GuardReading(at: at, pressure: pressure, freePercent: free, swapUsed: swap, compressed: 0,
-                            diskFree: disk?.int64Value ?? Int64.max)
+                            diskFree: disk?.int64Value ?? Int64.max, memoryLeft: left, swapTotal: swapTotal)
     }
 
     // MARK: Processes

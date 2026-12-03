@@ -52,14 +52,23 @@ public struct GuardReading: Sendable, Equatable {
     public var compressed: Int64
     /// Free bytes on the volume swap lives on.
     public var diskFree: Int64
+    /// Linux: memory left before the OOM killer (MemAvailable + SwapFree, or the memory cgroup's
+    /// max − current when lower). Swap there is a fixed partition or file, not the disk's room,
+    /// so this is the room the signature measures. nil on the Mac.
+    public var memoryLeft: Int64?
+    /// Linux: the swap there is (SwapTotal; 0 without swap). nil on the Mac.
+    public var swapTotal: Int64?
 
-    public init(at: Double, pressure: Int, freePercent: Int, swapUsed: Int64, compressed: Int64, diskFree: Int64) {
+    public init(at: Double, pressure: Int, freePercent: Int, swapUsed: Int64, compressed: Int64, diskFree: Int64,
+                memoryLeft: Int64? = nil, swapTotal: Int64? = nil) {
         self.at = at
         self.pressure = pressure
         self.freePercent = freePercent
         self.swapUsed = swapUsed
         self.compressed = compressed
         self.diskFree = diskFree
+        self.memoryLeft = memoryLeft
+        self.swapTotal = swapTotal
     }
 
     /// Memory is short: the kernel says so, or under a fifth is free.
@@ -120,6 +129,10 @@ public struct GuardThresholds: Sendable, Equatable {
     public var confirm: Double = 10
     /// Swap past this and still growing is a thrash even with disk to spare.
     public var thrashSwap: Int64
+    /// Linux: memory kept back before the OOM killer acts, and swap this nearly full is a thrash
+    /// (of SwapTotal: a box's swap is fixed, often smaller than its RAM, or none).
+    public var memoryReserve: Int64
+    public var thrashSwapShare: Double = 0.9
     /// SIGTERM, then SIGKILL this long after for what's left.
     public var killGrace: Double = 3
 
@@ -128,6 +141,7 @@ public struct GuardThresholds: Sendable, Equatable {
         growthPerMinute = ram / 16
         culpritBytes = ram / 8
         thrashSwap = ram
+        memoryReserve = max(ram / 32, 64 << 20)
     }
 }
 
@@ -143,11 +157,15 @@ public struct GuardMargins: Sendable, Equatable, CustomStringConvertible {
     public var secondsLeft: Double?
     public var swapUsed: Int64
     public var diskFree: Int64
+    /// Linux: memory left before OOM, and the swap there is (growth above is that memory's loss).
+    public var memoryLeft: Int64? = nil
+    public var swapTotal: Int64? = nil
 
     public var description: String {
         let gb = { (b: Int64) in String(format: "%.2f", Double(b) / 1_073_741_824) }
         return "pressured=\(Int(pressuredFor))s growth=\(gb(growthPerMinute))GB/min recent=\(gb(recentPerMinute))GB/min "
             + "left=\(secondsLeft.map { "\(Int($0))s" } ?? "-") swap=\(gb(swapUsed))GB disk=\(gb(diskFree))GB"
+            + (memoryLeft.map { " memoryLeft=\(gb($0))GB swapTotal=\(gb(swapTotal ?? 0))GB" } ?? "")
     }
 }
 
@@ -196,6 +214,19 @@ public struct GuardSignature: Sendable {
         // The window: the reading nearest `window` seconds back; there must be one that old.
         guard let then = readings.last(where: { $0.at <= now.at - t.window + 2 }), now.at - then.at >= t.window - 2 else { return nil }
         let recentFrom = readings.last(where: { $0.at <= now.at - t.window / 3 + 1 }) ?? then
+        // Linux: memory left before OOM, and how fast it goes.
+        if let left = now.memoryLeft, let leftThen = then.memoryLeft {
+            func perMinute(_ a: GuardReading, _ b: GuardReading) -> Int64 {
+                guard b.at > a.at, let x = a.memoryLeft, let y = b.memoryLeft else { return 0 }
+                return Int64(Double(x - y) * 60 / (b.at - a.at))
+            }
+            let using = Double(leftThen - left) / (now.at - then.at)
+            return GuardMargins(
+                pressuredFor: pressuredSince.map { now.at - $0 } ?? 0, growthPerMinute: perMinute(then, now),
+                recentPerMinute: perMinute(recentFrom, now),
+                secondsLeft: using > 0 ? max(0, Double(left - t.memoryReserve) / using) : nil, swapUsed: now.swapUsed,
+                diskFree: now.diskFree, memoryLeft: left, swapTotal: now.swapTotal)
+        }
         func perMinute(_ a: GuardReading, _ b: GuardReading) -> Int64 {
             let seconds = b.at - a.at
             guard seconds > 0 else { return 0 }
@@ -228,7 +259,10 @@ public struct GuardSignature: Sendable {
         let t = thresholds
         guard m.pressuredFor >= t.sustain, m.growthPerMinute >= t.growthPerMinute, m.recentPerMinute >= t.growthPerMinute / 2 else { return .calm }
         if let left = m.secondsLeft, left < t.stopWithin { return .extreme(m) }
-        if m.swapUsed > t.thrashSwap { return .extreme(m) }
+        if let total = m.swapTotal {
+            // Linux: swap nearly full (none at all: memory left alone says it).
+            if total > 0, Double(m.swapUsed) >= Double(total) * t.thrashSwapShare { return .extreme(m) }
+        } else if m.swapUsed > t.thrashSwap { return .extreme(m) }
         if let left = m.secondsLeft, left < t.noticeWithin { return .notice(m) }
         return .calm
     }
