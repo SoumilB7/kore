@@ -618,7 +618,7 @@ struct TabBar: View {
             group: group, members: workspace.members(of: chip.id), width: strip.chipWidths[k],
             dotOnly: open && strip.label != .name, height: tabHeight,
             fold: { withAnimation(reduceMotion ? nil : Motion.fade) { workspace.toggleFold(chip.id) } },
-            edit: { workspace.editGroup(chip.id, naming: false) }
+            edit: { workspace.editGroup(chip.id) }
         )
         .offset(x: chipShift(k, strip, layout))
         .zIndex(moving ? 1 : 0)

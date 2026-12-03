@@ -270,6 +270,7 @@ struct DevicesPopup: View {
                     .font(Theme.Net.name)
                     .foregroundStyle(Theme.text)
                     .focused($renameFocused)
+                    .selectsName(row.name, focused: renameFocused)
                     .frame(width: Size.Net.renameWidth)
                     .onSubmit {
                         devices.rename(row, to: draft.value)

@@ -848,6 +848,11 @@ private struct InlineNameField: View {
     @StateObject private var name = Local("")
     @StateObject private var done = Held(false)
     @FocusState private var focused: Bool
+
+    /// The name being renamed, as it was: none for a new file or folder.
+    private var renamed: String {
+        if case .rename(let path) = store.edit { (path as NSString).lastPathComponent } else { "" }
+    }
     @Environment(\.undoManager) private var undoManager
 
     private var folder: String {
@@ -871,6 +876,7 @@ private struct InlineNameField: View {
         TextField("", text: $name.value)
             .textFieldStyle(.plain)
             .storyID(StoryID.Explorer.namefield)
+            .selectsName(renamed, focused: focused, stem: !row.isFolder)
             .font(Chrome.body)
             .foregroundStyle(Theme.text)
             .focused($focused)

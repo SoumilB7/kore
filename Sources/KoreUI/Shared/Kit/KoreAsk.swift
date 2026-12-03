@@ -447,6 +447,7 @@ private struct AskOverlay: View {
                           prompt: Text(question.fieldPrompt).foregroundStyle(Theme.tertiary))
                     .focused($fieldFocused)
                     .fieldWell(focused: fieldFocused)
+                    .selectsName(question.field ?? "", focused: fieldFocused)
                     .onAppear { fieldFocused = true }
                     .accessibilityLabel(Text(question.fieldPrompt))
                     .storyID(StoryID.Ask.field)

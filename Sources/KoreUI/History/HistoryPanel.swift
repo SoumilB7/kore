@@ -489,6 +489,7 @@ private struct HistoryRow: View {
                 .textFieldStyle(.plain)
                 .font(Chrome.body)
                 .focused($fieldFocused)
+                .selectsName(session.title, focused: fieldFocused)
                 .onSubmit { finish(draft.value) }
                 .onKeyPress(.escape) {
                     finish(nil)

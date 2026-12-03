@@ -154,11 +154,13 @@ extension TabGroups {
     }
 }
 
-/// A group's popup, open: which group, and whether its name field takes the keys (a group just
-/// made opens it to be named; a right-click on the chip, to be changed).
+/// A group's popup, open: which group, and whether its name field takes the keys, its name chosen
+/// (a group just made, to be named; a right-click on the chip, to rename it by typing).
 package struct TabGroupEdit: Equatable, Hashable {
     package let id: UUID
     package let naming: Bool
+    /// The group's name as the popup opened: chosen in its field, so typing replaces it.
+    package var named = ""
 }
 
 // MARK: - The workspace's group edits
@@ -167,7 +169,9 @@ extension Workspace {
     /// Opens the group's popup.
     package func editGroup(_ id: UUID, naming: Bool = true) {
         guard tabGroups.group(id) != nil else { return }
-        groupEdit = TabGroupEdit(id: id, naming: naming)
+        // Already open so: the same popup, its name as it opened.
+        if let open = groupEdit, open.id == id, open.naming == naming { return }
+        groupEdit = TabGroupEdit(id: id, naming: naming, named: tabGroups.group(id)?.name ?? "")
     }
 
     /// The tabs the strip shows: a folded group's tabs aren't, but the open tab, while it's one

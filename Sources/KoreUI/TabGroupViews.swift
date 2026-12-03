@@ -131,6 +131,7 @@ struct TabGroupPopup: View {
                         .strokeBorder(naming ? Theme.accentLine : Theme.border, lineWidth: Stroke.hairline)
                 }
                 .focused($naming)
+                .selectsName(edit.named, focused: naming)
                 .onSubmit(close)
                 .onExitCommand(perform: close)
                 .onChange(of: name.value) { _, value in workspace.rename(group: edit.id, to: value) }
