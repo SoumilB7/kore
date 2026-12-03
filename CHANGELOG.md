@@ -91,6 +91,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 - What lands on this Mac from a box is quarantined (macOS checks it before it opens as an app or a
   script); a copy brings no link leading out of it and no special files; a box reads served files
   without following a link swapped in. The phone decodes thumbnails at their shown size.
+- A chat copied or moved from History, with its tab closed, keeps its model, effort and mode.
 
 ## [0.3.11] - 2026-12-02
 
