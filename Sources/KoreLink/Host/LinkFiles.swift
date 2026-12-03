@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import KoreCore
 import KoreUI
 import LinkProtocol
 import src
@@ -10,9 +11,9 @@ import UniformTypeIdentifiers
 @MainActor
 enum LinkFiles {
     /// The most `blob.get` serves of one file, and how much each `blob.chunk` carries.
-    static let fullMax = 12 * 1024 * 1024
+    nonisolated static let fullMax = 12 * 1024 * 1024
     static let piece = 512 * 1024
-    static let thumbSide = 320
+    nonisolated static let thumbSide = 320
 
     /// An upload saved as an attachment: images as a PNG, as pasted images are; other files under
     /// their own name, renamed when their bytes don't match what the name says.
@@ -39,38 +40,55 @@ enum LinkFiles {
 
     /// An attachment named by `ref` in `chat`'s transcript, as `variant`: a JPEG thumbnail of an
     /// image, or the file's bytes. Only refs the transcript holds can be read.
-    static func read(_ chat: Chat, ref: String, variant: LinkMessage.Variant) -> Result<(mime: String, data: Data), LinkUploads.Failure> {
+    /// The ref is found on the main actor; the file is read and a thumbnail made on Kore's I/O
+    /// queue (`FileBytes.off`), never here.
+    static func read(_ chat: Chat, ref: String, variant: LinkMessage.Variant) async -> Result<(mime: String, data: Data), LinkUploads.Failure> {
         let parts = ref.split(separator: "/")
         guard parts.count == 2, let index = Int(parts[1]),
             let entry = chat.transcript.entries.first(where: { $0.id.uuidString == parts[0] }),
             chat.transcript.linkAttachments(entry).indices.contains(index)
         else { return .failure(.init(.deniedRef, "That isn't an attachment in this chat.")) }
         let attachment = chat.transcript.linkAttachments(entry)[index]
-        let bytes: Data?
-        if let url = attachment.linkURL {
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size <= fullMax || variant == .thumb else { return .failure(.init(.tooLarge, "The file is too large to send.")) }
-            bytes = try? Data(contentsOf: url, options: .mappedIfSafe)
+        let (url, data, image) = (attachment.linkURL, attachment.linkImageData, attachment.linkKind == .image)
+        return await FileBytes.off { load(url: url, data: data, image: image, variant: variant) }
+    }
+
+    /// Blocking: the file read no further than the answer can use (a thumbnail's picture up to
+    /// `FileCap.image`, else `fullMax`), by the opened file's own size (a link's target's).
+    nonisolated static func load(url: URL?, data: Data?, image: Bool, variant: LinkMessage.Variant) -> Result<(mime: String, data: Data), LinkUploads.Failure> {
+        let bytes: Data
+        if let url {
+            switch FileBytes.whole(url, cap: variant == .thumb ? FileCap.image : fullMax) {
+            case .success(let read): bytes = read
+            case .failure(.tooLarge):
+                return .failure(variant == .thumb ? .init(.badType, "No thumbnail for that file.") : .init(.tooLarge, "The file is too large to send."))
+            case .failure: return .failure(.init(.goneBlob, "The file is gone."))
+            }
+        } else if let data {
+            bytes = data
         } else {
-            bytes = attachment.linkImageData
+            return .failure(.init(.goneBlob, "The file is gone."))
         }
-        guard let bytes else { return .failure(.init(.goneBlob, "The file is gone.")) }
         switch variant {
         case .thumb:
-            guard attachment.linkKind == .image, let thumb = thumbnail(bytes) else { return .failure(.init(.badType, "No thumbnail for that file.")) }
+            guard image, let thumb = thumbnail(bytes) else { return .failure(.init(.badType, "No thumbnail for that file.")) }
             return .success(("image/jpeg", thumb))
         case .full, .unknown:
             guard bytes.count <= fullMax else { return .failure(.init(.tooLarge, "The file is too large to send.")) }
-            let ext = attachment.linkURL?.pathExtension ?? ""
             let mime =
-                UTType(filenameExtension: ext)?.preferredMIMEType
+                UTType(filenameExtension: url?.pathExtension ?? "")?.preferredMIMEType
                 ?? (LinkUploads.sniff(bytes) == .image ? "image/png" : "application/octet-stream")
             return .success((mime, bytes))
         }
     }
 
-    static func thumbnail(_ data: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    /// A picture past `FileCap.thumbPixels` isn't decoded.
+    nonisolated static func thumbnail(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            width * height <= FileCap.thumbPixels
+        else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: thumbSide,
             kCGImageSourceCreateThumbnailWithTransform: true,

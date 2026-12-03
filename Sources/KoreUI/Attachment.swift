@@ -3,6 +3,7 @@ import AppKit
 import HostClient
 import ImageIO
 import KoreCore
+import Observation
 import UniformTypeIdentifiers
 import src
 
@@ -54,6 +55,9 @@ extension Attachment {
     /// kept for as long as its chat is open); made on first use.
     var thumbnail: NSImage? { pictures?.preview?.image }
 
+    /// The chip's picture, made now if it isn't yet (it's made off the main actor).
+    func readyThumbnail() async -> NSImage? { await pictures?.preview?.ready() }
+
     /// The chip shows a picture (a thumbnail, or a poster once made), for storylines.
     @MainActor package var showsPicture: Bool { thumbnail != nil || poster?.image != nil }
 
@@ -61,32 +65,58 @@ extension Attachment {
     /// Decoded each time it's asked for, and not kept.
     var image: NSImage? {
         guard kind == .image else { return nil }
-        return url.flatMap(NSImage.init(contentsOf:)) ?? imageData.flatMap(NSImage.init(data:))
+        // A file past `FileCap.image` isn't read.
+        if let url, let image = FileBytes.read(url, cap: FileCap.image).flatMap(NSImage.init(data:)) { return image }
+        return imageData.flatMap(NSImage.init(data:))
     }
 }
 
-/// A chip-sized picture made once, on first use, from an image source.
-final class Thumbnail: @unchecked Sendable {
+/// A chip-sized picture made once, from an image source, on Kore's I/O queue: the first ask
+/// starts it and the chip shows it when it's made (a decode in the chip's own view update, under
+/// memory pressure, held the main thread for seconds after a paste).
+@Observable final class Thumbnail: @unchecked Sendable {
     /// Big enough for the chip (44 pt) on a 2× screen at up to 2× zoom.
     static let maxPixels = 176
 
-    private let lock = NSLock()
-    private var source: (() -> CGImageSource?)?
+    @ObservationIgnored private let lock = NSLock()
+    @ObservationIgnored private var source: (@Sendable () -> CGImageSource?)?
+    @ObservationIgnored private var making: Task<NSImage?, Never>?
+    /// Set on the main actor once made.
     private var made: NSImage?
 
-    init(_ source: @escaping () -> CGImageSource?) { self.source = source }
+    init(_ source: @escaping @Sendable () -> CGImageSource?) { self.source = source }
 
+    /// The picture once it's made; nil until then (asking starts it).
     var image: NSImage? {
+        let current = made
+        if current == nil { start() }
+        return current
+    }
+
+    /// The picture, made if it isn't yet (tests, and a viewer that needs it now).
+    func ready() async -> NSImage? { await start().value }
+
+    @discardableResult private func start() -> Task<NSImage?, Never> {
         lock.withLock {
-            if let make = source {
-                source = nil
-                made = make().flatMap(Self.thumbnail)
+            if let making { return making }
+            let make = source
+            source = nil
+            let task = Task { [weak self] () -> NSImage? in
+                let image = await FileBytes.off { LoadedImage(make?().flatMap(Thumbnail.thumbnail)) }.image
+                await MainActor.run { self?.made = image }
+                return image
             }
-            return made
+            making = task
+            return task
         }
     }
 
+    /// A picture past `FileCap.thumbPixels` isn't decoded.
     static func thumbnail(_ source: CGImageSource) -> NSImage? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            width * height <= FileCap.thumbPixels
+        else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels, kCGImageSourceShouldCacheImmediately: true,
@@ -135,7 +165,7 @@ final class Thumbnail: @unchecked Sendable {
 
     private nonisolated static func drawn(_ url: URL) -> Frame? {
         autoreleasepool {
-            guard let data = try? Data(contentsOf: url), let image = NSImage(data: data),
+            guard let data = FileBytes.read(url, cap: FileCap.text), let image = NSImage(data: data),
                 image.size.width > 0, image.size.height > 0
             else { return nil }
             let scale = CGFloat(Thumbnail.maxPixels) / max(image.size.width, image.size.height)
@@ -157,16 +187,35 @@ final class Thumbnail: @unchecked Sendable {
 extension Attachments {
     // MARK: Sources
 
-    /// Files copied in Finder, else a copied image (a screenshot, or one from a browser, Slack,
-    /// Preview or Photos); nil means "paste as text".
-    @MainActor static func fromPasteboard(_ pasteboard: NSPasteboard) -> [URL]? {
+    /// What a paste brings: files copied in Finder, or a copied image's bytes (a screenshot, or
+    /// one from a browser, Slack, Preview or Photos), saved off the main actor (`urls`).
+    enum Pasted: Sendable {
+        case files([URL])
+        case image(Data)
+
+        /// The files to attach: an image saved first, on Kore's I/O queue.
+        func urls() async -> [URL]? {
+            switch self {
+            case .files(let urls): urls
+            case .image(let data): await FileBytes.off { Attachments.saveImage(data) }.map { [$0] }
+            }
+        }
+    }
+
+    /// What the pasteboard holds to attach; nil means "paste as text". Reads the pasteboard only:
+    /// no decoding, no writing.
+    @MainActor static func pasted(_ pasteboard: NSPasteboard) -> Pasted? {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
-            return urls
+            return .files(urls)
         }
-        guard !isText(pasteboard.string(forType: .string)), let data = imageData(pasteboard), let url = saveImage(data)
-        else { return nil }
-        return [url]
+        guard !isText(pasteboard.string(forType: .string)), let data = imageData(pasteboard) else { return nil }
+        return .image(data)
+    }
+
+    /// Files copied in Finder, else a copied image saved as a file; nil means "paste as text".
+    @MainActor static func fromPasteboard(_ pasteboard: NSPasteboard) async -> [URL]? {
+        await pasted(pasteboard)?.urls()
     }
 
     /// The image on a pasteboard, in the first of its types an image can be read from (PNG,
@@ -208,9 +257,11 @@ extension Attachments {
         }
     }
 
-    /// Pasted/dropped image data as a PNG file (Codex takes images by path).
+    /// Pasted/dropped image data as a PNG file (Codex takes images by path): a PNG as it came,
+    /// anything else decoded and encoded once. Blocking: off the main actor.
     static func saveImage(_ data: Data) -> URL? {
-        guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return nil }
+        let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        guard let png = isPNG ? data : NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return nil }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Kore", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("Image \(UUID().uuidString.prefix(6)).png")

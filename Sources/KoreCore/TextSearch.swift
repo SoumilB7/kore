@@ -55,7 +55,7 @@ public enum TextSearch {
         case builtin
     }
 
-    public static let maxFileSize = 5 * 1024 * 1024
+    public static let maxFileSize = FileCap.text
     /// Longest line text a hit carries, in UTF-16 units.
     public static let preview = 300
     /// How much of the line before the first match a cut preview keeps.

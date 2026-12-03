@@ -468,8 +468,11 @@ struct ComposerView: View {
             paste(draft, into: chat)
             return nil
         }
-        guard let urls = Attachments.fromPasteboard(board) else { return event }
-        chat.attach(urls)
+        // The pasteboard is read here; an image is saved off the main actor, then attached.
+        guard let pasted = Attachments.pasted(board) else { return event }
+        Task { @MainActor in
+            if let urls = await pasted.urls() { chat.attach(urls) }
+        }
         return nil
     }
 

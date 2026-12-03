@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import KoreCore
 import src
 import SwiftUI
 import UniformTypeIdentifiers
@@ -92,7 +93,11 @@ final class ImageEditor: Identifiable {
 
     /// 100% is one image pixel per point, as in VS Code; `@2x` and `@3x` files are drawn at
     /// their scale.
+    /// A file past `FileCap.image` isn't read (nil); a picture past `maxPixels` is decoded at
+    /// most `fitPixels` a side, shown at its own size.
     nonisolated static func load(_ url: URL) -> NSImage? {
+        guard let bytes = FileBytes.size(url), bytes <= FileCap.image else { return nil }
+        if let large = ImageRead.downsampled(url, over: maxPixels, to: fitPixels) { return large }
         guard let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 else { return nil }
         guard let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return image }
         let name = url.deletingPathExtension().lastPathComponent
@@ -100,6 +105,10 @@ final class ImageEditor: Identifiable {
         image.size = NSSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
         return image
     }
+
+    /// Pixels decoded whole for the viewer (256 MB as RGBA).
+    nonisolated static let maxPixels = 64_000_000
+    nonisolated static let fitPixels = 8192
 
     func undo() { if !strokes.isEmpty { strokes.removeLast() } }
     func clear() { strokes.removeAll() }

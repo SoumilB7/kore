@@ -85,9 +85,18 @@ private struct NotebookView: View {
         }
         let url = file.url
         do {
+            let read = await FileBytes.off { FileBytes.whole(url, cap: Limit.jsonBytes) }
+            let data: Data
+            switch read {
+            case .success(let bytes): data = bytes
+            // It grew past the limit since it was looked at.
+            case .failure(.tooLarge):
+                loaded.value = .tooLarge
+                return
+            case .failure: throw CocoaError(.fileReadUnknown)
+            }
             let (notebook, bytes) = try await Task.detached(priority: .userInitiated) { () throws -> (Notebook, Data) in
-                let data = try Data(contentsOf: url)
-                return (try Notebook(data: data), data)
+                (try Notebook(data: data), data)
             }.value
             let editor: NotebookEditor
             if let kept = state.editor {
@@ -113,7 +122,14 @@ private struct NotebookView: View {
         guard let document = context.document, document.box == nil else { return }
         editor.document = document
         if let bytes { document.attachNotebook(editor, read: bytes) } else if document.notebook !== editor {
-            document.attachNotebook(editor, read: (try? Data(contentsOf: document.url)) ?? Data())
+            // A kept notebook back in its tab: the disk's hash, read off the main actor.
+            let url = document.url
+            Task { @MainActor in
+                let hash = await FileBytes.off { FileBytes.sha256(url) }
+                document.attachNotebook(editor, hash: hash)
+                document.notebookEdited()
+            }
+            return
         }
         document.notebookEdited()
     }

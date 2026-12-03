@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import src
 import UniformTypeIdentifiers
 
@@ -47,7 +48,7 @@ struct DraftClipboard: Codable, Equatable {
             if attachment.kind == .image, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                 size <= Self.maxImageBytes
             {
-                image = try? Data(contentsOf: url)
+                image = FileBytes.read(url, cap: Self.maxImageBytes)
             }
             return File(path: url.path, name: attachment.name, image: image)
         }

@@ -651,7 +651,8 @@ class NodeClient(
     }
 
     /** An attachment's bytes (`variant` thumb or full) for a ref in [chatId]'s transcript; null when refused. */
-    suspend fun blobGet(chatId: String, ref: String, variant: String = "thumb"): ByteArray? {
+    /** At most [max] bytes: a device saying more is refused before any piece is kept past it. */
+    suspend fun blobGet(chatId: String, ref: String, variant: String = "thumb", max: Int = BLOB_MAX): ByteArray? {
         val out = java.io.ByteArrayOutputStream()
         while (true) {
             val link = session ?: return null
@@ -662,10 +663,13 @@ class NodeClient(
             link.send(Control.blobGet(id, chatId, ref, variant, out.size()).bytes())
             val m = withTimeoutOrNull(20_000) { answer.await() } ?: run { answer.cancel(); return null }
             if (m.str("t") != "blob.chunk") return null
+            val claimed = m["total"]?.jsonPrimitive?.intOrNull ?: 0
+            if (claimed > max) return null
             val data = Base64.getDecoder().decode(m.str("data") ?: "")
             if (data.isEmpty() && out.size() == 0 && (m["total"]?.jsonPrimitive?.intOrNull ?: 0) > 0) return null
             out.write(data)
             val total = m["total"]?.jsonPrimitive?.intOrNull ?: return null
+            if (total < 0 || total > max || out.size() > max) return null
             if (out.size() >= total || data.isEmpty()) return out.toByteArray()
         }
     }
@@ -800,6 +804,8 @@ class NodeClient(
     }
 
     companion object {
+        /** The most a `blob.get` brings: a Mac or box sends a file of at most 12 MB. */
+        const val BLOB_MAX = 12 * 1024 * 1024
         const val QUIET_MS = 15_000L
         /** Characters of the log per `logs.chunk`. */
         const val LOG_PIECE = 32 * 1024

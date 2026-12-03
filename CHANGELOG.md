@@ -30,6 +30,18 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   closes with no work done, or just before Kore continues it after a compaction.
 - Codex chats' short ids are unique: chats started close together no longer share one, and an
   older id that matches several chats is refused with each one listed.
+- A file bigger than its kind allows is never read into memory whole: text over 5 MB opens to its
+  "too large" view, and Open Anyway shows up to its first 16 MB, read-only (it stops where binary
+  starts, or at a line past 10 KB). Pictures over 64 MB, PDFs over
+  256 MB, and attachments past their limits aren't read; a picture over 100 megapixels gets no
+  thumbnail. Files are read, and their lines found, off the main thread, so opening, reloading or
+  saving one never stalls the window; a pasted screenshot is saved and thumbnailed off it too. A FIFO, device or socket is refused instead of hanging, and a link's size is its
+  target's.
+- A turn's git snapshot leaves out untracked files over 10 MB, and git's output and file hashes
+  are bounded or streamed.
+- What lands on this Mac from a box is quarantined (macOS checks it before it opens as an app or a
+  script); a copy brings no link leading out of it and no special files; a box reads served files
+  without following a link swapped in. The phone decodes thumbnails at their shown size.
 
 ## [0.3.11] - 2026-12-02
 

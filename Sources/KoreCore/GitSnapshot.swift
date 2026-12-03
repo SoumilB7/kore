@@ -28,7 +28,10 @@ public struct GitSnapshot: Sendable {
         try? FileManager.default.copyItem(at: realIndex, to: index)
 
         let env = ["GIT_INDEX_FILE": index.path]
-        guard let add = await Git.run(["add", "-A", "--", "."], in: folder, env: env), add.status == 0,
+        // Untracked files past `FileCap.snapshot` stay out: git would copy each into the repo's
+        // objects at every turn (a model's weights, a dataset).
+        let excluded = await largeUntracked(folder, env: env).map { ":(exclude,literal)\($0)" }
+        guard let add = await Git.run(["add", "-A", "--", "."] + excluded, in: folder, env: env), add.status == 0,
             let write = await Git.run(["write-tree"], in: folder, env: env), write.status == 0
         else {
             // The repo may have moved or gone: ask again next time.
@@ -38,6 +41,18 @@ public struct GitSnapshot: Sendable {
         let tree = write.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !tree.isEmpty else { return nil }
         return GitSnapshot(root: root, scope: scope, tree: tree)
+    }
+
+    /// The untracked, unignored files under `folder` past `FileCap.snapshot`, relative to it:
+    /// sizes from their metadata, never their bytes.
+    static func largeUntracked(_ folder: URL, env: [String: String]) async -> [String] {
+        guard let listed = await Git.data(["ls-files", "-o", "--exclude-standard", "-z", "--", "."], in: folder, env: env), listed.status == 0
+        else { return [] }
+        return listed.output.split(separator: 0).compactMap { raw in
+            let path = String(decoding: raw, as: UTF8.self)
+            guard let size = FileBytes.size(folder.appendingPathComponent(path)), size > Int64(FileCap.snapshot) else { return nil }
+            return path
+        }
     }
 
     /// Where a folder's repository is (its top level, the folder's path in it, its index), asked

@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 
 // File renderers (phase 10). Values from phase-10-files-search-fork/look.md §2 and its tokens.
@@ -60,7 +61,7 @@ enum Limit {
     static let csvBytes = 50 * 1024 * 1024
     static let jsonBytes = 20 * 1024 * 1024
     /// Everything else (phase 09's editor limit).
-    static let renderBytes = 5 * 1024 * 1024
+    static let renderBytes = FileCap.text
 }
 
 extension Motion {

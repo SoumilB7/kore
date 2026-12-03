@@ -70,8 +70,14 @@ final class FileDocument: Identifiable {
 
     @ObservationIgnored let storage = NSTextStorage()
     @ObservationIgnored private var saved = ""
-    /// Exact source bytes catch external edits even when size and modification date match.
-    @ObservationIgnored private var savedBytes: Data?
+    /// The source's SHA-256 as last read or written: an external edit is caught even when size and
+    /// modification date match, without holding the bytes (the disk's is hashed off the main actor).
+    @ObservationIgnored private var savedHash: String?
+    /// The disk read in flight (`load`, `reloadInPlace`, `openAnyway`): never on the main actor.
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var readGeneration = 0
+    /// Bumps with each edit: a reload read meanwhile doesn't replace them.
+    @ObservationIgnored private var editsRevision = 0
     @ObservationIgnored private var savedLineEnding = TextFile.LineEnding.lf
     @ObservationIgnored private let autoSave: FileAutoSave
     @ObservationIgnored private var autoSaveTask: Task<Void, Never>?
@@ -161,10 +167,14 @@ final class FileDocument: Identifiable {
     func moved(to url: URL) {
         cancelAutoSave()
         self.url = url
-        // A rename changes the path, not the source the edits were based on.
-        if let savedBytes, let bytes = try? Data(contentsOf: url), bytes == savedBytes {
-            file.stamp = TextFile.Stamp.of(url)
-            diskStamp = file.stamp
+        // A rename changes the path, not the source the edits were based on (hashed off the main actor).
+        if let savedHash {
+            Task { [weak self] in
+                let same = await FileBytes.off { FileBytes.sha256(url) == savedHash }
+                guard let self, same, self.url == url else { return }
+                self.file.stamp = TextFile.Stamp.of(url)
+                self.diskStamp = self.file.stamp
+            }
         }
         let language = Language.of(url)
         if language != self.language {
@@ -175,22 +185,50 @@ final class FileDocument: Identifiable {
     }
 
     func loadIfNeeded() {
-        guard !loaded else { return }
+        guard !loaded, reading == nil else { return }
         load()
     }
 
-    func load() {
-        if box != nil { return loadFromBox() }
+    /// Reads the file off the main actor (up to the edit limit; past it, its size only) and shows
+    /// it when read: the tab is blank meanwhile. The task, for a caller that waits for it.
+    @discardableResult func load() -> Task<Void, Never> {
+        if box != nil {
+            loadFromBox()
+            return Task {}
+        }
         cancelAutoSave()
-        loaded = true
-        // One read: the text and the bytes an auto-save compares the disk with.
-        (file, savedBytes) = TextFile.readWithBytes(url)
-        diskStamp = file.stamp
-        notice = nil
-        if case .text(let text) = file.content {
-            setText(text)
+        return read { document, file, hash, starts in
+            document.loaded = true
+            document.file = file
+            document.savedHash = hash
+            document.diskStamp = file.stamp
+            document.notice = nil
+            if case .text(let text) = file.content { document.setText(text, starts: starts) }
         }
     }
+
+    /// The file, its hash and its text's line starts, worked out off the main actor, then `apply`
+    /// on them unless another read started meanwhile.
+    private func read(_ apply: @escaping @MainActor (FileDocument, TextFile, String?, [Int]?) -> Void) -> Task<Void, Never> {
+        readGeneration &+= 1
+        let generation = readGeneration
+        let url = url
+        let task = Task { [weak self] in
+            let (file, hash, starts) = await FileBytes.off { () -> (TextFile, String?, [Int]?) in
+                let (file, bytes) = TextFile.readWithBytes(url)
+                guard case .text(let text) = file.content else { return (file, bytes.map(FileRestore.sha256), nil) }
+                return (file, bytes.map(FileRestore.sha256), LineIndex.starts(of: text as NSString))
+            }
+            guard let self, self.readGeneration == generation else { return }
+            self.reading = nil
+            apply(self, file, hash, starts)
+        }
+        reading = task
+        return task
+    }
+
+    /// The read in flight, for tests and storylines that wait for it.
+    var pendingRead: Task<Void, Never>? { reading }
 
     /// The box file moved (renamed or moved in the explorer): its path there and its stand-in.
     func boxMoved(to path: String, standIn: URL) {
@@ -345,6 +383,8 @@ final class FileDocument: Identifiable {
         let file = folder.appendingPathComponent(url.lastPathComponent)
         do {
             try data.write(to: file, options: .atomic)
+            // A box's bytes, marked as come from elsewhere (`BoxLanding`).
+            BoxLanding.quarantine(file.path)
             if preview != file { preview = file }
         } catch {}
     }
@@ -413,25 +453,74 @@ final class FileDocument: Identifiable {
         }
     }
 
-    /// Opens a file over the size limit as plain, read-only text.
-    func openAnyway() {
-        guard box == nil, case .tooLarge = file.content, let data = try? Data(contentsOf: url) else { return }
-        readOnly = true
-        language = .plain
-        wrap = false
-        file.content = .text(String(decoding: data, as: UTF8.self))
-        if case .text(let text) = file.content { setText(text) }
+    /// Opens a file over the size limit as plain, read-only text: up to `FileCap.readOnlyText` of
+    /// its start (no further than `showable` lays out at once), read off the main actor; a longer
+    /// file shows its start, and says so.
+    @discardableResult func openAnyway() -> Task<Void, Never> {
+        let url = url
+        return Task { [weak self] in
+            if let pending = self?.reading { await pending.value }
+            guard let self, self.box == nil, case .tooLarge(let size) = self.file.content else { return }
+            let head = await FileBytes.off { () -> (Int, String, [Int])? in
+                guard let shown = FileBytes.head(url, FileCap.readOnlyText).map(FileDocument.showable) else { return nil }
+                let text = String(decoding: shown, as: UTF8.self)
+                return (shown.count, text, LineIndex.starts(of: text as NSString))
+            }
+            guard let (shown, text, starts) = head, case .tooLarge = self.file.content, self.url == url else { return }
+            self.readOnly = true
+            self.language = .plain
+            self.wrap = false
+            self.shownStart = size > shown ? shown : nil
+            self.file.content = .text(text)
+            self.setText(text, starts: starts)
+        }
     }
 
-    private func setText(_ text: String) {
+    /// Bytes of the file's start shown read-only by Open Anyway when it's longer than that; nil
+    /// when the whole file shows.
+    private(set) var shownStart: Int?
+
+    /// The longest line Open Anyway shows: the file isn't shown past it.
+    nonisolated static let showableLine = 10_000
+
+    /// The part of `head` the text view lays out at once: up to its first NUL (binary from
+    /// there: a model's weights after a text header) and through at most `showableLine` bytes of
+    /// any one line (one unwrapped 16 MB line held the main thread 12 s laying it out), never
+    /// ending inside a character. Blocking: run it off the main actor.
+    nonisolated static func showable(_ head: Data) -> Data {
+        let end: Int = head.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var lineStart = 0
+            for i in 0..<bytes.count {
+                switch bytes[i] {
+                case 0: return i
+                case 0x0A: lineStart = i + 1
+                default:
+                    guard i - lineStart < showableLine else {
+                        var cut = i
+                        while cut > lineStart, bytes[cut] & 0xC0 == 0x80 { cut -= 1 }
+                        return cut
+                    }
+                }
+            }
+            return bytes.count
+        }
+        return end == head.count ? head : head.prefix(end)
+    }
+
+    /// All the text replaced; `starts`: its lines, worked out off the main actor with it.
+    private func setText(_ text: String, starts: [Int]? = nil) {
         saved = text
         savedLineEnding = file.lineEnding
+        let editor = editor
+        editor.replacingAll = true
         storage.beginEditing()
         storage.replaceCharacters(in: NSRange(location: 0, length: storage.length), with: text)
         storage.endEditing()
+        editor.replacingAll = false
         isDirty = false
         revision += 1
-        editor.textReplaced()
+        editor.textReplaced(starts: starts)
     }
 
     var isText: Bool {
@@ -453,8 +542,11 @@ final class FileDocument: Identifiable {
             return true
         }
         let text = storage.string
+        let written: Data
         do {
-            file.stamp = try file.write(text, to: url)
+            written = try file.encoded(text)
+            try written.write(to: url, options: .atomic)
+            file.stamp = TextFile.Stamp.of(url)
         } catch {
             if automatically { autoSaveFailed(error.localizedDescription) }
             else {
@@ -466,7 +558,7 @@ final class FileDocument: Identifiable {
         }
         saved = text
         savedLineEnding = file.lineEnding
-        savedBytes = try? Data(contentsOf: url)
+        savedHash = FileRestore.sha256(written)
         diskStamp = file.stamp
         isDirty = false
         notice = nil
@@ -477,6 +569,7 @@ final class FileDocument: Identifiable {
 
     /// Called by the editor after each edit.
     func edited() {
+        editsRevision &+= 1
         // Retry a failed automatic save only after another edit, never on an idle timer.
         if case .saveFailed = notice { notice = nil }
         // Back to the saved text by undo is clean again; format changes remain unsaved.
@@ -501,19 +594,24 @@ final class FileDocument: Identifiable {
         let generation = autoSaveGeneration
         let delay = autoSave.delay
         let pause = autoSave.pause
+        let url = url
+        let local = box == nil
         autoSaveTask = Task { [weak self] in
             do { try await pause(delay) } catch { return }
-            guard let self, !Task.isCancelled, self.autoSaveGeneration == generation else { return }
+            // The disk's bytes against the last read or write: hashed off the main actor.
+            let disk = local ? await FileBytes.off { FileBytes.sha256(url) } : nil
+            guard let self, !Task.isCancelled, self.autoSaveGeneration == generation, self.url == url else { return }
             self.autoSaveTask = nil
-            self.saveAutomatically()
+            self.saveAutomatically(disk: disk, hashed: local)
         }
     }
 
     /// Before a close prompt, finish a safe pending save. Conflicts/errors stay dirty so the
-    /// existing Save/Discard/Cancel question can decide what happens to those edits.
+    /// existing Save/Discard/Cancel question can decide what happens to those edits. Checks the
+    /// disk by size and modification date only: no read on the main actor.
     @discardableResult func flushAutoSave() -> Bool {
         cancelAutoSave()
-        return !isDirty || saveAutomatically()
+        return !isDirty || saveAutomatically(disk: nil, hashed: false)
     }
 
     /// A confirmed close/discard must not leave a delayed write behind.
@@ -534,7 +632,9 @@ final class FileDocument: Identifiable {
         UILog.event("file-auto-save", ["id": id.uuidString, "result": "failed"])
     }
 
-    @discardableResult private func saveAutomatically() -> Bool {
+    /// `disk`: the file's hash now, read off the main actor when `hashed` (else the stamp alone
+    /// decides).
+    @discardableResult private func saveAutomatically(disk: String?, hashed: Bool) -> Bool {
         guard autoSave.isEnabled, !closed, canSave, isDirty, notice == nil else { return false }
         if box != nil {
             saveToBox(automatically: true)
@@ -557,11 +657,11 @@ final class FileDocument: Identifiable {
             autoSaveFailed("This file is read-only. Your edits aren't saved.")
             return false
         }
-        guard let bytes = try? Data(contentsOf: url), let savedBytes else {
+        guard let savedHash, !hashed || disk != nil else {
             autoSaveFailed("Kore can't read this file. Your edits aren't saved.")
             return false
         }
-        guard bytes == savedBytes else {
+        guard !hashed || disk == savedHash else {
             notice = .changed
             UILog.event("file-auto-save", ["id": id.uuidString, "result": "changed"])
             return false
@@ -584,8 +684,13 @@ final class FileDocument: Identifiable {
 
     /// The notebook read `bytes` from the disk: what a later auto-save compares the disk with.
     func attachNotebook(_ notebook: any NotebookSaving, read bytes: Data) {
+        attachNotebook(notebook, hash: FileRestore.sha256(bytes))
+    }
+
+    /// The same, by the disk's hash (`FileBytes.sha256`, read off the main actor).
+    func attachNotebook(_ notebook: any NotebookSaving, hash: String?) {
         self.notebook = notebook
-        savedBytes = bytes
+        savedHash = hash
         file.stamp = TextFile.Stamp.of(url)
         diskStamp = file.stamp
         if !notebook.notebookDirty, isDirty, !loaded || storage.string == saved { isDirty = false }
@@ -617,7 +722,15 @@ final class FileDocument: Identifiable {
     /// Preview → Source: the notebook's unsaved state becomes the editor's text.
     func notebookToText() {
         guard let notebook, box == nil, !readOnly, notebook.notebookDirty else { return }
-        if !loaded { load() }
+        // The text is read off the main actor first; the hand-over follows once it's there.
+        if !loaded {
+            let pending = reading ?? load()
+            Task { [weak self] in
+                await pending.value
+                if self?.loaded == true { self?.notebookToText() }
+            }
+            return
+        }
         guard isText else { return }
         let text = String(decoding: notebook.notebookData, as: UTF8.self)
         guard text != storage.string else { return }
@@ -651,7 +764,7 @@ final class FileDocument: Identifiable {
             }
             return false
         }
-        savedBytes = data
+        savedHash = FileRestore.sha256(data)
         file.stamp = TextFile.Stamp.of(url)
         diskStamp = file.stamp
         // The editor's text, if read, is stale now: read again at the next Source.
@@ -719,19 +832,31 @@ final class FileDocument: Identifiable {
     }
 
     /// Replaces only what changed, so the caret and scroll stay, and remembers the changed
-    /// lines for the flash.
-    func reloadInPlace() {
-        if box != nil { return loadFromBox(again: true, discard: true) }
+    /// lines for the flash. The disk is read off the main actor; edits made meanwhile aren't
+    /// replaced (the tab says the disk changed instead).
+    @discardableResult func reloadInPlace() -> Task<Void, Never> {
+        if box != nil {
+            loadFromBox(again: true, discard: true)
+            return Task {}
+        }
         if activeNotebook != nil {
             // The notebook reads the disk again (its `reloadToken`).
             isDirty = false
             notice = nil
             revision += 1
-            return
+            return Task {}
         }
         cancelAutoSave()
-        let (next, bytes) = TextFile.readWithBytes(url)
-        savedBytes = bytes
+        let edits = editsRevision
+        return read { document, next, hash, _ in document.reloaded(next, hash: hash, edits: edits) }
+    }
+
+    private func reloaded(_ next: TextFile, hash: String?, edits: Int) {
+        guard edits == editsRevision else {
+            notice = .changed
+            return
+        }
+        savedHash = hash
         guard case .text(let text) = next.content else {
             file = next
             return
@@ -761,7 +886,8 @@ final class FileDocument: Identifiable {
             guard case .success(let read) = await box.read(box.path, nil), let theirs = read.text else { return nil }
             return await UnifiedDiff.compare(old: theirs.replacingOccurrences(of: "\r\n", with: "\n"), new: storage.string, path: path)
         }
-        guard case .text(let disk) = TextFile.read(url).content else { return nil }
+        let url = url
+        guard case .text(let disk) = await FileBytes.off({ TextFile.read(url).content }) else { return nil }
         let mine = activeNotebook.map { String(decoding: $0.notebookData, as: UTF8.self) } ?? storage.string
         return await UnifiedDiff.compare(old: disk, new: mine, path: path)
     }
@@ -774,9 +900,15 @@ final class FileDocument: Identifiable {
         }
         file.stamp = TextFile.Stamp.of(url)
         diskStamp = file.stamp
-        savedBytes = try? Data(contentsOf: url)
         notice = nil
-        scheduleAutoSave()
+        // What's there now is what the next save may overwrite: hashed off the main actor.
+        let url = url
+        Task { [weak self] in
+            let hash = await FileBytes.off { FileBytes.sha256(url) }
+            guard let self, self.url == url else { return }
+            self.savedHash = hash
+            self.scheduleAutoSave()
+        }
     }
 
     private static func commonPrefix(_ a: NSString, _ b: NSString) -> Int {

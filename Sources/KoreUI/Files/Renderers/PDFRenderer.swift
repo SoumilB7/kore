@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import Observation
 import PDFKit
 import SwiftUI
@@ -13,7 +14,9 @@ struct PDFFileView: View {
     var body: some View {
         ZStack {
             if let model = model.value {
-                if model.failed {
+                if file.size > Int64(FileCap.document) {
+                    RendererState.tooLarge(file, context: context, asText: false)
+                } else if model.failed {
                     RendererState.cantRender(
                         file, reason: "It may be damaged, or locked with a password.", context: context, hasRaw: false)
                 } else if model.document == nil {
@@ -97,7 +100,10 @@ final class PDFModel {
     /// keeps the page.
     func load() async {
         let url = url
-        let loaded = await Task.detached(priority: .userInitiated) { UncheckedDocument(PDFDocument(url: url)) }.value
+        // Past the cap it isn't opened (`FileCap.document`).
+        let loaded = await Task.detached(priority: .userInitiated) {
+            UncheckedDocument((FileBytes.size(url) ?? 0) <= Int64(FileCap.document) ? PDFDocument(url: url) : nil)
+        }.value
         guard let document = loaded.document, !document.isLocked else {
             failed = true
             return

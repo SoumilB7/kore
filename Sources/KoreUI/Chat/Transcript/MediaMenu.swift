@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import KoreCore
 import src
 import UniformTypeIdentifiers
@@ -20,8 +21,11 @@ enum MediaMenu {
             self.image = image
         }
 
+        /// The picture itself only when its file is gone (one known from history): a file is read
+        /// when it's copied, off the main actor, never when the menu is made.
         init(_ attachment: Attachment) {
-            self.init(name: attachment.name, url: attachment.url, image: attachment.kind == .image ? attachment.image : nil)
+            let gone = attachment.url.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
+            self.init(name: attachment.name, url: attachment.url, image: attachment.kind == .image && gone ? attachment.image : nil)
         }
 
         var isImage: Bool { image != nil || url.map { Attachments.kind(of: $0) == .image } == true }
@@ -42,7 +46,7 @@ enum MediaMenu {
         var items: [OptionItem] = []
         if image {
             items.append(OptionItem("Copy Image", enabled: file != nil || target.image != nil,
-                                    action: act("copy-image") { copyImage(target, to: TranscriptSelection.pasteboard) }))
+                                    action: act("copy-image") { Task { await copyImage(target, to: TranscriptSelection.pasteboard) } }))
         } else {
             items.append(OptionItem("Copy File", enabled: file != nil,
                                     action: act("copy-file") { if let file { copyFile(file, to: TranscriptSelection.pasteboard) } }))
@@ -68,22 +72,46 @@ enum MediaMenu {
     // MARK: Actions
 
     /// The picture as the file holds it (when it's an image type) plus TIFF and PNG, as Preview
-    /// copies one; false when there's no picture to read.
+    /// copies one; false when there's no picture to read. A file is read and decoded on Kore's I/O
+    /// queue, up to `FileCap.image`; a picture past `FileCap.thumbPixels` goes as its own bytes
+    /// only (decoding it is the cost).
     @discardableResult
-    static func copyImage(_ target: Target, to board: NSPasteboard) -> Bool {
-        let file = target.file
-        guard let image = file.flatMap(NSImage.init(contentsOf:)) ?? target.image, let tiff = image.tiffRepresentation else { return false }
+    static func copyImage(_ target: Target, to board: NSPasteboard) async -> Bool {
+        let types: [(NSPasteboard.PasteboardType, Data)]
+        if let file = target.file {
+            let made = await FileBytes.off { CopiedPicture.of(file) }
+            guard let made else { return false }
+            types = made.types
+        } else {
+            guard let image = target.image, let tiff = image.tiffRepresentation else { return false }
+            let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+            types = [(.tiff, tiff)] + (png.map { [(.png, $0)] } ?? [])
+        }
         let item = NSPasteboardItem()
-        if let file, let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image),
-           let data = try? Data(contentsOf: file) {
-            item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier))
-        }
-        item.setData(tiff, forType: .tiff)
-        if item.data(forType: .png) == nil, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-            item.setData(png, forType: .png)
-        }
+        for (type, data) in types where item.data(forType: type) == nil { item.setData(data, forType: type) }
         board.clearContents()
         return board.writeObjects([item])
+    }
+
+    /// A picture file's pasteboard data, made off the main actor.
+    private struct CopiedPicture: Sendable {
+        let types: [(NSPasteboard.PasteboardType, Data)]
+
+        static func of(_ file: URL) -> CopiedPicture? {
+            guard let bytes = FileBytes.read(file, cap: FileCap.image) else { return nil }
+            var types: [(NSPasteboard.PasteboardType, Data)] = []
+            if let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image) {
+                types.append((NSPasteboard.PasteboardType(type.identifier), bytes))
+            }
+            let source = CGImageSourceCreateWithData(bytes as CFData, nil)
+            let properties = source.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            let pixels = (properties?[kCGImagePropertyPixelWidth] as? Int ?? 0) * (properties?[kCGImagePropertyPixelHeight] as? Int ?? 0)
+            guard pixels <= FileCap.thumbPixels else { return types.isEmpty ? nil : CopiedPicture(types: types) }
+            guard let image = NSImage(data: bytes), let tiff = image.tiffRepresentation else { return types.isEmpty ? nil : CopiedPicture(types: types) }
+            types.append((.tiff, tiff))
+            if let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { types.append((.png, png)) }
+            return CopiedPicture(types: types)
+        }
     }
 
     /// A file URL, so Finder (and any app taking files) pastes the file itself.

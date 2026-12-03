@@ -219,16 +219,19 @@ private struct HTMLView: View {
     private static func load(_ view: WKWebView, _ url: URL, readable: URL) {
         view.loadFileURL(url, allowingReadAccessTo: readable)
         let file = URL(fileURLWithPath: url.path)
-        guard !namesEncoding(file), let data = try? Data(contentsOf: file) else { return }
-        view.load(data, mimeType: "text/html", characterEncodingName: "utf-8", baseURL: url)
+        // Read off the main actor, and only up to the page limit.
+        Task { @MainActor [weak view] in
+            let data = await FileBytes.off { namesEncoding(file) ? nil : FileBytes.read(file, cap: Limit.renderBytes) }
+            guard let data, let view else { return }
+            view.load(data, mimeType: "text/html", characterEncodingName: "utf-8", baseURL: url)
+        }
     }
 
     /// The file's start declares its encoding: a byte order mark, a `charset` (meta tag) or an
     /// XML declaration's `encoding`. The HTML spec's prescan reads the first 1024 bytes.
-    static func namesEncoding(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return true }
-        defer { try? handle.close() }
-        let head = (try? handle.read(upToCount: 1024)) ?? Data()
+    /// Off the main actor: the head is read without blocking (a FIFO is refused, `FileBytes`).
+    nonisolated static func namesEncoding(_ url: URL) -> Bool {
+        guard let head = FileBytes.head(url, 1024) else { return true }
         if head.starts(with: [0xEF, 0xBB, 0xBF]) || head.starts(with: [0xFE, 0xFF]) || head.starts(with: [0xFF, 0xFE]) { return true }
         let text = String(decoding: head, as: UTF8.self).lowercased()
         return text.contains("charset") || (text.hasPrefix("<?xml") && text.contains("encoding="))
@@ -381,7 +384,7 @@ struct SVGFile: @unchecked Sendable {
     let id = UUID()
 
     static func read(_ url: URL) -> SVGFile? {
-        guard let data = try? Data(contentsOf: url), let size = ownSize(data) else { return nil }
+        guard let data = FileBytes.read(url, cap: Limit.renderBytes), let size = ownSize(data) else { return nil }
         return SVGFile(data: data, size: size)
     }
 
@@ -448,7 +451,7 @@ private struct SVGView: View {
             return
         }
         let url = file.url
-        if let svg = await Task.detached(operation: { SVGFile.read(url) }).value {
+        if let svg = await FileBytes.off({ SVGFile.read(url) }) {
             loaded.value = .ready(svg)
         } else {
             loaded.value = .failed("")

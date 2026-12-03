@@ -36,6 +36,26 @@ extension Workspace {
     /// The active file tab has edits not yet saved.
     package var storyActiveFileDirty: Bool { activeFile?.isDirty ?? false }
 
+    /// What the active file tab shows when the editor has it: "loading", "too large: <bytes>",
+    /// "text: <characters>" (read-only and the start shown, if so), or the state's name.
+    package var storyActiveFileState: String? {
+        guard let file = activeFile else { return nil }
+        guard file.loaded else { return "loading" }
+        switch file.file.content {
+        case .tooLarge(let bytes): return "too large: \(bytes)"
+        case .text:
+            let start = file.shownStart.map { ", the first \($0) bytes" } ?? ""
+            return "text: \(file.storage.length)" + (file.readOnly ? " read-only" : "") + start
+        case .image: return "image"
+        case .binary: return "binary"
+        case .missing: return "missing"
+        case .unreadable: return "unreadable"
+        }
+    }
+
+    /// The active file's Open Anyway, as its button does.
+    package func storyOpenAnyway() { activeFile?.openAnyway() }
+
     /// A drop of `paths` on `folder` in the tree (relative to the folder), as a drag lands it.
     package func storyDrop(_ paths: [String], into folder: String, copy: Bool) {
         guard let store = files else { return }

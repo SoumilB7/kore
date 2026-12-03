@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -45,15 +46,13 @@ struct FileInfo: Sendable, Equatable {
         return false
     }
 
+    /// The size is the file's own (a link's target's); a FIFO, device or socket is never opened
+    /// (`FileBytes`): it has no head and no size.
     nonisolated static func read(_ url: URL) -> FileInfo {
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+        let values = try? url.resourceValues(forKeys: [.contentTypeKey])
         let type = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
-        var head = Data()
-        if let handle = try? FileHandle(forReadingFrom: url) {
-            head = (try? handle.read(upToCount: headLength)) ?? Data()
-            try? handle.close()
-        }
-        return FileInfo(url: url, type: type, size: Int64(values?.fileSize ?? 0), head: head)
+        let head = FileBytes.head(url, headLength) ?? Data()
+        return FileInfo(url: url, type: type, size: FileBytes.size(url) ?? 0, head: head)
     }
 }
 
@@ -172,7 +171,7 @@ final class FileRendering {
     func resolve(_ url: URL) async {
         guard resolved != url else { return }
         RenderTiming.begin()
-        let info = await Task.detached { FileInfo.read(url) }.value
+        let info = await FileBytes.off { FileInfo.read(url) }
         self.info = info
         renderer = Renderers.renderer(for: info)
         resolved = url
@@ -181,7 +180,7 @@ final class FileRendering {
     /// The size and head again (a file can grow from empty into a match).
     func refresh() async {
         guard let url = resolved else { return }
-        let info = await Task.detached { FileInfo.read(url) }.value
+        let info = await FileBytes.off { FileInfo.read(url) }
         self.info = info
         let next = Renderers.renderer(for: info)
         if next?.id != renderer?.id { renderer = next }

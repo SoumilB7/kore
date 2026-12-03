@@ -87,7 +87,7 @@ public struct TextFile: Sendable {
     }
 
     /// Text files up to this size open in the editor.
-    public static let editLimit = 5 * 1024 * 1024
+    public static let editLimit = FileCap.text
 
     public static func read(_ url: URL) -> TextFile { readWithBytes(url).file }
 
@@ -102,8 +102,11 @@ public struct TextFile: Sendable {
         if isImage(url) { return (TextFile(content: .image, stamp: stamp), nil) }
         if stamp.size > editLimit { return (TextFile(content: .tooLarge(stamp.size), stamp: stamp), nil) }
         let data: Data
-        do { data = try Data(contentsOf: url) } catch {
-            return (TextFile(content: .unreadable(error.localizedDescription), stamp: stamp), nil)
+        switch FileBytes.whole(url, cap: editLimit) {
+        case .success(let read): data = read
+        // It grew past the limit since the stamp.
+        case .failure(.tooLarge(let size)): return (TextFile(content: .tooLarge(Int(size)), stamp: stamp), nil)
+        case .failure: return (TextFile(content: .unreadable("Kore can't read this file."), stamp: stamp), nil)
         }
         guard let (text, encoding, bom) = decode(data) else { return (TextFile(content: .binary, stamp: stamp), data) }
         let crlf = text.contains("\r\n")
@@ -116,13 +119,18 @@ public struct TextFile: Sendable {
 
     /// Writes `text` back with the file's own line endings and encoding, atomically.
     public func write(_ text: String, to url: URL) throws -> Stamp? {
+        try encoded(text).write(to: url, options: .atomic)
+        return Stamp.of(url)
+    }
+
+    /// `text` as the file's bytes: its line endings, encoding and byte-order mark.
+    public func encoded(_ text: String) throws -> Data {
         let out = lineEnding == .crlf ? text.replacingOccurrences(of: "\n", with: "\r\n") : text
         guard var data = out.data(using: encoding) else {
             throw CocoaError(.fileWriteInapplicableStringEncoding)
         }
         if hasBOM, encoding == .utf8 { data.insert(contentsOf: [0xEF, 0xBB, 0xBF], at: 0) }
-        try data.write(to: url, options: .atomic)
-        return Stamp.of(url)
+        return data
     }
 
     // MARK: - Reading

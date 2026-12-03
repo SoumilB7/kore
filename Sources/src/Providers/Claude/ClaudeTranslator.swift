@@ -952,7 +952,7 @@ package final class ClaudeTranslator {
         case "Edit":
             guard let old = input["old_string"]?.string, let new = input["new_string"]?.string else { return nil }
             var start = 1
-            if let data = FileManager.default.contents(atPath: path), data.count < 2_000_000,
+            if let data = FileBytes.read(URL(fileURLWithPath: path), cap: 2_000_000),
                 let text = String(data: data, encoding: .utf8), let range = text.range(of: old)
             {
                 start = text[..<range.lowerBound].count { $0 == "\n" } + 1

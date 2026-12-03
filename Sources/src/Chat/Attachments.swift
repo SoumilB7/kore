@@ -94,7 +94,7 @@ package enum Attachments {
                     continue
                 }
             case .text:
-                if let data = try? Data(contentsOf: file.url), data.count <= maxTextBytes,
+                if let data = FileBytes.read(file.url, cap: maxTextBytes),
                     let contents = String(data: data, encoding: .utf8)
                 {
                     blocks.append([
@@ -104,7 +104,7 @@ package enum Attachments {
                     continue
                 }
             case .pdf:
-                if let data = try? Data(contentsOf: file.url), data.count <= maxPDFBytes {
+                if let data = FileBytes.read(file.url, cap: maxPDFBytes) {
                     blocks.append([
                         "type": "document", "title": .string(file.name),
                         "source": ["type": "base64", "media_type": "application/pdf", "data": .string(data.base64EncodedString())],
@@ -162,7 +162,7 @@ package enum Attachments {
     }
 
     package static func fileNote(_ file: File) -> String {
-        if file.kind == .text, let data = try? Data(contentsOf: file.url), data.count <= maxCodexTextBytes,
+        if file.kind == .text, let data = FileBytes.read(file.url, cap: maxCodexTextBytes),
             let contents = String(data: data, encoding: .utf8)
         {
             return "[file: \(file.url.path)]\n\(contents)\n[/file]"
@@ -185,8 +185,9 @@ package enum Attachments {
 
     /// Media type and bytes for an image block: the file as-is when it is a supported type
     /// within limits, else re-encoded (PNG, or JPEG if still too big) at most 2000px a side.
+    /// A file past `FileCap.image` isn't read: it goes by its path.
     package static func imagePayload(_ url: URL) -> (String, Data)? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = FileBytes.read(url, cap: FileCap.image) else { return nil }
         let types = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]
         return ImageFit.fit(data, mediaType: types[url.pathExtension.lowercased()]).map { ($0.mediaType, $0.data) }
     }

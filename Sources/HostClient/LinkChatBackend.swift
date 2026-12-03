@@ -589,10 +589,14 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         // A file on the box already goes as its path.
         if let path = BoxFileRef.path(file.url) { return CallFile(blob: "", name: file.name, kind: file.kind, path: path) }
         let url = file.url
-        guard let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value else {
-            throw HostRefusal(message: "\(file.name) couldn't be read")
+        // Never read past the upload limit: a bigger file is refused by its size.
+        let read = await Task.detached(operation: { FileBytes.whole(url, cap: LinkUploads.maxSize) }).value
+        let data: Data
+        switch read {
+        case .success(let bytes): data = bytes
+        case .failure(.tooLarge): throw HostRefusal(message: "\(file.name) is over 12 MB, too large to send to \(NodeNames.name(connection.alias))")
+        case .failure: throw HostRefusal(message: "\(file.name) couldn't be read")
         }
-        guard data.count <= LinkUploads.maxSize else { throw HostRefusal(message: "\(file.name) is over 12 MB, too large to send to \(NodeNames.name(connection.alias))") }
         switch await connection.upload(data, name: file.name, mime: Self.mime(data)) {
         case .success(let blob): return CallFile(blob: blob, name: file.name, kind: file.kind)
         case .failure(let refusal): throw refusal

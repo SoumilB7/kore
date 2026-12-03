@@ -797,13 +797,21 @@ package final class FileCarry {
     /// (a folder: only ever the hidden landing) drops what a source no longer has. The bytes
     /// there are measured as it runs, its progress lines read too when it prints any.
     private func rsync(_ ssh: SyncBox, _ from: String, _ to: String, landing: FilePlace, dir: Bool) async -> Stop? {
+        // Landing here: no link out of the tree, no special file (`BoxLanding`).
+        let here = landing.alias == nil
         let command = ["/usr/bin/rsync", "-a", "--partial", "--timeout=\(rsyncTimeout)", "--progress"] + (dir ? ["--delete"] : [])
-            + ssh.rsyncOptions(false) + [from, to]
+            + (here ? BoxLanding.rsyncSafety : []) + ssh.rsyncOptions(false) + [from, to]
         let meter = meter
         let parser = RsyncReader()
         let spawn = spawn
         let why = await metering(landing: landing) { await spawn.run([command], output: { meter.set(parser.feed($0)) }) }
         log("carry-rsync", level: spawn.lastStatus == 0 ? .debug : .warn, ["code": String(spawn.lastStatus), "to": landing.alias ?? "mac"])
+        if why == nil, here {
+            // What landed, looked at again without following anything, and quarantined.
+            let path = landing.path
+            let removed = await Task.detached(priority: .userInitiated) { BoxLanding.secure(path) }.value
+            if !removed.isEmpty { log("carry-landed-unsafe", level: .warn, ["removed": String(removed.count)]) }
+        }
         // One plain line (`BoxCopyWords`); rsync's own in hosts.log.
         return why.map { said in
             guard said != "Cancelled" else { return .interrupted(said) }

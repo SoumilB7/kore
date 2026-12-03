@@ -730,11 +730,8 @@ private struct BoxDrop: DropDelegate {
         var files: [(name: String, data: Data)] = []
         var skipped: [String] = []
         for url in urls {
-            var isFolder: ObjCBool = false
-            FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder)
-            guard !isFolder.boolValue, let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= LinkUploads.maxSize,
-                let data = try? Data(contentsOf: url)
-            else {
+            // The opened file's own size (a link's target's), read on Kore's I/O queue.
+            guard let data = await FileBytes.off({ FileBytes.read(url, cap: LinkUploads.maxSize) }) else {
                 skipped.append(url.lastPathComponent)
                 continue
             }

@@ -332,7 +332,7 @@ struct NotebookEditorTests {
         #expect(document.notice == nil && !document.isDirty)
     }
 
-    @Test func sourceAndPreviewHandTheUnsavedStateOver() throws {
+    @Test func sourceAndPreviewHandTheUnsavedStateOver() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-switch-\(UUID().uuidString.prefix(6))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -345,6 +345,9 @@ struct NotebookEditorTests {
         document.attachNotebook(e, read: original)
         e.setSource(e.cells[0].id, "a = 5")
         document.showsRaw = true
+        // The text is read off the main actor first, then the notebook's state handed over.
+        let end = ContinuousClock.now + .seconds(5)
+        while !document.storage.string.contains("a = 5"), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(5)) }
         #expect(document.storage.string.contains("a = 5"), "Source shows the unsaved notebook")
         #expect(document.isDirty)
         // Edit the JSON, back to Preview: the notebook follows, still unsaved.

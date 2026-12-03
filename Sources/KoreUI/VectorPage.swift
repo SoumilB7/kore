@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 import WebKit
 
@@ -118,7 +119,7 @@ import WebKit
 
     /// The page: the SVG as an image, from its own bytes, contained in the view.
     private nonisolated static func page(url: URL, data: Data?) -> (data: Data, size: CGSize?, html: String)? {
-        guard let data = data ?? (try? Data(contentsOf: url)) else { return nil }
+        guard let data = data ?? FileBytes.read(url, cap: Limit.renderBytes) else { return nil }
         let size = SVGFile.ownSize(data)
         let html = """
             <!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}\

@@ -120,12 +120,17 @@ final class LinkPeer {
             guard let chat = LinkSnapshot.chatsByID()[chatId] else {
                 return send(.result(.init(id: id, ok: false, code: .goneChat, message: "That chat isn't open in Kore any more.")))
             }
-            switch LinkFiles.read(chat, ref: ref, variant: variant) {
-            case .failure(let failure): send(.result(.init(id: id, ok: false, code: failure.code, message: failure.message)))
-            case .success(let file):
-                let start = min(max(offset, 0), file.data.count)
-                let piece = file.data[file.data.startIndex + start..<file.data.startIndex + min(start + LinkFiles.piece, file.data.count)]
-                send(.blobChunk(id: id, mime: file.mime, offset: start, total: file.data.count, data: Data(piece).base64EncodedString()))
+            // Read and decoded off the main actor (`LinkFiles.read`); the answer comes back here.
+            Task { [weak self] in
+                let read = await LinkFiles.read(chat, ref: ref, variant: variant)
+                guard let self else { return }
+                switch read {
+                case .failure(let failure): self.send(.result(.init(id: id, ok: false, code: failure.code, message: failure.message)))
+                case .success(let file):
+                    let start = min(max(offset, 0), file.data.count)
+                    let piece = file.data[file.data.startIndex + start..<file.data.startIndex + min(start + LinkFiles.piece, file.data.count)]
+                    self.send(.blobChunk(id: id, mime: file.mime, offset: start, total: file.data.count, data: Data(piece).base64EncodedString()))
+                }
             }
         case .cmd(let id, .control(let kind, let args)):
             performControl(id, kind, args)

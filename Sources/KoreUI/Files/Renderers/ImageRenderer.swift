@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import src
 import SwiftUI
 
@@ -35,6 +36,8 @@ struct ImageFileView: View {
                     .padding(.bottom, Layout.Media.toolbarBottom)
                 }
                 .rendererKeys { key, flags, code in keys(editor, key, flags, code) }
+            } else if file.size > Int64(FileCap.image), svg == nil {
+                RendererState.tooLarge(file, context: context, asText: false)
             } else if failed.value {
                 RendererState.cantRender(file, reason: "Its format isn't one macOS reads.", context: context, hasRaw: false)
             } else {
@@ -53,7 +56,9 @@ struct ImageFileView: View {
                 context.setFacts(["\(Int(svg.size.width)) × \(Int(svg.size.height))", FileEditorView.size(Int(file.size))])
                 return
             }
-            let loaded = await Task.detached(priority: .userInitiated) { LoadedImage(ImageEditor.load(url)) }.value
+            // Past the cap it isn't read at all (`FileCap.image`).
+            guard file.size <= Int64(FileCap.image) else { return }
+            let loaded = await FileBytes.off { LoadedImage(ImageEditor.load(url)) }
             guard let image = loaded.image else {
                 failed.value = true
                 return
@@ -103,7 +108,7 @@ struct ImageFileView: View {
         let board = StoryHost.pasteboard
         if editor.vector != nil {
             // The SVG's own bytes, with a picture of it for apps that don't read SVG.
-            MediaMenu.copyImage(.init(url: url), to: board)
+            Task { await MediaMenu.copyImage(.init(url: url), to: board) }
             return
         }
         board.clearContents()
@@ -155,7 +160,7 @@ struct ImageFileView: View {
 }
 
 /// NSImage made on a background thread and handed over once.
-private struct LoadedImage: @unchecked Sendable {
+struct LoadedImage: @unchecked Sendable {
     let image: NSImage?
     init(_ image: NSImage?) { self.image = image }
 }

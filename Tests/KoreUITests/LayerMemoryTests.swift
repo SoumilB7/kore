@@ -81,12 +81,12 @@ struct LayerMemoryTests {
         return (cg.width, cg.height)
     }
 
-    @Test func aPastedScreenshotsChipIsChipSizedAndOpensWhole() throws {
+    @Test func aPastedScreenshotsChipIsChipSizedAndOpensWhole() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("chip-\(UUID().uuidString).png")
         try png(width: 2000, height: 1500).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let attachment = Attachment(url: url)
-        let (w, h) = try pixels(attachment.thumbnail)
+        let (w, h) = try pixels(await attachment.readyThumbnail())
         #expect(max(w, h) <= Thumbnail.maxPixels)
         #expect(w > h)
         #expect(try pixels(attachment.image) == (2000, 1500))
@@ -94,9 +94,9 @@ struct LayerMemoryTests {
         #expect(attachment.thumbnail === attachment.thumbnail)
     }
 
-    @Test func aPictureFromHistoryIsChipSizedAndOpensWhole() throws {
+    @Test func aPictureFromHistoryIsChipSizedAndOpensWhole() async throws {
         let attachment = Attachment(name: "Image", kind: .image, imageData: try png(width: 1200, height: 1600))
-        let (w, h) = try pixels(attachment.thumbnail)
+        let (w, h) = try pixels(await attachment.readyThumbnail())
         #expect(max(w, h) <= Thumbnail.maxPixels && h > w)
         #expect(try pixels(attachment.image) == (1200, 1600))
         // Copy and Save As get the whole picture, not the chip's.

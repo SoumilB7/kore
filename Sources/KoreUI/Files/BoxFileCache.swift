@@ -84,7 +84,10 @@ final class BoxFileCache {
                     at: url.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             } catch { return .failure(.refused("Kore can't keep a copy of it on this Mac.")) }
             let base = held?.stamp
-            return await source.fetch(path, to: url, cap: cap, base: base).map { Copy(url: url, stamp: $0.written ? $0.stamp : base, fresh: $0.written) }
+            let fetched = await source.fetch(path, to: url, cap: cap, base: base)
+            // A box's bytes, marked as come from elsewhere (`BoxLanding`).
+            if case .success(let got) = fetched, got.written { BoxLanding.quarantine(url.path) }
+            return fetched.map { Copy(url: url, stamp: $0.written ? $0.stamp : base, fresh: $0.written) }
         }
         running[key] = run
         let result = await run.value

@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 
 /// Markdown files as the transcript shows replies (`MarkdownView`), in the reading column
@@ -341,8 +342,15 @@ private struct MarkdownImage: View {
         .task(id: source) {
             defer { tried.value = true }
             guard let url = localURL else { return }
-            let data: Data? = if let read { await read(url) } else { await Task.detached { try? Data(contentsOf: url) }.value }
-            image.value = data.flatMap(NSImage.init(data:))
+            // Decoded off the main actor, at most `ImageRead`'s fit a side; a file past
+            // `FileCap.image` isn't read.
+            let fit = 4096
+            if let read {
+                guard let data = await read(url) else { return }
+                image.value = await Task.detached { LoadedImage(ImageRead.fitted(data, fit: fit)) }.value.image
+            } else {
+                image.value = await FileBytes.off { LoadedImage(ImageRead.fitted(url, fit: fit)) }.image
+            }
         }
     }
 

@@ -181,11 +181,16 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
 
     // MARK: - Text from the document
 
-    /// The document replaced all its text (load).
-    func textReplaced() {
+    /// The document is replacing all its text: the storage's edit leaves the lines to
+    /// `textReplaced`.
+    var replacingAll = false
+
+    /// The document replaced all its text (load); `starts`: its lines, worked out off the main
+    /// actor (`LineIndex.starts(of:)`), so a large file's aren't scanned here.
+    func textReplaced(starts: [Int]? = nil) {
         closePeek()
         refreshChanges()
-        lines.rebuild(document.storage.string as NSString)
+        if let starts { lines.set(starts) } else { lines.rebuild(document.storage.string as NSString) }
         folds = []
         scheduleRegions()
         undo.removeAllActions()
@@ -249,9 +254,11 @@ final class CodeEditorController: NSObject, NSTextViewDelegate, @preconcurrency 
         changeInLength delta: Int
     ) {
         guard editedMask.contains(.editedCharacters) else { return }
+        editCount &+= 1
+        // A whole replace: `textReplaced` sets its lines, once.
+        if replacingAll { return }
         let before = lines.count
         lines.update(textStorage.string as NSString, edited: editedRange, delta: delta)
-        editCount &+= 1
         if !changes.marks.isEmpty || !changes.deletions.isEmpty {
             changes.shift(from: lines.line(at: editedRange.location), by: lines.count - before)
         }
@@ -562,8 +569,17 @@ final class LineIndex: @unchecked Sendable {
     }
 
     func rebuild(_ string: NSString) {
-        starts = [0]
-        starts.append(contentsOf: Self.newlines(in: string, range: NSRange(location: 0, length: string.length)))
+        starts = Self.starts(of: string)
+    }
+
+    /// Every line's start in `string`: what `rebuild` scans, for working out off the main actor.
+    nonisolated static func starts(of string: NSString) -> [Int] {
+        [0] + newlines(in: string, range: NSRange(location: 0, length: string.length))
+    }
+
+    /// Lines from `starts(of:)` for the text now in the storage.
+    func set(_ starts: [Int]) {
+        self.starts = starts
     }
 
     /// After `edited` (in the new text) replaced `edited.length - delta` characters. Only the
@@ -595,7 +611,7 @@ final class LineIndex: @unchecked Sendable {
 
     /// The offsets after each line break that ends in `range`. A `\r` is a break of its own
     /// unless a `\n` follows it (looked up past the range when it's the last character).
-    static func newlines(in string: NSString, range: NSRange) -> [Int] {
+    nonisolated static func newlines(in string: NSString, range: NSRange) -> [Int] {
         var result: [Int] = []
         let chunk = 1 << 16
         var buffer = [unichar](repeating: 0, count: chunk)
