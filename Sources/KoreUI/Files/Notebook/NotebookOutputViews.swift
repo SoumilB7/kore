@@ -210,8 +210,11 @@ private struct NotebookOutputItem: View {
         let board = StoryHost.pasteboard
         board.clearContents()
         let outputs = cell.outputs
-        if outputs.count == 1, let only = outputs.first, case .image(let data) = rich(only, cell.id, 0, editor), let image = NSImage(data: data) {
-            board.writeObjects([image])
+        if outputs.count == 1, let only = outputs.first, case .image(let data) = rich(only, cell.id, 0, editor),
+            let type = ImageDecode.source(data).flatMap(CGImageSourceGetType)
+        {
+            // The picture's own bytes, never decoded whole (a kernel can send one that says any size).
+            board.setData(data, forType: .init(type as String))
         } else if outputs.count == 1, let only = outputs.first, case .table(let table) = rich(only, cell.id, 0, editor) {
             board.setString(table.tsv, forType: .string)
         } else {
@@ -488,8 +491,10 @@ private struct NotebookPicture: View {
         .task(id: key) {
             guard image.value == nil, cache.image(key) == nil else { return }
             let data = data
-            // Decoded once, off the main actor, to a bitmap that draws as is.
-            let decoded = await Task.detached(priority: .userInitiated) { NotebookPicture.decode(data) }.value
+            let side = ImageDecode.screenSide
+            // Decoded once, off the main actor, to a bitmap that draws as is: a screen's width at
+            // most, as a kernel can send a picture that says any size.
+            let decoded = await Task.detached(priority: .userInitiated) { NotebookPicture.decode(data, side: side) }.value
             if let decoded {
                 cache.keep(decoded, key)
                 image.value = decoded
@@ -499,14 +504,18 @@ private struct NotebookPicture: View {
 
     /// PNG, JPEG, GIF through ImageIO, decoded now; SVG through NSImage, drawn once to a bitmap
     /// at twice its size (sharp on Retina).
-    nonisolated static func decode(_ data: Data) -> NotebookBitmap? {
-        if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
-            let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    nonisolated static func decode(_ data: Data, side: Int) -> NotebookBitmap? {
+        if let source = ImageDecode.source(data), let pixels = ImageDecode.pixels(source),
+            let image = ImageDecode.decode(source, pixels: pixels, side: side)
         {
-            return NotebookBitmap(image: image, scale: 1)
+            // Fewer pixels than it says: drawn at the size it says all the same.
+            return NotebookBitmap(image: image, scale: CGFloat(image.width) / pixels.width)
         }
-        guard let svg = NSImage(data: data), svg.size.width > 0, svg.size.height > 0,
-            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(svg.size.width * 2), pixelsHigh: Int(svg.size.height * 2),
+        // An SVG drawn at 2× its size, or less when that would pass `side` or `ImageDecode.maxPixels`.
+        guard let svg = NSImage(data: data), svg.size.width > 0, svg.size.height > 0 else { return nil }
+        let scale = min(2, CGFloat(side) / max(svg.size.width, svg.size.height),
+                        (CGFloat(ImageDecode.maxPixels) / (svg.size.width * svg.size.height)).squareRoot())
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: max(1, Int(svg.size.width * scale)), pixelsHigh: max(1, Int(svg.size.height * scale)),
                                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
         else { return nil }
         rep.size = svg.size
@@ -514,7 +523,7 @@ private struct NotebookPicture: View {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         svg.draw(in: NSRect(origin: .zero, size: svg.size))
         NSGraphicsContext.restoreGraphicsState()
-        return rep.cgImage.map { NotebookBitmap(image: $0, scale: 2) }
+        return rep.cgImage.map { NotebookBitmap(image: $0, scale: scale) }
     }
 }
 

@@ -56,20 +56,22 @@ struct ImageFileView: View {
                 context.setFacts(["\(Int(svg.size.width)) × \(Int(svg.size.height))", FileEditorView.size(Int(file.size))])
                 return
             }
-            // Past the cap it isn't read at all (`FileCap.image`).
+            // Past the cap it isn't read at all (`FileCap.image`); else read as `FileBytes` reads a
+            // file, its size from the header, decoded to what a screen shows of it fitted.
             guard file.size <= Int64(FileCap.image) else { return }
-            let loaded = await FileBytes.off { LoadedImage(ImageEditor.load(url)) }
+            let screen = ImageDecode.screenSide
+            let loaded = await FileBytes.off { LoadedPicture(ImageEditor.load(url, screen: screen)) }
             guard let image = loaded.image else {
                 failed.value = true
                 return
             }
             failed.value = false
             // A reload drops markup: it was drawn on the old picture.
-            let made = ImageEditor(image: image, file: url)
+            let made = ImageEditor(picture: image.picture, image: image.image, side: image.side, file: url)
             state.back(made, token: context.reloadToken)
             editor.value = made
             RenderTiming.ready(ImageRenderer.id)
-            context.setFacts(Self.facts(image, url: url, size: file.size))
+            context.setFacts(Self.facts(image.picture, size: file.size))
         }
     }
 
@@ -96,11 +98,9 @@ struct ImageFileView: View {
         workspace.select(target.tab)
     }
 
-    /// "1024 × 768 · 240 KB": pixels, as the editor's image status showed them.
-    private static func facts(_ image: NSImage, url: URL, size: Int64) -> [String] {
-        let rep = image.representations.first
-        let pixels = rep.map { "\($0.pixelsWide) × \($0.pixelsHigh)" }
-        return [pixels, FileEditorView.size(Int(size))].compactMap { $0 }
+    /// "1024 × 768 · 240 KB": the file's pixels, as its header says them.
+    private static func facts(_ picture: Picture, size: Int64) -> [String] {
+        ["\(Int(picture.pixels.width)) × \(Int(picture.pixels.height))", FileEditorView.size(Int(size))]
     }
 
     /// The image, with its markup when there is any.
@@ -111,10 +111,13 @@ struct ImageFileView: View {
             Task { await MediaMenu.copyImage(.init(url: url), to: board) }
             return
         }
-        board.clearContents()
         if editor.strokes.isEmpty {
-            board.writeObjects([editor.image])
-        } else if let png = editor.renderPNG() {
+            // The file's own bytes: what's drawn may be a smaller decode of it.
+            Task { await MediaMenu.copyImage(.init(url: url), to: board) }
+            return
+        }
+        board.clearContents()
+        if let png = editor.renderPNG() {
             board.setData(png, forType: .png)
         }
     }
@@ -163,6 +166,12 @@ struct ImageFileView: View {
 struct LoadedImage: @unchecked Sendable {
     let image: NSImage?
     init(_ image: NSImage?) { self.image = image }
+}
+
+/// A picture tab's first decode, made off the main actor and handed over once.
+private struct LoadedPicture: @unchecked Sendable {
+    let image: (picture: Picture, image: NSImage, side: Int)?
+    init(_ image: (picture: Picture, image: NSImage, side: Int)?) { self.image = image }
 }
 
 enum ImageRenderer: FileRenderer {

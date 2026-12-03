@@ -105,7 +105,7 @@ private struct MarkdownFileView: View {
                             Group {
                                 switch segment.kind {
                                 case .text(let text): MarkdownView(text: text)
-                                case .image(let source, let alt): MarkdownImage(source: source, alt: alt, base: base, read: context.readNear)
+                                case .image(let source, let alt): MarkdownImage(source: source, alt: alt, base: base, folder: context.folder, read: context.readNear)
                                 case .diagram(let source): MermaidBlock(source: source, page: state.diagram(segment.id))
                                 }
                             }
@@ -300,6 +300,14 @@ private struct MarkdownImage: View {
     let source: String
     let alt: String
     let base: URL
+    /// The window's folder: a picture on this Mac is shown only from inside it, or beside the
+    /// Markdown file, by its real path (a link or `..` can't reach past them).
+    let folder: URL
+
+    static func inside(_ url: URL, _ roots: [URL]) -> Bool {
+        let path = realPath(url.path)
+        return roots.contains { path.hasPrefix(realPath($0.path) + "/") }
+    }
     /// Where it's read from when not this Mac's disk (a box file's folder).
     var read: (@MainActor (URL) async -> Data?)? = nil
     @StateObject private var image = Local<NSImage?>(nil)
@@ -324,14 +332,16 @@ private struct MarkdownImage: View {
         .task(id: source) {
             defer { tried.value = true }
             guard let url = localURL else { return }
-            // Decoded off the main actor, at most `ImageRead`'s fit a side; a file past
-            // `FileCap.image` isn't read.
-            let fit = 4096
+            // Decoded off the main actor to a screen's width at most (its header can say any size:
+            // a small PNG can say 20000 × 20000); a file past `FileCap.image` isn't read, nor one
+            // outside the folder or the file's own.
+            let side = ImageDecode.screenSide
             if let read {
                 guard let data = await read(url) else { return }
-                image.value = await Task.detached { LoadedImage(ImageRead.fitted(data, fit: fit)) }.value.image
+                image.value = await ImageDecode.decoded(data, side: side)
             } else {
-                image.value = await FileBytes.off { LoadedImage(ImageRead.fitted(url, fit: fit)) }.image
+                guard Self.inside(url, [folder, base]) else { return }
+                image.value = await FileBytes.off { LoadedImage(ImageDecode.image(url, side: side)) }.image
             }
         }
     }

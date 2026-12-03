@@ -43,7 +43,14 @@ final class ImageEditor: Identifiable {
     }
 
     let id = UUID()
-    let image: NSImage
+    /// What's drawn: `picture` decoded for the zoom it's shown at, sized in points as the whole.
+    @ObservationIgnored private(set) var image: NSImage
+    /// The file or bytes it's decoded from again as the zoom changes; nil for a chip's
+    /// thumbnail alone.
+    @ObservationIgnored let picture: Picture?
+    /// The longest side `image` was decoded to, and the decode on its way.
+    @ObservationIgnored private var decodedSide = 0
+    @ObservationIgnored private var decoding: (side: Int, task: Task<Void, Never>)?
     /// The SVG's page, in place of `image` and the canvas.
     let vector: VectorPage?
     /// The composer attachment this is, or nil for an image already sent.
@@ -63,10 +70,13 @@ final class ImageEditor: Identifiable {
     @ObservationIgnored var restore: ImageScrollView.Place?
 
     init?(_ attachment: Attachment, pending: Bool) {
-        guard let image = attachment.image ?? attachment.thumbnail,
-            image.size.width > 0, image.size.height > 0
+        let picture = attachment.picture
+        // The chip's thumbnail stretched to the whole until the picture's decoded for the view.
+        guard let shown = attachment.thumbnail.map({ Self.stretched($0, to: picture?.size) }) ?? picture?.image(side: 1024),
+            shown.size.width > 0, shown.size.height > 0
         else { return nil }
-        self.image = image
+        image = shown
+        self.picture = picture
         vector = nil
         pendingID = pending ? attachment.id : nil
         url = attachment.url
@@ -75,6 +85,7 @@ final class ImageEditor: Identifiable {
     /// An SVG: read and measured by its page, off the main actor.
     init(vector: VectorPage, pendingID: Attachment.ID?) {
         image = NSImage(size: NSSize(width: 1, height: 1))
+        picture = nil
         self.vector = vector
         self.pendingID = pendingID
         url = vector.url
@@ -83,32 +94,56 @@ final class ImageEditor: Identifiable {
         }
     }
 
-    /// An image file opened in a tab: markup is added to a chat, never written to the file.
-    init(image: NSImage, file url: URL) {
+    /// An image file opened in a tab, decoded first at `side` (`load`): markup is added to a
+    /// chat, never written to the file.
+    init(picture: Picture, image: NSImage, side: Int, file url: URL) {
         self.image = image
+        self.picture = picture
+        decodedSide = side
         vector = nil
         pendingID = nil
         self.url = url
     }
 
-    /// 100% is one image pixel per point, as in VS Code; `@2x` and `@3x` files are drawn at
-    /// their scale.
-    /// A file past `FileCap.image` isn't read (nil); a picture past `maxPixels` is decoded at
-    /// most `fitPixels` a side, shown at its own size.
-    nonisolated static func load(_ url: URL) -> NSImage? {
-        guard let bytes = FileBytes.size(url), bytes <= FileCap.image else { return nil }
-        if let large = ImageRead.downsampled(url, over: maxPixels, to: fitPixels) { return large }
-        guard let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 else { return nil }
-        guard let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return image }
-        let name = url.deletingPathExtension().lastPathComponent
-        let scale: CGFloat = name.hasSuffix("@3x") ? 3 : name.hasSuffix("@2x") ? 2 : 1
-        image.size = NSSize(width: CGFloat(rep.pixelsWide) / scale, height: CGFloat(rep.pixelsHigh) / scale)
-        return image
+    /// An image file's size from its header, then decoded to what a screen shows of it fitted;
+    /// nil when it isn't a picture macOS reads. 100% is one image pixel per point, as in VS Code;
+    /// `@2x` and `@3x` files are drawn at their scale.
+    nonisolated static func load(_ url: URL, screen: Int) -> (picture: Picture, image: NSImage, side: Int)? {
+        guard let picture = Picture(url: url) else { return nil }
+        let side = picture.side(showing: CGFloat(screen), backing: 1)
+        return picture.image(side: side).map { (picture, $0, side) }
     }
 
-    /// Pixels decoded whole for the viewer (256 MB as RGBA).
-    nonisolated static let maxPixels = 64_000_000
-    nonisolated static let fitPixels = 8192
+    private static func stretched(_ thumbnail: NSImage, to size: NSSize?) -> NSImage {
+        guard let size, let copy = thumbnail.copy() as? NSImage else { return thumbnail }
+        copy.size = size
+        return copy
+    }
+
+    /// Shown at `magnification` on a `backing`× screen: decoded again, off the main actor, when
+    /// that needs more of the picture than is decoded (zooming in) or far less (zooming out, so
+    /// its memory goes back). Live pinches draw what's decoded and ask once they end.
+    func shown(at magnification: CGFloat, backing: CGFloat) {
+        guard let picture else { return }
+        let side = picture.side(showing: max(picture.size.width, picture.size.height) * magnification, backing: backing)
+        guard side != decodedSide, side != decoding?.side else { return }
+        guard side > decodedSide || side * 4 <= decodedSide else { return }
+        decoding?.task.cancel()
+        decoding = (side, Task { [weak self] in
+            let made = await Task.detached(priority: .userInitiated) { Decoded(picture.image(side: side)) }.value
+            guard let self, !Task.isCancelled, let image = made.image else { return }
+            self.image = image
+            self.decodedSide = side
+            self.decoding = nil
+            self.canvas?.needsDisplay = true
+            UILog.event("image-decode", ["side": String(side)])
+        })
+    }
+
+    private struct Decoded: @unchecked Sendable {
+        let image: NSImage?
+        init(_ image: NSImage?) { self.image = image }
+    }
 
     func undo() { if !strokes.isEmpty { strokes.removeLast() } }
     func clear() { strokes.removeAll() }
@@ -131,7 +166,9 @@ final class ImageEditor: Identifiable {
 
     /// The image with its markup, at full resolution, as PNG data.
     func renderPNG() -> Data? {
-        guard vector == nil, let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+        // The whole picture (within `ImageDecode.maxPixels`), not the zoom's decode.
+        let whole = picture.flatMap { $0.image(side: $0.fullSide) } ?? image
+        guard vector == nil, let cgImage = whole.cgImage(forProposedRect: nil, context: nil, hints: nil),
             let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(
                 data: nil, width: cgImage.width, height: cgImage.height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -140,7 +177,7 @@ final class ImageEditor: Identifiable {
         let height = CGFloat(cgImage.height)
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: CGFloat(cgImage.width), height: height))
         // Strokes are in image points, top-left origin.
-        let scale = CGFloat(cgImage.width) / image.size.width
+        let scale = CGFloat(cgImage.width) / whole.size.width
         context.translateBy(x: 0, y: height)
         context.scaleBy(x: scale, y: -scale)
         for stroke in strokes { Self.draw(stroke, in: context) }
@@ -507,11 +544,13 @@ final class ImageScrollView: NSScrollView {
         contentView.scroll(to: contentView.constrainBoundsRect(NSRect(origin: origin, size: size)).origin)
         reflectScrolledClipView(contentView)
         editor.zoom = magnification
+        editor.shown(at: magnification, backing: window?.backingScaleFactor ?? 2)
     }
 
     @objc private func userMagnified() {
         fitting = false
         editor.zoom = magnification
+        editor.shown(at: magnification, backing: window?.backingScaleFactor ?? 2)
     }
 }
 

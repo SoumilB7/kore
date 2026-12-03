@@ -309,7 +309,8 @@ final class FileDocument: Identifiable {
                         self.setText(normal)
                     }
                 case .image:
-                    if let data = read.image, let image = NSImage(data: data) {
+                    // Decoded to a screen's width at most, off the main actor: its header can say any size.
+                    if let data = read.image, let image = await ImageDecode.decoded(data, side: ImageDecode.screenSide) {
                         self.keepPreview(data)
                         self.boxImage = image
                         self.file = TextFile(content: .image)

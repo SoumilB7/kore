@@ -35,14 +35,14 @@ extension Attachment {
             preview = nil
             poster = Poster(url: url, video: false)
         } else {
-            preview = kind == .image ? Thumbnail { CGImageSourceCreateWithURL(url as CFURL, nil) } : nil
+            preview = kind == .image ? Thumbnail { (try? FileBytes.mapped(url, cap: FileCap.image).get()).flatMap(ImageDecode.source) } : nil
             poster = nil
         }
         self.init(name: url.lastPathComponent, kind: kind, url: url, imageData: nil, look: AttachmentLook(preview: preview, poster: poster))
     }
 
     init(name: String, kind: Kind, imageData: Data? = nil) {
-        let preview = imageData.map { data in Thumbnail { CGImageSourceCreateWithData(data as CFData, nil) } }
+        let preview = imageData.map { data in Thumbnail { ImageDecode.source(data) } }
         self.init(name: name, kind: kind, url: nil, imageData: imageData, look: AttachmentLook(preview: preview, poster: nil))
     }
 
@@ -61,13 +61,12 @@ extension Attachment {
     /// The chip shows a picture (a thumbnail, or a poster once made), for storylines.
     @MainActor package var showsPicture: Bool { thumbnail != nil || poster?.image != nil }
 
-    /// The whole picture, for the viewer and copying: its file, else the data it was sent as.
-    /// Decoded each time it's asked for, and not kept.
-    var image: NSImage? {
+    /// The picture, for the viewer: its file, else the data it was sent as. Only its header is
+    /// read here; it's decoded at the size it's shown (`Picture`), never whole.
+    var picture: Picture? {
         guard kind == .image else { return nil }
-        // A file past `FileCap.image` isn't read.
-        if let url, let image = FileBytes.read(url, cap: FileCap.image).flatMap(NSImage.init(data:)) { return image }
-        return imageData.flatMap(NSImage.init(data:))
+        // A file past `FileCap.image` isn't read (`Picture(url:)`).
+        return url.flatMap(Picture.init(url:)) ?? imageData.flatMap(Picture.init(data:))
     }
 }
 
@@ -111,17 +110,11 @@ extension Attachment {
         }
     }
 
-    /// A picture past `FileCap.thumbPixels` isn't decoded.
+    /// A picture past `FileCap.thumbPixels` isn't decoded; the rest through `ImageDecode`.
     static func thumbnail(_ source: CGImageSource) -> NSImage? {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
-            width * height <= FileCap.thumbPixels
+        guard let pixels = ImageDecode.pixels(source), pixels.width * pixels.height <= CGFloat(FileCap.thumbPixels),
+            let image = ImageDecode.decode(source, pixels: pixels, side: maxPixels)
         else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixels, kCGImageSourceShouldCacheImmediately: true,
-        ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
 }
@@ -260,8 +253,10 @@ extension Attachments {
     /// Pasted/dropped image data as a PNG file (Codex takes images by path): a PNG as it came,
     /// anything else decoded and encoded once. Blocking: off the main actor.
     static func saveImage(_ data: Data) -> URL? {
+        // A PNG as it came; anything else decoded within `ImageDecode.maxPixels` (a pasted or
+        // dropped picture can say any size).
         let isPNG = data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-        guard let png = isPNG ? data : NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else { return nil }
+        guard let png = isPNG ? data : ImageDecode.png(data) else { return nil }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Kore", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("Image \(UUID().uuidString.prefix(6)).png")

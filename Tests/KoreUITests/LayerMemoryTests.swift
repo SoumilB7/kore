@@ -89,7 +89,9 @@ struct LayerMemoryTests {
         let (w, h) = try pixels(await attachment.readyThumbnail())
         #expect(max(w, h) <= Thumbnail.maxPixels)
         #expect(w > h)
-        #expect(try pixels(attachment.image) == (2000, 1500))
+        // Opened whole: its picture's size from the header, decoded at the size it's shown.
+        #expect(attachment.picture?.pixels == CGSize(width: 2000, height: 1500))
+        #expect(try pixels(attachment.picture?.image(side: 2000)) == (2000, 1500))
         // The same thumbnail each time: made once.
         #expect(attachment.thumbnail === attachment.thumbnail)
     }
@@ -98,13 +100,13 @@ struct LayerMemoryTests {
         let attachment = Attachment(name: "Image", kind: .image, imageData: try png(width: 1200, height: 1600))
         let (w, h) = try pixels(await attachment.readyThumbnail())
         #expect(max(w, h) <= Thumbnail.maxPixels && h > w)
-        #expect(try pixels(attachment.image) == (1200, 1600))
-        // Copy and Save As get the whole picture, not the chip's.
-        #expect(try pixels(MediaMenu.Target(attachment).image) == (1200, 1600))
+        #expect(attachment.picture?.pixels == CGSize(width: 1200, height: 1600))
+        // Copy and Save As get the bytes it was sent as, not the chip's.
+        #expect(MediaMenu.Target(attachment).data == attachment.imageData)
     }
 
     @Test func aDocumentHasNoPicture() {
         let attachment = Attachment(name: "notes.md", kind: .text)
-        #expect(attachment.thumbnail == nil && attachment.image == nil)
+        #expect(attachment.thumbnail == nil && attachment.picture == nil)
     }
 }

@@ -127,7 +127,7 @@ struct BigFileUITests {
         let board = NSPasteboard(name: .init("kore-big-file-tests-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         let (results, rise) = await peakRise {
-            (ImageEditor.load(url) == nil, Attachment(url: url).image == nil, !(await MediaMenu.copyImage(.init(url: url), to: board)))
+            (ImageEditor.load(url, screen: 4096) == nil, Attachment(url: url).picture == nil, !(await MediaMenu.copyImage(.init(url: url), to: board)))
         }
         #expect(results == (true, true, true))
         #expect(rise < flat)
