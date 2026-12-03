@@ -30,6 +30,11 @@ package enum AgentTools {
         "report", "boolean",
         "false: no message from Kore once that chat finishes this one (default: one, when its work on it ends, if nothing was sent to it after)."
     )
+    /// How a message goes (the owner via Kore-main, 2026-12-03): queue by default.
+    static let whenArg = (
+        "when", "string",
+        "queue (default): Kore holds it until that chat's work ends (its turn, background work, cards), then sends it; it survives a relaunch or a closed tab. now: to its CLI at once, into its running turn as that CLI takes one."
+    )
     /// A tab made or opened without coming to the front (`--silent`).
     static let silentArg = (
         "silent", "boolean",
@@ -158,12 +163,12 @@ package enum AgentTools {
             ], required: []),
         Tool(
             name: "kore_send", command: "chat.send",
-            description: "Send a message to another chat, as the user would type it, queued while it works. It shows who sent it. A chat that isn't open (closed, or in History) is opened first, as kore_open_chat opens it, then sent; a title several past chats share is refused with their ids. Only chats at this chat's mode or lower (Act unlimited).",
+            description: "Send a message to another chat, as the user would type it: held in Kore's queue while it works (when: now sends it into its running turn). It shows who sent it. A chat that isn't open (closed, or in History) is opened first, as kore_open_chat opens it, then sent; a title several past chats share is refused with their ids. Only chats at this chat's mode or lower (Act unlimited).",
             args: [
                 ("chat", "string", "The chat: its title (any part only it has), its short id, its CLI session id (or the start of it), or a past chat's id from kore_history."),
                 ("text", "string", "The message. A \"/\" command that chat's CLI has goes too, except sign-in, account, permission and settings ones (mode and model: their own tools); never a \"!\" line."),
                 ("folder", "string", "Look only in this folder's window, as kore_history names one (default: open chats anywhere, then this chat's window's History). Past chats wake only in this chat's own folder."),
-                silentArg, reportArg,
+                silentArg, reportArg, whenArg,
             ], required: ["chat", "text"]),
         Tool(name: "kore_stop", command: "chat.stop", description: "Stop another chat's turn (Act unlimited).", args: [chatArg], required: ["chat"]),
         Tool(
@@ -190,7 +195,10 @@ package enum AgentTools {
         Tool(
             name: "kore_ask", command: "chat.ask",
             description: "Ask another chat a question. Kore sends it as that chat's next message once it's idle, marked as from this chat, and its answer comes back with kore_wait (ask) and as a line here. Both chats need Act unlimited; by id only; one hop (a chat answering an ask can't ask); 20 an hour; ends after 30 min.",
-            args: [("chat", "string", "Its short id (kore_list_chats) or full id."), ("text", "string", "The question.")], required: ["chat", "text"]),
+            args: [
+                ("chat", "string", "Its short id (kore_list_chats) or full id."), ("text", "string", "The question."),
+                ("when", "string", "queue (default): once that chat's work ends. now: at once, into its running turn as its CLI takes one."),
+            ], required: ["chat", "text"]),
         Tool(
             name: "kore_reply", command: "chat.reply",
             description: "Answer an ask this chat was asked (its id is in Kore's note with the question). A file from this chat's folder can go with it, into the asker's .kore/inbox/ (fetch's rules) (Act unlimited).",

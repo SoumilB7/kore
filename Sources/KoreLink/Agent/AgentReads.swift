@@ -73,7 +73,7 @@ enum AgentReads {
             folder: workspace?.boxFolder ?? LinkSnapshot.homeRelative(folder.path),
             window: workspace?.windowName ?? folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
-            queued: chat.queuedCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
+            queued: chat.queuedCount + chat.heldCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
             alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
             mine: openers.caller.map(chat.isHelper(of:)) == true ? true : nil)
     }

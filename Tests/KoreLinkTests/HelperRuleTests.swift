@@ -78,8 +78,8 @@ extension AgentChannelTests {
             #expect(MessageSender.shownText(row.text, sender: row.sender) == "clean up the old backups")
             // A send to it: the rule again, whatever the caller passes (no opt-out).
             helper.status.setRunning(false)
-            #expect(try await call(rig, "chat.send", ["chat": made.short ?? "", "text": "now the logs"]).ok)
-            #expect(try await call(rig, "chat.send", ["chat": made.short ?? "", "text": "and the tmp", "rules": false]).ok)
+            #expect(try await call(rig, "chat.send", ["chat": made.short ?? "", "text": "now the logs", "when": "now"]).ok)
+            #expect(try await call(rig, "chat.send", ["chat": made.short ?? "", "text": "and the tmp", "rules": false, "when": "now"]).ok)
             #expect(await until { backend.sent.count == 3 }, "\(backend.sent)")
             #expect(Array(backend.sent.dropFirst()) == [Self.rule + "\n\nnow the logs", Self.rule + "\n\nand the tmp"], "\(backend.sent)")
             // The owner's own message never carries it.

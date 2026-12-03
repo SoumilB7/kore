@@ -213,6 +213,9 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var window: String?
     /// `chat.send` and `chat.new`: false, no report back once that chat's work on the message ends.
     package var report: Bool?
+    /// `chat.send` and `chat.ask`: "now" (to the chat's CLI at once) or "queue" (the default: Kore
+    /// holds it until that chat's work ends).
+    package var when: String?
     /// `chat.remind`: when, as a span from now ("45m", "2h") or (`at`) a clock or ISO time; its note.
     package var after: String?
     package var note: String?

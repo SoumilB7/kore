@@ -357,7 +357,9 @@ struct ComposerView: View {
                 view.insertNewlineIgnoringFieldEditor(nil)
                 return true
             }
-            if acceptSlash() == .ignored, acceptMentionKey() == .ignored { chat.send() }
+            // ⌘↩: Kore holds it until the chat's work ends (the owner, 2026-12-03); Return sends now.
+            let queue = view.key.map(ComposerTextView.isQueueKey) ?? false
+            if acceptSlash() == .ignored, acceptMentionKey() == .ignored { chat.send(queue: queue) }
             return true
         // Shift+Tab switches mode, as in both CLIs; plain Tab accepts a slash command, else
         // indents by four spaces, as in an editor.

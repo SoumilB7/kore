@@ -234,7 +234,7 @@ extension AgentChannelTests {
                 // Both in one write: Kore reads them in one go, before the first has opened anything.
                 var data = Data()
                 for (id, text) in [("1", "one"), ("2", "two"), ("3", "three")] {
-                    data += try! JSONSerialization.data(withJSONObject: ["type": "cmd", "id": id, "cmd": "chat.send", "args": ["chat": "login page", "text": text]])
+                    data += try! JSONSerialization.data(withJSONObject: ["type": "cmd", "id": id, "cmd": "chat.send", "args": ["chat": "login page", "text": text, "when": "now"]])
                     data.append(0x0A)
                 }
                 _ = data.withUnsafeBytes { write(client.fd, $0.baseAddress, $0.count) }

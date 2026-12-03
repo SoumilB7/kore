@@ -44,6 +44,12 @@ struct TranscriptActions {
     var loadEarlierTurns: (Int) async -> Void = { _ in }
     /// The chat's oldest turns may leave memory now (`Chat.unloadOld`).
     var unloadOld: () -> Void = {}
+    /// A queued row Kore holds (`Chat.queueSend`): its id and whether it's the owner's own
+    /// (Edit); nil for one its CLI holds. Its Send now, Edit and Delete.
+    var held: (TranscriptStore.Entry) -> (id: String, mine: Bool)? = { _ in nil }
+    var sendHeldNow: (String) -> Void = { _ in }
+    var editHeld: (String) -> Void = { _ in }
+    var deleteHeld: (String) -> Void = { _ in }
     var readEarlierMessages: () async -> Void = {}
     /// A fork's "Forked from" line: switches to the original chat's tab; nil when there's none.
     var openOriginal: (() -> Void)?

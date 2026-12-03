@@ -248,7 +248,7 @@ enum LinkSnapshot {
             id: chat.id.uuidString, provider: chat.provider.id, title: chat.title, state: state,
             mode: .init(id: chat.controls.mode, level: facts.level, planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil),
             modeIds: chat.controls.availableModes.map(\.id), allowedModeIds: LinkPolicy.allowedModes(facts, control: full ? .full : .standard).sorted(),
-            model: chat.controls.currentModel?.name, queued: chat.queuedCount, running: chat.isBusy, cards: cards(chat),
+            model: chat.controls.currentModel?.name, queued: chat.queuedCount + chat.heldCount, running: chat.isBusy, cards: cards(chat),
             can: .init(send: sendable && !chat.accountRestartPending, stop: chat.isWorking), commands: commands(chat))
         made.background = background(chat)
         made.sessionId = chat.sessionId

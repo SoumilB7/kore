@@ -31,10 +31,16 @@ extension Chat {
     /// run kept goes with it, so the same messages keep their senders across it.
     private func loadArsenalRecord() {
         guard let key = arsenalRecordKey, key != arsenalRecordRead else { return }
+        let old = arsenalRecordRead
         arsenalRecordRead = key
         let mine = arsenalRecordKept
         arsenalRecordKept = mine.merged(over: ArsenalRecords.read(key) ?? ArsenalRecord())
         if !mine.isEmpty { ArsenalRecords.write(arsenalRecordKept, key: key) }
+        // Kore's queue went with it: the old key's record holds it no more, so nothing goes twice.
+        if let old, !mine.queue.isEmpty, var left = ArsenalRecords.read(old), !left.queue.isEmpty {
+            left.queue = []
+            ArsenalRecords.write(left, key: old)
+        }
     }
 
     func changeArsenalRecord(_ change: (inout ArsenalRecord) -> Bool) {

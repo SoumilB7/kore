@@ -36,6 +36,9 @@ package final class ArsenalAsks {
         package var delivered = false
         /// Sent with the helper's ground rule in front (a chat the asker opened).
         package var ruled = false
+        /// Sent at once, into a running turn as its CLI takes one (`when: now`); else once the
+        /// chat's work has ended.
+        package var now = false
         package var answer: String?
         /// Where the answer's file landed.
         package var file: String?
@@ -204,13 +207,17 @@ package final class ArsenalAsks {
 
     /// Opens an ask from `asker` to `target`, its line in the asker's chat, and sends it once
     /// `target` is idle.
-    package func ask(_ asker: Chat, _ target: Chat, question: String, rule: Bool = false) -> Ask {
+    package func ask(_ asker: Chat, _ target: Chat, question: String, rule: Bool = false, now: Bool = false) -> Ask {
         var ask = open(
             asker: asker.id.uuidString, askerName: AgentReads.title(asker.title), target: target.id.uuidString,
             targetName: AgentReads.title(target.title), question: question, turn: asker.arsenalTurn)
         if rule {
             ask.ruled = true
             asks[ask.id]?.ruled = true
+        }
+        if now {
+            ask.now = true
+            asks[ask.id]?.now = true
         }
         asker.note("→ Asked \(ask.targetName): \(Self.line(question))")
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.lifetime + 1) { [weak self] in
@@ -238,7 +245,9 @@ package final class ArsenalAsks {
                 chats[ask.asker]?.note("⊘ No answer: \(ask.targetName) closed before the ask reached it")
                 continue
             }
-            guard !busy.contains(ask.target), !target.isBusy, target.queuedCount == 0, !target.isWaitingForNetwork else {
+            // Once its work has really ended, after what Kore holds for it (`Chat.workEnded`);
+            // a `now` ask at once.
+            guard !busy.contains(ask.target), ask.now || (target.workEnded && target.heldCount == 0) else {
                 busy.insert(ask.target)
                 continue
             }

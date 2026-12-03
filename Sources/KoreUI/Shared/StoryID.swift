@@ -69,6 +69,8 @@ package struct StoryID: Hashable, Sendable, CustomStringConvertible {
         case reminder
         /// A chat's reminder still to come: its time left in its mark's place.
         case remindsIn = "remindsin"
+        /// A queued row Kore holds: Send now, Edit, Delete.
+        case sendNow = "sendnow", edit, delete
     }
 }
 

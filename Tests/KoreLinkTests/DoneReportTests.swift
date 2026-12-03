@@ -144,7 +144,8 @@ extension AgentChannelTests.SendWakeTests {
         let cliB = try await backend(of: "one")
         cliB.sink.yield(.turnStarted("t1", origin: .user, at: .now))
         #expect(await settles { b.status.isRunning })
-        _ = try await send(rig, "Builder", "two")
+        // Into the running turn (`when: now`): its CLI holds it.
+        _ = try await send(rig, "Builder", "two", when: "now")
         #expect(await settles { cliB.queuedIDs.count == 1 }, "\(cliB.queuedIDs)")
         let queued = try #require(cliB.queuedIDs.first)
         cliB.sink.yield(.turnFinished("t1", .completed, duration: nil))

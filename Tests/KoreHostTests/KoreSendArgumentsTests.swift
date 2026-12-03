@@ -34,10 +34,10 @@ struct KoreSendArgumentsTests {
         #expect(Reads.run("send", ["work", "hi", "--no-rules"], unreachable: "") { unruled } == 2 && unruled.calls.isEmpty)
         // The tool takes the same, and passes folder through.
         let tool = AgentTools.tool("kore_send")!
-        #expect(tool.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report"] && tool.required == ["chat", "text"])
+        #expect(tool.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report", "when"] && tool.required == ["chat", "text"])
         #expect(AgentTools.arguments(tool, ["chat": "x", "text": "y", "folder": "z", "other": 1]).keys.sorted() == ["chat", "folder", "text"])
         #expect(AgentTools.arguments(tool, ["chat": "x", "text": "y", "report": false])["report"] as? Bool == false)
-        #expect(AgentTools.tool("kore_send", box: true)!.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report"])
+        #expect(AgentTools.tool("kore_send", box: true)!.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report", "when"])
     }
 
     /// `kore new --folder F --silent`, `kore open --silent` and `kore send --silent`: each sent only

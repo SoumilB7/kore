@@ -174,6 +174,8 @@ package enum Reads {
         var clear = false
         /// `archive --undo`: put an archived chat back in History.
         var undo = false
+        /// `send` and `ask --now` / `--queue`: to its CLI at once, or held by Kore (the default).
+        var when: String?
         var positional: [String] = []
         var problem: String?
 
@@ -208,6 +210,8 @@ package enum Reads {
                 case "--allow": allow = true
                 case "--always": always = true
                 case "--undo": undo = true
+                case "--now": when = "now"
+                case "--queue": when = "queue"
                 case "--at":
                     guard let m = rest.popFirst() else { problem = "--at takes a message"; return }
                     at = m

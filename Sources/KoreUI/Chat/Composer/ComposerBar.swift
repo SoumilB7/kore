@@ -118,7 +118,7 @@ struct ComposerBar: View {
         }
         .buttonStyle(.plain)
         .disabled(off)
-        .tip(stops ? "Stop (Esc)" : "Send (↩)")
+        .tip(stops ? "Stop (Esc)" : "Send (↩) · queue for after its work (⌘↩)")
         .accessibilityLabel(Text(stops ? "Stop" : "Send"))
         // One button: Stop while a turn runs or an empty composer's compaction does, else Send.
         .storyID(stops ? StoryID.Composer.stop : StoryID.Composer.send)

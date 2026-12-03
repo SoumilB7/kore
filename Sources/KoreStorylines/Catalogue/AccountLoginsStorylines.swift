@@ -251,9 +251,10 @@ class AccountSwitchStops: ChatStoryline {
                     if Self.observed { return !chat.isRunning && chat.storyRunningAgents == 1 && chat.storyLiveCommands == 0 }
                     return !chat.storyHasWork
                 },
-                Expect("unaccepted queued text preserved") { story in
+                Expect("unaccepted queued text held by Kore, not in the composer") { story in
                     if !Self.checkQueue { return true }
-                    return try story.activeChat().draft == "first queued\nsecond queued"
+                    let chat = try story.activeChat()
+                    return chat.draft.isEmpty && chat.heldSends.map(\.text) == ["first queued", "second queued"]
                 },
                 Expect("the CLI started again as the new login", found: { try? "\(relaunches($0)) relaunches" }) { try relaunches($0) == 2 },
             ] + (Self.observed ? [] : [

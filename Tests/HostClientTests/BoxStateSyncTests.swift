@@ -77,7 +77,7 @@ struct BoxStateSyncTests {
         chat.close()
     }
 
-    @Test func aMessageDroppedOnTheBoxComesBackToThisComposer() async throws {
+    @Test func aMessageDroppedOnTheBoxIsHeldHereAndSentAgain() async throws {
         let rig = try BoxRig()
         defer { rig.finish() }
         let (connection, chat, backend) = await open(rig)
@@ -90,10 +90,11 @@ struct BoxStateSyncTests {
         #expect(await until { chat.status.isRunning && hc.running })
         #expect(chat.sendFromLink("after this"))
         #expect(await until { hc.chat?.queuedCount == 1 })
-        // The box puts the chat to sleep (a release, a restart): the message is back here.
+        // The box puts the chat to sleep (a release, a restart): Kore here holds the message
+        // (the owner, 2026-12-03: never back in the composer) and sends it again once idle.
         rig.host.sleep(hc)
-        #expect(await until { chat.draft == "after this" })
-        #expect(hc.record.draft == nil)
+        #expect(await until { chat.heldCount == 0 && chat.transcriptView.entries.contains { $0.kind == .user && $0.text == "after this" } })
+        #expect(chat.draft.isEmpty && hc.record.draft == nil)
         chat.close()
     }
 
@@ -115,8 +116,9 @@ struct BoxStateSyncTests {
         #expect(await until { hc.chat?.queuedCount == 1 && rig.cli.calls.contains { $0.hasPrefix("send after this") } })
         #expect(chat.transcriptView.entries.isEmpty)
         rig.host.sleep(hc)
-        #expect(await until { chat.draft == "after this" && !chat.status.isRunning && !chat.isBusy })
-        #expect(chat.transcriptView.entries.isEmpty)
+        // Its turn ends here; the message, held, goes again (never to the composer).
+        #expect(await until { chat.heldCount == 0 && chat.transcriptView.entries.contains { $0.kind == .user && $0.text == "after this" } })
+        #expect(chat.draft.isEmpty)
         chat.close()
     }
 

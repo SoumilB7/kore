@@ -50,8 +50,10 @@ extension Chat {
     /// and never one of `userCommands` (the owner, 2026-11-15); a "!" shell line never.
     /// `sender`: the chat it's from, which its row's tag shows; without one (a caller outside
     /// Kore, or a chat on the same box), a notice row before it says `caller`.
-    package func arsenalSend(_ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil) -> Result<String, ArsenalRefusal> {
-        arsenalSend(text, from: caller, sender: sender, reportTo: reportTo, done: nil)
+    package func arsenalSend(
+        _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil, when: SendWhen = .now
+    ) -> Result<String, ArsenalRefusal> {
+        arsenalSend(text, from: caller, sender: sender, reportTo: reportTo, when: when, done: nil)
     }
 
     /// `arsenalSend`, and `done` once its CLI is up to take the message (or the chat took it
@@ -59,8 +61,10 @@ extension Chat {
     /// doesn't start is said, not lost.
     /// `reportTo`: the chat sending it, told once this chat's work on it ends (`arsenalReportDone`);
     /// kept in the record by `sender`'s key, for after a relaunch.
+    /// `when`: `.queue` (Arsenal's default) holds it in Kore's queue until this chat's work has
+    /// ended (`queueSend`), its report-to set as it goes; `.now` sends it to the CLI at once.
     package func arsenalSend(
-        _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil,
+        _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil, when: SendWhen = .now,
         done: (@MainActor (Result<Bool, Error>) -> Void)?
     ) -> Result<String, ArsenalRefusal> {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,6 +72,13 @@ extension Chat {
         if Self.arsenalLead(text) == "/" {
             text = String(String.UnicodeScalarView(text.unicodeScalars.drop { $0 != "/" }))
             if case .failure(let refusal) = arsenalCommand(text) { return .failure(refusal) }
+        }
+        if when == .queue, !queueGoesNow {
+            guard !closed, !accountRestartPending else { return .failure(.init("This chat can't take a message right now.")) }
+            if sender == nil { note("Arsenal · queued by \(caller)") }
+            queueSend(text, sender: sender, reportTo: reportTo == nil ? nil : sender?.key)
+            done?(.success(true))
+            return .success(Self.heldLine)
         }
         let queued = status.isRunning
         let id = UUID().uuidString.lowercased()
@@ -92,6 +103,9 @@ extension Chat {
         keepReportTo(reportTo == nil ? nil : sender?.key)
         return .success(queued ? "Queued: it goes when the turn running there ends." : "Sent.")
     }
+
+    /// What the sender is told of a message Kore holds.
+    package static let heldLine = "Queued: Kore holds it until that chat's work ends (its turn, background work, cards), then sends it."
 
     /// The first character that counts: invisible format characters (U+200B, U+FEFF, U+2060, …)
     /// before a "/" or "!" don't hide it, as a CLI may drop them.

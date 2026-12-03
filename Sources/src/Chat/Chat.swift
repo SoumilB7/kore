@@ -97,7 +97,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored package private(set) var awaitingHistory: Bool
     @ObservationIgnored private var held: [ChatEvent] = []
     /// Messages sent while a turn ran, by Kore's id, until the CLI takes or drops them.
-    @ObservationIgnored private var waiting: [String: (text: String, files: [Attachment])] = [:]
+    @ObservationIgnored private var waiting: [String: (text: String, files: [Attachment], at: Date)] = [:]
     @ObservationIgnored private var waitingOrder: [String] = []
     /// A message sent with no network waits for it (Stop gives it up); a running turn's spinner
     /// says when the network goes.
@@ -207,6 +207,10 @@ package final class Chat: Identifiable {
     @ObservationIgnored private var continueSent = false
     /// A stalled turn is being restarted with Kore's own "Continue" (`retryStalled`).
     @ObservationIgnored private var retryingStalled = false
+    /// A Stop held Kore's queue (`heldAfter`): it waits until a turn starts again, or a row's Send now.
+    @ObservationIgnored var heldPaused = false
+    /// A look at Kore's queue is on its way (`releaseHeldSoon`).
+    @ObservationIgnored var heldReleaseDue = false
 
     /// After the event just taken in, Kore carries this chat's work on by itself: its own
     /// "Continue" is going (after a compaction, a stalled turn's restart) or due (a compaction
@@ -447,13 +451,14 @@ package final class Chat: Identifiable {
     // MARK: Events
 
     /// Every event goes to every store; each takes what it shows. `own`: the chat made it, not its backend.
-    private func dispatch(_ event: ChatEvent, own: Bool = true) {
+    func dispatch(_ event: ChatEvent, own: Bool = true) {
         let event = stoppedCompaction(sleptOutcome(event))
         let wasRunning = status.isRunning
         defer {
             arsenalReportDone(event, wasRunning: wasRunning)
             arsenalWakeIfDue(event)
             arsenalArchiveDone(event)
+            heldAfter(event)
         }
         if own { ownTap?(event) }
         if case .historyReplaced(let events) = event {
@@ -1068,6 +1073,7 @@ package final class Chat: Identifiable {
             }
             guard currentWork(epoch), !Task.isCancelled else { return }
             try? await backend.start()
+            releaseHeldSoon()
         }
     }
 
@@ -1108,6 +1114,10 @@ package final class Chat: Identifiable {
         if !closed, backend != nil { SessionLog.shared.closing(provider.id, chat: sessionId, reason: reason) }
         if let networkObserver { NotificationCenter.default.removeObserver(networkObserver) }
         networkObserver = nil
+        // What its CLI held and hadn't taken goes with Kore's queue, sent once the chat's open again.
+        if !closed, !waitingOrder.isEmpty, returnsToComposer == nil {
+            keepWaitingOnClose(waitingOrder.compactMap { id in waiting[id].map { (id, $0.text, $0.files, $0.at) } })
+        }
         closed = true
         onReminderChanged = nil
         onOpenerChanged = nil
@@ -1165,13 +1175,16 @@ package final class Chat: Identifiable {
         (command, draft) = Self.split(text, commands: commands)
     }
 
-    package func send() {
+    /// `queue` (⌘↩): Kore holds it until the chat's work has ended, then sends it (`queueSend`);
+    /// else it goes to the CLI now, into a running turn as its CLI takes one.
+    package func send(queue: Bool = false) {
         guard !closed, !accountRestartPending else { return }
         let text = Self.message(command: command, draft: draft)
         let sent = attachments
         guard !text.isEmpty || !sent.isEmpty else { return }
-        // The owner's message: what this chat does next is theirs, not another chat's to hear of.
-        arsenalReportTo = nil
+        // The owner's message: what this chat does next is theirs, not another chat's to hear of
+        // (a queued one: once it goes).
+        if !queue { arsenalReportTo = nil }
         // The owner came back to it: its reminder is done.
         clearReminder()
         // Typed in by the owner: the tab is theirs now, no agent's to tidy; a rollback's offer goes.
@@ -1194,6 +1207,14 @@ package final class Chat: Identifiable {
         if sent.isEmpty, let typed = Self.typedControl(text) {
             (draft, command) = ("", nil)
             controlTyped(typed)
+            return
+        }
+        // Queued: Kore holds it (a /compact compacts as ever, when it can).
+        if queue, !sent.isEmpty || Self.compactCommand(text) == nil {
+            draft = ""
+            command = nil
+            attachments = []
+            queueSend(text, files: sent)
             return
         }
         // Sent during a compaction: it waits for it, shown queued (a typed /compact has nothing to add).
@@ -1305,12 +1326,15 @@ package final class Chat: Identifiable {
     /// Sends a message the composer has given up (or Kore's own "Continue"). `giveBack` false: one
     /// that doesn't go isn't put in the composer (another chat's agent sent it, and is told why:
     /// the owner never finds an agent's text waiting there for him to send).
-    private func deliver(
+    /// `held`: a message Kore held (`queueSend`), held again, first, if it doesn't go.
+    func deliver(
         _ text: String, _ sent: [Attachment], id given: String? = nil, queued forced: String?? = nil, note: String? = nil,
-        giveBack: Bool = true, started: (@MainActor (Error?) -> Void)? = nil, done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
+        giveBack: Bool = true, held: HeldSend? = nil, started: (@MainActor (Error?) -> Void)? = nil,
+        done: (@MainActor (Result<Bool, Error>) -> Void)? = nil
     ) {
         let done = done.map(CallOnce.init)
         guard !closed, !accountRestartPending else {
+            if let held { heldFailed(held) }
             done?(.failure(CallRefusal("The chat can't take a message right now.")))
             return
         }
@@ -1346,7 +1370,7 @@ package final class Chat: Identifiable {
             queued.map { .messageQueued(id: $0, text: text, attachments: shown) }
             ?? .userMessage(text: text, attachments: shown, id: id)
         if let queued {
-            waiting[queued] = (text, sent)
+            waiting[queued] = (text, sent, held?.at ?? Date())
             waitingOrder.append(queued)
         }
         if awaitingHistory { hold(message) } else { dispatch(message) }
@@ -1362,14 +1386,15 @@ package final class Chat: Identifiable {
                     guard currentWork(epoch), !Task.isCancelled else { return }
                     // Never sent: the message goes back to the composer, for a send that tries again
                     // (an agent's: to its sender, as the refusal).
+                    // A held one is held again, first, and the queue waits (`heldFailed`).
                     if let queued {
                         dispatch(.queuedMessage(id: queued, .dropped))
                     } else {
                         transcriptView.sending(false)
                         status.setRunning(false)
-                        if giveBack { giveBackToComposer(text, sent, id: id) }
+                        if let held { heldFailed(held) } else if giveBack { giveBackToComposer(text, sent, id: id) }
                     }
-                    fail("Not sent: \(provider.name) didn't start (\(Self.reason(error))). " + (giveBack ? "The message is back in the composer." : "The chat that sent it was told."))
+                    fail("Not sent: \(provider.name) didn't start (\(Self.reason(error))). " + Self.unsentLine(queued: queued != nil || held != nil, giveBack: giveBack))
                     return
                 }
                 // Its CLI is up: the message goes now (or when the network's back).
@@ -1408,18 +1433,23 @@ package final class Chat: Identifiable {
             } catch {
                 done?(.failure(error))
                 guard currentWork(epoch), !Task.isCancelled else { return }
-                // A message that couldn't go goes back to the composer, with its files.
+                // A message that couldn't go: Kore holds it (a held one first again, the queue waiting).
                 if let queued {
                     dispatch(.queuedMessage(id: queued, .dropped))
                     fail(Self.reason(error))
                 } else {
                     transcriptView.sending(false)
                     status.setRunning(false)
-                    if giveBack { giveBackToComposer(text, sent, id: id) }
-                    fail("Not sent: \(Self.reason(error)). " + (giveBack ? "The message is back in the composer." : "The chat that sent it was told."))
+                    if let held { heldFailed(held) } else if giveBack { giveBackToComposer(text, sent, id: id) }
+                    fail("Not sent: \(Self.reason(error)). " + Self.unsentLine(queued: held != nil, giveBack: giveBack))
                 }
             }
         }
+    }
+
+    /// Where a message that didn't go is now.
+    private static func unsentLine(queued: Bool, giveBack: Bool) -> String {
+        queued ? "It stays queued." : giveBack ? "The message is back in the composer." : "The chat that sent it was told."
     }
 
     // MARK: Stay awake
@@ -1598,6 +1628,8 @@ package final class Chat: Identifiable {
         }
         continueAfterCompaction = false
         compactedInTurn = false
+        // Stopped: Kore's queue waits too, until a turn starts again (or a row's Send now).
+        heldPaused = true
         let backend = backend
         Task { await backend?.interrupt() }
         // A CLI that doesn't answer (a dead connection, a wedged process) is ended after 5 s;
@@ -1833,7 +1865,7 @@ package final class Chat: Identifiable {
         heldForCompaction = []
         for message in held { dispatch(.queuedMessage(id: message.id, .dropped)) }
         if closed || accountRestartPending {
-            for message in held.reversed() { giveBackToComposer(message.text, message.files, id: message.id) }
+            for message in held { holdAgain(id: message.id, text: message.text, files: message.files, at: Date()) }
             return
         }
         for message in held { deliver(message.text, message.files, id: message.id) }
@@ -2031,12 +2063,15 @@ package final class Chat: Identifiable {
         send()
     }
 
-    /// A queued message dropped by Stop: its text and files go back to the composer.
+    /// A queued message its CLI let go (a Stop, its process ending or starting again): Kore
+    /// holds it, in its place, and sends it once the work has ended. Never back in the composer.
     private func restoreQueued(_ event: ChatEvent) {
         guard case .queuedMessage(let id, let delivery) = event, let message = waiting.removeValue(forKey: id) else { return }
         waitingOrder.removeAll { $0 == id }
         guard delivery == .dropped else { return }
-        giveBackToComposer(message.text, message.files, id: id)
+        // A box's chat gives its client's message back to that client, as before.
+        if let returnsToComposer, returnsToComposer(id, message.text) { return }
+        holdAgain(id: id, text: message.text, files: message.files, at: message.at)
     }
 
     /// Its CLI ends with messages still waiting (a box's chat put to sleep, closed or moved): each
@@ -2047,7 +2082,8 @@ package final class Chat: Identifiable {
         heldForCompaction = []
         for message in held.reversed() {
             dispatch(.queuedMessage(id: message.id, .dropped))
-            giveBackToComposer(message.text, message.files, id: message.id)
+            if let returnsToComposer, returnsToComposer(message.id, message.text) { continue }
+            holdAgain(id: message.id, text: message.text, files: message.files, at: Date())
         }
     }
 

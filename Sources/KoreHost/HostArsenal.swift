@@ -458,7 +458,7 @@ extension HostDaemon {
             }
             guard let chat = live(target) else { return Self.failed(.refused, "Too many CLIs are running on this box.") }
             // A chat this one opened reads the helper's ground rule first (`HelperRule`).
-            let outcome = chat.arsenalSend(target.isHelper(of: hc.id) ? HelperRule.applied(text) : text, from: callerName(hc))
+            let outcome = chat.arsenalSend(target.isHelper(of: hc.id) ? HelperRule.applied(text) : text, from: callerName(hc), when: SendWhen.of(args.when, else: .queue))
             if case .success = outcome { _ = boxArsenal.sends[hc.id, default: RateLimiter(limit: ArsenalRules.sendsPerMinute, per: 60)].take() }
             armIdle(target)
             broadcast(chats: [target])

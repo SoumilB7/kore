@@ -526,6 +526,13 @@ extension TranscriptActions {
         }
         actions.rollBack = { chat.rollBack($0) }
         actions.rollBackAfter = { chat.rollBack(after: $0) }
+        actions.held = { entry in
+            guard let id = chat.transcript.log.queued.first(where: { $0.entry.id == entry.id })?.id, let item = chat.held(id) else { return nil }
+            return (id, item.sender == nil)
+        }
+        actions.sendHeldNow = { chat.sendHeldNow($0) }
+        actions.editHeld = { chat.editHeld($0) }
+        actions.deleteHeld = { chat.deleteHeld($0) }
         actions.restoreOffer = { chat.restoreOffer(on: $0.id) }
         actions.restoreFiles = { FileRestoreAsk.ask(chat, in: workspace.window) }
         actions.loadEarlierConversation = { chat.loadEarlierConversation() }
