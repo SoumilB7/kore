@@ -792,7 +792,7 @@ final class ScriptedDriveBox: StoryFinishing {
             // A helper's `rm`: Kore's hook on the box asks, and the CLI's card says what goes.
             let command = "rm -rf old"
             let card = ScriptedBackend.deleteCard(
-                command, reason: KoreDeleteGuard.reason(KoreDeleteGuard.deletes(command, cwd: talk.folder) ?? []), folder: URL(fileURLWithPath: talk.folder))
+                command, reason: HelperFileGuard.reason(HelperFileGuard.deletes(command, cwd: talk.folder) ?? []), folder: URL(fileURLWithPath: talk.folder))
             talk.card = (card.id, text)
             add(talk, [.approvalRequested(card)])
         } else {

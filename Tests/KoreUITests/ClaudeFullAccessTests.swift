@@ -86,8 +86,8 @@ struct ClaudeFullAccessTests {
             return options.arguments.joined(separator: " ")
         }
         #expect(!args(.bypassPermissions).contains("PreToolUse") && args(.auto).contains("PreToolUse"))
-        // A helper's delete guard holds in Full access too.
-        #expect(ClaudeBackend.askHook(for: ClaudeModes.fullAccess, pass: nil, guardDeletes: true)?.contains(KoreDeleteGuard.flag) == true)
+        // A helper's file guard holds in Full access too.
+        #expect(ClaudeBackend.askHook(for: ClaudeModes.fullAccess, pass: nil, guardFiles: true)?.contains(HelperFileGuard.flag) == true)
     }
 
     // MARK: Arsenal

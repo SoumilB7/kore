@@ -899,7 +899,7 @@ package final class ClaudeTranslator {
         if r.personOnly {
             // A helper's deletion (Kore's own hook asked): its one line says what goes, and only
             // the owner allows it, once.
-            let deletes = r.decisionReasonType == "hook" ? KoreDeleteGuard.line(fromReason: r.decisionReason) : nil
+            let deletes = r.decisionReasonType == "hook" ? HelperFileGuard.line(fromReason: r.decisionReason) : nil
             let rule = deletes == nil ? Self.alwaysRule(r, in: folder) : nil
             let keepable = rule != nil
             ask = Approval(
@@ -909,7 +909,7 @@ package final class ClaudeTranslator {
             ask.alwaysRule = rule
             ask.command = r.input["command"]?.string
             ask.cwd = folder.path
-            ask.deleteGuard = deletes != nil
+            ask.fileGuard = deletes != nil
         }
         // A shell call's line and folder: what Allow commands in Plan's rails read (`PlanAllowRails`).
         if r.toolName == "Bash", ask.command == nil {

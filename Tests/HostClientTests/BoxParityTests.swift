@@ -60,7 +60,7 @@ final class BoxCLI: ChatBackend {
     }
     func setMode(_ id: String) async throws { calls.append("mode \(id)") }
     func setPlanMode(_ on: Bool) async {}
-    func setDeleteGuard(_ on: Bool) async { calls.append("guard \(on)") }
+    func setFileGuard(_ on: Bool) async { calls.append("guard \(on)") }
     func setModel(_ id: String) async throws { calls.append("model \(id)") }
     func setEffort(_ level: String) async { calls.append("effort \(level)") }
     func rename(_ title: String) async throws {}

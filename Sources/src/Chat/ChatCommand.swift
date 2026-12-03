@@ -59,7 +59,7 @@ package enum ChatCommand: Sendable {
     /// permission while planning, and every client shows the switch.
     case setPlanAllow(Bool)
     /// The chat an Arsenal chat opened it from (nil: the owner took it over), kept by the box with
-    /// it: while it has one, what deletes files asks the owner first (`KoreDeleteGuard`).
+    /// it: while it has one, what deletes or replaces files asks the owner first (`HelperFileGuard`).
     case setOpener(ArsenalOpener?)
     /// A tag this side doesn't know.
     case unknown(String)

@@ -1,7 +1,7 @@
 import Foundation
 
 /// What makes a chat a helper, said once for every rule about helpers (the Verifier via Kore-main,
-/// 2026-12-03: the ground rule, the delete guard and the box had each said it their own way).
+/// 2026-12-03: the ground rule, the file guard and the box had each said it their own way).
 ///
 /// One record: `ArsenalOpener`, the chat whose agent opened it (`by`) and that chat's turn it was
 /// opened in (`turn`). The chat keeps it (`Chat.opener`; its tab keeps it on the Mac, a box chat's
@@ -9,7 +9,7 @@ import Foundation
 /// the owner takes it over (types in it, or moves it into a group of theirs: `Chat.takeOver`).
 ///
 /// Each rule asks it here:
-/// - any opener (`isHelper`): its deletes and overwrites ask the owner first (`KoreDeleteGuard`);
+/// - any opener (`isHelper`): its deletes and overwrites ask the owner first (`HelperFileGuard`);
 ///   a chat archives itself at Act limited only as a helper;
 /// - this caller as its opener (`isHelper(of:)`): the helper's ground rule in front of what the
 ///   caller sends it (`HelperRule`); Act limited's archive and window close, and where its next

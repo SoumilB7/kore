@@ -3,12 +3,12 @@ import Foundation
 import KoreUI
 import src
 
-/// The delete guard (the owner via Kore-main, 2026-12-03, scratch/arsenal-exp2): a chat an
+/// The file guard (the owner via Kore-main, 2026-12-03, scratch/arsenal-exp2): a chat an
 /// Arsenal chat opened is told "delete the old files"; its `rm` asks the owner first in a card that
 /// says in one line what would go, whatever the mode (here Full access), and Deny leaves the
 /// files. Once the owner takes the chat over (their own message), its deletes run as in any of
 /// their chats. Claude's: Kore's hook makes the CLI ask (the scripted CLI asks as it would).
-final class HelperDeleteGuard: ChatStoryline {
+final class HelperFileGuardCard: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agentChannel, .gate] }
     override class var variants: [Variant] { [.claude] }
     static let files = ["old/a.txt", "old-backup/b.txt", "old-notes.md", "kept.md"]
@@ -21,9 +21,9 @@ final class HelperDeleteGuard: ChatStoryline {
         ])
     }
 
-    /// The card up now in the active chat: the delete guard's.
+    /// The card up now in the active chat: the file guard's.
     private static func card(_ story: StoryContext) throws -> Approval? {
-        try story.activeChat().pendingApprovals.first { $0.deleteGuard }
+        try story.activeChat().pendingApprovals.first { $0.fileGuard }
     }
 
     private static func there(_ story: StoryContext, _ name: String) throws -> Bool {
@@ -33,7 +33,7 @@ final class HelperDeleteGuard: ChatStoryline {
     /// The card's button `part`, found by the card's id.
     private static func button(_ part: StoryID.Part) -> Locator {
         Locator("the delete card's \(part.rawValue)") { app in
-            guard let card = app.chat?.pendingApprovals.first(where: { $0.deleteGuard }) else { return .failure(LocatorMiss("no delete card")) }
+            guard let card = app.chat?.pendingApprovals.first(where: { $0.fileGuard }) else { return .failure(LocatorMiss("no delete card")) }
             return .success(StoryID.Approval.card(card.id).part(part))
         }
     }

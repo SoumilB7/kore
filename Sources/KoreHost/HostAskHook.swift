@@ -4,7 +4,7 @@ import src
 
 /// `kore-host hook pretool`: a box chat's PreToolUse hook, the same as the Mac's
 /// `kore hook pretool` (`KoreAskList`): "ask" only for an Auto chat's Run once pass, or a
-/// helper's deletion (`--guard-deletes`, `KoreDeleteGuard`).
+/// helper's deletes and replaces (`--guard-files`, `HelperFileGuard`).
 package enum HostAskHook {
     package static func run(_ arguments: [String] = []) -> Int32 { KoreAskList.runHook(arguments) }
 

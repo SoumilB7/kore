@@ -1,19 +1,35 @@
 import Foundation
 
-/// Kore's delete guard for a chat an Arsenal chat opened (a helper, until the owner takes it
-/// over): a command or edit that deletes files asks the owner first, whatever the chat's mode.
-/// Replacing an existing file whole counts too (owner, 2026-12-03): `cp`/`mv`/`install` onto
-/// it, `>`, `tee` without `-a`, `dd of=`, `truncate`; edits in place don't (`sed -i`, `>>`).
+/// The helper file guard, for a chat an Arsenal chat opened (a helper, until the owner takes it
+/// over): a command or edit that deletes files, or replaces an existing one whole, asks the
+/// owner first, whatever the chat's mode. Replacing (owner, 2026-12-03): `cp`/`mv`/`install`
+/// onto it, `>`, `tee` without `-a`, `dd of=`, `truncate`; edits in place don't (`sed -i`, `>>`).
 /// What deletes is read with `KoreAskList`'s own reading of a line (its simple commands, `cd`s,
 /// variables and `sh -c` scripts): `rm`, `rmdir`, `unlink`, `git rm`, `git clean -f`,
-/// `find -delete` / `-exec rm`, and `mv` onto a path that's there. Text only, but for `mv`, which
-/// looks at what's on disk. One line says what would go.
-package enum KoreDeleteGuard {
+/// `find -delete` / `-exec rm`, and `mv` onto a path that's there. Text only, but for what's
+/// replaced, which looks at what's on disk. One line says what would go. Its hook entry is
+/// `hookAnswer`, on the Mac (`kore hook pretool`) and the box (`kore-host hook pretool`) alike.
+package enum HelperFileGuard {
     /// What a deletion's ask says, before its line: the hook's reason starts with it, so Kore's
     /// card knows its own.
     package static let marker = "Kore: "
-    /// The hook's flag for it (`kore hook pretool --guard-deletes`).
-    package static let flag = "--guard-deletes"
+    /// The hook's flag for it (`kore hook pretool --guard-files`).
+    package static let flag = "--guard-files"
+    /// The flag before 0.3.12, still taken for one version: a CLI started by an older Kore or
+    /// box keeps its hook line.
+    package static let oldFlag = "--guard-deletes"
+    package static func isFlag(_ argument: String) -> Bool { argument == flag || argument == oldFlag }
+
+    /// The hook's answer for a guarded chat's call (the PreToolUse input): its reason when a Bash
+    /// line deletes or replaces files, so the CLI asks the owner; nil otherwise.
+    package static func hookReason(
+        _ input: [String: Any], exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> String? {
+        guard input["tool_name"] as? String == "Bash", let command = (input["tool_input"] as? [String: Any])?["command"] as? String,
+            let found = check(command, cwd: input["cwd"] as? String, exists: exists)
+        else { return nil }
+        return reason(found)
+    }
 
     /// What a line would delete and what it would replace whole (an existing file a command
     /// writes over), as written.
@@ -255,7 +271,7 @@ package enum KoreDeleteGuard {
         return "\(verb) " + named.prefix(3).joined(separator: ", ") + " and \(named.count - 3) more"
     }
 
-    /// The hook's reason for a deletion: the marker and the line.
+    /// The hook's reason: the marker and the line.
     package static func reason(_ paths: [String]) -> String { marker + line(paths) }
     package static func reason(_ found: Found) -> String { marker + line(found) }
 

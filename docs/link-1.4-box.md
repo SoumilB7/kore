@@ -353,8 +353,9 @@ and never sees the new messages.
 ### A helper's opener
 
 A chat an Arsenal chat opened (a helper, until the owner takes it over) asks the owner before it
-deletes files, whatever its mode: Kore's hook rides its Claude CLI (`kore-host hook pretool
---guard-deletes`), and the card says in one line what would go, for the owner alone to allow. The
+deletes files or replaces one whole, whatever its mode: Kore's hook rides its Claude CLI
+(`kore-host hook pretool --guard-files`; the older `--guard-deletes` is still taken in 0.3.12),
+and the card says in one line what would go, for the owner alone to allow. The
 box keeps who opened it, so the guard holds while no Mac follows the chat and after kore-host
 starts again. All of it is additive, and a client sends it only to a box that lists `setOpener`.
 

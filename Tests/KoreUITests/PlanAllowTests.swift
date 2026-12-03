@@ -147,7 +147,7 @@ extension HostOverrideTests {
             #expect(chat.approvals.pending.map(\.id) == ["download", "home", "unseen", "sudo"])
             let cards = Dictionary(uniqueKeysWithValues: chat.approvals.pending.map { ($0.id, $0) })
             for card in cards.values {
-                #expect(card.autoStop && card.title.hasPrefix("Plan asks: ") && !card.deleteGuard, "\(card.title)")
+                #expect(card.autoStop && card.title.hasPrefix("Plan asks: ") && !card.fileGuard, "\(card.title)")
             }
             // A download into a shell: Run once, or Always allow that line only.
             let fetched = try #require(cards["download"])
@@ -175,7 +175,7 @@ extension HostOverrideTests {
             chat.opener = ArsenalOpener(by: "k-lead", turn: "t1")
             backend.sink.yield(.approvalRequested(Self.shell("rm", "rm notes.txt", provider)))
             var hooked = Self.shell("hooked", "rm old.txt", provider)
-            hooked.deleteGuard = true
+            hooked.fileGuard = true
             hooked.autoStop = true
             backend.sink.yield(.approvalRequested(hooked))
             var patch = Approval(id: "patch", title: "Apply file changes?", detail: nil, body: nil, canAlwaysAllow: true, questions: [],
@@ -185,9 +185,9 @@ extension HostOverrideTests {
             try await settle()
             #expect(backend.answered.isEmpty, "\(backend.answered.map(\.id))")
             let cards = Dictionary(uniqueKeysWithValues: chat.approvals.pending.map { ($0.id, $0) })
-            #expect(cards["rm"]?.title == "Deletes notes.txt" && cards["rm"]?.deleteGuard == true && cards["rm"]?.canAlwaysAllow == false)
-            #expect(cards["hooked"]?.title == hooked.title && cards["hooked"]?.deleteGuard == true && cards["hooked"]?.allowNote == nil)
-            #expect(cards["patch"]?.title == "Deletes /tmp/plan-allow-tests/gone.md" && cards["patch"]?.deleteGuard == true)
+            #expect(cards["rm"]?.title == "Deletes notes.txt" && cards["rm"]?.fileGuard == true && cards["rm"]?.canAlwaysAllow == false)
+            #expect(cards["hooked"]?.title == hooked.title && cards["hooked"]?.fileGuard == true && cards["hooked"]?.allowNote == nil)
+            #expect(cards["patch"]?.title == "Deletes /tmp/plan-allow-tests/gone.md" && cards["patch"]?.fileGuard == true)
             // Taken over: its own chat's deletes again, allowed as any chat's.
             chat.takeOver()
             backend.sink.yield(.approvalRequested(Self.shell("mine", "rm notes.txt", provider)))

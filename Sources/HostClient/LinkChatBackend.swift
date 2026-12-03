@@ -763,8 +763,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     }
 
     /// The chat became a helper here, or the owner took it over: the box keeps it, so its CLI's
-    /// deletes ask the owner first (`KoreDeleteGuard`). Not made there yet: `chat.new` takes it.
-    package func setDeleteGuard(_ on: Bool) async {
+    /// deletes and replaces ask the owner first (`HelperFileGuard`). Not made there yet: `chat.new` takes it.
+    package func setFileGuard(_ on: Bool) async {
         guard offers("setOpener") else { return }
         // Being made: once it's there.
         if chatId == nil { guard starting != nil, (try? await start()) != nil else { return } }

@@ -220,7 +220,7 @@ final class ArsenalBoxCard: ChatStoryline {
 /// a's opener with `chat.new`, so its guarded CLI asks first; the card here says what goes, and a
 /// can't allow it. The owner denies it, then takes the chat over with their own message: the box
 /// lets the opener go, and the same ask runs with no card. Claude's (Codex has no guard yet).
-final class ArsenalBoxDeleteGuard: ChatStoryline {
+final class ArsenalBoxFileGuard: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var variants: [Variant] { [.claude] }
     override class var script: CLIScript { CLIScript(turns: Array(repeating: CLIScript.reply("Ready."), count: 6)) }
@@ -237,7 +237,7 @@ final class ArsenalBoxDeleteGuard: ChatStoryline {
         let helper = { (story: StoryContext) in boxChat(box(story), made.short) }
         // Its id on the box, which keys the box's chats (kore_new_chat answers this Mac's).
         let boxId = { (story: StoryContext) in box(story).talked.last?.id ?? "" }
-        let card = { (story: StoryContext) in helper(story)?.approvals.pending.first { $0.deleteGuard } }
+        let card = { (story: StoryContext) in helper(story)?.approvals.pending.first { $0.fileGuard } }
         return super.steps() + [
             Do("a's chat, at a socket of this run's, Arsenal at Act device") { story in try deviceCast(story, directory: directory, codex: false) },
             SendTo("a", "hello"), TurnsDone("a", 1),
@@ -276,7 +276,7 @@ final class ArsenalBoxDeleteGuard: ChatStoryline {
             }) { replies, _ in
                 [replies[2], replies[3]].allSatisfy { reply in
                     let said = ArsenalReach.text(reply)
-                    return said.error && said.text.contains(Chat.deleteGuardLine)
+                    return said.error && said.text.contains(Chat.fileGuardLine)
                 }
             },
             Expect("the card still waits, nothing answered on the box", found: { story in box(story).asked.joined(separator: " | ") }) { story in

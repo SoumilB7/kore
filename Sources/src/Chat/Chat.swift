@@ -183,12 +183,12 @@ package final class Chat: Identifiable {
             // A helper's deletes ask the owner first; taken over, they're the owner's chat's again.
             if ArsenalHelpers.isHelper(opener) != ArsenalHelpers.isHelper(oldValue), let backend {
                 // In order, each with the value it was set to.
-                let on = isHelper, before = deleteGuardSync
-                deleteGuardSync = Task { await before?.value; await backend.setDeleteGuard(on) }
+                let on = isHelper, before = fileGuardSync
+                fileGuardSync = Task { await before?.value; await backend.setFileGuard(on) }
             }
         }
     }
-    @ObservationIgnored private var deleteGuardSync: Task<Void, Never>?
+    @ObservationIgnored private var fileGuardSync: Task<Void, Never>?
     @ObservationIgnored package var onOpenerChanged: (() -> Void)?
     /// What this chat's agent did through Arsenal, by turn, for a rollback's "Still done" line.
     @ObservationIgnored package var arsenalDeeds: [ArsenalDeed] = []
@@ -701,7 +701,7 @@ package final class Chat: Identifiable {
                 folder: folder, resume: resume, mode: controls.mode, planMode: controls.planMode,
                 model: launchModel, effort: launchEffort, fork: fork, forkTitle: fork == nil ? nil : status.name)
             options.modeCeiling = modeCeiling
-            options.guardDeletes = isHelper
+            options.guardFiles = isHelper
             options.fastMode = launchFastMode
             options.environment = launchEnvironment
             options.started = { [weak self] in self?.noteActive() }

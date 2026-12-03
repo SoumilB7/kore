@@ -12,7 +12,7 @@ import KoreCore
 /// - Kore's reading of the line (`KoreAskList.reason`): a download piped into a shell, a critical
 ///   removal, a removal of paths Kore can't see;
 /// - the critical floor (`KoreAlwaysRule.critical`): no Always allow, no Run once;
-/// - a helper's deletes and replaces (`KoreDeleteGuard`, `ArsenalHelpers`): only the owner, once.
+/// - a helper's deletes and replaces (`HelperFileGuard`, `ArsenalHelpers`): only the owner, once.
 ///   Claude's hook already asks those (its card is the guard's); a Codex helper's command or patch
 ///   that deletes is read here.
 package enum PlanAllowRails {
@@ -40,15 +40,15 @@ package enum PlanAllowRails {
         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> Stop? {
         // The guard's own card (Claude's hook asked): the owner's.
-        if ask.deleteGuard { return Stop(reason: ask.title, deletes: ask.title) }
+        if ask.fileGuard { return Stop(reason: ask.title, deletes: ask.title) }
         let here = ask.cwd ?? cwd
         if helper, ask.tool == "fileChange" {
             let gone = ask.changes.filter { $0.kind == .delete }.map(\.path)
-            if !gone.isEmpty { return Stop(reason: KoreDeleteGuard.line(gone), deletes: KoreDeleteGuard.line(gone)) }
+            if !gone.isEmpty { return Stop(reason: HelperFileGuard.line(gone), deletes: HelperFileGuard.line(gone)) }
         }
         guard let command = ask.command, shellTools.contains(ask.tool ?? "") else { return nil }
-        if helper, let found = KoreDeleteGuard.check(command, cwd: here, exists: exists) {
-            let line = KoreDeleteGuard.line(found)
+        if helper, let found = HelperFileGuard.check(command, cwd: here, exists: exists) {
+            let line = HelperFileGuard.line(found)
             return Stop(reason: line, critical: KoreAlwaysRule.critical(command, cwd: here), deletes: line)
         }
         let critical = KoreAlwaysRule.critical(command, cwd: here)
@@ -66,7 +66,7 @@ package enum PlanAllowRails {
     /// the kind where Auto offers it (never a critical removal or a helper's deletion), Dismiss;
     /// a critical removal says it's only the person's, in Manual mode.
     package static func card(_ ask: Approval, _ stop: Stop, cwd: String) -> Approval {
-        if ask.deleteGuard { return ask }
+        if ask.fileGuard { return ask }
         let here = ask.cwd ?? cwd
         let rule: String? = {
             guard stop.deletes == nil, !stop.critical, ask.canAlwaysAllow, let command = ask.command else { return nil }
@@ -82,7 +82,7 @@ package enum PlanAllowRails {
         card.cwd = here
         card.alwaysRule = rule
         card.allowNote = stop.critical ? ClaudeAutoStops.criticalLine : nil
-        card.deleteGuard = stop.deletes != nil
+        card.fileGuard = stop.deletes != nil
         return card
     }
 }

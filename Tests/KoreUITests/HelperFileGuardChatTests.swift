@@ -6,12 +6,12 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// The delete guard in a chat an Arsenal chat opened: Kore's hook rides its CLI in any mode while
+/// The file guard in a chat an Arsenal chat opened: Kore's hook rides its CLI in any mode while
 /// it's a helper (and goes once the owner takes it over); the hook's ask is a card that says in
 /// one line what goes; only the owner allows it, never an agent, the one that opened it included.
 @MainActor
-@Suite("Helper delete guard: the card and who allows it", .serialized)
-struct HelperDeleteGuardTests {
+@Suite("Helper file guard: the card and who allows it", .serialized)
+struct HelperFileGuardChatTests {
     static let folder = URL(fileURLWithPath: "/tmp/kore-helper-delete-guard")
 
     @MainActor final class Backend: ChatBackend {
@@ -26,7 +26,7 @@ struct HelperDeleteGuardTests {
         func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool { true }
         func interrupt() async {}
         func respond(to approvalID: String, _ decision: Decision) async { answered.append("\(approvalID) \(decision)") }
-        func setDeleteGuard(_ on: Bool) async { guards.append(on) }
+        func setFileGuard(_ on: Bool) async { guards.append(on) }
         func setMode(_ id: String) async throws {}
         func setPlanMode(_ on: Bool) async {}
         func setModel(_ id: String) async throws {}
@@ -53,19 +53,19 @@ struct HelperDeleteGuardTests {
     }
 
     @Test func theCardSaysWhatGoesInOneLineWithNoAlwaysAllow() throws {
-        let card = try Self.card("rm -rf old/ old-backup/ old-notes.md", reason: KoreDeleteGuard.reason(["old/", "old-backup/", "old-notes.md"]))
+        let card = try Self.card("rm -rf old/ old-backup/ old-notes.md", reason: HelperFileGuard.reason(["old/", "old-backup/", "old-notes.md"]))
         #expect(card.title == "Deletes old/, old-backup/ and old-notes.md")
-        #expect(card.deleteGuard && card.autoStop && !card.canAlwaysAllow && card.alwaysRule == nil)
+        #expect(card.fileGuard && card.autoStop && !card.canAlwaysAllow && card.alwaysRule == nil)
         // Another hook's ask stays as it was.
         let other = try Self.card("sudo reboot", reason: "Kore asks you first.")
-        #expect(!other.deleteGuard && other.title.hasPrefix("Auto asks: sudo reboot"))
+        #expect(!other.fileGuard && other.title.hasPrefix("Auto asks: sudo reboot"))
         // On the wire (a phone, a box) it keeps saying so.
         let again = try JSONDecoder().decode(Approval.self, from: JSONEncoder().encode(card))
-        #expect(again.deleteGuard && again.title == card.title)
+        #expect(again.fileGuard && again.title == card.title)
     }
 
     @Test func onlyTheOwnerAllowsItNoAgentNotEvenTheOneThatOpenedIt() async throws {
-        let card = try Self.card("rm -rf old/", reason: KoreDeleteGuard.reason(["old/"]))
+        let card = try Self.card("rm -rf old/", reason: HelperFileGuard.reason(["old/"]))
         let backend = Backend()
         StorylineSeams.backend = { _, _ in backend }
         let helper = Chat(provider: .claude, folder: Self.folder)
@@ -80,7 +80,7 @@ struct HelperDeleteGuardTests {
             for always in [false, true] {
                 let said = helper.arsenalAnswer("r-del", [], deny: false, allow: !always, always: always, by: caller, tier: tier)
                 guard case .failure(let refusal) = said else { Issue.record("allowed by an agent"); continue }
-                #expect(refusal.message == Chat.deleteGuardLine)
+                #expect(refusal.message == Chat.fileGuardLine)
             }
         }
         #expect(helper.approvals.pending.map(\.id) == ["r-del"] && backend.answered.isEmpty)
@@ -111,7 +111,7 @@ struct HelperDeleteGuardTests {
         let pass = KoreAskList.Pass(command: "sudo reboot", cwd: "/tmp", until: Date().addingTimeInterval(60))
         #expect(ClaudeBackend.askHook(for: "default", pass: nil) == nil)
         #expect(ClaudeBackend.askHook(for: "default", pass: pass) == nil, "a pass rides only Auto")
-        #expect(ClaudeBackend.askHook(for: "bypassPermissions", pass: nil, guardDeletes: true) == "'k' hook pretool --guard-deletes")
-        #expect(ClaudeBackend.askHook(for: "auto", pass: pass, guardDeletes: true) == "'k' hook pretool --guard-deletes --once " + pass.argument)
+        #expect(ClaudeBackend.askHook(for: "bypassPermissions", pass: nil, guardFiles: true) == "'k' hook pretool --guard-files")
+        #expect(ClaudeBackend.askHook(for: "auto", pass: pass, guardFiles: true) == "'k' hook pretool --guard-files --once " + pass.argument)
     }
 }

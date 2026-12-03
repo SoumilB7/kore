@@ -24,8 +24,8 @@ package final class ScriptedBackend: ChatBackend {
     /// A question card's answers, by approval id.
     package private(set) var answers: [String: [String: [String]]] = [:]
     package private(set) var sessionId: String?
-    /// Kore's delete guard (a helper chat): `.bash` beats that delete ask first.
-    package private(set) lazy var guardDeletes = options.guardDeletes
+    /// Kore's file guard (a helper chat): `.bash` beats ask first for what deletes or replaces files.
+    package private(set) lazy var guardFiles = options.guardFiles
 
     /// Text deltas a second (`CLIScript.feed`); nil: one a run-loop pass.
     var rate: Double?
@@ -289,7 +289,7 @@ package final class ScriptedBackend: ChatBackend {
         return (history, false)
     }
 
-    package func setDeleteGuard(_ on: Bool) async { guardDeletes = on }
+    package func setFileGuard(_ on: Bool) async { guardFiles = on }
 
     /// The card Claude's ask makes when Kore's hook asks about `command`: the real translator's.
     static func deleteCard(_ command: String, reason: String, folder: URL) -> Approval {
@@ -574,8 +574,8 @@ package final class ScriptedBackend: ChatBackend {
                 await emit(.queuedMessage(id: message.id, .inTurn(after: lastItem)))
             case .bash(let command):
                 let id = ToolID.make()
-                if guardDeletes, let found = KoreDeleteGuard.check(command, cwd: options.folder.path) {
-                    let card = Self.deleteCard(command, reason: KoreDeleteGuard.reason(found), folder: options.folder)
+                if guardFiles, let found = HelperFileGuard.check(command, cwd: options.folder.path) {
+                    let card = Self.deleteCard(command, reason: HelperFileGuard.reason(found), folder: options.folder)
                     await emit(.approvalRequested(card))
                     let answer = await waitFor(.respond(approval: card.id, allowed: true))
                     guard case .respond(_, let allowed) = answer else { return false }

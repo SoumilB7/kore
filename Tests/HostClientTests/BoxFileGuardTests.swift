@@ -10,9 +10,9 @@ import Testing
 /// A helper on a box (the Verifier's finding, via Kore-main 2026-12-03): the opener a Mac's chat
 /// has goes to the box with it, so the box's CLI asks the owner before deleting; the owner taking
 /// it over lets it go there too; the box's own (another client's, its own Arsenal's) comes here.
-@Suite("box helper delete guard", .serialized)
+@Suite("box helper file guard", .serialized)
 @MainActor
-struct BoxDeleteGuardTests {
+struct BoxFileGuardTests {
     static let opener = ArsenalOpener(by: "4F1C2A9E-77D0-4C51-9B1A-2E6F0B7C9D10", turn: "msg_01")
 
     /// The rig's box CLIs, each start's guard kept.
@@ -22,7 +22,7 @@ struct BoxDeleteGuardTests {
         let rig = try BoxRig()
         let launched = Launched()
         rig.host.services.backend = { [unowned rig] _, options in
-            launched.guards.append(options.guardDeletes)
+            launched.guards.append(options.guardFiles)
             let cli = BoxCLI()
             rig.made.append(cli)
             return cli

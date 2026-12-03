@@ -6,13 +6,13 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// The delete guard on a box: a chat an Arsenal chat opened keeps its opener in its record
+/// The file guard on a box: a chat an Arsenal chat opened keeps its opener in its record
 /// (`chat.setOpener`, a new chat's settings, the box's own Arsenal), says it in its meta, and
-/// starts its CLI guarded (`BackendOptions.guardDeletes`) until the owner takes it over, also
+/// starts its CLI guarded (`BackendOptions.guardFiles`) until the owner takes it over, also
 /// after kore-host starts again.
-@Suite("kore-host, a helper's delete guard", .serialized)
+@Suite("kore-host, a helper's file guard", .serialized)
 @MainActor
-struct HostDeleteGuardTests {
+struct HostFileGuardTests {
     static let opener = ArsenalOpener(by: "4F1C2A9E-77D0-4C51-9B1A-2E6F0B7C9D10", turn: "msg_01")
 
     /// A rig whose chats' CLIs are `backend`, each start's guard kept in `launched`.
@@ -20,7 +20,7 @@ struct HostDeleteGuardTests {
         let rig = try HostRig()
         try rig.host.start()
         rig.host.services.backend = { _, options in
-            launched.guards.append(options.guardDeletes)
+            launched.guards.append(options.guardFiles)
             return backend
         }
         let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku"))
@@ -62,7 +62,7 @@ struct HostDeleteGuardTests {
         client.close()
         rig.restart()
         rig.host.services.backend = { _, options in
-            launched.guards.append(options.guardDeletes)
+            launched.guards.append(options.guardFiles)
             return backend
         }
         let again = try #require(rig.host.chat(id))
@@ -100,7 +100,7 @@ struct HostDeleteGuardTests {
         defer { rig.finish() }
         var launched: [Bool] = []
         rig.host.services.backend = { _, options in
-            launched.append(options.guardDeletes)
+            launched.append(options.guardFiles)
             let backend = BusyStandIn()
             made.all.append(backend)
             return backend

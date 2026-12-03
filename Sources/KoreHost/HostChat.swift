@@ -52,7 +52,7 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// the chat's own calls by it while the Mac is away, and after a restart.
     package var arsenal: String?
     /// The chat an Arsenal chat opened it from (a client's said one, or a box chat's), until the
-    /// owner takes it over: its Claude CLI's deletes ask the owner first (`KoreDeleteGuard`).
+    /// owner takes it over: its Claude CLI's deletes and replaces ask the owner first (`HelperFileGuard`).
     package var opener: ArsenalOpener?
     /// The "/" commands its CLI last listed: offered, and taken, while the CLI is asleep.
     package var commands: [SlashCommand]?
