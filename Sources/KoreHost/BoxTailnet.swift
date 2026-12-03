@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import KoreNet
 import KoreTrust
 import Tailnet
@@ -134,6 +135,7 @@ package struct BoxTailnet: Sendable {
             installed: { TailnetChooser.installed(LocalAPIClient()) },
             helper: { helper(executable: URL(fileURLWithPath: HostService.executable()), environment: environment) },
             start: { helper, key in
+                try verify(helper, pin: paths.tailnetPin)
                 let sidecar: NetSidecar
                 do {
                     sidecar = try NetSidecar.start(helper: helper, folder: paths.tailnetFolder, key: key, arguments: extra)
@@ -171,6 +173,32 @@ package struct BoxTailnet: Sendable {
     /// Seconds since boot (`/proc/uptime`).
     package static func bootUptime() -> Double? {
         (try? String(contentsOfFile: "/proc/uptime", encoding: .utf8)).flatMap { $0.split(separator: " ").first.flatMap { Double($0) } }
+    }
+
+    /// The helper is the one kore-host put there (RC1 LSX-1): its SHA-256 against the pin (an
+    /// update writes it, `pin`); without one, the first start pins what it runs. A helper changed
+    /// since (swapped in below every Kore check) is refused, said in the journal and on `status`'s
+    /// net line. The pin is the user's own file: code running as the user that rewrites both is
+    /// kept out only by the box chats' jail (planned for 0.3.13).
+    package static func verify(_ helper: URL, pin: URL) throws {
+        let have = try ReleaseManifest.sha256(helper)
+        guard let want = (try? String(contentsOf: pin, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines), !want.isEmpty else {
+            try self.pin(have, to: pin)
+            HostJournal.note("korenet helper pinned", ["sha256": String(have.prefix(16))])
+            return
+        }
+        guard want == have else {
+            HostJournal.note("korenet helper refused", ["want": String(want.prefix(16)), "have": String(have.prefix(16))])
+            throw TailnetError.sidecar(changedHelper)
+        }
+    }
+
+    package static let changedHelper = "kore-tailnet changed since kore-host put it there: run `kore-host update --force`"
+
+    /// Writes a helper's pin (0600).
+    package static func pin(_ sha256: String, to pin: URL) throws {
+        try HostPaths.privateFolder(pin.deletingLastPathComponent())
+        try HostPaths.privateFile(Data((sha256 + "\n").utf8), to: pin)
     }
 
     /// `kore-tailnet` beside this kore-host, else `KORE_TAILNET_BIN`.

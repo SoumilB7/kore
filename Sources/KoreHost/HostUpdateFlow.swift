@@ -265,7 +265,7 @@ package struct UpdateFlow {
                 line("kore-host \(current) is the latest", "update", "latest (\(current))")
                 // Kore's own tailnet missing beside it (an older Set up): the release's.
                 if !FileManager.default.isExecutableFile(atPath: updater.tailnetTarget.path),
-                   let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil) {
+                   let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil, pin: paths.tailnetPin) {
                     step(said, "tailnet", said)
                 }
                 return 0
@@ -314,7 +314,7 @@ package struct UpdateFlow {
         } catch { return refused(error) }
         // Kore's own tailnet from the same release, beside the new kore-host (before the restart:
         // the daemon starts it when it's the box's choice).
-        if let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil) { step(said, "tailnet", said) }
+        if let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil, pin: paths.tailnetPin) { step(said, "tailnet", said) }
         if let by {
             var state = UpdateState.load(paths)
             state.pushed = .init(from: current, to: latest, by: by, at: now())

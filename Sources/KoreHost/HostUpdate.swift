@@ -55,7 +55,7 @@ package struct HostUpdate {
     /// from `base`, checked against the signed manifest and put in place in one rename. What it
     /// did, in a few words; nil when the release has none. Never throws: kore-host's update
     /// stands without it (the box then offers Tailscale's lines).
-    package func placeTailnet(_ manifest: ReleaseManifest, folder: URL, base: String?) -> String? {
+    package func placeTailnet(_ manifest: ReleaseManifest, folder: URL, base: String?, pin: URL? = nil) -> String? {
         guard manifest.files[tailnetAsset] != nil else { return nil }
         let file = folder.appendingPathComponent(tailnetAsset)
         if !FileManager.default.fileExists(atPath: file.path) {
@@ -68,6 +68,8 @@ package struct HostUpdate {
         try? FileManager.default.removeItem(at: staged)
         do {
             if tailnetAsset.hasSuffix(".xz") { try unpack(file, staged) } else { try FileManager.default.copyItem(at: file, to: staged) }
+            // Pinned as unpacked from the signed release, before it's in place.
+            if let pin { try BoxTailnet.pin(try ReleaseManifest.sha256(staged), to: pin) }
             guard chmod(staged.path, 0o755) == 0, rename(staged.path, tailnetTarget.path) == 0 else {
                 throw HostUpdateError.failed("kore-tailnet", String(cString: strerror(errno)))
             }

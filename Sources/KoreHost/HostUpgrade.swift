@@ -335,7 +335,7 @@ extension HostUpgrade {
                 switch try updater.apply(file, force: false) {
                 case .same: return nil
                 case .updated(let from, let to):
-                    if let manifest = try? updater.manifest(beside: file) { _ = updater.placeTailnet(manifest, folder: scratch, base: HostUpdate.latest) }
+                    if let manifest = try? updater.manifest(beside: file) { _ = updater.placeTailnet(manifest, folder: scratch, base: HostUpdate.latest, pin: paths.tailnetPin) }
                     _ = HostUpdate.restart(paths: paths, home: home)
                     return "\(from) → \(to)"
                 }
@@ -364,7 +364,7 @@ extension HostUpgrade {
                 let box = BoxTailnet.standard(paths)
                 // Kore's own is the choice and isn't here (set up before it was): the release's,
                 // checked against its signed sums, then the daemon looks again and starts it.
-                if box.choice().startsSidecar, box.helper() == nil, fetchTailnet() {
+                if box.choice().startsSidecar, box.helper() == nil, fetchTailnet(pin: paths.tailnetPin) {
                     let since = (try? FileManager.default.attributesOfItem(atPath: paths.netState.path))?[.modificationDate] as? Date
                     signal(paths)
                     _ = waitForState(paths, since: since, seconds: 5)
@@ -388,7 +388,7 @@ extension HostUpgrade {
 
     /// The latest release's `kore-tailnet` beside this kore-host, checked against its signed
     /// sums: whether it's there now.
-    static func fetchTailnet(base: String = ProcessInfo.processInfo.environment["KORE_RELEASE_URL"] ?? HostUpdate.latest) -> Bool {
+    static func fetchTailnet(base: String = ProcessInfo.processInfo.environment["KORE_RELEASE_URL"] ?? HostUpdate.latest, pin: URL) -> Bool {
         let updater = HostUpdate(target: URL(fileURLWithPath: HostService.executable()))
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("kore-host-tailnet-\(getpid())")
         defer { try? FileManager.default.removeItem(at: scratch) }
@@ -396,7 +396,7 @@ extension HostUpgrade {
               (try? updater.fetchManifest(into: scratch, from: base)) != nil,
               let manifest = try? updater.manifest(beside: scratch.appendingPathComponent("SHA256SUMS"))
         else { return false }
-        _ = updater.placeTailnet(manifest, folder: scratch, base: base)
+        _ = updater.placeTailnet(manifest, folder: scratch, base: base, pin: pin)
         return FileManager.default.isExecutableFile(atPath: updater.tailnetTarget.path)
     }
 

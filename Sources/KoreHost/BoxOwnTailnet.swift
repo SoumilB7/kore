@@ -6,6 +6,9 @@ import Tailnet
 extension HostPaths {
     /// Kore's own tailnet as last heard on this box (0600): signed in as whom, its key's expiry.
     package var tailnetOwn: URL { state.appendingPathComponent("tailnet-own.json") }
+    /// kore-tailnet's SHA-256 as kore-host put it in place (an update) or first ran it: checked
+    /// before every start (`BoxTailnet.verify`), 0600 in kore-host's state.
+    package var tailnetPin: URL { state.appendingPathComponent("kore-tailnet.sha256") }
 }
 
 /// Kore's own tailnet on this box, kept so it's known while it isn't running (installed Tailscale
