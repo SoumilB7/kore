@@ -50,6 +50,8 @@ package struct BoxIdentity: Sendable {
 /// `join` again opens it again), and (0.3.12, LS1-1) only with the code `join` printed on the
 /// box, typed on the claiming Mac: a node of the owner's tailnet that isn't the owner's Mac can't
 /// claim it, nor squat it (the first knock no longer decides). `tries` wrong codes close the window.
+/// The code kept here is the secret six digits; `join` prints them with four more that tie them
+/// to this box's key (`ClaimCode`), which the Mac checks before it sends the six.
 package enum NetJoin {
     package static let window: TimeInterval = 600
     /// Wrong codes a window takes before it closes.

@@ -212,7 +212,7 @@ case "join":
         }
         print("device      \(me.device.uuidString.lowercased())")
         print("key         \(KeyPrint.groups(me.signer.publicKey))")
-        print("claim code  \(NetJoin.shown(code))")
+        print("claim code  \(ClaimCode.shown(ClaimCode.printed(secret: code, key: me.signer.publicKey)))")
         print("Within 10 minutes, open Devices in Kore on your Mac, check the key matches, and type the claim code on its card.")
         print("Only a Mac that types this code can claim this box.")
     } catch { fail("kore-host: \(error)") }

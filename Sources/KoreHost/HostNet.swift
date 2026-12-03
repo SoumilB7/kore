@@ -781,11 +781,21 @@ package final class HostNet {
         // for a tagged box, one Kore's app capability lets run) is shown the claim card; its
         // claim takes only with the code `join` printed here, typed on that Mac (0.3.12): the
         // first knock decides nothing. Outside the window it's an ordinary pending device.
+        // A claim comes only from a Mac that knocked as a claimant in the window, with that
+        // knock's device, key and node (N4-1: the claimant pin): a node relaying a code it was
+        // given can't claim with a key the box never showed a card for.
         let mayOwn = ownerUser == nil ? cap?.allows(.run) == true : sameUser
         if mayOwn, let enroll = hello.enroll, enroll.kind == .mac, !store.claimed, NetJoin.open(host.paths, now: now) {
             var entry = fresh
             entry.claim = true
             if enroll.claim == true {
+                let knocked = store.pending().contains {
+                    $0.claim && $0.nodeKey == whois.node.key && $0.device == hello.device && $0.identityKey == enroll.identityKey
+                }
+                guard knocked else {
+                    HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "node": whois.node.key, "reason": "not a claimant"])
+                    return .refuse(NetControl.Reason.unknown)
+                }
                 switch NetJoin.check(host.paths, code: enroll.joinCode) {
                 case .ok:
                     return claim(entry, hello: hello)

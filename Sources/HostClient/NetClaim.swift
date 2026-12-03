@@ -37,6 +37,9 @@ package enum ClaimFailure: Error, Equatable, Sendable {
     /// The claim code wasn't the one `kore-host join` printed there (0.3.12), or this Kore is too
     /// old to send one.
     case wrongCode
+    /// The code doesn't fit the key this Mac reached (N4-1): another box's code, a lookalike's
+    /// card, or a typo. Nothing was sent.
+    case otherKey
 
     package var line: String {
         switch self {
@@ -44,6 +47,7 @@ package enum ClaimFailure: Error, Equatable, Sendable {
         case .notYours: "isn't on your account"
         case .unreachable: "didn't answer · try again"
         case .wrongCode: "the claim code didn't match · check kore-host join's and try again"
+        case .otherKey: "that code isn't for this key · check both against kore-host join"
         }
     }
 }
@@ -119,8 +123,10 @@ package enum NetClaim {
     }
 
     /// Dial 2, after Allow: the box pinned, then claimed. A claim that doesn't take leaves the
-    /// book as it was.
+    /// book as it was. The code must fit the key the box's challenge named (`ClaimCode`): only its
+    /// secret six go, and only to that key.
     package static func finish(_ mac: Mac, _ claim: BoxClaim, code: String, now: Date = Date()) -> Result<Void, ClaimFailure> {
+        guard let secret = ClaimCode.secret(code, key: claim.identityKey) else { return .failure(.otherKey) }
         let facts: Facts
         switch Self.facts(mac, nodeKey: claim.nodeKey) {
         case .success(let found): facts = found
@@ -147,7 +153,7 @@ package enum NetClaim {
         }
         var setup = facts.setup(mac, server: claim.device)
         setup.enroll = NetControl.Enroll(
-            name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, claim: true, joinCode: code, enclaveKey: MacIdentity.isEnclave(mac.signer))
+            name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, claim: true, joinCode: secret, enclaveKey: MacIdentity.isEnclave(mac.signer))
         let session: NetSession
         do {
             session = NetSession(fd: try mac.tailnet.dial(facts.address, port: NetListener.port), role: .client(setup))

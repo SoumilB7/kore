@@ -195,12 +195,47 @@ struct HostNetTests {
         #expect(late.closed == "bye unknown" && rig.store.all().count == 1)
     }
 
+    /// N4-1: the claimant pin. A claim takes only from a Mac that knocked as a claimant in the
+    /// window with that device, key and node: a node relaying the right code with a key the box
+    /// never showed a card for is refused, and the code isn't spent or counted.
+    @Test func aClaimComesOnlyFromAMacThatKnockedWithThatKey() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let journal = Journal()
+        let code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        let relay = Device("relay"), mac = Device("mac")
+        let cold = try rig.dial(relay, enroll: .init(name: "MacBook", kind: .mac, identityKey: relay.key.publicKey, claim: true, joinCode: code))
+        try await cold.until { cold.closed != nil }
+        #expect(cold.closed == "bye unknown" && !rig.store.claimed)
+        #expect(journal.audit("deny").contains { $0.contains("not a claimant") })
+        // It knocked with one key, then claims with another: refused too.
+        let knock = try rig.dial(relay, enroll: .init(name: "MacBook", kind: .mac, identityKey: relay.key.publicKey))
+        try await knock.until { knock.closed != nil }
+        var other = relay
+        other.key = SoftwareIdentity()
+        let swapped = try rig.dial(other, enroll: .init(name: "MacBook", kind: .mac, identityKey: other.key.publicKey, claim: true, joinCode: code))
+        try await swapped.until { swapped.closed != nil }
+        #expect(swapped.closed == "bye unknown" && !rig.store.claimed)
+        // The code is still good for the Mac that knocked with its own key.
+        let enroll = NetControl.Enroll(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey)
+        let second = try rig.dial(mac, enroll: enroll)
+        try await second.until { second.closed != nil }
+        var allowed = enroll
+        allowed.claim = true
+        allowed.joinCode = code
+        let claimed = try rig.dial(mac, enroll: allowed)
+        try await claimed.until { claimed.types.contains("snapshot") || claimed.closed != nil }
+        #expect(claimed.up && rig.store.claimed)
+    }
+
     /// The window's end, and `tries` wrong codes, close it: `join` again opens a new one.
     @Test func wrongCodesAndTimeCloseTheClaimWindow() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
         let mac = Device("mac")
         var code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        let knock = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey))
+        try await knock.until { knock.closed != nil }
         for _ in 0..<NetJoin.tries {
             let tried = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey, claim: true, joinCode: "999999"))
             try await tried.until { tried.closed != nil }

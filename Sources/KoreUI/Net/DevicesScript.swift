@@ -1,5 +1,6 @@
 import Foundation
 import HostClient
+import KoreTrust
 import Observation
 import Tailnet
 
@@ -159,11 +160,13 @@ package final class ScriptedClaims: BoxClaims {
         if let refusal { return .failure(ClaimRefusal(refusal)) }
         return .success(.box(
             name: peer.name, node: peer.name, address: peer.address, login: peer.login, firstSeen: Date().addingTimeInterval(-40),
-            device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000"), key: Data("box-2 key".utf8), claim: true))
+            device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000"), key: Self.key, claim: true))
     }
 
-    /// The code a script's box printed (`kore-host join`).
-    package static let code = "482913"
+    /// The script's box key, and the code it printed (`kore-host join`): its secret, then the
+    /// check for that key.
+    package static let key = Data("box-2 key".utf8)
+    package static let code = ClaimCode.printed(secret: "482913", key: key)
 
     package func allow(_ peer: ClaimPeer, code: String) async -> Result<String, ClaimRefusal> {
         guard code == Self.code else { return .failure(ClaimRefusal(ClaimFailure.wrongCode.line)) }

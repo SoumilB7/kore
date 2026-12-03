@@ -78,11 +78,8 @@ package struct DeviceCardInfo: Equatable, Sendable {
         return info
     }
 
-    /// "482913" from what was typed ("482 913", "482-913"), when it's six digits.
-    package static func joinCode(_ typed: String) -> String? {
-        let digits = typed.filter { $0 != " " && $0 != "-" }
-        return digits.count == 6 && digits.allSatisfy(\.isASCII) && digits.allSatisfy(\.isNumber) ? digits : nil
-    }
+    /// "4829137051" from what was typed ("482 913 7051"), when it's the claim code's ten digits.
+    package static func joinCode(_ typed: String) -> String? { ClaimCode.digits(typed) }
 
     /// "7F3A 91C2": the device id's first 8 hex digits, in two groups to compare by eye.
     package var code: String? {
@@ -108,7 +105,7 @@ final class DeviceCardState: ObservableObject {
     /// A claim's join code as typed.
     @Published var code = ""
     let info: DeviceCardInfo
-    /// Allow does something: armed, and a claim's code is six digits.
+    /// Allow does something: armed, and a claim's code is its ten digits.
     var allows: Bool { armed && (!info.asksCode || DeviceCardInfo.joinCode(code) != nil) }
     init(_ info: DeviceCardInfo) { self.info = info }
 }
