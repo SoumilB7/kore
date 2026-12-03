@@ -35,7 +35,7 @@ private func footprintPeak() -> UInt64 {
     return (value, after > before ? after - before : 0)
 }
 
-private func footprintNow() -> UInt64 {
+func footprintNow() -> UInt64 {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
     let result = withUnsafeMutablePointer(to: &info) {
@@ -47,7 +47,7 @@ private func footprintNow() -> UInt64 {
 /// The highest current footprint, above where it was, while `work` runs: sampled every
 /// millisecond from a thread of its own. Unlike the all-time peak, it falls back once memory is
 /// let go, so each try sees its own (a read of the whole file shows in every one).
-@MainActor private func footprintRise<T>(_ work: () async throws -> T) async rethrows -> (T, UInt64) {
+@MainActor func footprintRise<T>(_ work: () async throws -> T) async rethrows -> (T, UInt64) {
     let before = footprintNow()
     let highest = Held()
     let running = Held()
@@ -67,7 +67,7 @@ private func footprintNow() -> UInt64 {
 }
 
 /// This thread's own CPU time (user and system), in seconds.
-private func threadCPU() -> Double {
+func threadCPU() -> Double {
     let thread = mach_thread_self()
     defer { mach_port_deallocate(mach_task_self_, thread) }
     var info = thread_basic_info()
@@ -91,7 +91,7 @@ private func until(_ check: @MainActor () -> Bool) async throws {
 }
 
 /// A number two threads share.
-private final class Held: @unchecked Sendable {
+final class Held: @unchecked Sendable {
     let lock = NSLock()
     var value = 0.0
 }
