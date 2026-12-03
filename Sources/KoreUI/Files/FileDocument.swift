@@ -557,7 +557,8 @@ final class FileDocument: Identifiable {
         let written: Data
         do {
             written = try file.encoded(text)
-            try written.write(to: url, options: .atomic)
+            // In place for a file with other hard links, atomic otherwise (`FileSave`).
+            try FileSave.write(written, to: url)
             file.stamp = TextFile.Stamp.of(url)
         } catch {
             if automatically { autoSaveFailed(error.localizedDescription) }

@@ -72,6 +72,64 @@ struct TextFileRoundTripTests {
         }
     }
 
+    static func isLink(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    /// A file opened through a symbolic link (a dotfile, `CLAUDE.md` → `AGENTS.md`): the link
+    /// stays a link, its target takes the save and keeps its mode.
+    @Test func aSaveThroughASymlinkChangesItsTarget() throws {
+        try Self.inFolder { folder in
+            let target = folder.appendingPathComponent("AGENTS.md")
+            let link = folder.appendingPathComponent("CLAUDE.md")
+            try Data("old\n".utf8).write(to: target)
+            chmod(target.path, 0o640)
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            _ = try TextFile.read(link).write("new\n", to: link)
+            #expect(Self.isLink(link))
+            #expect(try String(contentsOf: target, encoding: .utf8) == "new\n")
+            #expect(Self.mode(target) == 0o640)
+            // A chain of links, relative ones too.
+            let outer = folder.appendingPathComponent("outer.md")
+            try FileManager.default.createSymbolicLink(atPath: outer.path, withDestinationPath: "CLAUDE.md")
+            _ = try TextFile.read(outer).write("newer\n", to: outer)
+            #expect(Self.isLink(outer) && Self.isLink(link))
+            #expect(try String(contentsOf: target, encoding: .utf8) == "newer\n")
+        }
+    }
+
+    /// A link to a file with two hard links: written in place, so the link, the target and its
+    /// other name all show the save, on the same inode, at the same mode.
+    @Test func aSaveThroughASymlinkToAHardLinkedFileKeepsEveryName() throws {
+        try Self.inFolder { folder in
+            let target = folder.appendingPathComponent("k.env")
+            let second = folder.appendingPathComponent("k-copy.env")
+            let link = folder.appendingPathComponent(".env")
+            try Data("A=1\n".utf8).write(to: target)
+            chmod(target.path, 0o600)
+            #expect(link_(target, second))
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            let inode = Self.inode(target)
+            _ = try TextFile.read(link).write("A=2\n", to: link)
+            #expect(Self.isLink(link))
+            #expect(try String(contentsOf: second, encoding: .utf8) == "A=2\n")
+            #expect(Self.inode(target) == inode && Self.inode(second) == inode && Self.mode(target) == 0o600)
+        }
+    }
+
+    /// A link whose target isn't there yet: the save makes the target, and the link stays.
+    @Test func aSaveThroughADanglingLinkMakesItsTarget() throws {
+        try Self.inFolder { folder in
+            let target = folder.appendingPathComponent("later.md")
+            let link = folder.appendingPathComponent("now.md")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+            try FileSave.write(Data("made\n".utf8), to: link)
+            #expect(Self.isLink(link))
+            #expect(try String(contentsOf: target, encoding: .utf8) == "made\n")
+        }
+    }
+
     // MARK: L10
 
     @Test(arguments: [(Data([0xFE, 0xFF]), String.Encoding.utf16BigEndian), (Data([0xFF, 0xFE]), .utf16LittleEndian)])

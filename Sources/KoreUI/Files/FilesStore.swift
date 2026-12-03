@@ -138,7 +138,7 @@ final class FilesStore {
         dropping.expand = { [weak self] in self?.expand($0) }
         dropping.collapse = { [weak self] in self?.collapse($0) }
         let scope = scope
-        watcher = FolderWatcher(URL(fileURLWithPath: root), filter: { Self.worth($0, scope: scope.now) }) { [weak self] paths in
+        watcher = FolderWatcher(URL(fileURLWithPath: root), filter: { [root] in Self.worth($0, root: root, scope: scope.now) }) { [weak self] paths in
             self?.changed(paths)
         }
         watcher?.rootChanged = { [weak self] in self?.onRootMoved?() }
@@ -161,10 +161,14 @@ final class FilesStore {
         scope.files = files
     }
 
+    /// Folders a package manager or a build fills with thousands of files: what changes in them
+    /// reaches main only when it's shown (the folder listed in the Explorer) or open.
+    nonisolated static let churned: Set<String> = ["node_modules", ".build", "target", "dist", "build", ".next", "DerivedData"]
+
     /// Paths `changed` needs, sorted on the watcher's queue: git's index, `HEAD` and refs (no
     /// other `.git` churn), whatever is in an open file or a listed folder, and anything else
-    /// outside `node_modules` (it may change what git says). Each path once.
-    nonisolated static func worth(_ paths: [String], scope: (folders: Set<String>, files: Set<String>)) -> [String] {
+    /// outside the churned folders (it may change what git says). Each path once.
+    nonisolated static func worth(_ paths: [String], root: String, scope: (folders: Set<String>, files: Set<String>)) -> [String] {
         var seen: Set<String> = []
         var kept: [String] = []
         for path in paths where seen.insert(path).inserted {
@@ -174,10 +178,17 @@ final class FilesStore {
             }
             let shown = scope.files.contains(path) || scope.folders.contains(path)
                 || scope.folders.contains((path as NSString).deletingLastPathComponent)
-            if !shown, path.contains("/node_modules/") || path.hasSuffix("/node_modules") { continue }
+            if !shown, inChurned(path, root: root) { continue }
             kept.append(path)
         }
         return kept
+    }
+
+    /// Whether a folder on `path` below `root` (the last name too) is one of `churned`; the
+    /// root's own place (a project under ~/build) never counts.
+    nonisolated static func inChurned(_ path: String, root: String) -> Bool {
+        let below = path.hasPrefix(root + "/") ? path.dropFirst(root.count + 1) : Substring(path)
+        return below.split(separator: "/").contains { churned.contains(String($0)) }
     }
 
     func isExpanded(_ path: String) -> Bool { expanded.contains(path) }

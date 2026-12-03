@@ -50,22 +50,42 @@ public enum TextDecoding {
     }
 }
 
-/// Writes a file the way an editor's save should: atomically (a temporary file renamed over it,
-/// which keeps a single-link file's mode and owner), but in place when the file has more than one
-/// hard link, where a rename would leave the other names on the old bytes and the new file at
-/// the default mode.
+/// Writes a file the way an editor's save should, as VS Code does:
+/// - through a symbolic link, to the file it points at (any chain of them), so the link stays a
+///   link and its target changes (dotfiles, `CLAUDE.md` → `AGENTS.md`);
+/// - atomically (a temporary file renamed over it, which keeps a single-link file's mode and
+///   owner);
+/// - in place when the file has more than one hard link, where a rename would leave the other
+///   names on the old bytes and the new file at the default mode.
 public enum FileSave {
     public static func write(_ data: Data, to url: URL) throws {
+        let target = resolved(url)
         var info = stat()
-        guard stat(url.path, &info) == 0, info.st_nlink > 1, (info.st_mode & S_IFMT) == S_IFREG else {
-            try data.write(to: url, options: .atomic)
+        guard stat(target.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            // Nothing there yet (a new file, a link to one not made yet): written through the
+            // path, which a link follows.
+            try data.write(to: target)
             return
         }
-        let handle = try FileHandle(forUpdating: url)
+        guard info.st_nlink > 1 else {
+            try data.write(to: target, options: .atomic)
+            return
+        }
+        let handle = try FileHandle(forUpdating: target)
         defer { try? handle.close() }
         try handle.seek(toOffset: 0)
         try handle.write(contentsOf: data)
         try handle.truncate(atOffset: UInt64(data.count))
         try handle.synchronize()
+    }
+
+    /// The file a path names once every link on it is followed; the path itself when it isn't
+    /// a link or its target doesn't exist yet.
+    public static func resolved(_ url: URL) -> URL {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK else { return url }
+        guard let real = realpath(url.path, nil) else { return url }
+        defer { free(real) }
+        return URL(fileURLWithPath: String(cString: real))
     }
 }
