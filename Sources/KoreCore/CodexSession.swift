@@ -64,6 +64,14 @@ public actor CodexSession {
         /// is opened with `untrustedProjects(cwd)` as its config.
         public var untrusted = false
 
+        /// Every thread/start, thread/resume and thread/fork's params, made here and only here:
+        /// a restricted folder's `untrustedProjects` config on each, whichever path opens it.
+        public func thread(_ params: [String: JSONValue]) -> JSONValue {
+            var params = params
+            if untrusted { params["config"] = CodexSession.untrustedProjects(cwd) }
+            return .object(params)
+        }
+
         public init(
             cwd: URL,
             model: String? = nil,
@@ -455,7 +463,7 @@ public actor CodexSession {
             await withCheckedContinuation { unloading = $0 }
             timeout.cancel()
         }
-        let result = try await server.request("thread/resume", Self.reopenParams(threadId, model: model, cwd: options.cwd, permissions))
+        let result = try await server.request("thread/resume", Self.reopenParams(threadId, model: model, options, permissions))
         threadModel = result["model"]?.string
         // A tier set since the last turn may not survive the reopen. Keep the actual value
         // if restoring it fails, and surface the error before any work uses the wrong tier.
@@ -469,12 +477,12 @@ public actor CodexSession {
     }
 
     /// `thread/resume` putting a thread on `model`, under the current permissions, without its turns.
-    static func reopenParams(_ thread: String, model: String, cwd: URL, _ permissions: Permissions) -> JSONValue {
-        [
-            "threadId": .string(thread), "model": .string(model), "cwd": .string(cwd.path), "excludeTurns": true,
+    static func reopenParams(_ thread: String, model: String, _ options: Options, _ permissions: Permissions) -> JSONValue {
+        options.thread([
+            "threadId": .string(thread), "model": .string(model), "cwd": .string(options.cwd.path), "excludeTurns": true,
             "approvalPolicy": permissions.approvalPolicy, "approvalsReviewer": permissions.approvalsReviewer,
             "sandbox": permissions.sandboxMode,
-        ]
+        ])
     }
 
     private func didUnload() {
@@ -508,10 +516,10 @@ public actor CodexSession {
                 guard let server = try? await CodexAppServer.start(cwd: options.cwd, executable: options.executable, environment: options.environment)
                 else { return nil }
                 defer { Task { await server.close() } }
-                guard let started = try? await server.request("thread/start", [
+                guard let started = try? await server.request("thread/start", options.thread([
                     "cwd": .string(options.cwd.path), "model": .string(model), "ephemeral": true, "sandbox": "read-only",
                     "approvalPolicy": "never",
-                ]), let thread = started["thread"]?["id"]?.string,
+                ])), let thread = started["thread"]?["id"]?.string,
                     (try? await server.request("turn/start", [
                         "threadId": .string(thread), "input": [["type": "text", "text": .string(prompt), "text_elements": []]],
                     ])) != nil
@@ -611,7 +619,6 @@ public actor CodexSession {
         ]
         if let model = options.model { params["model"] = .string(model) }
         if let instructions = options.developerInstructions { params["developerInstructions"] = .string(instructions) }
-        if options.untrusted { params["config"] = Self.untrustedProjects(options.cwd) }
 
         let result: JSONValue
         var page: (turns: [JSONValue], earlier: String?)?
@@ -621,12 +628,12 @@ public actor CodexSession {
             do {
                 if let limit {
                     let replies = await server.requests([
-                        ("thread/resume", .object(params)), ("thread/turns/list", Self.turnsParams(resume, nil, limit, .full)),
+                        ("thread/resume", options.thread(params)), ("thread/turns/list", Self.turnsParams(resume, nil, limit, .full)),
                     ])
                     result = try replies[0].get()
                     page = (try? replies[1].get()).map(Self.page)
                 } else {
-                    result = try await server.request("thread/resume", .object(params))
+                    result = try await server.request("thread/resume", options.thread(params))
                 }
             } catch where Self.isMissingRollout(error) {
                 // Codex finds a thread's rollout by searching its sessions, which a busy Mac can
@@ -638,7 +645,7 @@ public actor CodexSession {
                     var last: any Error = error
                     for _ in 0..<2 where again == nil {
                         do {
-                            again = try await server.request("thread/resume", .object(params))
+                            again = try await server.request("thread/resume", options.thread(params))
                         } catch {
                             last = error
                             guard Self.isMissingRollout(error) else { throw error }
@@ -650,7 +657,7 @@ public actor CodexSession {
                 } else {
                     params["threadId"] = nil
                     params["excludeTurns"] = nil
-                    result = try await server.request("thread/start", .object(params))
+                    result = try await server.request("thread/start", options.thread(params))
                     page = nil
                     startedFresh = true
                 }
@@ -659,9 +666,9 @@ public actor CodexSession {
             params["threadId"] = .string(resume)
             params["lastTurnId"] = .string(turn)
             params["excludeTurns"] = true
-            result = try await server.request("thread/fork", .object(params))
+            result = try await server.request("thread/fork", options.thread(params))
         } else {
-            result = try await server.request("thread/start", .object(params))
+            result = try await server.request("thread/start", options.thread(params))
         }
         threadId = result["thread"]?["id"]?.string ?? ""
         rolloutPath = result["thread"]?["path"]?.string

@@ -702,9 +702,10 @@ package final class Workspace {
                 summary: summary, turns: turns)
             segment.title = record.sourceTitle
             let plan = HandoffBudget.plan(segment, window: writer.window(model: model))
-            let target = HandoffTarget(
+            var target = HandoffTarget(
                 folder: folder, title: title, model: model, effort: chat.controls.effort, mode: chat.controls.mode,
                 planMode: chat.controls.planMode, instructions: record.instructions.map { URL(fileURLWithPath: $0) })
+            target.untrusted = FolderTrust.shared.isRestricted(folder)
             if !plan.isEmpty,
                 let made = try? await HandoffImport.write(segment, plan, file: URL(fileURLWithPath: record.sourceFile), into: target, writer: writer)
             {

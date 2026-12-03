@@ -91,9 +91,10 @@ extension Workspace {
             chat.close()
             return nil
         }
-        let target = HandoffTarget(
+        var target = HandoffTarget(
             folder: folder, title: segment.shownTitle, model: settings.model, effort: settings.effort, mode: settings.mode,
             planMode: settings.planMode, instructions: HandoffWriters.instructions(for: writer, in: folder))
+        target.untrusted = FolderTrust.shared.isRestricted(folder)
         let record: HandoffRecord
         do {
             record = try await HandoffImport.write(segment, plan, file: file, into: target, writer: writer)
