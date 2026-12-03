@@ -96,6 +96,11 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   script); a copy brings no link leading out of it and no special files; a box reads served files
   without following a link swapped in. The phone decodes thumbnails at their shown size.
 - A chat copied or moved from History, with its tab closed, keeps its model, effort and mode.
+- A chat compacts early only at the point set on its context dial. Claude's CLI could compact a
+  resumed chat at about half its real size (a chat copied to a box compacted at 542k of 967k); its
+  own early and idle compaction are now off, Kore counts the real context, and the CLI's own
+  compaction is only a backstop at the real limit. A turn that still overflows compacts and goes on
+  once. Codex chats get the same pin.
 
 ## [0.3.11] - 2026-12-02
 
