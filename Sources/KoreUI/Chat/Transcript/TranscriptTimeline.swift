@@ -1306,21 +1306,25 @@ extension TranscriptTimeline {
 
 /// Layout's pins to a followed end that undo each other: the lazy stack measures a long row once
 /// the view reaches it and estimates it again once the pin takes the view past it, so the height
-/// goes back and forth, a pin each way, about 50 times a second: one side the same each time, the
-/// other often creeping as the estimate learns. Inside one AppKit display cycle (a tab's change
-/// redoes the titlebar's drag regions, which runs SwiftUI's update each pass) it never ends, and
-/// AppKit stops the app (two 0.3.12 gates, 2026-12-04). Content only grows as a reply comes in,
-/// so the height falling again and again, pin after pin, is a flip. Some settle by themselves
-/// within about 10 falls (0.3 s); the ones that stopped the app went on for thousands.
+/// goes back and forth, a pin each way, about 50 times a second: the lower side the same each
+/// time, the other often creeping as the estimate learns. Inside one AppKit display cycle (a
+/// tab's change redoes the titlebar's drag regions, which runs SwiftUI's update each pass) it
+/// never ends, and AppKit stops the app (two 0.3.12 gates, 2026-12-04). So a flip is the height
+/// falling back to the same height again and again, pin after pin. A reply streaming in falls
+/// back too (each delta's estimate, then its measure), but each time a little lower than the
+/// reply has grown to: never to the same height. Some flips settle by themselves within 9 falls;
+/// the ones that stopped the app went on for thousands.
 struct PinFlips: Equatable {
-    /// The last pin's height and time, and the falls since pins started coming close together.
+    /// The last pin's height and time; the height the last fall landed on and how many in a row
+    /// landed there.
     private var height: CGFloat?
     private var last = Date.distantPast
+    private var low: CGFloat?
     private var falls = 0
 
     /// Pins further apart than this aren't one run.
     static let apart: TimeInterval = 0.25
-    /// Falls in one run that make a flip.
+    /// Falls to the same height in one run that make a flip.
     static let falls = 12
     /// A flip again within this of building the view anew for one: the pins rest instead.
     static let renewedLately: TimeInterval = 3
@@ -1331,8 +1335,10 @@ struct PinFlips: Equatable {
     mutating func pinning(_ height: CGFloat, at now: Date) -> Bool {
         if now.timeIntervalSince(last) > Self.apart {
             falls = 0
+            low = nil
         } else if let before = self.height, height < before - 1 {
-            falls += 1
+            falls = low.map { abs(height - $0) <= 1 } == true ? falls + 1 : 1
+            low = height
         }
         self.height = height
         last = now
