@@ -332,6 +332,12 @@ extension StoryID.Explorer {
     package static func transfer(_ title: String) -> StoryID { StoryID(.explorer, "transfer", key: title) }
     /// A failed transfer's ✕.
     package static let transferDismiss = StoryID(.explorer, "transfer.dismiss")
+    /// The explorer's bottom bar of transfers.
+    package static let transferBar = StoryID(.explorer, "transfer.bar")
+    /// Several transfers folded into one line ("2 transfers · 38%").
+    package static let transferSummary = StoryID(.explorer, "transfer.summary")
+    /// One transfer's row on it, by its place in the list.
+    package static func transferRow(_ index: Int) -> StoryID { StoryID(.explorer, "transfer.row", key: String(index)) }
 }
 
 // MARK: - Sticky folders

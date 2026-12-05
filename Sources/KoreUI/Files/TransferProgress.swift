@@ -64,6 +64,8 @@ final class TransferProgress {
     }
 
     private(set) var items: [Item] = []
+    /// Storylines: every bar shows its rows, as under the pointer (a storyline's pointer can't hover).
+    package var storyExpanded = false
     @ObservationIgnored private var cancels: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var retries: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var pauses: [UUID: @MainActor () -> Void] = [:]
@@ -242,7 +244,7 @@ final class TransferProgress {
         retries[id] = nil
         pauses[id] = nil
         resumes[id] = nil
-        withAnimation(Motion.fade) { items.removeAll { $0.id == id } }
+        items.removeAll { $0.id == id }
     }
 
     private func edit(_ id: UUID, _ change: (inout Item) -> Void) {
@@ -369,16 +371,16 @@ struct TransferBar: View {
     var body: some View {
         let items = TransferProgress.shared.shown(under: root, window: window)
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                if items.count == 1 {
-                    row(items[0])
+            let open = items.count == 1 || hovered.value || TransferProgress.shared.storyExpanded
+            VStack(alignment: .leading, spacing: Space.sm) {
+                if open {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in row(item).storyID(StoryID.Explorer.transferRow(index)) }
                 } else {
-                    if hovered.value {
-                        ForEach(items) { row($0) }
-                    } else {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
                         bar(TransferProgress.fraction(items), failed: false)
                         Text(TransferProgress.stacked(items)).font(Chrome.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                     }
+                    .storyID(StoryID.Explorer.transferSummary)
                 }
             }
             .padding(.horizontal, Layout.Explorer.headerInset)
@@ -387,8 +389,12 @@ struct TransferBar: View {
             .background(alignment: .top) { Rectangle().fill(Theme.Tree.guide).frame(height: Stroke.hairline) }
             .contentShape(Rectangle())
             .onHover { hovered.value = $0 }
-            .animation(Motion.fade, value: hovered.value)
-            .transition(.opacity)
+            .storyID(StoryID.Explorer.transferBar)
+            // A row turns in place, never in a fade: going → failed or lost, one more or one less,
+            // the stack opening under the pointer. Faded, what it was and what it is drew over each
+            // other ("Lost mybox·10% before it answered"), and the list above slid under it. Only a
+            // bar's fill still glides.
+            .transaction { $0.animation = nil }
         }
     }
 
@@ -490,4 +496,36 @@ extension Workspace {
     }
 
     package func storyForgetTransfer(_ id: UUID) { TransferProgress.shared.finish(id, cancelled: true) }
+
+    /// Storylines: a transfer into this folder partway: `bytes` of `total`, and how it ends.
+    package func storyTransfer(_ title: String, bytes: Int64, total: Int64, pausable: Bool = false) -> UUID {
+        let progress = TransferProgress.shared
+        var pause: (@MainActor () -> Void)?
+        if pausable { pause = {} }
+        let id = progress.begin(title, done: title, place: .mac(folder.path), total: total, shown: true, cancel: {}, retry: {}, pause: pause)
+        if total > 0 { progress.update(id, bytes: bytes) }
+        return id
+    }
+
+    /// Storylines: a transfer's turn, as the app makes it: stopped by its peer (`waiting`), paused,
+    /// failed (`resumable`: Retry and Cancel, else Retry and ✕), or gone, in a fade as a removal is.
+    package func storyTransferTurns(_ id: UUID, to turn: String, why: String = "", resumable: Bool = false) {
+        let progress = TransferProgress.shared
+        withAnimation(Motion.fade) {
+            switch turn {
+            case "waiting": progress.waiting(id)
+            case "paused": progress.paused(id)
+            case "failed": progress.finish(id, failure: why, resumable: resumable)
+            default: progress.remove(id)
+            }
+        }
+    }
+
+    /// Storylines: the bars show every row, as under the pointer.
+    package func storyExpandTransfers(_ on: Bool) { TransferProgress.shared.storyExpanded = on }
+
+    /// Storylines: the rows the explorer's bar shows, each as one line.
+    package var storyTransferLines: [String] {
+        TransferProgress.shared.shown(under: .mac(folder.path), window: nil).map(TransferProgress.line)
+    }
 }
