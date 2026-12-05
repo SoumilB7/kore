@@ -68,17 +68,26 @@ package final class ScriptedPhones: PhoneDevices {
     package var refusals: [DeviceRefusal] = []
     package private(set) var log: [String] = []
     package var addLength: TimeInterval = 600
+    /// As Kore's: a phone let in from the window is said joined, and the window closes itself
+    /// after this long.
+    package private(set) var joined: String?
+    package var joinedFor: TimeInterval = 4
+    private var joinedClose: Task<Void, Never>?
 
     package init() {}
 
     package func openAddWindow() {
         addUntil = Date().addingTimeInterval(addLength)
+        joined = nil
+        joinedClose?.cancel()
         log.append("add")
     }
 
     package func closeAddWindow() {
         guard addUntil != nil else { return }
         addUntil = nil
+        joined = nil
+        joinedClose?.cancel()
         log.append("add closed")
     }
 
@@ -125,6 +134,17 @@ package final class ScriptedPhones: PhoneDevices {
         log.append(allow ? "allow \(name)" : "deny \(name)")
         guard allow else { return }
         phones.append(PhoneFacts(id: UUID(), name: name, connected: true, presence: nil, lastSeen: Date()))
+        if let until = addUntil, Date() < until {
+            joined = name
+            let wait = joinedFor
+            joinedClose?.cancel()
+            joinedClose = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, let self else { return }
+                self.closeAddWindow()
+                Devices.shared.changed()
+            }
+        }
         Devices.shared.changed()
     }
 }

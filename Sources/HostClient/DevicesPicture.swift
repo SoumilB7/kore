@@ -48,6 +48,9 @@ package struct DevicesPicture: Equatable, Sendable {
     package var addUntil: Date?
     /// Tagged devices turned away while the window is open.
     package var refusals: [DeviceRefusal] = []
+    /// The device just Allowed in the window, its link up: "Pixel 9 joined · Done", until the
+    /// window closes itself a moment later (never left searching).
+    package var joined: String?
     /// Removals a box hasn't taken yet: "Pixel 9 removed · mybox not told yet".
     package var untold: [String] = []
     /// Key lines (RC1): a Mac's key changed at a box ("MacBook's key changed at 14:05. If this
@@ -503,6 +506,8 @@ extension DevicesPicture {
 package enum DevicesWords {
     /// Kore's own tailnet before its one sign-in: why it asks, in its own words.
     package static let signIn = "Sign in to Kore's tailnet"
+    /// The Add device window once a device it let in is up.
+    package static func joined(_ name: String) -> String { name + " joined" }
     /// After the browser opened, until the node runs.
     package static let finishSignIn = "Finish signing in — it's open in your browser"
 
@@ -782,6 +787,7 @@ package struct NetIconLook: Equatable, Sendable {
             return NetIconLook(dimmed: false, dot: .accent, line: DevicesWords.waiting(first) + (more > 0 ? " · \(more) more" : ""))
         }
         if let until = picture.addUntil, now < until {
+            if let joined = picture.joined { return NetIconLook(dimmed: false, dot: nil, line: DevicesWords.joined(joined)) }
             return NetIconLook(dimmed: false, dot: .accent, line: "Adding devices until " + until.formatted(Date.FormatStyle(date: .omitted, time: .shortened)))
         }
         switch picture.net {

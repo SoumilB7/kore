@@ -101,6 +101,8 @@ package final class MacNet {
     nonisolated package static let port = NetListener.macPort
     /// The Add device window's length.
     package static var addWindowLength: TimeInterval = 600
+    /// How long "<Phone> joined" shows before the Add device window closes itself.
+    package static var joinedFor: TimeInterval = 4
     /// How long a held stranger waits (a little past its card).
     package static var holdFor: TimeInterval { DeviceAsks.wait + 10 }
     /// Handshakes under way at once; more are closed.
@@ -138,6 +140,12 @@ package final class MacNet {
 
     package private(set) var addUntil: Date?
     private var addCancel: (() -> Void)?
+    /// The device the owner just Allowed in the Add device window, once its link came up: the
+    /// window says so ("Pixel 9 joined") and closes itself after `joinedFor`. Never left searching.
+    package private(set) var joined: String?
+    /// Links admitted by Allow: each phone's join link, which it ends itself (`bye quit`) once
+    /// welcomed and dials again from its own client.
+    private var joinLinks: Set<ObjectIdentifier> = []
     /// The listening sockets, and the addresses they're on.
     package private(set) var bound: [String] = []
     private var sockets: [TailnetListenSocket] = []
@@ -156,7 +164,8 @@ package final class MacNet {
     /// While the Add device window is open: knocks at the owner's other Macs, to pair.
     package lazy var pairing = MacPairing(net: self)
     /// What changed, for tests awaiting it: `listening`, `closed`, `kept` (a rebind failed, the
-    /// working listener stayed), `up <id>`, `gone <id>`, `kept <id>`.
+    /// working listener stayed), `up <id>`, `gone <id>`, `kept <id>`, `join done <id>` (a phone
+    /// ended its join link once welcomed: hosts.log says "phone join link done", not "phone gone").
     package var changed: (@MainActor (String) -> Void)?
     /// Handshakes held for an Allow, by connection.
     private var held: [ObjectIdentifier: (connection: PhoneConnection, ask: DeviceAsks.Ask)] = [:]
@@ -273,6 +282,7 @@ package final class MacNet {
     package func openAddWindow() {
         let until = clock().addingTimeInterval(Self.addWindowLength)
         addUntil = until
+        joined = nil
         shared.withLock { $0.addUntil = until }
         addCancel?()
         addCancel = schedule(Self.addWindowLength) { [weak self] in self?.closeAddWindow() }
@@ -285,12 +295,22 @@ package final class MacNet {
     package func closeAddWindow() {
         guard addUntil != nil else { return }
         addUntil = nil
+        joined = nil
         shared.withLock { $0.addUntil = nil }
         addCancel?()
         addCancel = nil
         refusals = []
         pairing.stop()
         refresh()
+        Devices.shared.changed()
+    }
+
+    /// A device Allowed in the window is up: "<name> joined", and the window closes itself soon.
+    private func joinedUp(_ name: String) {
+        guard addUntil != nil else { return }
+        joined = name
+        addCancel?()
+        addCancel = schedule(Self.joinedFor) { [weak self] in self?.closeAddWindow() }
         Devices.shared.changed()
     }
 
@@ -932,6 +952,7 @@ package final class MacNet {
         case .established(let peer, let binding):
             shaking[key] = nil
             shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) }
+            defer { if joinLinks.contains(key) { joinedUp(peer.record.name) } }
             if peer.record.kind == .mac { return macUp(peer, connection: connection) }
             phoneUp(peer, connection: connection, binding: binding)
         case .messages(let incoming, let record, let settled, let cursors):
@@ -942,9 +963,13 @@ package final class MacNet {
         case .closed(let reason):
             if shaking.removeValue(forKey: key) != nil { shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) } }
             heldDevices[key] = nil
+            let joinLink = joinLinks.remove(key) != nil
             if let entry = held.removeValue(forKey: key) { asks.cancel(entry.ask) }
             if let phone = phones.values.first(where: { $0.connection === connection }) {
-                if !phone.ended { HostLog.note("korenet", "phone gone", reason) }
+                // A join link the phone ended once welcomed: its own client dials next (not a drop).
+                let done = joinLink && reason == "bye " + NetControl.Reason.quit
+                if !phone.ended { HostLog.note("korenet", done ? "phone join link done" : "phone gone", reason) }
+                if done { changed?("join done \(phone.id.uuidString)") }
                 phone.gone()
             }
             macs.values.first { $0.connection === connection }?.gone()
@@ -986,6 +1011,7 @@ package final class MacNet {
             }
             for old in retire { NetAudit.line("retire", ["device": old.uuidString.lowercased(), "by": id]) }
             NetAudit.line("allow", ["device": id, "kind": record.kind.rawValue])
+            joinLinks.insert(ObjectIdentifier(connection))
             connection.admit(record)
             phonesChanged()
         case .deny:

@@ -6,6 +6,7 @@ import Tailnet
 import Testing
 
 @testable import KoreLink
+import HostClient
 @testable import KoreUI
 @testable import src
 
@@ -113,6 +114,51 @@ struct MacNetTests {
         let welcome = await phone.next("welcome")
         #expect(welcome["caps"] as? [String] == ["tx", "attn", "blob", "commands", "control", "raise", "history", "diff", "group", "board", "copyVia"])
         #expect(rig.net.phones[pixel.id] != nil)
+    }
+
+    /// Owner bug 2026-12-05: after Allow the window kept searching for the phone until ×. Now its
+    /// link up, the window says "Pixel 9 joined" and closes itself `joinedFor` later; the phone
+    /// ending its join link once welcomed (`bye quit`, then its own client dials) is a join done in
+    /// hosts.log, not "phone gone".
+    @Test func aPhoneLetInIsSaidJoinedAndTheWindowClosesItself() async throws {
+        let rig = try MacRig()
+        defer { rig.finish() }
+        let devices = MacNetDevices(net: { rig.net })
+        rig.net.openAddWindow()
+        let pixel = Phone()
+        let join = try rig.dial(pixel, enroll: true)
+        await rig.cards.next()
+        #expect(rig.net.joined == nil && devices.joined == nil)
+        rig.asks.answer(true)
+        await join.up()
+        await join.next("attn.state")
+        #expect(rig.net.joined == "Pixel 9" && devices.joined == "Pixel 9" && rig.net.addOpen)
+        var picture = DevicesPicture(net: .running, macName: "MacBook")
+        picture.addUntil = devices.addUntil
+        picture.joined = devices.joined
+        #expect(NetIconLook.of(picture, now: rig.clock.now).line == "Pixel 9 joined")
+        // The phone ends the join link and dials again from its own client.
+        var seen: [String] = []
+        let was = rig.net.changed
+        rig.net.changed = { seen.append($0); was?($0) }
+        join.close(NetControl.Reason.quit)
+        await rig.change("gone \(pixel.id.uuidString)")
+        #expect(seen.contains("join done \(pixel.id.uuidString)"))
+        let again = try rig.dial(pixel)
+        await again.up()
+        #expect(rig.net.joined == "Pixel 9" && rig.net.addOpen)
+        // A moment on, the window has closed itself: nothing searching, the phone's link kept.
+        rig.timers.advance(MacNet.joinedFor)
+        #expect(!rig.net.addOpen && rig.net.joined == nil && devices.addUntil == nil && devices.joined == nil)
+        #expect(rig.net.phones[pixel.id] != nil && rig.net.listening)
+        // Opened again: searching again, not "joined".
+        rig.net.openAddWindow()
+        #expect(rig.net.addOpen && rig.net.joined == nil)
+        // A later end of the phone's own link is "phone gone", as before.
+        seen = []
+        again.close(NetControl.Reason.quit)
+        await rig.change("gone \(pixel.id.uuidString)")
+        #expect(!seen.contains { $0.hasPrefix("join done") })
     }
 
     @Test func denyAndTimeoutCloseThePhone() async throws {

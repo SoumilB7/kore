@@ -161,6 +161,8 @@ package enum NetControl: Equatable, Sendable {
         /// The grant the upgrade named was used already, or doesn't match.
         package static let grant = "grant"
         package static let revoked = "revoked"
+        /// The far side ended it, nothing wrong (a phone ends its join link once welcomed).
+        package static let quit = "quit"
         /// The device's record is kept but an owner Mac paused it.
         package static let paused = "paused"
         package static let replaced = "replaced"

@@ -50,6 +50,7 @@ package final class MacNetDevices: PhoneDevices {
     package var untold: [String] { net()?.untold() ?? [] }
 
     package var addUntil: Date? { net()?.addOpen == true ? net()?.addUntil : nil }
+    package var joined: String? { net()?.addOpen == true ? net()?.joined : nil }
     package var refusals: [DeviceRefusal] { net()?.refusals ?? [] }
 
     package func openAddWindow() { net()?.openAddWindow() }

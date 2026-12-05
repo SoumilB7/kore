@@ -12,8 +12,9 @@ import Tailnet
 
 /// Off by default; the popup's switch turns KoreNet on, "+" opens the Add device window with its
 /// countdown, a phone knocking brings up the Allow card (Deny the default, Allow armed after a
-/// second), Allow adds the phone's row; Deny adds nothing; a phone that gives up leaves the card
-/// saying so; × ends the window; the switch turns it all off again.
+/// second), Allow adds the phone's row and the window says it joined, never still searching (Done
+/// closes it); opened again, Deny adds nothing; a phone that gives up leaves the card saying so;
+/// × ends the window; the switch turns it all off again.
 final class DevicesAddPhone: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -43,6 +44,9 @@ final class DevicesAddPhone: ChatStoryline {
                 Devices.shared.picture().addOpen(at: Date()) && Devices.shared.look().dot == .accent
             },
             ExpectElement(.id(StoryID.Net.phoneApp)),
+            ExpectElement(.id(StoryID.Net.searching)),
+            // Done closes it here (`DevicesPhoneJoinedClosesItself`: by itself).
+            Do("the joined line stays until Done") { _ in DevicesStory.phones?.joinedFor = 120 },
             Snapshot("devices-adding"),
             // Get the phone app: the release page, in the browser (recorded here).
             Press(.id(StoryID.Net.phoneApp)),
@@ -61,6 +65,20 @@ final class DevicesAddPhone: ChatStoryline {
             Expect("Pixel 9 connected in Devices") { _ in
                 Devices.shared.picture().devices.contains { $0.name == "Pixel 9" && $0.kind == .phone && $0.status == .connected }
             },
+            // Joined: one line with Done in place of the search, no phone-app link; the icon says so.
+            WaitForElement(.id(StoryID.Net.joined)),
+            ExpectElement(.id(StoryID.Net.searching), .absent),
+            ExpectElement(.id(StoryID.Net.phoneApp), .absent),
+            Self.icon("Pixel 9 joined", dimmed: false),
+            WaitIdle(), Snapshot("devices-phone-joined"),
+            Press(.id(StoryID.Net.joinedDone)),
+            Expect("Done ended the window") { _ in !Devices.shared.picture().addOpen(at: Date()) },
+            ExpectElement(.id(StoryID.Net.joined), .absent),
+            ExpectElement(.id(StoryID.Net.countdown), .absent),
+            // Opened again: searching, for the next ones.
+            DevicesPlus("Add a phone"),
+            WaitForElement(.id(StoryID.Net.searching)),
+            Expect("searching again, nothing joined") { _ in Devices.shared.picture().addOpen(at: Date()) && Devices.shared.picture().joined == nil },
             // Deny: nothing more.
             Do("Pixel 8 chooses Join KoreNet") { _ in DevicesStory.phones?.knock(name: "Pixel 8") },
             WaitForElement(.id(StoryID.Net.card)),
@@ -621,6 +639,37 @@ struct DevicesPlus: Step {
         }
         try await Press(.id(StoryID.Options.item(index))).run(story)
     }
+}
+
+/// Owner bug 2026-12-05: Allowed, the phone joined, yet the window kept searching for it until ×.
+/// Now the window says "Pixel 9 joined" and closes itself a moment later.
+final class DevicesPhoneJoinedClosesItself: ChatStoryline {
+    override class var tags: Set<Tag> { [.chat] }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            DevicesSetUp(on: true),
+            Do("a short moment") { _ in DevicesStory.phones?.joinedFor = 1.5 },
+            Press(.id(StoryID.Net.icon)),
+            WaitForElement(.id(StoryID.Net.panel)),
+            DevicesPlus("Add a phone"),
+            WaitForElement(.id(StoryID.Net.searching)),
+            Do("Pixel 9 chooses Join KoreNet") { _ in DevicesStory.phones?.knock(name: "Pixel 9") },
+            WaitForElement(.id(StoryID.Net.card)),
+            Expect("Allow armed", timeout: .seconds(3)) { _ in DeviceCardPanel.armed },
+            Press(.id(StoryID.Net.allow)),
+            WaitForElement(.id(StoryID.Net.joined)),
+            ExpectElement(.id(StoryID.Net.searching), .absent),
+            Expect("“Pixel 9 joined”") { _ in Devices.shared.picture().joined == "Pixel 9" },
+            Expect("the window closed by itself", timeout: .seconds(6)) { _ in !Devices.shared.picture().addOpen(at: Date()) },
+            ExpectElement(.id(StoryID.Net.joined), .absent),
+            ExpectElement(.id(StoryID.Net.searching), .absent),
+            ExpectElement(.id(StoryID.Net.countdown), .absent),
+            WaitForElement(Self.row("Pixel 9")),
+        ]
+    }
+
+    static func row(_ name: String) -> Locator { DevicesAddPhone.row(name) }
 }
 
 /// + ▸ Add a phone with KoreNet off and Kore's tailnet not signed in: KoreNet turns on and the
