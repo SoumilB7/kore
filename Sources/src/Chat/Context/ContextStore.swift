@@ -11,7 +11,8 @@ package final class ContextStore {
     package private(set) var usage: ContextUsage?
     package private(set) var compacting = false
     /// Kore compacts by itself when a turn ends at or past this percent of the window (one of
-    /// `snapPoints`); nil: off, and the CLI compacts at its own limit (the ring's end).
+    /// `snapPoints`); nil: off, and the chat compacts at the CLI's own point, the ring's end
+    /// (`CompactionPin`: the CLI's own auto-compact is Kore's backstop, not its decision).
     package var autoCompactAt: Int?
 
     /// Where the auto-compact point can go; past the last is off.
@@ -58,10 +59,10 @@ package final class ContextStore {
     /// The point as a fraction of the window, for the ring and the track.
     package var threshold: Double? { autoCompactAt.map { Double($0) / 100 } }
 
-    /// Usage has reached the point: the turn ending now compacts.
+    /// Usage has reached the point (the ring's end when the dial is off): the turn ending now compacts.
     package var pastPoint: Bool {
-        guard let fraction, let threshold else { return false }
-        return fraction >= threshold
+        guard let fraction else { return false }
+        return fraction >= (threshold ?? 1)
     }
 
     /// The tokens in use, "~58k" while they're Kore's estimate.

@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * One file's changes in a turn (T4), read once with `diff.get`: hunk headers, then the lines with
  * their old and new numbers, removed in red and added in green. Lines wrap; nothing scrolls sideways.
  */
-class DiffActivity : NodeActivity() {
+class DiffActivity : NodeActivity(), dev.kore.phone.ChatContent {
     private val chatId by lazy { intent.getStringExtra("chat") ?: "" }
     private val turnId by lazy { intent.getStringExtra("turn") ?: "" }
     private val path by lazy { intent.getStringExtra("path") ?: "" }

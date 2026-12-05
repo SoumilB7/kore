@@ -2,6 +2,7 @@ import AppKit
 import KoreCore
 import KoreLink
 import KoreUI
+import src
 
 /// Runs user storylines inside the app (phase 12): `kore-storylines` installs it, then starts
 /// Kore as usual. Once the app has launched, the runner plays the chosen storylines, writes the
@@ -65,6 +66,8 @@ package enum StorylineHost {
                 print(report.text)
                 print("report: \(options.out.path)")
                 fflush(stdout)
+                // As Kore's quit does: a run that stopped mid-notebook leaves no Jupyter server.
+                JupyterEngine.shared.terminate()
                 exit(report.passed ? 0 : 1)
             }
         }

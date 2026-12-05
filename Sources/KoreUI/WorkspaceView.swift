@@ -399,7 +399,8 @@ struct TabBar: View {
             }
             HStack(spacing: Size.tabGap) {
                 if strip.name > 0 {
-                    ActiveTabName(tab: workspace.activeTab, workspace: workspace, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files)).frame(width: strip.name, alignment: .leading)
+                    ActiveTabName(tab: workspace.activeTab, workspace: workspace, tint: TabMark.fileTint(workspace.activeTab, in: workspace.files), height: tabHeight)
+                        .frame(width: strip.name, alignment: .leading)
                 }
                 tabs(strip, layout)
                 if strip.overflows {
@@ -442,6 +443,8 @@ struct TabBar: View {
                 .truncationMode(.middle)
                 .layoutPriority(-1)
                 .tip(workspace.box?.label ?? workspace.folder.path)
+            // A restricted folder: one quiet line to trust it.
+            TrustCue(workspace: workspace)
             // Kore's tailnet of this window's device not signed in: one quiet line, Sign in on it.
             OwnCueLine(box: workspace.box?.alias, story: StoryID.Net.titleCue(workspace.box?.alias)).layoutPriority(-1)
             // A Mac folder synced with a box folder that has chats open there: one quiet line.
@@ -615,7 +618,7 @@ struct TabBar: View {
             group: group, members: workspace.members(of: chip.id), width: strip.chipWidths[k],
             dotOnly: open && strip.label != .name, height: tabHeight,
             fold: { withAnimation(reduceMotion ? nil : Motion.fade) { workspace.toggleFold(chip.id) } },
-            edit: { workspace.editGroup(chip.id, naming: false) }
+            edit: { workspace.editGroup(chip.id) }
         )
         .offset(x: chipShift(k, strip, layout))
         .zIndex(moving ? 1 : 0)
@@ -1046,6 +1049,8 @@ private struct ActiveTabName: View {
     let tab: ChatTab
     let workspace: Workspace
     let tint: Color?
+    /// A tab's: the reminder's tint is a pill as tall as the tabs beside it.
+    let height: CGFloat
 
     var body: some View {
         HStack(spacing: Space.sm) {
@@ -1060,12 +1065,14 @@ private struct ActiveTabName: View {
                 ReminderMark(due: ChatReminders.due(tab), story: StoryID.Titlebar.tabName)
             }
         }
+            // Inside the tint, with or without one, so setting or clearing a reminder moves nothing.
+            .padding(.horizontal, Space.md)
+            .frame(height: height)
             .background {
                 if tab.agent == nil, tab.chat?.reminder != nil {
                     RoundedRectangle(cornerRadius: Radius.control).fill(Theme.reminderTint).allowsHitTesting(false)
                 }
             }
-            .padding(.leading, Space.sm)
             // The whole of its room takes a right-click, not just the text.
             .frame(maxWidth: .infinity, alignment: .leading)
             .tip([tab.title, tab.agent == nil ? ChatReminders.tip(tab.chat) : nil].compactMap { $0 }.joined(separator: "\n"))
@@ -1184,7 +1191,12 @@ private struct HiddenTabsList: View {
             }
             .padding(.horizontal, Space.md)
             .frame(height: Size.Picker.row)
-            .background { if tab.agent == nil, tab.chat?.reminder != nil { Theme.reminderTint.allowsHitTesting(false) } }
+            .background {
+                // The lit row's shape, under its fill.
+                if tab.agent == nil, tab.chat?.reminder != nil {
+                    RoundedRectangle(cornerRadius: Radius.chip).fill(Theme.reminderTint).allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1588,10 +1600,15 @@ private struct TabMark: View {
                     status: running ? .running : (info.status == .running ? .stopped : info.status),
                     background: info.background, place: .tab)
                     .storyMark(story.part(running ? .working : .done))
+            } else if !running, tab.agent == nil, chat.interruptedForResources {
+                // Kore's resource guard ended its runaway command: the chat's line says which.
+                TabWarning()
+                    .tip(TabStopTip.of(chat) ?? "")
+                    .storyMark(story.part(.stoppedForResources))
             } else if !running, tab.agent == nil, chat.interruptedByAccount {
                 // Its work stopped for an account switch or sign-out: worth a look.
                 TabWarning()
-                    .tip("Stopped by an account change")
+                    .tip(TabStopTip.of(chat) ?? "")
                     .storyMark(story.part(.stoppedForAccount))
             } else if running, tab.agent == nil, chat.isBusy || chat.isWaitingForNetwork, chat.connection.stuck {
                 // Offline or stalled: nothing to spin for (the chat's row says which).
@@ -2025,5 +2042,14 @@ enum TabMenu {
         if !paste.isEmpty { items += paste + [.rule] }
         items.append(OptionItem("Close \(n) Tabs") { workspace.requestClose(many) })
         return items
+    }
+}
+
+/// The tip on a chat tab's ⚠ after Kore stopped its work (storylines read it too).
+@MainActor package enum TabStopTip {
+    package static func of(_ chat: Chat) -> String? {
+        if chat.interruptedForResources { return GuardLines.tabTip(on: chat.resourcesOn) }
+        if chat.interruptedByAccount { return "Stopped by an account change" }
+        return nil
     }
 }

@@ -18,7 +18,8 @@ package struct ArsenalCloseHold: Equatable, Sendable {
     package var commands = false
     /// A box chat whose box isn't reachable: the box would keep it open, with no tab here.
     package var boxAway = false
-    /// Its window's last tab: the user's ⌘W there closes the window, which stays theirs.
+    /// Its window's last tab, in a window the caller may not close (one with a tab it didn't open,
+    /// below Device): the user's ⌘W there closes the window, which stays theirs.
     package var lastTab = false
 
     package init() {}
@@ -34,7 +35,7 @@ package struct ArsenalCloseHold: Equatable, Sendable {
         if agents { return "Its sub-agents are running." }
         if commands { return "Commands it started still run (kore show lists them)." }
         if boxAway { return "Its box can't be reached now: closing would leave it open there." }
-        if lastTab { return "It's its window's last tab: only you close a window." }
+        if lastTab { return "It's its window's last tab, in a window this chat didn't open all of: only you close that window." }
         return nil
     }
 }

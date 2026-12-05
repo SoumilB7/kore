@@ -5,9 +5,9 @@ import LinkProtocol
 import Testing
 
 /// `kore_new_chat` with `folder` on a box (the owner, for 0.3.7): one of the box's own folders
-/// answered here at Act device, as the Mac answers; any other is the Mac's.
+/// answered here at Device, as the Mac answers; any other is the Mac's.
 extension HostArsenalTests {
-    @Test(arguments: ["claude", "codex"]) func aBoxOpensANewChatInAnotherOfItsFoldersAtActDevice(cli: String) async throws {
+    @Test(arguments: ["claude", "codex"]) func aBoxOpensANewChatInAnotherOfItsFoldersAtDevice(cli: String) async throws {
         let made = Made()
         let (rig, _, _) = try rig(made)
         defer { rig.finish() }

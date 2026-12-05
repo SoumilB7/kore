@@ -7,6 +7,9 @@ import KoreUI
 Disclaim.execIfAsked()
 // `--locate-cli claude|codex` (`kore setup`): the binary Kore would run, printed, with no window.
 if let status = CLIExecutable.headless(CommandLine.arguments) { exit(status) }
+// Opened from a chat's shell, Kore inherits that chat's agent pass: dropped, so no terminal,
+// kernel, helper or `open` Kore starts can pass as that chat (each chat's CLI gets its own).
+KoreReach.dropInheritedAgentCredentials()
 // A write to a closed socket or pipe fails with EPIPE, never SIGPIPE ending Kore outright (each
 // socket and pipe Kore writes to says so too). Children don't inherit it: Process, Disclaim's
 // spawn and the terminal's reset every signal to its default.

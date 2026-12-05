@@ -1,9 +1,10 @@
 import src
 import SwiftUI
 
-/// While planning, above the composer: one quiet line that lets the agent's commands run without
-/// asking, so planning never waits on a card. Off, it's an offer in tertiary; on, it says so in
-/// the accent (secondary while a question card is up). Plan's own cards (the plan, questions) still ask.
+/// While planning, above the composer: one quiet line that lets the agent's commands run as in
+/// Auto, so planning doesn't wait on a card for each: what Auto would stop still asks
+/// (`PlanAllowRails`). Off, it's an offer in tertiary; on, it says so in the accent (secondary
+/// while a question card is up). Plan's own cards (the plan, questions) still ask.
 struct PlanAllowLine: View {
     let chat: Chat
     @StateObject private var hovered = Local(false)
@@ -15,7 +16,7 @@ struct PlanAllowLine: View {
         Button { chat.setPlanAllow(!on) } label: {
             HStack(spacing: Space.sm) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                Text(on ? "Commands run without asking while planning" : "Let commands run without asking while planning")
+                Text(on ? "Commands run as in Auto while planning" : "Let commands run as in Auto while planning")
             }
             .font(Chrome.label)
             .foregroundStyle(on ? (asking ? Theme.secondary : Theme.accent) : hovered.value ? Theme.text : Theme.tertiary)

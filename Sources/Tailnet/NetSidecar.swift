@@ -1,5 +1,18 @@
 import Foundation
 import KoreTrust
+import Synchronization
+
+/// Where Kore's own `kore-tailnet` says it ended by itself (Kore's KoreNet, kore-host's daemon:
+/// whoever runs it listens while it may run, and starts it again).
+package final class SidecarExits: Sendable {
+    private let heard = Mutex<(@Sendable (String) -> Void)?>(nil)
+
+    package init() {}
+
+    package func listen(_ exited: (@Sendable (String) -> Void)?) { heard.withLock { $0 = exited } }
+    /// The program ended by itself, `how` ("signal 15", "exit 1").
+    package func fire(_ how: String) { heard.withLock { $0 }?(how) }
+}
 
 /// Kore's own `kore-tailnet` (phase 18 step 5a): started only while KoreNet is on and installed
 /// Tailscale is absent or its LocalAPI unreadable, stopped when KoreNet turns off. Its state is
@@ -13,13 +26,40 @@ package final class NetSidecar: @unchecked Sendable {
     package let tailnet: TailnetSidecar
     private let process: Process
     private let owner: Int32
-    private let lock = NSLock()
-    private var stopped = false
+    private let planned: Planned
 
-    private init(tailnet: TailnetSidecar, process: Process, owner: Int32) {
+    private init(tailnet: TailnetSidecar, process: Process, owner: Int32, planned: Planned) {
         self.tailnet = tailnet
         self.process = process
         self.owner = owner
+        self.planned = planned
+    }
+
+    /// Whether the program's end is ours (`stop`, a start given up): only an end that isn't is
+    /// told to `exited`.
+    package final class Planned: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+
+        package init() {}
+
+        /// Marks the end as ours; true the first time.
+        package func stop() -> Bool { lock.withLock { defer { stopped = true }; return !stopped } }
+        package var ended: Bool { lock.withLock { stopped } }
+    }
+
+    /// How a program ended, as a log says it: "exit 1", "signal 9".
+    package static func describe(_ process: Process) -> String {
+        (process.terminationReason == .uncaughtSignal ? "signal " : "exit ") + "\(process.terminationStatus)"
+    }
+
+    /// Tells `exited` how `process` ended, unless its end was planned. Set before it runs.
+    package static func watch(_ process: Process, planned: Planned, exited: (@Sendable (String) -> Void)?) {
+        guard let exited else { return }
+        process.terminationHandler = { process in
+            guard !planned.ended else { return }
+            exited(describe(process))
+        }
     }
 
     /// The helper to run: Kore.app's, else `KORE_TAILNET_BIN`, else a dev build's output
@@ -45,6 +85,9 @@ package final class NetSidecar: @unchecked Sendable {
     /// Runs the helper with its socket and state under `folder` (0700), waits for its `ready`,
     /// and brings the node up with `key`. Blocks up to `within`: call it off the main actor.
     /// `arguments` go after the socket and state (`-hostname`, `-ephemeral`: the e2e run's node).
+    /// `exited` hears how the program ended when it ends by itself (killed, crashed), never after
+    /// `stop`: whoever started it starts it again (2026-12-04: a Mac's helper killed by a SIGTERM
+    /// left it off KoreNet until Kore restarted).
     /// Kore's own node's name on the tailnet: this machine's name and "-kore" ("mybox-kore"), so
     /// beside the Tailscale app's node it reads as the same device's. The same node every time:
     /// its state is kept in its folder.
@@ -55,7 +98,9 @@ package final class NetSidecar: @unchecked Sendable {
         return String((trimmed.isEmpty ? "device" : trimmed).prefix(58)) + "-kore"
     }
 
-    package static func start(helper: URL, folder: URL, key: Data, arguments: [String] = [], within: TimeInterval = 10) throws -> NetSidecar {
+    package static func start(
+        helper: URL, folder: URL, key: Data, arguments: [String] = [], within: TimeInterval = 10, exited: (@Sendable (String) -> Void)? = nil
+    ) throws -> NetSidecar {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // A Unix socket's path is at most 104 bytes.
         let socket = folder.appendingPathComponent("kt.sock").path
@@ -67,6 +112,8 @@ package final class NetSidecar: @unchecked Sendable {
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        let planned = Planned()
+        watch(process, planned: planned, exited: exited)
         try process.run()
         let ready = DispatchSemaphore(value: 0)
         let said = out.fileHandleForReading
@@ -85,14 +132,16 @@ package final class NetSidecar: @unchecked Sendable {
             ready.signal()
         }
         guard ready.wait(timeout: .now() + within) == .success, process.isRunning else {
+            _ = planned.stop()
             process.terminate()
             throw TailnetError.sidecar("didn't start")
         }
         do {
             let tailnet = TailnetSidecar(path: socket)
             let owner = try tailnet.start(key: key)
-            return NetSidecar(tailnet: tailnet, process: process, owner: owner)
+            return NetSidecar(tailnet: tailnet, process: process, owner: owner, planned: planned)
         } catch {
+            _ = planned.stop()
             process.terminate()
             throw error
         }
@@ -103,11 +152,7 @@ package final class NetSidecar: @unchecked Sendable {
 
     /// The node goes down and the program ends (its owner connection closes). Blocks briefly.
     package func stop() {
-        let first = lock.withLock {
-            defer { stopped = true }
-            return !stopped
-        }
-        guard first else { return }
+        guard planned.stop() else { return }
         // `stop` takes the node down cleanly and the program ends; closing the owner connection
         // ends it too when it can't answer.
         try? tailnet.stop()

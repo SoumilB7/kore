@@ -30,9 +30,8 @@ extension Workspace {
     package static func showSender(_ sender: MessageSender) -> Bool {
         let windows = openWindows()
         let chats = windows.flatMap { window in window.tabs.compactMap { $0.agent == nil ? $0.chat : nil }.map { (window, $0) } }
-        let short = { (chat: Chat) in String(chat.id.uuidString.prefix(8)).lowercased() }
-        guard let (window, chat) = chats.first(where: { $0.1.arsenalSenderKey == sender.key || $0.1.id.uuidString == sender.key })
-            ?? chats.first(where: { short($0.1) == sender.short })
+                guard let (window, chat) = chats.first(where: { $0.1.arsenalSenderKey == sender.key || $0.1.id.uuidString == sender.key })
+            ?? chats.first(where: { $0.1.shortID == sender.short })
             ?? chats.first(where: { Chat.senderName($0.1.title) == sender.name })
         else { return false }
         guard window.arsenalShow(chat) else { return false }
@@ -64,7 +63,7 @@ extension Workspace {
             let next = rest[at]
             if let group = tabGroups.group(of: next.id), group.madeBy == caller.id.uuidString {
                 at = (rest.lastIndex { tabGroups.member[$0.id] == group.id } ?? at) + 1
-            } else if tabGroups.member[next.id] == nil, next.chat?.opener?.by == key {
+            } else if tabGroups.member[next.id] == nil, next.chat?.isHelper(of: key) == true {
                 at += 1
             } else {
                 break
@@ -86,7 +85,7 @@ extension Workspace {
     package func userTookOver(_ moved: [ChatTab]) {
         for tab in moved {
             guard let group = tabGroups.group(of: tab.id), group.madeBy == nil else { continue }
-            tab.chat?.opener = nil
+            tab.chat?.takeOver()
         }
     }
 

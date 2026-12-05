@@ -31,6 +31,8 @@ package final class NodeDirectory: Sendable {
         package static let maxNodeKeys = 3
         /// It said another identity key under the same id: refused until it's forgotten.
         package var identityChanged = false
+        /// The other identity key it said (0.3.12): Devices shows both prints, to check on the box.
+        package var changedKey: Data?
         /// What this Mac last pushed there and the box took (`devices.set{merge}`): a box link that
         /// comes up is caught up only when something changed since.
         package var pushed: Pushed?
@@ -75,6 +77,7 @@ package final class NodeDirectory: Sendable {
             lastNodeKey = try c.decodeIfPresent(String.self, forKey: .lastNodeKey) ?? nodeKey
             nodeKeys = try c.decodeIfPresent([String].self, forKey: .nodeKeys) ?? [nodeKey, lastNodeKey].compactMap { $0 }
             identityChanged = try c.decodeIfPresent(Bool.self, forKey: .identityChanged) ?? false
+            changedKey = try c.decodeIfPresent(Data.self, forKey: .changedKey)
             pushed = try c.decodeIfPresent(Pushed.self, forKey: .pushed)
             pending = try c.decodeIfPresent([PendingDevice].self, forKey: .pending)
             os = try c.decodeIfPresent(String.self, forKey: .os)
@@ -133,6 +136,7 @@ package final class NodeDirectory: Sendable {
             // so it stays on SSH quietly until it's forgotten.
             var entry = before
             entry.identityChanged = true
+            entry.changedKey = node.identityKey
             entry.nodeKey = nil
             return Heard(entry: entry, refused: true)
         }
@@ -145,11 +149,14 @@ package final class NodeDirectory: Sendable {
         package var by: UUID
         package var bookRev: Int
         package var boxRev: Int
+        /// The box took it as a `devices.vouch` box (0.3.12): its `removed` too, a Mac's among them.
+        package var vouch: Bool?
 
-        package init(by: UUID, bookRev: Int, boxRev: Int) {
+        package init(by: UUID, bookRev: Int, boxRev: Int, vouch: Bool? = nil) {
             self.by = by
             self.bookRev = bookRev
             self.boxRev = boxRev
+            self.vouch = vouch
         }
     }
 
@@ -369,6 +376,7 @@ extension NodeDirectory.Entry {
         var entry = self
         entry.name = node.name
         entry.identityChanged = false
+        entry.changedKey = nil
         entry.on = node.on
         entry.nodeKey = node.on ? node.nodeKey : nil
         if let key = entry.nodeKey { entry.lastNodeKey = key }

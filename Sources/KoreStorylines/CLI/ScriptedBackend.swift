@@ -1,3 +1,4 @@
+import AgentTools
 import CoreFoundation
 import Foundation
 import KoreCore
@@ -23,6 +24,8 @@ package final class ScriptedBackend: ChatBackend {
     /// A question card's answers, by approval id.
     package private(set) var answers: [String: [String: [String]]] = [:]
     package private(set) var sessionId: String?
+    /// Kore's file guard (a helper chat): `.bash` beats ask first for what deletes or replaces files.
+    package private(set) lazy var guardFiles = options.guardFiles
 
     /// Text deltas a second (`CLIScript.feed`); nil: one a run-loop pass.
     var rate: Double?
@@ -71,10 +74,8 @@ package final class ScriptedBackend: ChatBackend {
     // MARK: - ChatBackend
 
     private var relaunched = false
-    /// The mode it's in, and whether its process was launched in Full access (Claude's can go
-    /// into it in place then).
+    /// The mode it's in.
     private lazy var mode = options.mode
-    private var bypassReady = false
     /// A launch held by `holdLaunch`: a start meanwhile waits for it, as the real backends' do.
     private var launching: Task<Void, Never>?
     private var historyShown = false
@@ -87,7 +88,6 @@ package final class ScriptedBackend: ChatBackend {
         if relaunched {
             relaunched = false
             log.append(.restarted)
-            bypassReady = mode == ClaudeModes.fullAccess
             if remoteOn {
                 log.append(.setRemoteControl(true))
                 sink.yield(.remoteControl(RemoteControl(state: .connected, place: provider == "claude" ? "claude.ai/code" : "acme-mac")))
@@ -95,6 +95,7 @@ package final class ScriptedBackend: ChatBackend {
         }
         if let launching { return await launching.value }
         guard !started else { return }
+        world.launched(provider: provider, folder: options.folder, restricted: options.restricted?() ?? false)
         // A resumed chat's history (a fork's: the original's, to its fork point) shows once,
         // whether or not the CLI then comes up.
         if !historyShown {
@@ -114,7 +115,6 @@ package final class ScriptedBackend: ChatBackend {
             throw CLIExecutable.ExitedAtStart(name: provider, status: 1, output: script.startError)
         }
         started = true
-        bypassReady = mode == ClaudeModes.fullAccess
         // A fork also names the session it came from as `resume` (`Workspace.fork`): the fork wins.
         if let fork = options.fork {
             // Claude's fork takes the id Kore gives it (`--session-id`); Codex names its thread.
@@ -193,15 +193,10 @@ package final class ScriptedBackend: ChatBackend {
 
     package func setMode(_ id: String) async throws {
         log.append(.setMode(id))
-        // Claude takes Full access only in a process launched in it: one that wasn't starts
-        // again for it, refused while it runs something (`ClaudeBackend.setMode`).
-        if provider == "claude", id == ClaudeModes.fullAccess, started, !bypassReady {
-            if let refused = ClaudeBackend.fullAccessRefusal(turn: turn != nil || compacting, agents: false, commands: !openTools.isEmpty) {
-                throw refused
-            }
-            mode = id
-            await relaunch(reason: "full access")
-            try await start()
+        // Every Claude launch can go into Full access in place, mid-turn too, unless Kore runs as
+        // root (`ClaudeBackend.setMode`).
+        if provider == "claude", id == ClaudeModes.fullAccess, options.bypassRefusedAsRoot {
+            throw ClaudeBackend.FullAccessRefused(description: ClaudeBackend.fullAccessAsRoot)
         }
         mode = id
         sink.yield(.modeChanged(ModeChange(mode: id, previous: nil, source: .user, at: Date())))
@@ -295,6 +290,34 @@ package final class ScriptedBackend: ChatBackend {
         return (history, false)
     }
 
+    package func setFileGuard(_ on: Bool) async { guardFiles = on }
+
+    /// The card Claude's ask makes when Kore's hook asks about `command`: the real translator's.
+    static func deleteCard(_ command: String, reason: String, folder: URL) -> Approval {
+        let request: JSONValue = .object([
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": .object(["command": .string(command)]), "tool_use_id": .string(ToolID.make()),
+            "decision_reason_type": "hook", "decision_reason": .string(reason), "decision_reason_hook_event": "PreToolUse",
+        ])
+        let translator = ClaudeTranslator(folder: folder, sessionId: nil)
+        translator.translate(.permissionRequest(PermissionRequest(id: "delete-" + ToolID.make(), request)))
+        let card = translator.take().events.lazy.compactMap { if case .approvalRequested(let a) = $0 { a } else { nil } }.first
+        return card ?? Approval(id: "delete-" + ToolID.make(), title: reason, detail: nil, body: nil, canAlwaysAllow: false, questions: [])
+    }
+
+    /// Runs a scripted Bash line in the chat's folder: its output.
+    static func run(_ command: String, in folder: URL) -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        process.currentDirectoryURL = folder
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        guard (try? process.run()) != nil else { return "" }
+        process.waitUntilExit()
+        return String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    }
+
     package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
     package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
 
@@ -338,6 +361,16 @@ package final class ScriptedBackend: ChatBackend {
 
     package func earlierMessages() async -> [EarlierMessage] { Self.messages(in: older) }
 
+    /// Pages of what isn't held for find, by "o<n>": the first n events of `older`.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        let all = older
+        let end = cursor.flatMap { $0.hasPrefix("o") ? Int($0.dropFirst()) : nil } ?? all.count
+        guard end > 0, end <= all.count else { return nil }
+        let starts = all[..<end].indices.filter { if case .userMessage = all[$0] { true } else { false } }
+        let start = starts.count > turns ? starts[starts.count - turns] : 0
+        return HistoryPage(events: Array(all[start..<end]), earlier: start > 0 ? "o\(start)" : nil)
+    }
+
     private static func messages(in events: [ChatEvent]) -> [EarlierMessage] {
         let texts = events.compactMap { event -> String? in
             if case .userMessage(let text, _, _) = event { return text }
@@ -352,6 +385,13 @@ package final class ScriptedBackend: ChatBackend {
     }
 
     package func unloaded(to earlier: String) {
+        // Find read the pages after `o<n>` in: what isn't held ends there.
+        if earlier.hasPrefix("o"), let end = Int(earlier.dropFirst()) {
+            let all = older
+            notHeld = Array(all.prefix(end))
+            heldFrom = max(heldFrom - (all.count - end), 0)
+            return
+        }
         guard let index = Int(earlier) else { return }
         notHeld = older + history[heldFrom..<index]
         heldFrom = index
@@ -550,6 +590,24 @@ package final class ScriptedBackend: ChatBackend {
                 record(.userMessage(text: message.text, attachments: [], id: message.id))
                 sends += 1
                 await emit(.queuedMessage(id: message.id, .inTurn(after: lastItem)))
+            case .bash(let command):
+                let id = ToolID.make()
+                if guardFiles, let found = HelperFileGuard.check(command, cwd: options.folder.path) {
+                    let card = Self.deleteCard(command, reason: HelperFileGuard.reason(found), folder: options.folder)
+                    await emit(.approvalRequested(card))
+                    let answer = await waitFor(.respond(approval: card.id, allowed: true))
+                    guard case .respond(_, let allowed) = answer else { return false }
+                    if !allowed {
+                        await emit(.toolStarted(ToolCall(id: id, name: "Bash", detail: command)))
+                        await emit(.toolFinished(id: id, output: ClaudeTranslator.deniedCall, isError: true))
+                        lastItem = id
+                        continue
+                    }
+                }
+                await emit(.toolStarted(ToolCall(id: id, name: "Bash", detail: command)))
+                lastItem = id
+                let output = Self.run(command, in: options.folder)
+                await emit(.toolFinished(id: id, output: output, isError: false))
             case .fileEdit(let path, let content):
                 let id = ToolID.make()
                 let file = options.folder.appendingPathComponent(path)
@@ -566,7 +624,7 @@ package final class ScriptedBackend: ChatBackend {
                 let block = ToolID.make()
                 var rest = Substring(says)
                 while !rest.isEmpty, !interrupted, !closed {
-                    sink.yield(.text(block, .answer, String(rest.prefix(8)), agent: .sub(id)))
+                    sink.yield(.text(block, .answer, String(rest.prefix(8)), agent: .sub(id)))  // not a short id
                     rest = rest.dropFirst(8)
                     await pace(text: true)
                 }

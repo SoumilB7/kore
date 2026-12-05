@@ -103,7 +103,7 @@ struct FileEditorView: View {
                         symbol: "doc", title: "\(document.name) is \(Self.size(Int(bytes))).", line: "Too large to preview here.",
                         buttons: [("Download", document.downloadFromBox)])
                 } else if case .failed(let why) = document.boxCopy {
-                    FileState(symbol: "doc", title: "Kore can't preview this file.", line: why, buttons: [("Try Again", document.load)])
+                    FileState(symbol: "doc", title: "Kore can't preview this file.", line: why, buttons: [("Try Again", { document.load() })])
                 } else {
                     FileState(symbol: "doc", title: "This file is binary.", line: "Kore shows text files and images.", buttons: [])
                 }
@@ -113,23 +113,25 @@ struct FileEditorView: View {
             case .image, .binary:
                 FileState(
                     symbol: "doc", title: "This file is binary.", line: "Kore shows text files and images.",
-                    buttons: [("Open with Default App", openDefault), ("Reveal in Finder", reveal)])
+                    buttons: [(SafeOpen.defaultAppTitle(document.url), openDefault), ("Reveal in Finder", reveal)])
             case .tooLarge(let bytes) where document.box != nil:
                 FileState(symbol: "photo", title: "\(document.name) is \(Self.size(bytes)).", line: "Too large to show from the box.", buttons: [])
             case .tooLarge(let bytes):
                 FileState(
                     symbol: "doc", title: "\(document.name) is \(Self.size(bytes)).",
-                    line: "Large files open without highlighting and may be slow.",
-                    buttons: [("Open Anyway", document.openAnyway), ("Reveal in Finder", reveal)])
+                    line: bytes > FileCap.readOnlyText
+                        ? "Open Anyway shows up to its first \(Self.size(FileCap.readOnlyText)), without highlighting."
+                        : "Large files open without highlighting and may be slow.",
+                    buttons: [("Open Anyway", { document.openAnyway() }), ("Reveal in Finder", reveal)])
             case .unreadable(let reason):
-                FileState(symbol: "lock", title: "Kore can't read this file.", line: reason, buttons: [("Try Again", document.load)])
+                FileState(symbol: "lock", title: "Kore can't read this file.", line: reason, buttons: [("Try Again", { document.load() })])
             case .missing:
                 FileState(symbol: "doc", title: "This file is missing.", line: document.path, buttons: [("Close", { workspace.close(tab) })])
             }
         }
     }
 
-    private func openDefault() { StoryHost.open(document.url) }
+    private func openDefault() { SafeOpen.openWithDefaultApp(document.url, in: workspace.window) }
     private func reveal() { StoryHost.reveal([document.url]) }
 
     static func size(_ bytes: Int) -> String {

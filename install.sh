@@ -6,9 +6,10 @@
 #
 # Builds Kore on this Mac, so there's no unsigned download for macOS to block, puts it in
 # /Applications and links the `kore` command. A release with SHA256SUMS.sig is built from its
-# source tarball, checked against that signature (Kore's release key, below) first; one without
-# is built from git as before. An older version than the installed one is refused (KORE_FORCE=1
-# installs it anyway).
+# source tarball, checked against that signature (Kore's release key, below) first. A release
+# whose signature can't be fetched or checked installs nothing: there is no unsigned fallback
+# (KORE_FROM_GIT=1 builds git's main on purpose, for development). An older version than the
+# installed one is refused (KORE_FORCE=1 installs it anyway).
 set -euo pipefail
 
 # Kore's release key (Ed25519, raw 32 bytes, base64): the same as KoreReleaseKey in Kore.app.
@@ -109,12 +110,18 @@ SWIFT
     # KORE_RELEASE_TAG: build-app.sh takes kore-tailnet from this release when it can't build it.
     export KORE_BUILD_SHA="${commit:0:7}" KORE_SOURCE_COMMIT="$commit" KORE_RELEASE_TAG="$TAG"
 else
-    # One note when a release was named or found but can't be checked.
-    if [[ "$KORE_RELEASE_KEY" == PLACEHOLDER* ]]; then
-        printf "  (no release key in this installer yet: building the latest Kore from git)\n"
-    elif [[ -n "$TAG" ]]; then
-        printf "  (%s has no signature: building the latest Kore from git)\n" "$TAG"
+    # Never unsigned by accident: a signature that didn't come (a missing .sig, a failed fetch, no
+    # release found) is a refusal, not a reason to build whatever git has.
+    if [[ -z "${KORE_FROM_GIT:-}" ]]; then
+        if [[ "$KORE_RELEASE_KEY" == PLACEHOLDER* ]]; then
+            fail "This installer has no release key, so it can't check Kore: nothing changed."
+        elif [[ -n "$TAG" ]]; then
+            fail "Couldn't get $TAG's signature (SHA256SUMS.sig), so it can't be checked: nothing changed. Try again in a minute."
+        else
+            fail "Couldn't find Kore's latest release to check: nothing changed. Check your connection and try again."
+        fi
     fi
+    printf "  (KORE_FROM_GIT: building git's main, unsigned)\n"
     # The clone is this script's, not a working copy: an update resets it to origin/main, and its
     # build cache stays so the next build is quick. A broken one is moved aside and cloned fresh.
     aside=""

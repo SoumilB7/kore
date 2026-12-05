@@ -26,7 +26,7 @@ final class AgentWatchReads: ChatStoryline {
 
     override func steps() -> [any Step] {
         let follow = KoreRun()
-        func short(_ story: StoryContext) throws -> String { String(try story.activeChat().id.uuidString.prefix(8)).lowercased() }
+        func short(_ story: StoryContext) throws -> String { try story.activeChat().shortID }
         return super.steps() + [
             Do("agent control in a folder of this run's") { _ in
                 AgentChannel.directory = URL(fileURLWithPath: "/tmp/kas-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -191,7 +191,7 @@ struct RunKore: Step {
     }
 
     @MainActor func run(_ story: StoryContext) async throws {
-        let short = String(try story.activeChat().id.uuidString.prefix(8)).lowercased()
+        let short = try story.activeChat().shortID
         let run = KoreRun()
         try run.start(arguments.map { $0 == "{short}" ? short : $0 })
         try await story.until("kore to exit", timeout: timeout) { run.status != nil }

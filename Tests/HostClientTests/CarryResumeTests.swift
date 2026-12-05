@@ -199,6 +199,45 @@ struct CarryResumeTests {
         #expect(CarryCount.mac(source) == count)
     }
 
+    /// Into a box over SSH (no pipe), the box's rsync there is never told `--delete`: what the
+    /// landing holds that the source doesn't is dropped by the box itself (`sync.apply`, inside
+    /// its served folder), so a resumed copy still lands exactly the source.
+    @Test func overSSHTheBoxDropsWhatTheSourceLacksItselfNeverRsyncDelete() async throws {
+        let b = try await box("one")
+        let mac = try scratch()
+        defer {
+            finish(b)
+            try? FileManager.default.removeItem(atPath: mac)
+        }
+        let source = try tree(mac)
+        let count = try #require(CarryCount.mac(source))
+        let journals = CarryJournals(directory: URL(fileURLWithPath: mac + "/transfers"))
+        let cut = try relaySSH(b.rig.root, name: "cut", limit: 3_000_000, log: mac + "/sent.log")
+        let first = FileCarry(items: [CarryItem(source: .mac(source))], into: .box(alias: "one", path: b.work), move: false,
+            boxes: ["one": b.carry(cut)], journals: journals)
+        #expect(await first.run().interrupted)
+        let checkpoint = try #require(journals.load(first.id))
+        // What an earlier source had: in the landing, not in the source now.
+        let landing = checkpoint.landing(0).path
+        try Data("stale\n".utf8).write(to: URL(fileURLWithPath: landing + "/stale.txt"))
+        let said = mac + "/ssh.args"
+        let ssh = URL(fileURLWithPath: mac + "/args-ssh")
+        try Data("""
+            #!/bin/sh
+            while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+            shift; shift
+            echo "$*" >> '\(said)'
+            exec /bin/sh -c "$*"
+            """.utf8).write(to: ssh)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
+        let second = FileCarry(resuming: checkpoint, boxes: ["one": b.carry(SyncBox.via(ssh.path, alias: "local", base: b.rig.root.path))], journals: journals)
+        let done = await second.run()
+        #expect(done.failure == nil && done.landed == [.box(alias: "one", path: b.work + "/proj")])
+        #expect(CarryCount.mac(b.work + "/proj") == count && !FileManager.default.fileExists(atPath: b.work + "/proj/stale.txt"))
+        let lines = try String(contentsOfFile: said, encoding: .utf8)
+        #expect(lines.contains("rsync") && !lines.contains("--del"), "\(lines)")
+    }
+
     /// Over a pipe (the link on KoreNet, no SSH), the box revokes this Mac mid-copy: its pipe
     /// ends at once, the carry stops where it was (interrupted, its landing and checkpoint kept,
     /// the source untouched), and once it may again it goes on from there and lands whole.
@@ -298,8 +337,8 @@ struct CarryResumeTests {
         #expect(ended.cancelled && names(b.work).isEmpty && journals.all().isEmpty)
     }
 
-    /// A copy that never counts the same (something adds a file to the landing behind rsync's
-    /// back): rsync goes over it again, then it fails, the landing kept for Retry, its source
+    /// A copy that never counts the same (something takes a file from the landing behind rsync's
+    /// back; one added there the box itself drops): rsync goes over it again, then it fails, the landing kept for Retry, its source
     /// never trashed, and hosts.log names what differs.
     @Test func aCopyThatDoesntMatchKeepsItsLandingAndNeverTrashesTheSource() async throws {
         let b = try await box("one")
@@ -317,7 +356,7 @@ struct CarryResumeTests {
             shift; shift
             /bin/sh -c "$*"
             status=$?
-            for d in "\(b.work)"/.proj.kore-*; do [ -d "$d" ] && echo x > "$d/stray"; done
+            for d in "\(b.work)"/.proj.kore-*; do [ -d "$d" ] && rm -f "$d/a.txt"; done
             exit $status
             """.utf8).write(to: stray)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stray.path)
@@ -325,7 +364,7 @@ struct CarryResumeTests {
             boxes: ["one": b.carry(SyncBox.via(stray.path, alias: "local", base: b.rig.root.path))], journals: journals)
         let outcome = await carry.run()
         let failure = try #require(outcome.failure)
-        #expect(!outcome.resumable && failure.contains("didn't match: 4 of 3 files"), "\(failure)")
+        #expect(!outcome.resumable && failure.contains("didn't match: 2 of 3 files"), "\(failure)")
         #expect(carry.steps == ["copy proj", "verify proj", "verify proj", "verify proj"])
         #expect(!carry.steps.contains("trash proj") && CarryCount.mac(source)?.files == 3)
         // Kept, and failed on disk: Retry goes on from it.

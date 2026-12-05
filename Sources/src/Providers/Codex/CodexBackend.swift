@@ -120,7 +120,12 @@ package final class CodexBackend: ChatBackend {
                 cwd: options.folder, model: options.model, effort: options.effort,
                 permissions: CodexSession.Permissions(rawValue: options.mode) ?? .askForApproval,
                 plan: options.planMode, resume: resume, forkAt: forkAt, developerInstructions: instructions,
-                environment: options.agentPass.map { KoreReach.variables(pass: $0, server: options.agentServer ?? KoreReach.mac) } ?? [:])
+                environment: (options.agentPass.map { KoreReach.variables(pass: $0, server: options.agentServer ?? KoreReach.mac) } ?? [:])
+                    .merging(options.guardVariables) { $1 })
+            // A restricted folder's own Codex config stays off (`FolderTrust`).
+            launch.untrusted = options.restricted?() ?? false
+            // Its auto-compact limit at the wheel's window, the model's effective one, when known.
+            if let model = options.model { launch.compactWindow = await Task.detached { CodexModelWindow.window(for: model) }.value }
             if options.agentPass != nil {
                 // Kore's own tools for the agent (`KoreReach`).
                 let server = options.agentServer ?? KoreReach.mac
@@ -738,6 +743,16 @@ package final class CodexBackend: ChatBackend {
         EventLog.write(event)
         sink.yield(event)
         EventLog.loadAgents(event, from: self)
+        if case .agentSpawned(let agent) = event, agent.kind == nil { readKind(agent.id) }
+    }
+
+    /// How a child started, from its thread's metadata (`forkedFromId`): one read, no turns.
+    private func readKind(_ id: String) {
+        guard let session else { return }
+        Task { [weak self] in
+            guard let forked = await session.agentForked(id) else { return }
+            self?.yield(.agentKind(id: id, forked ? .fork : .fresh))
+        }
     }
 
     // MARK: - Actions
@@ -809,7 +824,8 @@ package final class CodexBackend: ChatBackend {
         let input: JSONValue =
             files.isEmpty
             ? [["type": "text", "text": .string(text), "text_elements": []]]
-            : Attachments.codexInput(text: text, files: files, media: await Task.detached { await AttachedMedia.read(files) }.value)
+            // A text file goes whole (`fileNote`): read off the main actor, as Claude's are.
+            : await Task.detached { Attachments.codexInput(text: text, files: files, media: await AttachedMedia.read(files)) }.value
         if let queued {
             // While a turn runs, the message joins it (`turn/steer`); otherwise it's the next turn.
             if await session.activeTurnId != nil {
@@ -1204,6 +1220,15 @@ package final class CodexBackend: ChatBackend {
             let first = (turn["items"]?.array ?? []).map(CodexItem.init).first { $0.type == "userMessage" }
             return first.map { EarlierMessage(text: CodexTranslator.prompt($0.raw["content"] ?? []).0, turns: turns.count - index) }
         }
+    }
+
+    /// A page read as `earlier(turns:)` reads it, nothing adopted or moved.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        guard let from = cursor ?? earlierFrom else { return nil }
+        if session == nil { try? await start() }
+        guard let session, let thread = sessionId, let older = try? await session.turns(of: thread, before: from, limit: turns) else { return nil }
+        let replayed = await replay(older.turns, session)
+        return HistoryPage(events: replayed.events, earlier: older.earlier)
     }
 
     package func earlier(turns: Int) async -> (events: [ChatEvent], more: Bool)? {

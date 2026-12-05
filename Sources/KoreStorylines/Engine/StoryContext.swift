@@ -1,3 +1,4 @@
+import AgentTools
 import AppKit
 import KoreUI
 import src
@@ -110,7 +111,7 @@ package final class StoryContext {
             var text = String(describing: e.event)
             if text.count > 400 { text = String(text.prefix(400)) + "…" }
             let ms = Double(e.at.components.seconds) * 1000 + Double(e.at.components.attoseconds) / 1e15
-            return String(format: "+%.0fms %@ %@", ms, String(e.chat.uuidString.prefix(8)), text.replacingOccurrences(of: "\n", with: "⏎"))
+            return String(format: "+%.0fms %@ %@", ms, ShortID.of(e.chat), text.replacingOccurrences(of: "\n", with: "⏎"))
         }.joined(separator: "\n")
     }
 

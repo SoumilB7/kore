@@ -202,6 +202,18 @@ public enum HandoffRecords {
         }
     }
 
+    /// The session is gone for good: its record, carried turns and summary too.
+    public static func forget(target session: String) {
+        let directory = directory
+        for url in [file(session, in: directory), file(session, in: directory, suffix: ".history"), file(session, in: directory, suffix: ".summary", type: "txt")] {
+            try? FileManager.default.removeItem(at: url)
+        }
+        lock.withLock {
+            if listed?.directory == directory { listed?.names.remove(session) }
+            read[session] = nil
+        }
+    }
+
     /// The source's summary carried with this session's import, as the model got it.
     public static func summary(target session: String) -> String? {
         (try? Data(contentsOf: file(session, in: directory, suffix: ".summary", type: "txt"))).map { String(decoding: $0, as: UTF8.self) }

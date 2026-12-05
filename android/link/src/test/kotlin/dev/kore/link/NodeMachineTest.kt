@@ -192,6 +192,11 @@ class NodeMachineTest {
         assertEquals(State.Removed, after("unknown"))
         assertEquals(State.Denied("refused"), after("refused"))
         assertEquals(AwayWhy.OFF, (after("paused") as State.Away).why)
+        // 0.3.12: a box whose vouch went stale (or came back) welcomes again, read only or not:
+        // straight back. One that can't read its device list: away, tried by backoff.
+        assertEquals(State.Connecting, after("stale"))
+        assertEquals(AwayWhy.UNREADABLE, (after("unreadable") as State.Away).why)
+        assertEquals(1_000L, (after("unreadable") as State.Away).at)
         assertEquals(300_000L, (after("quit") as State.Away).at)
         assertEquals(State.Connecting, after("abandoned"))
         assertEquals(1_000L, (after(null) as State.Away).at)

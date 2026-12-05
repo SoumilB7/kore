@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import Observation
 import PDFKit
 import SwiftUI
@@ -13,7 +14,9 @@ struct PDFFileView: View {
     var body: some View {
         ZStack {
             if let model = model.value {
-                if model.failed {
+                if file.size > Int64(FileCap.document) {
+                    RendererState.tooLarge(file, context: context, asText: false)
+                } else if model.failed {
                     RendererState.cantRender(
                         file, reason: "It may be damaged, or locked with a password.", context: context, hasRaw: false)
                 } else if model.document == nil {
@@ -30,6 +33,8 @@ struct PDFFileView: View {
         .background(Theme.background)
         .task(id: context.reloadToken) {
             let model = model.value ?? PDFModel(url: file.url)
+            let (follow, base) = (context.follow, file.url.deletingLastPathComponent())
+            model.view.follow = { follow($0, base) }
             self.model.value = model
             await model.load()
         }
@@ -70,6 +75,8 @@ final class PDFModel {
             top: Size.PDF.pageGap, left: Size.PDF.pageGap, bottom: Size.PDF.pageGap, right: Size.PDF.pageGap)
         view.backgroundColor = NSColor(Theme.background)
         view.autoScales = true
+        // Its links are `SafeOpen`'s, not PDFKit's (which hands any URL to the system).
+        view.delegate = view.links
         Self.skipAnalysis(view)
         find.model = self
         let center = NotificationCenter.default
@@ -97,7 +104,10 @@ final class PDFModel {
     /// keeps the page.
     func load() async {
         let url = url
-        let loaded = await Task.detached(priority: .userInitiated) { UncheckedDocument(PDFDocument(url: url)) }.value
+        // Past the cap it isn't opened (`FileCap.document`).
+        let loaded = await Task.detached(priority: .userInitiated) {
+            UncheckedDocument((FileBytes.size(url) ?? 0) <= Int64(FileCap.document) ? PDFDocument(url: url) : nil)
+        }.value
         guard let document = loaded.document, !document.isLocked else {
             failed = true
             return
@@ -165,6 +175,14 @@ final class PDFModel {
 /// the page from its top.
 final class PlacedPDFView: PDFView {
     private var pending: PDFDestination?
+    /// Its delegate (a view of its own can't be: PDFView answers its delegate's calls itself,
+    /// and would call itself again), held here as the delegate isn't.
+    let links = PDFLinks()
+    /// A link clicked on a page (a URL link: one to a place in the file PDFKit goes to itself).
+    var follow: ((URL) -> Void)? {
+        get { links.follow }
+        set { links.follow = newValue }
+    }
 
     func place(_ destination: PDFDestination) {
         pending = destination
@@ -177,6 +195,13 @@ final class PlacedPDFView: PDFView {
         self.pending = nil
         go(to: pending)
     }
+}
+
+/// A PDF view's links: `follow`'s, never PDFKit's default (the system's open, any URL).
+final class PDFLinks: NSObject, @preconcurrency PDFViewDelegate {
+    var follow: ((URL) -> Void)?
+
+    @MainActor func pdfViewWillClick(onLink sender: PDFView, with url: URL) { follow?(url) }
 }
 
 /// PDFDocument isn't Sendable; it's made on a background thread and handed over once.

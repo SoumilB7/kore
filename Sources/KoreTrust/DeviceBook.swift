@@ -30,16 +30,72 @@ package struct DeviceBook: Sendable {
 
     private var revFile: URL { url.appendingPathComponent("rev.json") }
 
+    /// When each owner Mac last vouched for this book, and the rev of its set (a merge's rev is
+    /// the Mac's own book rev).
+    private var vouchFile: URL { folder ? url.appendingPathComponent("vouches.json") : url.deletingPathExtension().appendingPathExtension("vouches.json") }
+
+    /// A box only lets phones read when no owner Mac has vouched for its book for this long
+    /// (0.3.12): a removal made on a Mac that couldn't reach it then holds at most this long.
+    package static let vouchFor: TimeInterval = 72 * 3600
+
+    /// A box's welcome cap to a phone it only lets read for that reason (N3-1): the phone says why,
+    /// and its one raise there is removing a lost Mac.
+    package static let staleCap = "stale"
+
+    package struct Vouch: Codable, Equatable, Sendable {
+        package var rev: Int
+        package var at: Date
+
+        package init(rev: Int, at: Date) {
+            self.rev = rev
+            self.at = at
+        }
+    }
+
+    private struct VouchFile: Codable {
+        var v = 1
+        var macs: [String: Vouch]
+    }
+
+    /// Each owner Mac's last vouch, by device id; none when the file can't be read.
+    package func vouches() -> [UUID: Vouch] { (try? readVouches()) ?? [:] }
+
+    /// Each owner Mac's last vouch; a file that's there but can't be read throws (LS3-6).
+    package func readVouches() throws -> [UUID: Vouch] {
+        guard let data = try PrivateFile.read(vouchFile) else { return [:] }
+        guard let kept = try? TrustJSON.decoder().decode(VouchFile.self, from: data), kept.v == 1 else { throw TrustError.io("vouches unreadable") }
+        return Dictionary(kept.macs.compactMap { key, value in UUID(uuidString: key).map { ($0, value) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func vouch(_ mac: UUID, rev: Int, at now: Date) throws {
+        var all = vouches()
+        all[mac] = Vouch(rev: max(rev, all[mac]?.rev ?? 0), at: now)
+        let macs = Dictionary(all.map { ($0.key.uuidString.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+        try PrivateFile.write(try TrustJSON.encoder().encode(VouchFile(macs: macs)), to: vouchFile)
+    }
+
+    /// The latest vouch of an owner Mac the book still holds; nil when none has vouched (an
+    /// older Mac's box: nothing is limited for it). A book or vouches it can't read throws.
+    package func vouched() throws -> Date? {
+        let book = try read()
+        let owners = Set(book.devices.filter { $0.kind == .mac && $0.owner }.map(\.id))
+        return try readVouches().filter { owners.contains($0.key) }.map(\.value.at).max()
+    }
+
     private func recordFile(_ id: UUID) -> URL { url.appendingPathComponent(id.uuidString.lowercased() + ".json") }
 
     package struct Contents: Codable, Equatable, Sendable {
         package var v = 1
         package var rev: Int
         package var devices: [DeviceRecord]
+        /// 0.3.12 (a Mac's book): the devices removed here lately, which its pushes carry to the
+        /// boxes (`DevicesWire.Set.removed`) until they're older than `Removal.keptFor`.
+        package var removed: [Removal] = []
 
-        package init(rev: Int, devices: [DeviceRecord]) {
+        package init(rev: Int, devices: [DeviceRecord], removed: [Removal] = []) {
             self.rev = rev
             self.devices = devices
+            self.removed = removed
         }
 
         package static let empty = Contents(rev: 0, devices: [])
@@ -50,6 +106,7 @@ package struct DeviceBook: Sendable {
             guard v == 1 else { throw TrustError.io("version \(v)") }
             rev = try c.decode(Int.self, forKey: .rev)
             devices = try c.decode([DeviceRecord].self, forKey: .devices)
+            removed = try c.decodeIfPresent([Removal].self, forKey: .removed) ?? []
             guard rev >= 0, Set(devices.map(\.id)).count == devices.count else { throw TrustError.io("rev or ids") }
         }
     }
@@ -130,7 +187,7 @@ package struct DeviceBook: Sendable {
     /// `devices.set{rev, records}`: taken only from an owner Mac this book already trusts, and only
     /// when newer than what's here.
     @discardableResult
-    package func apply(rev: Int, devices: [DeviceRecord], from issuer: VerifiedPeer) throws -> Contents {
+    package func apply(rev: Int, devices: [DeviceRecord], from issuer: VerifiedPeer, at now: Date? = nil) throws -> Contents {
         try locked {
             let book = try readUnlocked()
             guard let mac = book.devices.first(where: { $0.id == issuer.device }), mac.kind == .mac, mac.owner,
@@ -143,6 +200,7 @@ package struct DeviceBook: Sendable {
             let kept = devices.filter { $0.issuedBy.map(macs.contains) ?? true }
             let next = Contents(rev: rev, devices: kept)
             try write(next, over: book)
+            if let now { try vouch(issuer.device, rev: 0, at: now) }
             return next
         }
     }
@@ -151,12 +209,19 @@ package struct DeviceBook: Sendable {
     /// these; every other record stays. A record of another issuer, or a Mac, can't be set so. A
     /// device another owner Mac issued first (a phone allowed on two Macs) stays that Mac's: its
     /// copy here is left out, and the rest of the set still applies.
+    /// 0.3.12: `removed` (devices the Mac removed, any kind or issuer, never itself) go first,
+    /// each with what it issued, unless added after its removal; `rev` (the Mac's book rev, 0 from
+    /// an older Mac) is never lower than the last taken from it; and the set, changed or not, is
+    /// that Mac's vouch for the book at `now`.
     @discardableResult
-    package func applyIssued(_ records: [DeviceRecord], from issuer: VerifiedPeer) throws -> Contents {
+    package func applyIssued(
+        _ records: [DeviceRecord], removed: [DevicesWire.Removed] = [], rev: Int = 0, from issuer: VerifiedPeer, at now: Date? = nil
+    ) throws -> Contents {
         try locked {
             var book = try readUnlocked()
             guard let mac = book.devices.first(where: { $0.id == issuer.device }), mac.kind == .mac, mac.owner,
                   mac.identityKey == issuer.identityKey else { throw TrustError.refused("devices.set from a non-owner") }
+            if rev > 0, let last = vouches()[issuer.device]?.rev, rev < last { throw TrustError.staleRev }
             for record in records {
                 guard record.issuedBy == issuer.device, record.kind != .mac, record.id != issuer.device else {
                     throw TrustError.refused("a merged record the Mac didn't issue")
@@ -165,9 +230,13 @@ package struct DeviceBook: Sendable {
             }
             let ids = Set(records.map(\.id))
             guard ids.count == records.count else { throw TrustError.invalidRecord("duplicate id") }
-            let kept = book.devices.filter { $0.issuedBy != issuer.device }
+            // What it removed, and what a removed Mac issued: never the Mac sending this.
+            let gone = Set(removed.filter { r in r.id != issuer.device && book.devices.contains { $0.id == r.id && $0.added <= r.at } }.map(\.id))
+            let present = book.devices.filter { !gone.contains($0.id) && !($0.issuedBy.map(gone.contains) ?? false) }
+            let kept = present.filter { $0.issuedBy != issuer.device }
             let others = Set(kept.map(\.id))
-            let devices = kept + records.filter { !others.contains($0.id) }
+            let devices = kept + records.filter { !others.contains($0.id) && !gone.contains($0.id) }
+            if let now { try vouch(issuer.device, rev: rev, at: now) }
             guard devices != book.devices else { return book }
             let before = book
             book.devices = devices
@@ -177,10 +246,42 @@ package struct DeviceBook: Sendable {
         }
     }
 
+    /// One device's identity key, `old` to `new`, in place (a Mac's SSH re-key, or a signed key
+    /// handover): refused when its key isn't `old` any more (changed meanwhile, or a replay) or
+    /// another record holds `new`. The rev rises.
+    /// `enclave`: the record's `enclaveKey` set with it, in the same write (a handover marks it).
+    @discardableResult
+    package func swapKey(_ id: UUID, from old: Data, to new: Data, enclave: Bool? = nil) throws -> Contents {
+        try update { devices in
+            guard let i = devices.firstIndex(where: { $0.id == id }), devices[i].identityKey == old else { throw TrustError.refused("changed meanwhile") }
+            guard !devices.contains(where: { $0.id != id && $0.identityKey == new }) else { throw TrustError.refused("key held by another device") }
+            devices[i].identityKey = new
+            if let enclave { devices[i].enclaveKey = enclave }
+        }
+    }
+
     /// Removes a device, and with a Mac every record it issued.
     @discardableResult
     package func remove(_ id: UUID) throws -> Contents {
         try update { devices in devices.removeAll { $0.id == id || $0.issuedBy == id } }
+    }
+
+    /// A Mac's removal (0.3.12): the device goes, with what it issued, and is noted in `removed`
+    /// at the rev it went at (the boxes are told until they've taken that rev). Notes older than
+    /// `Removal.keptFor` go.
+    @discardableResult
+    package func remove(_ id: UUID, noting now: Date) throws -> Contents {
+        try locked {
+            var book = try readUnlocked()
+            guard let gone = book.devices.first(where: { $0.id == id }) else { return book }
+            let before = book
+            book.devices.removeAll { $0.id == id || $0.issuedBy == id }
+            book.rev += 1
+            book.removed.removeAll { $0.id == id || now.timeIntervalSince($0.at) > Removal.keptFor }
+            book.removed.append(Removal(id: id, name: gone.name, kind: gone.kind, at: now, rev: book.rev))
+            try write(book, over: before)
+            return book
+        }
     }
 
     package enum NodeKeyAppend: Equatable, Sendable {
@@ -334,4 +435,27 @@ private enum Glue {
         Musl.write(fd, buf, count)
         #endif
     }
+}
+
+/// A device a Mac removed (`DeviceBook.Contents.removed`): what it was, when, and the book's rev
+/// once it was gone.
+package struct Removal: Codable, Equatable, Sendable {
+    package var id: UUID
+    package var name: String
+    package var kind: NodeKind
+    package var at: Date
+    package var rev: Int
+
+    /// How long a Mac keeps telling its boxes.
+    package static let keptFor: TimeInterval = 90 * 86_400
+
+    package init(id: UUID, name: String, kind: NodeKind, at: Date, rev: Int) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.at = at
+        self.rev = rev
+    }
+
+    package var wire: DevicesWire.Removed { .init(id: id, at: at) }
 }

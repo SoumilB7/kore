@@ -55,6 +55,10 @@ public enum KoreReach {
         /// (Claude's are always allowed; Codex asks outside Full access, the only mode the Mac's
         /// Codex chats have Arsenal in, and a box's Codex chats have it in any mode.)
         public var approved: Bool
+        /// The chat's pass goes in the CLI's environment (the Mac's `kore mcp`). kore-host's
+        /// doesn't: its agent socket knows a chat by the caller's process (`HostDaemon.callerChat`),
+        /// and an environment is readable by every process of the user (/proc/<pid>/environ).
+        public var passInEnvironment = true
 
         public init(command: URL?, arguments: [String], pathFolder: String?, instructions: String, variables: [String: String], approved: Bool = false) {
             self.command = command
@@ -103,13 +107,32 @@ public enum KoreReach {
 
     /// A chat's variables for `server`: its pass and the server's own.
     public static func variables(pass: String, server: Server) -> [String: String] {
-        server.variables.merging(["KORE_AGENT_PASS": pass]) { $1 }
+        server.passInEnvironment ? server.variables.merging(["KORE_AGENT_PASS": pass]) { $1 } : server.variables
     }
 
     /// The pass and a test's socket go by name (`env_vars`), never on a command line.
     public static let forwarded = ["KORE_AGENT_PASS", "KORE_AGENT_SOCKET"]
     /// On a box, the chat's id goes with its pass.
     public static let chatVariable = "KORE_AGENT_CHAT"
+
+    /// Every agent credential's name starts so (the pass, the socket, a box chat's id): only a
+    /// chat's own CLI holds them, set where Kore starts it. Kore and kore-host drop any they
+    /// inherited at launch (`dropInheritedAgentCredentials`), and a terminal's shell never gets
+    /// them (`CLIExecutable.withoutHostSession`): a shell, or what it runs, would pass as that
+    /// chat's agent (Edge Cases, 2026-12-04).
+    public static let agentPrefix = "KORE_AGENT_"
+
+    public static func isAgentCredential(_ name: String) -> Bool { name.hasPrefix(agentPrefix) }
+
+    public static func withoutAgentCredentials(_ env: [String: String]) -> [String: String] {
+        env.filter { !isAgentCredential($0.key) }
+    }
+
+    /// This process's own environment without them, so nothing it starts inherits one. Kore and
+    /// kore-host's daemon, at launch (after Kore's trampoline, which becomes a chat's CLI).
+    public static func dropInheritedAgentCredentials() {
+        for name in ProcessInfo.processInfo.environment.keys where isAgentCredential(name) { unsetenv(name) }
+    }
 
     /// install.sh's and build-app.sh's own settings: the `open` that starts Kore after an install
     /// or an update passes them on, and Kore reads none of them.
@@ -155,7 +178,7 @@ public enum KoreReach {
         kore_list_chats and kore_read_chat read chats, kore_set_model changes this chat's model, and more. \
         Ordinary coding needs none of them. Use them when the user asks for something in Kore, such as \
         another tab or agent. They work only while the user has Arsenal on for this chat, at a tier that \
-        covers the request (Read, Act limited, Act unlimited, Act device); otherwise a tool answers how the user turns it on: tell the user that. \
+        covers the request (Read, Window, Workspace, Device); otherwise a tool answers how the user turns it on: tell the user that. \
         kore_remind on this chat works with Arsenal off: a timer for the user to come back to it. Never \
         run the claude or codex CLI yourself in place of a Kore chat.
         """

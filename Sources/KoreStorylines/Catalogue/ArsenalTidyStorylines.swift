@@ -6,7 +6,7 @@ import src
 
 /// The user's group "Mine" of two tabs: what no agent moves, regroups or closes.
 @MainActor
-private func usersGroup(_ story: StoryContext) throws -> UUID {
+func usersGroup(_ story: StoryContext) throws -> UUID {
     guard let w = story.app.workspace else { throw StoryFailure.other("no window") }
     let provider = try story.activeChat().provider.id
     let chats = (0..<2).compactMap { _ in w.start(provider: provider, model: nil, select: false) }
@@ -16,7 +16,7 @@ private func usersGroup(_ story: StoryContext) throws -> UUID {
     return group
 }
 
-/// a's chat at a socket of this run's, Arsenal at Act unlimited, in a mode that opens chats of its CLI.
+/// a's chat at a socket of this run's, Arsenal at Workspace, in a mode that opens chats of its CLI.
 @MainActor
 private func arsenalCast(_ story: StoryContext, directory: URL, codex: Bool) throws {
     let cast = AgentCast.of(story)
@@ -32,7 +32,7 @@ private func arsenalCast(_ story: StoryContext, directory: URL, codex: Bool) thr
 
 /// A chat's short id, as an agent reads it.
 @MainActor
-private func short(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+private func short(_ chat: Chat) -> String { chat.shortID }
 
 /// The chat in the window with that short id.
 @MainActor
@@ -66,7 +66,7 @@ final class ArsenalTabsTidy: ChatStoryline {
         let strip = { (story: StoryContext) -> String in story.app.workspace?.arsenalOrderLine().replacingOccurrences(of: "*", with: "") ?? "" }
         let task = "Fix the tests"
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try arsenalCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try arsenalCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             Do("the user's own group, Mine, of two tabs") { story in
                 users.group = try usersGroup(story)
@@ -144,7 +144,7 @@ final class ArsenalRollbackHelpers: ChatStoryline {
         let made = ArsenalTabGroups.Made()
         let notices = { (story: StoryContext) in try AgentCast.of(story).chat("a").transcript.entries.filter { $0.kind == .notice }.map(\.text) }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try arsenalCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try arsenalCast(story, directory: directory, codex: codex) },
             SendTo("a", "one"), TurnsDone("a", 1),
             // b: another chat of the user's, that a messages in its third turn.
             ArsenalTabGroups.MCP(what: "b, a chat a messages later", lines: { [ArsenalReach.call(2, "kore_new_chat", #"{"silent":true}"#)] }) { replies, _ in

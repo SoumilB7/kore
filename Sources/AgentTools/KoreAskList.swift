@@ -21,7 +21,7 @@ package enum KoreAskList {
     }
 
     static let downloadReason = "a download piped into a shell"
-    static let criticalReason = "a forced removal of the working folder, a folder above it, a home folder or a system path"
+    package static let criticalReason = "a forced removal of the working folder, a folder above it, a home folder or a system path"
     static let unseenReason = "a removal of paths Kore can't see"
 
     /// A one-time pass (Run once): exactly this command, in this chat, once, until then (`cwd`:
@@ -63,31 +63,47 @@ package enum KoreAskList {
 
     /// The hook's answer for one call (the PreToolUse input): "ask" for a pass's command, so the
     /// CLI asks in place and Kore answers allow; nil (no decision, Claude's own check decides)
-    /// for anything else. Only in Auto.
-    package static func answer(_ input: [String: Any], passes: [Pass], now: Date = Date()) -> [String: Any]? {
-        guard input["permission_mode"] as? String == "auto", input["tool_name"] as? String == "Bash",
-            let command = (input["tool_input"] as? [String: Any])?["command"] as? String,
-            passes.contains(where: { $0.covers(command, at: now) })
-        else { return nil }
-        return ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": passReason]]
+    /// for anything else. Only in Auto. `guardFiles` (a chat an Arsenal chat opened,
+    /// `HelperFileGuard`): a command that deletes or replaces files asks too, in any mode, saying what.
+    package static func answer(
+        _ input: [String: Any], passes: [Pass], guardFiles: Bool = false, now: Date = Date(),
+        exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> [String: Any]? {
+        guard input["tool_name"] as? String == "Bash", let command = (input["tool_input"] as? [String: Any])?["command"] as? String else { return nil }
+        if input["permission_mode"] as? String == "auto", passes.contains(where: { $0.covers(command, at: now) }) { return ask(passReason) }
+        if guardFiles, let reason = HelperFileGuard.hookReason(input, exists: exists) { return ask(reason) }
+        return nil
     }
 
-    /// `kore hook pretool [--once <pass>]…`: the hook's whole run. The call on stdin, the answer (or
-    /// nothing) on stdout; anything it can't read gets no decision, so the CLI goes on as without it.
+    static func ask(_ reason: String) -> [String: Any] {
+        ["hookSpecificOutput": ["hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": reason]]
+    }
+
+    /// `kore hook pretool [--guard-files] [--once <pass>]…`: the hook's whole run. The call on
+    /// stdin, the answer (or nothing) on stdout; anything it can't read gets no decision, so the
+    /// CLI goes on as without it.
     package static func runHook(_ arguments: [String] = []) -> Int32 {
-        var passes: [Pass] = []
-        var rest = arguments[...]
-        while let flag = rest.popFirst() {
-            if flag == "--once", let value = rest.popFirst(), let pass = Pass(argument: value) { passes.append(pass) }
-        }
+        let (passes, guardFiles) = hookArguments(arguments)
         // Read whole even without a pass: the CLI writes the call either way.
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        guard !passes.isEmpty, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            let answer = answer(input, passes: passes),
+        guard !passes.isEmpty || guardFiles, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let answer = answer(input, passes: passes, guardFiles: guardFiles),
             let out = try? JSONSerialization.data(withJSONObject: answer)
         else { return 0 }
         FileHandle.standardOutput.write(out)
         return 0
+    }
+
+    /// The hook line's passes, and whether the helper file guard is on (its flag, or the old one).
+    package static func hookArguments(_ arguments: [String]) -> (passes: [Pass], guardFiles: Bool) {
+        var passes: [Pass] = []
+        var guardFiles = false
+        var rest = arguments[...]
+        while let flag = rest.popFirst() {
+            if flag == "--once", let value = rest.popFirst(), let pass = Pass(argument: value) { passes.append(pass) }
+            if HelperFileGuard.isFlag(flag) { guardFiles = true }
+        }
+        return (passes, guardFiles)
     }
 
     // MARK: Judging a line

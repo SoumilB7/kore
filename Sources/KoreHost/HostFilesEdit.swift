@@ -185,7 +185,8 @@ extension HostFiles {
                     more = true
                     return false
                 }
-                guard stat.size <= 1_048_576, let data = FileManager.default.contents(atPath: place.real + "/" + relative),
+                guard stat.size <= 1_048_576,
+                    let data = try? FileBytes.whole(beneath: place.real, relative.split(separator: "/").map(String.init), cap: 1_048_576).get(),
                     !data.prefix(8192).contains(0)
                 else { return true }
                 for (index, line) in String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).enumerated()

@@ -46,6 +46,8 @@ final class LinkClient {
     private var searching: SearchRun?
     /// Running `fs.copy`s by their command's id (`fs.cancel` stops one).
     private var copies: [String: CopyRun] = [:]
+    /// Folder Info counts under way (`fs.usage`), by command id.
+    private var usages: [String: UsageRun] = [:]
     /// `sync.watch`es, by folder; they end with the link.
     private var syncs: [String: SyncWatch] = [:]
     /// 1.12 `presence`: whether the client's user is looking at it, and at which chat. Off screen,
@@ -56,6 +58,14 @@ final class LinkClient {
     private var missed = false
     /// Phase 18: a phone's raises on this session (over its binding B), made at its first ask.
     private var raises: LinkRaiseGate?
+
+    /// A phone at a box no owner Mac has vouched for lately (`HostDevices.stale`): it only reads,
+    /// and its one raise is removing a lost Mac (N3-1). Set at the welcome; a change ends the link
+    /// with `stale`, and the phone dials back to the other welcome. Nil before the welcome.
+    private var stale: Bool?
+
+    /// Why a stale box's phone only reads, on what it's refused.
+    static let staleLine = "This box hasn't heard from your Mac for 3 days, so it only shows chats until it does."
 
     init(socket: any LinkWire, host: HostDaemon) {
         self.socket = socket
@@ -94,8 +104,18 @@ final class LinkClient {
 
     /// What it may do, as last read.
     var control: GrantControl? {
-        if let device { return GrantControl(device.abilities) }
+        if let device { return GrantControl(device.allowed).map { Self.clamped($0, device, stale: stale == true) } }
         return grant?.control
+    }
+
+    /// What a record's abilities come to here: a Mac that isn't an owner never runs (LS3-10: no
+    /// terminals, updates, jobs or Full access; it reads and asks), and a stale box's phone only
+    /// reads.
+    static func clamped(_ control: GrantControl, _ record: DeviceRecord, stale: Bool) -> GrantControl {
+        var control = control
+        if record.kind == .mac, !record.owner { control = min(control, .act) }
+        if stale { control = min(control, .watch) }
+        return control
     }
 
     /// A Mac with full control: it may put the box's chats in Full access (owner, 2026-11-22).
@@ -182,30 +202,11 @@ final class LinkClient {
         }
     }
 
-    // MARK: A phone's own log (1.13)
-
-    /// Asks waiting for their next `logs.chunk`, by id.
-    private var logWaits: [String: CheckedContinuation<(offset: Int, total: Int, text: String)?, Never>] = [:]
-
-    /// The phone's own content-free log, piece by piece (`logs.get` / `logs.chunk`); nil when it
-    /// didn't answer a piece within `wait`. Offsets count UTF-16 units, as the phone's strings do.
-    func phoneLogs(wait: Duration = .seconds(15)) async -> String? {
-        let id = UUID().uuidString.lowercased()
-        var text = ""
-        while true {
-            let at = text.utf16.count
-            let piece: (offset: Int, total: Int, text: String)? = await withCheckedContinuation { waiting in
-                logWaits[id] = waiting
-                send(.logsGet(id: id, offset: at))
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: wait)
-                    self?.logWaits.removeValue(forKey: id)?.resume(returning: nil)
-                }
-            }
-            guard let piece, piece.offset == at else { return nil }
-            text += piece.text
-            if text.utf16.count >= piece.total || piece.text.isEmpty { return text }
-        }
+    /// The device book couldn't be read: nothing is let through on a guess (LS3-6).
+    private func unreadable(_ error: any Error) -> GrantControl? {
+        HostJournal.note("device list unreadable", ["device": deviceId.map { $0.uuidString.lowercased() }, "grant": grant?.name, "reason": "\(error)"])
+        end(.unreadable)
+        return nil
     }
 
     func end(_ reason: LinkMessage.ByeReason) {
@@ -227,6 +228,8 @@ final class LinkClient {
         // A copy whose asker has gone stops, its partial copy removed.
         for copy in copies.values { copy.cancel() }
         copies = [:]
+        for usage in usages.values { usage.cancel() }
+        usages = [:]
         syncPieces = []
         boxAsksEnded()
         host.ended(self)
@@ -320,17 +323,25 @@ final class LinkClient {
     }
 
     /// What the link may do as its grant's file or its device's record says now (read on every
-    /// command): a revoked or changed one ends the connection, a lowered one takes effect at once.
-    /// A read that fails isn't a revoke: the last record read stands until the book says otherwise.
+    /// command), within its kind's cap whoever issued the record (a box only reads, a phone reads
+    /// and asks): a revoked or changed one ends the connection, a lowered one takes effect at once.
+    /// A read that fails ends the link too (LS3-6): it says so, and the device dials again.
     func current() -> GrantControl? {
         if let device {
             let read: DeviceRecord?
             do {
                 read = try host.devices.book.record(device.id)
             } catch {
-                read = device
+                return unreadable(error)
             }
-            guard let now = read, now.identityKey == device.identityKey, let control = GrantControl(now.abilities) else {
+            // Its key changed (a handover on another link, the owner's console): this link proved
+            // the old one, so it ends, said as a rekey, and the device dials again with its key.
+            if let now = read, now.identityKey != device.identityKey {
+                HostJournal.audit("rekeyed", ["device": device.id.uuidString.lowercased()])
+                end(.rekeyed)
+                return nil
+            }
+            guard let now = read, let control = GrantControl(now.allowed) else {
                 HostJournal.audit("revoke", ["device": device.id.uuidString.lowercased(), "name": device.name])
                 end(.revoked)
                 return nil
@@ -340,8 +351,15 @@ final class LinkClient {
                 end(.paused)
                 return nil
             }
+            // A phone at a box no owner Mac has vouched for lately (0.3.12) only reads; one that
+            // turned stale or vouched again since its welcome dials back to the other welcome.
+            if now.kind == .phone, let was = stale, host.devices.stale(at: host.now()) != was {
+                HostJournal.audit("stale", ["device": device.id.uuidString.lowercased(), "now": was ? "0" : "1"])
+                end(.stale)
+                return nil
+            }
             self.device = now
-            return control
+            return Self.clamped(control, now, stale: stale == true)
         }
         guard let grant else { return nil }
         guard let now = GrantStore(host.paths.grants).current(grant.name, secret: grant.secret, at: host.now()) else {
@@ -355,9 +373,9 @@ final class LinkClient {
             do {
                 read = try host.devices.book.record(id)
             } catch {
-                return upgraded
+                return unreadable(error)
             }
-            guard let record = read, let control = GrantControl(record.abilities) else {
+            guard let record = read, let control = GrantControl(record.allowed) else {
                 HostJournal.audit("revoke", ["device": id.uuidString.lowercased(), "grant": now.name])
                 end(.revoked)
                 return nil
@@ -367,7 +385,7 @@ final class LinkClient {
                 return nil
             }
             self.grant = now
-            upgraded = min(control, now.control)
+            upgraded = min(Self.clamped(control, record, stale: false), now.control)
             return upgraded
         }
         self.grant = now
@@ -386,6 +404,7 @@ final class LinkClient {
     /// 1.5's messages, read by their type: full grants only.
     private func stream(_ type: String, _ data: Data) {
         if type == DevicesWire.set { return host.devicesSet(data, from: self) }
+        if type == RekeyWire.ask { return host.deviceRekey(data, from: self) }
         if type == NetSwitchWire.set { return host.netSet(data, from: self) }
         if type == UsageWire.since { return host.usageSince(data, from: self) }
         if type == UpdateWire.keep { return host.updateKeep(data, from: self) }
@@ -468,8 +487,9 @@ final class LinkClient {
             send(.cardChunk(id: id, text: piece.text, offset: piece.offset, total: piece.total))
         case .presence(let onScreen, let chatId):
             presence(onScreen, chatId: chatId)
-        case .logsChunk(let id, let offset, let total, let text):
-            logWaits.removeValue(forKey: id)?.resume(returning: (offset, total, text))
+        case .logsChunk:
+            // A box never asks a phone for its log (0.3.12): it goes to the phone's Mac only.
+            break
         case .unknown(let type) where BoxAsk.types.contains(type):
             boxAsk(type, data)
         case .unknown(let type):
@@ -550,7 +570,8 @@ final class LinkClient {
                 }
             }
             let result = host.apply(command, id: id, control: control, phone: device?.kind == .phone) { [weak self] result in self?.send(.result(result)) }
-            if let result {
+            if var result {
+                if stale == true, result.code == .deniedControl { result.message = Self.staleLine }
                 if result.ok, case .send(_, _, let blobs) = command { for blob in blobs { unsent[blob] = nil } }
                 if result.code == .deniedControl { denied(command.type) }
                 // A folder served from now on, by whom (a phone's Open here, or the Mac's add).
@@ -603,8 +624,12 @@ final class LinkClient {
                 }
             }
         }
+        // A phone at a box no owner Mac has vouched for lately only reads, and is told why.
+        let stale = isPhone && host.devices.stale(at: host.now())
+        self.stale = stale
+        if stale { HostJournal.audit("stale", ["device": deviceId.map { $0.uuidString.lowercased() }]) }
         let control = control ?? .watch
-        send(.welcome(host.welcome(control: control)))
+        send(.welcome(host.welcome(control: control, stale: stale)))
         rev += 1
         let full = control == .full
         // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
@@ -649,6 +674,10 @@ final class LinkClient {
                 return send(.result(.init(id: id, ok: false, code: code, message: message)))
             }
             HostJournal.audit("raise", ["device": who, "mode": signed.modeId, "ok": "1"])
+            if signed.modeId == LinkRaiseWire.revokeMac, let phone = device {
+                return host.revokeMac(id, mac: signed.chatId, by: phone) { send(.result($0)) }
+            }
+            if stale == true { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: Self.staleLine))) }
             let command: LinkCommand =
                 if let tier = LinkRaiseGate.arsenalTier(signed.modeId) {
                     .control(.chatSetArsenal, ControlArgs(chatId: signed.chatId, tier: tier))
@@ -708,8 +737,16 @@ final class LinkClient {
         if kind == .fsCancel {
             let copy = args.copyId.flatMap { copies[$0] }
             copy?.cancel()
-            return sendRaw(StreamWire.encode(copy == nil ? FilesResult.refused(id, .goneFile, "That copy isn't running.") : FilesResult(id: id, ok: true)))
+            let usage = args.copyId.flatMap { usages[$0] }
+            usage?.cancel()
+            return sendRaw(StreamWire.encode(copy == nil && usage == nil ? FilesResult.refused(id, .goneFile, "That copy isn't running.") : FilesResult(id: id, ok: true)))
         }
+        // A folder's Info: its totals go as they're counted; `fs.cancel` stops it.
+        let counting = UsageRun(progress: { [weak self] usage in
+            let frame = StreamWire.encode(FilesUsage(id: id, usage: usage))
+            Task { @MainActor in self?.sendRaw(frame) }
+        })
+        if kind == .fsUsage { usages[id] = counting }
         // A copy's progress goes as it's made; `fs.cancel` stops it.
         let copying = CopyRun { [weak self] bytes, total in
             let frame = StreamWire.encode(FilesProgress(id: id, bytes: bytes, total: total))
@@ -730,6 +767,10 @@ final class LinkClient {
         if kind == .fsSearch {
             searching?.cancel()
             searching = run
+        }
+        // A folder's last work: one lookup in the box's book, its chat's title as it is now.
+        if kind == .fsWork {
+            return sendRaw(StreamWire.encode(files.work(id: id, path: args.path ?? "", look: { [host] in host.lastWorkSeen($0) })))
         }
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () -> FilesResult in
@@ -753,12 +794,14 @@ final class LinkClient {
                 case .syncApply: return files.apply(id: id, root: args.root ?? "", deletes: args.deletes ?? [], mkdirs: args.mkdirs ?? [])
                 case .fsCopy: return files.copy(id: id, from: args.from ?? "", to: args.to ?? "", run: copying, resume: args.resume == true)
                 case .fsCount: return files.count(id: id, path: args.path ?? "")
+                case .fsUsage: return files.usage(id: id, path: args.path ?? "", run: counting)
                 case .fsSearch:
                     return files.search(id: id, root: args.root ?? "", query: args.query ?? "", text: args.mode == "text", max: args.max, run: run)
                 default: return .refused(id, .invalid, LinkPolicy.notTaken)
                 }
             }.value
             if kind == .fsCopy { self?.copies[id] = nil }
+            if kind == .fsUsage { self?.usages[id] = nil }
             self?.sendRaw(StreamWire.encode(result))
             if kind == .syncApply {
                 HostJournal.note("sync.apply", [

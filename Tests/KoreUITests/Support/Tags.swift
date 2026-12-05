@@ -43,6 +43,7 @@ func tag(_ event: ChatEvent) -> String {
     case .agentProgress: "agentProgress"
     case .agentFinished: "agentFinished"
     case .agentResumed: "agentResumed"
+    case .agentKind: "agentKind"
     case .agentBackgrounded: "agentBackgrounded"
     case .commandStarted(let command): "command \(command.kind)"
     case .commandChanged: "commandChanged"

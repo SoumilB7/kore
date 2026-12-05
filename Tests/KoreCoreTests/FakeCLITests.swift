@@ -115,7 +115,7 @@ struct FakeCLITests {
         }
         await session.close()
         #expect(status == "completed")
-        let resume = CodexSession.reopenParams("t", model: "gpt-6-luna", cwd: work, .askForApproval)
+        let resume = CodexSession.reopenParams("t", model: "gpt-6-luna", .init(cwd: work), .askForApproval)
         #expect(resume["model"]?.string == "gpt-6-luna")
         #expect(resume["excludeTurns"]?.bool == true)
     }

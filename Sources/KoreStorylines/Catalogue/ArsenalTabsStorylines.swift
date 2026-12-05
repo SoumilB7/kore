@@ -41,9 +41,9 @@ final class ArsenalTabGroups: ChatStoryline {
         let directory = URL(fileURLWithPath: "/tmp/katg-\(UUID().uuidString.prefix(8))", isDirectory: true)
         let codex = variant == .codex
         let made = Made()
-        let tab = { (story: StoryContext, short: String) in story.app.workspace?.tabs.first { $0.chat.map { String($0.id.uuidString.prefix(8)).lowercased() } == short } }
+        let tab = { (story: StoryContext, short: String) in story.app.workspace?.tabs.first { $0.chat.map { $0.shortID } == short } }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in
                 let cast = AgentCast.of(story)
                 cast.directory = directory
                 let a = try story.activeChat()

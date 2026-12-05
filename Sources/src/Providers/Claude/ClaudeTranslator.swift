@@ -135,6 +135,12 @@ package final class ClaudeTranslator {
     private var reportedContext: ContextUsage?
     /// Kore asked for this compaction (`compact()` or a typed /compact): not an automatic one.
     package var compactRequested = false
+    /// Kore's own /compact (`ClaudeBackend.compact`) opens no turn and ends with a result of its
+    /// own, after its boundary and summary. A message sent once the compaction ended (the chat's
+    /// "Continue", one held while it ran) opens its turn before that result comes: the result is
+    /// the compaction's, and the message's turn goes on to its own.
+    private var compactResultDue = false
+    private var openedBeforeCompactResult: TurnID?
     /// A request failed and the CLI is trying it again (`api_retry`): said until the model streams.
     private var retrying = false
     /// Live: a compaction's boundary came; its summary is the next synthetic user message.
@@ -152,6 +158,13 @@ package final class ClaudeTranslator {
             followups = []
         }
         return (out, followups)
+    }
+
+    /// Kore's own /compact went to the CLI (`compactResultDue`); `sent` false when it didn't go.
+    package func compactSent(_ sent: Bool = true) {
+        compactRequested = sent
+        compactResultDue = sent
+        openedBeforeCompactResult = nil
     }
 
     package func request(_ id: String) -> PermissionRequest? { pending.removeValue(forKey: id) }
@@ -174,6 +187,7 @@ package final class ClaudeTranslator {
         turnKey = nil
         turnAgents = []
         if replaying { replayChanges = [] } else { files.begin() }
+        if compactResultDue, origin == .user { openedBeforeCompactResult = id }
         out.append(.turnStarted(id, origin: origin, at: date))
     }
 
@@ -374,6 +388,13 @@ package final class ClaudeTranslator {
                 contextWindow = Self.effectiveWindow(window, maxOutput: usage["maxOutputTokens"]?.int ?? 0)
                 if let used = contextUsed { reportContext(used, at: .now) }
             }
+            if compactResultDue {
+                compactResultDue = false
+                let opened = openedBeforeCompactResult
+                openedBeforeCompactResult = nil
+                // The compaction ended at its boundary; this ends its command, not the turn after it.
+                if let opened, opened == turn { return }
+            }
             var outcome: TurnOutcome =
                 !result.isError
                 ? .completed
@@ -408,6 +429,8 @@ package final class ClaudeTranslator {
             turn = nil
             turnItems = []
             block = nil
+            compactResultDue = false
+            openedBeforeCompactResult = nil
             commands.endAll(at: .now, into: &out)
             out.append(.exited(status: status))
         default:
@@ -681,6 +704,7 @@ package final class ClaudeTranslator {
         let background = background ?? flag?.bool ?? (flag?.string == "true")
         if background { self.background.insert(id) }
         let shown = name ?? input?["description"]?.string ?? "Agent"
+        let type = type ?? input?["subagent_type"]?.string
         if !replaying {
             if turn != nil { turnAgents.insert(id) }
             log.spawned("claude", chat: sessionId, agent: id, name: shown, background: background, parent: toolAgent[id]?.sub)
@@ -689,8 +713,10 @@ package final class ClaudeTranslator {
             .agentSpawned(
                 AgentInfo(
                     id: id, parent: toolAgent[id] ?? .main, toolId: id,
-                    name: shown, type: type ?? input?["subagent_type"]?.string, model: input?["model"]?.string,
-                    prompt: prompt ?? input?["prompt"]?.string, background: background)))
+                    name: shown, type: type, model: input?["model"]?.string,
+                    prompt: prompt ?? input?["prompt"]?.string, background: background,
+                    // "fork" starts with the whole chat; every other type from its brief alone.
+                    kind: type == "fork" ? .fork : .fresh)))
     }
 
     /// Agents the transcript never saw end, and whether each runs in the background.
@@ -893,17 +919,26 @@ package final class ClaudeTranslator {
         var ask = Approval(
             id: r.id, title: "Allow \(r.toolName)?", detail: r.description,
             body: Self.summary(of: r.input, in: folder), canAlwaysAllow: !r.suggestions.isEmpty,
-            questions: [], changes: Self.proposedChange(r.toolName, r.input).map { [$0] } ?? [], agent: agent)
+            questions: [], changes: Self.proposedChange(r.toolName, r.input, line: r.editLine).map { [$0] } ?? [], agent: agent)
         // Auto asks a person in place (a safety check, the classifier, a hook of the user's): Run once or Deny,
         // and for a Bash command the CLI lets keep, Always allow its kind (`KoreAlwaysRule`).
         if r.personOnly {
-            let rule = Self.alwaysRule(r, in: folder)
+            // A helper's deletion (Kore's own hook asked): its one line says what goes, and only
+            // the owner allows it, once.
+            let deletes = r.decisionReasonType == "hook" ? HelperFileGuard.line(fromReason: r.decisionReason) : nil
+            let rule = deletes == nil ? Self.alwaysRule(r, in: folder) : nil
             let keepable = rule != nil
             ask = Approval(
-                id: r.id, title: Self.autoStopTitle(r), detail: r.description, body: Self.summary(of: r.input, in: folder), canAlwaysAllow: keepable,
-                questions: [], changes: Self.proposedChange(r.toolName, r.input).map { [$0] } ?? [], agent: agent)
+                id: r.id, title: deletes ?? Self.autoStopTitle(r), detail: r.description, body: Self.summary(of: r.input, in: folder), canAlwaysAllow: keepable,
+                questions: [], changes: Self.proposedChange(r.toolName, r.input, line: r.editLine).map { [$0] } ?? [], agent: agent)
             ask.autoStop = true
             ask.alwaysRule = rule
+            ask.command = r.input["command"]?.string
+            ask.cwd = folder.path
+            ask.fileGuard = deletes != nil
+        }
+        // A shell call's line and folder: what Allow commands in Plan's rails read (`PlanAllowRails`).
+        if r.toolName == "Bash", ask.command == nil {
             ask.command = r.input["command"]?.string
             ask.cwd = folder.path
         }
@@ -933,8 +968,9 @@ package final class ClaudeTranslator {
     }
 
     /// The edit an Edit / Write approval asks about, shaped as the tool's own result would be.
-    /// Edit's line numbers come from finding `old_string` in the file.
-    package static func proposedChange(_ tool: String, _ input: JSONValue) -> FileChange? {
+    /// Edit's line numbers: `line`, where `old_string` was found in the file off the main actor
+    /// (`PermissionRequest.editLine`); 1 without it. Reads no file.
+    package static func proposedChange(_ tool: String, _ input: JSONValue, line: Int? = nil) -> FileChange? {
         guard let path = input["file_path"]?.string else { return nil }
         switch tool {
         case "Write":
@@ -942,12 +978,7 @@ package final class ClaudeTranslator {
             return FileChange(claudeToolResult: ["type": "create", "filePath": .string(path), "content": .string(content), "structuredPatch": []])
         case "Edit":
             guard let old = input["old_string"]?.string, let new = input["new_string"]?.string else { return nil }
-            var start = 1
-            if let data = FileManager.default.contents(atPath: path), data.count < 2_000_000,
-                let text = String(data: data, encoding: .utf8), let range = text.range(of: old)
-            {
-                start = text[..<range.lowerBound].count { $0 == "\n" } + 1
-            }
+            let start = line ?? 1
             let removed = old.isEmpty ? [] : old.components(separatedBy: "\n").map { "-" + $0 }
             let added = new.isEmpty ? [] : new.components(separatedBy: "\n").map { "+" + $0 }
             let hunk: JSONValue = [

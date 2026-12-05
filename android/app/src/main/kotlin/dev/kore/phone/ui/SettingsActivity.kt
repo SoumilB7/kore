@@ -97,7 +97,12 @@ class SettingsActivity : Activity() {
         val (_, color) = nodeLook(n.state.value)
         val more = if (!mac) null else barIcon(R.drawable.i_more, "More for ${n.name}").apply {
             // Forget is for a Mac only: a box comes back with the next Mac welcome's directory (T-A5).
-            setOnClickListener { v -> PopMenu(this@SettingsActivity).show(v, listOf(PopMenu.Item("Forget on this phone", danger = true) { kore.mesh.forget(n.id); render() })) }
+            setOnClickListener { v ->
+                PopMenu(this@SettingsActivity).show(v, listOf(
+                    PopMenu.Item("Lost? Remove from boxes", danger = true) { removeLost(n) },
+                    PopMenu.Item("Forget on this phone", danger = true) { kore.mesh.forget(n.id); render() },
+                ))
+            }
             pressFill(null, Tone.l3, 22)
         }
         return groupRow(if (mac) R.drawable.i_laptop else R.drawable.i_server, n.name, if (mac) "Mac" else "box",
@@ -111,6 +116,18 @@ class SettingsActivity : Activity() {
     /** A row that holds Kore's switch: the whole row takes the tap; read aloud as a switch. */
     private fun switchRow(icon: Int, title: String, note: String?, on: Boolean, change: (Boolean) -> Unit): View =
         groupRow(icon, title, note, end = switchTrack(on)) { change(!on); if (!isFinishing) render() }.apply { switchSemantics(title, on) }
+
+    /** A lost or stolen Mac: removed at every box this phone reaches, each checked by its fingerprint. */
+    private fun removeLost(n: NodeClient) {
+        lateinit var s: Sheet
+        s = Sheet(this, K.err).show {
+            title("Remove ${n.name} from your boxes?", "Each box this phone reaches drops it, and the phones it allowed except this one. Your fingerprint confirms each box.")
+            buttons("Remove", danger = true) {
+                s.dismiss()
+                kore.mesh.removeLostMac(n.id, n.name)
+            }
+        }
+    }
 
     private fun leave() {
         lateinit var s: Sheet

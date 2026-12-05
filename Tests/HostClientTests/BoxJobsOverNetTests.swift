@@ -119,7 +119,7 @@ struct BoxJobsOverNetTests {
         #expect(await list.install(agent, on: "mybox")?.message == "\(agent.rawValue) didn't install: the download from claude.ai timed out after 60 s")
         jobs.caps = []
         let old = await list.install(agent, on: "mybox")
-        #expect(old == BoxSetup.Failure(message: "mybox needs a kore-host update to do this over KoreNet", fix: .update))
+        #expect(old == BoxList.needsUpdate("mybox"))
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
@@ -135,7 +135,7 @@ struct BoxJobsOverNetTests {
         let list = try list(fake, jobs: jobs)
         #expect(list.box("mybox")?.machine == nil)
         let said = await list.install(agent, on: "mybox")
-        #expect(said == BoxSetup.Failure(message: "mybox needs a kore-host update to do this over KoreNet", fix: .update), "\(said?.message ?? "")")
+        #expect(said == BoxList.needsUpdate("mybox"), "\(said?.message ?? "")")
         #expect(jobs.asks.isEmpty && fake.calls.isEmpty, "\(jobs.asks) \(fake.calls)")
     }
 

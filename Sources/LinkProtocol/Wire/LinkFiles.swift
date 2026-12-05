@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 
 // Link 1.7 (`docs/link-1.4-box.md`): a box's files, read for the Mac's explorer and its folder
 // browser. Full grants only; every path is absolute. Additive: a 1.6 box answers these
@@ -75,6 +76,19 @@ package struct FilesProgress: Codable, Sendable, Equatable {
     }
 }
 
+/// `fs.usage`, box to client: a running folder Info count's totals so far, a few a second,
+/// before its `result` (whose `usage` is the last word).
+package struct FilesUsage: Codable, Sendable, Equatable {
+    package static let type = "fs.usage"
+    package var t = FilesUsage.type
+    package var id: String
+    package var usage: FolderUsage
+    package init(id: String, usage: FolderUsage) {
+        self.id = id
+        self.usage = usage
+    }
+}
+
 /// `fs.hits`, box to client: a page of a running `fs.search`'s hits, before its `result`.
 package struct FilesHits: Codable, Sendable, Equatable {
     package static let type = "fs.hits"
@@ -133,6 +147,10 @@ package struct FilesResult: Codable, Sendable, Equatable {
     /// 1.16: `pipe.open`'s ticket (base64), and `pipe.send`'s rsync status.
     package var ticket: String?
     package var status: Int?
+    /// `fs.usage`: the folder's Info, done (or "at least", `limited`).
+    package var usage: FolderUsage?
+    /// `fs.work`: the folder's last work; nil when no chat has edited there.
+    package var work: LastWorkSeen?
 
     package init(
         id: String, ok: Bool, code: ResultCode? = nil, message: String? = nil, path: String? = nil, entries: [FileEntry]? = nil,

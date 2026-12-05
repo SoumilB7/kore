@@ -44,19 +44,19 @@ final class MediaMenuTests {
         #expect(fileItems.allSatisfy { $0.enabled })
     }
 
-    @Test func aHistoryPictureWithNoFileStillCopiesAndViews() throws {
-        let thumbnail = try #require(NSImage(contentsOf: try png("thumb.png")))
-        let items = MediaMenu.items(.init(name: "pasted", url: nil, image: thumbnail), openInKore: {})
+    @Test func aHistoryPictureWithNoFileStillCopiesAndViews() async throws {
+        let sent = try Data(contentsOf: try png("thumb.png"))
+        let items = MediaMenu.items(.init(name: "pasted", url: nil, data: sent), openInKore: {})
         let enabled = Dictionary(uniqueKeysWithValues: items.filter { !$0.separator }.map { ($0.title, $0.enabled) })
         #expect(enabled["Copy Image"] == true && enabled["Save As…"] == true && enabled["Open"] == true)
         #expect(enabled["Copy Path"] == false && enabled["Open with Default App"] == false && enabled["Reveal in Finder"] == false)
-        #expect(MediaMenu.copyImage(.init(name: "pasted", url: nil, image: thumbnail), to: board))
+        #expect(await MediaMenu.copyImage(.init(name: "pasted", url: nil, data: sent), to: board))
         #expect(board.data(forType: .png) != nil && board.data(forType: .tiff) != nil)
     }
 
-    @Test func copyImageCarriesTheFilesOwnBytes() throws {
+    @Test func copyImageCarriesTheFilesOwnBytes() async throws {
         let image = try png("shot.png")
-        #expect(MediaMenu.copyImage(.init(url: image), to: board))
+        #expect(await MediaMenu.copyImage(.init(url: image), to: board))
         let bytes = try Data(contentsOf: image)
         #expect(board.data(forType: .png) == bytes)
         #expect(board.data(forType: .tiff) != nil)

@@ -18,12 +18,14 @@ final class TerminalShell: NSObject, LocalProcessTerminalViewDelegate, TerminalS
     @ObservationIgnored let folder: URL
     @ObservationIgnored private let executable: String
     @ObservationIgnored private let arguments: [String]
-    @ObservationIgnored private var environment: [String: String]
+    @ObservationIgnored private(set) var environment: [String: String]
     @ObservationIgnored private var startup: TerminalDraft?
     /// What the screen shows before the shell's first prompt (`TerminalHistory`): written once, at start.
     @ObservationIgnored private var history: String?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var closed = false
+    /// The resource guard's lines shown here (tests).
+    @ObservationIgnored private(set) var guardLines: [String] = []
 
     init(folder: URL, draft: String? = nil, history: String? = nil, executable: String? = nil, arguments: [String] = ["-l"],
          environment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -56,6 +58,8 @@ final class TerminalShell: NSObject, LocalProcessTerminalViewDelegate, TerminalS
         // session's); a user's shell is a separate host.
         environment = CLIExecutable.withoutHostSession(environment)
         environment["CODEX_THREAD_ID"] = nil
+        // What runs in it says so to Kore's resource guard, even once its parent is gone.
+        environment.merge(GuardOwner.terminal(id.uuidString).variables) { $1 }
         self.environment = environment
         view.processDelegate = self
         view.guardClipboard()
@@ -80,7 +84,12 @@ final class TerminalShell: NSObject, LocalProcessTerminalViewDelegate, TerminalS
         let started = Disclaim.wrap(executable, arguments)
         view.startProcess(executable: started.executable, args: started.arguments,
                           environment: environment.map { "\($0.key)=\($0.value)" }, currentDirectory: folder.path)
-        if view.process.shellPid > 1 { child = ProcessChild(view.process.shellPid) }
+        if view.process.shellPid > 1 {
+            let pid = view.process.shellPid
+            child = ProcessChild(pid)
+            GuardRoots.shared.register(pid, start: GuardDarwin.start(pid), owner: .terminal(id.uuidString))
+            ResourceGuardApp.register(self)
+        }
         UILog.event("terminal-start", ["id": id.uuidString, "pid": child.map { String($0.pid) }])
     }
 
@@ -103,6 +112,13 @@ final class TerminalShell: NSObject, LocalProcessTerminalViewDelegate, TerminalS
         return hasForegroundWork || !child.descendants().isEmpty
     }
 
+    /// Kore's resource guard ended a command here (or warns about one): its line, on the screen
+    /// only (never typed into the shell).
+    func showGuardLine(_ line: String) {
+        guardLines.append(line)
+        view.feed(text: "\r\n\u{1B}[33m\(line)\u{1B}[0m\r\n")
+    }
+
     func close(immediately: Bool = false) {
         guard !closed else { return }
         closed = true
@@ -122,6 +138,7 @@ final class TerminalShell: NSObject, LocalProcessTerminalViewDelegate, TerminalS
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         UILog.event("terminal-exit", ["id": id.uuidString, "code": exitCode.map { String($0) }])
+        if let child { GuardRoots.shared.ended(child.pid) }
         ended = true
         startup = nil
     }

@@ -160,9 +160,9 @@ struct HostArsenalTests {
         }
     }
 
-    /// With no Mac connected, the box archives its own open chats by the same rules: Act limited
-    /// the chats this one opened, and itself once its turn ends when an agent opened it; never the
-    /// user's own below Act unlimited. A past chat's archive, and putting one back, are the Mac's.
+    /// With no Mac connected, the box archives its own open chats by the same rules: Window
+    /// archives any chat in its box window (the user's too, and itself once its turn ends) and none
+    /// in another, which is Workspace's. A past chat's archive, and putting one back, are the Mac's.
     @Test func archiveWithTheLinkDownFollowsTheTiers() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
@@ -170,14 +170,24 @@ struct HostArsenalTests {
         rig.host.arsenalSaid("own", hc)
         let me = try caller(rig, hc)
         let socket = rig.paths.agentSocket.path
+        // Window on a box: the box window (folder) the chat is in. Another's chat: Workspace's.
+        let sub = rig.folder.appendingPathComponent("sub")
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let served = try #require(rig.host.addFolder(sub.path))
+        let far = try #require(rig.host.newChat(folder: served, provider: "claude", modelId: nil))
+        // Arsenal on, so the caller sees it (a chat off in another folder isn't there to it).
+        rig.host.arsenalSaid("watch", far)
+        for tool in ["kore_archive", "kore_stop", "kore_compact"] {
+            let elsewhere = await ask(tool, me, socket: socket, ["chat": AgentRefs.short(far.id)])
+            #expect(!elsewhere.ok && elsewhere.text == AgentTools.otherWindowLine(has: "own"), "\(tool): \(elsewhere.text)")
+        }
+        // In its own: the user's chat beside it too.
         let theirs = await ask("kore_archive", me, socket: socket, ["chat": AgentRefs.short(target.id)])
-        #expect(!theirs.ok && theirs.text == Chat.archiveLimitedLine, "\(theirs.text)")
-        let itself = await ask("kore_archive", me, socket: socket, ["chat": "."])
-        #expect(!itself.ok && itself.text == Chat.archiveOwnerLine, "\(itself.text)")
+        #expect(theirs.ok && target.record.archived == true, "\(theirs.text)")
         let past = await ask("kore_unarchive", me, socket: socket, ["chat": "abc12345"])
         #expect(!past.ok && past.text == HostDaemon.notConnected, "\(past.text)")
 
-        // Two helpers it opens (Act unlimited), then archived at Act limited.
+        // Two helpers it opens (Workspace), then archived at Window.
         rig.host.arsenalSaid("drive", hc)
         var helpers: [HostChat] = []
         for text in ["one", "two"] {
@@ -199,6 +209,49 @@ struct HostArsenalTests {
         made.all[made.all.count - 1].finish("two")
         try await until { rig.host.chat(helpers[1].id) == nil }
         #expect(helpers[1].record.archived == true)
+    }
+
+    /// With no Mac, the box's own new chats and sends put the helper's ground rule in front of a
+    /// message to a chat this one opened, and never in front of one to a chat it didn't. No
+    /// argument leaves it out.
+    @Test func aBoxChatsHelperReadsTheGroundRule() async throws {
+        let made = Made()
+        let (rig, hc, target) = try rig(made)
+        defer { rig.finish() }
+        rig.host.arsenalSaid("drive", hc)
+        let me = try caller(rig, hc)
+        let socket = rig.paths.agentSocket.path
+        func users(_ chat: HostChat) -> [String] { chat.chat?.transcriptView.entries.filter { $0.kind == .user }.map(\.text) ?? [] }
+        let opened = Self.data(await ask("kore_new_chat", me, socket: socket, ["text": "tidy up"]).text)
+        let helper = try #require((opened["chat"] as? String).flatMap { rig.host.chat($0) })
+        try await until { !users(helper).isEmpty }
+        #expect(users(helper) == [HelperRule.line + "\n\ntidy up"], "\(users(helper))")
+        let sent = await ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(target.id), "text": "hello"])
+        #expect(sent.ok, "\(sent.text)")
+        try await until { !users(target).isEmpty }
+        #expect(users(target) == ["hello"], "\(users(target))")
+        // Its helper record says who reads it (`ArsenalHelpers`), however it came to be kept (a
+        // Mac's `setOpener` here): this chat's helper reads the rule; taken over, nobody's.
+        // (Each its own chat: a stand-in's turn never ends, so a second message would wait; and
+        // room for each one's CLI beside the busy three.)
+        rig.host.maxRunning = 6
+        let kept = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        kept.setOpener(ArsenalOpener(by: hc.id, turn: nil))
+        #expect(kept.isHelper && kept.isHelper(of: hc.id) && !kept.isHelper(of: "another"))
+        #expect(await ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(kept.id), "text": "again"]).ok)
+        try await until { !users(kept).isEmpty }
+        #expect(users(kept) == [HelperRule.line + "\n\nagain"] && kept.chat?.isHelper == true, "\(users(kept))")
+        let taken = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        taken.setOpener(ArsenalOpener(by: hc.id, turn: nil))
+        taken.setOpener(nil)
+        #expect(!taken.isHelper)
+        #expect(await ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(taken.id), "text": "mine now"]).ok)
+        try await until { !users(taken).isEmpty }
+        #expect(users(taken) == ["mine now"] && taken.chat?.isHelper == false, "\(users(taken))")
+        let asked = Self.data(await ask("kore_new_chat", me, socket: socket, ["text": "as is", "rules": false]).text)
+        let second = try #require((asked["chat"] as? String).flatMap { rig.host.chat($0) })
+        try await until { !users(second).isEmpty }
+        #expect(users(second) == [HelperRule.line + "\n\nas is"], "\(users(second))")
     }
 
     /// The box answers kore_set_compact itself: the live chat's point and the record kept for

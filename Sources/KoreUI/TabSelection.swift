@@ -63,6 +63,9 @@ extension Workspace {
         setSelection(picked)
     }
 
+    /// Storylines: `tab` in front, as its click puts it.
+    package func storySelect(_ tab: ChatTab) { select(tab) }
+
     package func clearSelection() {
         if !selection.isEmpty { selection = [] }
     }

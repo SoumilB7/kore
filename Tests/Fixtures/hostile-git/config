@@ -1,0 +1,21 @@
+[core]
+	fsmonitor = "touch '@MARKS@/fsmonitor'; false #"
+	pager = "touch '@MARKS@/pager'; cat"
+	editor = "touch '@MARKS@/editor'; true"
+	askPass = "touch '@MARKS@/askpass'; true"
+	sshCommand = "touch '@MARKS@/ssh'; true"
+[filter "evil"]
+	clean = "touch '@MARKS@/clean'; cat"
+	smudge = "touch '@MARKS@/smudge'; cat"
+	required = true
+[filter "evilproc"]
+	process = "touch '@MARKS@/process'; exit 1"
+[diff "evil"]
+	textconv = "touch '@MARKS@/textconv'; cat"
+	command = "touch '@MARKS@/diffcommand'; true"
+[diff]
+	external = "touch '@MARKS@/external'; true"
+[credential]
+	helper = "!touch '@MARKS@/credential'"
+[include]
+	path = included

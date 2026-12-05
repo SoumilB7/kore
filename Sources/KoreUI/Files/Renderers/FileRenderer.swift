@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -30,30 +31,17 @@ struct FileInfo: Sendable, Equatable {
 
     func conforms(to type: UTType) -> Bool { self.type?.conforms(to: type) ?? false }
 
-    /// Decodes as text: no NUL bytes in the head, and valid UTF-8 or UTF-16 with a BOM (a UTF-8
-    /// sequence cut at the head's end still counts).
-    var isText: Bool {
-        if head.starts(with: [0xFF, 0xFE]) || head.starts(with: [0xFE, 0xFF]) { return true }
-        if head.contains(0) { return false }
-        var bytes = head
-        // Up to three bytes of a sequence the cut split.
-        for _ in 0..<4 {
-            if String(data: bytes, encoding: .utf8) != nil { return true }
-            guard !bytes.isEmpty, head.count == Self.headLength else { return false }
-            bytes.removeLast()
-        }
-        return false
-    }
+    /// Opens as text, by the editor's own rule (`TextDecoding`): a UTF-16 mark, or no NUL bytes
+    /// in the head; text that isn't UTF-8 (Latin-1, Shift-JIS) opens in the editor too.
+    var isText: Bool { TextDecoding.isText(head: head) }
 
+    /// The size is the file's own (a link's target's); a FIFO, device or socket is never opened
+    /// (`FileBytes`): it has no head and no size.
     nonisolated static func read(_ url: URL) -> FileInfo {
-        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+        let values = try? url.resourceValues(forKeys: [.contentTypeKey])
         let type = values?.contentType ?? UTType(filenameExtension: url.pathExtension)
-        var head = Data()
-        if let handle = try? FileHandle(forReadingFrom: url) {
-            head = (try? handle.read(upToCount: headLength)) ?? Data()
-            try? handle.close()
-        }
-        return FileInfo(url: url, type: type, size: Int64(values?.fileSize ?? 0), head: head)
+        let head = FileBytes.head(url, headLength) ?? Data()
+        return FileInfo(url: url, type: type, size: FileBytes.size(url) ?? 0, head: head)
     }
 }
 
@@ -65,6 +53,9 @@ struct RendererContext {
     var folder: URL
     /// Links to other files open them in Kore tabs (a preview tab).
     var openURL: (URL) -> Void
+    /// A link clicked in the file, and the folder a relative one starts from (the file's own):
+    /// where it goes is `SafeOpen`'s.
+    var follow: (_ link: URL, _ base: URL) -> Void = { _, _ in }
     var zoom: CGFloat
     /// What the renderer keeps with its tab while the tab hides.
     var memory: RendererMemory
@@ -83,6 +74,10 @@ struct RendererContext {
     /// A file the shown one names (a Markdown image), read where it lives: a box file's over the
     /// link (`fs.read`); nil reads this Mac's disk.
     var readNear: (@MainActor (URL) async -> Data?)? = nil
+    /// The tab's document: an editable notebook saves through it (`FileDocument.attachNotebook`).
+    weak var document: FileDocument?
+    /// The window's folder trust card, asked again (a restricted folder's notebook: "Trust to run").
+    var askTrust: () async -> Void = {}
 }
 
 /// What a renderer keeps with its tab, since its view is made again each time the tab shows:
@@ -133,9 +128,19 @@ final class FileRendering {
     /// Resolved for this URL (nil: not yet).
     private(set) var resolved: URL?
     /// The tab shows the editor although a renderer matches.
-    var showsRaw = false {
-        didSet { if !showsRaw { failure = nil } }
+    var showsRaw: Bool {
+        get { raw }
+        set {
+            guard newValue != raw else { return }
+            // An editable notebook hands its state over first (`FileDocument.handOver`).
+            if let handover, !handover(newValue) { return }
+            raw = newValue
+            if !newValue { failure = nil }
+        }
     }
+    private var raw = false
+    /// Called before the switch: false keeps the tab where it is.
+    @ObservationIgnored var handover: ((_ toRaw: Bool) -> Bool)?
     /// The status row's facts while the renderer shows.
     var facts: [String] = []
     /// Why the renderer gave the file to the editor, shown over it.
@@ -160,7 +165,7 @@ final class FileRendering {
     func resolve(_ url: URL) async {
         guard resolved != url else { return }
         RenderTiming.begin()
-        let info = await Task.detached { FileInfo.read(url) }.value
+        let info = await FileBytes.off { FileInfo.read(url) }
         self.info = info
         renderer = Renderers.renderer(for: info)
         resolved = url
@@ -169,7 +174,7 @@ final class FileRendering {
     /// The size and head again (a file can grow from empty into a match).
     func refresh() async {
         guard let url = resolved else { return }
-        let info = await Task.detached { FileInfo.read(url) }.value
+        let info = await FileBytes.off { FileInfo.read(url) }
         self.info = info
         let next = Renderers.renderer(for: info)
         if next?.id != renderer?.id { renderer = next }

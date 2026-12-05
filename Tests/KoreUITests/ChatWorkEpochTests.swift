@@ -126,7 +126,8 @@ struct ChatWorkEpochTests {
         send("queued two", chat)
         chat.stopAllWork()
         chat.accountChanged()
-        #expect(chat.draft == "queued one\nqueued two")
+        // Kore holds what the old process let go (the owner, 2026-12-03): never the composer.
+        #expect(chat.draft.isEmpty && chat.heldSends.map(\.text) == ["queued one", "queued two"])
         try await until { backend.starts == 2 }
         send("new account", chat)
         try await until { backend.sent == ["new account"] }

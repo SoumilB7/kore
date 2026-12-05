@@ -357,7 +357,9 @@ struct ComposerView: View {
                 view.insertNewlineIgnoringFieldEditor(nil)
                 return true
             }
-            if acceptSlash() == .ignored, acceptMentionKey() == .ignored { chat.send() }
+            // ⌘↩: Kore holds it until the chat's work ends (the owner, 2026-12-03); Return sends now.
+            let queue = view.key.map(ComposerTextView.isQueueKey) ?? false
+            if acceptSlash() == .ignored, acceptMentionKey() == .ignored { chat.send(queue: queue) }
             return true
         // Shift+Tab switches mode, as in both CLIs; plain Tab accepts a slash command, else
         // indents by four spaces, as in an editor.
@@ -462,12 +464,12 @@ struct ComposerView: View {
             let view = editor.view, window.firstResponder === view, let chat = pasteChat.value
         else { return event }
         let board = DraftClipboard.pasteboard
-        if let draft = DraftClipboard.read(from: board) {
-            paste(draft, into: chat)
-            return nil
+        if pasteDraft(from: board, into: chat) { return nil }
+        // The pasteboard is read here; an image is saved off the main actor, then attached.
+        guard let pasted = Attachments.pasted(board) else { return event }
+        Task { @MainActor in
+            if let urls = await pasted.urls() { chat.attach(urls) }
         }
-        guard let urls = Attachments.fromPasteboard(board) else { return event }
-        chat.attach(urls)
         return nil
     }
 
@@ -521,8 +523,8 @@ struct ComposerView: View {
         switch action {
         case .copy, .cut:
             guard view.wholeDraft, view.shown == chat.draft else { return false }
-            DraftClipboard(provider: chat.provider.id, text: chat.draft, command: chat.command, attachments: chat.attachments)
-                .write(to: DraftClipboard.pasteboard)
+            DraftClipboard.copy(
+                provider: chat.provider.id, text: chat.draft, command: chat.command, attachments: chat.attachments, to: DraftClipboard.pasteboard)
             UILog.event(action == .cut ? "composer-cut-all" : "composer-copy-all", Self.counts(chat.attachments, command: chat.command))
             if action == .cut {
                 if view.string.isEmpty {
@@ -534,17 +536,27 @@ struct ComposerView: View {
             }
             return true
         case .paste:
-            guard let draft = DraftClipboard.read(from: DraftClipboard.pasteboard) else { return false }
-            paste(draft, into: chat)
-            return true
+            return pasteDraft(from: DraftClipboard.pasteboard, into: chat)
         }
+    }
+
+    /// ⌘V with a whole draft on `board`: false when there's none. Its bytes are read here; the
+    /// draft is decoded and an image whose file has gone written again off the main actor, then
+    /// it goes in, if this composer still holds the chat.
+    private func pasteDraft(from board: NSPasteboard, into chat: Chat) -> Bool {
+        guard let pasting = DraftClipboard.pasting(from: board) else { return false }
+        Task { @MainActor in
+            guard let (draft, urls) = await pasting.value, pasteChat.value === chat else { return }
+            paste(draft, urls: urls, into: chat)
+        }
+        return true
     }
 
     /// A copied draft into this one: its text at the caret (in place of what's selected), its
     /// files after the chips there are, in their order, and its command in the chip when the
     /// chip is free and the command is this CLI's (else as "/name" before the text). Over ⌘A's
     /// whole draft, it replaces all of it. One undo takes it out again.
-    private func paste(_ draft: DraftClipboard, into chat: Chat) {
+    private func paste(_ draft: DraftClipboard, urls: [URL], into chat: Chat) {
         let replacingAll = editor.view?.wholeDraft == true
         let before = replacingAll ? [] : chat.attachments
         var command = replacingAll ? nil : chat.command
@@ -560,7 +572,7 @@ struct ComposerView: View {
                 text = text.isEmpty ? "/\(copied.name)" : "/\(copied.name) \(text)"
             }
         }
-        let pasted = draft.urls().map(Attachment.init(url:))
+        let pasted = urls.map(Attachment.init(url:))
         if let view = editor.view, view.shown == chat.draft, !text.isEmpty || replacingAll {
             let range = view.selectedRange()
             pastingDraft.value = true

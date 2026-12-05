@@ -28,7 +28,19 @@ extension ProviderDescriptor {
         // `service_tier` on the models that list a fast one (`CodexBackend.setFastMode`).
         fastMode: true,
         commands: CodexBackend.builtinCommands,
-        pastPage: PastPage.codex)
+        pastPage: PastPage.codex,
+        // Its rollout (archived ones live in `archived_sessions`); Codex deletes it with its state.
+        sessionFiles: { session, _ in
+            [session.file].compactMap { $0 }.filter { FileManager.default.fileExists(atPath: $0.path) }
+        },
+        deleteSession: { session, folder in
+            do {
+                try await CodexHistory.delete(session.id, in: folder)
+                return nil
+            } catch {
+                return "Codex didn't delete it: \(error.localizedDescription)"
+            }
+        })
 }
 
 /// Codex's permission presets as its VS Code extension shows them, and its separate Plan toggle.

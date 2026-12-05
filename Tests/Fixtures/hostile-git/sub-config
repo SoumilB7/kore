@@ -1,0 +1,4 @@
+[core]
+	fsmonitor = "touch '@MARKS@/sub-fsmonitor'; false #"
+[filter "subevil"]
+	clean = "touch '@MARKS@/sub-clean'; cat"

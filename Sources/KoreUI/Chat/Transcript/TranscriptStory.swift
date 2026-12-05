@@ -150,7 +150,7 @@ extension StoryTranscript {
         guard let view = selection.responder else { return "no responder" }
         let p = view.convert(point, from: nil)
         let frames = selection.slots.values.flatMap(\.values).map(\.frame)
-        let ys = frames.map { "\(Int($0.minY))–\(Int($0.maxY))" }.prefix(8)
+        let ys = frames.map { "\(Int($0.minY))–\(Int($0.maxY))" }.prefix(8)  // not a short id
         return "point \(Int(p.x)),\(Int(p.y)) in \(frames.count) texts, e.g. \(ys.joined(separator: " "))"
     }
 
@@ -324,4 +324,65 @@ extension Chat {
     package func storyUnload() { unloadOld() }
     /// As a card, the map or an agent tab opening does.
     package func storyOpenAgent(_ id: String) { loadAgentIfNeeded(id) }
+}
+
+// MARK: - Find (`TranscriptFind`)
+
+extension StoryTranscript {
+    /// ⌘F's bar: open, its query and count ("3 of 12"), its toggles, and whether its field has the keys.
+    package var findOpen: Bool { store.find.isOpen }
+    package var findQuery: String { store.find.query }
+    package var findCount: String { store.find.countLabel }
+    package var findToggles: (matchCase: Bool, wholeWord: Bool, regex: Bool) { (store.find.caseSensitive, store.find.wholeWord, store.find.regex) }
+    package var findFieldFocused: Bool { store.find.fieldFocused }
+    package var findSearching: Bool { store.find.searching }
+    package var findInvalid: String? { store.find.invalid?.message }
+    /// The current match's entry, and whether it's on screen: in a built row's text inside the
+    /// visible part, or in an opened text view's visible part.
+    package var findCurrentEntry: UUID? { store.find.currentHit?.entry }
+    package var findCurrentShown: Bool {
+        guard let hit = store.find.currentHit, let visible = store.findVisible() else { return false }
+        if let place = store.selection.findPlace(hit.entry, hit.path, hit.range) { return !place.hidden && visible.contains(place.rect) }
+        guard let opened = OpenedTexts.view(hit.entry, hit.path), let responder = store.selection.responder, opened.window != nil else { return false }
+        return visible.intersects(responder.convert(opened.bounds, from: opened))
+    }
+    /// The fills a built row draws for find now: every match's and the current one's.
+    package func findFills(_ entry: UUID) -> (all: Int, current: Int) {
+        let marks = store.find.marks(entry)
+        let rects = store.selection.findRects(entry, marks.ranges, current: marks.current)
+        return (rects.all.count, rects.current.count)
+    }
+    /// The entry of a row by its kind and text, for a storyline's checks.
+    package func findEntry(containing text: String) -> UUID? { store.entries.first { $0.text.contains(text) }?.id }
+    /// Where a search starts now (the entry's place and offset) and the visible part, for a failure.
+    package var findStartDescription: String {
+        let start = store.findStart().map { "\(store.index(of: $0.entry) ?? -1)\($0.path)@\($0.offset)" } ?? "none"
+        let visible = store.findVisible().map { "\(Int($0.minY))..\(Int($0.maxY))" } ?? "none"
+        let rows = store.selection.rowFrames.compactMap { id, frame in store.index(of: id).map { "\($0):\(Int(frame.minY))..\(Int(frame.maxY))" } }.sorted()
+        return "start \(start), visible \(visible), rows \(rows.joined(separator: " "))"
+    }
+    /// The current match's entry's place.
+    package var findCurrentIndex: Int? { store.find.currentHit.flatMap { store.index(of: $0.entry) } }
+    /// Whether the end is followed (find moves the reader off it, as any scroll of Kore's does).
+    package var findFollowsEnd: Bool { store.readerAtEnd?() ?? false }
+    /// The timeline follows the end itself (not only at it now).
+    package var followingEnd: Bool { store.storyEndWhy?().hasPrefix("following true") ?? false }
+    /// The search of what isn't loaded is on its way.
+    package var findHistorySearching: Bool { store.find.historySearching }
+    /// Find's section is in, and the turns not loaded between it and the end.
+    package var findHasSection: Bool { store.findSection != nil }
+    package var findGapTurns: Int { store.findSection?.turns ?? 0 }
+    /// For a failure: the matches held and where each is, the current one's, and the answers
+    /// with the query not done.
+    package var findDebug: String {
+        let find = store.find
+        let held = find.hits.map { hit in "\(store.index(of: hit.entry) ?? -1)" }.joined(separator: ",")
+        let open = store.entries.filter { $0.kind == .answer && !$0.done && $0.text.localizedCaseInsensitiveContains(find.query) }.count
+        return "held [\(held)] of \(find.matches.count), current \(find.current.map(String.init) ?? "nil"), open answers with it \(open)"
+    }
+    package var findGapText: String? { store.findGapIndex.map { store.entries[$0].text } }
+    /// The user messages the chat holds.
+    package var userTurns: Int { store.userTurns }
+    /// The scroll log written out now, for a storyline that reads it.
+    package static func flushScrollLog() { ScrollLog.flushNow() }
 }

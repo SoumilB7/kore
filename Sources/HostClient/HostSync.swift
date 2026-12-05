@@ -253,15 +253,16 @@ package struct SyncBox: Sendable {
     package func spec(_ path: String) -> String { host + ":" + ShellQuote.single(path) }
 
     /// `remoteTimeout`: the box's rsync gives up after that many seconds without I/O too (the
-    /// Mac's openrsync never passes its own `--timeout` on to the box's).
+    /// Mac's openrsync never passes its own `--timeout` on to the box's). `low`: this Mac's own
+    /// side only; the box sets its own processes' priority (the owner's rule: this Mac doesn't
+    /// own the box), so nothing here nices a process there.
     /// Over a pipe: the box runs its rsync niced with its own timeout, and takes no `--rsync-path`.
     @MainActor package func rsyncOptions(_ low: Bool, remoteTimeout: Int? = nil) -> [String] {
         // A pipe that can't be had ends at once: never SSH instead (its alias may name a dead address).
         if let pipe, pipe.usable() { return ["-e", pipe.eCommand() ?? "/usr/bin/false"] }
         // Linked on KoreNet without pipes: never SSH either (`stopped` says it needs an update).
         if pipe?.needs() != nil { return ["-e", "/usr/bin/false"] }
-        let path = (low ? "nice -n 10 " : "") + "rsync" + (remoteTimeout.map { " --timeout=\($0)" } ?? "")
-        return ["-e", sshCommand] + (low || remoteTimeout != nil ? ["--rsync-path=" + path] : [])
+        return ["-e", sshCommand] + (remoteTimeout.map { ["--rsync-path=rsync --timeout=\($0)"] } ?? [])
     }
 
     /// `-e`'s command: rsync splits it at spaces, so a word with one (a socket path under
@@ -289,14 +290,14 @@ package struct SyncBox: Sendable {
 
     /// Runs `script` under sh on the box, `args` as `$1`…, `input` on its stdin.
     package func shell(_ script: String, _ args: [String] = [], input: Data? = nil, low: Bool = false) async -> SyncProcess.Output {
-        let argv = shellArgv(script, args, low: low)
+        let argv = shellArgv(script, args)
         return await SyncProcess.run(argv[0], Array(argv.dropFirst()), input: input, low: low)
     }
 
     /// The whole command line that runs `script` on the box: ssh, its options, `--`, the host,
     /// and the script and each argument quoted for the box's shell.
-    func shellArgv(_ script: String, _ args: [String] = [], low: Bool = false) -> [String] {
-        let command = (low ? "nice -n 10 " : "") + "sh -c " + ShellQuote.single(script) + " sh" + args.map { " " + ShellQuote.single($0) }.joined()
+    func shellArgv(_ script: String, _ args: [String] = []) -> [String] {
+        let command = "sh -c " + ShellQuote.single(script) + " sh" + args.map { " " + ShellQuote.single($0) }.joined()
         return ssh + ["--", host, command]
     }
 }
@@ -1018,19 +1019,33 @@ package final class HostSync {
             FileManager.default.createFile(atPath: list.path, contents: Data(plan.both.map { $0.path + "\n" }.joined().utf8))
             // All of them land before any is moved: a round cut short moves none.
             let landed = await batches(list) { @MainActor [self] chunk, _ in
-                ok(await runRsync(rsync + ["--files-from=" + chunk.path, remote, landing.path + "/"], low))
+                ok(await runRsync(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, landing.path + "/"], low))
             }
             guard landed else { return false }
+            let root = tree.root
+            let copies = plan.both.map(\.copy)
             for (path, copy) in plan.both where tree.plain(copy) {
                 let into = tree.url(copy)
                 try? FileManager.default.createDirectory(at: into.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? FileManager.default.moveItem(at: landing.appendingPathComponent(path), to: into)
             }
+            // The box's copies came from it: quarantined, as a download is (`BoxLanding`).
+            await FileBytes.off { BoxLanding.quarantine(pulled: copies, folders: [], under: root) }
         }
         // Lists go in batches; each one done counts, and the agreed list waits for the whole round.
+        // What comes from the box makes no link out of the folder, no FIFO, socket or device, and
+        // each file it brings, and each folder it makes, is quarantined (`BoxLanding`), off the
+        // main actor.
         if plan.pulls > 0 {
+            let root = tree.root
             let pulled = await batches(plan.pullList) { @MainActor [self] chunk, paths in
-                guard ok(await runRsync(rsync + ["--files-from=" + chunk.path, remote, mac], low)) else { return false }
+                let (names, made) = await FileBytes.off {
+                    let names = BoxLanding.listed(chunk)
+                    return (names, BoxLanding.missingFolders(names, under: root))
+                }
+                let went = ok(await runRsync(rsync + BoxLanding.rsyncSafety + ["--files-from=" + chunk.path, remote, mac], low))
+                await FileBytes.off { BoxLanding.quarantine(pulled: names, folders: made, under: root) }
+                guard went else { return false }
                 carried += paths
                 return true
             }
@@ -1041,7 +1056,7 @@ package final class HostSync {
             removeEmptyFolders(above: path)
         }
         if !plan.deleteBox.isEmpty {
-            if let why = await Self.deleteOnBox(plan.deleteBox, in: pair.box, files: connection, box: box, low: low) {
+            if let why = await Self.deleteOnBox(plan.deleteBox, in: pair.box, files: connection) {
                 notice = "Sync paused · " + why
                 return false
             }
@@ -1122,33 +1137,17 @@ package final class HostSync {
     static let rsyncTimeout = 60
     static let boxRsyncTimeout = 120
 
-    /// Deletes files in the box's copy (paths inside `folder`): a path with a link among its
-    /// folders is left alone, a folder is never deleted, and folders left empty go. A 1.12 box
-    /// does it itself (`sync.apply`); an older one by a shell over SSH. Nil when done, else what
-    /// went wrong.
-    package static func deleteOnBox(_ paths: [String], in folder: String, files: any BoxFileSource, box: SyncBox, low: Bool) async -> String? {
-        if files.fsOps2 {
-            switch await files.syncApply(root: folder, deletes: paths, mkdirs: []) {
-            case .success: return nil
-            case .failure(let why): return why.message
-            }
+    /// Deletes files in the box's copy (paths inside `folder`): the box does it itself
+    /// (`sync.apply`, 1.12), inside its served folder; a path with a link among its folders is
+    /// left alone, a folder is never deleted, and folders left empty go. Never a shell over SSH
+    /// (the owner's rule: this Mac doesn't own the box): an older box, or one not linked now, says
+    /// so. Nil when done, else what went wrong.
+    package static func deleteOnBox(_ paths: [String], in folder: String, files: any BoxFileSource) async -> String? {
+        guard files.fsOps2 else { return BoxRequests.unanswered(files) }
+        switch await files.syncApply(root: folder, deletes: paths, mkdirs: []) {
+        case .success: return nil
+        case .failure(let why): return why.message
         }
-        let script = """
-            cd -- "$1" || exit 1
-            xargs -0 sh -c 'for f; do d=$(dirname -- "$f"); ok=1; while [ "$d" != . ]; do if [ -L "$d" ]; then ok=0; break; fi; d=$(dirname -- "$d"); done; if [ $ok = 1 ] && [ ! -d "$f" ]; then rm -f -- "$f"; fi; done' sh
-            """
-        let output = await box.shell(script, [folder], input: Data(paths.joined(separator: "\0").utf8), low: low)
-        // 23/24 are rsync's; a shell says 0.
-        guard [0, 23, 24].contains(output.status) else {
-            HostLog.note(box.alias, "sync delete", "exit \(output.status): " + output.said)
-            return BoxCopyWords.line(status: output.status, said: output.said, box: NodeNames.name(box.alias))
-        }
-        let folders = Set(paths.compactMap { path in path.lastIndex(of: "/").map { String(path[..<$0]) } })
-        if !folders.isEmpty {
-            let script = "cd -- \"$1\" && xargs -0 rmdir -p -- 2>/dev/null; true"
-            _ = await box.shell(script, [folder], input: Data(folders.sorted().joined(separator: "\0").utf8), low: low)
-        }
-        return nil
     }
 
     private func removeEmptyFolders(above path: String) {

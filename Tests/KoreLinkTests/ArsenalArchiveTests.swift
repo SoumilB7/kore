@@ -11,9 +11,8 @@ import Testing
 
 /// kore_archive / kore_unarchive (the owner via Kore-main, 2026-12-01): an open chat's tab closes,
 /// then History archives it; a past chat is archived in History; an unarchived one goes back to
-/// History, not opened. Act limited: this chat (once its turn ends, never the user's own) and the
-/// tabs it opened, and puts back what it archived; Act unlimited: any chat at or below its mode, by
-/// id only. Refused while it works or anything in it would be lost.
+/// History, not opened. Window: this chat (once its turn ends) and any chat in its window at or
+/// below its mode, by id only; Workspace: the same in every window. Refused while it works or anything in it would be lost.
 extension AgentChannelTests {
     @MainActor
     @Suite("archive over the channel", .serialized)
@@ -31,7 +30,7 @@ extension AgentChannelTests {
         func rig() async throws -> (Rig, Archived, () -> Void) {
             let rig = try Rig([Self.login, Self.button, Self.refunds])
             let archived = Archived()
-            StorylineSeams.setArchived = { provider, id, on in archived.calls.append("\(provider) \(id.prefix(8)) \(on)") }
+            StorylineSeams.setArchived = { provider, id, on in archived.calls.append("\(provider) \(ShortID.of(id)) \(on)") }
             let saved = ArsenalWindows.front
             ArsenalWindows.front = { _ in }
             await rig.home.refresh()
@@ -62,7 +61,7 @@ extension AgentChannelTests {
 
         func row(_ rig: Rig, _ session: SessionSummary) -> SessionSummary? { rig.home.historyChats.first { $0.id == session.id } }
 
-        @Test func readIsRefusedAndActLimitedArchivesOnlyTheTabsItOpened() async throws {
+        @Test func readIsRefusedAndWindowArchivesTheChatsInItsWindow() async throws {
             let (rig, archived, done) = try await rig()
             defer { done() }
             let helper = try await opened(rig, Self.login)
@@ -72,19 +71,19 @@ extension AgentChannelTests {
             let read = try await call(rig, "chat.archive", ["chat": AgentReads.short(helper.id.uuidString)])
             #expect(!read.ok && read.message == AgentChannel.message(.tier), "\(read)")
             AgentGrants.set(.own, chat: rig.caller.id.uuidString)
-            // The user's own chat: Act unlimited's.
-            let theirs = try await call(rig, "chat.archive", ["chat": AgentReads.short(users.id.uuidString)])
-            #expect(!theirs.ok && theirs.code == "not_own" && theirs.message == Chat.archiveLimitedLine, "\(theirs)")
-            #expect(rig.tabs.contains { $0 === users })
             // Its own helper: closed, then archived in History.
             let mine = try await call(rig, "chat.archive", ["chat": AgentReads.short(helper.id.uuidString)])
             #expect(mine.ok && mine.message == Chat.archivedLine("Fix the login page", short: "5e55f00d"), "\(mine)")
             #expect(!rig.tabs.contains { $0 === helper })
             #expect(archived.calls == ["claude 5e55f00d true"] && row(rig, Self.login)?.archived == true)
+            // The user's own chat in its window: Window's too.
+            let theirs = try await call(rig, "chat.archive", ["chat": AgentReads.short(users.id.uuidString)])
+            #expect(theirs.ok && !rig.tabs.contains { $0 === users }, "\(theirs)")
+            #expect(archived.calls == ["claude 5e55f00d true", "claude 7a8b9c0d true"], "\(archived.calls)")
             #expect(AgentCommand.archive.tier == .own && AgentTools.tierNeeded("chat.archive") == "own")
         }
 
-        @Test func aChatArchivesItselfOnceItsTurnEndsButNeverTheUsersOwn() async throws {
+        @Test func aChatArchivesItselfOnceItsTurnEnds() async throws {
             let (rig, archived, done) = try await rig()
             defer { done() }
             let helper = try await opened(rig, Self.login)
@@ -92,11 +91,9 @@ extension AgentChannelTests {
             users.opener = nil
             // The helper's CLI, as it takes a's message.
             #expect(try await call(rig, "chat.send", ["chat": AgentReads.short(helper.id.uuidString), "text": "work"]).ok)
-            _ = await until { WakeBackend.made.contains { $0.sent.contains("work") } }
-            let backend = try #require(WakeBackend.made.first { $0.sent.contains("work") })
+            _ = await until { WakeBackend.made.contains { $0.sent.contains(HelperRule.applied("work")) } }
+            let backend = try #require(WakeBackend.made.first { $0.sent.contains(HelperRule.applied("work")) })
             for chat in [helper, users] { AgentGrants.set(.own, chat: chat.id.uuidString) }
-            let theirs = try await call(rig, "chat.archive", ["chat": "."], as: users)
-            #expect(!theirs.ok && theirs.message == Chat.archiveOwnerLine, "\(theirs)")
             // Its own: said now, done as its turn ends.
             let itself = try await call(rig, "chat.archive", ["chat": "."], as: helper)
             #expect(itself.ok && itself.message == Chat.archiveAtEndLine, "\(itself)")
@@ -105,13 +102,12 @@ extension AgentChannelTests {
             backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
             #expect(await until { !rig.tabs.contains { $0 === helper } && !archived.calls.isEmpty }, "\(archived.calls)")
             #expect(archived.calls == ["claude 5e55f00d true"] && !helper.arsenalArchiveAtEnd)
-            // Act unlimited archives the user's own.
-            AgentGrants.set(.drive, chat: users.id.uuidString)
-            let unlimited = try await call(rig, "chat.archive", ["chat": "."], as: users)
-            #expect(unlimited.ok && unlimited.message == Chat.archiveAtEndLine, "\(unlimited)")
+            // The user's own chat archives itself at Window too.
+            let theirs = try await call(rig, "chat.archive", ["chat": "."], as: users)
+            #expect(theirs.ok && theirs.message == Chat.archiveAtEndLine, "\(theirs)")
         }
 
-        @Test func actUnlimitedArchivesByIdAtOrBelowItsModeAndTheHoldsStand() async throws {
+        @Test func workspaceArchivesByIdAtOrBelowItsModeAndTheHoldsStand() async throws {
             let (rig, archived, done) = try await rig()
             defer { done() }
             let users = try await opened(rig, Self.button)
@@ -137,34 +133,26 @@ extension AgentChannelTests {
             let (rig, archived, done) = try await rig()
             defer { done() }
             AgentGrants.set(.own, chat: rig.caller.id.uuidString)
-            // A past chat no tab has: Act unlimited's.
-            let past = try await call(rig, "chat.archive", ["chat": String(Self.button.id.prefix(8))])
-            #expect(!past.ok && past.message == Chat.archiveLimitedLine, "\(past)")
-            let back = try await call(rig, "chat.unarchive", ["chat": String(Self.refunds.id.prefix(8))])
-            #expect(!back.ok && back.message == Chat.unarchiveLimitedLine, "\(back)")
-            // What it archived itself it puts back: in History, not opened.
-            AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
+            // What it archived it puts back: in History, not opened.
             let helper = try await opened(rig, Self.login)
-            AgentGrants.set(.own, chat: rig.caller.id.uuidString)
             #expect(try await call(rig, "chat.archive", ["chat": AgentReads.short(helper.id.uuidString)]).ok)
-            let undone = try await call(rig, "chat.unarchive", ["chat": String(Self.login.id.prefix(8))])
+            let undone = try await call(rig, "chat.unarchive", ["chat": ShortID.of(Self.login.id)])
             #expect(undone.ok && undone.message == "“Fix the login page” is back in History. kore open 5e55f00d opens it.", "\(undone)")
             #expect(row(rig, Self.login)?.archived == false && !rig.tabs.contains { $0.listedId == Self.login.id })
-            // Act unlimited: any, by id.
-            AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
-            let archivedPast = try await call(rig, "chat.archive", ["chat": String(Self.button.id.prefix(8))])
+            // A past chat of its window's History, by id: Window's.
+            let archivedPast = try await call(rig, "chat.archive", ["chat": ShortID.of(Self.button.id)])
             #expect(archivedPast.ok && row(rig, Self.button)?.archived == true, "\(archivedPast)")
-            let again = try await call(rig, "chat.archive", ["chat": String(Self.button.id.prefix(8))])
+            let again = try await call(rig, "chat.archive", ["chat": ShortID.of(Self.button.id)])
             #expect(!again.ok && again.message == "It's archived already.", "\(again)")
-            let theirs = try await call(rig, "chat.unarchive", ["chat": String(Self.refunds.id.prefix(8))])
+            let theirs = try await call(rig, "chat.unarchive", ["chat": ShortID.of(Self.refunds.id)])
             #expect(theirs.ok && row(rig, Self.refunds)?.archived == false, "\(theirs)")
-            #expect(archived.calls == ["claude 5e55f00d true", "claude 5e55f00d false", "claude 7a8b9c0d true", "codex 019a2b3c false"], "\(archived.calls)")
+            #expect(archived.calls == ["claude 5e55f00d true", "claude 5e55f00d false", "claude 7a8b9c0d true", "codex 000000a4 false"], "\(archived.calls)")
             let none = try await call(rig, "chat.archive", ["chat": "zzzzzzzz"])
             #expect(!none.ok && none.code == "no_chat", "\(none)")
         }
 
-        /// A box's chat from a Mac chat: another device's, so Act device's, even a helper it opened.
-        @Test func anotherDevicesChatNeedsActDevice() async throws {
+        /// A box's chat from a Mac chat: another device's, so Device's, even a helper it opened.
+        @Test func anotherDevicesChatNeedsDevice() async throws {
             let rig = try ArsenalParityTests.Rig("claude")
             defer { rig.finish() }
             rig.open(.drive)
@@ -172,12 +160,12 @@ extension AgentChannelTests {
             let channel = try #require(AgentChannel.current)
             let id = AgentReads.short(rig.boxTarget.id.uuidString)
             let unlimited = Rig.said(await channel.boxCall(chat: rig.macCaller.id.uuidString, "chat.archive", ["chat": id]))
-            #expect(!unlimited.ok && unlimited.code == "tier" && unlimited.message.contains("A chat on another device needs Arsenal's Act device tier"), "\(unlimited)")
+            #expect(!unlimited.ok && unlimited.code == "tier" && unlimited.message.contains("A chat on another device needs Arsenal's Device tier"), "\(unlimited)")
             AgentGrants.set(.device, chat: rig.macCaller.id.uuidString)
             // Past the tier: the box isn't reachable in the rig, so the close's hold answers.
             let device = Rig.said(await channel.boxCall(chat: rig.macCaller.id.uuidString, "chat.archive", ["chat": id]))
             #expect(!device.ok && device.message == "Its box can't be reached now: closing would leave it open there.", "\(device)")
-            // Its own box's chat: the same device, Act limited's when it opened it.
+            // Its own box's chat: the same device, Window's when it opened it.
             AgentGrants.set(.own, chat: rig.boxCaller.id.uuidString)
             rig.boxTarget.opener = ArsenalOpener(by: Workspace.openerKey(rig.boxCaller), turn: nil)
             let same = Rig.said(await channel.boxCall(chat: rig.boxCaller.id.uuidString, "chat.archive", ["chat": id]))

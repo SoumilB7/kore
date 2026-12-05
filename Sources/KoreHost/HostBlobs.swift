@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import LinkProtocol
 #if canImport(ImageIO)
 import ImageIO
@@ -18,11 +19,16 @@ enum HostBlobs {
     static func read(path: String?, bytes: Data?, kind: LinkAttachment.Kind, variant: LinkMessage.Variant) -> Result<(mime: String, data: Data), LinkUploads.Failure> {
         let data: Data
         if let path {
-            let url = URL(fileURLWithPath: path)
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size <= fullMax || variant == .thumb else { return .failure(.init(.tooLarge, "The file is too large to send.")) }
-            guard let read = try? Data(contentsOf: url, options: .mappedIfSafe) else { return .failure(.init(.goneBlob, "The file is gone from the box.")) }
-            data = read
+            // Never more than the answer can use: a thumbnail's picture up to `FileCap.image` where
+            // one can be made, else only what's sent whole; the file at most `fullMax`. The size is
+            // the opened file's own (a link's target's), looked at before any read.
+            let cap = variant == .thumb ? (canThumbnail ? FileCap.image : thumbWholeMax) : fullMax
+            switch FileBytes.whole(URL(fileURLWithPath: path), cap: cap) {
+            case .success(let read): data = read
+            case .failure(.tooLarge):
+                return .failure(variant == .thumb ? .init(.badType, "No thumbnail for that file.") : .init(.tooLarge, "The file is too large to send."))
+            case .failure: return .failure(.init(.goneBlob, "The file is gone from the box."))
+            }
         } else if let bytes {
             data = bytes
         } else {
@@ -33,7 +39,9 @@ enum HostBlobs {
         case .thumb:
             guard image else { return .failure(.init(.badType, "No thumbnail for that file.")) }
             if let thumb = thumbnail(data) { return .success(("image/jpeg", thumb)) }
-            guard data.count <= thumbWholeMax else { return .failure(.init(.badType, "No thumbnail for that file.")) }
+            // Sent whole only where no thumbnail can be made (Linux): one ImageIO refused (too many
+            // pixels, or not a picture it reads) isn't sent for the phone to decode instead.
+            guard !canThumbnail, data.count <= thumbWholeMax else { return .failure(.init(.badType, "No thumbnail for that file.")) }
             return .success((mime(path: path, data), data))
         case .full, .unknown:
             guard data.count <= fullMax else { return .failure(.init(.tooLarge, "The file is too large to send.")) }
@@ -57,9 +65,22 @@ enum HostBlobs {
         }
     }
 
+    /// ImageIO is there to make thumbnails (not on Linux).
+    static var canThumbnail: Bool {
+        #if canImport(ImageIO)
+        true
+        #else
+        false
+        #endif
+    }
+
     static func thumbnail(_ data: Data) -> Data? {
         #if canImport(ImageIO)
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
+            width * height <= FileCap.thumbPixels
+        else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: thumbSide,
             kCGImageSourceCreateThumbnailWithTransform: true,

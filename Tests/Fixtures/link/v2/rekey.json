@@ -1,0 +1,19 @@
+{
+  "about": "Key handover (RC1): SHA256(\"kore.key-handover.v1\" | device 16 bytes | u32 len + oldKey | u32 len + newKey | at as int64 unix seconds), all big-endian; oldKey and newKey (bind.json's client and server keys) each sign the digest (ECDSA P-256 over SHA-256 of it, DER).",
+  "ask": {
+    "handover": {
+      "at": "2027-01-15T08:00:00Z",
+      "device": "6F1C3A52-0B7E-4C1D-9A3F-2E5B8D7C1A01",
+      "newKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEztfezYcrpoCBOvdtOnHLy1JXw+doMMOs44K6OSWJFMVdWuutbkkUEMlnqfci1KhLl/8fpefOnNa/QcbW1fBwyw==",
+      "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkpomsJ5hIMzr9UjTfkeXHDO3hH1r6+gVBsk6uvUjkFFDWtLqTu06hHOMOU1VuCNuJh4KTmzEIY21clNKPCWLIQ=="
+    },
+    "id": "rk-1",
+    "newSig": "MEYCIQCdtpwebNU/VCIxCeTPCU6uOVSbW7SPslh2FU73TH9IFQIhAPLouMOOJonxBzoMS2XPsppaiQEZkN/c61peGwjwXuPO",
+    "oldSig": "MEUCIQCfLkWNKBudP2V9VXLD5fgh5NLHvf/Xc/dV4szmsP20vwIgED89AdMQUBQMcv2Rm57DiilcK3SKyA64rW9/cysWIOc=",
+    "t": "device.rekey"
+  },
+  "atSeconds": 1800000000,
+  "digest": "78d81aac957251c98cedbd56ecdd6b57c562e81310dd60d666efcac16bd543e7",
+  "preimage": "6b6f72652e6b65792d68616e646f7665722e76316f1c3a520b7e4c1d9a3f2e5b8d7c1a010000005b3059301306072a8648ce3d020106082a8648ce3d03010703420004929a26b09e6120ccebf548d37e47971c33b7847d6bebe81506c93abaf5239051435ad2ea4eed3a84738c394d55b8236e261e0a4e6cc4218db572534a3c258b210000005b3059301306072a8648ce3d020106082a8648ce3d03010703420004ced7decd872ba680813af76d3a71cbcb5257c3e76830c3ace382ba39258914c55d5aebad6e491410c967a9f722d4a84b97ff1fa5e7ce9cd6bf41c6d6d5f070cb000000006b49d200",
+  "skewSeconds": 300
+}

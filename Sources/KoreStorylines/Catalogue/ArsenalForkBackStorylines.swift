@@ -39,7 +39,7 @@ final class ArsenalForkBack: ChatStoryline {
             SendTo("a", "three"), TurnsDone("a", 3),
             // A Codex chat has Arsenal only in Full access.
             Do("a in Full access, on Codex") { story in if codex { try AgentCast.of(story).chat("a").storySetMode("fullAccess") } },
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             WaitForElement(.id(StoryID.Transcript.rail)),
             Expect("no count while the pointer is away") { _ in StoryElement(StoryID.Transcript.railCount(1)) == nil },
         ] + count(0, shows: 3) + count(2, shows: 1) + count(1, shows: 2) + [

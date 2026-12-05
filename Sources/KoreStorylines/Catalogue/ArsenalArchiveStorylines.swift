@@ -6,8 +6,8 @@ import KoreUI
 import src
 
 /// Archive through Arsenal (the owner via Kore-main, 2026-12-01): a chat opens a helper, takes its
-/// answer, and at Act limited archives it: its tab closes and History archives it. The user's own
-/// chat stays out of Act limited's reach. Put back, the helper is in History again, not opened.
+/// answer, and at Window archives it: its tab closes and History archives it (another window's
+/// chat is Workspace's: `WindowScopeTests`). Put back, the helper is in History again, not opened.
 final class ArsenalArchiveHelper: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -26,7 +26,7 @@ final class ArsenalArchiveHelper: ChatStoryline {
         @MainActor func run(_ story: StoryContext) async throws { await story.app.workspace?.storyRefreshHistory() }
     }
 
-    @MainActor private static func short(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+    @MainActor private static func short(_ chat: Chat) -> String { chat.shortID }
 
     @MainActor private static func tab(_ story: StoryContext, _ short: String) -> Chat? {
         story.app.workspace?.tabs.compactMap(\.chat).first { Self.short($0) == short }
@@ -38,7 +38,7 @@ final class ArsenalArchiveHelper: ChatStoryline {
         let provider = codex ? "codex" : "claude"
         let archived = Archived()
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited; the CLIs' archives recorded") { story in
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace; the CLIs' archives recorded") { story in
                 let cast = AgentCast.of(story)
                 cast.directory = directory
                 let a = try story.activeChat()
@@ -75,16 +75,8 @@ final class ArsenalArchiveHelper: ChatStoryline {
                 ScriptedWorld.shared.list(archived.session, provider: provider, folder: helper.folder, title: "part 1")
             },
             Reread(),
-            Do("a at Act limited") { story in Arsenal.shared.choose(.own, try AgentCast.of(story).chat("a")) },
+            Do("a at Window") { story in Arsenal.shared.choose(.own, try AgentCast.of(story).chat("a")) },
 
-            // The user's own chat: refused, still open.
-            ArsenalTabGroups.MCP(what: "archive b, the user's: refused", lines: {
-                [ArsenalReach.call(2, "kore_archive", #"{"chat":"\#(archived.users)"}"#)]
-            }) { replies, story in
-                let said = ArsenalReach.text(replies[2])
-                // A's helper finished its message: that report may ride this answer as its note.
-                return said.error && AgentTools.withoutReports(said.text) == Chat.archiveLimitedLine && Self.tab(story, archived.users) != nil
-            },
             // Its own helper: archived.
             ArsenalTabGroups.MCP(what: "archive its helper", lines: { [ArsenalReach.call(2, "kore_archive", #"{"chat":"\#(archived.helper)"}"#)] }) { replies, _ in
                 let said = ArsenalReach.text(replies[2])
@@ -95,7 +87,7 @@ final class ArsenalArchiveHelper: ChatStoryline {
             },
             Snapshot("helper-archived"),
             // Put back: in History, not opened.
-            ArsenalTabGroups.MCP(what: "put the helper back", lines: { [ArsenalReach.call(2, "kore_unarchive", #"{"chat":"\#(archived.session.prefix(8))"}"#)] }) { replies, _ in
+            ArsenalTabGroups.MCP(what: "put the helper back", lines: { [ArsenalReach.call(2, "kore_unarchive", #"{"chat":"\#(ShortID.of(archived.session))"}"#)] }) { replies, _ in
                 let said = ArsenalReach.text(replies[2])
                 guard !said.error, said.text.contains("is back in History") else { throw StoryFailure.expectation("kore_unarchive said: \(said.text)") }
                 return true

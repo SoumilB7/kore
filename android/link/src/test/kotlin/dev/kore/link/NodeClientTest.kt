@@ -41,7 +41,9 @@ class NodeClientTest {
     /** A node client whose dials are answered, in order, by [plan] (a link, or a failure). */
     private class Rig(
         scope: TestScope, plan: List<() -> Any>, signer: RaiseSigner? = null, device: dev.kore.link.trust.Device = mac(),
-        logs: (() -> String)? = null, onLogsAsked: () -> Unit = {},
+        logs: (() -> String)? = null, onLogsAsked: () -> Unit = {}, onRevoked: () -> Unit = {},
+        records: (() -> List<dev.kore.link.trust.Device>)? = null,
+        onKeyChanged: (java.util.UUID, Long) -> Unit = { _, _ -> },
     ) {
         val clock = { scope.testScheduler.currentTime }
         val links = mutableListOf<FakeLink>()
@@ -62,7 +64,7 @@ class NodeClientTest {
         }, clock = clock, raiseSigner = signer, machineRandom = object : kotlin.random.Random() {
             override fun nextBits(bitCount: Int) = 0
             override fun nextDouble() = 0.5
-        }, logs = logs, onLogsAsked = onLogsAsked, onResumed = { ms, how -> heard += ms to how })
+        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, records = records, onKeyChanged = onKeyChanged, onResumed = { ms, how -> heard += ms to how })
     }
 
     private fun TestScope.link() = FakeLink(mac(), { testScheduler.currentTime })
@@ -395,6 +397,23 @@ class NodeClientTest {
         assertEquals("40", second.sent[1].s("last"))
     }
 
+    /** 0.3.12: a Mac's `bye revoked` is told once (the phone leaves KoreNet when no Mac keeps it); a box's isn't. */
+    @Test fun aMacsRevokeIsToldABoxsIsnt() = runTest {
+        var told = 0
+        val mac = link()
+        Rig(this, listOf({ mac }), onRevoked = { told++ }).client.start()
+        runCurrent()
+        mac.drop("revoked")
+        runCurrent()
+        assertEquals(1, told)
+        val box = FakeLink(box(), { testScheduler.currentTime })
+        Rig(this, listOf({ box }), device = box(), onRevoked = { told++ }).client.start()
+        runCurrent()
+        box.drop("revoked")
+        runCurrent()
+        assertEquals(1, told)
+    }
+
     @Test fun revokedStopsDialing() = runTest {
         val link = link()
         val rig = Rig(this, listOf({ link }))
@@ -694,6 +713,113 @@ class NodeClientTest {
         assertEquals(State.Up, rig.client.state.value)
     }
 
+    /** A Mac's `device.rekey`, signed by [old] and [new] at [atS] (unix seconds). */
+    private fun rekey(device: java.util.UUID, old: dev.kore.link.trust.SoftwareIdentity, new: dev.kore.link.trust.SoftwareIdentity, atS: Long): JsonObject {
+        val h = dev.kore.link.trust.KeyHandover(device, old.publicKey, new.publicKey, atS)
+        val b64 = { b: ByteArray -> Base64.getEncoder().encodeToString(b) }
+        return buildJsonObject {
+            put("t", "device.rekey"); put("id", "rk")
+            put("handover", buildJsonObject {
+                put("device", device.toString().uppercase()); put("oldKey", b64(h.oldKey)); put("newKey", b64(h.newKey))
+                put("at", java.time.Instant.ofEpochSecond(atS).toString())
+            })
+            put("oldSig", b64(old.sign(h.digest))); put("newSig", b64(new.sign(h.digest)))
+        }
+    }
+
+    /** RC1: the pinned Mac hands over to its new key; the phone keeps it, says ok, and dials straight back on `bye rekeyed`. */
+    @Test fun aMacsKeyHandoverIsTakenAndTheLinkDialledAgain() = runTest {
+        val old = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val new = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val pinned = mac().copy(identityKey = old.publicKey)
+        val first = FakeLink(pinned, { testScheduler.currentTime })
+        val second = FakeLink(pinned, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }, { second }), device = pinned)
+        rig.client.start()
+        runCurrent()
+        first.push(rekey(rig.client.id, old, new, testScheduler.currentTime / 1000))
+        runCurrent()
+        val answer = first.sent.single { it.s("t") == "device.rekey.result" }
+        assertEquals("true", answer.s("ok"))
+        assertArrayEquals(new.publicKey, rig.client.device.value.identityKey)
+        // Marked an enclave key, and when, for the phone's plain line (N5-3).
+        assertEquals(true, rig.client.device.value.enclaveKey)
+        assertEquals(testScheduler.currentTime, rig.client.device.value.keyChangedAt)
+        assertEquals(1, rig.dials.size)
+        // The Mac kept it and ends the link: dialled straight back.
+        first.drop("rekeyed")
+        runCurrent()
+        assertEquals(2, rig.dials.size)
+        assertEquals(State.Up, rig.client.state.value)
+    }
+
+    /** Refused (its clock 10 min off, or another device's key): the one line why, the key and link kept. */
+    @Test fun aRefusedHandoverSaysWhyAndKeepsTheKey() = runTest {
+        val old = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val new = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val pinned = mac().copy(identityKey = old.publicKey)
+        val first = FakeLink(pinned, { testScheduler.currentTime })
+        val holder = box().copy(identityKey = new.publicKey)
+        val rig = Rig(this, listOf({ first }), device = pinned, records = { listOf(holder) })
+        rig.client.start()
+        runCurrent()
+        first.push(rekey(rig.client.id, old, new, testScheduler.currentTime / 1000 + 600))
+        runCurrent()
+        first.push(rekey(rig.client.id, old, new, testScheduler.currentTime / 1000))
+        runCurrent()
+        val answers = first.sent.filter { it.s("t") == "device.rekey.result" }
+        assertEquals(listOf("false", "false"), answers.map { it.s("ok") })
+        assertEquals("This Mac's clock is off by 10 min ahead; set it right and try again.", answers[0].s("message"))
+        assertEquals("Another device already has that key.", answers[1].s("message"))
+        assertArrayEquals(old.publicKey, rig.client.device.value.identityKey)
+        assertEquals(1, rig.dials.size)
+        assertEquals(State.Up, rig.client.state.value)
+    }
+
+    /** R1-N1: after its one handover a Mac's key never moves this way again: refused, the key kept. */
+    @Test fun aSecondHandoverIsRefused() = runTest {
+        val enclave = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val pinned = mac().copy(identityKey = enclave.publicKey, enclaveKey = true)
+        val first = FakeLink(pinned, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), device = pinned)
+        rig.client.start()
+        runCurrent()
+        first.push(rekey(rig.client.id, enclave, dev.kore.link.trust.SoftwareIdentity.fresh(), testScheduler.currentTime / 1000))
+        runCurrent()
+        val answer = first.sent.single { it.s("t") == "device.rekey.result" }
+        assertEquals("false", answer.s("ok"))
+        assertEquals("This Mac's key already moved once: pair this phone again to change it.", answer.s("message"))
+        assertArrayEquals(enclave.publicKey, rig.client.device.value.identityKey)
+    }
+
+    /** A box's word that a Mac's key changed there reaches the phone's book (its row's line). */
+    @Test fun aBoxsWordOfAKeyChangeIsKept() = runTest {
+        val heard = mutableListOf<Pair<java.util.UUID, Long>>()
+        val boxed = box()
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), device = boxed, onKeyChanged = { id, at -> heard += id to at })
+        rig.client.start()
+        runCurrent()
+        val mac = java.util.UUID.randomUUID()
+        first.push(buildJsonObject { put("t", "device.keyChanged"); put("device", mac.toString().uppercase()); put("name", "MacBook"); put("at", "2027-01-15T08:00:00Z") })
+        runCurrent()
+        assertEquals(listOf(mac to 1_800_000_000_000L), heard)
+    }
+
+    /** Only a Mac moves its own key here: a box's handover is never taken. */
+    @Test fun aBoxsHandoverIsIgnored() = runTest {
+        val old = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val boxed = box().copy(identityKey = old.publicKey)
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), device = boxed)
+        rig.client.start()
+        runCurrent()
+        first.push(rekey(boxed.id, old, dev.kore.link.trust.SoftwareIdentity.fresh(), testScheduler.currentTime / 1000))
+        runCurrent()
+        assertTrue(first.sent.none { it.s("t") == "device.rekey.result" })
+        assertArrayEquals(old.publicKey, rig.client.device.value.identityKey)
+    }
+
     @Test fun leaveTellsTheMacAndTakesItsAnswer() = runTest {
         val link = link()
         link.respond = { m -> if (m.s("t") == "leave") buildJsonObject { put("t", "result"); put("id", "leave:" + m.s("id")); put("ok", true) } else null }
@@ -806,6 +932,18 @@ class NodeClientTest {
         assertEquals(text, chunks.joinToString("") { it.s("text") ?: "" })
         assertEquals(1, reads)
         assertEquals(1, asked)
+    }
+
+    @Test fun aBoxAskingForTheLogGetsNothing() = runTest {
+        val link = FakeLink(box(), { testScheduler.currentTime })
+        var reads = 0
+        val rig = Rig(this, listOf({ link }), device = box(), logs = { reads++; "x" })
+        rig.client.start()
+        runCurrent()
+        link.push(kotlinx.serialization.json.buildJsonObject { put("t", "logs.get"); put("id", "L1"); put("offset", 0) })
+        runCurrent()
+        assertTrue(link.sent.none { it.s("t") == "logs.chunk" })
+        assertEquals(0, reads)
     }
 
     @Test fun aClientWithNoLogAnswersNothing() = runTest {

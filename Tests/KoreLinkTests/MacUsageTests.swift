@@ -35,7 +35,7 @@ struct MacUsageTests {
         RequestUsage(id: id, at: t0, model: "claude-opus-5-5", input: 10, output: 5, account: account)
     }
 
-    @Test func theLedgerKeepsOnlyThisMacsOwnUseWithItsLogin() throws {
+    @Test func theLedgerKeepsOnlyThisMacsOwnUseWithItsLogin() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mac-usage-\(UUID().uuidString.prefix(8))", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let ledger = ledger(dir)
@@ -55,22 +55,70 @@ struct MacUsageTests {
         ledger.plan(reading(8, source: "mac", account: acct))
         ledger.plan(reading(9, source: "stream", account: nil))
         ledger.plan(reading(9, source: "stream", account: "plan:max"))
-        let all = ledger.since(nil, id: "u1", plan: true)
+        let all = await ledger.since(nil, id: "u1", plan: true)
         #expect(all.lines.map(\.id).filter { !$0.hasPrefix("plan-") } == ["r1", "r3"])
         #expect(all.lines.filter { !$0.isPlan }.map(\.acct) == [acct, "cccc3333dddd4444"])
         #expect(all.lines.compactMap(\.plan).map { $0.first?.used } == [5, 6])
         #expect(all.lines.filter(\.isPlan).map(\.chat) == ["s1", ""])
         // An asker that doesn't take plan lines: requests only, its cursor past the plan lines.
-        let requests = ledger.since(nil, id: "u2", plan: false)
+        let requests = await ledger.since(nil, id: "u2", plan: false)
         #expect(requests.lines.map(\.id) == ["r1", "r3"] && requests.cursor == all.cursor)
         // A restart reads it back, and numbers on.
         let again = MacUsageLedger(url: dir.appendingPathComponent("usage/peer-ledger.jsonl"))
         again.now = { t0 }
         again.request(session: "s1", provider: "claude", request("r1", account: acct))
         again.request(session: "s1", provider: "claude", request("r4", account: acct))
-        #expect(again.since(all.cursor, id: "u3", plan: true).lines.map(\.id) == ["r4"])
+        #expect(await again.since(all.cursor, id: "u3", plan: true).lines.map(\.id) == ["r4"])
         let mode = try FileManager.default.attributesOfItem(atPath: dir.appendingPathComponent("usage/peer-ledger.jsonl").path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
+    }
+
+    /// A week's ledger as big as a busy Mac's (226k lines, 61 MB on 2026-12-03, when appending to it
+    /// stalled main for minutes): main only queues each request, every append is one line in place,
+    /// and a page costs a search and one page, however far into the week it starts.
+    @Test func aLargeLedgerNeverHoldsMainAndStaysBounded() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mac-usage-big-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("usage/peer-ledger.jsonl")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let count = 120_000
+        let at = Int64(t0.timeIntervalSince1970 * 1000) - 3_600_000
+        var text = ""
+        text.reserveCapacity(count * 230)
+        for n in 1...count {
+            text += #"{"acct":"\#(acct)","agent":null,"at":\#(at + Int64(n)),"cacheRead":100,"cacheWrite1h":0,"cacheWrite5m":10,"chat":"s\#(n % 40)","id":"old\#(n)","input":10,"model":"claude-opus-5-5","n":\#(n),"output":5,"provider":"claude"}"# + "\n"
+        }
+        try Data(text.utf8).write(to: file)
+        let ledger = ledger(dir)
+
+        // Main queues: a thousand requests while the file is still being read cost main next to nothing.
+        let clock = ContinuousClock()
+        let queued = clock.measure {
+            for i in 0..<1000 { ledger.request(session: "s1", provider: "claude", request("new\(i)", account: acct)) }
+        }
+        #expect(queued < .milliseconds(200), "queueing took \(queued)")
+        await ledger.settle()
+
+        // In place: a thousand more appends to the loaded week take well under a second (copying
+        // the week each time, as before, took minutes).
+        let appended = await clock.measure {
+            for i in 1000..<2000 { ledger.request(session: "s1", provider: "claude", request("new\(i)", account: acct)) }
+            await ledger.settle()
+        }
+        #expect(appended < .seconds(1), "appending took \(appended)")
+
+        // A page near the end of the week is found, not walked to; the first and last pages agree.
+        let late = await clock.measure { _ = await ledger.since(count + 1500, id: "late", plan: false) }
+        #expect(late < .milliseconds(50), "a late page took \(late)")
+        let tail = await ledger.since(count + 1500, id: "tail", plan: false)
+        #expect(tail.lines.map(\.id) == (1500..<2000).map { "new\($0)" } && !tail.more && tail.cursor == count + 2000)
+        let first = await ledger.since(nil, id: "first", plan: false)
+        #expect(first.lines.count == MacUsageLedger.pageMax && first.more && first.cursor == MacUsageLedger.pageMax)
+        #expect(first.lines.first?.id == "old1")
+        // A request seen before (in the file, or queued again) is kept once.
+        ledger.request(session: "s1", provider: "claude", request("old7", account: acct))
+        ledger.request(session: "s1", provider: "claude", request("new3", account: acct))
+        #expect(await ledger.since(count + 2000, id: "again", plan: false).lines.isEmpty)
     }
 
     final class Pulled: @unchecked Sendable {

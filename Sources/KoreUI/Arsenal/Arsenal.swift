@@ -74,7 +74,7 @@ package final class Arsenal {
         Self.told(chat)
         Self.keep(chat)
         UILog.event("arsenal", ["chat": chat.id.uuidString, "tier": chat.arsenalLast.rawValue])
-        if chat.arsenalLast == .drive, !chat.services.onBox { ArsenalModels.fetch("codex", folder: chat.folder) }
+        if chat.arsenalLast.opensChats, !chat.services.onBox { ArsenalModels.fetch("codex", folder: chat.folder) }
     }
 
     /// A tier from its popup: on at it, or moved to it while on. It's the chat's last tier from then.
@@ -90,8 +90,8 @@ package final class Arsenal {
         Self.told(chat)
         Self.keep(chat)
         UILog.event("arsenal", ["chat": chat.id.uuidString, "tier": tier.rawValue])
-        // Drive opens chats on a model the CLI lists: Codex's, when no chat of it has said them yet.
-        if tier == .drive, !chat.services.onBox { ArsenalModels.fetch("codex", folder: chat.folder) }
+        // Window and up open chats on a model the CLI lists: Codex's, when no chat of it has said them yet.
+        if tier.opensChats, !chat.services.onBox { ArsenalModels.fetch("codex", folder: chat.folder) }
     }
 
     /// A tier from the link, with full control (`z-docs/link-protocol.md`, 1.3): the tiers popup's

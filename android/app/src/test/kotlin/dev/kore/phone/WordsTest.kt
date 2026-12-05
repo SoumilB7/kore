@@ -13,6 +13,11 @@ import dev.kore.phone.ui.Trouble
 import dev.kore.phone.ui.refusalWords
 import dev.kore.phone.ui.stateWords
 import dev.kore.phone.ui.troubleWords
+import dev.kore.phone.ui.readOnly
+import dev.kore.phone.ui.staleLine
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -44,6 +49,17 @@ class WordsTest {
         assertEquals("● Waiting for Mac mini", stateWords(State.Away(NodeMachine.AwayWhy.WAITING, 1, null), "Mac mini").first)
         assertEquals("● Not allowed", stateWords(State.Denied("unknown")).first)
         assertEquals("● Signed out", stateWords(State.SignedOut).first)
+    }
+
+    /** 0.3.12 (N3-1): a box no owner Mac reached for 3 days lets the phone read, and says why. */
+    @Test fun aStaleBoxSaysReadOnly() {
+        fun welcome(vararg caps: String) = JsonObject(mapOf("caps" to JsonArray(caps.map { JsonPrimitive(it) })))
+        assertEquals(true, readOnly(welcome("tx", "box", "stale")))
+        assertEquals(false, readOnly(welcome("tx", "box", "history")))
+        assertEquals(false, readOnly(null))
+        assertEquals("mybox hasn't heard from MacBook for 3 days · read only", staleLine("mybox", "MacBook"))
+        assertEquals("● Can't read its device list", stateWords(State.Away(NodeMachine.AwayWhy.UNREADABLE, 1, null)).first)
+        assertEquals("mybox can't read its device list" to true, awayLine(NodeMachine.AwayWhy.UNREADABLE, "mybox", "MacBook", null))
     }
 
     @Test fun aRemovedDeviceOffersJoinAgain() {
@@ -125,9 +141,9 @@ class WordsTest {
     /** The Arsenal mark's tier colours are the Mac's, Full included. */
     @Test fun arsenalTiersMatchTheMac() {
         assertEquals(0xFFA3C3DC.toInt(), arsenalTint("watch"))
-        assertEquals(0xFF3C97DD.toInt(), arsenalTint("own"))
-        assertEquals(0xFF6AB1E7.toInt(), arsenalTint("drive"))
-        assertEquals(0xFF257DC1.toInt(), arsenalTint("device"))
+        assertEquals(0xFF6AB1E7.toInt(), arsenalTint("own"))
+        assertEquals(0xFF3C97DD.toInt(), arsenalTint("drive"))
+        assertEquals(0xFF4F6BED.toInt(), arsenalTint("device"))
         assertEquals(0xFFE1C08D.toInt(), arsenalTint("full"))
     }
 }

@@ -8,6 +8,12 @@ extension HostDaemon {
         let host = HostDaemon(paths: paths)
         host.services.modelScope = paths.state.path
         host.sessionEnv["PATH"] = FakeGh.path(host.sessionEnv["PATH"])
+        // The tools' tests ask from this process as any chat, by its pass; `BoxCallerTests`
+        // checks the real credential (the caller's process) with processes of their own.
+        host.callerChat = { [weak host] _, ask in
+            guard let chat = host?.chat(ask.chatId)?.chat, HostDaemon.same(chat.agentPass, ask.pass) else { return nil }
+            return chat.id.uuidString
+        }
         return host
     }
 }

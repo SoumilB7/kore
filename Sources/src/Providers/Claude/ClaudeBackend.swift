@@ -10,6 +10,9 @@ package final class ClaudeBackend: ChatBackend {
     private var options: BackendOptions
     private let translator: ClaudeTranslator
     private var session: ClaudeSession?
+    /// The CLI's own auto-compact, off at each launch, on for the rest of a turn that crossed its
+    /// point (`CompactionBackstop`).
+    private var backstop = CompactionBackstop()
     private var starting: Task<Void, any Error>?
     private var opening: Task<ClaudeSession, any Error>?
     private var accountClosing: Task<Bool, Never>?
@@ -130,6 +133,7 @@ package final class ClaudeBackend: ChatBackend {
     private func launch() async throws {
         try Task.checkCancellation()
         translator.launching()
+        backstop.launched()
         options.mode = ProviderDescriptor.claude.held(options.mode, under: options.modeCeiling)
         // A resumed session's past is read while the CLI starts, and shown as soon as it's read
         // (a page takes a fraction of a second, the CLI a second or more).
@@ -154,10 +158,17 @@ package final class ClaudeBackend: ChatBackend {
             permissionMode: ClaudeSession.PermissionMode(rawValue: options.mode) ?? .default,
             fastMode: options.fastMode ?? false, resume: fork?.from ?? sessionId)
         launch.switchModelsOnFlag = RefusalFallback.saved
-        // Kore's hook rides only an Auto launch with a Run once pass open (`syncAskHook`).
-        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass)
+        // Every launch (a first one, a resume, a fork, a rollback, a relaunch) can go into Full
+        // access in place, whatever mode it starts in; not as root, where the CLI refuses the flag.
+        launch.allowBypass = !options.bypassRefusedAsRoot
+        // Kore's hook rides only an Auto launch with a Run once pass open, or a helper's (`syncAskHook`).
+        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardFiles: options.guardFiles)
         hookOn = launch.askHook
         if let environment = options.environment { launch.environment.merge(try environment()) { $1 } }
+        launch.environment.merge(options.guardVariables) { $1 }
+        // A restricted folder's own settings (hooks, status line, key helper, `.mcp.json`'s servers)
+        // stay off: only the user's load. Kore's own (`--settings`) still do.
+        launch.extraArgs += Self.trustArguments(restricted: options.restricted?() ?? false)
         if let fork {
             launch.extraArgs += ["--fork-session", "--resume-session-at", fork.at]
             // The new session takes the id Kore lists the fork under (`KoreForks`) before it exists.
@@ -268,11 +279,9 @@ package final class ClaudeBackend: ChatBackend {
         self.session = session
         options.started?()
         opening = nil
-        bypassReady = launch.permissionMode == .bypassPermissions
-        launchedMode = launch.permissionMode.rawValue
         // A resumed chat carries on in the mode its history ended in (the pill shows it), not
-        // the one it launched in. One the CLI refuses (Full access, when not launched in it) it
-        // reports at the first turn.
+        // the one it launched in. One the CLI refuses (Full access as root) it reports at the
+        // first turn.
         if let mode = pastMode, mode != options.mode, let permission = ClaudeSession.PermissionMode(rawValue: mode) {
             do {
                 try await session.setPermissionMode(permission)
@@ -282,7 +291,7 @@ package final class ClaudeBackend: ChatBackend {
         }
         // Ends when the process does; `close()` cancels it.
         pump = Task {
-            for await event in session.events { self.handle(event) }
+            for await event in session.events { self.handle(await Self.locatingEdit(event)) }
         }
         yield(.controlsLoaded(await controls(session)))
         if let fast = await session.fastMode { yield(.fastModeChanged(Self.report(fast))) }
@@ -305,6 +314,12 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     package func setModeCeiling(_ level: Int?) { options.modeCeiling = level }
+
+    package func setFileGuard(_ on: Bool) async {
+        guard options.guardFiles != on else { return }
+        options.guardFiles = on
+        await syncAskHook(options.mode)
+    }
 
     /// Through the running CLI; once it has exited, or before it starts, a short-lived one.
     package func usage() async throws -> PlanReading {
@@ -591,6 +606,15 @@ package final class ClaudeBackend: ChatBackend {
         options.planWindows?(snapshot)
     }
 
+    /// An Edit ask with its line found in the file on the I/O queue, never the main actor's
+    /// (its card shows where the edit goes); events keep their order.
+    private static func locatingEdit(_ event: ClaudeEvent) async -> ClaudeEvent {
+        guard case .permissionRequest(var request) = event, request.toolName == "Edit" else { return event }
+        let input = request.input
+        request.editLine = await FileBytes.off { PermissionRequest.editLine(input) }
+        return .permissionRequest(request)
+    }
+
     private func handle(_ event: ClaudeEvent) {
         if rollbackAt != nil, Self.writesSession(event) { forgetRollbackPoint() }
         // The CLI asks about a Run once pass's command (Kore's hook): allowed, no card, pass spent.
@@ -693,8 +717,17 @@ package final class ClaudeBackend: ChatBackend {
             }
             // A stop can end background agents too, with no notification: their files say so.
             if case .turnFinished(_, .interrupted, _) = event { recheckAgents(via: "turn interrupt") }
+            if let change = backstop.take(event) { switchAutoCompact(change) }
         }
         for followup in followups { run(followup) }
+    }
+
+    /// The CLI's own auto-compact on or off (`CompactionBackstop`); a process gone since ignores it.
+    private func switchAutoCompact(_ change: CompactionBackstop.Switch) {
+        let session = session
+        let chat = sessionId
+        log.compaction("claude", chat: chat, change == .on ? "backstop-on" : "backstop-off")
+        Task { try? await session?.setAutoCompact(change == .on) }
     }
 
     private func yield(_ event: ChatEvent) {
@@ -1131,6 +1164,14 @@ package final class ClaudeBackend: ChatBackend {
         return messages.reversed()
     }
 
+    /// A page read as `earlier(turns:)` reads it, nothing adopted or moved.
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        guard let from = cursor ?? earlierFrom, let source else { return nil }
+        let older = await page(source, before: from, userTurns: turns)
+        let replayed = await ClaudeTranslator.replayed(older.messages, folder: options.folder, sessionId: source)
+        return HistoryPage(events: replayed.events, earlier: older.earlier)
+    }
+
     package func earlier(turns: Int) async -> (events: [ChatEvent], more: Bool)? {
         guard let from = earlierFrom, let source else { return nil }
         let older = await page(source, before: from, userTurns: turns)
@@ -1148,8 +1189,13 @@ package final class ClaudeBackend: ChatBackend {
     package func compact(instructions: String) async throws {
         try await start()
         guard let session else { return }
-        translator.compactRequested = true
-        try await session.send(instructions.isEmpty ? "/compact" : "/compact \(instructions)", uuid: translator.ownSend())
+        translator.compactSent()
+        do {
+            try await session.send(instructions.isEmpty ? "/compact" : "/compact \(instructions)", uuid: translator.ownSend())
+        } catch {
+            translator.compactSent(false)
+            throw error
+        }
     }
 
     // MARK: - Actions
@@ -1253,8 +1299,9 @@ package final class ClaudeBackend: ChatBackend {
     package static func decision(_ decision: Decision, for request: PermissionRequest, in folder: URL) -> PermissionDecision {
         switch decision {
         case .allow: .allow
-        // A person-only ask keeps the kind its card showed (`ClaudeTranslator.alwaysRule`).
-        case .allowAlways where request.personOnly:
+        // A person-only ask keeps the kind its card showed (`ClaudeTranslator.alwaysRule`), and so
+        // does one Auto's rails stopped while planning (`PlanAllowRails`).
+        case .allowAlways where request.personOnly || railed(request, in: folder):
             ClaudeTranslator.alwaysRule(request, in: folder).map { .allowRule($0) } ?? .allow
         case .allowAlways: .allowAlways
         case .deny: .deny(message: ClaudeTranslator.deniedCall)
@@ -1265,14 +1312,19 @@ package final class ClaudeBackend: ChatBackend {
         }
     }
 
+    /// A Bash call Auto's rails stop (`PlanAllowRails.railed`).
+    static func railed(_ request: PermissionRequest, in folder: URL) -> Bool {
+        guard request.toolName == "Bash", let command = request.input["command"]?.string else { return false }
+        return PlanAllowRails.railed(command, cwd: folder.path)
+    }
+
     package func setMode(_ id: String) async throws {
-        let previous = options.mode
+        // As root the CLI launched with no bypass flag and won't take it: Full access isn't offered.
+        if id == ClaudeModes.fullAccess, options.bypassRefusedAsRoot { throw FullAccessRefused(description: Self.fullAccessAsRoot) }
         options.mode = id
-        if id == ClaudeModes.fullAccess {
-            // One still starting comes up in the mode it was started in: this waits for it.
-            if let starting { _ = try? await starting.value }
-            if session != nil, !bypassReady { return try await relaunchInFullAccess(from: previous) }
-        }
+        // One still starting comes up in the mode it was started in: this waits for it, then
+        // switches it in place (every launch can go into Full access, mid-turn too).
+        if id == ClaudeModes.fullAccess, let starting { _ = try? await starting.value }
         guard let session, let mode = ClaudeSession.PermissionMode(rawValue: id) else { return }
         translator.requestMode(id)
         do {
@@ -1285,72 +1337,25 @@ package final class ClaudeBackend: ChatBackend {
         await syncAskHook(id)
     }
 
-    /// The running CLI was launched in Full access, so it can go back into it (claude 2.1.318
-    /// takes `set_permission_mode` bypassPermissions only from a process launched in it or with
-    /// `--allow-dangerously-skip-permissions`; it answers others "the session was not launched
-    /// with --dangerously-skip-permissions").
-    private var bypassReady = false
-
-    /// Why Full access waits: the CLI starts again for it, which would end what it runs.
-    package nonisolated static let fullAccessBusy = "Full access starts Claude again. Pick it once this chat's turn, agents and commands have ended."
+    /// Why Full access isn't there: Kore runs as root (a box's kore-host can), and Claude refuses
+    /// bypassPermissions as root.
+    package nonisolated static let fullAccessAsRoot = "Full access isn't available here: Claude refuses it when running as root."
 
     package struct FullAccessRefused: Error, CustomStringConvertible {
         package let description: String
+        package init(description: String) { self.description = description }
     }
 
-    /// Full access picked for a CLI not launched able to bypass: it starts again for it, so it
-    /// waits while the chat's turn, its own agents or its commands run (they'd end with it). The
-    /// storylines' scripted Claude takes the same rule.
-    package nonisolated static func fullAccessRefusal(turn: Bool, agents: Bool, commands: Bool) -> FullAccessRefused? {
-        turn || agents || commands ? FullAccessRefused(description: fullAccessBusy) : nil
-    }
+    /// What a launch adds for its folder's trust: restricted, the user's settings only.
+    package static func trustArguments(restricted: Bool) -> [String] { restricted ? ["--setting-sources", "user"] : [] }
 
-    /// Full access for a CLI not launched able to bypass: it starts again in it, on the same
-    /// session, as an account change does. Every other launch keeps its flags: the CLI refuses
-    /// any bypass flag as root (`--allow-dangerously-skip-permissions` too), so a box running as
-    /// root would lose every Claude chat, not only this one. Between turns only: the process's
-    /// shells and agents end with it. A launch the CLI refuses goes back to `previous`.
-    private func relaunchInFullAccess(from previous: String) async throws {
-        let ownAgents = translator.unfinishedAgents().contains { !observed.contains($0.id) }
-        if let refused = Self.fullAccessRefusal(turn: translator.turn != nil, agents: ownAgents, commands: translator.commands.anyLive) {
-            options.mode = previous
-            throw refused
-        }
-        await relaunch(reason: "full access")
-        do {
-            try await start()
-        } catch {
-            // Back to where it was, unless another mode was picked meanwhile: it starts in that one.
-            if options.mode == ClaudeModes.fullAccess { options.mode = previous }
-            try? await start()
-            throw error
-        }
-        // Said as the mode it was launched in: a lower pick during the close launched it in that.
-        let launched = launchedMode
-        translator.modeLaunched(launched)
-        flush()
-        // A pick after the launch read its mode: in place now (a process launched in Full access takes any).
-        let wanted = options.mode
-        guard wanted != launched, let session, let mode = ClaudeSession.PermissionMode(rawValue: wanted) else { return }
-        translator.requestMode(wanted)
-        do {
-            try await session.setPermissionMode(mode)
-        } catch {
-            translator.modeRefused()
-            flush()
-            throw error
-        }
-        await syncAskHook(wanted)
-    }
-
-    /// The mode the running CLI was launched in.
-    private var launchedMode = "default"
-
-    /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open; none otherwise
-    /// (a hook process runs for each Bash call).
-    package static func askHook(for mode: String, pass: KoreAskList.Pass?) -> String? {
-        guard mode == "auto", let pass, let askHook else { return nil }
-        return askHook + " --once " + pass.argument
+    /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open, or in any mode
+    /// for a helper's deletes (`guardFiles`); none otherwise (a hook process runs for each Bash call).
+    package static func askHook(for mode: String, pass: KoreAskList.Pass?, guardFiles: Bool = false) -> String? {
+        guard let askHook else { return nil }
+        let once = mode == "auto" ? pass : nil
+        guard once != nil || guardFiles else { return nil }
+        return askHook + (guardFiles ? " " + HelperFileGuard.flag : "") + (once.map { " --once " + $0.argument } ?? "")
     }
 
     /// The hook in this process's flag settings.
@@ -1359,7 +1364,7 @@ package final class ClaudeBackend: ChatBackend {
     /// Kore's hook as the mode and the pass are: on in Auto while a pass is open, off once it's
     /// spent, expired, or the mode changes (the user's pick, or the CLI's own switch).
     private func syncAskHook(_ mode: String) async {
-        let want = Self.askHook(for: mode, pass: stops.openPass)
+        let want = Self.askHook(for: mode, pass: stops.openPass, guardFiles: options.guardFiles)
         guard want != hookOn, let session else { return }
         let was = hookOn
         hookOn = want

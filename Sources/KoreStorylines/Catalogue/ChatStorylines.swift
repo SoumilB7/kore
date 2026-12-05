@@ -1388,13 +1388,14 @@ final class StalledTurn: ChatStoryline {
 }
 
 /// Messages queued behind a turn whose CLI Kore starts again (a stalled turn's Retry, a Stop
-/// it never answered): the old process takes them with it unsent, so they go back to the
-/// composer in order, and no "Queued" is left for something nobody will send.
+/// it never answered): the old process lets them go unsent, so Kore holds them, in order, still
+/// shown queued, never back in the composer (the owner, 2026-12-03). After a Retry they go once
+/// Kore's Continue has ended, one per turn; after a Stop they wait.
 class QueuedThroughRelaunch: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     class var viaStop: Bool { false }
     override class var script: CLIScript {
-        var script = CLIScript(turns: [[.startTurn, .wait(.release)], CLIScript.reply("Carried on")])
+        var script = CLIScript(turns: [[.startTurn, .wait(.release)], CLIScript.reply("Carried on"), CLIScript.reply("First done."), CLIScript.reply("Second done.")])
         script.deaf = viaStop
         return script
     }
@@ -1415,17 +1416,24 @@ class QueuedThroughRelaunch: ChatStoryline {
             Queue("first queued"),
             Queue("second queued"),
         ] + relaunch + [
-            Expect("no “Queued” left", found: { _ in QueuedMessage.captions().joined(separator: ", ") }) { _ in
-                QueuedMessage.captions().isEmpty
+            Expect("Kore holds them, in order, the composer empty", found: { story in
+                (try? story.activeChat()).map { "\($0.heldSends.map(\.text)) draft “\($0.draft)”" }
+            }) { story in
+                let chat = try story.activeChat()
+                return chat.draft.isEmpty && (Self.viaStop ? chat.heldSends.map(\.text) == ["first queued", "second queued"] : chat.queuedCount == 0)
             },
-            Expect("the queued text back in the composer", found: { $0.app.chat?.draft }) {
-                $0.app.chat?.draft == "first queued\nsecond queued"
+        ] + (Self.viaStop ? [
+            Expect("still shown queued", found: { _ in QueuedMessage.captions().joined(separator: ", ") }) { _ in QueuedMessage.captions().count == 2 },
+        ] : [
+            TurnFinished(4),
+            Expect.rows("Continue's answer first, then each queued message its own turn") { rows in
+                let texts = rows.map(\.text)
+                guard let carried = texts.firstIndex(of: "Carried on"), let first = texts.firstIndex(of: "first queued"),
+                    let second = texts.firstIndex(of: "second queued"), let done = texts.firstIndex(of: "Second done.")
+                else { return false }
+                return carried < first && first < second && second < done
             },
-        ] + (Self.viaStop ? [] : [
-            TurnFinished(2),
-            Expect.rows("only Continue sent, not the queued text") { rows in
-                rows.contains { $0.text == "Carried on" } && !rows.contains { $0.kind == "user" && $0.text.contains("queued") }
-            },
+            Expect("no “Queued” left", found: { _ in QueuedMessage.captions().joined(separator: ", ") }) { _ in QueuedMessage.captions().isEmpty },
         ])
     }
 }

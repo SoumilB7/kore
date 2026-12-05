@@ -4,7 +4,7 @@ import KoreLink
 import KoreUI
 import src
 
-/// Arsenal on a chat: its tab's CLI logo turns Arsenal's blue, and nothing else of the tab does
+/// Arsenal on a chat: its tab's CLI logo turns its tier's blue, and nothing else of the tab does
 /// (no corner marks); off, the logo keeps its own colours. Read off the window's picture at the
 /// tab's own frame. History's rows the same: the open chat's, a closed one's kept tier
 /// (`ArsenalMemory`), and none for a chat without it.
@@ -40,20 +40,15 @@ final class ArsenalLogoTint: ChatStoryline {
             }
         }
 
-        /// Pixels close to Arsenal's blue (#6AB1E7, allowing for antialiasing) in `rect` (window
-        /// base coordinates). Only `rect` is drawn: a PNG of the whole window at every read held
-        /// the main thread over 3 s in a large window, so the wait ran out on one stale read.
+        /// Pixels in one of Arsenal's tier blues (`ArsenalTierBlues.tiers`, allowing for
+        /// antialiasing) in `rect` (window base coordinates). Only `rect` is drawn: a PNG of the
+        /// whole window at every read held the main thread over 3 s in a large window, so the wait
+        /// ran out on one stale read.
         @MainActor static func blue(in rect: CGRect, _ story: StoryContext) -> Int? {
-            guard let frame = story.window?.contentView?.superview else { return nil }
-            let crop = frame.convert(rect, from: nil).intersection(frame.bounds)
-            guard !crop.isEmpty, let picture = frame.bitmapImageRepForCachingDisplay(in: crop) else { return nil }
-            frame.cacheDisplay(in: crop, to: picture)
             var n = 0
-            for py in 0..<picture.pixelsHigh {
-                for px in 0..<picture.pixelsWide {
-                    guard let c = picture.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
-                    if c.blueComponent > 0.5 && c.blueComponent - c.redComponent > 0.2 && c.greenComponent > c.redComponent { n += 1 }
-                }
+            for (_, rgb) in ArsenalTierBlues.tiers {
+                guard let near = ArsenalTierBlues.Tinted.near(rgb, in: rect, story) else { return nil }
+                n += near
             }
             return n
         }

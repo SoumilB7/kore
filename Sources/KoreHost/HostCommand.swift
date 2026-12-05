@@ -47,8 +47,8 @@ final class HostCommandClient: AgentCalls {
     let pass: String
 
     init(_ environment: [String: String]) throws(AgentFailure) {
-        guard let socket = environment["KORE_AGENT_SOCKET"], let chat = environment[KoreReach.chatVariable], let pass = environment["KORE_AGENT_PASS"], !pass.isEmpty
-        else { throw .unreachable }
+        guard let socket = environment["KORE_AGENT_SOCKET"], let chat = environment[KoreReach.chatVariable] else { throw .unreachable }
+        let pass = environment["KORE_AGENT_PASS"] ?? ""
         (self.socket, self.chat, self.pass) = (socket, chat, pass)
     }
 

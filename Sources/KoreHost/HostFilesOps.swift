@@ -70,6 +70,38 @@ extension HostFiles {
         return result
     }
 
+    /// `fs.usage`: a folder's Info (`FolderUsage`) in the home or a served one, counted here
+    /// (the box owns its own work; the Mac only asks and shows), its totals to `run` as it goes.
+    /// Links aren't followed and no other volume is entered (`DiskWalk`); it stops at the limit
+    /// ("at least") or at `fs.cancel`.
+    package func usage(id: String, path: String, run: UsageRun) -> FilesResult {
+        let place: (path: String, real: String)
+        switch self.place(path, .homeOrServed) {
+        case .failure(let refusal): return .refused(id, refusal.code, refusal.message)
+        case .success(let found): place = found
+        }
+        guard Self.look(place.real)?.kind == .dir else { return .refused(id, .goneFile, "Not a folder on this box.") }
+        guard let usage = FolderCounting.disk(place.real, limit: run.limit, every: run.every, cancelled: { run.cancelled }, progress: { run.said($0) }) else {
+            return .refused(id, .invalid, "Cancelled.")
+        }
+        var result = FilesResult(id: id, ok: true, path: place.path)
+        result.usage = usage
+        return result
+    }
+
+    /// `fs.work`: a folder's last work (`look`, the box's book and its chats' titles), in its home
+    /// or a served folder. None: ok, no `work`.
+    package func work(id: String, path: String, look: (String) -> LastWorkSeen?) -> FilesResult {
+        let place: (path: String, real: String)
+        switch self.place(path, .homeOrServed) {
+        case .failure(let refusal): return .refused(id, refusal.code, refusal.message)
+        case .success(let found): place = found
+        }
+        var result = FilesResult(id: id, ok: true, path: place.path)
+        result.work = look(place.path) ?? look(place.real)
+        return result
+    }
+
     /// `fs.find`: paths of files and links under a served folder, a walk that never follows a
     /// link; `more` past `LinkFsOps.findMax` paths or `findBytes` of them.
     package func find(id: String, path: String) -> FilesResult {
@@ -196,3 +228,40 @@ private typealias FileInfo = Glibc.stat
 #else
 private typealias FileInfo = Musl.stat
 #endif
+
+/// A folder Info count under way on the box (`fs.usage`): its totals to the client at most
+/// about four a second, and its stop (`fs.cancel`).
+package final class UsageRun: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    private var said = Date.distantPast
+    private let progress: (@Sendable (FolderUsage) -> Void)?
+    private let clock: @Sendable () -> Date
+    let limit: Int
+    /// Entries between two totals (`FolderCounting.every`).
+    let every: Int
+    /// Least time between two `fs.usage` events.
+    static let gap: TimeInterval = 0.25
+
+    package init(limit: Int = FolderCounting.limit, every: Int = FolderCounting.every, clock: @escaping @Sendable () -> Date = Date.init,
+                 progress: (@Sendable (FolderUsage) -> Void)? = nil) {
+        self.limit = limit
+        self.every = every
+        self.clock = clock
+        self.progress = progress
+    }
+
+    package var cancelled: Bool { lock.withLock { stopped } }
+
+    package func cancel() { lock.withLock { stopped = true } }
+
+    func said(_ usage: FolderUsage) {
+        let now = clock()
+        let due = lock.withLock { () -> Bool in
+            guard now.timeIntervalSince(said) >= Self.gap else { return false }
+            said = now
+            return true
+        }
+        if due { progress?(usage) }
+    }
+}

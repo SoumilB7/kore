@@ -52,7 +52,7 @@ private final class OpsBox: BoxFileSource {
 }
 
 /// Link 1.12 on the Mac: a box that says `fsOps2` is asked its verbs and no shell runs; an older
-/// box gets the `sh -c` over SSH as before. The SSH stand-in runs the command here and writes
+/// box is never sent a shell instead (it says it needs an update; Kore doesn't own the box). The SSH stand-in runs the command here and writes
 /// each call to a log.
 @Suite("box file verbs or the shell", .serialized)
 @MainActor
@@ -87,20 +87,19 @@ struct FsOpsFallbackTests {
 
     // MARK: Sync deletes
 
-    @Test func anOlderBoxDeletesByTheShell() async throws {
+    @Test func anOlderBoxIsNeverDeletedInByTheShell() async throws {
         let rig = try Rig()
         defer { rig.finish() }
         let box = OpsBox(fsOps2: false)
-        #expect(await HostSync.deleteOnBox(["src/b.txt"], in: rig.work.path, files: box, box: rig.ssh, low: false) == nil)
-        #expect(!rig.there("src/b.txt") && !rig.there("src") && rig.there("a.txt"))
-        #expect(rig.shellRuns > 0 && box.asked.isEmpty)
+        #expect(await HostSync.deleteOnBox(["src/b.txt"], in: rig.work.path, files: box) == BoxRequests.updateLine("box"))
+        #expect(rig.there("src/b.txt") && rig.shellRuns == 0 && box.asked.isEmpty)
     }
 
     @Test func aNewBoxIsAskedSyncApply() async throws {
         let rig = try Rig()
         defer { rig.finish() }
         let box = OpsBox(fsOps2: true)
-        #expect(await HostSync.deleteOnBox(["src/b.txt"], in: rig.work.path, files: box, box: rig.ssh, low: false) == nil)
+        #expect(await HostSync.deleteOnBox(["src/b.txt"], in: rig.work.path, files: box) == nil)
         #expect(box.asked == ["sync.apply \(rig.work.path) src/b.txt"])
         #expect(rig.shellRuns == 0 && rig.there("src/b.txt"))
     }
@@ -136,13 +135,13 @@ struct FsOpsFallbackTests {
 
     // MARK: Carries
 
-    @Test func anOlderBoxIsListedByFind() async throws {
+    @Test func anOlderBoxIsNeverListedByFind() async throws {
         let rig = try Rig()
         defer { rig.finish() }
         let box = OpsBox(fsOps2: false)
         let carry = CarryBox(alias: "box", files: box, ssh: rig.ssh)
-        #expect(await carry.listing(rig.work.path) == ["a.txt", "src/b.txt"])
-        #expect(rig.shellRuns == 1 && box.asked.isEmpty)
+        #expect(await carry.listing(rig.work.path) == nil)
+        #expect(rig.shellRuns == 0 && box.asked.isEmpty)
     }
 
     @Test func aNewBoxIsAskedFsFind() async throws {
@@ -155,15 +154,15 @@ struct FsOpsFallbackTests {
         #expect(rig.shellRuns == 0)
     }
 
-    @Test func anOlderBoxsLandingGoesByRmOverSSH() async throws {
+    @Test func anOlderBoxsLandingIsKeptNeverRmOverSSH() async throws {
         let rig = try Rig()
         defer { rig.finish() }
         let landing = rig.work.appendingPathComponent(".proj.kore-1a2b3c4d")
         try FileManager.default.createDirectory(at: landing, withIntermediateDirectories: true)
         let box = OpsBox(fsOps2: false)
-        await CarryBox(alias: "box", files: box, ssh: rig.ssh).removeLanding(landing.path) { false }
-        #expect(!FileManager.default.fileExists(atPath: landing.path))
-        #expect(rig.shellRuns == 1 && box.asked.isEmpty)
+        await CarryBox(alias: "box", files: box, ssh: rig.ssh).removeLanding(landing.path)
+        #expect(FileManager.default.fileExists(atPath: landing.path))
+        #expect(rig.shellRuns == 0 && box.asked.isEmpty)
     }
 
     @Test func aNewBoxsLandingGoesToItsTrash() async throws {
@@ -172,7 +171,7 @@ struct FsOpsFallbackTests {
         let landing = rig.work.appendingPathComponent(".proj.kore-1a2b3c4d")
         try FileManager.default.createDirectory(at: landing, withIntermediateDirectories: true)
         let box = OpsBox(fsOps2: true)
-        await CarryBox(alias: "box", files: box, ssh: rig.ssh).removeLanding(landing.path) { true }
+        await CarryBox(alias: "box", files: box, ssh: rig.ssh).removeLanding(landing.path)
         #expect(box.asked == ["fs.delete landing \(landing.path)"])
         #expect(rig.shellRuns == 0 && FileManager.default.fileExists(atPath: landing.path))
     }
@@ -192,8 +191,7 @@ struct FsOpsFallbackTests {
         let work = rig.folder.path
         try FileManager.default.createDirectory(atPath: work + "/src", withIntermediateDirectories: true)
         try Data("x".utf8).write(to: URL(fileURLWithPath: work + "/src/b.txt"))
-        let never = SyncBox.via("/usr/bin/false", alias: "box", base: nil)
-        #expect(await HostSync.deleteOnBox(["src/b.txt"], in: work, files: connection, box: never, low: false) == nil)
+        #expect(await HostSync.deleteOnBox(["src/b.txt"], in: work, files: connection) == nil)
         #expect(!FileManager.default.fileExists(atPath: work + "/src"))
     }
 }
@@ -205,10 +203,13 @@ struct FsOpsFallbackTests {
 struct SyncRsyncTimeoutTests {
     let box = SyncBox.via("/usr/bin/ssh", alias: "mybox", base: nil)
 
-    @Test func aLowPriorityRoundTimesOutOnBothEnds() {
+    /// The box sets its own processes' priority: a low round is low on this Mac only.
+    @Test func aLowPriorityRoundNicesNothingOnTheBox() {
         let argv = HostSync.rsyncArguments(box, low: true)
         #expect(argv.contains("--timeout=60"))
-        #expect(argv.contains("--rsync-path=nice -n 10 rsync --timeout=120"))
+        #expect(argv.contains("--rsync-path=rsync --timeout=120"))
+        #expect(!argv.joined(separator: " ").contains("nice"))
+        #expect(!box.shellArgv("true", []).joined(separator: " ").contains("nice"))
     }
 
     @Test func aRoundAtFullSpeedTimesOutOnBothEnds() {
@@ -219,6 +220,6 @@ struct SyncRsyncTimeoutTests {
 
     @Test func otherRsyncsKeepTheirOptions() {
         #expect(!box.rsyncOptions(false).contains { $0.hasPrefix("--rsync-path") })
-        #expect(box.rsyncOptions(true).last == "--rsync-path=nice -n 10 rsync")
+        #expect(!box.rsyncOptions(true).contains { $0.hasPrefix("--rsync-path") })
     }
 }

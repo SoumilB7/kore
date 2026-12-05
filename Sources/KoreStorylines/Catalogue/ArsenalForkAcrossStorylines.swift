@@ -44,7 +44,7 @@ final class ArsenalForkAcross: ChatStoryline {
             },
             SendTo("a", "Check the build number."), TurnsDone("a", 1),
             Do("a in \(codex ? "Full access" : "Auto")") { story in try AgentCast.of(story).chat("a").storySetMode(codex ? "fullAccess" : "auto") },
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             KoreAs(["fork", ".", "--at", "-1", "--\(other)"], a, "a point in it: refused", status: 1, says: "leave out at"),
             KoreAs(["fork", ".", "--\(other)"], a, "a forked into \(otherName)", expect: ["Forked it into \(otherName)."]),
             Expect("a \(otherName) tab in front: a's conversation, the divider; no freer than a, Arsenal off", timeout: .seconds(15)) { story in

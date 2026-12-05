@@ -197,6 +197,7 @@ fun stateWords(s: State, mac: String = "your Mac"): Pair<String, Int> = when (s)
         NodeMachine.AwayWhy.UNREACHABLE -> "● Not answering" to K.warn
         NodeMachine.AwayWhy.WAITING -> "● Waiting for $mac" to K.dim
         NodeMachine.AwayWhy.NET_OFF -> "● KoreNet is off" to K.dim
+        NodeMachine.AwayWhy.UNREADABLE -> "● Can't read its device list" to K.warn
     }
     is State.Denied -> (if (s.reason == "key-changed") "● Key changed · Pair again" else "● Not allowed") to K.err
     State.Removed -> "● Removed" to K.err
@@ -217,6 +218,7 @@ fun awayFact(why: NodeMachine.AwayWhy, name: String, mac: String, lastSeen: Long
         NodeMachine.AwayWhy.OFF -> "taken offline on $mac"
         NodeMachine.AwayWhy.WAITING -> "waiting for $mac"
         NodeMachine.AwayWhy.NET_OFF -> "KoreNet is off on $name"
+        NodeMachine.AwayWhy.UNREADABLE -> "can't read its device list"
     }
 }
 
@@ -230,8 +232,28 @@ fun awayLine(why: NodeMachine.AwayWhy, name: String, mac: String, lastSeen: Long
         NodeMachine.AwayWhy.OFF -> "$mac took this phone offline · Bring it online in Devices there" to false
         NodeMachine.AwayWhy.WAITING -> "Waiting for $mac" to true
         NodeMachine.AwayWhy.NET_OFF -> "KoreNet is off on $name" to true
+        NodeMachine.AwayWhy.UNREADABLE -> "$name can't read its device list" to true
     }
 }
+
+/**
+ * A Mac's key changed (a handover this phone took, or a box's word), said plainly for a day
+ * (R1-N1, N5-3): "MacBook's key changed at 14:05. If this wasn't you, remove it."
+ */
+fun keyChangedLine(name: String, at: Long?, now: Long = System.currentTimeMillis(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? {
+    if (at == null || now - at > 24 * 3600_000L || at > now + 60_000L) return null
+    val time = java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalTime()
+    return "$name's key changed at ${"%02d:%02d".format(time.hour, time.minute)}. If this wasn't you, remove it."
+}
+
+/**
+ * A box that only lets this phone read (its welcome's `stale` cap, 0.3.12): no owner Mac has
+ * reached it for 3 days. Removing a lost Mac (Settings) still goes through.
+ */
+fun staleLine(name: String, mac: String): String = "$name hasn't heard from $mac for 3 days · read only"
+
+/** Whether a box's live welcome says it only lets this phone read. */
+fun readOnly(welcome: JsonObject?): Boolean = "stale" in Offers.caps(welcome)
 
 /** What a device row offers when the device won't take this phone: tapping the row does it. */
 enum class RowAction {

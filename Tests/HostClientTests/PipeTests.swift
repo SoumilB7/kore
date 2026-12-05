@@ -26,6 +26,8 @@ final class PipeRig: @unchecked Sendable {
     var pipes: HostPipes
     /// Each pipe's ticket asked (`pipe.open`'s words), in order.
     let asked = Mutex<[[String]]>([])
+    /// The folders the box serves: its home (a copy with `--delete` lands only inside one).
+    var served: [String] { [home.path] }
 
     init(home: URL? = nil, pipes: HostPipes? = nil) throws {
         root = netScratch()
@@ -78,7 +80,7 @@ final class PipeRig: @unchecked Sendable {
         let broker = try PipeBroker(directory: root.appendingPathComponent("pipes")) { [self] words throws(PipeHandshake.Failure) in
             asked.withLock { $0.append(words) }
             let ticket: Data
-            switch pipes.open(argv: words, device: mac.device, served: []) {
+            switch pipes.open(argv: words, device: mac.device, served: served) {
             case .success(let value): ticket = value
             case .failure(let refusal): throw .closed(refusal.message)
             }
@@ -239,6 +241,15 @@ struct PipeTests {
         #expect(open(home.path + "/out/new").failureCode == .deniedPath)
         #expect(open(home.path + "/missing", sender: true).failureCode == .goneFile)
         #expect(open("--server").failureCode == .invalid)
+        // A receiver that deletes lands only inside a served folder: the home alone isn't one.
+        func deleting(_ path: String, served: [String]) -> Result<Data, HostPipes.Refusal> {
+            pipes.open(argv: ["rsync", "--server", "-r", "--delete", ".", path], device: me, served: served)
+        }
+        #expect(deleting(home.path + "/new/", served: []).failureCode == .deniedPath)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("proj"), withIntermediateDirectories: true)
+        let served = try deleting(home.path + "/proj/.landing/", served: [home.path + "/proj"]).get()
+        #expect(deleting(home.path + "/other/", served: [home.path + "/proj"]).failureCode == .deniedPath)
+        #expect(pipes.redeem(served, device: me) != nil)
         // Two at once, tickets included; a third waits for one to end.
         let second = try open(home.path + "/").get()
         #expect(open(home.path + "/").failureCode == .rateLimited)

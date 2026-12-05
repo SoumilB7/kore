@@ -51,6 +51,9 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// Link 1.6: its Arsenal tier as the Mac last said it (nil: off), kept so kore-host answers
     /// the chat's own calls by it while the Mac is away, and after a restart.
     package var arsenal: String?
+    /// The chat an Arsenal chat opened it from (a client's said one, or a box chat's), until the
+    /// owner takes it over: its Claude CLI's deletes and replaces ask the owner first (`HelperFileGuard`).
+    package var opener: ArsenalOpener?
     /// The "/" commands its CLI last listed: offered, and taken, while the CLI is asleep.
     package var commands: [SlashCommand]?
     /// Fast mode, Codex's Plan switch and "Allow commands in Plan" as last set: its next CLI
@@ -404,7 +407,10 @@ package final class HostChat {
         chat.copiedFrom = record.copied
         // Arsenal names it by its box chat id: the origins of the chats it makes, and its own.
         chat.hostKey = id
+        defer { HostResourceGuard.current?.track() }
         chat.arsenalOrigins = arsenalOrigins
+        // A helper's deletes ask the owner first, from its CLI's first command (`connect()`).
+        chat.opener = record.opener
         // Its name as kept (a rename, a fork's), before its CLI says one.
         if let title = record.title, !title.isEmpty { chat.adoptName(title) }
         chat.backendTap = { [weak self] event in
@@ -655,6 +661,8 @@ package final class HostChat {
     /// (`streamRow`), and its notices and network are the box's alone.
     private func own(_ event: ChatEvent) {
         switch event {
+        // The box's guard stopped this chat's command: the Mac shows the line and ⚠ on its tab.
+        case .notice(let text, _) where GuardLines.isStop(text): stream.add(event, by: nil)
         case .userMessage, .messageQueued, .notice, .connection, .earlierHistory, .replayed, .historyReplaced: return
         default: stream.add(event, by: nil)
         }
@@ -840,6 +848,21 @@ package final class HostChat {
         try? saveRecord()
     }
 
+    /// The chat an Arsenal chat opened it from, kept (nil: the owner took it over): its helper
+    /// record (`ArsenalHelpers`). The live chat's guard follows at once, its running CLI's too.
+    func setOpener(_ opener: ArsenalOpener?) {
+        guard opener != record.opener else { return }
+        record.opener = opener
+        try? saveRecord()
+        chat?.opener = opener
+    }
+
+    /// A helper (`ArsenalHelpers`), by its kept record, its CLI running or not.
+    var isHelper: Bool { ArsenalHelpers.isHelper(record.opener) }
+
+    /// A helper of the box chat `id`.
+    func isHelper(of id: String) -> Bool { ArsenalHelpers.isHelper(record.opener, of: id) }
+
     /// "Allow commands in Plan": the box's chat answers each permission while planning.
     func setPlanAllow(_ on: Bool) {
         record.planAllow = on
@@ -884,6 +907,10 @@ package final class HostChat {
         if let allow = settings.planAllow {
             record.planAllow = allow
             record.controls?.planAllow = allow
+        }
+        if let opener = settings.opener {
+            record.opener = opener
+            chat?.opener = opener
         }
         if let point = settings.autoCompact {
             record.autoCompact = point

@@ -43,7 +43,10 @@ extension HostFiles {
             ? folder + "/" + (LinkFiles.copyLanding(target.path) as NSString).lastPathComponent
             : folder + "/." + name + ".kore-" + String(UUID().uuidString.prefix(8)).lowercased()
         run.start(total: Self.tally(source.real).bytes)
-        guard Self.copyTree(source.real, temp, run: run, resume: resume) else {
+        // Each file opened from the served folder itself, a name at a time, as `fs.read` opens
+        // it: no folder above the source swapped for a link since it was checked leads out.
+        let names = beneath(source, .served) ?? (source.real, [])
+        guard Self.copyTree(source.real, temp, run: run, resume: resume, beneath: names) else {
             if !resume { try? FileManager.default.removeItem(atPath: temp) }
             if run.cancelled { return .refused(id, .invalid, "Cancelled.") }
             return .refused(id, .deniedPath, "Can't copy it there on this box.")
@@ -110,9 +113,12 @@ extension HostFiles {
     /// One entry copied, a folder with all in it: files with their mode and time, links as the
     /// same link. False at the first thing that can't be made. `resume`: what a copy before left
     /// is kept: its folders, and its files with the source's size and time (their bytes counted
-    /// on `run` as copied); anything else there is made again.
-    static func copyTree(_ from: String, _ to: String, run: CopyRun, resume: Bool = false) -> Bool {
+    /// on `run` as copied); anything else there is made again. `beneath`: `from` as names under
+    /// a folder (default: its own folder; `copy` gives the served folder), what a file is
+    /// opened through (`copyFile`).
+    static func copyTree(_ from: String, _ to: String, run: CopyRun, resume: Bool = false, beneath: (root: String, names: [String])? = nil) -> Bool {
         guard !run.cancelled else { return false }
+        let beneath = beneath ?? ((from as NSString).deletingLastPathComponent, [(from as NSString).lastPathComponent])
         guard let info = linkInfo(from) else { return false }
         let manager = FileManager.default
         let there = resume ? linkInfo(to) : nil
@@ -126,7 +132,9 @@ extension HostFiles {
                 guard FileCalls.mkdir(to, 0o700) == 0 else { return false }
             }
             guard let names = try? manager.contentsOfDirectory(atPath: from) else { return false }
-            for name in names where !copyTree(from + "/" + name, to + "/" + name, run: run, resume: resume) { return false }
+            for name in names where !copyTree(from + "/" + name, to + "/" + name, run: run, resume: resume, beneath: (beneath.root, beneath.names + [name])) {
+                return false
+            }
             _ = chmod(to, info.st_mode & 0o7777)
             return true
         case mode_t(S_IFREG):
@@ -137,7 +145,7 @@ extension HostFiles {
                 }
                 try? manager.removeItem(atPath: to)
             }
-            guard copyFile(from, to, run: run) else { return false }
+            guard copyFile(beneath.root, beneath.names, to, run: run) else { return false }
             _ = chmod(to, info.st_mode & 0o7777)
             let seconds = Double(millis(info)) / 1000
             try? manager.setAttributes([.modificationDate: Date(timeIntervalSince1970: seconds)], ofItemAtPath: to)
@@ -153,9 +161,12 @@ extension HostFiles {
     }
 
     /// A file's bytes, a MiB at a time (each counted on `run`, which can stop it between them).
-    static func copyFile(_ from: String, _ to: String, run: CopyRun) -> Bool {
-        guard let input = FileHandle(forReadingAtPath: from) else { return false }
-        defer { try? input.close() }
+    /// The file is `names` under `root`, opened a name at a time with no link followed and only
+    /// as a regular file (`FileBytes.descriptor(beneath:)`): one swapped for a link or a FIFO
+    /// since it was looked at is refused, never read.
+    static func copyFile(_ root: String, _ names: [String], _ to: String, run: CopyRun) -> Bool {
+        guard case .success(let (source, _)) = FileBytes.descriptor(beneath: root, names) else { return false }
+        let input = FileHandle(fileDescriptor: source, closeOnDealloc: true)
         let fd = open(to, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { return false }
         let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

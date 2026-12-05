@@ -1,10 +1,14 @@
+import AgentTools
 import Foundation
 
 /// A chat named on the command line: `.` (the caller's own), its id, a short id, or a part of its
 /// title only one chat has (a title equal to it wins over ones that only hold it).
 package enum AgentRefs {
-    /// A chat's short id: the first 8 of its id, as every list shows it.
-    package static func short(_ id: String) -> String { String(id.prefix(8)).lowercased() }
+    /// A chat's short id, as every list shows it (`ShortID`: a UUIDv7's random end, else its first 8).
+    package static func short(_ id: String) -> String { ShortID.of(id) }
+
+    /// The same, lengthened until no other id in `ids` has it.
+    package static func short(_ id: String, among ids: some Sequence<String>) -> String { ShortID.of(id, among: ids) }
 
     package enum Found: Equatable, Sendable {
         case chat(String)
@@ -20,7 +24,8 @@ package enum AgentRefs {
         let lower = ref.lowercased()
         guard !lower.isEmpty else { return .none }
         if let exact = chats.first(where: { $0.id.lowercased() == lower }) { return .chat(exact.id) }
-        let byId = lower.count >= 4 && lower.allSatisfy({ $0.isHexDigit || $0 == "-" }) ? chats.filter { $0.id.lowercased().hasPrefix(lower) } : []
+        let byId = lower.count >= 4 && lower.allSatisfy({ $0.isHexDigit || $0 == "-" })
+            ? chats.filter { $0.id.lowercased().hasPrefix(lower) || ShortID.names(lower, $0.id) } : []
         if byId.count == 1 { return .chat(byId[0].id) }
         let equal = chats.filter { $0.title.lowercased() == lower }
         if equal.count == 1 { return .chat(equal[0].id) }
@@ -44,14 +49,15 @@ package enum AgentRefs {
         case ambiguous([String])
     }
 
-    /// Its full id or its short id (`AgentReads.short`, the first 8), nothing else: duplicate
+    /// Its full id or its short id (`AgentReads.short`, or the first 8 an older Kore showed), nothing else: duplicate
     /// titles exist, so a title never names the chat, not even one only one chat has.
     package static func resolveID(_ ref: String, chats: [(id: String, title: String)]) -> IDFound {
         let lower = ref.trimmingCharacters(in: .whitespaces).lowercased()
         if lower == "." { return .itself }
         guard !lower.isEmpty else { return .none }
         if let exact = chats.first(where: { $0.id.lowercased() == lower }) { return .chat(exact.id) }
-        let short = chats.filter { $0.id.prefix(8).lowercased() == lower }
+        // Its short id, or the first 8 an older Kore showed: both `ShortID.names` it.
+        let short = lower.count >= ShortID.length ? chats.filter { ShortID.names(lower, $0.id) } : []
         if short.count == 1 { return .chat(short[0].id) }
         if short.count > 1 { return .ambiguous(short.map(\.id)) }
         let titled = chats.filter { $0.title.lowercased().contains(lower) }
@@ -67,19 +73,17 @@ package enum AgentRefs {
         case ambiguous([String])
     }
 
-    /// A past chat History lists, named as `kore open` names one, or by its title: its whole id, the
-    /// start of it (6 or more, as kore history shows 8) only one has, a title equal to `ref` only one
+    /// A past chat History lists, named as `kore open` names one, or by its title: its whole id, its
+    /// short id or the start of it (6 or more letters, `ShortID.names`) only one has, a title equal to `ref` only one
     /// has, else a part of a title only one has. Archived chats are named by their id alone. Two or
     /// more never name one: they come back to choose from.
     package static func resolvePast(_ ref: String, sessions: [(id: String, title: String, archived: Bool)]) -> PastFound {
         let lower = ref.trimmingCharacters(in: .whitespaces).lowercased()
         guard !lower.isEmpty, lower != "." else { return .none }
         if let exact = sessions.first(where: { $0.id.lowercased() == lower }) { return .session(exact.id) }
-        if lower.count >= 6 {
-            let byId = sessions.filter { $0.id.lowercased().hasPrefix(lower) }
-            if byId.count == 1 { return .session(byId[0].id) }
-            if byId.count > 1 { return .ambiguous(byId.map(\.id)) }
-        }
+        let byId = ShortID.matches(lower, in: sessions.map(\.id))
+        if byId.count == 1 { return .session(byId[0]) }
+        if byId.count > 1 { return .ambiguous(byId) }
         let listed = sessions.filter { !$0.archived }
         let equal = listed.filter { $0.title.lowercased() == lower }
         if equal.count == 1 { return .session(equal[0].id) }

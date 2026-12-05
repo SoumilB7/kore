@@ -57,6 +57,9 @@ package struct NetEnvironment: @unchecked Sendable {
     /// own notices, no poll), so KoreNet chooses again. Nil when there's no app to watch. The
     /// closure it gives back stops watching.
     package var watchRunning: @Sendable (_ changed: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)?
+    /// Kore's own `kore-tailnet` ended by itself (killed, crashed), with how it ended ("signal
+    /// 15"): `sidecar`'s program tells it here, and KoreNet starts it again.
+    package var sidecarExits: SidecarExits
 
     package init(
         installed: @escaping @Sendable () -> (TailnetChooser.Installed, (any Tailnet)?),
@@ -66,8 +69,10 @@ package struct NetEnvironment: @unchecked Sendable {
         watchApp: @escaping @Sendable (@escaping @Sendable () -> Void) -> (@Sendable () -> Void)? = { _ in nil },
         watchRunning: @escaping @Sendable (@escaping @Sendable () -> Void) -> (@Sendable () -> Void)? = { _ in nil },
         upgradeDialVia: (@Sendable (String, String, String, String) throws -> (fd: Int32, onClose: @Sendable () -> Void))? = nil,
-        hostOf: @escaping @Sendable (String) -> String? = { _ in nil }
+        hostOf: @escaping @Sendable (String) -> String? = { _ in nil },
+        sidecarExits: SidecarExits = SidecarExits()
     ) {
+        self.sidecarExits = sidecarExits
         self.upgradeDialVia = upgradeDialVia ?? { alias, grant, command, _ in try upgradeDial(alias, grant, command) }
         self.hostOf = hostOf
         self.installed = installed
@@ -85,9 +90,18 @@ package struct NetEnvironment: @unchecked Sendable {
     /// `kore-tailnet`: built without Go, or not a signed release): the hover's words.
     package static let noHelper = "This copy of Kore has no tailnet of its own"
 
+    /// Kept out of Time Machine: Kore's secrets (the identity key or its enclave blob, the
+    /// tailnet's state key) and the tailnet's own state.
+    package static func backupExcluded(support: URL) -> [URL] {
+        [FileSecrets.folder(support: support), support.appendingPathComponent("net/tailnet", isDirectory: true)]
+    }
+
     /// The Mac's own: LocalAPI discovery, `Contents/Helpers/kore-tailnet`, Kore's secrets files, ssh.
     package static func standard(defaults: UserDefaults = .standard) -> NetEnvironment {
         let support = NodeMigration.standardRoot()
+        // The identity, the tailnet's state key and its sealed state never go into a backup.
+        for folder in backupExcluded(support: support) { BackupExclusion.exclude(folder) }
+        let exits = SidecarExits()
         return NetEnvironment(
             installed: { installedTailscale(LocalAPIClient()) },
             sidecar: { key in
@@ -96,7 +110,8 @@ package struct NetEnvironment: @unchecked Sendable {
                 }
                 let sidecar = try NetSidecar.start(
                     helper: helper, folder: support.appendingPathComponent("net/tailnet", isDirectory: true), key: key,
-                    arguments: ["-hostname", NetSidecar.nodeName(ProcessInfo.processInfo.hostName)] + NetListener.helperArguments(NetListener.macPort))
+                    arguments: ["-hostname", NetSidecar.nodeName(ProcessInfo.processInfo.hostName)] + NetListener.helperArguments(NetListener.macPort),
+                    exited: { exits.fire($0) })
                 return (sidecar.tailnet, { sidecar.stop() })
             },
             secrets: FileSecrets(folder: FileSecrets.folder(support: support)), defaults: defaults, support: support,
@@ -105,7 +120,7 @@ package struct NetEnvironment: @unchecked Sendable {
             watchApp: { changed in AppWatch.start(LocalAPIDiscovery().appPath, changed: changed) },
             watchRunning: { changed in AppRunWatch.start(LocalAPIDiscovery().appPath ?? LocalAPIDiscovery.macApp, changed: changed) },
             upgradeDialVia: { alias, grant, command, host in try sshDial(alias, grant, command, host: host) },
-            hostOf: { SSHTransport.hostName(alias: $0) })
+            hostOf: { SSHTransport.hostName(alias: $0) }, sidecarExits: exits)
     }
 
     /// `ssh <alias> kore-host attach --as <grant> --proto 2` (to `host`, when given, in place of
@@ -141,16 +156,32 @@ extension NetEnvironment {
     }
 }
 
+extension TailnetEvent {
+    /// The tailnet said something of its own (not the bus failing).
+    var answers: Bool {
+        if case .error = self { return false }
+        return true
+    }
+}
+
 /// This Mac's identity, read from its file once, off the main actor, on first need.
 package final class NetIdentityBox: Sendable {
     private let held = Mutex<MacIdentity?>(nil)
 
     package init() {}
 
+    /// The identity read so far, if any (nothing is read).
+    package var current: MacIdentity? { held.withLock { $0 } }
+
     package func get(_ env: NetEnvironment) throws -> MacIdentity {
         try held.withLock { held in
             if let held { return held }
-            let made = try MacIdentity.loadOrCreate(secrets: env.secrets, defaults: env.defaults)
+            var made = try MacIdentity.loadOrCreate(secrets: env.secrets, defaults: env.defaults)
+            // Every device in the book took the enclave key (RC1): the old key goes, now, before
+            // this run gives anything out.
+            if made.handover != nil, let book = try? DeviceBook(url: env.support.appendingPathComponent("net/devices.json")).read() {
+                made = made.finished(peers: book.devices.map(\.id), secrets: env.secrets)
+            }
             held = made
             return made
         }
@@ -198,6 +229,10 @@ package final class KoreNetSwitch: NetRouter {
     @ObservationIgnored package private(set) var generation = 0
     @ObservationIgnored private var reading = false
     @ObservationIgnored private var readAgain = false
+    /// This Mac's tailnet didn't answer its last status read or a dial's (its helper gone, its
+    /// daemon down): no link moves to KoreNet until it answers again (0.3.11: a dead helper's last
+    /// status said Running, so a box's link left SSH for KoreNet every 30 s and came back).
+    @ObservationIgnored private var unanswered = false
     /// A join sheet's ears: what each box says on KoreNet, and how its enroll ended.
     @ObservationIgnored private var nodeWatchers: [String: @MainActor (NetNodeWire.Node) -> Void] = [:]
     @ObservationIgnored private var enrollWatchers: [String: @MainActor (Bool) -> Void] = [:]
@@ -280,6 +315,9 @@ package final class KoreNetSwitch: NetRouter {
         busRetry = 0
         holders = Set(connections().filter(\.inUse).map(\.alias))
         if global { HostConnection.net = self }
+        env.sidecarExits.listen { [weak self] how in
+            Task { @MainActor in self?.helperExited(how) }
+        }
         choose(env, generation, grace: 0)
     }
 
@@ -533,6 +571,15 @@ package final class KoreNetSwitch: NetRouter {
         } else {
             HostLog.note("korenet", "chose", "\(state)")
         }
+        // Its helper ended while this choice was made: it starts again, as any end does.
+        if exitedWhileChoosing {
+            exitedWhileChoosing = false
+            if state == .sidecar {
+                settled?("chose")
+                return helperExited("ended as it started")
+            }
+        }
+        if relaunching { relaunched() }
         readStatus()
         if !holders.isEmpty { holdBus() }
         if state.reaches {
@@ -815,6 +862,16 @@ package final class KoreNetSwitch: NetRouter {
     private func end() {
         graceCancel?()
         graceCancel = nil
+        env?.sidecarExits.listen(nil)
+        helperRestart?()
+        helperRestart = nil
+        helperSteadyCancel?()
+        helperSteadyCancel = nil
+        helperEnds = 0
+        relaunching = false
+        exitedWhileChoosing = false
+        if helperKeepsStopping { helperKeepsStopping = false }
+        unanswered = false
         let standby = stopStandby()
         if let standby { offMain { standby() } }
         watchApp(nil)
@@ -836,6 +893,111 @@ package final class KoreNetSwitch: NetRouter {
             offMain { stop() }
         }
         state = .off
+    }
+
+    // MARK: Kore's own helper ended by itself
+
+    /// Kore's own helper ended by itself (killed, crashed) while it carried this Mac: started
+    /// again after each of these, the last repeated for as long as KoreNet is on (2026-12-04: a
+    /// SIGTERM left the Mac off KoreNet until Kore restarted: no phone reached it, and box links
+    /// flapped SSH → KoreNet every 30 s). The steps start over once a start runs `helperSteady`.
+    nonisolated package static let helperRestartWaits: [TimeInterval] = [1, 2, 5, 10, 30]
+    nonisolated package static let helperSteady: TimeInterval = 60
+    /// Ends in a row (none `helperSteady` apart) from which Devices says it keeps stopping.
+    nonisolated package static let helperStopsShown = 3
+    package static let helperStopsLine = "KoreNet's helper keeps stopping"
+    /// Devices' line: the helper ended `helperStopsShown` times in a row.
+    package private(set) var helperKeepsStopping = false
+    @ObservationIgnored private var helperEnds = 0
+    @ObservationIgnored private var helperRestart: (() -> Void)?
+    @ObservationIgnored private var helperSteadyCancel: (() -> Void)?
+    /// A choice under way is a start after an end: how it went counts.
+    @ObservationIgnored private var relaunching = false
+    /// The helper ended while a choice was being made: the choice is acted on as an end.
+    @ObservationIgnored private var exitedWhileChoosing = false
+    /// Starts after an end (tests).
+    @ObservationIgnored package private(set) var helperRestarts = 0
+
+    private func helperExited(_ how: String) {
+        HostLog.note("korenet", "own tailnet helper ended", how)
+        guard on, env != nil else { return }
+        if state == .choosing { return exitedWhileChoosing = true }
+        guard state == .sidecar, stopSidecar != nil else { return }
+        helperSteadyCancel?()
+        helperSteadyCancel = nil
+        helperEnds += 1
+        if helperEnds >= Self.helperStopsShown, !helperKeepsStopping { helperKeepsStopping = true }
+        leaveHelper()
+        restartHelper(after: Self.helperRestartWaits[min(helperEnds - 1, Self.helperRestartWaits.count - 1)])
+    }
+
+    /// The Mac's node went with its helper: its bus, status and links go, and nothing moves a
+    /// link to KoreNet (`canDial`) until a helper runs again; links go over SSH meanwhile.
+    private func leaveHelper() {
+        generation += 1
+        bus?.cancel()
+        bus = nil
+        cancelBusRetry()
+        busRetry = 0
+        tailnet = nil
+        status = nil
+        if let stop = stopSidecar {
+            stopSidecar = nil
+            offMain { stop() }
+        }
+        relinkOnChoice = true
+        state = .choosing
+        settled?("helper ended")
+    }
+
+    private func restartHelper(after wait: TimeInterval) {
+        helperRestart?()
+        let mine = generation
+        HostLog.note("korenet", "own tailnet helper", "starting again in \(Int(wait))s")
+        helperRestart = schedule(wait) { [weak self] in
+            guard let self, self.generation == mine, self.on, let env = self.env else { return }
+            self.helperRestart = nil
+            self.helperRestarts += 1
+            self.relaunching = true
+            self.state = .choosing
+            self.choose(env, mine)
+        }
+    }
+
+    /// A start after an end chose: running, its ends start over once it has run a while; not
+    /// started (the helper refused), the next step.
+    private func relaunched() {
+        relaunching = false
+        if state == .sidecar {
+            let mine = generation
+            helperSteadyCancel = schedule(Self.helperSteady) { [weak self] in
+                guard let self, self.generation == mine, self.state == .sidecar else { return }
+                self.helperSteadyCancel = nil
+                self.helperEnds = 0
+                if self.helperKeepsStopping { self.helperKeepsStopping = false }
+            }
+        } else if case .unavailable = state {
+            helperEnds += 1
+            if helperEnds >= Self.helperStopsShown, !helperKeepsStopping { helperKeepsStopping = true }
+            restartHelper(after: Self.helperRestartWaits[min(helperEnds - 1, Self.helperRestartWaits.count - 1)])
+        }
+    }
+
+    /// Devices' Restart: its ends start over and the helper starts now (one that runs is stopped
+    /// and started afresh).
+    package func restartHelper() {
+        helperSteadyCancel?()
+        helperSteadyCancel = nil
+        helperEnds = 0
+        if helperKeepsStopping { helperKeepsStopping = false }
+        guard on, env != nil else { return }
+        HostLog.note("korenet", "own tailnet helper", "restart pressed")
+        if state == .sidecar, stopSidecar != nil {
+            leaveHelper()
+        } else if helperRestart == nil {
+            guard case .unavailable = state else { return }
+        }
+        restartHelper(after: 0)
     }
 
     // MARK: The IPN bus
@@ -956,7 +1118,9 @@ package final class KoreNetSwitch: NetRouter {
                         self.readStatus()
                     }
                 }
-                guard self.generation == mine, self.env != nil, let read else { return }
+                guard self.generation == mine, self.env != nil else { return }
+                guard let read else { return self.tailnetUnanswered() }
+                self.tailnetAnswered()
                 if read != self.status {
                     self.status = read
                     self.dialable()
@@ -971,7 +1135,23 @@ package final class KoreNetSwitch: NetRouter {
         }
     }
 
+    /// The tailnet didn't answer (a status read, a dial's): said once, and links stay on SSH.
+    package func tailnetUnanswered() {
+        guard !unanswered, env != nil else { return }
+        unanswered = true
+        HostLog.note("korenet", "tailnet not answering", "box links stay on SSH")
+    }
+
+    /// It answered again: links that wanted KoreNet may move.
+    private func tailnetAnswered() {
+        guard unanswered else { return }
+        unanswered = false
+        HostLog.note("korenet", "tailnet answers again", nil)
+        dialable()
+    }
+
     private func heard(_ said: TailnetEvent) {
+        if said.answers { tailnetAnswered() }
         let event = named(said)
         let before = status?.backendState
         note(event)
@@ -1284,7 +1464,7 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     package func canDial(_ connection: HostConnection) -> Bool {
-        guard state.reaches, tailnet != nil, let env, let entry = directory.entry(forKey: connection.alias), entry.enrolled else { return false }
+        guard state.reaches, tailnet != nil, !unanswered, let env, let entry = directory.entry(forKey: connection.alias), entry.enrolled else { return false }
         let book = book(env)
         let keys = boxKeys(entry, book: book)
         guard let status else { return !keys.isEmpty }
@@ -1311,7 +1491,14 @@ package final class KoreNetSwitch: NetRouter {
         return NetTransport(
             route: .tailnet,
             open: { [weak self] in
-                let status = try tailnet.status()
+                let status: TailnetStatus
+                do {
+                    status = try tailnet.status()
+                } catch {
+                    Task { @MainActor in self?.tailnetUnanswered() }
+                    throw error
+                }
+                Task { @MainActor in self?.tailnetAnswered() }
                 guard status.backendState == .running, let me = status.selfNode else { throw TailnetError.notRunning(status.backendState) }
                 // Every node it may be on, online first: the first that takes the connection. After
                 // the box's `restart`, every node it's known on at once, whatever the tailnet says.
@@ -1452,7 +1639,7 @@ package final class KoreNetSwitch: NetRouter {
                 book: book, server: server, service: "link")
             // Its key, said every time over SSH: a box that holds an older one for this Mac (kept
             // in the Keychain before 0.3.7) takes this one on the grant `attach` fills in (`rekey`).
-            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey)
+            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey, enclaveKey: MacIdentity.isEnclave(identity.signer))
             return NetTransport.Opened(fd: fd, setup: setup, onClose: onClose)
         }
     }
@@ -1504,6 +1691,57 @@ package final class KoreNetSwitch: NetRouter {
         settled?("rekey \(outcome)")
     }
 
+    /// A box's link is up, its welcome's caps in: this Mac's key handed over if it's due there.
+    package func ready(_ connection: HostConnection) {
+        // Up proving the enclave key it was tried with: that box has it (kept, on any route).
+        if let handover = identities.current?.handover, let device = directory.entry(forKey: connection.alias)?.device,
+           handover.trying(device), handover.waits(device)
+        {
+            handover.taken(by: device)
+        }
+        guard connection.route == .net, !handingOver.contains(ObjectIdentifier(connection)) else { return }
+        handingOver.insert(ObjectIdentifier(connection))
+        Task { @MainActor [weak self] in
+            await self?.handOver(connection)
+            self?.handingOver.remove(ObjectIdentifier(connection))
+        }
+    }
+
+    /// RC1: a box on KoreNet still holding this Mac's earlier file key is handed over to its
+    /// enclave key (`device.rekey`, both keys signing), and from then on proved to with it. A
+    /// kore-host too old to take it keeps the old key, and its row says to update it; a refusal
+    /// (this Mac's clock off) says why there.
+    private func handOver(_ connection: HostConnection) async {
+        guard let env, connection.route == .net, let device = directory.entry(forKey: connection.alias)?.device,
+              let handover = (try? identities.get(env))?.handover, handover.waits(device)
+        else { return connection.noteKey(nil) }
+        guard connection.caps.contains(RekeyWire.cap) else {
+            settled?("handover old")
+            return connection.noteKey(Self.oldHostKeyLine)
+        }
+        guard let ask = try? handover.ask(at: Date()) else { return }
+        guard let result = await connection.rekey(ask, taken: { handover.taken(by: device) }) else { return }
+        if result.ok {
+            connection.noteKey(nil)
+            HostLog.note(connection.alias, "korenet", "took this Mac's enclave key")
+        } else {
+            connection.noteKey(result.message ?? "refused this Mac's new key")
+            HostLog.note(connection.alias, "korenet", "refused this Mac's new key: \(result.message ?? "")")
+        }
+        settled?("handover \(result.ok ? "ok" : "refused")")
+    }
+
+    /// Another key took this Mac's place on a box (R1-N2).
+    package static func takenOverLine(_ box: String, mac: UUID?) -> String {
+        let remove = mac.map { "kore-host devices remove '\(DeviceRecord.code($0))'" } ?? "kore-host devices remove <this Mac>"
+        return "\(box) now trusts another key for this Mac. If this wasn't you, on \(box) run \(remove)"
+    }
+
+    /// A box whose kore-host doesn't take `device.rekey` (0.3.11 or older).
+    package static let oldHostKeyLine = "update kore-host to finish moving this Mac's key"
+    /// Links whose handover is under way (one at a time each).
+    @ObservationIgnored private var handingOver: Set<ObjectIdentifier> = []
+
     /// The box's stores move to `id`, and the node its link reached with them: known under both
     /// keys while they move, so a pipe (or a node going offline) finds it throughout.
     private func rekey(_ connection: HostConnection, to id: NodeID) async -> NodeMigration.Outcome {
@@ -1526,7 +1764,19 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     package func oldKeyOnNet(_ connection: HostConnection) -> String? {
-        guard let entry = directory.entry(forKey: connection.alias), entry.ssh == nil else { return nil }
+        guard let entry = directory.entry(forKey: connection.alias) else { return nil }
+        // Turned away on KoreNet while its handover still waits: the box may hold the enclave key
+        // already (set up again, its console), so the next proof is with it. Turned away with
+        // both (R1-N2): another key took this Mac's place there, said plainly, never retried.
+        if let env, let handover = identities.current?.handover ?? (try? identities.get(env))?.handover, handover.waits(entry.device) {
+            guard handover.trying(entry.device) else {
+                handover.tryNew(entry.device)
+                HostLog.note(connection.alias, "korenet", "refused this Mac's file key · trying its enclave key")
+                return nil
+            }
+            return Self.takenOverLine(NodeNames.name(connection.alias), mac: defaults.string(forKey: MacIdentity.deviceKey).flatMap(UUID.init(uuidString:)))
+        }
+        guard entry.ssh == nil else { return nil }
         let device = defaults.string(forKey: MacIdentity.deviceKey).flatMap(UUID.init(uuidString:))
         return Self.oldKeyLine(NodeNames.name(connection.alias), mac: device)
     }
@@ -1674,7 +1924,7 @@ package final class KoreNetSwitch: NetRouter {
             var setup = NetSession.Client(
                 local: NetLocal(device: identity.device, kind: .mac, nodeKey: Binding.Route.sshNodeKey, signer: identity.signer), route: .ssh,
                 peer: .ssh, book: book, server: node.device, service: "link")
-            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey)
+            setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey, enclaveKey: MacIdentity.isEnclave(identity.signer))
             return NetTransport.Opened(fd: fd, setup: setup, onClose: onClose)
         }
         try? transport.start()

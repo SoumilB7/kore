@@ -1,19 +1,19 @@
 import Foundation
 
 /// Own's commands: the chat `kore` runs in, changed as its composer would. Each takes `.` (or no
-/// chat) and the value: `kore model haiku`, `kore mode plan`, `kore fast on`.
+/// chat) and the value: `kore model haiku`, `kore mode plan`, `kore fast on`, `kore planallow on`.
 enum Own {
     typealias Object = AgentTools.Object
 
     /// What each takes after its name, for its usage line.
     static let usage = [
-        "rename": "<name>", "model": "<model>", "effort": "<level>", "fast": "on|off", "mode": "<mode>", "compact": "", "autocompact": "50|60|70|80|90|off", "options": "",
+        "rename": "<name>", "model": "<model>", "effort": "<level>", "fast": "on|off", "planallow": "on|off", "mode": "<mode>", "compact": "", "autocompact": "50|60|70|80|90|off", "options": "",
     ]
 
     static func fits(_ name: String, _ positional: [String]) -> Bool {
         switch name {
         case "compact", "options": positional.count <= 1
-        case "fast": (1...2).contains(positional.count) && ["on", "off"].contains(positional.last ?? "")
+        case "fast", "planallow": (1...2).contains(positional.count) && ["on", "off"].contains(positional.last ?? "")
         default: (1...2).contains(positional.count)
         }
     }
@@ -27,7 +27,7 @@ enum Own {
     static func set(_ name: String, _ client: any AgentCalls, _ o: Reads.Options) throws(AgentFailure) {
         let (chat, value) = split(o.positional, valued: name != "compact")
         var args: Object = ["chat": chat]
-        if name == "fast" { args["on"] = value == "on" } else if name == "autocompact" { args["point"] = value } else if let value { args["to"] = value }
+        if name == "fast" || name == "planallow" { args["on"] = value == "on" } else if name == "autocompact" { args["point"] = value } else if let value { args["to"] = value }
         let data = try client.run("chat.\(name)", args)
         if o.json { return Reads.printJSON(data) }
         Reads.say(Reads.str(data["message"]))

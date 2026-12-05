@@ -87,7 +87,7 @@ struct ChatSettingsCarryTests {
         let source = CopySource(end: .mac(folder), id: Self.session, provider: "claude", title: "Repos", settings: settings)
         let copied = try await m.copies.copy(source, to: b.end).get()
         let made = try #require(b.rig.host.chat(copied.chatId ?? ""))
-        // Off is a point of its own; Act device is this box's (it says so in its welcome).
+        // Off is a point of its own; Device is this box's (it says so in its welcome).
         #expect(made.record.autoCompact == 0 && made.record.fast == true && made.record.planAllow == true && made.arsenal == "device")
         #expect(made.record.modelId == "haiku" && made.record.effort == "high" && made.record.mode == "acceptEdits")
         #expect(made.record.draft == nil && made.record.account == nil && copied.notes.isEmpty)

@@ -94,11 +94,18 @@ class NodeClient(
     private val onDirectory: (List<Device>) -> Unit = {},
     machineRandom: kotlin.random.Random = kotlin.random.Random.Default,
     /**
-     * The phone's own log, for a Mac or box that asks (`logs.get`, 1.13): every node this phone
-     * links to is the owner's. Null: this client answers nothing. [onLogsAsked] runs once per ask.
+     * The phone's own log, for its Mac when it asks (`logs.get`, 1.13): a box asking gets nothing
+     * (0.3.12, LSX-6: one compromised box mustn't learn the phone's other devices). Null: this
+     * client answers nothing. [onLogsAsked] runs once per ask.
      */
     private val logs: (() -> String)? = null,
     private val onLogsAsked: () -> Unit = {},
+    /** Every device this phone's book holds now: a key handover's new key mustn't be another's. */
+    private val records: (() -> List<Device>)? = null,
+    /** A node said another device's key changed (its id, when in ms): kept for that device's line. */
+    private val onKeyChanged: (java.util.UUID, Long) -> Unit = { _, _ -> },
+    /** A Mac said `bye revoked`: the owner removed this phone there (0.3.12: with no other Mac, it leaves KoreNet). */
+    private val onRevoked: () -> Unit = {},
     /**
      * Back on screen ([resume]): how long until the node was heard again (ms), and on what: `same`
      * (the kept link answered), `new` (a new link, the old one dead) or `cold` (no link was kept).
@@ -260,6 +267,7 @@ class NodeClient(
                 session = null
                 parked = false
                 machine.on(NodeMachine.Event.Ended(event.reason), clock())
+                if (event.reason == "revoked" && deviceFlow.value.kind == dev.kore.link.trust.NodeKind.MAC) onRevoked()
             }
             is Internal.DialFailed -> {
                 dialing = null
@@ -651,7 +659,8 @@ class NodeClient(
     }
 
     /** An attachment's bytes (`variant` thumb or full) for a ref in [chatId]'s transcript; null when refused. */
-    suspend fun blobGet(chatId: String, ref: String, variant: String = "thumb"): ByteArray? {
+    /** At most [max] bytes: a device saying more is refused before any piece is kept past it. */
+    suspend fun blobGet(chatId: String, ref: String, variant: String = "thumb", max: Int = BLOB_MAX): ByteArray? {
         val out = java.io.ByteArrayOutputStream()
         while (true) {
             val link = session ?: return null
@@ -662,10 +671,13 @@ class NodeClient(
             link.send(Control.blobGet(id, chatId, ref, variant, out.size()).bytes())
             val m = withTimeoutOrNull(20_000) { answer.await() } ?: run { answer.cancel(); return null }
             if (m.str("t") != "blob.chunk") return null
+            val claimed = m["total"]?.jsonPrimitive?.intOrNull ?: 0
+            if (claimed > max) return null
             val data = Base64.getDecoder().decode(m.str("data") ?: "")
             if (data.isEmpty() && out.size() == 0 && (m["total"]?.jsonPrimitive?.intOrNull ?: 0) > 0) return null
             out.write(data)
             val total = m["total"]?.jsonPrimitive?.intOrNull ?: return null
+            if (total < 0 || total > max || out.size() > max) return null
             if (out.size() >= total || data.isEmpty()) return out.toByteArray()
         }
     }
@@ -748,7 +760,33 @@ class NodeClient(
      * `logs.get {id, offset}`: the piece of the log from `offset`, at most [LOG_PIECE] characters,
      * as `logs.chunk {id, offset, total, text}`. The first piece reads the log and says so on screen.
      */
+    /**
+     * A pinned Mac moving to a new identity key (RC1, `device.rekey`): taken only from that Mac,
+     * over this session it proved with the key this phone pinned, both keys signing; the record
+     * keeps the new key and the answer goes; the Mac, once it has kept that, ends the link with
+     * `bye rekeyed` and it's dialled again at once. Refused: the one line why.
+     */
+    private fun takeRekey(message: JsonObject) {
+        val node = deviceFlow.value
+        if (node.kind != dev.kore.link.trust.NodeKind.MAC) return
+        val link = session ?: return
+        val ask = dev.kore.link.trust.Rekey.Ask.fromJson(message) ?: return
+        val others = records?.invoke()?.filter { it.id != node.id }.orEmpty()
+        when (val verdict = dev.kore.link.trust.Rekey.check(ask, node.id, listOf(node) + others, clock() / 1000)) {
+            dev.kore.link.trust.Rekey.Verdict.Already -> link.send(Control.rekeyResult(ask.id, true).bytes())
+            dev.kore.link.trust.Rekey.Verdict.Swap -> {
+                // Marked an enclave key (the one handover it takes), and when, for its plain line (N5-3).
+                val next = node.copy(identityKey = ask.handover.newKey, enclaveKey = true, keyChangedAt = clock())
+                deviceFlow.value = next
+                onRecord(next)
+                link.send(Control.rekeyResult(ask.id, true).bytes())
+            }
+            is dev.kore.link.trust.Rekey.Verdict.Refused -> link.send(Control.rekeyResult(ask.id, false, verdict.why.line).bytes())
+        }
+    }
+
     private fun answerLogs(message: JsonObject) {
+        if (deviceFlow.value.kind != dev.kore.link.trust.NodeKind.MAC) return
         val read = logs ?: return
         val link = session ?: return
         val id = message.str("id")?.takeIf { it.length <= 64 } ?: return
@@ -774,6 +812,13 @@ class NodeClient(
                 welcomeFlow.value = JsonObject(w + ("policy" to JsonObject(policy)))
             }
             "logs.get" -> answerLogs(message)
+            dev.kore.link.trust.Rekey.ASK -> takeRekey(message)
+            // A box (or the Mac) says a Mac's key changed there: that Mac's row says so (R1-N1).
+            dev.kore.link.trust.Rekey.CHANGED -> {
+                val device = message.str("device")?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
+                val at = message.str("at")?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+                if (device != null && at != null && device != deviceFlow.value.id) onKeyChanged(device, at)
+            }
             "snapshot" -> {
                 endedSince.clear()
                 snapshotFlow.value = oneWindowEach(message)
@@ -800,6 +845,8 @@ class NodeClient(
     }
 
     companion object {
+        /** The most a `blob.get` brings: a Mac or box sends a file of at most 12 MB. */
+        const val BLOB_MAX = 12 * 1024 * 1024
         const val QUIET_MS = 15_000L
         /** Characters of the log per `logs.chunk`. */
         const val LOG_PIECE = 32 * 1024

@@ -41,6 +41,12 @@ struct FileAutoSaveTests {
             document = FileDocument(url: url, autoSave: setting)
             document.load()
         }
+        /// The fixture once its file is read (off the main actor).
+        static func ready(_ data: Data = Data("first\n".utf8)) async throws -> Fixture {
+            let fixture = try Fixture(data)
+            await fixture.document.pendingRead?.value
+            return fixture
+        }
         func edit(_ text: String) {
             document.storage.replaceCharacters(in: NSRange(location: 0, length: document.storage.length), with: text)
             document.edited()
@@ -74,7 +80,7 @@ struct FileAutoSaveTests {
     }
 
     @Test func onlyTheTrailingEditWritesAndThenNothingRemainsScheduled() async throws {
-        let f = try Fixture()
+        let f = try await Fixture.ready()
         defer { f.finish() }
         f.edit("one\n")
         try await until { f.delay.calls == 1 }
@@ -94,7 +100,7 @@ struct FileAutoSaveTests {
     /// save nor the disk event for the last one raises the changed-on-disk notice. A real change
     /// from outside with no edits still reloads in place.
     @Test func ownSavesNeverReadAsAChangeOnDisk() async throws {
-        let f = try Fixture(Data())
+        let f = try await Fixture.ready(Data())
         defer { f.finish() }
         func turn() { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         f.edit("# Black Eye")
@@ -122,12 +128,14 @@ struct FileAutoSaveTests {
         #expect(f.document.notice == nil && !f.document.isDirty)
         try Data("from outside\n".utf8).write(to: f.url)
         f.document.diskChanged()
+        // Read again off the main actor, then put in place.
+        await f.document.pendingRead?.value
         #expect(f.document.notice == nil && !f.document.isDirty)
         #expect(f.document.storage.string == "from outside\n")
     }
 
     @Test func undoAndDisablingCancelDelayedWritesButEnablingSchedulesDirtyFiles() async throws {
-        let f = try Fixture()
+        let f = try await Fixture.ready()
         defer { f.finish() }
         f.edit("new\n")
         try await until { f.delay.calls == 1 }
@@ -151,7 +159,7 @@ struct FileAutoSaveTests {
     }
 
     @Test func externalChangesCannotBeOverwrittenEvenWithTheSameStamp() async throws {
-        let f = try Fixture()
+        let f = try await Fixture.ready()
         defer { f.finish() }
         // A whole second, so setting it again later gives the very same stamp.
         let second = Date(timeIntervalSinceReferenceDate: floor(Date().timeIntervalSinceReferenceDate) - 60)
@@ -178,7 +186,7 @@ struct FileAutoSaveTests {
     }
 
     @Test func aDeletedFileIsNotResurrectedWithoutAUserSave() async throws {
-        let f = try Fixture()
+        let f = try await Fixture.ready()
         defer { f.finish() }
         f.edit("mine\n")
         try await until { f.delay.calls == 1 }
@@ -191,7 +199,7 @@ struct FileAutoSaveTests {
     }
 
     @Test func readOnlyFailuresRemainDirtyAndRetryOnlyOnAnotherEdit() async throws {
-        let f = try Fixture()
+        let f = try await Fixture.ready()
         defer { f.finish() }
         f.edit("mine\n")
         try await until { f.delay.calls == 1 }
@@ -214,7 +222,7 @@ struct FileAutoSaveTests {
     }
 
     @Test func closeDiscardMoveManualSaveAndFlushDoNotLeaveStaleWrites() async throws {
-        let f = try Fixture()
+        let f = try await Fixture.ready()
         defer { f.finish() }
         f.edit("discard\n")
         try await until { f.delay.calls == 1 }
@@ -242,7 +250,7 @@ struct FileAutoSaveTests {
     @Test func automaticSavePreservesEncodingBomAndLineEndings() async throws {
         for utf16 in [false, true] {
             let source = utf16 ? try #require("first\r\n".data(using: .utf16)) : Data([0xEF, 0xBB, 0xBF] + Array("first\r\n".utf8))
-            let f = try Fixture(source)
+            let f = try await Fixture.ready(source)
             f.edit("next\nline\n")
             try await until { f.delay.calls == 1 }
             f.delay.fire()
@@ -258,7 +266,7 @@ struct FileAutoSaveTests {
     }
 
     @Test func lineEndingChangeSavesWithoutTypingAndReloadCancelsEdits() async throws {
-        let f = try Fixture()
+        let f = try await Fixture.ready()
         defer { f.finish() }
         f.document.setLineEnding(.crlf)
         try await until { f.delay.calls == 1 }
@@ -267,8 +275,9 @@ struct FileAutoSaveTests {
         #expect(try f.read() == Data("first\r\n".utf8))
         f.edit("discard\n")
         try await until { f.delay.calls == 2 }
-        f.document.reloadInPlace()
+        let reload = f.document.reloadInPlace()
         f.delay.fire()
+        await reload.value
         try await Task.sleep(for: .milliseconds(10))
         #expect(f.document.storage.string == "first\n")
         #expect(try f.read() == Data("first\r\n".utf8))

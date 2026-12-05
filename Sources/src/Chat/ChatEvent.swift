@@ -91,6 +91,8 @@ package enum ChatEvent: Sendable {
     /// A stopped or finished agent runs again (Claude's SendMessage, a Codex follow-up): the
     /// same agent, in its place, running.
     case agentResumed(id: String)
+    /// How it started, learnt after its spawn (a Codex child's thread, read once).
+    case agentKind(id: String, AgentKind)
     /// One still running when the turn that spawned it ended runs on in the background (a Codex
     /// child thread; Claude says so at the spawn).
     case agentBackgrounded(id: String)
@@ -515,6 +517,12 @@ package struct SlashCommand: Identifiable, Hashable, Sendable, Codable {
 
 // MARK: - Sub-agents
 
+/// How a sub-agent starts: with the chat's whole conversation (a fork), or from its brief alone
+/// (fresh).
+package enum AgentKind: String, Sendable, Codable {
+    case fork, fresh
+}
+
 package struct AgentInfo: Sendable, Codable {
     package let id: String
     /// The agent whose tool call spawned it.
@@ -530,8 +538,13 @@ package struct AgentInfo: Sendable, Codable {
     /// Runs on after its spawning call returns (Claude `run_in_background`). A Codex child thread
     /// becomes one when it outlives its parent's turn (`agentBackgrounded`).
     package let background: Bool
+    /// Fork or fresh; nil while the CLI hasn't said (a Codex child before its thread is read: `agentKind`).
+    package var kind: AgentKind?
 
-    package init(id: String, parent: AgentID, toolId: String?, name: String, type: String?, model: String?, prompt: String?, background: Bool) {
+    package init(
+        id: String, parent: AgentID, toolId: String?, name: String, type: String?, model: String?, prompt: String?, background: Bool,
+        kind: AgentKind? = nil
+    ) {
         self.id = id
         self.parent = parent
         self.toolId = toolId
@@ -540,6 +553,7 @@ package struct AgentInfo: Sendable, Codable {
         self.model = model
         self.prompt = prompt
         self.background = background
+        self.kind = kind
     }
 }
 
@@ -655,7 +669,7 @@ package struct Approval: Identifiable, Sendable, Codable {
     package var allowNote: String? = nil
     /// A call Auto asks a person about (the CLI's safety check or classifier asking in place, a
     /// Codex review) or Claude stopped for (`ClaudeAutoStops`): Allow reads Run once; a person
-    /// runs it, or another chat's agent at Auto with Act unlimited or above (`arsenalRunAutoAsk`),
+    /// runs it, or another chat's agent at Auto with Window or above (`arsenalRunAutoAsk`),
     /// never a critical removal.
     package var autoStop = false
     /// Run once's follow-up (a Codex review's one retry): sent once the answer's in, when the chat
@@ -668,6 +682,8 @@ package struct Approval: Identifiable, Sendable, Codable {
     /// isn't a critical removal (`KoreAlwaysRule.critical`). Nil where it isn't a command.
     package var command: String? = nil
     package var cwd: String? = nil
+    /// A helper chat's delete or replace (`HelperFileGuard`): only the owner allows it, never an agent.
+    package var fileGuard = false
 
     package struct HeldSender: Equatable, Sendable, Codable {
         /// Its address (`uds:/tmp/cc-socks/<pid>.sock`) and name, as it gave them.
@@ -706,6 +722,7 @@ package struct Approval: Identifiable, Sendable, Codable {
         copy.retryMessage = retryMessage
         copy.command = command
         copy.cwd = cwd
+        copy.fileGuard = fileGuard
         if canAlwaysAllow { copy.alwaysAllowNote = note }
         return copy
     }
@@ -779,6 +796,8 @@ extension Approval {
     enum CodingKeys: String, CodingKey {
         case id, title, detail, body, canAlwaysAllow, questions, plan, changes, agent, signIn, alwaysAllowNote, tool, held,
             allowNote, autoStop, retryMessage, alwaysRule, command, cwd
+        // Its name on the wire and on disk from before it covered replacing too.
+        case fileGuard = "deleteGuard"
     }
 
     // Written by hand only so `autoStop` (0.3.3) is optional on the wire: an older box or phone
@@ -804,6 +823,7 @@ extension Approval {
         alwaysRule = try c.decodeIfPresent(String.self, forKey: .alwaysRule)
         command = try c.decodeIfPresent(String.self, forKey: .command)
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        fileGuard = try c.decodeIfPresent(Bool.self, forKey: .fileGuard) ?? false
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -827,5 +847,6 @@ extension Approval {
         try c.encodeIfPresent(alwaysRule, forKey: .alwaysRule)
         try c.encodeIfPresent(command, forKey: .command)
         try c.encodeIfPresent(cwd, forKey: .cwd)
+        if fileGuard { try c.encode(fileGuard, forKey: .fileGuard) }
     }
 }

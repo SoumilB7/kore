@@ -95,6 +95,8 @@ struct FakeSSH {
             #!/bin/sh
             [ "$1 $2 $3 $4 $5 $6 $7 $8 $9" = "-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3" ] || exit 99
             shift 9
+            [ "$1 $2 $3 $4" = "-o ForwardAgent=no -o ClearAllForwardings=yes" ] || exit 98
+            shift 4
             opts=""
             while [ "$1" != "--" ]; do opts="$opts $1"; shift; done
             shift
@@ -120,6 +122,8 @@ struct FakeSSH {
             #!/bin/sh
             [ "$1 $2 $3" = "-q -o BatchMode=yes" ] || exit 99
             shift 5
+            [ "$1 $2 $3 $4" = "-o ForwardAgent=no -o ClearAllForwardings=yes" ] || exit 98
+            shift 4
             opts=""
             while [ "$1" != "--" ]; do opts="$opts $1"; shift; done
             echo "scp$opts $3" >> '\(calls)'

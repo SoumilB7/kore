@@ -10,7 +10,7 @@ import src
 // timeline, or wakes an idle parent once, its reports one group. The record keeps both across
 // a restart.
 
-/// a's chat at a socket of this run's, Arsenal at Act unlimited, in a mode that opens chats of its CLI.
+/// a's chat at a socket of this run's, Arsenal at Workspace, in a mode that opens chats of its CLI.
 @MainActor
 private func messagesCast(_ story: StoryContext, directory: URL, codex: Bool) throws {
     let cast = AgentCast.of(story)
@@ -25,7 +25,7 @@ private func messagesCast(_ story: StoryContext, directory: URL, codex: Bool) th
 }
 
 @MainActor
-private func short(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+private func short(_ chat: Chat) -> String { chat.shortID }
 
 /// The open chat with that short id, in any window.
 @MainActor
@@ -91,7 +91,7 @@ final class ArsenalSenderTag: ChatStoryline {
             return b
         }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             Do("a's ask, its name before it, as agents write") { story in
                 said.name = Chat.senderName(try AgentCast.of(story).chat("a").title)
@@ -110,7 +110,7 @@ final class ArsenalSenderTag: ChatStoryline {
             }) { story in
                 let helper = try b(story)
                 let tags = helper.storySenderTags
-                return tags.count == 1 && tags[0].name == said.name && tags[0].shown == "Restore mybox now." && tags[0].text == said.text
+                return tags.count == 1 && tags[0].name == said.name && tags[0].shown == "Restore mybox now." && tags[0].text == HelperRule.applied(said.text)
                     && !helper.transcript.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Arsenal · sent by") }
             },
             Expect("a turn in the helper's rail; not one ↑ brings back", found: { story in
@@ -148,7 +148,7 @@ final class ArsenalReportBusy: ChatStoryline {
         let made = ArsenalTabGroups.Made()
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             SendTo("a", "work"),
             Expect("a working", timeout: .seconds(10)) { story in try a(story).isBusy },
@@ -216,7 +216,7 @@ final class ArsenalReportWake: ChatStoryline {
         let before = Before()
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(held("Timers are back on mybox and the restore check passed (3/3)."), for: provider),
             helper(made, "restore mybox"),
@@ -262,7 +262,7 @@ final class ArsenalReportColours: ChatStoryline {
         let card = Approval(id: "push", title: "Allow git push to origin/next-0.3.11?", detail: nil, body: "git push", canAlwaysAllow: false, questions: [])
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(CLIScript(turns: [[.startTurn, .wait(.release), .approval(card, allow: [.finishTurn(.completed)], deny: [.finishTurn(.completed)])]]), for: provider),
             helper(made, "push it"),
@@ -305,7 +305,7 @@ final class ArsenalTagsRestart: ChatStoryline {
         let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
         let shape = { (chat: Chat) in chat.storyReportChips.map { "\($0.short) \($0.outcome ?? "") wake=\($0.wake)" } }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             SendTo("a", "work"),
             Expect("a working", timeout: .seconds(10)) { story in try a(story).isBusy },
@@ -387,7 +387,7 @@ final class ArsenalReportBackground: ChatStoryline {
             return b
         }
         return super.steps() + [
-            Do("a's chat, at a socket of this run's, Arsenal at Act unlimited") { story in try messagesCast(story, directory: directory, codex: codex) },
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
             SendTo("a", "hello"), TurnsDone("a", 1),
             UseScript(Self.helperScript, for: provider),
             helper(made, "run the storylines"),
@@ -415,6 +415,184 @@ final class ArsenalReportBackground: ChatStoryline {
             MinuteWait(seconds: 4),
             Expect("still one: no second report after the grace") { story in try a(story).storyReportChips.count == 1 },
             Snapshot("background-reported"),
+        ]
+    }
+}
+
+/// A helper that stops on a card (the owner via Kore-main, 0.3.12): a hears "waiting on a card"
+/// once; the owner allows it, the helper finishes, and a hears that end too, with its last line.
+final class ArsenalReportAfterCard: ChatStoryline {
+    override class var tags: Set<Tag> { [.agentChannel, .gate] }
+    // a's first turn, and one for each report's wake.
+    override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted."), CLIScript.reply("Noted.")]) }
+
+    private static let card = Approval(id: "push", title: "Allow git push to origin/next-0.3.12?", detail: nil, body: "git push", canAlwaysAllow: false, questions: [])
+
+    /// The helper's turn: the card; allowed, it pushes and ends.
+    private static let helperScript = CLIScript(turns: [
+        [.startTurn, .approval(card, allow: Beat.answer("Pushed to origin/next-0.3.12.") + [.finishTurn(.completed)], deny: [.finishTurn(.interrupted)])],
+    ])
+
+    override func steps() -> [any Step] {
+        let directory = URL(fileURLWithPath: "/tmp/karac-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let codex = variant == .codex
+        let provider = codex ? "codex" : "claude"
+        let made = ArsenalTabGroups.Made()
+        let a = { (story: StoryContext) in try AgentCast.of(story).chat("a") }
+        let b = { (story: StoryContext) throws -> Chat in
+            guard let id = made.ids.first, let b = chat(story, id) else { throw StoryFailure.other("no helper") }
+            return b
+        }
+        let said = { (story: StoryContext) in (try? a(story).storyReportChips.map { "\($0.outcome ?? "")" }) ?? [] }
+        return super.steps() + [
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
+            SendTo("a", "hello"), TurnsDone("a", 1),
+            UseScript(Self.helperScript, for: provider),
+            helper(made, "push it"),
+            Expect("the helper waits on its card; a told once", timeout: .seconds(15), found: { story in said(story).joined(separator: ", ") }) { story in
+                try !b(story).approvals.pending.isEmpty && said(story) == ["waiting on a card"]
+            },
+            TurnsDone("a", 2),
+            MinuteWait(seconds: 1),
+            Expect("still once") { story in said(story) == ["waiting on a card"] },
+            Snapshot("card-told"),
+            Do("the owner allows the card") { story in
+                let helper = try b(story)
+                guard let card = helper.approvals.pending.first else { throw StoryFailure.other("no card") }
+                helper.answer(card, .allow)
+            },
+            TurnsDone("a", 3),
+            Expect("the end told too, with its last line", found: { story in said(story).joined(separator: ", ") }) { story in
+                let a = try a(story)
+                return said(story) == ["waiting on a card", "ended its turn"]
+                    && a.transcript.entries.contains { $0.sender?.chips.contains { $0.last == "Pushed to origin/next-0.3.12." } == true }
+            },
+            Snapshot("card-then-end"),
+        ]
+    }
+}
+
+/// Kore's queue (the owner, 2026-12-03): ⌘↩ while the chat works holds the message, shown queued;
+/// the tab closed mid-turn and reopened, the chat sends it as an ordinary message once it's idle.
+final class QueueKeyAcrossClose: ChatStoryline {
+    override class var tags: Set<Tag> { [.chat, .gate] }
+    override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready."), [.startTurn, .wait(.interrupt), .finishTurn(.interrupted)]]) }
+
+    override func steps() -> [any Step] {
+        let provider = variant == .codex ? "codex" : "claude"
+        let field = Locator.id(StoryID.Composer.field)
+        let text = "Then update the docs"
+        final class Kept: @unchecked Sendable { var first: Chat? }
+        let kept = Kept()
+        let shape = { (chat: Chat) in
+            "held \(chat.heldSends.map(\.text)) rows \(chat.transcript.log.queued.map(\.entry.text)) busy \(chat.isBusy) draft “\(chat.draft)”"
+        }
+        return super.steps() + [
+            Send("Write a sentence"), TurnFinished(1),
+            Send("Run the long job"),
+            Expect("its turn running", timeout: .seconds(10)) { try $0.activeChat().isBusy },
+            WaitForFocus(field),
+            TypeText(text),
+            Key(KeyChord(.returnKey, .command)),
+            Expect("held by Kore, shown queued, the composer empty", found: { story in (try? shape(story.activeChat())) ?? "" }) { story in
+                let chat = try story.activeChat()
+                kept.first = chat
+                return chat.heldSends.map(\.text) == [text] && chat.transcript.log.queued.map(\.entry.text) == [text] && chat.draft.isEmpty && chat.isBusy
+            },
+            Later(label: "its queued row") { story in
+                guard let row = try story.activeChat().transcript.log.queued.first else { throw StoryFailure.other("no queued row") }
+                return ExpectElement(.id(StoryID.Composer.queued(row.entry.id)))
+            },
+            Snapshot("queued"),
+            // Another tab keeps the window open; the chat's tab closes mid-turn.
+            Command(.newTab),
+            Command(.previousTab),
+            Expect("the chat's tab in front") { story in try story.activeChat() === kept.first },
+            Command(.closeTab),
+            // Its turn runs: the tab asks "Stop turn?" first; Stop closes it.
+            Later(label: "the close question's Stop") { story in
+                guard let tab = story.app.workspace?.activeTab else { throw StoryFailure.modelMissing("the tab") }
+                return Press(.id(StoryID.Tabs.tab(tab.id).part(.allow)))
+            },
+            Expect("the chat's tab closed", timeout: .seconds(10)) { story in
+                story.app.workspace?.tabs.contains { $0.chat === kept.first } == false
+            },
+            UseScript(CLIScript(turns: [CLIScript.reply("Docs updated.")]), for: provider),
+            Command(.reopenClosedTab),
+            Expect("reopened: it went as an ordinary message and was answered", timeout: .seconds(15), found: { story in
+                (try? story.activeChat()).map { shape($0) + " answer “\($0.transcript.entries.last { $0.kind == .answer }?.text ?? "")”" } ?? ""
+            }) { story in
+                let chat = try story.activeChat()
+                return chat !== kept.first && chat.heldCount == 0 && chat.transcript.log.queued.isEmpty && !chat.isBusy && chat.draft.isEmpty
+                    && chat.transcript.entries.contains { $0.kind == .user && $0.text == text }
+                    && chat.transcript.entries.last { $0.kind == .answer }?.text == "Docs updated."
+            },
+            Snapshot("sent-after-reopen"),
+        ]
+    }
+}
+
+/// A chat's two ways to send another (the owner, 2026-12-03): `kore_send` queues by default,
+/// Kore holding it until the helper's work ends; `when: now` goes into its running turn at once.
+/// The note goes first, as its CLI takes it; the queued job after the work has ended.
+final class ArsenalSendQueueOrNow: ChatStoryline {
+    override class var tags: Set<Tag> { [.agentChannel, .gate] }
+    override class var script: CLIScript {
+        CLIScript(turns: [CLIScript.reply("Ready."), CLIScript.reply("Noted."), CLIScript.reply("Noted."), CLIScript.reply("Noted.")])
+    }
+
+    override func steps() -> [any Step] {
+        let directory = URL(fileURLWithPath: "/tmp/kasq-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let codex = variant == .codex
+        let provider = codex ? "codex" : "claude"
+        let made = ArsenalTabGroups.Made()
+        let b = { (story: StoryContext) throws -> Chat in
+            guard let id = made.ids.first, let b = chat(story, id) else { throw StoryFailure.other("no helper") }
+            return b
+        }
+        let sent = { (chat: Chat) in chat.transcript.entries.filter { $0.kind == .user }.map { String($0.text.suffix(12)) } }
+        let send = { (id: Int, text: String, when: String?) in
+            ArsenalReach.call(id, "kore_send", #"{"chat":"\#(made.ids.first ?? "")","text":"\#(text)"\#(when.map { #","when":"\#($0)""# } ?? "")}"#)
+        }
+        return super.steps() + [
+            Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try messagesCast(story, directory: directory, codex: codex) },
+            SendTo("a", "hello"), TurnsDone("a", 1),
+            UseScript(
+                CLIScript(turns: [
+                    [.startTurn, .wait(.release)] + Beat.answer("First job done.") + [.finishTurn(.completed)],
+                    CLIScript.reply("Noted the note."), CLIScript.reply("Queued job done."),
+                ]), for: provider),
+            helper(made, "first job"),
+            Expect("the helper working", timeout: .seconds(15)) { story in try b(story).isBusy },
+            ArsenalTabGroups.MCP(what: "kore_send, queued by default", lines: { [send(2, "queued job", nil)] }) { replies, _ in
+                ArsenalTabGroups.data(replies[2])["message"] as? String == Chat.heldLine
+            },
+            Expect("Kore holds it, its CLI hasn't it", found: { story in (try? "\(b(story).heldSends.map(\.text)) sent \(sent(b(story)))") ?? "" }) { story in
+                try b(story).heldSends.map(\.text).last?.hasSuffix("queued job") == true && !sent(b(story)).contains { $0.hasSuffix("queued job") }
+            },
+            ArsenalTabGroups.MCP(what: "kore_send now", lines: { [send(3, "quick note", "now")] }) { replies, _ in
+                (ArsenalTabGroups.data(replies[3])["message"] as? String)?.hasPrefix("Sent into its running turn") == true
+            },
+            Expect("two queued rows, each with a's tag", timeout: .seconds(10), found: { story in
+                (try? b(story).transcript.log.queued.map { "\($0.entry.text.suffix(12)) · \($0.entry.sender?.name ?? "-")" }.joined(separator: ", ")) ?? ""
+            }) { story in
+                let rows = try b(story).transcript.log.queued
+                return rows.count == 2 && rows.allSatisfy { $0.entry.sender?.name == Chat.senderName(try! AgentCast.of(story).chat("a").title) }
+            },
+            Do("the helper's tab in front") { story in
+                guard let w = story.app.workspace, w.arsenalShow(try b(story)) else { throw StoryFailure.other("couldn't show the helper") }
+            },
+            Snapshot("queue-and-now"),
+            Do("the helper's first job ends") { story in try letGo([made.ids[0]], story) },
+            Expect("the note first, as its CLI took it; the queued job once the work ended", timeout: .seconds(20), found: { story in
+                (try? "\(sent(b(story))) held \(b(story).heldCount)") ?? ""
+            }) { story in
+                let helper = try b(story)
+                let order = sent(helper).suffix(2)
+                return order.count == 2 && order.first?.hasSuffix("quick note") == true && order.last?.hasSuffix("queued job") == true
+                    && helper.heldCount == 0 && !helper.isBusy && helper.transcript.entries.last { $0.kind == .answer }?.text == "Queued job done."
+            },
+            Snapshot("queue-sent"),
         ]
     }
 }

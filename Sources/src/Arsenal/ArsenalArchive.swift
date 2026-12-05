@@ -3,9 +3,6 @@ import Foundation
 /// A chat archived through Arsenal (the owner via Kore-main, 2026-12-01): its own agent's archive
 /// of it waits for its turn to end, as nothing is archived while it works.
 extension Chat {
-    package static let archiveLimitedLine = "Act limited archives only this chat and the tabs it opened; another chat needs Act unlimited."
-    package static let archiveOwnerLine = "This chat is the user's: archiving it needs Act unlimited."
-    package static let unarchiveLimitedLine = "Act limited puts back only the chats this chat archived; another needs Act unlimited."
     package static let archiveAtEndLine = "This chat is archived once this turn ends (not if anything in it would be lost then)."
     package static let archiveNothingLine = "It has no conversation yet, so History has nothing to archive: kore_close closes it."
     package static func archivedLine(_ title: String, short: String) -> String {
@@ -27,7 +24,7 @@ extension Chat {
         }
     }
 
-    /// Kept for Act limited's undo: the History ids this chat's agent archived (bounded).
+    /// Kept for its undo: the History ids this chat's agent archived (bounded).
     package func arsenalKeepArchived(_ id: String) {
         arsenalArchived.removeAll { $0 == id }
         arsenalArchived.append(id)

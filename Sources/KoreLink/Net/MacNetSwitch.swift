@@ -45,6 +45,7 @@ package enum MacNetSwitch {
         PlanSnapshotLog.appended.value = { snapshot in
             Task { @MainActor in
                 guard MacNet.shared != nil else { return }
+                // Queued: the ledger keeps it off main.
                 MacUsageLedger.shared.plan(snapshot)
             }
         }

@@ -330,7 +330,7 @@ func enroll(_ live: Live, _ admin: Admin) async -> Result<String, Why> {
         let bin = "~/.local/bin"
         let allowed = await admin.run("enroll", "allow this run's test Mac (korenet-live, pending since its dial) on the box", [
             "\(bin)/kore-host devices",
-            "\(bin)/kore-host devices allow \"$(\(bin)/kore-host devices | awk -F'\\t' '$1==\"pending\" && $3==\"korenet-live\" {print $2; exit}')\"",
+            "\(bin)/kore-host devices allow --owner \"$(\(bin)/kore-host devices | awk -F'\\t' '$1==\"pending\" && $3==\"korenet-live\" {print $2; exit}')\"",
             "echo devices=$(\(bin)/kore-host devices | grep -v '^pending' | grep -c korenet-live)",
         ])
         guard allowed.ok else { return .failure(Why(allowed.out)) }
@@ -351,7 +351,8 @@ func enroll(_ live: Live, _ admin: Admin) async -> Result<String, Why> {
     }
     let pinning = claim
     let finished = await Task.detached { () -> Result<Void, ClaimFailure> in
-        do { return NetClaim.finish(try made(), pinning) } catch { return .failure(.unreachable("\(error)")) }
+        // Allowed on the box already: its welcome comes before any claim, so no code is asked.
+        do { return NetClaim.finish(try made(), pinning, code: "") } catch { return .failure(.unreachable("\(error)")) }
     }.value
     if case .failure(let why) = finished { return .failure(Why("pin: \(why)")) }
     live.net.claimed(claim)

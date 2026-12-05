@@ -129,13 +129,10 @@ public enum FileRestore {
 
     public static func sha256(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 
-    /// The file's SHA-256 now; nil when there's no file (or no regular one) there.
+    /// The file's SHA-256 now, read a megabyte at a time (any size, never held whole); nil when
+    /// there's no file (or no regular one) there.
     public static func hash(_ path: String) -> String? {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue,
-            let data = FileManager.default.contents(atPath: path)
-        else { return nil }
-        return sha256(data)
+        FileBytes.sha256(URL(fileURLWithPath: path))
     }
 
     /// The path with its folder resolved (`/var/…` and `/private/var/…` are one file), the file's
@@ -467,7 +464,7 @@ struct FileRestoreWork {
     /// The file's content in the turn's start tree.
     static func blob(_ git: TurnFileRecord.Git, _ inRepo: String) async -> Data? {
         let root = URL(fileURLWithPath: git.root, isDirectory: true)
-        guard let ran = await Git.data(["cat-file", "blob", "\(git.tree):\(inRepo)"], in: root), ran.status == 0 else { return nil }
+        guard let ran = await Git.data(["cat-file", "blob", "\(git.tree):\(inRepo)"], in: root, max: FileCap.gitOutput), ran.status == 0 else { return nil }
         return ran.output
     }
 }
@@ -556,7 +553,12 @@ public enum ReverseDiff {
         var states: [String: PatchState] = [:]
         func now(_ path: String) -> PatchState {
             if let state = states[path] { return state }
-            return FileManager.default.contents(atPath: path).map { .content($0) } ?? .absent
+            // Past the copy limit it couldn't be kept anyway: it isn't read.
+            switch FileBytes.whole(URL(fileURLWithPath: path), cap: FileRestore.maxFile) {
+            case .success(let data): return .content(data)
+            case .failure(.missing): return .absent
+            case .failure: return .unknown
+            }
         }
         for change in changes.reversed() {
             guard let path = change["path"]?.string else { continue }

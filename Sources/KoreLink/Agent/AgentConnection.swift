@@ -140,7 +140,7 @@ final class AgentConnection: @unchecked Sendable {
         while !outbox.isEmpty {
             let n = outbox.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
             if n > 0 {
-                outbox.removeFirst(n)
+                outbox.dropFront(n)
                 continue
             }
             if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { return waitWritable() }

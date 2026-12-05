@@ -58,6 +58,7 @@ private struct SelectionRow: ViewModifier {
             content
                 .environment(\.selectionEntry, entry)
                 .overlay { SelectionHighlight(entry: entry, selection: selection) }
+                .overlay { FindHighlight(entry: entry, selection: selection) }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TranscriptSelection.space)) } action: {
                     selection.rowMoved(entry, $0)
                 }
@@ -111,6 +112,41 @@ private struct SelectionHighlight: View {
             Path { $0.addRects(rects) }
             .fill(color)
             .blendMode(.lighten)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A row's find matches (`TranscriptFind`), filled as the editor fills them, the current one
+/// stronger. Only rows with matches are told of a search (`FindRowMarks`).
+private struct FindHighlight: View {
+    let entry: UUID
+    let selection: TranscriptSelection
+
+    var body: some View {
+        // Closed, a row reads one flag and builds nothing more.
+        if let find = selection.find, find.isOpen {
+            FindFills(marks: find.marks(entry), entry: entry, selection: selection)
+        }
+    }
+}
+
+private struct FindFills: View {
+    let marks: FindRowMarks
+    let entry: UUID
+    let selection: TranscriptSelection
+
+    var body: some View {
+        let _ = marks.laidOut
+        if marks.ranges.isEmpty {
+            Color.clear.allowsHitTesting(false)
+        } else {
+            let (all, current) = selection.findRects(entry, marks.ranges, current: marks.current)
+            ZStack {
+                Path { $0.addRects(all) }.fill(Theme.Editor.findMatch)
+                Path { $0.addRects(current) }.fill(Theme.Editor.findCurrent)
+            }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }

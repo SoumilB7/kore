@@ -12,7 +12,7 @@ struct BackgroundPrompt: View {
     let provider: Provider
     var needsYou = false
     var size: CGFloat = Size.spinner
-    /// The chat's Arsenal tier: on, ">_" takes Arsenal's colour, as the logo does.
+    /// The chat's Arsenal tier: on, ">_" takes its tier's colour, as the logo does.
     var arsenal: ArsenalTier? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

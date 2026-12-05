@@ -45,6 +45,8 @@ package protocol ChatBackend: AnyObject {
     func setMode(_ id: String) async throws
     /// The owner moved the chat's ceiling (`ModeCeilings`); a box keeps its own chats'.
     func setModeCeiling(_ level: Int?)
+    /// The chat became a helper of another chat's, or the owner took it over (`BackendOptions.guardFiles`).
+    func setFileGuard(_ on: Bool) async
     /// A no-op for providers without a plan toggle.
     func setPlanMode(_ on: Bool) async
     func setModel(_ id: String) async throws
@@ -97,6 +99,10 @@ package protocol ChatBackend: AnyObject {
     /// The user's messages before what's shown, oldest first, without loading the conversation
     /// around them: the message scroller's dim marks.
     func earlierMessages() async -> [EarlierMessage]
+    /// `turns` user turns of the conversation before `cursor` (nil: before what the chat holds,
+    /// where `earlier()` reads next), read without moving where `earlier()` reads: find's search
+    /// of what isn't loaded, and the stretch of it find loads. Nil when there's none.
+    func history(before cursor: String?, turns: Int) async -> HistoryPage?
     /// Where earlier history would go on from if this message were the first one held, and the
     /// messages before there; nil when the history can't give back what's before it (not written
     /// yet, no CLI to ask), and the chat keeps it. Nothing changes until `unloaded(to:)`.
@@ -160,6 +166,12 @@ package struct BackendOptions {
     package var planMode = false
     /// The highest mode level it may launch in or carry on from its history in (`ModeCeilings`).
     package var modeCeiling: Int?
+    /// A chat an Arsenal chat opened (until the owner takes it over): what deletes files asks the
+    /// owner first, whatever the mode (`HelperFileGuard`).
+    package var guardFiles = false
+    /// Kore runs as root (a box's kore-host can): Claude refuses every bypass flag then, so its
+    /// chats launch without one and Full access isn't offered (`ClaudeBackend.setMode`).
+    package var bypassRefusedAsRoot = ClaudeSession.bypassRefusedAsRoot
     /// Launch on this model and effort instead of the CLI's defaults (a fork keeps the
     /// original's; the dev hook's cheap test models).
     package var model: String?
@@ -179,9 +191,16 @@ package struct BackendOptions {
     /// The MCP server that goes with the pass: nil for the Mac's own (`KoreReach.mac`); a box's
     /// chat gets kore-host's (`ChatServices.agentServer`).
     package var agentServer: KoreReach.Server?
+    /// The variables naming its chat to Kore's resource guard (`GuardOwner.chatVariable`): every
+    /// process the CLI starts inherits them, so the guard can end a runaway command and stop only
+    /// that chat's turn.
+    package var guardVariables: [String: String] = [:]
     /// Variables the CLI starts with, read at each start, so a relaunch takes a change
     /// (`Chat.launchEnvironment`).
     package var environment: (@MainActor () throws -> [String: String])?
+    /// The folder is restricted (`FolderTrust`), read at each start, so a relaunch takes a change:
+    /// Claude starts without the folder's project and local settings (`--setting-sources user`).
+    package var restricted: (@MainActor () -> Bool)?
     /// Where the plan's windows a turn reports go besides the log (the app's usage mark).
     package var planWindows: (@MainActor @Sendable (PlanSnapshot?) -> Void)?
     /// Its CLI is up, whatever started it (a send, or a call that needs it: an earlier page, a
@@ -264,6 +283,18 @@ package struct UnloadPoint: Sendable {
     }
 }
 
+/// A page of history read for find (`ChatBackend.history`): its events, oldest first, and the
+/// cursor of what comes before it (nil: it starts the conversation).
+package struct HistoryPage: Sendable {
+    package let events: [ChatEvent]
+    package let earlier: String?
+
+    package init(events: [ChatEvent], earlier: String?) {
+        self.events = events
+        self.earlier = earlier
+    }
+}
+
 package struct EarlierMessage: Equatable, Sendable, Codable {
     package let text: String
     /// How many turns `earlier(turns:)` has to go back to bring it in.
@@ -280,6 +311,7 @@ extension ChatBackend {
     package var peerAddress: String? { nil }
     package func earlier(turns: Int) async -> (events: [ChatEvent], more: Bool)? { await earlier() }
     package func earlierMessages() async -> [EarlierMessage] { [] }
+    package func history(before cursor: String?, turns: Int) async -> HistoryPage? { nil }
     package func unloadPoint(message id: String?, text: String) async -> UnloadPoint? { nil }
     package func unloaded(to earlier: String) {}
     package func restorePlan() async -> FileRestorePlan? { nil }
@@ -320,6 +352,7 @@ extension ChatBackend {
     /// For a backend whose chat's settings are this Mac's.
     package func keepAutoCompact(_ point: Int?) {}
     package func setModeCeiling(_ level: Int?) {}
+    package func setFileGuard(_ on: Bool) async {}
 
     package var keepsPlanAllow: Bool { false }
     package var tellsAnnouncedName: Bool { true }
@@ -473,7 +506,7 @@ package final class TurnFiles: @unchecked Sendable {
         return Task {
             let begin = await start?.value
             let changes: [FileChange]
-            if let begin, let end = await GitSnapshot.take(folder) {
+            if let begin, let end = await GitSnapshot.take(folder, after: begin) {
                 changes = await begin.changes(to: end)
             } else if let diff {
                 changes = UnifiedDiff.files(diff, root: folder)

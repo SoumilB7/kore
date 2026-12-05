@@ -74,10 +74,10 @@ final class ArsenalOwn: ChatStoryline {
             tier(.watch, "⌥⌘K"),
             KoreAs(["model", "verse"], a, "Read can't switch the model", status: 5, says: notCovered),
 
-            // Act limited, from the tiers popup: the chat's last tier from then on.
-            PickTier(role: "a", title: "Act limited"),
+            // Window, from the tiers popup: the chat's last tier from then on.
+            PickTier(role: "a", title: "Window"),
             tier(.own, "picked in the popup"),
-            KoreAs(["whoami"], a, "whoami says Act limited", expect: ["{a}", "· Act limited"]),
+            KoreAs(["whoami"], a, "whoami says Window", expect: ["{a}", "· Window"]),
             KoreAs(["options"], a, "the choices", expect: ["haiku · Haiku", "(haiku, verse)", "(low, medium, high)"]),
             KoreAs(["model", "verse"], a, "the model", expect: ["Model Verse."]),
             chat("the composer has it") { $0.storyModel == "verse" },
@@ -89,28 +89,38 @@ final class ArsenalOwn: ChatStoryline {
             chat("the tab has it") { $0.storyTitle == "Own test" },
             KoreAs(["compact"], a, "compact, idle", expect: ["Compacting."]),
 
-            // Only its own chat, and no name another open chat has; format characters dropped.
+            // No name another open chat has; format characters dropped.
             CastChat("b"),
-            KoreAs(["model", "{b}", "haiku"], a, "another chat", status: 5, says: "Act limited changes only this chat."),
+            // Another chat in its window: Window's too (the owner, 2026-12-04).
+            Expect("b on Haiku") { story in try AgentCast.of(story).chat("b").storyModel == "haiku" },
+            KoreAs(["model", "{b}", "verse"], a, "another chat in its window", expect: ["Model Verse."]),
+            Expect("b's composer has it") { story in try AgentCast.of(story).chat("b").storyModel == "verse" },
             KoreAs(["rename", "{b.title}"], a, "b's name", status: 1, says: "Another open chat is named that."),
             KoreAs(["rename", "Own\u{202E} test 2"], a, "a bidi override dropped", expect: ["Renamed."]),
             chat("the name without it") { $0.storyTitle == "Own test 2" },
 
-            // "Allow commands in Plan" on: Plan would approve commands by itself, so it's the user's.
+            // "Allow commands in Plan" on: Plan allows commands on Auto's rails, so it ranks like Auto:
+            // above Manual (the user's to give), under Codex's Full access (a lowering).
             Do("the user turns on Allow commands in Plan for a") { story in try AgentCast.of(story).chat("a").storySetPlanAllow(true) },
+        ] + (codex ? [
+            KoreAs(["mode", "plan"], a, "to Plan from Full access, though it allows commands", expect: ["Plan"]),
+            chat("planning") { $0.storyPlanning },
+            Do("the user leaves Plan") { story in try AgentCast.of(story).chat("a").setPlanMode(false) },
+        ] : [
             KoreAs(["mode", "plan"], a, "not to Plan while it allows commands", status: 1, says: "Allow commands in Plan"),
             chat("not planning") { !$0.storyPlanning },
+        ]) + [
             Do("and off again") { story in try AgentCast.of(story).chat("a").storySetPlanAllow(false) },
             KoreAs(["show", "{b}"], a, "still reads it") { status, _, _ in status == 0 },
 
-            // Back to Read: Act limited's commands go with it.
+            // Back to Read: Window's commands go with it.
             PickTier(role: "a", title: "Read"),
             tier(.watch, "Read again"),
             KoreAs(["effort", "low"], a, "Read again can't", status: 5, says: notCovered),
-            PickTier(role: "a", title: "Act limited"),
-            tier(.own, "Act limited again"),
+            PickTier(role: "a", title: "Window"),
+            tier(.own, "Window again"),
         ] + (codex ? [
-            // Codex: Act limited lowers the mode, and leaving Full access ends its access, after the answer.
+            // Codex: Window lowers the mode, and leaving Full access ends its access, after the answer.
             KoreAs(["mode", "approveForMe"], a, "lower, out of Full access", expect: ["Mode Approve for me.", "Kore access ends"]),
             chat("the mode is lower") { $0.mode == "approveForMe" },
             tier(nil, "out of Full access"),
@@ -127,7 +137,7 @@ final class ArsenalOwn: ChatStoryline {
             chat("the mode as it was") { $0.mode == "default" },
             KoreAs(["mode", "plan"], a, "lower, to Plan", expect: ["Mode Plan."]),
             chat("Plan") { $0.mode == "plan" },
-            KoreAs(["mode", "default"], a, "back up isn't Act limited's", status: 1, says: "Only you can raise a chat's mode."),
+            KoreAs(["mode", "default"], a, "back up isn't Window's", status: 1, says: "Only you can raise a chat's mode."),
         ])
     }
 }

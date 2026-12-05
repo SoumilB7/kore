@@ -161,6 +161,9 @@ class Mesh(private val app: KoreApp) {
      * The Mac a device's words name: a Mac itself, or for a box the Mac whose directory lists it
      * (its [Device.via]), else the first Mac (T-A1/T-A3: never Mac A for Mac B's box).
      */
+    /** When a Mac's key last changed, as this phone heard or took it (ms); null when never. */
+    fun keyChangedAt(id: UUID): Long? = book.get(id)?.keyChangedAt
+
     fun macFor(n: NodeClient): String {
         val d = n.device.value
         if (d.kind == NodeKind.MAC) return n.name
@@ -223,6 +226,9 @@ class Mesh(private val app: KoreApp) {
             have[d.id]?.also { if (it.device.value != d) it.recordChanged(d) } ?: NodeClient(
                 d, app.scope, standIn?.dialer ?: dialer, raiseSigner = raiseSigner,
                 onRecord = { book.put(it) },
+                records = { book.all() },
+                // A box told of a Mac's key change: that Mac's row says so (R1-N1).
+                onKeyChanged = { id, at -> book.get(id)?.takeIf { it.kind == NodeKind.MAC }?.let { book.put(it.copy(keyChangedAt = at)) } },
                 onDirectory = { records ->
                     book.applyDirectory(d.id, deviceId, records)
                     syncNodes()
@@ -238,6 +244,7 @@ class Mesh(private val app: KoreApp) {
                     app.log.info("logs", "node" to shortId(d.id), "kind" to "asked")
                     say("Kore asked for this phone's logs")
                 },
+                onRevoked = { app.scope.launch { revokedBy(d.id) } },
                 // Back on screen to the node heard again: on the kept link, a new one, or from cold.
                 onResumed = { ms, how -> app.log.info("resume", "node" to shortId(d.id), "ms" to ms, "kind" to how) },
             ).also { client ->
@@ -290,6 +297,43 @@ class Mesh(private val app: KoreApp) {
         a.runOnUiThread { dev.kore.phone.ui.Quiet.say(a, text) }
     }
 
+    /**
+     * A Mac removed this phone (`bye revoked`, 0.3.12). With no other Mac still keeping it, the phone
+     * leaves KoreNet as Leave does: its tailnet node signs out (the key dropped on the control
+     * plane, so the removed node can't knock any more), its keys, book and caches go; back to Join.
+     */
+    private fun revokedBy(mac: UUID) {
+        val others = nodesFlow.value.filter {
+            it.device.value.kind == NodeKind.MAC && it.id != mac && it.state.value != NodeMachine.State.Removed
+        }
+        if (others.isNotEmpty() || leaving?.isActive == true) return
+        app.log.info("join", "step" to "removed", "node" to shortId(mac))
+        say("Removed from KoreNet on your Mac · this phone left it")
+        join.cancel()
+        forgetAll()
+    }
+
+    /**
+     * A lost Mac removed from every box this phone reaches now (0.3.12): each box checks this
+     * phone's fingerprint (a raise of [REVOKE_MAC] naming the Mac), then drops the Mac and what it
+     * allowed, this phone excepted. One line says how many boxes took it.
+     */
+    fun removeLostMac(mac: UUID, name: String) {
+        app.scope.launch {
+            val boxes = nodesFlow.value.filter { it.device.value.kind == NodeKind.BOX && it.state.value == NodeMachine.State.Up }
+            if (boxes.isEmpty()) return@launch say("No box is reachable now · try again when one is")
+            var took = 0
+            for (box in boxes) {
+                val r = box.raise(mac.toString(), REVOKE_MAC)
+                val ok = r["ok"]?.toString() == "true"
+                app.log.info("revoke", "node" to shortId(box.id), "mac" to shortId(mac), "ok" to ok)
+                if (ok) took++
+            }
+            say(if (took == boxes.size) "$name removed from ${if (took == 1) boxes[0].name else "$took boxes"}"
+                else "$name removed from $took of ${boxes.size} boxes · try again for the rest")
+        }
+    }
+
     /** Forgets one device (a box that was removed, a Mac that revoked this phone). */
     fun forget(id: UUID) {
         book.remove(id)
@@ -338,6 +382,9 @@ class Mesh(private val app: KoreApp) {
     private fun hostname(): String = hostnameFor(Build.MODEL, installId)
 
     companion object {
+        /** A raise that removes a lost Mac at a box (`LinkRaiseWire.revokeMac`). */
+        const val REVOKE_MAC = "devices.revoke"
+
         /**
          * The phone's tailnet name, unique and stable per install: "kore-cph2381-7f3a". Two phones
          * of one model never share it, so Tailscale never adds "-1", and a "-1" never means "the

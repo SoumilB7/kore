@@ -56,7 +56,7 @@ extension AgentChannelTests {
                 AgentGrants.install()
                 #expect(!Arsenal.shared.allowed)
 
-                // The first run: the user turns a chat on (the switch with it) and picks Act unlimited.
+                // The first run: the user turns a chat on (the switch with it) and picks Workspace.
                 let chat = try Self.chat()
                 Arsenal.shared.flip(chat)
                 Arsenal.shared.choose(.drive, chat)

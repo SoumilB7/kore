@@ -303,28 +303,43 @@ enum ChatPasting {
     }
 
     /// A Mac chat's settings as a paste carries them: its tab's, else what Kore keeps for its
-    /// session (its auto-compact point, Plan's allow switch, its Arsenal tier, its draft). A box
-    /// chat's come from the box.
-    static func settings(of clip: ChatClipboard.Clip) -> ChatSettings? {
+    /// session (its auto-compact point, Plan's allow switch, its Arsenal tier, its draft) and what
+    /// its files say it last ran with. A box chat's come from the box.
+    static func settings(of clip: ChatClipboard.Clip) async -> ChatSettings? {
         guard case .mac(let folder) = clip.spot else { return nil }
         if let chat = Workspace.localTab(session: clip.id)?.1.chat { return ChatSettings(of: chat, draft: true) }
-        return kept(provider: clip.provider, session: clip.id, folder: folder)
+        return await kept(provider: clip.provider, session: clip.id, folder: folder, known: clip.known)
     }
 
-    /// What Kore keeps for a session of this Mac's whose tab is closed.
-    static func kept(provider: String, session: String, folder: String) -> ChatSettings {
+    /// What Kore keeps for a session of this Mac's whose tab is closed, with the model, effort
+    /// and mode its own files say it last ran with (as an open tab would say them). Kore's own
+    /// records are read first; the files on Kore's I/O queue, never the main actor.
+    static func kept(
+        provider: String, session: String, folder: String, known: String? = nil, env: [String: String] = ProcessInfo.processInfo.environment
+    ) async -> ChatSettings {
         var kept = ChatSettings()
         if let point = AutoCompactMemory.shared.point(chat: session) { kept.autoCompact = point ?? 0 }
         kept.planAllow = ModeMemory.shared.planAllow(chat: session)
         kept.modeCeiling = ModeCeilings.at(session)
         kept.arsenal = ArsenalMemory.tier(key: ArsenalMemory.key(cli: provider, session: session))?.rawValue
         kept.draft = Workspace.local(URL(fileURLWithPath: folder))?.keptDraft(cli: provider, session: session) ?? ""
+        let last = await FileBytes.off {
+            let found = SessionCopy.files(provider: provider, session: session, folder: folder, known: known, env: env)
+            return found.files.first.map { SessionSettings.last(provider: provider, file: found.root.appendingPathComponent($0)) } ?? SessionSettings()
+        }
+        let descriptor = Registry.provider(provider)
+        // The CLI writes the model it resolved ("claude-opus-5-5"): the picker's own id for it when listed.
+        kept.modelId = last.model.map { model in ArsenalModels.seen[provider]?.first { $0.resolved == model }?.id ?? model }
+        kept.effort = last.effort
+        // Its tab would reopen in it, under the chat's ceiling.
+        kept.mode = last.mode.map { mode in descriptor?.held(mode, under: kept.modeCeiling) ?? mode }
+        if descriptor?.planToggle != nil { kept.plan = last.plan }
         return kept
     }
 
     private static func run(_ plan: ChatPastePlan, _ clip: ChatClipboard.Clip, to target: ChatSpot, in workspace: Workspace, after: ChatTab?, transfer: UUID, stopper: Spawn) async {
         // Read before the source's tab closes (a cut stops it first).
-        let carried = settings(of: clip)
+        let carried = await settings(of: clip)
         // The boxes on each end, linked for the paste.
         let held = Held()
         defer { held.release() }

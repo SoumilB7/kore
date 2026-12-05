@@ -39,7 +39,7 @@ final class AgentCast: StoryFinishing {
     }
 
     func id(_ role: String) throws -> String { try chat(role).id.uuidString }
-    func short(_ role: String) throws -> String { String(try id(role).prefix(8)).lowercased() }
+    func short(_ role: String) throws -> String { ShortID.of(try id(role)) }
 
     /// `{a}` → chat a's short id, `{a.id}` → its id, `{a.title}` → its title, `{sock}` → the socket.
     func fill(_ text: String) throws -> String {
@@ -48,7 +48,7 @@ final class AgentCast: StoryFinishing {
         for (role, chat) in chats {
             out = out.replacingOccurrences(of: "{\(role).id}", with: chat.id.uuidString)
             out = out.replacingOccurrences(of: "{\(role).title}", with: chat.title)
-            out = out.replacingOccurrences(of: "{\(role)}", with: String(chat.id.uuidString.prefix(8)).lowercased())
+            out = out.replacingOccurrences(of: "{\(role)}", with: chat.shortID)
         }
         return out
     }
@@ -223,7 +223,7 @@ struct RawLines: Step {
             environment: helloExtra.map { ["RAW_HELLO_EXTRA": $0] } ?? [:])
         try await story.until("the raw client to finish", timeout: timeout) { run.status != nil }
         let objects = AgentJSON.objects(run.output)
-        guard try check(objects, cast) else { throw StoryFailure.expectation("\(what) (got: \(run.output.prefix(800)))") }
+        guard try check(objects, cast) else { throw StoryFailure.expectation("\(what) (got: \(run.output.prefix(400)) … \(run.output.suffix(800)))") }
     }
 }
 
@@ -648,7 +648,7 @@ final class AgentChannelAll: ChatStoryline {
 
             // 9. `kore mcp`.
             KoreAs(
-                ["mcp"], a, "9. initialize, every tool, each read tool once, Act unlimited's refused at Read",
+                ["mcp"], a, "9. initialize, every tool, each read tool once, Workspace's refused at Read",
                 input: [
                     #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
                     #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -685,7 +685,7 @@ final class AgentChannelAll: ChatStoryline {
                     && text(15)?["cards"] is [Any]
                     && text(16)?["sessions"] is [Any]
                     && AgentJSON.path(replies[17], "result", "isError") as? Bool == true
-                    && ((AgentJSON.path(replies[17], "result", "content") as? [[String: Any]])?.first?["text"] as? String ?? "").hasPrefix("This needs Arsenal's Act unlimited tier; this chat has Read.")
+                    && ((AgentJSON.path(replies[17], "result", "content") as? [[String: Any]])?.first?["text"] as? String ?? "").hasPrefix("This needs Arsenal's Workspace tier; this chat has Read.")
                     && AgentJSON.path(replies[18], "error", "code") as? Int == -32601
             },
             KoreAs(
@@ -828,7 +828,7 @@ final class AgentWhoamiLive: Storyline {
             Expect("the answer names this chat, watching", found: { story in
                 (story.app.chat?.rows ?? []).last?.text ?? "no answer"
             }) { story in
-                let short = String(try story.activeChat().id.uuidString.prefix(8)).lowercased()
+                let short = try story.activeChat().shortID
                 return (story.app.chat?.rows ?? []).contains { $0.kind != "user" && $0.text.contains("chat \(short)") && $0.text.contains("watch") }
             },
             Do("off again") { story in
@@ -875,13 +875,13 @@ final class AgentOwnLive: Storyline {
             },
             OpenFolder(), StartChat(),
         ] + codex + [
-            Do("Arsenal on, at Act limited, as the tiers popup picks it") { story in
+            Do("Arsenal on, at Window, as the tiers popup picks it") { story in
                 let chat = try story.activeChat()
                 AgentCast.of(story).chats["a"] = chat
                 Arsenal.shared.setAllowed(true)
                 Arsenal.shared.choose(.own, chat)
             },
-            Expect("Act limited, and the socket") { story in try story.activeChat().arsenal == .own && AgentChannel.current != nil },
+            Expect("Window, and the socket") { story in try story.activeChat().arsenal == .own && AgentChannel.current != nil },
             // The socket given in the command: a CLI's shell may not have Kore's environment, and
             // `kore` would otherwise find the owner's own Kore, which it refuses.
             Send("Run this exact shell command and reply with only its output, nothing else: export KORE_AGENT_SOCKET=\(directory.appendingPathComponent(AgentChannel.socketName).path); \(link) options; \(link) rename own-live"),
@@ -928,13 +928,13 @@ final class AgentDriveLive: Storyline {
             },
             OpenFolder(), StartChat(),
         ] + (codex ? [SetMode("fullAccess")] : []) + [
-            Do("Arsenal on, at Act unlimited, as the tiers popup picks it") { story in
+            Do("Arsenal on, at Workspace, as the tiers popup picks it") { story in
                 let chat = try story.activeChat()
                 AgentCast.of(story).chats["a"] = chat
                 Arsenal.shared.setAllowed(true)
                 Arsenal.shared.choose(.drive, chat)
             },
-            Expect("Act unlimited, and the socket") { story in try story.activeChat().arsenal == .drive && AgentChannel.current != nil },
+            Expect("Workspace, and the socket") { story in try story.activeChat().arsenal == .drive && AgentChannel.current != nil },
             Send("Run this exact shell command and reply with only its output, nothing else: export KORE_AGENT_SOCKET=\(directory.appendingPathComponent(AgentChannel.socketName).path); \(link) new --model \(model) '\(ask)'"),
             AllowUntilDone(),
             Expect("a new tab in front, Arsenal off, on \(model)", found: { story in try? story.activeChat().storyTitle }) { story in
@@ -1687,7 +1687,7 @@ final class AgentQuitPath: ChatStoryline {
             },
             Expect("the socket") { _ in AgentChannel.current != nil },
             Do("tell the script") { story in
-                let short = String(try story.activeChat().id.uuidString.prefix(8)).lowercased()
+                let short = try story.activeChat().shortID
                 try "\(getpid()) \(short)\n".write(to: directory.appendingPathComponent("ready"), atomically: true, encoding: .utf8)
             },
             EndOnceFollowed(directory: directory, quits: quits),

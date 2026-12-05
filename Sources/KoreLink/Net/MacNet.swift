@@ -38,6 +38,8 @@ package protocol BoxDevicesLink: AnyObject {
     var boxPeer: NetPeer? { get }
     /// Up, and the box says it takes a merging `devices.set`.
     var takesMerge: Bool { get }
+    /// …with a rev it checks, `removed`, and vouches (`DevicesWire.vouchCap`, 0.3.12).
+    var takesVouch: Bool { get }
     /// Which dial the link is on: an answer is awaited only on the dial its push went out on.
     var dialNumber: Int { get }
     func post(_ payload: Data) -> Bool
@@ -46,6 +48,11 @@ package protocol BoxDevicesLink: AnyObject {
 extension HostConnection: BoxDevicesLink {
     package var boxPeer: NetPeer? { netPeer }
     package var takesMerge: Bool { isOnline && caps.contains(DevicesWire.mergeCap) }
+    package var takesVouch: Bool { takesMerge && caps.contains(DevicesWire.vouchCap) }
+}
+
+extension BoxDevicesLink {
+    package var takesVouch: Bool { false }
 }
 
 /// Audit lines (phase 18 §1 "Audit"): `audit <event>` in hosts.log, ids and kinds only, never content.
@@ -122,7 +129,7 @@ package final class MacNet {
         var addUntil: Date?
         var ownUser: Int64?
         var selfNode: TailnetStatus.SelfNode?
-        var identity: (device: UUID, key: Data)?
+        var identity: (device: UUID, key: Data, enclave: Bool)?
         var macName = "Mac"
         var handshakes = 0
         /// How long a held stranger waits (a little past its card).
@@ -172,6 +179,12 @@ package final class MacNet {
     package var boxLinks: @MainActor () -> [any BoxDevicesLink] = { HostConnection.held }
     /// Pushes sent and not answered yet, by the set's id.
     private var sent: [String: Sent] = [:]
+    /// When each `devices.vouch` box last took a push from here: one goes again after
+    /// `vouchEvery`, so the box never goes stale (`DeviceBook.vouchFor`) while this Mac reaches it.
+    private var vouched: [UUID: Date] = [:]
+    package static var vouchEvery: TimeInterval = 6 * 3600
+    /// The hourly look that keeps linked boxes vouched for; armed by the first catch-up.
+    private var vouchTimer: (() -> Void)?
 
     private struct Sent {
         var box: UUID
@@ -398,7 +411,7 @@ package final class MacNet {
                 $0.selfNode = status.selfNode
                 $0.ownUser = status.selfNode?.owner
             }
-            if let identity { $0.identity = (identity.device, identity.signer.publicKey) }
+            if let identity { $0.identity = (identity.device, identity.signer.publicKey, Self.isEnclave(identity.signer)) }
         }
         if let identity { signer = identity.signer }
         if let problem = found.problem {
@@ -801,7 +814,7 @@ package final class MacNet {
                 self.learning = false
                 guard let identity, self.device == nil else { return }
                 self.signer = identity.signer
-                self.shared.withLock { $0.identity = (identity.device, identity.signer.publicKey) }
+                self.shared.withLock { $0.identity = (identity.device, identity.signer.publicKey, Self.isEnclave(identity.signer)) }
                 self.identityLearned()
             }
         }
@@ -857,9 +870,11 @@ package final class MacNet {
     nonisolated static func directory(state: Shared, book: DeviceBook) -> [DeviceRecord]? {
         guard let identity = state.identity, let me = state.selfNode else { return nil }
         let tagged = !(me.tags ?? []).isEmpty
-        let mac = DeviceRecord(
+        var mac = DeviceRecord(
             id: identity.device, name: state.macName, kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: identity.key,
             nodeKeys: [me.publicKey], userId: tagged ? nil : me.userID, tags: me.tags ?? [], fqdn: me.dnsName, added: Date(timeIntervalSince1970: 0))
+        // A phone pinning an enclave key never takes a handover from it (R1-N1).
+        mac.enclaveKey = identity.enclave
         var out = [mac]
         // A paused box stays in the directory with `paused` (A7): phones list it "taken offline" and
         // don't dial it, rather than the row vanishing with no word.
@@ -878,11 +893,19 @@ package final class MacNet {
         switch event {
         case .held(let record):
             NetAudit.line("enroll", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "node": connection.whois.node.key])
+            // A name that reads like another device's, or hides characters: no card (LS1-4).
+            if let why = refusesName(record.name, id: record.id) {
+                NetAudit.line("deny", ["device": record.id.uuidString.lowercased(), "reason": "name"])
+                if !refusals.contains(where: { $0.name == record.name }) { refusals.append(DeviceRefusal(name: record.name, why: why)) }
+                Devices.shared.changed()
+                return connection.admit(nil, reason: NetControl.Reason.refused)
+            }
             let node = Self.shortName(connection.whois.node.name)
             let login = connection.whois.user.loginName
             let info = record.kind == .mac
-                ? DeviceCardInfo.mac(name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen)
-                : DeviceCardInfo.phone(name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen)
+                ? DeviceCardInfo.mac(name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen, key: record.identityKey)
+                : DeviceCardInfo.phone(
+                    name: record.name, node: node, address: connection.remote, login: login, firstSeen: connection.firstSeen, key: record.identityKey)
             // This Mac paired with it meanwhile (its own knock was Allowed there): no second card.
             if record.kind == .mac, let pinned = pairedMacs().first(where: { $0.id == record.id }) {
                 return pinned.identityKey == record.identityKey ? connection.admit(pinned) : connection.admit(nil, reason: NetControl.Reason.unknown)
@@ -1041,7 +1064,15 @@ package final class MacNet {
         } else {
             phone.begin(cursors: nil)
         }
+        phone.offerRekey()
     }
+
+    /// Whether this Mac proves itself with its Secure Enclave key: not a file key, and not mid
+    /// handover (where what it gives out is still the file key).
+    nonisolated static func isEnclave(_ signer: any IdentitySigner) -> Bool { MacIdentity.isEnclave(signer) }
+
+    /// This Mac's key handover under way (RC1): its signer, while some device holds the old key.
+    package var keyHandover: MacKeyHandover? { signer as? MacKeyHandover }
 
     /// Paired from this side: another Mac's Allow card took this Mac's knock, and its record is
     /// pinned here. That Mac's own knock, waiting here for a card, is welcomed as it is now (one
@@ -1183,21 +1214,67 @@ package final class MacNet {
         for link in boxLinks() { catchUp(link) }
     }
 
+    private func armVouch() {
+        guard vouchTimer == nil else { return }
+        vouchTimer = schedule(min(3600, Self.vouchEvery)) { [weak self] in
+            self?.vouchTimer = nil
+            self?.catchUpBoxes()
+            self?.armVouch()
+        }
+    }
+
+    /// The devices removed here lately (`DeviceBook.remove(_:noting:)`), newest last.
+    func removals() -> [Removal] {
+        let now = clock()
+        return ((try? host.book.read().removed) ?? []).filter { now.timeIntervalSince($0.at) <= Removal.keptFor }
+    }
+
+    /// Whether `entry`'s box has taken `removal`: a push from here at or past its rev (a Mac's
+    /// only by a box that takes `removed`).
+    nonisolated static func told(_ entry: NodeDirectory.Entry, _ removal: Removal, by me: UUID) -> Bool {
+        guard let pushed = entry.pushed, pushed.by == me, pushed.bookRev >= removal.rev else { return false }
+        return removal.kind != .mac || pushed.vouch == true
+    }
+
+    /// Devices' lines for removals some enrolled box hasn't taken: "Pixel 9 removed · mybox not
+    /// told yet", or "· mybox needs an update to take it" (an older kore-host can't remove a Mac).
+    package func untold() -> [String] {
+        guard let me = device else { return [] }
+        let boxes = host.directory.all.values.filter { $0.enrolled }.sorted { $0.name < $1.name }
+        return removals().compactMap { removal in
+            let behind = boxes.filter { !Self.told($0, removal, by: me) }
+            guard !behind.isEmpty else { return nil }
+            let old = behind.filter { removal.kind == .mac && $0.pushed?.by == me && $0.pushed?.vouch != true && ($0.pushed?.bookRev ?? 0) >= removal.rev }
+            let waiting = behind.filter { b in !old.contains { $0.device == b.device } }
+            var parts: [String] = []
+            if !waiting.isEmpty { parts.append(waiting.map(\.name).joined(separator: ", ") + " not told yet") }
+            if !old.isEmpty { parts.append(old.map(\.name).joined(separator: ", ") + " needs an update to take it") }
+            return "\(removal.name) removed · " + parts.joined(separator: " · ")
+        }
+    }
+
     /// A box link came up (any route): it gets the records this Mac issued when it owes them
     /// (`owes`), at most once per link-up. Nothing polls: the next link-up looks again.
     package func catchUp(_ link: any BoxDevicesLink) {
         guard link.takesMerge, let peer = link.boxPeer, let (records, rev, me) = issued() else { return }
+        armVouch()
         let box = peer.record.id
+        let vouch = link.takesVouch
         let last = host.directory.all[box.uuidString.lowercased()]?.pushed
         // Pushes to this box on a dial that's gone will never be answered.
         sent = sent.filter { $0.value.box != box || $0.value.dial == link.dialNumber }
         // A push on this very link that carries this rev is on its way: nothing more.
         if sent.values.contains(where: { $0.box == box && $0.pushed.by == me && $0.pushed.bookRev == rev }) { return }
-        guard Self.owes(last, by: me, bookRev: rev, boxRev: peer.devicesRev) else { return }
-        let set = DevicesWire.Set(id: UUID().uuidString, rev: 0, records: records, merge: true)
+        // A vouch box hears again once its last push from here is `vouchEvery` old, or what it
+        // took was before it could take `removed`.
+        let due = vouch && (last?.vouch != true || vouched[box].map { clock().timeIntervalSince($0) >= Self.vouchEvery } ?? true)
+        guard Self.owes(last, by: me, bookRev: rev, boxRev: peer.devicesRev) || due else { return }
+        let set = DevicesWire.Set(
+            id: UUID().uuidString, rev: vouch ? rev : 0, records: records, merge: true, removed: vouch ? removals().map(\.wire) : nil)
         guard link.post(DevicesWire.encode(set)) else { return }
         if sent.count >= 64 { sent = [:] }
-        sent[set.id] = Sent(box: box, dial: link.dialNumber, pushed: .init(by: me, bookRev: rev, boxRev: peer.devicesRev ?? 0), before: peer.devicesRev)
+        sent[set.id] = Sent(
+            box: box, dial: link.dialNumber, pushed: .init(by: me, bookRev: rev, boxRev: peer.devicesRev ?? 0, vouch: vouch ? true : nil), before: peer.devicesRev)
         NetAudit.line("push", ["box": box.uuidString.lowercased(), "records": "\(records.count)", "rev": "\(rev)"])
     }
 
@@ -1214,6 +1291,7 @@ package final class MacNet {
         }
         var pushed = entry.pushed
         pushed.boxRev = result.rev
+        if pushed.vouch == true { vouched[entry.box] = clock() }
         host.directory.notePushed(pushed, device: entry.box)
         if result.rev != entry.before { pushDirectory() }
     }
@@ -1267,6 +1345,14 @@ package final class MacNet {
         return kept.isEmpty ? "A phone" : String(kept.prefix(64))
     }
 
+    /// Why a device naming itself `name` gets no card (`NameCheck`): against this Mac's name and
+    /// every device it knows but `id` itself.
+    package func refusesName(_ name: String, id: UUID?) -> String? {
+        let book = ((try? host.book.read().devices) ?? []).filter { $0.id != id }.map(\.name)
+        let boxes = host.directory.all.values.filter { $0.device != id }.map(\.name)
+        return NameCheck.refusal(name, others: [host.macName] + book + boxes)
+    }
+
     /// `box-1.tail1234.ts.net.` → `box-1`.
     nonisolated static func shortName(_ fqdn: String) -> String { String(fqdn.split(separator: ".").first ?? Substring(fqdn)) }
 
@@ -1278,7 +1364,7 @@ package final class MacNet {
         shared.withLock {
             $0.selfNode = status.selfNode
             $0.ownUser = status.selfNode?.owner
-            $0.identity = (identity.device, identity.signer.publicKey)
+            $0.identity = (identity.device, identity.signer.publicKey, Self.isEnclave(identity.signer))
         }
     }
 

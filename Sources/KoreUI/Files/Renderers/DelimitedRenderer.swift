@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 
 /// CSV and TSV files as a grid (look §2): a sticky header and row-number gutter, columns that
@@ -43,11 +44,14 @@ private struct DelimitedView: View {
         let tsv = file.ext != "csv"
         do {
             let table = try await Task.detached(priority: .userInitiated) {
-                // Mapped: the file's pages stay the file's, not the app's memory.
-                try DelimitedTable.parse(Data(contentsOf: url, options: .alwaysMapped), isTSV: tsv, limit: Limit.csvRows)
+                // Mapped: the file's pages stay the file's, not the app's memory. Its size is
+                // looked at again: one that grew past the limit isn't parsed.
+                try DelimitedTable.parse(FileBytes.mapped(url, cap: Limit.csvBytes).get(), isTSV: tsv, limit: Limit.csvRows)
             }.value
             loaded.value = .ready(table)
             RenderTiming.ready(DelimitedRenderer.id)
+        } catch FileBytes.Refusal.tooLarge {
+            loaded.value = .tooLarge
         } catch DelimitedTable.Failure.notText {
             loaded.value = .failed("This file isn't text.")
         } catch {

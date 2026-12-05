@@ -1,11 +1,12 @@
+import AgentTools
 import Foundation
 import KoreLink
 import KoreUI
 import src
 
-/// Act unlimited opens a past chat as History opens it (`kore open`): in a tab of its own, in front,
+/// Workspace opens a past chat as History opens it (`kore open`): in a tab of its own, in front,
 /// its Arsenal off; one already open comes to the front. History lists another open folder's past
-/// chats at Act unlimited, and only the caller's own at Read (the owner, 2026-11-15).
+/// chats at Workspace, and only the caller's own at Read (the owner, 2026-11-15).
 final class ArsenalOpen: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -22,7 +23,7 @@ final class ArsenalOpen: ChatStoryline {
         var timeout: Duration? { .seconds(20) }
 
         @MainActor func run(_ story: StoryContext) async throws {
-            let session = String(story.stash(Past.self) { Past() }.session.prefix(8))
+            let session = ShortID.of(story.stash(Past.self) { Past() }.session)
             let check = self.check
             try await KoreAs(arguments.map { $0.replacingOccurrences(of: "{session}", with: session) }, .chat("a"), what) { status, out, _ in
                 check(status, out, session)
@@ -51,8 +52,8 @@ final class ArsenalOpen: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
         ] + (codex ? [Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") }] : []) + [
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
-            Expect("a at Act unlimited") { story in try AgentCast.of(story).chat("a").arsenal == .drive },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Expect("a at Workspace") { story in try AgentCast.of(story).chat("a").arsenal == .drive },
 
             // b: a chat said something in, then closed: a past chat of the folder.
             CastChat("b"), SendTo("b", "plans"), TurnsDone("b", 1),
@@ -80,12 +81,12 @@ final class ArsenalOpen: ChatStoryline {
             AsA(arguments: ["open", "{session}"], what: "open again: in front, no new tab") { status, out, _ in status == 0 && out.contains("It was open") },
             AsA(arguments: ["open", "zzzzzzzz"], what: "no such session") { status, out, _ in status == 1 && out.contains("has that id") },
 
-            // Another folder's past chats: at Act unlimited, a folder a window has open.
+            // Another folder's past chats: at Workspace, a folder a window has open.
             AsA(arguments: ["history", "--folder", "/tmp/no-window-\(UUID().uuidString.prefix(6))"], what: "a folder no window has") { status, out, _ in
                 status == 1 && out.contains("No Kore window has that folder open")
             },
             Do("a at Read") { story in Arsenal.shared.choose(.watch, try AgentCast.of(story).chat("a")) },
-            AsA(arguments: ["history", "--folder", "/tmp"], what: "Read: only its own folder") { status, out, _ in status == 1 && out.contains("need Act unlimited") },
+            AsA(arguments: ["history", "--folder", "/tmp"], what: "Read: only its own folder") { status, out, _ in status == 1 && out.contains("need Workspace") },
             AsA(arguments: ["open", "{session}"], what: "Read can't open") { status, _, _ in status == 5 },
         ]
     }
@@ -113,7 +114,7 @@ final class ArsenalSendWake: ChatStoryline {
         @MainActor func run(_ story: StoryContext) async throws {
             let full = story.stash(Past.self) { Past() }.session
             let check = self.check
-            let filled = arguments.map { $0.replacingOccurrences(of: "{full}", with: full).replacingOccurrences(of: "{session}", with: String(full.prefix(8))) }
+            let filled = arguments.map { $0.replacingOccurrences(of: "{full}", with: full).replacingOccurrences(of: "{session}", with: ShortID.of(full)) }
             try await KoreAs(filled, .chat("a"), what) { status, out, _ in
                 check(status, out)
             }.run(story)
@@ -135,7 +136,7 @@ final class ArsenalSendWake: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
         ] + (codex ? [Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") }] : []) + [
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
 
             // b: said something in, then closed: a past chat of the folder, titled "plans".
             CastChat("b"), SendTo("b", "plans"), TurnsDone("b", 1),
@@ -158,7 +159,7 @@ final class ArsenalSendWake: ChatStoryline {
                 return shown.sessionId == story.stash(Past.self) { Past() }.session && shown.arsenal == nil
             },
             Expect.rows("the woken chat has the message, tagged with who sent it") { rows in
-                !rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") } && rows.contains { $0.kind == "user" && $0.text == "wake up" && $0.sender != nil }
+                !rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · sent by") } && rows.contains { $0.kind == "user" && HelperRule.shown($0.text) == "wake up" && $0.sender != nil }
             },
             // Open now: by its session id, as to any open chat. The scripted CLI's ids share their
             // start, so the start alone names several: refused with each, nothing sent.

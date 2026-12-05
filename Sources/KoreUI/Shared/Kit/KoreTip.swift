@@ -60,7 +60,7 @@ package final class KoreTip {
     /// An id for an AppKit view's tips.
     static func owner(_ view: NSView) -> Int { -abs(ObjectIdentifier(view).hashValue) }
 
-    func hide() {
+    package func hide() {
         if text != nil { warmUntil = Date().addingTimeInterval(Self.warmFor) }
         text = nil
         host?.removeFromSuperview()
@@ -85,6 +85,20 @@ package final class KoreTip {
             self?.hide()
             return event
         }
+    }
+
+    /// Storylines: the tip as the pointer resting at `point` (window coordinates) shows it, with
+    /// no real pointer moved. It goes as any tip does (`hide`).
+    package func storyShow(_ text: String, at point: CGPoint, in window: NSWindow) {
+        guard let content = window.contentView else { return }
+        hide()
+        self.text = text
+        let host = NSHostingView(rootView: TipBubble(text: text))
+        host.setAccessibilityElement(false)
+        host.frame = Self.place(
+            size: host.fittingSize, below: content.convert(point, from: nil), in: content.bounds, flipped: content.isFlipped)
+        content.addSubview(host, positioned: .above, relativeTo: nil)
+        self.host = host
     }
 
     /// Below and right of the pointer (past the cursor's arrow), kept inside the window.

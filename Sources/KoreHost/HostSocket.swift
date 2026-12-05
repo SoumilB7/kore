@@ -73,6 +73,19 @@ package final class HostListener {
     }
 
     /// The peer's uid is this user's: getpeereid on macOS, SO_PEERCRED on Linux.
+    static func peerProcess(_ fd: Int32) -> Int32 {
+        #if canImport(Darwin)
+        // LOCAL_PEERPID (2) at SOL_LOCAL (0).
+        var pid: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        return getsockopt(fd, 0, 2, &pid, &length) == 0 ? pid : 0
+        #else
+        var cred: (pid: Int32, uid: UInt32, gid: UInt32) = (0, 0, 0)
+        var length = socklen_t(MemoryLayout.size(ofValue: cred))
+        return getsockopt(fd, SOL_SOCKET, 17, &cred, &length) == 0 ? cred.pid : 0
+        #endif
+    }
+
     static func peerIsUser(_ fd: Int32) -> Bool {
         #if canImport(Darwin)
         var uid = uid_t(0), gid = gid_t(0)
@@ -172,6 +185,8 @@ extension HostSocket: LinkWire {}
 @MainActor
 package final class HostSocket {
     package let fd: Int32
+    /// The process at the other end when it connected (a Unix socket's peer), 0 when unknown.
+    package let peerPid: Int32
     /// What `fd` is open on: a number something else closed and the system gave out again is
     /// never read or written as this socket (a blocking read there would hold the main thread).
     private let identity: Sockets.Identity?
@@ -184,6 +199,7 @@ package final class HostSocket {
     private(set) var closed = false
     /// The queue drained below `lowWater`: a client paging a catch-up sends its next part.
     package var drained: (@MainActor () -> Void)?
+    private let cue = DrainCue()
 
     package static let outboundCap = 8 * 1024 * 1024
     package static let lowWater = 256 * 1024
@@ -191,6 +207,7 @@ package final class HostSocket {
     init(fd: Int32) {
         self.fd = fd
         identity = Sockets.identity(fd)
+        peerPid = HostListener.peerProcess(fd)
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         #if canImport(Darwin)
         var on: Int32 = 1
@@ -246,6 +263,10 @@ package final class HostSocket {
             end()
             return false
         }
+        cue.sent(backlog: pending.count) { [weak self] in
+            guard let self, !self.closed else { return }
+            self.drained?()
+        }
         return !closed
     }
 
@@ -255,7 +276,7 @@ package final class HostSocket {
         while !pending.isEmpty, !closed {
             let written = pending.withUnsafeBytes { raw in write(fd, raw.baseAddress!, raw.count) }
             if written > 0 {
-                pending.removeFirst(written)
+                pending.dropFront(written)
                 continue
             }
             if written < 0, errno == EINTR { continue }
@@ -274,7 +295,9 @@ package final class HostSocket {
                 MainActor.assumeIsolated {
                     guard let self, !self.closed else { return }
                     self.flush()
-                    if self.pending.count < Self.lowWater { self.drained?() }
+                    guard !self.closed, self.pending.count < Self.lowWater else { return }
+                    self.cue.said()
+                    self.drained?()
                 }
             }
             self.writer = writer

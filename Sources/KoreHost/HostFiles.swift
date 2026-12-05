@@ -1,4 +1,5 @@
 import Foundation
+import KoreCore
 import LinkProtocol
 #if canImport(Glibc)
 import Glibc
@@ -105,14 +106,17 @@ package struct HostFiles: Sendable {
         if Self.isImage(place.path) {
             // Past a frame's worth: the Mac copies it (`bytes`), as a box before 1.15 would have
             // dropped the link sending it.
-            guard !cut, size <= Int64(LinkFiles.pieceMax), let bytes = FileManager.default.contents(atPath: place.real) else {
+            // Opened from the served folder down, never through a link or a FIFO swapped in since the look.
+            guard !cut, size <= Int64(LinkFiles.pieceMax), let names = beneath(place, .served),
+                let bytes = try? FileBytes.whole(beneath: names.root, names.names, cap: LinkFiles.pieceMax).get()
+            else {
                 return FilesResult(id: id, ok: true, path: place.path, kind: .image, size: size, truncated: true, mtime: found.mtime)
             }
             return FilesResult(id: id, ok: true, path: place.path, kind: .image, size: size, data: bytes.base64EncodedString(), mtime: found.mtime)
         }
-        guard let handle = FileHandle(forReadingAtPath: place.real) else { return .refused(id, .deniedPath, "Can't read that file on this box.") }
-        defer { try? handle.close() }
-        let bytes = (try? handle.read(upToCount: limit)) ?? Data()
+        guard let names = beneath(place, .served), let bytes = FileBytes.range(beneath: names.root, names.names, offset: 0, count: limit) else {
+            return .refused(id, .deniedPath, "Can't read that file on this box.")
+        }
         if bytes.prefix(8192).contains(0) { return FilesResult(id: id, ok: true, path: place.path, kind: .binary, size: size, mtime: found.mtime) }
         return FilesResult(
             id: id, ok: true, path: place.path, kind: .text, size: size, text: Self.text(bytes, cut: cut), truncated: cut ? true : nil,
@@ -136,10 +140,11 @@ package struct HostFiles: Sendable {
         }
         guard offset >= 0, offset <= size else { return .refused(id, .invalid, "Past the end of the file.") }
         let limit = Swift.min(Swift.max(max ?? LinkFiles.pieceMax, 0), LinkFiles.pieceMax)
-        guard let handle = FileHandle(forReadingAtPath: place.real) else { return .refused(id, .deniedPath, "Can't read that file on this box.") }
-        defer { try? handle.close() }
-        guard (try? handle.seek(toOffset: UInt64(offset))) != nil else { return .refused(id, .deniedPath, "Can't read that file on this box.") }
-        let bytes = (try? handle.read(upToCount: limit)) ?? Data()
+        guard let names = beneath(place, .served),
+            let bytes = FileBytes.range(beneath: names.root, names.names, offset: UInt64(offset), count: limit)
+        else {
+            return .refused(id, .deniedPath, "Can't read that file on this box.")
+        }
         let kind: FileReadKind = Self.isImage(place.path) ? .image : .binary
         return FilesResult(
             id: id, ok: true, path: place.path, kind: kind, size: size, data: bytes.base64EncodedString(),
@@ -190,6 +195,19 @@ package struct HostFiles: Sendable {
             return .failure(Refusal(code: .deniedPath, message: "A link out of the folder, not followed."))
         }
         return .success((path, real))
+    }
+
+    /// The served folder `place` is in (its real path) and the names from it down to the file:
+    /// what a read opens a name at a time (`FileBytes.whole(beneath:)`), so nothing swapped in
+    /// since `place` was checked leads out.
+    func beneath(_ place: (path: String, real: String), _ need: Need) -> (root: String, names: [String])? {
+        for root in roots(place.path, need) {
+            let top = Self.real(root) ?? root
+            guard LinkFiles.inside(place.real, top) else { continue }
+            let names = place.real.dropFirst(top.count).split(separator: "/").map(String.init)
+            if !names.isEmpty { return (top, names) }
+        }
+        return nil
     }
 
     // MARK: The disk

@@ -6,7 +6,7 @@ import Testing
 @testable import src
 
 /// Arsenal on "Auto asks" cards (the owner, 2026-11-21): another chat's agent at Auto or above,
-/// with Act unlimited or Act device, runs one once or Always allows its kind, as the person's
+/// with Window or above, runs one once or Always allows its kind, as the person's
 /// buttons do; never a critical removal; another card's Always allow stays the person's.
 @MainActor
 @Suite("Arsenal: Auto asks cards", .serialized)
@@ -73,7 +73,7 @@ struct ArsenalAutoAskTests {
         return "allowed: \((try? result.get()) ?? "")"
     }
 
-    @Test func runOnceAtActUnlimitedAndActDeviceAnswersAsThePersonsRunOnce() async throws {
+    @Test func runOnceAtWindowAndAboveAnswersAsThePersonsRunOnce() async throws {
         let ask = try Self.card("sudo reboot")
         #expect(ask.autoStop && ask.command == "sudo reboot" && ask.cwd == Self.folder.path)
         // The person's Run once: what the CLI gets.
@@ -82,7 +82,7 @@ struct ArsenalAutoAskTests {
         theirs.answer(ask, .allow)
         await reached(person)
         #expect(person.answered == ["r-ask allow"])
-        for tier in [ArsenalTier.drive, .device] {
+        for tier in [ArsenalTier.own, .drive, .device] {
             let backend = Backend()
             let chat = await target(ask, backend)
             let agent = caller()
@@ -91,21 +91,21 @@ struct ArsenalAutoAskTests {
             await reached(backend)
             #expect(backend.answered == person.answered, "\(tier): the same answer as Run once")
             #expect(chat.approvals.pending.isEmpty)
-            let short = String(agent.id.uuidString.prefix(8)).lowercased()
+            let short = agent.shortID
             #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text == "Arsenal · ran once “sudo reboot” · by \(short)" })
             chat.close()
         }
         theirs.close()
     }
 
-    @Test func belowActUnlimitedBelowAutoOrACriticalRemovalIsRefused() async throws {
+    @Test func belowWindowBelowAutoOrACriticalRemovalIsRefused() async throws {
         let ask = try Self.card("sudo reboot")
         let backend = Backend()
         let chat = await target(ask, backend)
         defer { chat.close() }
-        for tier in [ArsenalTier.watch, .own, nil] {
+        for tier in [ArsenalTier.watch, nil] {
             let said = refusal(chat.arsenalAnswer("r-ask", [], deny: false, allow: true, by: caller(), tier: tier))
-            #expect(said == "Running a command Auto asks about needs Act unlimited or above: this chat has \(tier?.title ?? "Arsenal off").")
+            #expect(said == "Running a command Auto asks about needs Window or above: this chat has \(tier?.title ?? "Arsenal off").")
             #expect(refusal(chat.arsenalAnswer("r-ask", [], deny: false, always: true, by: caller(), tier: tier)) == said)
         }
         let edits = caller("acceptEdits")
@@ -148,7 +148,7 @@ struct ArsenalAutoAskTests {
         await reached(backend)
         #expect(backend.answered == ["r-ask allowAlways"] && backend.answered == person.answered)
         #expect(chat.alwaysAllowed == theirs.alwaysAllowed)
-        let short = String(agent.id.uuidString.prefix(8)).lowercased()
+        let short = agent.shortID
         #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text == "Arsenal · always allowed “sudo apt install …” · by \(short)" })
         // The rule the CLI keeps in the project's local settings: the card's, from the same request.
         let payload = PermissionDecision.allowRule(try #require(ask.alwaysRule)).payload(

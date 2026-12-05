@@ -33,6 +33,11 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
     /// A phone's model as its enroll said it ("Pixel 9"): a reinstalled phone of the same user and
     /// model retires this record on its Allow. Absent for older records and other kinds.
     package var model: String?
+    /// A Mac's identity key is its Secure Enclave key (RC1, R1-N1): `true` when it enrolled with
+    /// one, or after its one key handover from its pre-0.3.12 file key; `false` when it enrolled
+    /// saying its key is a file; absent for a record made before 0.3.12 (a file key then). Only a
+    /// record that isn't `true` takes a handover, once; any later change needs the owner.
+    package var enclaveKey: Bool?
 
     package static let maxNodeKeys = 3
 
@@ -61,13 +66,26 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
 
     package var tagged: Bool { !tags.isEmpty }
 
+    /// The most a device of `kind` may do on a box, whoever issued its record: a Mac runs, a phone
+    /// reads and asks, a box only reads.
+    package static func cap(_ kind: NodeKind) -> Ability {
+        switch kind {
+        case .mac: [.read, .ask, .run]
+        case .phone: [.read, .ask]
+        case .box: [.read]
+        }
+    }
+
+    /// Its abilities within its kind's cap: what a box lets it do.
+    package var allowed: Ability { abilities.effective.intersection(Self.cap(kind)) }
+
     /// Enrolled over SSH and not seen on the tailnet yet: no user, no tags, only `"ssh"`.
     package var sshOnly: Bool { userId == nil && tags.isEmpty && nodeKeys == [Binding.Route.sshNodeKey] }
 
     /// The 8 hex digits people compare by eye (`kore-host join`, the claim card): the id's first
     /// eight, shown as two groups of four.
     package static func code(_ id: UUID) -> String {
-        let hex = String(id.uuidString.lowercased().prefix(8))
+        let hex = String(id.uuidString.lowercased().prefix(8))  // not a short id
         return hex.prefix(4) + " " + hex.suffix(4)
     }
 
@@ -114,6 +132,7 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
         lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused)
         model = try c.decodeIfPresent(String.self, forKey: .model)
+        enclaveKey = try c.decodeIfPresent(Bool.self, forKey: .enclaveKey)
         try validate()
     }
 }

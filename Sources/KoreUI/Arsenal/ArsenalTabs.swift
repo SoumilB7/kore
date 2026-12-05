@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import src
@@ -54,15 +55,16 @@ package struct ArsenalArrange: Equatable, Sendable {
 }
 
 /// Tab groups and the strip as an Arsenal ability: layout only, in the calling chat's own window.
-/// It never closes or reloads a chat. The user's own groups (no `madeBy`) keep their tabs, name,
-/// fold and place unless the user asked for it in that chat; a tab may still join one, and a
-/// shown tab in one opens it rather than leaving it.
+/// It never closes or reloads a chat. The user's own groups (no `madeBy`) keep their tabs, name
+/// and place unless the user asked for it in that chat; a tab may still join one, a shown tab in
+/// one opens it rather than leaving it, and any group folds or opens (the owner, 2026-12-04:
+/// nothing is lost, and the tab in front stays shown).
 extension Workspace {
     static let arsenalTabsMax = 64
     static let arsenalNameMax = 60
 
     /// A chat's short id, as the agent channel gives it.
-    static func arsenalShort(_ chat: Chat) -> String { String(chat.id.uuidString.prefix(8)).lowercased() }
+    static func arsenalShort(_ chat: Chat) -> String { chat.shortID }
 
     /// A tab's id for an agent: its chat's short id, else `t` and the start of its own.
     func arsenalTabID(_ tab: ChatTab) -> String {
@@ -85,7 +87,7 @@ extension Workspace {
         let groups = tabGroups.groups.compactMap { group -> ArsenalWindowView.Group? in
             let ids = shown.filter { tabGroups.member[$0.id] == group.id }.map(arsenalTabID)
             guard !ids.isEmpty else { return nil }
-            return .init(name: arsenalGroupName(group), by: group.madeBy.map { String($0.prefix(8)).lowercased() } ?? "user", folded: group.folded, tabs: ids)
+            return .init(name: arsenalGroupName(group), by: group.madeBy.map(ShortID.of) ?? "user", folded: group.folded, tabs: ids)
         }
         let front = shown.contains { $0.id == activeID } ? arsenalTabID(activeTab) : nil
         return ArsenalWindowView(name: windowName, selected: front, tabs: shown.map(arsenalTabID), groups: groups, other: other)
@@ -135,7 +137,7 @@ extension Workspace {
 
     private func ownedLine(_ group: TabGroup) -> String {
         let name = group.name.isEmpty ? "That group" : "“\(group.name)”"
-        return "\(name) is the user's group: change it only when the user asked for it in this chat (asked: true)."
+        return "\(name) is the user's group: change it only when the user asked for it in this chat (asked: true); folding or opening it needs no ask."
     }
 
     // MARK: Joining a group (new, open, fork)
@@ -211,7 +213,8 @@ extension Workspace {
                     return no(ownedLine(from!))
                 }
             }
-            if let subject, owned(subject), ask.fold != nil || ask.name != nil || ask.ungroup || (moving.isEmpty && place != nil) {
+            // Folding or opening theirs changes only what the strip shows: no ask needed.
+            if let subject, owned(subject), ask.name != nil || ask.ungroup || (moving.isEmpty && place != nil) {
                 return no(ownedLine(subject))
             }
         }

@@ -201,7 +201,17 @@ package final class ComposerTextView: NSTextView {
     package override func keyDown(with event: NSEvent) {
         key = event
         defer { key = nil }
+        // ⌘↩ queues (`Chat.send(queue:)`): the same command as Return, its key telling which.
+        if Self.isQueueKey(event) {
+            doCommand(by: #selector(NSResponder.insertNewline(_:)))
+            return
+        }
         super.keyDown(with: event)
+    }
+
+    /// Return or Enter with ⌘ alone.
+    static func isQueueKey(_ event: NSEvent) -> Bool {
+        (event.keyCode == 36 || event.keyCode == 76) && event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
     }
 
     // MARK: Lines

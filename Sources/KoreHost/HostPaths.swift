@@ -106,6 +106,8 @@ package struct HostPaths: Sendable {
     package var deviceId: URL { state.appendingPathComponent("device-id") }
     /// When `kore-host join` last ran: the claim window's start.
     package var netJoined: URL { state.appendingPathComponent("net-joined") }
+    /// `kore-host join`'s claim code and the wrong tries at it (0.3.12).
+    package var netJoinCode: URL { state.appendingPathComponent("net-join-code") }
     /// A week of what the box's chats spent, a line per model request.
     package var usageLedger: URL { state.appendingPathComponent("usage/ledger.jsonl") }
     /// `attach --proto 2`'s way in: link 2.0 sessions over SSH.

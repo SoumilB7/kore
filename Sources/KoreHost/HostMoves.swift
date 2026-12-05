@@ -320,8 +320,9 @@ extension HostDaemon {
     }
 
     /// claude refuses every bypass flag as root, unless `IS_SANDBOX` says it's in a sandbox: Claude's
-    /// Full access can't start on a box run so. Read once; tests set it.
-    nonisolated(unsafe) static var bypassRefusedAsRoot = getuid() == 0 && ProcessInfo.processInfo.environment["IS_SANDBOX"] == nil
+    /// Full access can't start on a box run so, and its chats launch with no bypass flag
+    /// (`BackendOptions.bypassRefusedAsRoot`). Tests set it.
+    nonisolated(unsafe) static var bypassRefusedAsRoot = ClaudeSession.bypassRefusedAsRoot
 
     /// Why `mode` can't run on this box (Claude's Full access as root); nil when it can.
     static func rootRefusal(_ provider: String?, _ mode: String?) -> String? {

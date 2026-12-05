@@ -17,6 +17,10 @@ public actor ClaudeSession {
         case `default`, acceptEdits, plan, auto, dontAsk, bypassPermissions
     }
 
+    /// claude refuses every bypass flag as root (`--allow-dangerously-skip-permissions` too), unless
+    /// `IS_SANDBOX` says it's in a sandbox. Read once.
+    public static let bypassRefusedAsRoot = getuid() == 0 && ProcessInfo.processInfo.environment["IS_SANDBOX"] == nil
+
     public struct Options: Sendable {
         public var cwd: URL
         public var model: String?
@@ -39,6 +43,13 @@ public actor ClaudeSession {
         public var switchModelsOnFlag: Bool?
         /// The shell command of Kore's PreToolUse hook (`'<kore>' hook pretool`), its path quoted.
         public var askHook: String?
+        /// Launched with `--allow-dangerously-skip-permissions`, so `set_permission_mode`
+        /// bypassPermissions works in place, mid-turn too (claude 2.1.318 refuses it otherwise).
+        /// Never as root: the CLI won't start with any bypass flag then.
+        public var allowBypass = false
+        /// The CLI's own compaction pinned (`CompactionPin`): auto-compact and idle compaction off,
+        /// the window at its largest. Off only for a process that never runs a chat's turns.
+        public var pinCompaction = true
 
         public init(
             cwd: URL,
@@ -77,8 +88,9 @@ public actor ClaudeSession {
                 "--permission-prompt-tool", "stdio",
                 "--permission-mode", permissionMode.rawValue,
             ]
-            // Like the CLI and VS Code extension, Bypass is only available when explicitly launched in it.
-            if permissionMode == .bypassPermissions { args.append("--allow-dangerously-skip-permissions") }
+            // Full access (bypassPermissions) can be switched to in place only in a process launched
+            // with this flag; it starts in `permissionMode` all the same.
+            if permissionMode == .bypassPermissions || allowBypass { args.append("--allow-dangerously-skip-permissions") }
             if let model { args += ["--model", model] }
             if let effort { args += ["--effort", effort] }
             if let resume { args += ["--resume", resume] }
@@ -91,6 +103,7 @@ public actor ClaudeSession {
             if let askHook, let command = try? JSONEncoder().encode(askHook), let quoted = String(data: command, encoding: .utf8) {
                 settings.append(#""hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":\#(quoted)}]}]}"#)
             }
+            if pinCompaction { settings += CompactionPin.claudeLaunch }
             if !settings.isEmpty { args += ["--settings", "{" + settings.joined(separator: ",") + "}"] }
             if thinkingSummaries { args += ["--thinking-display", "summarized"] }
             return args + extraArgs
@@ -202,6 +215,12 @@ public actor ClaudeSession {
     /// "low", "medium", "high", "xhigh", "max". Applies from the next request.
     public func setEffort(_ level: String) async throws {
         try await control("apply_flag_settings", ["settings": ["effortLevel": .string(level)]])
+    }
+
+    /// The CLI's own auto-compact, on or off in place (`CompactionPin`): Kore's backstop for the
+    /// rest of a turn that crossed the CLI's point. Every launch starts with it off.
+    public func setAutoCompact(_ on: Bool) async throws {
+        try await control("apply_flag_settings", CompactionPin.claudeSwitch(on))
     }
 
     /// Kore's ask-list hook in the flag settings, for this process only: on (`command`) while the

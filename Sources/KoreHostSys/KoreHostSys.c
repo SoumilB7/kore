@@ -25,6 +25,8 @@
 #endif
 
 int kore_host_disable_thp(void) { return prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0); }
+int kore_set_dumpable(int on) { return prctl(PR_SET_DUMPABLE, on ? 1 : 0, 0, 0, 0); }
+int kore_dumpable(void) { return prctl(PR_GET_DUMPABLE, 0, 0, 0, 0); }
 
 int kore_pidfd_open(pid_t pid) {
 #ifdef SYS_pidfd_open
@@ -37,6 +39,8 @@ int kore_pidfd_open(pid_t pid) {
 #include <util.h>
 
 int kore_host_disable_thp(void) { return -1; }
+int kore_set_dumpable(int on) { (void)on; return -1; }
+int kore_dumpable(void) { return -1; }
 int kore_pidfd_open(pid_t pid) { (void)pid; return -1; }
 #endif
 

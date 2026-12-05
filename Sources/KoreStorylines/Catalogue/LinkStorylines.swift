@@ -269,7 +269,7 @@ final class LinkArsenal: ChatStoryline {
                 full.meta(chatId)?.arsenalUnavailable == Arsenal.unavailable(try story.activeChat())
                     && full.meta(chatId)?.arsenalUnavailable != nil
             },
-            Do("ask for Act limited in the default sandbox") { _ in
+            Do("ask for Window in the default sandbox") { _ in
                 full.send(.cmd(id: "sandbox", .control(.chatSetArsenal, ControlArgs(chatId: chatId, tier: "own"))))
             },
             Expect("refused: busy, and the switch still off", found: { _ in full.result("sandbox").map { "\($0)" } }) { story in
@@ -286,7 +286,7 @@ final class LinkArsenal: ChatStoryline {
                 full.result("read")?.ok == true && Arsenal.shared.allowed
             },
             Expect.rows("the chat says so once") { rows in rows.filter { $0.kind == "notice" && $0.text == "Chats can use Arsenal now" }.count == 1 },
-            Do("raise to Act unlimited") { _ in full.send(.cmd(id: "drive", .control(.chatSetArsenal, ControlArgs(chatId: chatId, tier: "drive")))) },
+            Do("raise to Workspace") { _ in full.send(.cmd(id: "drive", .control(.chatSetArsenal, ControlArgs(chatId: chatId, tier: "drive")))) },
             tier(.drive),
             Do("ask for Full, and a tier that isn't one") { _ in
                 full.send(.cmd(id: "full", .control(.chatSetArsenal, ControlArgs(chatId: chatId, tier: "full"))))

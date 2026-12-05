@@ -24,6 +24,8 @@ let package = Package(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", revision: "caa1bdd3f1396c5b0ed66121f299d1c8b42bc94c"),
         // CryptoKit's API off macOS, for kore-host on Linux only.
         .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
+        // A notebook's LaTeX, typeset natively (CoreText, the Latin Modern math font).
+        .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.8.0"),
     ],
     targets: [
         .target(
@@ -36,7 +38,7 @@ let package = Package(
         // The app's views and the stores they show, over `src`; `Kore` is its launcher. Other
         // targets in this package reach its `package` declarations.
         .target(
-            name: "KoreUI", dependencies: ["src", "HostClient", "KoreCore", .product(name: "SwiftTerm", package: "SwiftTerm")],
+            name: "KoreUI", dependencies: ["src", "AgentTools", "HostClient", "KoreCore", "KoreTrust", .product(name: "SwiftTerm", package: "SwiftTerm"), .product(name: "SwiftMath", package: "SwiftMath")],
             // mermaid.js for the diagram preview: bundled, so it never loads from the network.
             resources: [.copy("Resources/mermaid.min.js")], swiftSettings: releaseForSize),
         // The local link (`z-docs/link-protocol.md`): a companion app on the same Mac, allowed by

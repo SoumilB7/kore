@@ -119,6 +119,35 @@ struct BoxUpdateOverNetTests {
         #expect(sent.messages.isEmpty)
     }
 
+    /// Linked on SSH's route (KoreNet off), the update is still the link's request: nothing is
+    /// run over SSH, and its words say "over its link". The upgrade to KoreNet is asked over the
+    /// link too (`host.job`), and a link that doesn't come up is one line, never SSH.
+    @Test func aBoxLinkedOverSSHIsAskedOverItsLinkNotSSH() async throws {
+        let fake = try deadSSH()
+        defer { fake.finish() }
+        let sent = Sent()
+        let updates = BoxUpdates(defaults: try defaults())
+        updates.latest = "0.3.10"
+        let list = try list(fake, box: linked(version: "0.3.9", caps: [UpdateWire.cap], sent: sent), updates: updates)
+        list.linkOnNet = { _ in false }
+        let pressed = Task { await list.act(.updateAnyway, on: "upnet-box") }
+        #expect(await until { sent.messages.contains { $0["t"] as? String == UpdateWire.update } })
+        pressed.cancel()
+        #expect(fake.calls.isEmpty, "\(fake.calls)")
+        let tooOld = try self.list(fake, box: linked(version: "0.3.9", caps: [UpdateWire.cap], sent: Sent()), updates: BoxUpdates(defaults: try defaults()))
+        tooOld.linkOnNet = { _ in false }
+        tooOld.appVersion = { nil }
+        await tooOld.act(.updateAnyway, on: "upnet-box")
+        if case .failed(let line, _)? = tooOld.box("upnet-box")?.status { #expect(!line.contains("KoreNet"), "\(line)") }
+        #expect(fake.calls.isEmpty, "\(fake.calls)")
+        // The upgrade's own ask: over the link, and one line when it isn't up.
+        #expect(BoxUpgradeShell.standard.linked)
+        let link = list.link("upnet-box")
+        let ran = await BoxUpgradeShell.overLink(link, relogin: false, wait: .milliseconds(50))
+        #expect(ran.status == BoxUpgradeShell.notLinked && ran.output == BoxList.linkDownLine("upnet-box"))
+        #expect(fake.calls.isEmpty, "\(fake.calls)")
+    }
+
     /// "Update boxes automatically": over the link only, the latest release when one is as new
     /// as this Kore, else this Mac's own build to a box that takes it; never an older one.
     @Test func theSettingUpdatesOverKoreNetAndPushesWhenNothingReleasedIsAsNew() async throws {

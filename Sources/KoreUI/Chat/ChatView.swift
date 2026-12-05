@@ -29,6 +29,8 @@ struct ChatView: View {
     /// ⌘. stops the shown chat's turn from anywhere in it: the monitor, and the chat it reads.
     @StateObject private var stopKey = Held<Any?>(nil)
     @StateObject private var shown = Held<Chat?>(nil)
+    /// ⌘F, ⌘G and the find bar's toggles for the shown chat (`TranscriptFind`).
+    @StateObject private var findKey = Held<Any?>(nil)
     /// The chat's height: a question card takes at most half of it.
     @StateObject private var height = Local<CGFloat>(0)
     /// The composer's smallest height for the shown chat at this width.
@@ -129,6 +131,15 @@ struct ChatView: View {
                         .animation(Motion.fade, value: active.reminderDue)
                 }
             }
+            // ⌘F's bar at the transcript's top right, as VS Code's find widget (over it, never in it).
+            .overlay(alignment: .topTrailing) {
+                if let active, active.transcript.find.isOpen {
+                    FindBar(find: active.transcript.find)
+                        .padding(.top, Layout.Find.barTop)
+                        .padding(.trailing, Layout.Find.barTrailing)
+                        .onAppear { active.transcript.find.onClose = { composerFocused = true } }
+                }
+            }
             .overlay(alignment: .top) {
                 if let active {
                     ReminderBanner(chat: active).padding(.top, Space.sm)
@@ -213,10 +224,15 @@ struct ChatView: View {
             devHooks(active)
         }
         .task(id: chat.id) { await chat.startOnce() }
-        .onAppear { watchStopKey() }
+        .onAppear {
+            watchStopKey()
+            watchFindKeys()
+        }
         .onDisappear {
             if let monitor = stopKey.value { NSEvent.removeMonitor(monitor) }
             stopKey.value = nil
+            if let monitor = findKey.value { NSEvent.removeMonitor(monitor) }
+            findKey.value = nil
         }
     }
 
@@ -233,6 +249,59 @@ struct ChatView: View {
             chat.stop()
             return nil
         }
+    }
+
+    /// VS Code's find keys over the shown chat, while its keys are the chat's (its composer, its
+    /// transcript, an opened message, the find field): ⌘F opens the bar (with the selected text)
+    /// or selects its field; ⌘G and ⇧⌘G go to the next and previous match; ⌥⌘C, ⌥⌘W and ⌥⌘R
+    /// toggle Match Case, Whole Word and Regex while it's open; Escape in it closes it.
+    private func watchFindKeys() {
+        guard findKey.value == nil else { return }
+        let workspace = workspace, shown = shown
+        findKey.value = WindowEvents.monitor(.keyDown) { event in
+            guard let window = workspace.window, event.window === window, let chat = shown.value, workspace.quickOpen == nil else { return event }
+            let find = chat.transcript.find
+            let responder = window.firstResponder
+            // Another field's keys (Quick Open, the explorer's, a file's editor) or the terminal's
+            // aren't the chat's.
+            let ours = find.fieldFocused || responder is ComposerTextView || responder is SelectionResponderView || responder is OpenedTextView
+            let elsewhere = responder is NSText || responder is NSTextField
+                || (responder as? NSView).map { String(describing: type(of: $0)).contains("Terminal") } == true
+            guard ours || !elsewhere else { return event }
+            let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            // By character, as the menus' shortcuts are (with ⌥ held, still the letter).
+            let key = event.keyCode == FindKeyCode.escape ? "\u{1B}" : (event.charactersIgnoringModifiers ?? "").lowercased()
+            switch (flags, key) {
+            case (.command, "f"):
+                find.open(selected: Self.selectedText(chat, responder))
+            case (.command, "g"):
+                find.next()
+            case ([.command, .shift], "g"):
+                find.previous()
+            case ([.command, .option], "c") where find.isOpen:
+                find.caseSensitive.toggle()
+            case ([.command, .option], "w") where find.isOpen:
+                find.wholeWord.toggle()
+            case ([.command, .option], "r") where find.isOpen:
+                find.regex.toggle()
+            case ([], "\u{1B}") where find.isOpen && (find.fieldFocused || responder is SelectionResponderView):
+                find.close()
+            default:
+                return event
+            }
+            return nil
+        }
+    }
+
+    /// The text ⌘F starts from: what's selected in the composer or an opened message, or in the
+    /// transcript.
+    private static func selectedText(_ chat: Chat, _ responder: NSResponder?) -> String? {
+        if let text = responder as? NSTextView, !(responder is ComposerTextView && chat.transcript.find.fieldFocused) {
+            let range = text.selectedRange()
+            if range.length > 0 { return (text.string as NSString).substring(with: range) }
+        }
+        let selection = chat.transcript.selection
+        return selection.hasSelection ? selection.markdown() : nil
     }
 
     /// The changes modal, the image viewer or the usage card, over the active chat (under the
@@ -324,10 +393,17 @@ struct ChatView: View {
     /// A composer image takes its markup in place; a sent image (marked up or not) is added to
     /// the next message.
     private func finishViewing(_ editor: ImageEditor, in chat: Chat) {
+        // The markup is drawn off the main actor; the viewer closes now.
         if let id = editor.pendingID {
-            if !editor.strokes.isEmpty, let url = editor.render() { chat.replaceAttachment(id, with: url) }
-        } else if let url = editor.strokes.isEmpty ? (editor.url ?? editor.render()) : editor.render() {
+            if !editor.strokes.isEmpty {
+                let made = editor.render()
+                Task { if let url = await made.value { chat.replaceAttachment(id, with: url) } }
+            }
+        } else if editor.strokes.isEmpty, let url = editor.url {
             chat.attach([url])
+        } else {
+            let made = editor.render()
+            Task { if let url = await made.value { chat.attach([url]) } }
         }
         closeViewer()
     }
@@ -500,6 +576,12 @@ extension TranscriptActions {
     /// but the image viewer and the changes modal, which the chat tab adds over its own view.
     @MainActor static func board(_ chat: Chat, workspace: Workspace) -> TranscriptActions {
         var actions = TranscriptActions()
+        // Find reads what isn't loaded through the chat's backend (`Chat.history`).
+        let store = chat.transcript
+        if store.findHistory == nil {
+            store.findHistory = { [weak chat] before, turns in await chat?.history(before: before, turns: turns) }
+            store.findHeldFrom = { [weak chat] in chat?.historyHeld(from: $0) }
+        }
         actions.toggleTurn = { chat.transcript.toggle(turn: $0) }
         actions.chips = { chat.transcript.chips($0) }
         actions.retry = { chat.retryStalled() }
@@ -526,10 +608,28 @@ extension TranscriptActions {
         }
         actions.rollBack = { chat.rollBack($0) }
         actions.rollBackAfter = { chat.rollBack(after: $0) }
+        actions.held = { entry in
+            guard let id = chat.transcript.log.queued.first(where: { $0.entry.id == entry.id })?.id, let item = chat.held(id) else { return nil }
+            return (id, item.sender == nil)
+        }
+        actions.sendHeldNow = { chat.sendHeldNow($0) }
+        actions.editHeld = { chat.editHeld($0) }
+        actions.deleteHeld = { chat.deleteHeld($0) }
         actions.restoreOffer = { chat.restoreOffer(on: $0.id) }
         actions.restoreFiles = { FileRestoreAsk.ask(chat, in: workspace.window) }
-        actions.loadEarlierConversation = { chat.loadEarlierConversation() }
-        actions.loadEarlierTurns = { await chat.loadEarlier(turns: $0) }
+        // Over find's section, the page above it; the message scroller's jump lets it go first.
+        actions.loadEarlierConversation = {
+            if chat.transcript.findSection != nil {
+                Task { await chat.transcript.loadAboveSection() }
+            } else {
+                chat.loadEarlierConversation()
+            }
+        }
+        actions.loadEarlierTurns = {
+            chat.transcript.dropSection()
+            await chat.loadEarlier(turns: $0)
+        }
+        actions.loadGap = { Task { await chat.transcript.loadGap() } }
         actions.unloadOld = { chat.unloadOld() }
         actions.readEarlierMessages = { await chat.readEarlierMessages() }
         actions.openOriginal = workspace.openOriginal(of: chat)

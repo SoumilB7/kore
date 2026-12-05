@@ -57,6 +57,8 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
     /// Carried from another session (a copy, a move): its ids are that session's until this
     /// one's history is read in (`remapped`).
     package var carried: String?
+    /// Messages Kore holds for this chat until its work has ended (`Chat.queueSend`), in order.
+    package var queue: [HeldSend] = []
 
     /// The most messages (and chips) kept: the oldest go first.
     package static let limit = 500
@@ -75,9 +77,10 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
         pending = try c.decodeIfPresent([MessageSender].self, forKey: .pending) ?? []
         chips = try c.decodeIfPresent([Chip].self, forKey: .chips) ?? []
         carried = try c.decodeIfPresent(String.self, forKey: .carried)
+        queue = try c.decodeIfPresent([HeldSend].self, forKey: .queue) ?? []
     }
 
-    package var isEmpty: Bool { messages.isEmpty && reportTo == nil && pending.isEmpty && chips.isEmpty }
+    package var isEmpty: Bool { messages.isEmpty && reportTo == nil && pending.isEmpty && chips.isEmpty && queue.isEmpty }
 
     package func sender(for id: String) -> MessageSender? {
         messages.last { $0.ids.contains(id) }?.sender
@@ -196,6 +199,7 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
         if reportTo != nil { out.reportTo = reportTo }
         out.pending += pending.filter { !out.pending.contains($0) }
         out.chips += chips.filter { !out.chips.contains($0) }
+        out.queue += queue.filter { mine in !out.queue.contains { $0.id == mine.id } }
         return out
     }
 }

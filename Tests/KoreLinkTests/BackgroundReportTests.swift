@@ -42,6 +42,7 @@ extension AgentChannelTests.SendWakeTests {
     /// B's turn starts, `during` happens in it, and it ends.
     func turn(_ backend: WakeBackend, _ id: String, during: [ChatEvent]) {
         backend.sink.yield(.turnStarted(id, origin: .user, at: .now))
+        work(backend, id)
         for event in during { backend.sink.yield(event) }
         backend.sink.yield(.turnFinished(id, .completed, duration: nil))
     }
@@ -65,6 +66,7 @@ extension AgentChannelTests.SendWakeTests {
         grace.run()
         await quiet()
         #expect(reports().isEmpty, "not before the woken turn ends: \(reports())")
+        work(cliB, "t2")
         cliB.sink.yield(.turnFinished("t2", .completed, duration: nil))
         #expect(await settles { reports() == [line(b, .endedTurn)] }, "\(reports())")
         grace.run()

@@ -130,4 +130,24 @@ struct FixtureTests {
             #expect(String(decoding: try message.encoded(), as: UTF8.self) == item["json"], "\(item["name"]!)")
         }
     }
+
+    /// 0.3.12's merge (`rev`, `removed`) beside 0.3.11's: both decode and encode back byte for
+    /// byte, and a 0.3.11 box's reading of the new one is the old one (it ignores what it lacks).
+    @Test func devicesMergesOfBothVersionsRoundTrip() throws {
+        let messages = try TestKit.fixture("devices.json")["messages"] as! [[String: String]]
+        var sets: [String: DevicesWire.Set] = [:]
+        for item in messages {
+            let json = Data(item["json"]!.utf8)
+            let set = try #require(DevicesWire.decode(DevicesWire.Set.self, json))
+            #expect(String(decoding: DevicesWire.encode(set), as: UTF8.self) == item["json"], "\(item["name"]!)")
+            sets[item["name"]!] = set
+        }
+        #expect(sets["devices.set.merge.0.3.11"]?.removed == nil && sets["devices.set.merge.0.3.11"]?.rev == 0)
+        let new = try #require(sets["devices.set.merge.0.3.12"])
+        #expect(new.rev == 12 && new.removed?.map(\.id) == [UUID(uuidString: "6F1C3A52-0B7E-4C1D-9A3F-2E5B8D7C1A01")!])
+        struct Old: Decodable { var t: String; var id: String; var rev: Int; var records: [DeviceRecord]; var merge: Bool? }
+        let json = Data(messages[1]["json"]!.utf8)
+        let old = try TrustJSON.decoder().decode(Old.self, from: json)
+        #expect(old.t == DevicesWire.set && old.merge == true && old.records.isEmpty)
+    }
 }

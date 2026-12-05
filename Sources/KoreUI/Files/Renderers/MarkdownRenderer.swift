@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 
 /// Markdown files as the transcript shows replies (`MarkdownView`), in the reading column
@@ -104,7 +105,7 @@ private struct MarkdownFileView: View {
                             Group {
                                 switch segment.kind {
                                 case .text(let text): MarkdownView(text: text)
-                                case .image(let source, let alt): MarkdownImage(source: source, alt: alt, base: base, read: context.readNear)
+                                case .image(let source, let alt): MarkdownImage(source: source, alt: alt, base: base, folder: context.folder, read: context.readNear)
                                 case .diagram(let source): MermaidBlock(source: source, page: state.diagram(segment.id))
                                 }
                             }
@@ -164,30 +165,12 @@ private struct MarkdownFileView: View {
         }
     }
 
-    /// A link clicked in the preview's text.
-    private func follow(_ url: URL) {
-        if url.scheme == nil || url.scheme == "file" {
-            _ = open(url)
-        } else if StoryHost.installed {
-            TranscriptSelection.opened.append(url)
-        } else {
-            StoryHost.open(url)
-        }
-    }
+    /// A link clicked in the preview's text (or its keyboard's ↩): `SafeOpen`'s, from the
+    /// file's own folder; a bare `#anchor` does nothing.
+    private func follow(_ url: URL) { context.follow(url, base) }
 
-    /// Web and mail links go to the system; relative links open the file in Kore, inside the
-    /// folder; a bare `#anchor` does nothing.
     private func open(_ url: URL) -> OpenURLAction.Result {
-        if let scheme = url.scheme, scheme != "file" { return .systemAction }
-        let path = url.path(percentEncoded: false)
-        guard !path.isEmpty else { return .handled }
-        let target = path.hasPrefix("/") ? URL(fileURLWithPath: path) : base.appendingPathComponent(path)
-        let resolved = target.standardizedFileURL
-        if resolved.path.hasPrefix(context.folder.standardizedFileURL.path),
-            FileManager.default.fileExists(atPath: resolved.path)
-        {
-            context.openURL(resolved)
-        }
+        follow(url)
         return .handled
     }
 }
@@ -317,6 +300,14 @@ private struct MarkdownImage: View {
     let source: String
     let alt: String
     let base: URL
+    /// The window's folder: a picture on this Mac is shown only from inside it, or beside the
+    /// Markdown file, by its real path (a link or `..` can't reach past them).
+    let folder: URL
+
+    static func inside(_ url: URL, _ roots: [URL]) -> Bool {
+        let path = realPath(url.path)
+        return roots.contains { path.hasPrefix(realPath($0.path) + "/") }
+    }
     /// Where it's read from when not this Mac's disk (a box file's folder).
     var read: (@MainActor (URL) async -> Data?)? = nil
     @StateObject private var image = Local<NSImage?>(nil)
@@ -341,8 +332,17 @@ private struct MarkdownImage: View {
         .task(id: source) {
             defer { tried.value = true }
             guard let url = localURL else { return }
-            let data: Data? = if let read { await read(url) } else { await Task.detached { try? Data(contentsOf: url) }.value }
-            image.value = data.flatMap(NSImage.init(data:))
+            // Decoded off the main actor to a screen's width at most (its header can say any size:
+            // a small PNG can say 20000 × 20000); a file past `FileCap.image` isn't read, nor one
+            // outside the folder or the file's own.
+            let side = ImageDecode.screenSide
+            if let read {
+                guard let data = await read(url) else { return }
+                image.value = await ImageDecode.decoded(data, side: side)
+            } else {
+                guard Self.inside(url, [folder, base]) else { return }
+                image.value = await FileBytes.off { LoadedImage(ImageDecode.image(url, side: side)) }.image
+            }
         }
     }
 

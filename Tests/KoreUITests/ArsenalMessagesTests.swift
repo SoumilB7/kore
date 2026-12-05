@@ -451,10 +451,51 @@ struct ArsenalMessagesTests {
         Chat.arsenalChat = { $0 == lead.arsenalSenderKey ? lead : nil }
         Chat.arsenalReportSend = { to, _, report in heard.append((to, report)) }
         backend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
+        backend.sink.yield(.toolStarted(ToolCall(id: "tool-t1", name: "Bash", detail: "make")))
+        backend.sink.yield(.toolFinished(id: "tool-t1", output: "ok", isError: false))
         backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
         #expect(await until { heard.count == 1 })
         #expect(heard.first?.0 == lead.id && heard.first?.1.outcome == .endedTurn && heard.first?.1.name == Chat.senderName(reopened.title))
         #expect(ArsenalRecords.read("b-\(cli)")?.reportTo == nil)
+    }
+
+    /// After a restart, its record still names the last sender; a new message comes from it.
+    /// A resumed Claude first answers a prompt of its own (its scan of tasks the last process
+    /// left: a turn with nothing in it) before it takes the message: no report until the
+    /// message's own turn ends, then one, with its last line.
+    @Test(arguments: clis)
+    func aRestoredSenderHearsNothingUntilTheNewMessagesTurnEnds(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        var record = ArsenalRecord()
+        record.reportTo = "lead-session"
+        ArsenalRecords.write(record, key: "b-\(cli)")
+        let backend = Backend(session: "b-\(cli)", onStart: [.replayed([])])
+        let b = try await chat(cli, backend, resume: "b-\(cli)")
+        let lead = try await chat(cli, Backend(session: "lead-session"), resume: "lead-session")
+        let (send, find) = (Chat.arsenalReportSend, Chat.arsenalChat)
+        defer { (Chat.arsenalReportSend, Chat.arsenalChat) = (send, find) }
+        var heard: [MessageSender] = []
+        Chat.arsenalChat = { $0 == lead.arsenalSenderKey ? lead : nil }
+        Chat.arsenalReportSend = { _, _, report in heard.append(report) }
+        // The restored sender, before any message: a turn with nothing in it says nothing.
+        backend.sink.yield(.turnStarted("scan-0", origin: .agentFinished, at: .now))
+        backend.sink.yield(.turnFinished("scan-0", .completed, duration: nil))
+        await settle()
+        #expect(heard.isEmpty)
+        _ = b.arsenalSend("From Kore-main: item C", from: "x", sender: Self.lead, reportTo: lead.id)
+        // The turn Kore opened on the send ends first, answering the CLI's own prompt.
+        backend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
+        backend.sink.yield(.turnFinished("t1", .completed, duration: nil))
+        await settle()
+        #expect(heard.isEmpty, "\(heard.map(\.outcome))")
+        #expect(b.arsenalReportTo == lead.id)
+        // Then the message's own turn.
+        backend.sink.yield(.turnStarted("t2", origin: .cli, at: .now))
+        backend.sink.yield(.text("a2", .answer, "Working on C.\nC is done."))
+        backend.sink.yield(.turnFinished("t2", .completed, duration: nil))
+        #expect(await until { heard.count == 1 })
+        #expect(heard.first?.outcome == .endedTurn && heard.first?.last == "C is done.")
     }
 
     // MARK: Who sent it, as the transcript's features ask

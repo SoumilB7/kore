@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import HostClient
 import KoreCore
@@ -188,14 +189,16 @@ extension Workspace {
     }
 
     /// A past chat of this window's, opened as a click in History opens it: its tab in front if it's
-    /// open already, else a tab of its own. `session` is its id, or the start of it only one has.
+    /// open already, else a tab of its own. `session` is its id, or its short id or the start of it
+    /// (`ShortID.names`) only one has; several are refused, each named.
     /// Opened, its mode is capped as a new chat's is (no freer than the caller's), and its Arsenal
     /// stays off whatever it had: a tier is the user's to give it back. In a box's window it opens
     /// on the box, as that window's History does. `quiet`: the tab in front stays (`--silent`).
     package func arsenalOpen(session: String, under caller: Chat, quiet: Bool = false) async -> Result<(chat: Chat, opened: Bool), ArsenalRefusal> {
         let wanted = session.trimmingCharacters(in: .whitespaces).lowercased()
         func lookup() -> [SessionSummary] {
-            chats.filter { $0.id.lowercased() == wanted || (wanted.count >= 6 && $0.id.lowercased().hasPrefix(wanted)) }
+            let ids = Set(ShortID.matches(wanted, in: chats.map(\.id)))
+            return chats.filter { ids.contains($0.id) }
         }
         var found = lookup()
         // A box's History is read over the link: read again once before saying it has no such chat.
@@ -204,7 +207,8 @@ extension Workspace {
             found = lookup()
         }
         guard let summary = found.first(where: { $0.id.lowercased() == wanted }) ?? (found.count == 1 ? found.first : nil) else {
-            return .failure(.init(found.isEmpty ? "No past chat in \(folder.lastPathComponent) has that id." : "Several past chats start with that id: give more of it."))
+            let named = found.map { "\(shortID($0.id)) \u{201C}\($0.title)\u{201D}" }.joined(separator: ", ")
+            return .failure(.init(found.isEmpty ? "No past chat in \(folder.lastPathComponent) has that id." : "Several past chats match that id: \(named). Name one by its id."))
         }
         if paired != nil, boxRowPlace(summary.id) != nil { return .failure(.init("That chat is on the box: open it from History.")) }
         if box == nil, let tab = tabs.first(where: { $0.chat?.sessionId == summary.id && $0.agent == nil }), let chat = tab.chat {

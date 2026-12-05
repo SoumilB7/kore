@@ -1,14 +1,16 @@
 import Foundation
 
-/// Drive's commands: `kore new`, `send`, `stop`, `tab`, `answer`, `close`, `archive`, on chats at or below this chat's mode.
+/// Drive's commands: `kore new`, `send`, `stop`, `tab`, `answer`, `close`, `archive`, on chats at or below this chat's mode;
+/// `kore window close`, a whole window; `kore group fold|open`, a tab group in this chat's window.
 enum Drive {
     typealias Object = AgentTools.Object
 
     static let usage = [
-        "new": "[--claude|--codex] [--model M] [--mode X] [--place box|mac] [--folder F] [--silent] [\"message\"]", "send": "<chat> \"message\" [--folder F] [--silent]", "stop": "<chat>", "tab": "<chat>",
+        "new": "[--claude|--codex] [--model M] [--mode X] [--place box|mac] [--folder F] [--silent] [\"message\"]", "send": "<chat> \"message\" [--now|--queue] [--folder F] [--silent]", "stop": "<chat>", "tab": "<chat>",
         "fork": "<chat> [--at -N|<message>] [--claude|--codex] [--model M] [\"message\"]", "wait": "<chat> | --ask <id> [--timeout s]",
-        "ask": "<short id> \"question\"", "reply": "<ask id> \"answer\" [file]", "fetch": "<device:path | path>",
+        "ask": "<short id> \"question\" [--now|--queue]", "reply": "<ask id> \"answer\" [file]", "fetch": "<device:path | path>",
         "answer": "<chat> <card> <answer>... | <chat> <card> --deny | <chat> <card> --allow", "open": "<session> [--folder F] [--silent]", "close": "<short id>", "archive": "[--undo] <id>",
+        "window": "close <name | folder>", "group": "fold|open <group>",
     ]
 
     static func fits(_ name: String, _ o: Reads.Options) -> Bool {
@@ -22,6 +24,8 @@ enum Drive {
         case "fetch": return n == 1
         case "send": return n == 2
         case "stop", "tab", "open", "close", "archive": return n == 1
+        case "window": return n == 2 && o.positional[0] == "close"
+        case "group": return n == 2 && ["fold", "open"].contains(o.positional[0])
         default: return o.deny || o.allow ? n == 2 : n >= 3
         }
     }
@@ -71,11 +75,14 @@ enum Drive {
             var args: Object = ["chat": p[0], "text": p[1]]
             if let folder = o.folder { args["folder"] = folder }
             if o.silent { args["silent"] = true }
+            if let when = o.when { args["when"] = when }
             // A chat that isn't open is woken first: its CLI starts before it has the message.
             client.timeout(AgentTools.answerWait("chat.send"))
             data = try client.run("chat.send", args)
         case "ask":
-            data = try client.run("chat.ask", ["chat": p[0], "text": p[1]])
+            var args: Object = ["chat": p[0], "text": p[1]]
+            if let when = o.when { args["when"] = when }
+            data = try client.run("chat.ask", args)
             if o.json { return Reads.printJSON(data) }
             return Reads.say("\(Reads.str(data["ask"]))  \(Reads.str(data["message"]))")
         case "reply":
@@ -91,6 +98,8 @@ enum Drive {
         case "stop": data = try client.run("chat.stop", ["chat": p[0]])
         case "tab": data = try client.run("tab.show", ["chat": p[0]])
         case "close": data = try client.run("chat.close", ["chat": p[0]])
+        case "window": data = try client.run("window.close", ["window": p[1]])
+        case "group": data = try client.run("tabs.arrange", ["group": p[1], "fold": p[0] == "fold"])
         case "archive":
             let command = o.undo ? "chat.unarchive" : "chat.archive"
             client.timeout(AgentTools.answerWait(command))

@@ -66,9 +66,14 @@ package final class MacPeerLink {
             case .link(.cmd(let id, let command)):
                 perform(id, command)
             case .usageSince(let ask):
-                let page = Self.ledger().since(ask.cursor, id: ask.id, plan: ask.plan == true)
-                if let data = try? JSONEncoder().encode(page) { write(data) }
-            case .raise, .leave, .link:
+                // Answered off main (`MacUsageLedger`), then sent while the link still holds.
+                let ledger = Self.ledger()
+                Task { [weak self] in
+                    let page = await ledger.since(ask.cursor, id: ask.id, plan: ask.plan == true)
+                    guard let self, !self.ended, let data = try? JSONEncoder().encode(page) else { return }
+                    self.write(data)
+                }
+            case .raise, .leave, .link, .rekeyResult:
                 continue
             }
         }

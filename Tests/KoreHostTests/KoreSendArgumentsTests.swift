@@ -29,12 +29,39 @@ struct KoreSendArgumentsTests {
         // Usage: a chat and a message, one each.
         #expect(Reads.run("send", ["work"], unreachable: "") { Recorder() } == 2)
         #expect(Reads.run("send", ["work", "hi", "--folder"], unreachable: "") { Recorder() } == 2)
+        // The helper's ground rule has no opt-out: --no-rules is no option, nothing sent.
+        // Deleting a chat for good is the owner's alone (History): no `kore` verb does it.
+        let deleting = Recorder()
+        #expect(Reads.run("delete", ["5e55d0a1"], unreachable: "") { deleting } == 2 && deleting.calls.isEmpty)
+        let unruled = Recorder()
+        #expect(Reads.run("send", ["work", "hi", "--no-rules"], unreachable: "") { unruled } == 2 && unruled.calls.isEmpty)
         // The tool takes the same, and passes folder through.
         let tool = AgentTools.tool("kore_send")!
-        #expect(tool.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report"] && tool.required == ["chat", "text"])
+        #expect(tool.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report", "when"] && tool.required == ["chat", "text"])
         #expect(AgentTools.arguments(tool, ["chat": "x", "text": "y", "folder": "z", "other": 1]).keys.sorted() == ["chat", "folder", "text"])
         #expect(AgentTools.arguments(tool, ["chat": "x", "text": "y", "report": false])["report"] as? Bool == false)
-        #expect(AgentTools.tool("kore_send", box: true)!.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report"])
+        #expect(AgentTools.tool("kore_send", box: true)!.args.map { $0.0 } == ["chat", "text", "folder", "silent", "report", "when"])
+    }
+
+    /// `kore group fold|open <group>`: kore_arrange's fold, the same on the Mac and a box; anything
+    /// else is its usage, nothing sent. The tool says any group folds, the user's too.
+    @Test func groupFoldsAndOpensAGroup() {
+        let fold = Recorder()
+        #expect(Reads.run("group", ["fold", "Mine"], unreachable: "") { fold } == 0)
+        #expect(fold.calls.count == 1 && fold.calls[0].0 == "tabs.arrange")
+        #expect(fold.calls[0].1.keys.sorted() == ["fold", "group"] && fold.calls[0].1["group"] as? String == "Mine" && fold.calls[0].1["fold"] as? Bool == true)
+        let open = Recorder()
+        #expect(Reads.run("group", ["open", "@ab12cd34"], unreachable: "") { open } == 0)
+        #expect(open.calls[0].1["group"] as? String == "@ab12cd34" && open.calls[0].1["fold"] as? Bool == false)
+        for bad in [["fold"], ["close", "Mine"], ["fold", "Mine", "extra"], []] {
+            let none = Recorder()
+            #expect(Reads.run("group", bad, unreachable: "") { none } == 2 && none.calls.isEmpty, "\(bad)")
+        }
+        // A verb Kore answers, as `kore` on the Mac and kore-host's on a box both read it.
+        #expect(Reads.names.contains("group") && Reads.usage.contains("kore group fold|open <group>"))
+        let tool = AgentTools.tool("kore_arrange")!
+        #expect(tool.description.contains("Any group folds or opens, the user's too"))
+        #expect(AgentTools.tool("kore_arrange", box: true)?.description == tool.description)
     }
 
     /// `kore new --folder F --silent`, `kore open --silent` and `kore send --silent`: each sent only

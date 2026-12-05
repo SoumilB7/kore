@@ -120,6 +120,12 @@ package struct SessionLog: Sendable {
         log.write("remote-control", ["cli": cli, "chat": chat ?? "-", "on": on ? "yes" : "no"])
     }
 
+    /// Kore's compaction backstop: the CLI's own auto-compact switched on (a turn crossed its
+    /// point) or off again, or a full context compacted and continued ("overflow").
+    package func compaction(_ cli: String, chat: String?, _ what: String) {
+        log.write("compaction", ["cli": cli, "chat": chat ?? "-", "turn": LogTurns.turn(chat), "what": what])
+    }
+
     package func relaunch(_ cli: String, chat: String?, reason: String) {
         log.write("relaunch", ["cli": cli, "chat": chat ?? "-", "reason": reason])
     }

@@ -55,7 +55,17 @@ extension ProviderDescriptor {
                 name: "security-review", description: "Complete a security review of the pending changes on the current branch", hint: "",
                 kind: .command),
         ],
-        pastPage: PastPage.claude)
+        pastPage: PastPage.claude,
+        // No delete of the CLI's own: exactly the session's transcript and its folder.
+        sessionFiles: { session, folder in
+            SessionDelete.claudeFiles(session.id, transcript: session.file ?? ClaudeHistory.transcript(sessionId: session.id, in: folder))
+        },
+        deleteSession: { session, folder in
+            let files = SessionDelete.claudeFiles(session.id, transcript: session.file ?? ClaudeHistory.transcript(sessionId: session.id, in: folder))
+            guard SessionDelete.remove(files) else { return "Its files couldn't all be removed." }
+            ClaudeArchive.set(session.id, archived: false)
+            return nil
+        })
 }
 
 /// the claude CLI's permission modes as its VS Code extension's picker shows them (labels, icons,
@@ -68,8 +78,8 @@ package enum ClaudeModes {
         ModeOption(id: "auto", label: "Auto", icon: ModeIcons.auto, rung: .auto),
         // The CLI's bypassPermissions (owner, 2026-11-21): Edit automatically and yes to every
         // command. Named, drawn and ranked as Codex's Full access. Only a person raises a chat into
-        // it (`LinkPolicy.raiseCap`, `Chat.arsenalMayMove`); a CLI not launched able to bypass
-        // starts again in it (`ClaudeBackend.setMode`). Not in Shift+Tab's cycle.
+        // it (`LinkPolicy.raiseCap`, `Chat.arsenalMayMove`); every launch can switch into it in
+        // place, mid-turn too, except as root (`ClaudeBackend.setMode`). Not in Shift+Tab's cycle.
         ModeOption(id: fullAccess, label: "Full access", icon: ModeIcons.fullAccess, rung: .danger, iconSize: 15),
         // Not offered, as in the extension; kept so the label is right if the CLI reports it.
         ModeOption(id: "dontAsk", label: "Don't ask", icon: ModeIcons.manual, rung: .danger, listed: false),

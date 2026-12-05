@@ -48,7 +48,7 @@ struct HistoryArsenalTests {
         #expect(shown(row("never", provider), in: workspace) == nil)
         chat.arsenal = nil
         #expect(shown(row("open1", provider), in: workspace) == nil)
-        #expect(ProviderLogo.tint(shown(row("closed1", provider), in: workspace)) == Theme.Arsenal.mark)
+        #expect(ProviderLogo.tint(shown(row("closed1", provider), in: workspace)) == Theme.Arsenal.color(.watch))
     }
 
     /// A box window's rows are its box chat ids: kept under the box, and an open one found by its

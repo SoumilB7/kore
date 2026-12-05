@@ -575,7 +575,7 @@ extension HostDaemon {
         {
             return answer(ChatCallResult(id: call.id, ok: false, code: code, message: message))
         }
-        // Claude's Full access as root: refused before its CLI starts again, the chat as it was.
+        // Claude's Full access as root: refused before it reaches the CLI, the chat as it was.
         if case .setMode(let mode) = call.command, let line = Self.rootRefusal(hc.provider.id, mode) {
             return answer(ChatCallResult(id: call.id, ok: false, code: .raiseMode, message: line))
         }
@@ -684,6 +684,9 @@ extension HostDaemon {
             return ok()
         case .setPlanAllow(let on):
             hc.setPlanAllow(on)
+            return ok()
+        case .setOpener(let opener):
+            hc.setOpener(opener)
             return ok()
         default: break
         }
@@ -810,6 +813,12 @@ extension HostDaemon {
                 value.events = page?.events
                 value.more = page?.more
                 return ok(value)
+            case .history(let before, let turns):
+                let page = await backend.history(before: before, turns: min(max(turns, 1), 50))
+                var value = CallValue()
+                value.events = page?.events
+                value.unloadEarlier = page?.earlier
+                return ok(value)
             case .earlierMessages:
                 var value = CallValue()
                 value.messages = await backend.earlierMessages()
@@ -837,7 +846,7 @@ extension HostDaemon {
                 return fail("Remote control of a box's chat is turned on on the box.", .command)
             case .relaunch(let reason):
                 await backend.relaunch(reason: reason)
-            case .close, .keepRow, .setAutoCompact, .setDraft, .draft, .setArsenal, .setPlanAllow:
+            case .close, .keepRow, .setAutoCompact, .setDraft, .draft, .setArsenal, .setPlanAllow, .setOpener:
                 break
             case .listModels:
                 var value = CallValue()

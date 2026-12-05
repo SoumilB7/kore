@@ -125,7 +125,7 @@ import Testing
         var entry = Self.entry(rekeyed: true)
         entry.identityChanged = true
         let row = Self.picture(Self.facts(entry, online: true, route: .ssh(alias: "mybox", grant: "laptop"))).devices[0]
-        #expect(DevicesWords.detail(row, now: DevicesPictureTests.now) == "identity changed · Forget and set up again")
+        #expect(DevicesWords.detail(row, now: DevicesPictureTests.now) == "may be an attack · its identity changed")
     }
 
     // MARK: What a box's net.node changes

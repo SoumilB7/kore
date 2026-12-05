@@ -713,7 +713,25 @@ package final class TranscriptStore {
     var composerGrowth: CGFloat = 0
 
     /// The transcript's one text selection.
-    @ObservationIgnored lazy var selection = TranscriptSelection(store: self)
+    @ObservationIgnored lazy var selection: TranscriptSelection = {
+        let made = TranscriptSelection(store: self)
+        made.textLaidOut = { [weak self] entry in self?.findIfMade?.laidOut(entry) }
+        // Rows' fills read it from the first row built.
+        made.find = find
+        return made
+    }()
+    /// ⌘F over this transcript: its last query and toggles stay with the chat.
+    @ObservationIgnored lazy var find: TranscriptFind = {
+        let made = TranscriptFind(store: self)
+        findIfMade = made
+        return made
+    }()
+    @ObservationIgnored private(set) var findIfMade: TranscriptFind?
+    /// Scrolls the timeline to a row, the row's point `anchor` of the way down to the view's same point, as a
+    /// scroll of Kore's (the end isn't followed after it). Set by the timeline while it's up.
+    @ObservationIgnored var findScroll: ((String, CGFloat) -> Void)?
+    /// The timeline's scroll view while it's up, for what's on screen.
+    @ObservationIgnored var findScrollView: (() -> NSScrollView?)?
 
     /// Scrolls the timeline to a row by its id: set by the timeline for storylines only
     /// (`StoryTranscript.show`).
@@ -789,20 +807,49 @@ package final class TranscriptStore {
     /// A page of earlier conversation goes above everything, shown; `more` says if there's
     /// more before it. A turn that's running stays the running one.
     package func prepend(_ events: [ChatEvent], more: Bool) {
-        let later = entries
+        let came = insertPage(events, at: 0)
+        // Above find's section: what's above it moves up; the gap and its marks stay.
+        if findSection != nil {
+            earlierAvailable = more
+            loadingEarlier = false
+            invalidateAll()
+            rebuild()
+            updateMarks()
+            return
+        }
+        hasUnloaded = hasUnloaded && more
+        // Offered only with every turn shown, so the page shows too.
+        if hiddenTurns == 0 { windowStart = nil }
+        countHidden()
+        earlierAvailable = more
+        loadingEarlier = false
+        // What just came in isn't "not loaded" any more; the list is read again after this.
+        let users = came.count { entries[$0].kind == .user }
+        earlierMarks.removeLast(min(max(users, 0), earlierMarks.count))
+        invalidateAll()
+        rebuild()
+        updateMarks()
+    }
+
+    /// A page of history read in at `cut`, between the rows before it and those after; a turn
+    /// that's running stays the running one. Where its rows are now.
+    @discardableResult
+    private func insertPage(_ events: [ChatEvent], at cut: Int) -> Range<Int> {
+        let later = Array(entries[cut...])
         staysUntil = Date().addingTimeInterval(Self.readInStays)
         let (running, latest, answered, dismissed) = (current, latestTurn, lastAnswerTurn, retryDismissed)
         let (mode, plan) = (permissionsMode, planOn)
         let worked = workedBefore
         let known = agentOrder.count
-        entries = []
-        position = [:]
+        entries.removeLast(later.count)
+        position = Dictionary(uniqueKeysWithValues: entries.indices.map { (entries[$0].id, $0) })
         batching = true
         events.forEach(apply)
         restoreParked()
         // The page's agents that never finished in it are as stopped as a replay's.
         endUnfinishedAgents(from: known)
         restoreLeftTurns()
+        let came = cut..<entries.count
         for entry in later {
             position[entry.id] = entries.count
             entries.append(entry)
@@ -813,25 +860,14 @@ package final class TranscriptStore {
         let back = min(workedBefore - worked, leftWork)
         workedBefore -= back
         leftWork -= back
-        hasUnloaded = hasUnloaded && more
         for i in entries.indices where entries[i].startedAt == nil && (entries[i].kind == .thinking || entries[i].kind == .answer) {
             entries[i].done = true
         }
-        // Offered only with every turn shown, so the page shows too.
-        if hiddenTurns == 0 { windowStart = nil }
-        countHidden()
-        earlierAvailable = more
-        loadingEarlier = false
-        // What just came in isn't "not loaded" any more; the list is read again after this.
-        let came = entries.count { $0.kind == .user } - later.count { $0.kind == .user }
-        earlierMarks.removeLast(min(max(came, 0), earlierMarks.count))
-        invalidateAll()
-        rebuild()
-        updateMarks()
+        return came
     }
 
     /// A message a turn starts at, as its CLI's history knows it.
-    private static func startsTurn(_ entry: Entry) -> Bool {
+    static func startsTurn(_ entry: Entry) -> Bool {
         entry.kind == .user && !entry.inTurn && !entry.text.hasPrefix("<")
     }
 
@@ -845,6 +881,8 @@ package final class TranscriptStore {
             Date() >= staysUntil,
             pendingApprovals.isEmpty, continuation == nil, !selection.hasSelection, readerAtEnd?() ?? savedScroll?.atEnd ?? true
         else { return nil }
+        // Back at the end: find's section goes first, as turns above the kept ones do.
+        if findSection != nil { dropSection() }
         var start = entries.count
         var kept = 0
         while start > 0, kept < Self.keptTurns {
@@ -894,6 +932,23 @@ package final class TranscriptStore {
     /// conversation always is.
     package func unload(before id: UUID, earlier marks: [EarlierMessage]) {
         guard let cut = position[id], cut > 0 else { return }
+        removeHead(cut)
+        hasUnloaded = true
+        earlierAvailable = true
+        earlierMarks = marks
+        countHidden()
+        invalidateAll()
+        rebuild()
+        updateMarks()
+        // It was left at the end: it comes back there.
+        savedScroll?.atEnd = true
+        if !isOnScreen { leftUnseen = true }
+        unloads &+= 1
+    }
+
+    /// The first `cut` entries leave memory, with all that's built from them; what only this run
+    /// knew of their turns is kept for when they're read back.
+    private func removeHead(_ cut: Int) {
         let gone = entries[..<cut]
         let goneIDs = Set(gone.map(\.id))
         var message: String?
@@ -927,17 +982,6 @@ package final class TranscriptStore {
             return UUID(uuidString: String(id.prefix(36))).map { !goneIDs.contains($0) } ?? true
         }
         if let start = windowStart, position[start] == nil { windowStart = nil }
-        hasUnloaded = true
-        earlierAvailable = true
-        earlierMarks = marks
-        countHidden()
-        invalidateAll()
-        rebuild()
-        updateMarks()
-        // It was left at the end: it comes back there.
-        savedScroll?.atEnd = true
-        if !isOnScreen { leftUnseen = true }
-        unloads &+= 1
     }
 
     /// An agent's card goes with its turn: what it is stays for the map. Its own work, and that
@@ -1007,7 +1051,20 @@ package final class TranscriptStore {
         let built = sections.compactMap { section in
             section.header.map { $0.kind == .user && !$0.text.hasPrefix("<") && $0.isTurnMessage } == true ? MessageMark(place: .built(section: section.id)) : nil
         }
-        let marks = earlier + held + built
+        var marks = earlier + held + built
+        // With find's section: the marks above it, its own, the gap's, then the end's.
+        if let section = findSection, let gapAt = position[section.gap] {
+            let own = entries[..<gapAt].count(where: Self.startsTurn)
+            let shown = earlierMarks.indices.filter { !KoreReportWords.isKore(earlierMarks[$0].text) }
+            let above = shown.filter { earlierMarks[$0].turns > section.turns + own }.map { MessageMark(place: .earlier($0)) }
+            let gap = shown.filter { earlierMarks[$0].turns <= section.turns }.map { MessageMark(place: .earlier($0)) }
+            let split = sections.firstIndex { ($0.header.flatMap { position[$0.id] } ?? 0) > gapAt } ?? sections.count
+            let mine = built.filter { mark in
+                guard case .built(section: let id) = mark.place, let at = sections.firstIndex(where: { $0.id == id }) else { return false }
+                return at < split
+            }
+            marks = above + mine + gap + built.dropFirst(mine.count)
+        }
         if marks != messageMarks { messageMarks = marks }
     }
 
@@ -1070,6 +1127,183 @@ package final class TranscriptStore {
 
     package func earlierHistory(_ available: Bool) {
         earlierAvailable = available
+    }
+
+    // MARK: Find's section
+
+    /// A stretch of the history find went to, far above what the chat holds: read in on its own
+    /// (one page), above a row for the turns between it and what's held, which stay unloaded
+    /// (the owner, 2026-12-04: only that section and the chat's end, never the whole chat). One
+    /// at a time; it leaves memory as unloaded turns do, once the reader is back at the end.
+    struct FindSection: Equatable {
+        /// The cursor its page was read before: find's pages say which one it is.
+        let page: String
+        /// Where the conversation above it is read from; nil: it starts the conversation.
+        var top: String?
+        /// The gap's row (an entry of its own, `gapSource`).
+        let gap: UUID
+        /// User turns not loaded between it and what's held.
+        var turns: Int
+        /// The cursors of the pages it holds: its own, and those read in above it since.
+        var pages: Set<String>
+    }
+
+    private(set) var findSection: FindSection?
+
+    /// The gap as find's fresh pages count it (they may have been read before what's held moved).
+    func findSectionGap(_ turns: Int) {
+        guard let section = findSection, section.turns != turns else { return }
+        findSection?.turns = turns
+        setGapText()
+    }
+
+    /// The gap row's entry source.
+    static let gapSource = "kore-find-gap"
+
+    /// Reads a page of history without moving where "Load earlier" reads (`ChatBackend.history`);
+    /// the chat sets it.
+    @ObservationIgnored var findHistory: ((_ before: String?, _ turns: Int) async -> HistoryPage?)?
+    /// What's held now begins at `earlier`: where the chat's "Load earlier" reads next.
+    @ObservationIgnored var findHeldFrom: ((String) -> Void)?
+    /// Stops following the end before a page goes in (the timeline sets it).
+    @ObservationIgnored var findHold: (() -> Void)?
+    /// The reader's own scrolls so far (`ScrollShift.readerInputs`): one since find set out to
+    /// show a match ends its tries.
+    @ObservationIgnored var findReaderInputs: (() -> Int)?
+
+    /// What find's search of the unloaded history is read back from: changes when what's held
+    /// begins elsewhere; nil when the chat holds all of it.
+    var findHistoryBase: String? {
+        guard earlierAvailable || hasUnloaded || findSection != nil else { return nil }
+        let held = findSection.flatMap { position[$0.gap] }.map { $0 + 1 } ?? 0
+        return "\(held < entries.count ? entries[held].id.uuidString : "end")-\(unloads)"
+    }
+
+    /// Where the gap's row is, with a section.
+    var findGapIndex: Int? { findSection.flatMap { position[$0.gap] } }
+
+    /// Loads the page find's match is in: right above what's held, as "Load earlier" does (no
+    /// gap; or the gap's newest, which it shrinks); further up, as the section, the one before
+    /// going. The entries it read in; nil when it couldn't be read or things moved meanwhile.
+    func loadFindPage(_ place: HistoryPlace) async -> Set<UUID>? {
+        guard let read = findHistory, !loadingEarlier else { return nil }
+        let base = findHistoryBase
+        loadingEarlier = true
+        let page = await read(place.before, FindHistory.pageTurns)
+        loadingEarlier = false
+        guard let page, findHistoryBase == base else { return nil }
+        findHold?()
+        if place.before == nil { return fillGap(page) }
+        guard let before = place.before else { return nil }
+        return showSection(page, before: before, gap: place.gap)
+    }
+
+    /// The page right above what's held goes in there: into the gap, or above everything.
+    @discardableResult
+    func fillGap(_ page: HistoryPage) -> Set<UUID> {
+        guard let section = findSection, let at = position[section.gap] else {
+            let came = insertPage(page.events, at: 0)
+            let ids = Set(entries[came].map(\.id))
+            if let earlier = page.earlier { findHeldFrom?(earlier) }
+            hasUnloaded = hasUnloaded && page.earlier != nil
+            if hiddenTurns == 0 { windowStart = nil }
+            countHidden()
+            earlierAvailable = page.earlier != nil
+            let users = came.count { entries[$0].kind == .user }
+            earlierMarks.removeLast(min(users, earlierMarks.count))
+            invalidateAll()
+            rebuild()
+            updateMarks()
+            return ids
+        }
+        let came = insertPage(page.events, at: at + 1)
+        let ids = Set(entries[came].map(\.id))
+        let turns = came.count { Self.startsTurn(entries[$0]) }
+        if page.earlier == nil || page.earlier == section.page {
+            // The gap's closed: one stretch again, read on from above the section.
+            let gap = position[section.gap] ?? at
+            entries.remove(at: gap)
+            position = Dictionary(uniqueKeysWithValues: entries.indices.map { (entries[$0].id, $0) })
+            findSection = nil
+            if let top = section.top { findHeldFrom?(top) }
+            hasUnloaded = section.top != nil
+            earlierAvailable = section.top != nil
+        } else {
+            if let earlier = page.earlier { findHeldFrom?(earlier) }
+            findSection?.turns = max(section.turns - turns, 0)
+            // The marks not loaded count from what's held: it begins higher now.
+            earlierMarks = earlierMarks.compactMap { $0.turns > turns ? EarlierMessage(text: $0.text, turns: $0.turns - turns) : nil }
+            setGapText()
+        }
+        countHidden()
+        invalidateAll()
+        rebuild()
+        updateMarks()
+        return ids
+    }
+
+    /// The page goes in above everything as the section, the gap's row under it.
+    private func showSection(_ page: HistoryPage, before: String, gap turns: Int) -> Set<UUID> {
+        dropSection()
+        let came = insertPage(page.events, at: 0)
+        let ids = Set(entries[came].map(\.id))
+        var row = Entry(kind: .divider, text: "", done: true)
+        row.source = Self.gapSource
+        row.local = true
+        log.insert(row, at: came.upperBound)
+        findSection = FindSection(page: before, top: page.earlier, gap: row.id, turns: turns, pages: [before])
+        setGapText()
+        earlierAvailable = page.earlier != nil
+        windowStart = nil
+        countHidden()
+        invalidateAll()
+        rebuild()
+        updateMarks()
+        return ids
+    }
+
+    private func setGapText() {
+        guard let section = findSection, let at = position[section.gap] else { return }
+        entries[at].text = section.turns == 1 ? "1 turn not loaded" : "\(section.turns) turns not loaded"
+        changed(at: at)
+    }
+
+    /// The section and its gap leave memory: the chat holds its end only, as before.
+    func dropSection() {
+        guard let section = findSection, let at = position[section.gap] else { return }
+        removeHead(at + 1)
+        findSection = nil
+        hasUnloaded = true
+        earlierAvailable = true
+        countHidden()
+        invalidateAll()
+        rebuild()
+        updateMarks()
+    }
+
+    /// The gap row's "Load": its newest turns, read in under it.
+    func loadGap() async {
+        guard findSection != nil, let read = findHistory, !loadingEarlier else { return }
+        let base = findHistoryBase
+        loadingEarlier = true
+        let page = await read(nil, FindHistory.pageTurns)
+        loadingEarlier = false
+        guard let page, findHistoryBase == base else { return }
+        fillGap(page)
+    }
+
+    /// "Load earlier conversation" over the section: the page above it.
+    func loadAboveSection() async {
+        guard let section = findSection, let top = section.top, let read = findHistory, !loadingEarlier else { return }
+        startLoadingEarlier()
+        let page = await read(top, FindHistory.pageTurns)
+        guard findSection?.page == section.page else {
+            loadingEarlier = false
+            return
+        }
+        findSection?.top = page?.earlier
+        findSection?.pages.insert(top)
+        prepend(page?.events ?? [], more: page?.earlier != nil)
     }
 
     /// Twenty more user turns above the window.
@@ -1334,6 +1568,8 @@ package final class TranscriptStore {
             let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1e6
             RebuildStats.shared.record(ms)
             if built, RebuildCount.on { RebuildCount.add(hidden: hidden, ms: ms) }
+            // An open find reads what changed once it settles.
+            if built, let find = findIfMade, find.isOpen { find.contentChanged() }
         }
         // Only the window is built (a long chat costs what its last turns cost), and of it only
         // the sections from the first change down; the ones above are kept as they are.
@@ -1867,4 +2103,140 @@ package enum RebuildCount {
     }
 
     package static func reset() { shown = 0; hidden = 0; shownMs = 0; hiddenMs = 0 }
+}
+
+// MARK: - Find (`TranscriptFind`)
+
+extension TranscriptStore {
+    /// What find reads of every entry, in order: the texts each row shows, folded or not, in the
+    /// window or above it. Plans are read here (their inline markdown is cached on the main
+    /// actor); everything else off it.
+    func findSources() -> [FindSource] { Self.findSources(entries[...]) }
+
+    /// What find reads of these entries: the store's, or a page of history not loaded
+    /// (`HistoryPageTexts`), read the same way so a page's count is the same once it loads.
+    static func findSources(_ entries: ArraySlice<Entry>) -> [FindSource] {
+        var out: [FindSource] = []
+        out.reserveCapacity(entries.count)
+        for e in entries {
+            let kind: FindSource.Kind
+            switch e.kind {
+            case .user, .peer:
+                kind = .plain(TextPrefix.of(MessageSender.shownText(e.text, sender: e.sender), lines: .max, bytes: .max).text)
+            case .answer:
+                kind = .answer(e.text, done: e.done)
+            case .plan:
+                kind = .texts([FindText(path: [0], text: String(planMarkdown(e.text).characters))])
+            case .notice where !e.isReportRow && !Chat.offeredRollback(e.text):
+                kind = .plain(e.text)
+            case .thinking, .summary:
+                kind = .plain(e.text)
+            case .tool where e.changes.isEmpty:
+                kind = .tool(header: ToolItem.isShell(e) ? ToolItem.headerText(e) : nil, parts: ToolItem.parts(e).map(\.text))
+            default:
+                continue
+            }
+            var hasher = Hasher()
+            hasher.combine(e.kind == .answer ? 1 : 0)
+            hasher.combine(e.text.utf8.count)
+            hasher.combine(e.done)
+            hasher.combine(e.result?.utf8.count ?? -1)
+            hasher.combine(e.input?.utf8.count ?? -1)
+            hasher.combine(e.summary)
+            hasher.combine(e.text.utf8.suffix(64).reduce(0) { $0 &* 31 &+ Int($1) })
+            out.append(FindSource(entry: e.id, kind: kind, signature: hasher.finalize()))
+        }
+        return out
+    }
+
+    /// Where the reader is, for the first match: the selection's start, or the first row on
+    /// screen; nil when neither is known (the first match is taken).
+    func findStart() -> TextPoint? {
+        if let start = selection.selectionStart { return start }
+        // The text at the top of what's on screen, as the selection's press finds it (a row's
+        // frame alone can be its pinned copy's, over the top).
+        guard let visible = findVisible() else { return nil }
+        return selection.hit(CGPoint(x: visible.minX, y: visible.minY + 1))
+    }
+
+    /// The transcript's visible part in the rows' content space, less the pinned header's band.
+    func findVisible() -> CGRect? {
+        guard let responder = selection.responder, let scroll = findScrollView?() ?? responder.enclosingScrollView, responder.window != nil else { return nil }
+        let clip = scroll.contentView
+        let rect = responder.convert(clip.bounds, from: clip)
+        // The pinned header's band only once the view is down from the top, the composer's
+        // shadow only while it's up from the end.
+        let document = scroll.documentView?.frame.height ?? .infinity
+        let top = clip.bounds.minY > 1 ? Layout.Find.topMargin : 0
+        let bottom = clip.bounds.maxY < document - 1 ? Layout.Find.bottomMargin : 0
+        return CGRect(x: rect.minX, y: rect.minY + top, width: rect.width, height: max(0, rect.height - top - bottom))
+    }
+
+    /// Opens what hides an entry's text: the window moved up to it, its turn's fold, its
+    /// "Explored" group, its box or its thinking, a summary. Built again once, if anything opened.
+    func revealForFind(_ id: UUID, path: [Int]) {
+        guard let at = index(of: id) else { return }
+        var opened = false
+        if at < windowStartIndex {
+            // The window starts at the user turn the entry is in.
+            windowStart = entries[...at].last { $0.kind == .user }?.id
+            if windowStart == entries.first?.id { windowStart = nil }
+            countHidden()
+            invalidateAll()
+            opened = true
+        }
+        let e = entries[at]
+        if let turnID = e.turn, var turn = turns[turnID], !Self.isOpen(turn), findRow(id) == nil {
+            turn.open = true
+            turn.touched = true
+            turns[turnID] = turn
+            mark(turnIndex(turnID))
+            opened = true
+        }
+        if opened { rebuild() }
+        var keys: [String] = []
+        switch findRow(id)?.row {
+        case .explored(let calls, false)?:
+            if let first = calls.first { keys.append("explored-\(first.id.uuidString)") }
+        default: break
+        }
+        switch e.kind {
+        case .tool where path != [-1]: if !openKeys.contains(e.id.uuidString) { keys.append(e.id.uuidString) }
+        case .thinking: if !openKeys.contains(e.id.uuidString) { keys.append(e.id.uuidString) }
+        case .summary: if !openKeys.contains(MessageHeader.expandKey(e)) { keys.append(MessageHeader.expandKey(e)) }
+        default: break
+        }
+        guard !keys.isEmpty else { return }
+        for key in keys { openKeys.insert(key) }
+        mark(at)
+        rebuild()
+    }
+
+    /// A long message stopped at its first lines whose match is past them: opened whole.
+    func openMessageForFind(_ id: UUID) {
+        guard let at = index(of: id) else { return }
+        let key = MessageHeader.expandKey(entries[at])
+        guard !openKeys.contains(key) else { return }
+        openKeys.insert(key)
+        mark(at)
+        rebuild()
+    }
+
+    /// The built row an entry is in, and its id: its own, or its "Explored" group's.
+    func findRow(_ id: UUID) -> Item? {
+        var group: Item?
+        for section in sections {
+            for item in section.items {
+                switch item.row {
+                case .entry(let e), .tool(let e, _), .thinking(let e, _), .file(let e, _, _), .message(let e, _, _), .summary(let e, _):
+                    if e.id == id { return item }
+                case .explored(let calls, _):
+                    if group == nil, calls.contains(where: { $0.id == id }) { group = item }
+                default:
+                    break
+                }
+            }
+        }
+        return group
+    }
 }

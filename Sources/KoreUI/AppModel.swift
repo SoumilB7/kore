@@ -52,11 +52,15 @@ package final class AppModel {
     init() {
         let paths = UserDefaults.standard.stringArray(forKey: Self.recentsKey) ?? []
         recents = paths.map { URL(fileURLWithPath: $0) }.filter(Self.isDirectory)
+        // Folder trust's first run: every folder Kore already had is trusted.
+        Workspace.seedFolderTrust(recents: paths.map { URL(fileURLWithPath: $0) })
         Self.shared = self
         UILog.start()
         OptionsMenu.install()
         AttachPanel.install()
         accounts.watch()
+        // Folders' last work, read off the main thread before a menu asks.
+        _ = LastWork.shared
         NetLiveness.start()
         // A box that takes logins comes up: what it's owed goes, and one sign-in held on both is found.
         if !StoryHost.installed {

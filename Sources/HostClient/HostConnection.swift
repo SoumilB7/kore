@@ -86,6 +86,8 @@ package final class HostConnection {
     package private(set) var hostOlder = false
     /// kore-host's version on the box, as its welcome said.
     @ObservationIgnored package private(set) var hostVersion: String?
+    /// The device whose unsigned kore-host build runs on the box, as its welcome said.
+    package private(set) var hostUnsigned: String?
     /// The devices waiting at the box for an owner Mac's Allow (`devices.pending`), as it last
     /// said: what the Devices popup lists under Waiting.
     package private(set) var pendingDevices: [PendingDevice] = []
@@ -195,6 +197,10 @@ package final class HostConnection {
     @ObservationIgnored private var watchdog: Task<Void, Never>?
     @ObservationIgnored private var usageWaits: [String: CheckedContinuation<UsageWire.Page?, Never>] = [:]
     @ObservationIgnored private var netSwitchWaits: [String: CheckedContinuation<NetSwitchWire.Result?, Never>] = [:]
+    @ObservationIgnored private var rekeyWaits: [String: (wait: CheckedContinuation<RekeyWire.Result?, Never>, taken: @MainActor () -> Void)] = [:]
+    /// Moving this Mac's key to its enclave one at this box (RC1) isn't done, and why, in one line:
+    /// its kore-host is too old to take it, or it refused (this Mac's clock off). Nil otherwise.
+    package private(set) var keyNote: String?
     @ObservationIgnored private var jobWaits: [String: CheckedContinuation<JobWire.Result?, Never>] = [:]
     @ObservationIgnored private var usageCursor: Int?
     @ObservationIgnored private var usagePull: Task<Void, Never>?
@@ -272,6 +278,8 @@ package final class HostConnection {
     @ObservationIgnored package var fileWatchers: [String: (folders: Set<String>, changed: (@MainActor (BoxChange) -> Void)?)] = [:]
     /// Running box copies' progress (1.11 `fs.progress`), by command id.
     @ObservationIgnored var fileCopies: [String: BoxCopyRun] = [:]
+    /// Running folder Info counts' totals (`fs.usage`), by command id.
+    @ObservationIgnored var fileUsages: [String: BoxUsageRun] = [:]
     /// Running searches' pages (1.8 `fs.hits`), by command id.
     @ObservationIgnored var fileHits: [String: @MainActor ([FileHit]) -> Void] = [:]
     /// `sync.changed`'s readers, by the box folder they sync.
@@ -621,6 +629,12 @@ package final class HostConnection {
         return .success(folder)
     }
 
+    /// Tells the box a folder's trust (`folder.trust`): sent once the link is up; a box from before
+    /// trust doesn't know the command, and keeps launching as it did.
+    package func setFolderTrust(_ path: String, trusted: Bool) async {
+        _ = await command { HostWire.folderTrust(id: $0, path: path, trusted: trusted) }
+    }
+
     /// `~/x` as the box's absolute path, from a folder whose window shows it under `~`; `path`
     /// as it was when none does.
     package func absolute(_ path: String) -> String {
@@ -808,6 +822,8 @@ package final class HostConnection {
         usageWaits = [:]
         for (_, wait) in netSwitchWaits { wait.resume(returning: nil) }
         netSwitchWaits = [:]
+        for (_, rekey) in rekeyWaits { rekey.wait.resume(returning: nil) }
+        rekeyWaits = [:]
         for (_, wait) in jobWaits { wait.resume(returning: nil) }
         jobWaits = [:]
         let was = ready
@@ -987,6 +1003,7 @@ package final class HostConnection {
         case .welcome(let welcome):
             hostOlder = HostWire.older(welcome)
             hostVersion = welcome.host.koreVersion
+            hostUnsigned = welcome.host.unsignedBy
             boxMinor = welcome.proto.major == LinkProto.major ? welcome.proto.minor : 0
             providers = welcome.providers
             caps = welcome.caps
@@ -1001,6 +1018,10 @@ package final class HostConnection {
                 redialNow = true
                 drop("\(NodeNames.name(alias)) took this Mac's newer link")
             case .replaced: refuse(.replaced)
+            // It took this Mac's new key (`device.rekey`): straight back, proving that one.
+            case .rekeyed:
+                redialNow = true
+                drop("\(NodeNames.name(alias)) took this Mac's new key")
             // The box's own wait for this Mac's hello ran out (a Mac that slept mid-handshake): it
             // dials again.
             case .slow:
@@ -1023,6 +1044,8 @@ package final class HostConnection {
                 // aren't failures to hold KoreNet off for.
                 netFailures = 0
                 drop("\(NodeNames.name(alias)) is restarting")
+            // The box couldn't read its device list (LS3-6): it lets nothing through until it can.
+            case .unreadable: drop("\(NodeNames.name(alias)) can't read its device list")
             default: drop("\(NodeNames.name(alias)) said \(reason.rawValue)")
             }
         case .snapshot(_, let windows, let chats, let extras):
@@ -1093,6 +1116,8 @@ package final class HostConnection {
             filesHits(raw)
         case .unknown(let type) where type == FilesProgress.type:
             filesProgress(raw)
+        case .unknown(let type) where type == FilesUsage.type:
+            filesUsage(raw)
         case .unknown(let type) where type == UpdateWire.result:
             if let result = try? JSONDecoder().decode(UpdateWire.Result.self, from: raw) { BoxUpdates.shared.answered(alias, result) }
         case .unknown(let type) where type == UpdateWire.get:
@@ -1122,6 +1147,15 @@ package final class HostConnection {
                 netSwitchWaits.removeValue(forKey: result.id)?.resume(returning: result)
                 if wantsNet { preferNet() }
             }
+        // A Mac's key changed at the box (a handover, its console): every owner device says so.
+        case .unknown(let type) where type == RekeyWire.changed:
+            if let change = DevicesWire.decode(RekeyWire.Changed.self, raw) { KeyChanges.shared.heard(change) }
+        case .unknown(let type) where type == RekeyWire.result:
+            // Taken: kept at once, before the box's `bye rekeyed` dials again with the new key.
+            if let result = DevicesWire.decode(RekeyWire.Result.self, raw), let rekey = rekeyWaits.removeValue(forKey: result.id) {
+                if result.ok { rekey.taken() }
+                rekey.wait.resume(returning: result)
+            }
         case .unknown(let type) where type == DevicesWire.pending:
             if let list = DevicesWire.decode(DevicesWire.Pending.self, raw) {
                 if list.pending != pendingDevices { pendingDevices = list.pending }
@@ -1148,6 +1182,7 @@ package final class HostConnection {
         if !tried.isEmpty { tried = [] }
         if gaveUp { gaveUp = false }
         (linkId, linkUp) = (LogTurns.make(), Date())
+        activeRouter?.ready(self)
         if route == .net {
             clearNetHold()
             Self.netUps += 1
@@ -1543,6 +1578,18 @@ package final class HostConnection {
     }
 
     // MARK: KoreNet on the box
+
+    /// `device.rekey` to the box (RC1): its answer, or nil when the link isn't up or goes first.
+    /// `taken` runs as an ok answer is read, before the box's `bye rekeyed` can dial again.
+    package func rekey(_ ask: RekeyWire.Ask, taken: @escaping @MainActor () -> Void) async -> RekeyWire.Result? {
+        guard ready, let transport else { return nil }
+        transport.send(DevicesWire.encode(ask))
+        return await withCheckedContinuation { rekeyWaits[ask.id] = ($0, taken) }
+    }
+
+    package func noteKey(_ line: String?) {
+        if keyNote != line { keyNote = line }
+    }
 
     /// `net.set{on}` to the box, as its owner Mac (turning it on takes the SSH route): its answer,
     /// or nil when the link isn't up or goes before it comes.

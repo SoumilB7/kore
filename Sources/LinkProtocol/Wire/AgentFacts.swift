@@ -12,6 +12,9 @@ package struct AgentFacts: Codable, Equatable, Sendable {
     package var claudeModel: String?
     package var codexMCP: [String] = []
     package var codexModel: String?
+    /// The owner's Macs whose key was replaced over SSH in the last day (`HostRekeys`), in words.
+    /// Nil from a box before it said (or a Mac's own facts).
+    package var rekeyed: [String]?
 
     package init() {}
 

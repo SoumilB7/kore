@@ -7,6 +7,11 @@
 /// idle kore-host keeps small pages it can give back. 0 when done; -1 elsewhere or on failure.
 int kore_host_disable_thp(void);
 
+/// Linux `PR_SET_DUMPABLE`: 0 when done, -1 elsewhere.
+int kore_set_dumpable(int on);
+/// Linux `PR_GET_DUMPABLE`, -1 elsewhere.
+int kore_dumpable(void);
+
 /// A shell on a new pseudo-terminal (`forkpty`): `path` run with `argv` and `envp` in `cwd`, its
 /// window `cols` x `rows`. The child closes every other descriptor and resets its signals before
 /// it runs. The child's pid, with the terminal's own end (non-blocking, close-on-exec) in

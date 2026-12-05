@@ -11,6 +11,7 @@ import Testing
 final class FakeBoxLink: BoxDevicesLink {
     var boxPeer: NetPeer?
     var takesMerge = true
+    var takesVouch = false
     var dialNumber = 1
     var posted: [DevicesWire.Set] = []
 

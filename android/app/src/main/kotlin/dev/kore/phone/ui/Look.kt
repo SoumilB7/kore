@@ -33,8 +33,11 @@ object Tone {
     /** What a tap acts on or what is chosen (b300). */
     const val accent = 0xFF6AB1E7.toInt()
     const val b200 = 0xFFA3C3DC.toInt()
+    const val b300 = 0xFF6AB1E7.toInt()
     const val b400 = 0xFF3C97DD.toInt()
     const val b500 = 0xFF257DC1.toInt()
+    /** Arsenal's Device tier (the Mac's `Blue.royal`). */
+    const val royal = 0xFF4F6BED.toInt()
     const val onAccent = 0xFF0F1418.toInt()
     /** accent at 13 %. */
     const val accentFill = 0x216AB1E7

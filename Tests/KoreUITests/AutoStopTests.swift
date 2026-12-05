@@ -387,13 +387,13 @@ struct AutoStopTests {
             Issue.record("always allowed in a chat it started")
             return
         }
-        // Below Act unlimited: no.
+        // Below Window: no.
         chat.arsenalOrigins = []
-        guard case .failure = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .own) else {
-            Issue.record("ran below Act unlimited")
+        guard case .failure = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .watch) else {
+            Issue.record("ran below Window")
             return
         }
-        // Another chat's card, at Act unlimited: Run once, as the person's.
+        // Another chat's card, at Workspace (Window alike): Run once, as the person's.
         let before = rig.results
         #expect((try? chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .drive).get()) == "Ran once.")
         try await rig.turnEnds(after: before)

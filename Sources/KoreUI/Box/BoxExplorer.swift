@@ -456,6 +456,11 @@ private struct BoxNameField: View {
     @StateObject private var done = Held(false)
     @FocusState private var focused: Bool
 
+    /// The name being renamed, as it was: none for a new file or folder.
+    private var renamed: String {
+        if case .rename(let path) = store.edit { (path as NSString).lastPathComponent } else { "" }
+    }
+
     private var failure: String? {
         guard !name.value.isEmpty else { return nil }
         return BoxExplorerStore.refusal(name.value)
@@ -465,6 +470,7 @@ private struct BoxNameField: View {
         TextField("", text: $name.value)
             .textFieldStyle(.plain)
             .storyID(StoryID.Explorer.namefield)
+            .selectsName(renamed, focused: focused, stem: !row.isFolder)
             .font(Chrome.body)
             .foregroundStyle(Theme.text)
             .focused($focused)
@@ -548,8 +554,14 @@ private struct BoxNameField: View {
             OptionItem("New File…") { store.pickOnly(path); store.startNew(folder: false) },
             OptionItem("New Folder…") { store.pickOnly(path); store.startNew(folder: true) }, .rule,
         ]
+        // The box chat that last edited in it, atop: the box keeps it (`fs.work`), this Mac asks.
+        if isFolder { items = LastWork.shared.boxRow(path, box: store.source, workspace: workspace) { [self] in self.items } + items }
         if !isFolder { items.append(OptionItem("Open") { workspace.openBoxFile(path, preview: false) }) }
-        if isFolder { items.append(OptionItem("Find in Folder…") { workspace.box?.search.scope(path); workspace.showSearch() }) }
+        if isFolder {
+            items.append(OptionItem("Find in Folder…") { workspace.box?.search.scope(path); workspace.showSearch() })
+            // Counted by the box (`fs.usage`): this Mac only asks and shows.
+            items.append(OptionItem("Info") { [source = store.source] in FolderInfo.show(.box(source, path)) })
+        }
         items += [
             .rule,
             OptionItem("Cut") { Self.put([path], cut: true, store: store) },
@@ -730,11 +742,8 @@ private struct BoxDrop: DropDelegate {
         var files: [(name: String, data: Data)] = []
         var skipped: [String] = []
         for url in urls {
-            var isFolder: ObjCBool = false
-            FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder)
-            guard !isFolder.boolValue, let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= LinkUploads.maxSize,
-                let data = try? Data(contentsOf: url)
-            else {
+            // The opened file's own size (a link's target's), read on Kore's I/O queue.
+            guard let data = await FileBytes.off({ FileBytes.read(url, cap: LinkUploads.maxSize) }) else {
                 skipped.append(url.lastPathComponent)
                 continue
             }

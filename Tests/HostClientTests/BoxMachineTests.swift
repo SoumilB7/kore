@@ -155,7 +155,9 @@ struct BoxMachineTests {
         }
     }
 
-    @Test func installingAnAgentRunsItsScriptThereThenLooksAgain() async throws {
+    /// The first look goes over SSH (no kore-host to ask yet); once linked, the install, the git
+    /// identity and the looks after them are the box's jobs, and no SSH command reaches it.
+    @Test func installingAnAgentAsksTheBoxThenLooksAgain() async throws {
         let fake = try FakeSSH(.aarch64)
         defer { fake.finish() }
         let defaults = try #require(UserDefaults(suiteName: "boxmachine-\(UUID().uuidString)"))
@@ -163,15 +165,23 @@ struct BoxMachineTests {
             BoxSetup(alias: alias, grant: grant, shell: fake.shell, binary: fake.binary())
         })
         list.findMac = { nil }
+        list.netJobs = { _ in nil }
         list.add("pi")
         await list.detect("pi")
         #expect(list.box("pi")?.machine?.has("codex") == true)
+        final class Asked: @unchecked Sendable { var asks: [JobWire.Ask] = [] }
+        let asked = Asked()
+        list.netJobs = { _ in
+            BoxList.NetJobs(caps: [JobWire.cap]) { ask in
+                asked.asks.append(ask)
+                return JobWire.Result(id: ask.id, status: 0, output: ask.job == .detect ? FakeSSH.Kind.aarch64.detection : "ok")
+            }
+        }
         #expect(await list.install(.codex, on: "pi") == nil)
         #expect(await list.setGitIdentity(name: "Me Two", email: "me'2@example.com", on: "pi") == nil)
-        #expect(fake.calls == [
-            "ssh pi sh -s: # kore: detect", "ssh pi sh -s: npm install -g --prefix \"$HOME/.npm-global\" --fetch-timeout=300000 --fetch-retries=1 @openai/codex", "ssh pi sh -s: # kore: detect",
-            "ssh pi sh -s: git config --global user.name 'Me Two'", "ssh pi sh -s: # kore: detect",
-        ])
+        #expect(fake.calls == ["ssh pi sh -s: # kore: detect"])
+        #expect(asked.asks.map(\.job) == [.agent, .detect, .git, .detect])
+        #expect(asked.asks[0].name == "codex" && asked.asks[2].name == "Me Two" && asked.asks[2].email == "me'2@example.com")
         #expect(BoxParity.gitScript(name: nil, email: "me'2@example.com") == "set -e\ngit config --global user.email 'me'\\''2@example.com'\n")
     }
 

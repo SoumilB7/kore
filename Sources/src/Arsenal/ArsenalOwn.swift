@@ -59,7 +59,8 @@ extension Chat {
     /// The mode that says what the CLI may do on its own. Codex's Plan switch changes how it works
     /// but restricts nothing (its sandbox and approvals stay the permissions'), so a Codex chat
     /// ranks by its permissions; Claude's Plan is a mode of its own. `unreviewed`: planning with
-    /// "Allow commands in Plan" on, where Kore allows each permission itself.
+    /// "Allow commands in Plan" on, where Kore allows each permission itself on Auto's rails
+    /// (`PlanAllowRails`), so it ranks like Auto.
     package var arsenalRank: (id: String, unreviewed: Bool) {
         let id = provider.planToggle == nil ? controls.activeMode.id : controls.permissionsMode.id
         return (id, controls.planning && controls.planAllow)
@@ -67,10 +68,11 @@ extension Chat {
 
     /// Whether Arsenal may move this chat to `id`: a mode at or below the one it's in, unless the
     /// move would let the CLI do without the user what it couldn't before. Plan with "Allow commands
-    /// in Plan" on approves commands itself; Edit automatically from Auto drops Auto's review of
-    /// edits. Those stay the user's. A Codex chat compares its permissions (`arsenalRank`).
+    /// in Plan" on approves commands itself on Auto's rails, so it ranks like Auto; Edit
+    /// automatically from Auto drops Auto's review of edits. A Codex chat compares its permissions
+    /// (`arsenalRank`).
     ///
-    /// Moved by another chat's agent (`caller`, Act unlimited), up or down: to any mode that leaves
+    /// Moved by another chat's agent (`caller`, Window or above), up or down: to any mode that leaves
     /// it no freer than the caller (the owner, 2026-11-15: "only when the chat is on the same
     /// level"; a chat in Edit automatically can't put another in Auto). Its own chat only lowers.
     package func arsenalMayMove(to id: String, under caller: Chat? = nil) -> Bool {
@@ -83,11 +85,9 @@ extension Chat {
             let ceiling = caller.arsenalRank
             return Self.noFreer(rankId, unreviewed: planning && controls.planAllow, than: ceiling.id, unreviewed: ceiling.unreviewed)
         }
-        if id == "plan" { return !controls.planAllow || controls.planning }
-        let now = arsenalRank.id
-        guard Self.modeLevel(id) <= Self.modeLevel(now) else { return false }
-        if id == "acceptEdits", now == "auto" { return false }
-        return true
+        let now = arsenalRank
+        if id == "plan" { return controls.planning || Self.noFreer(id, unreviewed: controls.planAllow, than: now.id, unreviewed: now.unreviewed) }
+        return Self.noFreer(id, unreviewed: false, than: now.id, unreviewed: now.unreviewed)
     }
 
     /// Whether moving to the mode `said` names (its id or label) only takes power away: another
@@ -102,16 +102,21 @@ extension Chat {
         return rankId != now.id && Self.noFreer(rankId, unreviewed: planning && controls.planAllow, than: now.id, unreviewed: now.unreviewed)
     }
 
-    /// A chat at `id` can do on its own no more than one at `other` can: lower on the ladder, with
-    /// an unreviewed Plan above all but the top (and under only Plan or another unreviewed one no
-    /// higher), and Edit automatically not under Auto (it accepts edits Auto would review). Ids as
+    /// A chat at `id` can do on its own no more than one at `other` can: lower on the ladder, an
+    /// unreviewed Plan ranking as Auto (its permissions allowed on Auto's rails, `PlanAllowRails`),
+    /// and Edit automatically not under Auto (it accepts edits Auto would review). Ids as
     /// `arsenalRank` gives them.
     package static func noFreer(_ id: String, unreviewed: Bool, than other: String, unreviewed otherUnreviewed: Bool) -> Bool {
+        let (id, other) = (ranked(id, unreviewed: unreviewed), ranked(other, unreviewed: otherUnreviewed))
         if modeLevel(other) >= top { return true }
-        if otherUnreviewed { return modeLevel(id) == 0 && !unreviewed || unreviewed && modeLevel(id) <= modeLevel(other) }
-        if unreviewed { return false }
         if id == "acceptEdits", other == "auto" { return false }
         return modeLevel(id) <= modeLevel(other)
+    }
+
+    /// The rung a mode takes: an unreviewed Plan (or a Codex chat's permissions with its Plan
+    /// switch and Allow commands in Plan on) is at least Auto's.
+    static func ranked(_ id: String, unreviewed: Bool) -> String {
+        unreviewed && modeLevel(id) < modeLevel("auto") ? "auto" : id
     }
 
     package var arsenalOptions: ArsenalOptions { arsenalOptions(under: nil) }
@@ -191,6 +196,28 @@ extension Chat {
         return .success(on ? "Fast mode on." : "Fast mode off.")
     }
 
+    /// "Allow commands in Plan" (the owner via Kore-main, 2026-12-03): on Auto's rails it ranks like
+    /// Auto, so on is a chat at Auto or above's to give: its own at Auto, or another it may move
+    /// (`caller`, Window or above) at Auto or above. Off only takes power away.
+    package func arsenalPlanAllow(_ on: Bool, under caller: Chat? = nil) -> Result<String, ArsenalRefusal> {
+        guard on != controls.planAllow else { return .success(on ? "Already on." : "Already off.") }
+        if on {
+            let caller = caller === self ? nil : caller
+            let ceiling = (caller ?? self).arsenalRank
+            // Planning with it on, as `arsenalRank` would read it then.
+            let planned = provider.planToggle == nil ? "plan" : controls.permissionsMode.id
+            guard Self.noFreer(planned, unreviewed: true, than: ceiling.id, unreviewed: ceiling.unreviewed),
+                (caller ?? self).alwaysAllowed || !alwaysAllowed
+            else { return .failure(.init(Self.planAllowLine)) }
+        }
+        setPlanAllow(on)
+        note(on ? "Arsenal · Allow commands in Plan on" : "Arsenal · Allow commands in Plan off")
+        return .success(on ? "Allow commands in Plan on: while planning, commands run as in Auto." : "Allow commands in Plan off.")
+    }
+
+    /// Why Allow commands in Plan stays off.
+    package static let planAllowLine = "Allow commands in Plan ranks like Auto: only a chat at Auto or above turns it on."
+
     /// Its own chat: only to a mode at or below the one it's in, raising one stays the user's.
     /// Another's (`caller`): any mode leaving it no freer than the caller.
     package func arsenalMode(_ id: String, under caller: Chat? = nil) -> Result<String, ArsenalRefusal> {
@@ -217,7 +244,7 @@ extension Chat {
         Task { @MainActor [self] in
             // A Codex chat's plan is a switch over its permissions.
             if plan { setPlanMode(true) } else { setMode(mode.id, remember: false) }
-            note("Arsenal · mode \(mode.label)" + (caller.map { " · by \(String($0.id.uuidString.prefix(8)).lowercased())" } ?? ""))
+            note("Arsenal · mode \(mode.label)" + (caller.map { " · by \($0.shortID)" } ?? ""))
         }
         let ends = provider == .codex && !plan && mode.id != CodexModes.fullAccess && arsenal != nil && !services.onBox
         return .success(ends ? "Mode \(mode.label). Kore access ends with it: Codex's sandbox blocks it there." : "Mode \(mode.label).")

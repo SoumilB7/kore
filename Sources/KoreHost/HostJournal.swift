@@ -1,5 +1,6 @@
 import Foundation
 import KoreCore
+import KoreTrust
 import LinkProtocol
 
 /// kore-host's own lines, on stderr, which systemd keeps in the journal
@@ -36,6 +37,10 @@ package enum HostJournal {
     /// left out, and a value shaped like a token is redacted. On stderr it's a whole line, as in
     /// the Mac's logs: `2026-11-08T10:00:00.000Z info connect grant=laptop control=full`.
     package static func note(_ event: String, _ fields: KeyValuePairs<String, String?> = [:], level: KoreLog.Level = .info) {
+        note(event, pairs: fields.map { ($0.key, $0.value) }, level: level)
+    }
+
+    private static func note(_ event: String, pairs fields: [(String, String?)], level: KoreLog.Level = .info) {
         let body = KoreLog.body(event, fields.compactMap { key, value in value.map { (key, KoreLog.redacted($0)) } })
         let (sink, toStderr, watching) = lock.withLock { (sink, toStderr, Array(watchers.values)) }
         if toStderr { FileHandle.standardError.write(Data((KoreLog.line(at: Date(), level, body) + "\n").utf8)) }
@@ -47,6 +52,14 @@ package enum HostJournal {
     /// enroll, rekey, allow, deny, revoke, pending, node-key, denied (the command's kind only). Who and
     /// what kind, never anything a message carried.
     package static func audit(_ event: String, _ fields: KeyValuePairs<String, String?> = [:]) { note("audit " + event, fields) }
+
+    /// A device's identity key swapped in the book (`DeviceBook.swapKey`): one line, how (`ssh`,
+    /// a signed `handover`), and both keys' prints (`KeyPrint`), never the keys.
+    package static func rekey(device: UUID, how: String, old: Data, new: Data, _ extra: [String: String] = [:]) {
+        var fields: [(String, String?)] = [("device", device.uuidString.lowercased()), ("how", how), ("old", KeyPrint.short(old)), ("new", KeyPrint.short(new))]
+        for key in extra.keys.sorted() { fields.append((key, extra[key])) }
+        note("audit rekey", pairs: fields)
+    }
 
     /// A thrown write error's errno (Foundation's out-of-space error as ENOSPC).
     package static func code(_ error: Error) -> Int32 {

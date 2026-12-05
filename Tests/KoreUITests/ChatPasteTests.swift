@@ -161,4 +161,72 @@ struct ChatPasteTests {
         #expect(workspace.tabs.firstIndex { $0 === last } == 5)
         #expect(workspace.tabs.indices.filter { workspace.tabGroups.member[workspace.tabs[$0].id] == group } == [2, 3, 4])
     }
+
+    /// A chat copied or moved from History, its tab closed, carries the model, effort and mode it
+    /// last ran with, as its open tab would (0.3.12: a copy to mybox started on the box's defaults).
+    @Test func aClosedChatsCopyKeepsItsModelEffortAndMode() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("kps-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let env = ["CLAUDE_CONFIG_DIR": home.appendingPathComponent("claude").path, "CODEX_HOME": home.appendingPathComponent("codex").path, "HOME": home.path]
+        let folder = "/Users/me/Code/app"
+        func rows(_ rows: [String]) -> Data { Data(rows.joined(separator: "\n").utf8 + [10]) }
+
+        // Claude: the newest main rows say it; a sub-agent's and a synthetic reply's don't, and a
+        // long row after them takes the read past its first chunk.
+        let claude = SessionFiles.claudeProjects(env).appendingPathComponent(ClaudeHistory.projectKey(for: URL(fileURLWithPath: folder)))
+        try FileManager.default.createDirectory(at: claude, withIntermediateDirectories: true)
+        let session = SessionCopy.newId()
+        try rows([
+            #"{"type":"user","permissionMode":"default","message":{"role":"user","content":"hi"}}"#,
+            #"{"type":"assistant","effort":"low","message":{"model":"claude-haiku-5-5","content":[]}}"#,
+            #"{"type":"user","permissionMode":"auto","message":{"role":"user","content":"go on"}}"#,
+            #"{"type":"assistant","effort":"high","message":{"model":"claude-opus-5-5","content":[]}}"#,
+            #"{"type":"assistant","isSidechain":true,"effort":"max","message":{"model":"claude-sonnet-5-5","content":[]}}"#,
+            #"{"type":"assistant","message":{"model":"<synthetic>","content":[]}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"\#(String(repeating: "x", count: 700_000))"}]}}"#,
+            #"{"type":"user","message":{"role":"user","content":"<local-command-stdout>ok</local-command-stdout>"}}"#,
+        ]).write(to: claude.appendingPathComponent(session + ".jsonl"))
+        let mac = await ChatPasting.kept(provider: "claude", session: session, folder: folder, env: env)
+        // The picker's id for the model when a chat has listed them this run, else as the CLI wrote it.
+        let opus = ArsenalModels.seen["claude"]?.first { $0.resolved == "claude-opus-5-5" }?.id ?? "claude-opus-5-5"
+        #expect(mac.modelId == opus && mac.effort == "high" && mac.mode == "auto" && mac.plan == nil)
+        // Under its ceiling, as its tab would reopen.
+        ModeCeilings.put(ProviderDescriptor.claude.modes.first { $0.id == "default" }?.level, for: session)
+        defer { ModeCeilings.put(nil, for: session) }
+        #expect(await ChatPasting.kept(provider: "claude", session: session, folder: folder, env: env).mode == ProviderDescriptor.claude.modes[0].id)
+
+        // An older CLI's session, its newest rows saying no effort or mode: they stay unsaid (the
+        // read ends at those rows, never taking an older turn's).
+        let old = SessionCopy.newId()
+        try rows([
+            #"{"type":"user","permissionMode":"default","message":{"role":"user","content":"hi"}}"#,
+            #"{"type":"assistant","effort":"low","message":{"model":"claude-haiku-5-5","content":[]}}"#,
+            #"{"type":"user","message":{"role":"user","content":"again"}}"#,
+            #"{"type":"assistant","message":{"model":"claude-opus-5-5","content":[]}}"#,
+        ]).write(to: claude.appendingPathComponent(old + ".jsonl"))
+        let older = await ChatPasting.kept(provider: "claude", session: old, folder: folder, env: env)
+        #expect(older.modelId == opus && older.effort == nil && older.mode == nil)
+
+        // A FIFO where the transcript would be is refused, never waited on.
+        let fifo = claude.appendingPathComponent(SessionCopy.newId() + ".jsonl")
+        #expect(mkfifo(fifo.path, 0o600) == 0)
+        #expect(SessionSettings.last(provider: "claude", file: fifo) == SessionSettings())
+
+        // Codex: its newest turn_context.
+        let day = SessionFiles.codexSessions(env).appendingPathComponent("2026/12/04")
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        let thread = SessionCopy.newId()
+        try rows([
+            #"{"type":"session_meta","payload":{"id":"\#(thread)","cwd":"\#(folder)"}}"#,
+            #"{"type":"turn_context","payload":{"turn_id":"t1","model":"gpt-6","effort":"medium","approval_policy":"on-request","sandbox_policy":{"type":"workspace-write"}}}"#,
+            #"{"type":"turn_context","payload":{"turn_id":"t2","model":"gpt-6-luna","effort":"low","approval_policy":"never","sandbox_policy":{"type":"danger-full-access"},"collaboration_mode":{"mode":"plan"}}}"#,
+            #"{"type":"event_msg","payload":{"type":"token_count"}}"#,
+        ]).write(to: day.appendingPathComponent("rollout-2026-12-04T10-00-00-\(thread).jsonl"))
+        let codex = await ChatPasting.kept(provider: "codex", session: thread, folder: folder, env: env)
+        #expect(codex.modelId == "gpt-6-luna" && codex.effort == "low" && codex.mode == "fullAccess" && codex.plan == true)
+
+        // A session with no files says nothing: the target's defaults stand.
+        let none = await ChatPasting.kept(provider: "claude", session: SessionCopy.newId(), folder: folder, env: env)
+        #expect(none.modelId == nil && none.effort == nil && none.mode == nil)
+    }
 }

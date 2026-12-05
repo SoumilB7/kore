@@ -87,11 +87,11 @@ extension AgentChannelTests {
 
             // Above Read: refused in the agent's terms, whatever another chat has.
             let options = await rig.call("kore_options")
-            #expect(!options.ok && options.code == "tier" && options.text.contains("Act limited"))
+            #expect(!options.ok && options.code == "tier" && options.text.contains("Window"))
             let opened = await rig.call("kore_new_chat")
             #expect(!opened.ok && opened.code == "tier")
 
-            // Act limited: its own options, read from the box's lists.
+            // Window: its own options, read from the box's lists.
             AgentGrants.set(.own, chat: rig.boxChat.id.uuidString)
             let own = await rig.call("kore_options")
             #expect(own.ok && own.text.contains(rig.boxChat.id.uuidString))

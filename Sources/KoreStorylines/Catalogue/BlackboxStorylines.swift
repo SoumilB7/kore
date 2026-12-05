@@ -444,10 +444,10 @@ final class TabCloseQueued: ChatStoryline {
 
 // MARK: Full access mid-turn
 
-/// Full access picked while a turn runs. Claude starts again for it (`ClaudeBackend.setMode`),
-/// so it's refused mid-turn, saying why, the turn going on in the mode it was in; picked after the
-/// turn, the CLI starts again in it. Codex takes it in place. Lowered later, the next turn runs
-/// at the lowered mode; the pill says the mode the chat is in throughout.
+/// Full access picked while a turn runs: both CLIs take it in place at once, the turn going on
+/// and Claude's CLI never started again (every Claude launch can bypass, `ClaudeBackend.setMode`).
+/// Lowered and raised again between turns, in place too. Lowered later, the next turn runs at the
+/// lowered mode; the pill says the mode the chat is in throughout.
 final class FullAccessMidTurn: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -475,7 +475,7 @@ final class FullAccessMidTurn: ChatStoryline {
                 return (c.storyModePill == "Full access") == (c.mode == full)
             }
         }
-        var steps: [any Step] = super.steps() + [
+        let steps: [any Step] = super.steps() + [
             Send("Run the command"),
             WaitForEvent("turn start") { if case .turnStarted = $0 { true } else { false } },
             Press(pill), WaitForElement(popup), Press(row(full)), WaitIdle(),
@@ -484,32 +484,19 @@ final class FullAccessMidTurn: ChatStoryline {
             honest("mid-turn"),
             Expect("the turn still running") { try $0.activeChat().isRunning },
         ]
-        if codex {
-            steps += [Expect("Codex in Full access at once", timeout: .seconds(5), found: { chatState($0) }) { try $0.activeChat().mode == full }]
-        } else {
-            steps += [
-                Expect.rows("Claude refuses, saying why") { rows in rows.contains { $0.text.contains(ClaudeBackend.fullAccessBusy) } },
-                Expect("still in the mode it was in, the CLI not started again", found: { s in "\(chatState(s)) log \(cliLog(s))" }) { s in
-                    try s.activeChat().mode == first && Self.relaunches(s) == 0
-                },
-            ]
-        }
-        steps += [
+        return steps + [
+            Expect("in Full access at once, mid-turn", timeout: .seconds(5), found: { chatState($0) }) { try $0.activeChat().mode == full },
             Release(), TurnFinished(1), WaitIdle(),
             honest("after the turn"),
+            // Down and up again between turns: in place.
+            Press(pill), WaitForElement(popup), Press(row(first)), WaitIdle(),
+            Expect("lowered between turns", timeout: .seconds(10), found: { chatState($0) }) { try $0.activeChat().mode == first },
             Press(pill), WaitForElement(popup), Press(row(full)), WaitIdle(),
-            Expect("Full access after the turn", timeout: .seconds(10), found: { chatState($0) }) { try $0.activeChat().mode == full },
+            Expect("Full access again between turns", timeout: .seconds(10), found: { chatState($0) }) { try $0.activeChat().mode == full },
             honest("Full access picked between turns"),
-        ]
-        if !codex {
-            steps += [
-                Expect("Claude started again for it", found: { cliLog($0) }) { s in
-                    let log = try s.scriptedBackend().log
-                    return try Self.relaunches(s) == 1 && log.contains(.restarted)
-                },
-            ]
-        }
-        return steps + [
+            Expect("the CLI never started again", found: { cliLog($0) }) { s in
+                try Self.relaunches(s) == 0 && !s.scriptedBackend().log.contains(.restarted)
+            },
             Send("in full access"), TurnFinished(2),
             Expect("still Full access after a turn in it", found: { chatState($0) }) { try $0.activeChat().mode == full },
             Press(pill), WaitForElement(popup), Press(row(first)), WaitIdle(),

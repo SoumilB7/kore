@@ -40,10 +40,18 @@ struct TranscriptActions {
     var restoreFiles: () -> Void = {}
     /// Loads the conversation before a compaction.
     var loadEarlierConversation: () -> Void = {}
+    /// The gap row under find's section: its newest turns.
+    var loadGap: () -> Void = {}
     /// The message scroller's: goes back that many turns, and lists what's still not loaded.
     var loadEarlierTurns: (Int) async -> Void = { _ in }
     /// The chat's oldest turns may leave memory now (`Chat.unloadOld`).
     var unloadOld: () -> Void = {}
+    /// A queued row Kore holds (`Chat.queueSend`): its id and whether it's the owner's own
+    /// (Edit); nil for one its CLI holds. Its Send now, Edit and Delete.
+    var held: (TranscriptStore.Entry) -> (id: String, mine: Bool)? = { _ in nil }
+    var sendHeldNow: (String) -> Void = { _ in }
+    var editHeld: (String) -> Void = { _ in }
+    var deleteHeld: (String) -> Void = { _ in }
     var readEarlierMessages: () async -> Void = {}
     /// A fork's "Forked from" line: switches to the original chat's tab; nil when there's none.
     var openOriginal: (() -> Void)?
@@ -319,6 +327,7 @@ struct TimelineRow: View, Equatable {
         case .entry(let e):
             switch e.kind {
             case .answer: return StoryID.Transcript.answer(e.id)
+            case .divider where e.source == TranscriptStore.gapSource: return StoryID.Transcript.gap
             case .divider where e.source != TranscriptStore.forkSource: return StoryID.Transcript.compacted(e.id)
             default: return nil
             }
@@ -342,7 +351,9 @@ struct TimelineRow: View, Equatable {
     }
 
     @ViewBuilder private var content: some View {
-        if case .entry(let entry) = item.row, entry.kind == .divider {
+        if case .entry(let entry) = item.row, entry.source == TranscriptStore.gapSource {
+            GapRow(text: entry.text, load: actions.loadGap)
+        } else if case .entry(let entry) = item.row, entry.kind == .divider {
             DividerRow(text: entry.text, open: entry.source == TranscriptStore.forkSource ? actions.openOriginal : nil, help: entry.result)
         } else if case .entry(let entry) = item.row, entry.kind == .mode, entry.modeLead == nil, let mode = entry.mode {
             ModeDivider(mode: mode)
@@ -1541,6 +1552,9 @@ private struct AgentHeader: View {
                         name: info.name, nameColor: AgentAvatar.hue(info.index), text: subtitle,
                         status: statusSuffix)
                         .layoutPriority(1)
+                        // Fork or fresh, once the CLI has said (nothing until then).
+                        .tip(info.kind?.hoverLine ?? "")
+                        .storyMark(StoryID.Transcript.agent(info.id).part(.name))
                     if hovered.value || focused {
                         // Built only on hover: a hidden view wouldn't take the click.
                         Button {

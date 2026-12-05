@@ -1,5 +1,6 @@
 import Foundation
 import HostClient
+import LinkProtocol
 import src
 
 /// Where Arsenal's fetches and asks' files come from and land (`ArsenalFetch`): each window's
@@ -19,6 +20,19 @@ extension Workspace {
             return ArsenalFetch.real(path) == ArsenalFetch.real(folder.path)
         case (.box(let alias, let path), let box?):
             return box.alias == alias && [box.shownFolder, box.folder].map(ArsenalFetch.normalized).contains(ArsenalFetch.normalized(path))
+        default:
+            return false
+        }
+    }
+
+    /// Whether `place` is this window's folder or inside it: what Window fetches from (the owner,
+    /// 2026-12-04).
+    package func arsenalHolds(_ place: FilePlace) -> Bool {
+        switch (place, box) {
+        case (.mac(let path), nil):
+            return LinkFiles.inside(ArsenalFetch.real(path), ArsenalFetch.real(folder.path))
+        case (.box(let alias, let path), let box?):
+            return box.alias == alias && [box.shownFolder, box.folder].map(ArsenalFetch.normalized).contains { LinkFiles.inside(ArsenalFetch.normalized(path), $0) }
         default:
             return false
         }

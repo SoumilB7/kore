@@ -111,9 +111,9 @@ object Control {
     fun arsenalName(tier: String?): String = when (tier ?: "off") {
         "off" -> "Off"
         "watch" -> "Read"
-        "own" -> "Act limited"
-        "drive" -> "Act unlimited"
-        "device" -> "Act device"
+        "own" -> "Window"
+        "drive" -> "Workspace"
+        "device" -> "Device"
         else -> tier!!
     }
     /** Whether moving a chat from [from] to [to] raises it (and so needs the fingerprint). */
@@ -239,6 +239,11 @@ object Control {
     /** One piece of the phone app the Mac offers (1.13): `sums`, `sig` or `apk`, from [offset]. */
     fun appGet(id: String, part: String, offset: Long = 0): JsonObject = buildJsonObject {
         put("t", "app.get"); put("id", id); put("part", part); put("offset", offset)
+    }
+    /** The answer to a Mac's `device.rekey`: taken (ok) or the one line why not. */
+    fun rekeyResult(id: String, ok: Boolean, message: String? = null): JsonObject = buildJsonObject {
+        put("t", dev.kore.link.trust.Rekey.RESULT); put("id", id); put("ok", ok); put("rev", 0)
+        if (message != null) put("message", message)
     }
     /** A piece of this phone's log, answering a node's `logs.get` (1.13). */
     fun logsChunk(id: String, offset: Int, total: Int, text: String): JsonObject = buildJsonObject {

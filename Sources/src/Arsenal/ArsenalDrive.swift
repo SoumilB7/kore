@@ -50,8 +50,10 @@ extension Chat {
     /// and never one of `userCommands` (the owner, 2026-11-15); a "!" shell line never.
     /// `sender`: the chat it's from, which its row's tag shows; without one (a caller outside
     /// Kore, or a chat on the same box), a notice row before it says `caller`.
-    package func arsenalSend(_ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil) -> Result<String, ArsenalRefusal> {
-        arsenalSend(text, from: caller, sender: sender, reportTo: reportTo, done: nil)
+    package func arsenalSend(
+        _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil, when: SendWhen = .now
+    ) -> Result<String, ArsenalRefusal> {
+        arsenalSend(text, from: caller, sender: sender, reportTo: reportTo, when: when, done: nil)
     }
 
     /// `arsenalSend`, and `done` once its CLI is up to take the message (or the chat took it
@@ -59,8 +61,10 @@ extension Chat {
     /// doesn't start is said, not lost.
     /// `reportTo`: the chat sending it, told once this chat's work on it ends (`arsenalReportDone`);
     /// kept in the record by `sender`'s key, for after a relaunch.
+    /// `when`: `.queue` (Arsenal's default) holds it in Kore's queue until this chat's work has
+    /// ended (`queueSend`), its report-to set as it goes; `.now` sends it to the CLI at once.
     package func arsenalSend(
-        _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil,
+        _ text: String, from caller: String, sender: MessageSender? = nil, reportTo: UUID? = nil, when: SendWhen = .now,
         done: (@MainActor (Result<Bool, Error>) -> Void)?
     ) -> Result<String, ArsenalRefusal> {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,6 +72,13 @@ extension Chat {
         if Self.arsenalLead(text) == "/" {
             text = String(String.UnicodeScalarView(text.unicodeScalars.drop { $0 != "/" }))
             if case .failure(let refusal) = arsenalCommand(text) { return .failure(refusal) }
+        }
+        if when == .queue, !queueGoesNow {
+            guard !closed, !accountRestartPending else { return .failure(.init("This chat can't take a message right now.")) }
+            if sender == nil { note("Arsenal · queued by \(caller)") }
+            queueSend(text, sender: sender, reportTo: reportTo == nil ? nil : sender?.key)
+            done?(.success(true))
+            return .success(Self.heldLine)
         }
         let queued = status.isRunning
         let id = UUID().uuidString.lowercased()
@@ -87,13 +98,18 @@ extension Chat {
             return .failure(.init("This chat can't take a message right now."))
         }
         arsenalReportTo = reportTo
+        // A new message's work: its cards are told of afresh.
+        arsenalCardsReported = []
         keepReportTo(reportTo == nil ? nil : sender?.key)
         return .success(queued ? "Queued: it goes when the turn running there ends." : "Sent.")
     }
 
+    /// What the sender is told of a message Kore holds.
+    package static let heldLine = "Queued: Kore holds it until that chat's work ends (its turn, background work, cards), then sends it."
+
     /// The first character that counts: invisible format characters (U+200B, U+FEFF, U+2060, …)
     /// before a "/" or "!" don't hide it, as a CLI may drop them.
-    package static func arsenalLead(_ text: String) -> Unicode.Scalar? {
+    nonisolated package static func arsenalLead(_ text: String) -> Unicode.Scalar? {
         text.unicodeScalars.first { !$0.properties.isWhitespace && $0.properties.generalCategory != .format }
     }
 
@@ -147,9 +163,9 @@ extension Chat {
     /// question in order; `deny`, which any card takes; or `allow`, a permission card allowed once,
     /// by a caller at Auto or above (one whose own mode lets its CLI run commands without asking
     /// first), in a chat it reaches (the owner, 2026-11-15); an Auto-asks card run once or Always
-    /// allowed with Act unlimited or above too (`arsenalRunAutoAsk`). Never another card's Always
+    /// allowed with Window or above too (`arsenalRunAutoAsk`). Never another card's Always
     /// allow, a plan, a sign-in or a secret question: those stay the user's.
-    /// Held cross-session messages let in by another chat's agent at Act unlimited (the owner,
+    /// Held cross-session messages let in by another chat's agent at Window or above (the owner,
     /// 2026-11-18: ask here, answer there): never by a chat whose own message is held there, and
     /// never a hold a flag can't lift. The chat's line says who let them in.
     package func arsenalLetIn(_ card: Approval, senders: [Approval.HeldSender], by caller: Chat?) -> Result<String, ArsenalRefusal> {
@@ -158,9 +174,9 @@ extension Chat {
         if Self.sentAny(senders, caller: caller) {
             return .failure(.init("This chat sent one of the held messages: only you or another chat lets them in."))
         }
-        let short = String(caller.id.uuidString.prefix(8)).lowercased()
+        let short = caller.shortID
         answerHeld(card, allow: true, by: short)
-        Self.heldLetIn(String(id.uuidString.prefix(8)).lowercased(), short, senders.count)
+        Self.heldLetIn(shortID, short, senders.count)
         return .success("Let in.")
     }
 
@@ -193,6 +209,7 @@ extension Chat {
         if allow, let senders = card.held {
             return arsenalLetIn(card, senders: senders, by: caller)
         }
+        if allow || always, card.fileGuard { return .failure(.init(Self.fileGuardLine)) }
         if allow || always, let refusal = Self.startedRefusal(self, by: caller) { return .failure(refusal) }
         if allow || always, card.autoStop { return arsenalRunAutoAsk(card, always: always, by: caller, tier: tier) }
         if always { return .failure(.init("Only you choose Always allow here; an agent may Always allow only a card Auto asks about.")) }
@@ -203,7 +220,7 @@ extension Chat {
                 return .failure(.init("Only a chat at \(Self.approvalFloorLabel) or above allows another's commands: this one is \(caller?.controls.activeMode.label ?? "outside Kore")."))
             }
             answer(card, .allow)
-            note("Arsenal · allowed “\(card.title)” · by \(String(caller.id.uuidString.prefix(8)).lowercased())")
+            note("Arsenal · allowed “\(card.title)” · by \(caller.shortID)")
             return .success("Allowed once.")
         }
         guard !card.questions.isEmpty else { return .failure(.init("Only you approve this. An agent may deny it.")) }
@@ -228,6 +245,8 @@ extension Chat {
 extension Chat {
     /// What a chat's agent is told when it would allow a command in a chat it made.
     package static let startedLine = "Only you allow commands in a chat this one started."
+    /// What a chat's agent is told when it would allow a helper chat's delete or replace.
+    package static let fileGuardLine = "Only you allow deleting or replacing files in a chat an agent opened."
 
     /// `caller` made this chat, or made, forked or woke one that did, while this one has been open:
     /// its agent could have the new chat run what it wants and allow that itself.
@@ -241,12 +260,13 @@ extension Chat {
         return ArsenalRefusal(startedLine)
     }
 
-    /// The lowest tier that runs a command Auto asks about for another chat (the owner, 2026-11-21).
-    package static let autoAskFloor = ArsenalTier.drive
+    /// The lowest tier that runs a command Auto asks about for another chat (the owner, 2026-11-21;
+    /// Window since 2026-12-04, in its window: the channel's reach decides which chats).
+    package static let autoAskFloor = ArsenalTier.own
 
     /// An Auto card (Claude's "Claude stopped", Codex's review) run once, or Always allowed, by
     /// another chat's agent (the owner, 2026-11-21): a caller at Auto or above (`mayApprove`) with
-    /// Act unlimited or Act device, never in a chat it started (`arsenalOrigins`),
+    /// Window or above, never in a chat it started (`arsenalOrigins`),
     /// never a forced removal of the working folder or above, a home folder or a system path
     /// (`KoreAlwaysRule.critical`). The same answer as the person's Run once or Always allow.
     func arsenalRunAutoAsk(_ card: Approval, always: Bool, by caller: Chat?, tier: ArsenalTier?) -> Result<String, ArsenalRefusal> {
@@ -266,7 +286,7 @@ extension Chat {
         if card.command == nil, ["Bash", "commandExecution"].contains(card.tool ?? "") {
             return .failure(.init("Only you run this: the card doesn't say its command, so Kore can't check it."))
         }
-        let short = String(caller.id.uuidString.prefix(8)).lowercased()
+        let short = caller.shortID
         if always {
             guard card.canAlwaysAllow, let rule = card.alwaysRule else {
                 return .failure(.init(card.alwaysAllowNote ?? "This card has no Always allow: run it once."))

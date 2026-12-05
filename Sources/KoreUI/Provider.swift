@@ -8,12 +8,12 @@ typealias Provider = ProviderDescriptor
 struct ProviderLogo: View {
     let provider: Provider
     var size: CGFloat = 16
-    /// The chat's Arsenal tier: on at any tier, the logo takes Arsenal's colour.
+    /// The chat's Arsenal tier: on at any tier, the logo takes that tier's colour.
     var arsenal: ArsenalTier? = nil
 
-    /// Arsenal's one colour while the chat has it at any tier, Claude's and Codex's alike; nil keeps
-    /// the logo's own colours.
-    static func tint(_ arsenal: ArsenalTier?) -> Color? { arsenal == nil ? nil : Theme.Arsenal.mark }
+    /// Its Arsenal tier's colour while the chat has it on, Claude's and Codex's alike; nil keeps the
+    /// logo's own colours.
+    static func tint(_ arsenal: ArsenalTier?) -> Color? { arsenal.map(Theme.Arsenal.color) }
 
     var body: some View {
         let tint = Self.tint(arsenal)

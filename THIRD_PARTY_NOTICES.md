@@ -8,6 +8,8 @@ Kore bundles the following open-source code. Their full license texts are in
 |---|---|---|
 | [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) | The built-in terminal | MIT |
 | [Mermaid](https://github.com/mermaid-js/mermaid) | Diagram previews, bundled so it never loads from the network | MIT |
+| [SwiftMath](https://github.com/mgriebling/SwiftMath) 1.8.0 (a port of [iosMath](https://github.com/kostub/iosMath)) | A notebook's LaTeX, typeset natively | MIT |
+| [Latin Modern Math](https://www.gust.org.pl/projects/e-foundry/lm-math) | The font notebook math is set in, the one of SwiftMath's fonts Kore.app ships | GUST Font License |
 
 ## Kore for Android
 

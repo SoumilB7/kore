@@ -73,9 +73,9 @@ enum AgentReads {
             folder: workspace?.boxFolder ?? LinkSnapshot.homeRelative(folder.path),
             window: workspace?.windowName ?? folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
-            queued: chat.queuedCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
+            queued: chat.queuedCount + chat.heldCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
             alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
-            mine: opener != nil && opener == openers.caller ? true : nil)
+            mine: openers.caller.map(chat.isHelper(of:)) == true ? true : nil)
     }
 
     /// Who opened what, for `chats.list`: each open chat's short id by its opener key, and the
@@ -226,12 +226,15 @@ enum AgentReads {
     static func history(_ workspace: Workspace, query: String?, archived: Bool, offset: Int) -> AgentHistory {
         let (sessions, more) = LinkSnapshot.history(workspace, query: query, archived: archived, offset: offset)
         let format = ISO8601DateFormatter()
+        // Short ids are each their own among the whole History, not just this page.
+        let all = workspace.linkSessions.map(\.id)
         return AgentHistory(
             folder: workspace.boxFolder ?? LinkSnapshot.homeRelative(workspace.folder.path),
             sessions: sessions.map {
                 AgentSession(
                     id: $0.id, provider: $0.provider, title: title($0.title),
-                    updated: format.string(from: Date(timeIntervalSince1970: Double($0.updatedAt) / 1000)), archived: $0.archived, open: $0.open)
+                    updated: format.string(from: Date(timeIntervalSince1970: Double($0.updatedAt) / 1000)), archived: $0.archived, open: $0.open,
+                    short: AgentRefs.short($0.id, among: all))
             }, more: more)
     }
 }

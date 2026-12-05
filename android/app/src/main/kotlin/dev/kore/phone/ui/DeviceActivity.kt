@@ -257,6 +257,8 @@ class DeviceActivity : NodeActivity() {
             val act = t.action?.let { a -> t.fact.substringAfterLast(" · ") to { rowAction(node, a) } }
             return stateRow(if (t.action == null) t.fact else said, act)
         }
+        // A box that only lets this phone read: why, in one line.
+        if (s == dev.kore.link.node.NodeMachine.State.Up && isBox && readOnly(node.welcome.value)) return stateRow(staleLine(macName, kore.mesh.macFor(node)), null)
         // An away device that shows its own state (asleep, offline…) needs no line too.
         if (s is dev.kore.link.node.NodeMachine.State.Away && awayState(s) != null) return null
         val (text, action) = when (s) {

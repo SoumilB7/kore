@@ -118,12 +118,12 @@ final class ArsenalReach: ChatStoryline {
                     && call.error && call.text.contains("Arsenal is off for this chat") && call.text.contains("⌥⌘K")
             },
 
-            Do("a in \(codex ? "Full access" : "Manual"), Arsenal at Act unlimited") { story in
+            Do("a in \(codex ? "Full access" : "Manual"), Arsenal at Workspace") { story in
                 let a = try AgentCast.of(story).chat("a")
                 a.storySetMode(codex ? "fullAccess" : "default")
                 Arsenal.shared.choose(.drive, a)
             },
-            role("a", "Act unlimited") { $0.arsenal == .drive },
+            role("a", "Workspace") { $0.arsenal == .drive },
             // a in front, at Drive: the icon in the titlebar.
             ExpectElement(.id(StoryID.Titlebar.arsenal)),
             Snapshot("titlebar-arsenal-drive"),
@@ -132,7 +132,7 @@ final class ArsenalReach: ChatStoryline {
                 let notes = ScriptedWorld.shared.backend(session: a.sessionId)?.log.compactMap { call -> String? in
                     if case .note(let note) = call { note } else { nil }
                 } ?? []
-                return notes.count == 1 && notes[0].hasPrefix("Kore note: Arsenal is now Act unlimited for this chat (\(String(a.id.uuidString.prefix(8)).lowercased()))")
+                return notes.count == 1 && notes[0].hasPrefix("Kore note: Arsenal is now Workspace for this chat (\(a.shortID))")
             },
 
             // A model by a loose name, as the CLI lists it.
@@ -232,7 +232,7 @@ final class ArsenalReach: ChatStoryline {
                 let fork = try story.activeChat()
                 let a = try AgentCast.of(story).chat("a")
                 let users = fork.rows.filter { $0.kind == "user" }.map(\.text)
-                return fork !== a && fork.arsenal == nil && fork.mode == a.mode && users.starts(with: ["hello", "next"]) && users.last == "go on from here"
+                return fork !== a && fork.arsenal == nil && fork.mode == a.mode && users.starts(with: ["hello", "next"]) && users.last == HelperRule.applied("go on from here")
             },
             KoreAs(["fork", ".", "--at", "next"], .chat("a"), "a forked before “next”", expect: ["Forked it."]),
             Expect("that fork: the conversation before “next”, and “next” in its composer", timeout: .seconds(15)) { story in
@@ -280,13 +280,13 @@ final class ArsenalAskLive: Storyline {
             },
             OpenFolder(), StartChat(),
         ] + (variant == .codex ? [SetMode("fullAccess")] : []) + [
-            Do("Arsenal on, at Act unlimited") { story in
+            Do("Arsenal on, at Workspace") { story in
                 let chat = try story.activeChat()
                 AgentCast.of(story).chats["a"] = chat
                 Arsenal.shared.setAllowed(true)
                 Arsenal.shared.choose(.drive, chat)
             },
-            Expect("Act unlimited, and the socket") { story in try story.activeChat().arsenal == .drive && AgentChannel.current != nil },
+            Expect("Workspace, and the socket") { story in try story.activeChat().arsenal == .drive && AgentChannel.current != nil },
             Send(Self.ask),
             AllowUntilDone(),
             Expect("a Codex tab in front, on gpt-6-luna, with the agent's message", timeout: .seconds(120), found: { story in

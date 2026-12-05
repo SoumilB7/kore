@@ -3,6 +3,9 @@ import HostClient
 import LinkProtocol
 import Testing
 
+/// The jobs a test's link was asked, in turn.
+@MainActor private final class Asked { var jobs: [JobWire.Job] = [] }
+
 /// The box card as re-adding a box shows it: the first add goes straight through, an install
 /// ends with a fresh look (or its one-line failure, a hang included), a newer CLI there isn't
 /// something to fix, and the count is what Fix does.
@@ -122,13 +125,22 @@ struct BoxCardTests {
         await list.compare("mybox", macLogins: ["claude": BoxLogin(signedIn: true, who: "a@b.c")], boxLogins: ["claude": BoxLogin(signedIn: true, who: "x@y.z")])
         #expect(list.box("mybox")?.parity?.differences.map(\.id) == ["version.codex", "login.claude"])
 
+        // Its link is up now: the install and every look after it are asked over it, never SSH.
+        let asked = Asked()
+        list.netJobs = { _ in
+            BoxList.NetJobs(caps: [JobWire.cap]) { ask in
+                asked.jobs.append(ask.job)
+                let said = ask.job == .detect ? ((try? String(contentsOf: detectionFile, encoding: .utf8)) ?? "") : "ok"
+                return JobWire.Result(id: ask.id, status: 0, output: said)
+            }
+        }
         // The update lands (codex 0.171 there now): the look after it shows it, and the logins stay.
         try Data(detection(try box(codex: "0.171.0")).utf8).write(to: detectionFile)
         #expect(await list.install(.codex, on: "mybox") == nil)
         #expect(list.box("mybox")?.machine?.versions["codex"] == "codex-cli 0.171.0")
         #expect(list.box("mybox")?.parity?.differences.map(\.id) == ["login.claude"])
         #expect(list.box("mybox")?.parity?.notes.contains { $0.line == "codex 0.171 on mybox, 0.170 here" && $0.fix == nil } == true)
-        #expect(fake.calls.filter { $0.hasSuffix("# kore: detect") }.count == 2)
+        #expect(fake.calls == ["ssh mybox sh -s: # kore: detect"] && asked.jobs == [.agent, .detect])
 
         // An install that ran but changed nothing says so, never "Installing…" or the old line alone.
         try Data(detection(try box()).utf8).write(to: detectionFile)
@@ -189,34 +201,33 @@ struct BoxCardTests {
         }
     }
 
-    /// Kore's own bound on the whole install: a run that hangs past it is stopped and said.
-    @Test func anInstallThatHangsIsStoppedAndSaid() async throws {
+    /// No link up: an install, a tool and the git identity wait for it a moment and say so, and
+    /// never run a script over SSH (the owner's rule: this Mac asks the box's kore-host).
+    @Test func withNoLinkNothingIsInstalledOverSSH() async throws {
         let fake = try FakeSSH()
         defer { fake.finish() }
         try Data(detection(try box()).utf8).write(to: fake.root.appendingPathComponent("detection"))
-        // ssh that answers the detect, and hangs on anything else.
-        let ssh = """
-            #!/bin/sh
-            script=$(cat)
-            case "$script" in *"# kore: detect"*) cat '\(fake.root.path)/detection'; exit 0 ;; esac
-            exec sleep 30
-            """
-        try ssh.write(to: fake.root.appendingPathComponent("ssh"), atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.root.appendingPathComponent("ssh").path)
         let list = BoxList(defaults: try defaults(), hosts: { [] }, cacheRoot: fake.root, setup: { alias, grant in
             BoxSetup(alias: alias, grant: grant, shell: fake.shell, binary: fake.binary())
         })
         let mac = try mac()
         list.findMac = { mac }
-        list.installLimit = .seconds(1)
+        list.linkWait = .milliseconds(50)
+        list.netJobs = { _ in nil }
         list.add("mybox")
         await list.detect("mybox")
-        let started = ContinuousClock.now
-        let why = await list.install(.codex, on: "mybox")
-        #expect(ContinuousClock.now - started < .seconds(10))
-        #expect(why == BoxSetup.Failure(message: "codex didn't install: it took longer than 1 s, so Kore stopped it", fix: nil))
-        // And the look after it ran: the card shows what's there.
-        #expect(list.box("mybox")?.machine?.versions["codex"] == "codex-cli 0.167.0")
+        let looked = fake.calls
+        #expect(looked == ["ssh mybox sh -s: # kore: detect"])
+        let down = [BoxList.linkDownLine("mybox"), BoxList.netOnlyLine("mybox")]
+        #expect(down.contains(await list.install(.codex, on: "mybox")?.message ?? ""))
+        #expect(down.contains(await list.installTool("rsync", on: "mybox")?.message ?? "") || list.box("mybox")?.machine?.toolScript("rsync") == nil)
+        #expect(down.contains(await list.setGitIdentity(name: "a", email: "b@c", on: "mybox")?.message ?? ""))
+        #expect(fake.calls == looked)
+        // Linked, a kore-host that takes no jobs is updated first: one line, still no SSH.
+        list.netJobs = { _ in BoxList.NetJobs(caps: []) { _ in nil } }
+        #expect(await list.install(.codex, on: "mybox") == BoxList.needsUpdate("mybox"))
+        #expect(await list.setGitIdentity(name: "a", email: "b@c", on: "mybox") == BoxList.needsUpdate("mybox"))
+        #expect(fake.calls == looked)
     }
 
     /// SSH that connects and never answers, its output held open by a child (a ProxyCommand) that
@@ -268,8 +279,13 @@ struct BoxCardTests {
             return why == dead
         }
         await bounded("Check again") { said("Check again", { if case .failure(let why) = $0 { why } else { nil } }(await list.look(alias))) }
-        await bounded("agent install") { said("agent install", await list.install(.codex, on: alias)) }
-        await bounded("git identity") { said("git identity", await list.setGitIdentity(name: "a", email: "b@c", on: alias)) }
+        // An install and the git identity never go over SSH: no link, they say so at its wait.
+        list.linkWait = .milliseconds(50)
+        let runs = held().count
+        for why in [await list.install(.codex, on: alias), await list.setGitIdentity(name: "a", email: "b@c", on: alias)] {
+            #expect([BoxList.linkDownLine(alias), BoxList.netOnlyLine(alias)].contains(why?.message ?? ""))
+        }
+        #expect(held().count == runs)
         await bounded("host key scan") { await BoxHostKey.scan(alias, shell: limits.shell) == nil }
     }
 

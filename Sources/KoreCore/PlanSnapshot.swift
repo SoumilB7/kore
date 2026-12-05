@@ -55,7 +55,7 @@ public struct PlanSnapshot: Sendable, Equatable {
     /// An account's key in the log: a short hash of its email, never the email.
     public static func account(email: String?) -> String? {
         guard let email = email?.trimmingCharacters(in: .whitespaces).lowercased(), !email.isEmpty else { return nil }
-        return SHA256.hash(data: Data(email.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: Data(email.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()  // not a short id
     }
 
     /// The window of `minutes` (and `limit`) that resets at `resetsAt`, give or take `slack`.

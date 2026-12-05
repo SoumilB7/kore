@@ -34,12 +34,20 @@ package enum ClaimFailure: Error, Equatable, Sendable {
     case notYours
     /// It didn't answer, or the session broke.
     case unreachable(String)
+    /// The claim code wasn't the one `kore-host join` printed there (0.3.12), or this Kore is too
+    /// old to send one.
+    case wrongCode
+    /// The code doesn't fit the key this Mac reached (N4-1): another box's code, a lookalike's
+    /// card, or a typo. Nothing was sent.
+    case otherKey
 
     package var line: String {
         switch self {
         case .notWaiting: "waiting · run kore-host join again"
         case .notYours: "isn't on your account"
         case .unreachable: "didn't answer · try again"
+        case .wrongCode: "the claim code didn't match · check kore-host join's and try again"
+        case .otherKey: "that code isn't for this key · check both against kore-host join"
         }
     }
 }
@@ -73,7 +81,7 @@ package enum NetClaim {
         }
         var setup = facts.setup(mac, server: UUID())
         setup.learn = true
-        setup.enroll = NetControl.Enroll(name: mac.name, kind: .mac, identityKey: mac.signer.publicKey)
+        setup.enroll = NetControl.Enroll(name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, enclaveKey: MacIdentity.isEnclave(mac.signer))
         let session: NetSession
         do {
             session = NetSession(fd: try mac.tailnet.dial(facts.address, port: NetListener.port), role: .client(setup))
@@ -115,8 +123,10 @@ package enum NetClaim {
     }
 
     /// Dial 2, after Allow: the box pinned, then claimed. A claim that doesn't take leaves the
-    /// book as it was.
-    package static func finish(_ mac: Mac, _ claim: BoxClaim, now: Date = Date()) -> Result<Void, ClaimFailure> {
+    /// book as it was. The code must fit the key the box's challenge named (`ClaimCode`): only its
+    /// secret six go, and only to that key.
+    package static func finish(_ mac: Mac, _ claim: BoxClaim, code: String, now: Date = Date()) -> Result<Void, ClaimFailure> {
+        guard let secret = ClaimCode.secret(code, key: claim.identityKey) else { return .failure(.otherKey) }
         let facts: Facts
         switch Self.facts(mac, nodeKey: claim.nodeKey) {
         case .success(let found): facts = found
@@ -142,7 +152,8 @@ package enum NetClaim {
             if pinned { _ = try? mac.book.update { $0.removeAll { $0.id == claim.device } } }
         }
         var setup = facts.setup(mac, server: claim.device)
-        setup.enroll = NetControl.Enroll(name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, claim: true)
+        setup.enroll = NetControl.Enroll(
+            name: mac.name, kind: .mac, identityKey: mac.signer.publicKey, claim: true, joinCode: secret, enclaveKey: MacIdentity.isEnclave(mac.signer))
         let session: NetSession
         do {
             session = NetSession(fd: try mac.tailnet.dial(facts.address, port: NetListener.port), role: .client(setup))
@@ -156,6 +167,7 @@ package enum NetClaim {
             return .success(())
         case .closed(let reason):
             unpin()
+            if reason == "bye " + NetControl.Reason.code { return .failure(.wrongCode) }
             return .failure(reason == "bye " + NetControl.Reason.unknown ? .notWaiting : .unreachable(reason))
         case .handshaking:
             unpin()

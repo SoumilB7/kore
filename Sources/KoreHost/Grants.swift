@@ -115,12 +115,15 @@ package struct GrantStore: Sendable {
     /// that device: Set up runs `allow` again, and the Mac's record and its SSH re-key stay tied
     /// to it. A device gone from the book lets the grant go back to unbound.
     @discardableResult
-    package func allow(_ name: String, control: GrantControl, socket: URL, known: (UUID) -> Bool = { _ in true }) throws -> Grant {
+    package func allow(_ name: String, control: GrantControl, socket: URL, known: (UUID) -> Bool = { _ in true }, now: Date = Date()) throws -> Grant {
         guard Grant.valid(name) else { throw GrantError.badName }
         let bound = load(name).flatMap { old in old.device.map { (device: $0, expires: old.expires) } }.flatMap { known($0.device) ? $0 : nil }
+        // An expired one gets a fresh window: the owner vouched again over SSH (its Mac's
+        // re-key needs an unexpired grant, `HostNet.rekeys`).
+        let expires = bound?.expires.map { Double($0) <= now.timeIntervalSince1970 ? Int(now.timeIntervalSince1970 + Grant.upgradeGrace) : $0 }
         let grant = Grant(
             name: name, socket: socket.path, secret: LinkProof.random(32), control: control,
-            created: Int(Date().timeIntervalSince1970), device: bound?.device, expires: bound?.expires)
+            created: Int(now.timeIntervalSince1970), device: bound?.device, expires: expires)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try HostPaths.privateFile(encoder.encode(grant), to: file(name))
@@ -138,4 +141,77 @@ package struct GrantStore: Sendable {
 package enum GrantError: Error, CustomStringConvertible {
     case badName
     package var description: String { "A grant's name is letters, digits and ._- (up to 64)." }
+}
+
+/// The owner's Macs whose KoreNet key changed here, the last few: replaced over SSH
+/// (`HostNet.rekey`), a signed handover (`device.rekey`) or the owner's console (`kore-host
+/// devices rekey`). `kore-host facts` says the last day's, the Mac's box line shows them, and the
+/// daemon tells each linked owner device (`RekeyWire.Changed`). A rekey the owner didn't make is
+/// said where they look.
+package enum HostRekeys {
+    package struct Rekey: Codable, Equatable, Sendable {
+        package var name: String
+        package var grant: String
+        package var at: Int
+        /// "handover" or "console"; nil: over SSH.
+        package var how: String?
+        package var device: UUID?
+    }
+
+    /// A key change a box refused for needing its owner (R1-N1): kept for `kore-host devices rekey`.
+    package struct Asked: Codable, Equatable, Sendable {
+        package var device: UUID
+        package var name: String
+        package var oldKey: Data
+        package var newKey: Data
+        package var at: Int
+    }
+
+    static func file(_ paths: HostPaths) -> URL { paths.state.appendingPathComponent("rekeys.json") }
+    static func askedFile(_ paths: HostPaths) -> URL { paths.state.appendingPathComponent("rekey-asks.json") }
+
+    package static func note(_ name: String, grant: String, at now: Date, paths: HostPaths, how: String? = nil, device: UUID? = nil) {
+        var all = read(paths)
+        all.append(Rekey(name: name, grant: grant, at: Int(now.timeIntervalSince1970), how: how, device: device))
+        guard let data = try? JSONEncoder().encode(Array(all.suffix(20))) else { return }
+        try? HostPaths.privateFile(data, to: file(paths))
+    }
+
+    package static func read(_ paths: HostPaths) -> [Rekey] {
+        (try? Data(contentsOf: file(paths))).flatMap { try? JSONDecoder().decode([Rekey].self, from: $0) } ?? []
+    }
+
+    /// The box line's words for the last `within` seconds' rekeys, newest first.
+    package static func lines(_ paths: HostPaths, now: Date = Date(), within: TimeInterval = 86400) -> [String] {
+        let time = DateFormatter()
+        time.dateFormat = "HH:mm"
+        time.timeZone = TimeZone(identifier: "UTC")
+        return read(paths).filter { now.timeIntervalSince1970 - Double($0.at) <= within }.reversed().map {
+            let at = time.string(from: Date(timeIntervalSince1970: Double($0.at)))
+            return $0.how == nil
+                ? "\($0.name)'s key was replaced over SSH at \(at) UTC"
+                : "\($0.name)'s key changed at \(at) UTC. If this wasn't you, remove it."
+        }
+    }
+
+    /// A change's key in the daemon's told set.
+    static func told(_ change: Rekey) -> String { "\(change.device?.uuidString ?? change.name)@\(change.at)" }
+
+    package static func asked(_ paths: HostPaths) -> [Asked] {
+        (try? Data(contentsOf: askedFile(paths))).flatMap { try? JSONDecoder().decode([Asked].self, from: $0) } ?? []
+    }
+
+    /// The latest ask per device, the last 10 devices.
+    package static func ask(_ asked: Asked, paths: HostPaths) {
+        var all = Self.asked(paths).filter { $0.device != asked.device }
+        all.append(asked)
+        guard let data = try? JSONEncoder().encode(Array(all.suffix(10))) else { return }
+        try? HostPaths.privateFile(data, to: askedFile(paths))
+    }
+
+    package static func dropAsk(_ device: UUID, paths: HostPaths) {
+        let all = asked(paths).filter { $0.device != device }
+        guard let data = try? JSONEncoder().encode(all) else { return }
+        try? HostPaths.privateFile(data, to: askedFile(paths))
+    }
 }

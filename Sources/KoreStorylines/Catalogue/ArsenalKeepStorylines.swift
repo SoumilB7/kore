@@ -105,7 +105,7 @@ final class ArsenalKeep: ChatStoryline {
             Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") },
             Expect("Full access") { story in try AgentCast.of(story).chat("a").mode == "fullAccess" },
         ] : []) + [
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             tier(.drive, "chosen"),
             kept(.drive, "chosen"),
             CastChat("b"),

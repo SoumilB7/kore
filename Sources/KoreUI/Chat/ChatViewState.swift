@@ -145,13 +145,18 @@ extension Chat {
     }
 
     /// A sent message's files, to attach again: those still on disk, and pictures known only as
-    /// they were sent (a past message's), saved again. Others can't be sent again.
-    static func reattach(_ sent: [Attachment]) -> [Attachment] {
-        sent.compactMap { file in
-            if let url = file.url, BoxFileRef.path(url) != nil || FileManager.default.fileExists(atPath: url.path) { return Attachment(url: url) }
-            if file.kind == .image, let data = file.imageData, let url = Attachments.saveImage(data) { return Attachment(url: url) }
-            return nil
+    /// they were sent (a past message's), saved again off the main actor (one not a PNG is
+    /// decoded and encoded). Others can't be sent again.
+    static func reattach(_ sent: [Attachment]) async -> [Attachment] {
+        var files: [Attachment] = []
+        for file in sent {
+            if let url = file.url, BoxFileRef.path(url) != nil || FileManager.default.fileExists(atPath: url.path) {
+                files.append(Attachment(url: url))
+            } else if file.kind == .image, let data = file.imageData, let url = await FileBytes.off({ Attachments.saveImage(data) }) {
+                files.append(Attachment(url: url))
+            }
         }
+        return files
     }
 
     /// The transcript's entries as text, one per line: what `KORE_DUMP` and storyline

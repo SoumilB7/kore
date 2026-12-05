@@ -47,6 +47,8 @@ package final class MacNetDevices: PhoneDevices {
         }
     }
 
+    package var untold: [String] { net()?.untold() ?? [] }
+
     package var addUntil: Date? { net()?.addOpen == true ? net()?.addUntil : nil }
     package var refusals: [DeviceRefusal] { net()?.refusals ?? [] }
 
@@ -59,11 +61,12 @@ package final class MacNetDevices: PhoneDevices {
         update(id) { $0.name = name }
     }
 
-    /// Removed: its record goes, the boxes hear (`bye revoked` there at once), its link ends.
+    /// Removed: its record goes (noted, so every box hears it, a Mac's too: `untold` until then),
+    /// the boxes hear (`bye revoked` there at once), its link ends.
     package func remove(_ id: UUID) {
         guard let mac = net() else { return }
         do {
-            try mac.host.book.update { $0.removeAll { $0.id == id } }
+            try mac.host.book.remove(id, noting: Date())
         } catch {
             return
         }
@@ -120,9 +123,16 @@ package final class MacNetDevices: PhoneDevices {
         let device = pending.device
         let address = KoreNetSwitch.shared?.status?.peers.first { $0.publicKey == device.nodeKey }?.tailscaleIPs.first ?? "—"
         let node = MacNet.shortName(device.fqdn.isEmpty ? device.name : device.fqdn)
+        // A name that reads like another device's, or hides characters: no card (LS1-4).
+        if let why = mac.refusesName(device.name, id: device.device) {
+            NetAudit.line("deny", ["node": device.nodeKey, "at": pending.box, "reason": "name"])
+            Devices.shared.claimNote = "\(device.name) can't join · \(why)"
+            Devices.shared.changed()
+            return
+        }
         var info: DeviceCardInfo = pending.kind == .box
-            ? .box(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, device: device.device)
-            : .phone(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen)
+            ? .box(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, device: device.device, key: device.identityKey)
+            : .phone(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, key: device.identityKey)
         // A record this phone clearly replaces (reinstalled or left) shows on the card; Allow
         // looks at the tailnet again before retiring anything (`MacNet.replaced`).
         let probe = Self.probe(device, kind: pending.kind)
@@ -158,7 +168,7 @@ package final class MacNetDevices: PhoneDevices {
         let kind = device.kind ?? .phone
         guard kind != .mac else { return }
         var record = DeviceRecord(
-            id: id, name: MacNet.clean(device.name), kind: kind, abilities: kind == .phone ? [.read, .ask] : [.read, .ask, .run], identityKey: key,
+            id: id, name: MacNet.clean(device.name), kind: kind, abilities: DeviceRecord.cap(kind), identityKey: key,
             nodeKeys: [device.nodeKey], userId: device.userId, tags: device.tags, fqdn: device.fqdn, raiseKey: device.raiseKey, issuedBy: issuer,
             added: Date())
         if kind == .phone { record.model = record.name }

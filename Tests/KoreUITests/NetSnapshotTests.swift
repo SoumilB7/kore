@@ -163,7 +163,7 @@ struct NetSnapshotTests {
         let armed = DeviceCardState(phone)
         armed.armed = true
         try await shoot("b2-phone-armed", DeviceCardView(state: armed, answer: { _ in }, close: {}), size: size)
-        let box = DeviceCardState(.box(name: "box-2", node: "box-2", address: "100.88.14.3", login: "soumil@github", firstSeen: Date().addingTimeInterval(-40), device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000")))
+        let box = DeviceCardState(.box(name: "box-2", node: "box-2", address: "100.88.14.3", login: "soumil@github", firstSeen: Date().addingTimeInterval(-40), device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000"), key: Data("box-2 key".utf8), claim: true))
         box.armed = true
         try await shoot("b3-box-claim", DeviceCardView(state: box, answer: { _ in }, close: {}), size: CGSize(width: 300, height: 250))
         let stopped = DeviceCardState(phone)

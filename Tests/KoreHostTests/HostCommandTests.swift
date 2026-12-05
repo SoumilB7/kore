@@ -83,7 +83,7 @@ extension HostToolTests {
         async let refused = kore(["send", "c2", "go"], env)
         try await until { calls(client).count == 2 }
         #expect(calls(client)[1].tool == "kore_send")
-        client.send(BoxToolResult(id: calls(client)[1].id, ok: false, code: "tier", text: "This needs Arsenal's Act unlimited tier."))
+        client.send(BoxToolResult(id: calls(client)[1].id, ok: false, code: "tier", text: "This needs Arsenal's Workspace tier."))
         #expect(await refused == 5)
 
         // A read's data, as the Mac's kore reads it.

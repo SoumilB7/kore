@@ -64,6 +64,8 @@ package final class Workspace {
     package internal(set) var tabs: [ChatTab] {
         didSet {
             bindTabs(previous: oldValue)
+            // Only when tabs open, close or move (a switch leaves the array alone): O(tabs).
+            files?.watch(open: Set(tabs.compactMap { $0.file?.path }))
             if !tabHistory.ids.isEmpty { tabHistory.prune(open: Set(tabs.map(\.id)), selected: activeID) }
             if !tabGroups.isEmpty { tabGroups.normalize(order: tabs.map(\.id)) }
             if keptBoxGroups != nil { adoptBoxGroups() }
@@ -101,6 +103,8 @@ package final class Workspace {
     @ObservationIgnored var resumeClosedAt: Date?
     /// The popup was put up (once a window, whatever it's answered).
     @ObservationIgnored var resumeAsked = false
+    /// Trust's card is up in this window (`askTrust`).
+    @ObservationIgnored var trustAsking = false
     /// What was working as a quit began, kept for every save after it (`Workspace.ending`).
     @ObservationIgnored var workAtEnd: [UUID: SavedWork]?
     /// The folder's window, once it's on screen (a storyline host sizes and snapshots it). Its
@@ -110,8 +114,14 @@ package final class Workspace {
             if window !== oldValue, LinkTaps.on { LinkTaps.layout?() }
             guard let window, window !== oldValue else { return }
             terminals.window = window
-            // Chats that were working when it last went: asked once, in this window.
-            if resumeOffer != nil, !resumeAsked { Task { @MainActor [weak self] in await self?.askResume() } }
+            // A folder new to Kore: whether to trust it, asked once (`askTrust`); then chats that
+            // were working when it last went, asked once, in this window.
+            Task { @MainActor [weak self] in
+                await self?.askTrust()
+                if let self, self.resumeOffer != nil, !self.resumeAsked { await self.askResume() }
+            }
+            // A box keeps its copy of the folder's trust for its own launches.
+            tellBoxTrust()
             // A box window's link is checked while the window shows.
             box?.watchScreen(window)
             // Opened quietly (an agent's `--silent`): behind, the window that was key stays key.
@@ -694,9 +704,10 @@ package final class Workspace {
                 summary: summary, turns: turns)
             segment.title = record.sourceTitle
             let plan = HandoffBudget.plan(segment, window: writer.window(model: model))
-            let target = HandoffTarget(
+            var target = HandoffTarget(
                 folder: folder, title: title, model: model, effort: chat.controls.effort, mode: chat.controls.mode,
                 planMode: chat.controls.planMode, instructions: record.instructions.map { URL(fileURLWithPath: $0) })
+            target.untrusted = FolderTrust.shared.isRestricted(folder)
             if !plan.isEmpty,
                 let made = try? await HandoffImport.write(segment, plan, file: URL(fileURLWithPath: record.sourceFile), into: target, writer: writer)
             {
@@ -1017,6 +1028,7 @@ package final class Workspace {
         store.onChange = { [weak self] paths in self?.diskChanged(paths) }
         store.onGitMove = { [weak self] trees in self?.gitMoved(trees) }
         store.onRootMoved = { [weak self] in self?.followFolder() }
+        store.watch(open: Set(tabs.compactMap { $0.file?.path }))
         files = store
         return store
     }
@@ -1852,6 +1864,13 @@ package final class Workspace {
         activeID = tab.id
         if tab.file != nil { _ = filesStore() }
         return true
+    }
+
+    /// A chat gone for good (`deleteForGood`): its History row, and its closed tab's draft and
+    /// attachments.
+    func forgetDeleted(provider: String, session: String) {
+        chats.removeAll { $0.id == session }
+        discardRecovery(provider: provider, session: session)
     }
 
     private func discardRecovery(provider: String, session: String) {

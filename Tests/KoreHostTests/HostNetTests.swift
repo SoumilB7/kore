@@ -153,43 +153,102 @@ struct HostNetTests {
         #expect(peer.abilities == [.read, .ask])
     }
 
-    @Test func anUnclaimedBoxKeepsItsFirstMacUntilItsOwnerAllows() async throws {
+    /// An unclaimed box shows every Mac of its user the claim card while `join`'s window is open,
+    /// and takes a claim only with the code `join` printed (0.3.12, LS1-1): the first knock
+    /// decides nothing, a wrong code or none (an older Kore) is refused, the window's end ends it.
+    @Test func anUnclaimedBoxIsClaimedOnlyWithItsJoinCode() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
         let journal = Journal()
-        let mac = Device("mac")
-        let enroll = NetControl.Enroll(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey)
-        let first = try rig.dial(mac, enroll: enroll)
+        let code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        let squatter = Device("squat"), mac = Device("mac")
+        // A node of the owner's user knocks first: shown the card, nothing more.
+        let first = try rig.dial(squatter, enroll: .init(name: "MacBook", kind: .mac, identityKey: squatter.key.publicKey))
         try await first.until { first.closed != nil }
-        #expect(first.closed == "bye claim" && rig.store.claimant?.device == mac.id)
-        // A second Mac of the same user waits as an ordinary pending device.
-        let second = Device("mac2")
-        let other = try rig.dial(second, enroll: .init(name: "iMac", kind: .mac, identityKey: second.key.publicKey))
-        try await other.until { other.closed != nil }
-        #expect(rig.store.claimant?.device == mac.id && rig.store.pending().count == 2)
-        // Hours later the window has closed: its owner's Allow is refused.
-        rig.clock.advance(6 * 3600)
+        #expect(first.closed == "bye claim")
+        // The owner's Mac knocks second: shown the card too.
+        let enroll = NetControl.Enroll(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey)
+        let second = try rig.dial(mac, enroll: enroll)
+        try await second.until { second.closed != nil }
+        #expect(second.closed == "bye claim")
+        // The squatter's Allow, without the code or with a guess: refused.
+        for guess in [nil, "000000"] {
+            let tried = try rig.dial(squatter, enroll: .init(name: "MacBook", kind: .mac, identityKey: squatter.key.publicKey, claim: true, joinCode: guess))
+            try await tried.until { tried.closed != nil }
+            #expect(tried.closed == "bye code" && !rig.store.claimed)
+        }
+        #expect(journal.audit("deny").contains { $0.contains("wrong claim code") })
+        // The owner's, with the code: claimed.
         var allowed = enroll
         allowed.claim = true
-        let late = try rig.dial(mac, enroll: allowed)
-        try await late.until { late.closed != nil }
-        #expect(late.closed == "bye unknown" && !rig.store.claimed)
-        #expect(journal.audit("deny").contains { $0.contains("reason=\"claim window closed\"") })
-        // `kore-host join` again opens it: the Allow now takes.
-        try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        allowed.joinCode = NetJoin.shown(code)
         let claimed = try rig.dial(mac, enroll: allowed)
         try await claimed.until { claimed.types.contains("snapshot") || claimed.closed != nil }
         #expect(claimed.up)
         let record = try #require(try rig.store.book.record(mac.id))
         #expect(record.owner && record.kind == .mac && record.abilities.allows(.run) && record.nodeKeys == [mac.nodeKey])
-        #expect(rig.store.claimed && rig.store.claimant == nil)
+        #expect(try rig.store.book.record(squatter.id) == nil && rig.store.claimed)
         #expect(journal.audit("allow").contains { $0.contains("how=claim") })
-        // Claimed: the second Mac's own "claim" is just a pending device now.
-        var other2 = NetControl.Enroll(name: "iMac", kind: .mac, identityKey: second.key.publicKey)
-        other2.claim = true
-        let refused = try rig.dial(second, enroll: other2)
-        try await refused.until { refused.closed != nil }
-        #expect(refused.closed == "bye unknown" && rig.store.all().count == 1)
+        // Claimed: anyone's claim now is just a pending device.
+        let late = try rig.dial(squatter, enroll: .init(name: "MacBook", kind: .mac, identityKey: squatter.key.publicKey, claim: true, joinCode: code))
+        try await late.until { late.closed != nil }
+        #expect(late.closed == "bye unknown" && rig.store.all().count == 1)
+    }
+
+    /// N4-1: the claimant pin. A claim takes only from a Mac that knocked as a claimant in the
+    /// window with that device, key and node: a node relaying the right code with a key the box
+    /// never showed a card for is refused, and the code isn't spent or counted.
+    @Test func aClaimComesOnlyFromAMacThatKnockedWithThatKey() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let journal = Journal()
+        let code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        let relay = Device("relay"), mac = Device("mac")
+        let cold = try rig.dial(relay, enroll: .init(name: "MacBook", kind: .mac, identityKey: relay.key.publicKey, claim: true, joinCode: code))
+        try await cold.until { cold.closed != nil }
+        #expect(cold.closed == "bye unknown" && !rig.store.claimed)
+        #expect(journal.audit("deny").contains { $0.contains("not a claimant") })
+        // It knocked with one key, then claims with another: refused too.
+        let knock = try rig.dial(relay, enroll: .init(name: "MacBook", kind: .mac, identityKey: relay.key.publicKey))
+        try await knock.until { knock.closed != nil }
+        var other = relay
+        other.key = SoftwareIdentity()
+        let swapped = try rig.dial(other, enroll: .init(name: "MacBook", kind: .mac, identityKey: other.key.publicKey, claim: true, joinCode: code))
+        try await swapped.until { swapped.closed != nil }
+        #expect(swapped.closed == "bye unknown" && !rig.store.claimed)
+        // The code is still good for the Mac that knocked with its own key.
+        let enroll = NetControl.Enroll(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey)
+        let second = try rig.dial(mac, enroll: enroll)
+        try await second.until { second.closed != nil }
+        var allowed = enroll
+        allowed.claim = true
+        allowed.joinCode = code
+        let claimed = try rig.dial(mac, enroll: allowed)
+        try await claimed.until { claimed.types.contains("snapshot") || claimed.closed != nil }
+        #expect(claimed.up && rig.store.claimed)
+    }
+
+    /// The window's end, and `tries` wrong codes, close it: `join` again opens a new one.
+    @Test func wrongCodesAndTimeCloseTheClaimWindow() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let mac = Device("mac")
+        var code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        let knock = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey))
+        try await knock.until { knock.closed != nil }
+        for _ in 0..<NetJoin.tries {
+            let tried = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey, claim: true, joinCode: "999999"))
+            try await tried.until { tried.closed != nil }
+        }
+        #expect(!NetJoin.open(rig.rig.paths, now: rig.clock.now))
+        let right = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey, claim: true, joinCode: code))
+        try await right.until { right.closed != nil }
+        #expect(right.closed == "bye unknown" && !rig.store.claimed)
+        code = try NetJoin.mark(rig.rig.paths, at: rig.clock.now)
+        rig.clock.advance(NetJoin.window + 1)
+        let late = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey, claim: true, joinCode: code))
+        try await late.until { late.closed != nil }
+        #expect(late.closed == "bye unknown" && !rig.store.claimed)
     }
 
     @Test func aClaimNeedsTheSameUserAndKey() async throws {
@@ -550,20 +609,34 @@ struct HostUpgradeTests {
         #expect(net.closed == "bye unknown" && wrong.closed == "bye unknown" && silent.closed == "bye unknown")
         #expect(try rig.store.book.record(mac.id)?.identityKey == mac.key.publicKey)
         #expect(journal.audit("deny").contains { $0.contains("grant=desk") && $0.contains("rekey grant") })
-        // On its own grant, expired too (SSH vouches, as for its first enroll): the key is taken,
-        // nothing else of the record changes.
+        // On its own grant once expired: refused (RC1, 2026-12-04: whoever read that grant on the
+        // box took the Mac's place with it), in the journal.
         rig.clock.advance(Grant.upgradeGrace + 1)
-        let expired = try #require(grants.load("laptop"))
+        let stale = try #require(grants.load("laptop"))
+        let late = try rig.dialAttach(fresh, grant: stale, enroll: enroll)
+        try await late.until { late.closed != nil }
+        #expect(try late.closed == "bye unknown" && rig.store.book.record(mac.id)?.identityKey == mac.key.publicKey)
+        #expect(journal.audit("deny").contains { $0.contains("grant=laptop") && $0.contains("rekey grant") })
+        // Set up's `allow` (the owner, over SSH) gives it a fresh window: then the key is taken,
+        // nothing else of the record changes, and the owner's box line says it.
+        let expired = try grants.allow("laptop", control: .full, socket: rig.rig.paths.socket, now: rig.clock.now)
+        #expect(expired.device == mac.id && !expired.expired(at: rig.clock.now))
         let rekeyed = try rig.dialAttach(fresh, grant: expired, enroll: enroll)
         try await rekeyed.until { rekeyed.types.contains("snapshot") || rekeyed.closed != nil }
         #expect(rekeyed.up, "\(rekeyed.closed ?? "")")
         var after = try #require(try rig.store.book.record(mac.id))
         #expect(after.identityKey == fresh.key.publicKey)
+        // A key taken over SSH is the file key the Mac said (R1-N1): one handover still to come.
+        #expect(after.enclaveKey == false)
         after.identityKey = before.identityKey
         after.lastSeen = before.lastSeen
+        after.enclaveKey = before.enclaveKey
         #expect(after == before)
-        #expect(journal.audit("rekey").contains { $0.contains(mac.id.uuidString.lowercased()) && $0.contains("grant=laptop") && $0.contains("route=ssh") })
+        #expect(journal.audit("rekey").contains { $0.contains(mac.id.uuidString.lowercased()) && $0.contains("grant=laptop") && $0.contains("how=ssh") && $0.contains("old=") && $0.contains("new=") })
         rekeyed.session.close("quit")
+        let said = HostRekeys.lines(rig.rig.paths, now: rig.clock.now)
+        #expect(said.count == 1 && said[0].hasPrefix("\(after.name)'s key was replaced over SSH at "), "\(said)")
+        #expect(HostRekeys.lines(rig.rig.paths, now: rig.clock.now.addingTimeInterval(86400 + 1)).isEmpty)
         // The old key no longer proves it, and the new one gets in with no enroll.
         let old = try rig.dialAttach(mac, grant: expired, enroll: nil)
         try await old.until { old.closed != nil }
@@ -706,33 +779,4 @@ struct HostUpgradeTests {
 extension HostNet {
     /// The first listener's port (a test binds port 0).
     var listenerPort: UInt16? { firstListener.flatMap(Sockets.localPort) }
-}
-
-/// 1.13: `kore-host devices logs`: the daemon reads a linked phone's own log over its live link.
-extension HostNetTests {
-    @Test func aPhoneLogAskIsReadOverItsLinkIntoTheStateFolder() async throws {
-        let rig = try await NetRig.make()
-        defer { rig.finish() }
-        let phone = Device("pixel", kind: .phone)
-        try rig.allow(phone)
-        let dialled = try await up(rig, phone)
-        let name = phone.id.uuidString.lowercased()
-        let asks = rig.rig.host.paths.state.appendingPathComponent("asks", isDirectory: true)
-        try FileManager.default.createDirectory(at: asks, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: asks.appendingPathComponent("phone-logs-" + name).path, contents: Data())
-        rig.rig.host.phoneLogAsks()
-        // The phone answers the ask with its log, in one piece.
-        var ask: (id: String, offset: Int)?
-        try await dialled.until {
-            for message in dialled.decoded(LinkMessage.self) { if case .logsGet(let id, let offset) = message { ask = (id, offset) } }
-            return ask != nil
-        }
-        #expect(ask?.offset == 0)
-        let log = "2026-11-17T10:41:03.118Z info screen on=true\n"
-        try dialled.send(LinkMessage.logsChunk(id: ask!.id, offset: 0, total: log.utf16.count, text: log))
-        let file = rig.rig.host.paths.state.appendingPathComponent("phone-logs/\(name).log")
-        try await dialled.until { FileManager.default.fileExists(atPath: file.path) }
-        #expect(try String(contentsOf: file, encoding: .utf8) == log)
-        #expect((try? FileManager.default.contentsOfDirectory(atPath: asks.path))?.isEmpty == true)
-    }
 }

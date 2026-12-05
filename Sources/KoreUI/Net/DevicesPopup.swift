@@ -270,6 +270,7 @@ struct DevicesPopup: View {
                     .font(Theme.Net.name)
                     .foregroundStyle(Theme.text)
                     .focused($renameFocused)
+                    .selectsName(row.name, focused: renameFocused)
                     .frame(width: Size.Net.renameWidth)
                     .onSubmit {
                         devices.rename(row, to: draft.value)
@@ -394,6 +395,17 @@ struct DevicesPopup: View {
             ForEach(picture.pending) { row in pendingRow(row, now: now) }
             ForEach(signatures) { row in signatureRow(row) }
         }
+        // Kore's own helper ended again and again (it's still started again on its own).
+        if picture.helperStops {
+            NetRule()
+            NetLine {
+                Text(KoreNetSwitch.helperStopsLine)
+                Text("·")
+                Button("Restart") { devices.restartHelper() }.buttonStyle(.plain).foregroundStyle(Theme.accent).netHit()
+                    .storyID(StoryID.Net.lineAction, press: { devices.restartHelper() })
+            }
+            .storyID(StoryID.Net.line)
+        }
         // Off, starting and Kore's tailnet's sign-in are the "Kore's tailnet" row's (`settings`).
         switch picture.net {
         case .off, .starting, .notJoined:
@@ -431,6 +443,13 @@ struct DevicesPopup: View {
 
     @ViewBuilder private func runningLines(_ picture: DevicesPicture, now: Date) -> some View {
         if let note = devices.logsNote { NetLine { Text(note) } }
+        if let note = devices.claimNote { NetLine { Text(note) } }
+        // A Mac's key changed at a box, or this Mac's enclave failed: one plain line each.
+        ForEach(picture.keyLines, id: \.self) { line in NetLine { Text(line) } }
+        // A removal a box hasn't heard yet: said until it has (Devices never claims more).
+        ForEach(picture.untold, id: \.self) { line in
+            NetLine { Text(line) }.tip("Removed on this Mac. The box drops it the next time it hears from this Mac.")
+        }
         if picture.addOpen(at: now) {
             NetRule()
             NetLine { NetSpinner(); Text("On the phone or box, choose Join KoreNet") }

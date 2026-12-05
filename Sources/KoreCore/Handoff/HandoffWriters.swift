@@ -32,6 +32,8 @@ public struct HandoffTarget: Sendable {
     public let planMode: Bool
     /// Another agent's instruction file to give the chat, the folder having none of its own.
     public let instructions: URL?
+    /// The folder's own config stays off while the thread is opened (Kore's folder trust).
+    public var untrusted = false
 
     public init(folder: URL, title: String, model: String?, effort: String?, mode: String, planMode: Bool, instructions: URL?) {
         self.folder = folder

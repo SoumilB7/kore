@@ -2,13 +2,164 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.12] - 2026-12-04
+
+### Added
+- Jupyter notebooks, as in VS Code: run cells on a Python kernel through Jupyter's own server,
+  with every kind of output (text, tables, pictures, HTML, LaTeX, tracebacks, progress bars), a
+  kernel picker that also connects to an existing Jupyter server, and "Cell In[n], line k" links.
+  Math is typeset natively. Notebooks on a box open read-only. Kore ends the kernels it started
+  when it quits, never yours or a server it joined.
+- Queued sending, held by Kore: ⌘↩ queues a message until the chat's work has really ended
+  (turn, background commands, cards, compaction); Return still sends now. The queue is kept with
+  the chat, so it survives closing the tab, quitting Kore or a CLI restart, and a message the CLI
+  dropped is held instead of put back in the composer. Queued rows offer Send now, Edit and
+  Delete. Chats choose too: `kore_send` / `kore send` take queue (the default) or now.
+- Delete archived chats: Delete on an archived chat, and Delete all, remove the chat's own
+  transcript files and Kore's record for good after one confirm that names the space it frees.
+  Only you can delete; a chat that's open, working or read by an open fork is kept and named.
+- Folder trust: a folder new to Kore asks once, Trust or Restricted. In a restricted folder chats
+  still work, but the folder's own Claude and Codex settings and hooks, its git config and its
+  Python environments stay off, and notebooks don't run ("This folder is restricted · Trust to
+  run"). Folders already in Kore count as trusted.
+- Resource guard: when the Mac is minutes from running out of memory, Kore ends only the command
+  that is growing, stops that chat's turn and marks its tab ⚠ with one line saying what it
+  stopped and why; the chat is told on its next message. Your own Kore terminals are covered;
+  Docker containers are only named. A box guards itself the same way through kore-host, and the
+  Mac only shows what the box reports. A normal heavy build is never stopped.
+- Arsenal can close windows (`kore_close_window`, `kore window close <name|folder>`). At Device
+  a chat can close any window, on this Mac or a box. At Window and Workspace it can close a
+  window whose tabs it opened, and closing or archiving the last of them takes the window with it.
+  A window isn't closed while any chat in it works, a card waits, or a draft, file or terminal
+  would be lost, and never the chat's own window or Kore's last.
+- Folder Info: right-click a folder for its size on disk, what it holds, its three biggest items and
+  its last change, counted as you watch; a box counts its own.
+- Find in a chat (⌘F), as in VS Code: matches fill as you type ("3 of 12"), Enter / ⌘G and ⇧⌘G
+  go round them, Match Case, Whole Word and Regex (click, or ⌥⌘C / ⌥⌘W / ⌥⌘R), a bad regex said
+  as VS Code says it, and ⌘F with text selected fills the bar. It searches the whole conversation:
+  folded steps and tool outputs open when a match is in them, and turns no longer in memory are
+  searched from the chat's history, off the main thread; going to one loads only its section
+  (with a "turns not loaded" row under it) and the chat's end, never the whole chat.
+- Hovering a sub-agent's name (its card, the "Worked for" fold, the agent map) says how it
+  started: "Fork · knows this chat" or "Fresh · starts from its brief", on Claude and Codex.
+- Last work: a folder's right-click menu says which chat last edited a file in it ("Last work —
+  MENA Arabic UI · 2h ago"); a click opens that chat. Only an agent's file edits count. Each device
+  keeps its own small record; a box answers for its folders.
+
+### Changed
+- Arsenal's tiers are now Read, Window, Workspace and Device. Window does everything in its own
+  window: opens, forks and starts chats, sends (queued or now), stops, closes, opens from History,
+  archives and unarchives; changes other chats' model, effort, mode, compaction and Allow commands
+  in Plan; asks and replies between chats in the window; answers cards; fetches from its window's
+  folder; shows tabs and arranges them. Workspace does the same in every window, and Device across
+  your devices. Every mode rule stays: a chat reaches only chats no freer than itself. Chats keep
+  the tier they had, under its new name.
+- Each Arsenal tier has its own blue, on the chat's logo, its working spinner and ">_", and the
+  Arsenal button: lighter for Read, deeper as a tier reaches further, a royal blue for Device.
+- A chat can fold or open any tab group in its window, yours too (`kore_arrange`, `kore group
+  fold|open`); renaming, ungrouping or moving your groups still needs your ask.
+- Rename fields open with the name selected, so typing replaces it; a file's extension is left out
+  of the selection.
+- "Allow commands while planning" follows Auto's rails: commands Auto would stop for still raise
+  its card ("Plan asks"); the rest run without asking. An Arsenal chat at Auto or above may turn
+  it on (`kore_set_plan_allow`, `kore planallow`).
+- Links open safely everywhere (chat, Markdown, notebooks, PDFs, HTML): web and mail links open
+  as usual, files in the folder open in Kore, and anything else (an app, a script, another
+  scheme) asks first and never launches on its own. HTML pages and notebook outputs run scripts
+  only after "Run scripts", with no WebRTC; an SVG never runs scripts.
+- The Mac asks a box's kore-host for box work (deletes, installs, upgrades, sync deletes) instead
+  of running it over ssh; ssh is used only to put kore-host on a box.
+- A chat that another chat opened gets one ground rule with each message it's sent: "If anything
+  is unclear, or something can't be undone (deleting, overwriting), ask before doing it." It's
+  hidden in the transcript, where the message reads as sent.
+- A Claude chat that another chat opened asks you before it deletes files or replaces a file
+  whole (rm, git clean, find -delete, cp or mv over a file, `>`, tee…), in any mode; in-place edits
+  don't ask. This holds for helpers on a box too. The card names what would go, and only you can
+  allow it.
+  Once you send the chat a message yourself, it's yours and behaves as before.
+- After a chat stops on a card, the chat that sent the work is told again once the work really
+  ends.
+- Claude's Full access is Claude's own bypass mode and switches on at once, mid-turn too, without
+  starting Claude again. A box running as root still can't use it, as Claude refuses it there.
+
+### Security
+- The Mac's KoreNet identity key lives in the Secure Enclave, so it can't be copied off the Mac,
+  and Kore's secrets and tailnet state are kept out of Time Machine. Boxes and the phone take the
+  move to the new key once, from the old file key; any later key change needs you on the box
+  (`kore-host devices rekey`), and every key change is shown on all your devices: "MacBook's key
+  changed at 14:05. If this wasn't you, remove it."
+- A box caps every device by kind, whoever added it: another box can only read, a phone read and
+  ask, and a Mac added without `--owner` read and ask.
+- Removing a device reaches every box, and Devices says "box not told yet" until it does; a lost
+  Mac can be removed from your boxes from the phone (fingerprint). A box no Mac has reached for 3
+  days lets phones in read-only.
+- Claiming a new box needs the 10-digit code `kore-host join` prints, tied to the box's own key;
+  Allow cards show a key print and refuse lookalike names; an SSH host key change says first that
+  it could be an attack.
+- Kore's SSH links never forward your SSH agent or ports; updates install only when signed.
+- On a box, kore-host knows which chat calls it from the calling process (no pass in a chat's
+  environment), its memory can't be read by other processes, a key replaced over SSH needs a live
+  grant and is shown on the box line, and its KoreNet helper is checked before it starts.
+- Arsenal's file fetch refuses CLI logins and token files (Claude and Codex credentials, git,
+  npm, Docker, cloud and Kubernetes configs).
+- The phone hides chats from screenshots and the app switcher by default, and asks "Open <host>?"
+  with the link's real host before opening a link.
+
+### Fixed
+- kore-host no longer grows without bound while terminals flood a slow connection (it reached
+  1.5 GB in a minute; now it stays flat), and a paused terminal resumes as soon as its link drains.
+  The Mac's link queues let go of sent bytes the same way.
+- Terminals, kernels and helpers Kore starts no longer inherit a chat's agent credentials; only
+  that chat's own CLI holds them.
+- A chat that keeps working after its report (a background task's own follow-up turn) reports once
+  more when that work ends.
+- Kore could freeze or quit while switching or closing tabs when a chat following its end kept
+  re-measuring a long message (since 0.3.10).
+- Git never runs commands from a folder's own git config (fsmonitor, filters, textconv, hooks), on
+  the Mac or a box, and a send no longer waits to hash big untracked files.
+- Usage bookkeeping no longer stalls the window (it held it for up to minutes with a large week).
+- Pictures are decoded only as big as they're shown, so a small file claiming a huge size can't
+  exhaust memory; the image viewer opens at once.
+- Saving keeps hard links, permissions and symlinks (the link stays, its target changes), keeps a
+  UTF-16 file's byte order and follows the file's own line endings.
+- Folder watching ignores build output and node_modules unless you're looking at them.
+- The tab name's reminder tint has even padding in a narrow window.
+- A chat that sent work no longer gets an empty "ended its turn" report when the other chat's turn
+  closes with no work done, or just before Kore continues it after a compaction.
+- Codex chats' short ids are unique: chats started close together no longer share one, and an
+  older id that matches several chats is refused with each one listed.
+- A file bigger than its kind allows is never read into memory whole: text over 5 MB opens to its
+  "too large" view, and Open Anyway shows up to its first 16 MB, read-only (it stops where binary
+  starts, or at a line past 10 KB). Pictures over 64 MB, PDFs over
+  256 MB, and attachments past their limits aren't read; a picture over 100 megapixels gets no
+  thumbnail. Files are read, and their lines found, off the main thread, so opening, reloading or
+  saving one never stalls the window; a pasted screenshot is saved and thumbnailed off it too. A FIFO, device or socket is refused instead of hanging, and a link's size is its
+  target's.
+- A turn's git snapshot leaves out untracked files over 10 MB, and git's output and file hashes
+  are bounded or streamed.
+- What lands on this Mac from a box is quarantined (macOS checks it before it opens as an app or a
+  script); a copy brings no link leading out of it and no special files; a box reads served files
+  without following a link swapped in. The phone decodes thumbnails at their shown size.
+- A chat copied or moved from History, with its tab closed, keeps its model, effort and mode.
+- KoreNet comes back by itself: when Kore's own tailnet helper stops, Kore starts it again (and a box's
+  kore-host its own), with "KoreNet's helper keeps stopping · Restart" in Devices if it can't; a box
+  link no longer flips between SSH and KoreNet while KoreNet is down. Before, a stopped helper left
+  the phone unable to reach the Mac until Kore was restarted.
+- A message queued while Kore compacted a chat could have its turn ended early by Claude's own
+  "compaction done" reply; that reply now ends only the compaction.
+- A chat compacts early only at the point set on its context dial. Claude's CLI could compact a
+  resumed chat at about half its real size (a chat copied to a box compacted at 542k of 967k); its
+  own early and idle compaction are now off, Kore counts the real context, and the CLI's own
+  compaction is only a backstop at the real limit. A turn that still overflows compacts and goes on
+  once. Codex chats get the same pin.
+
 ## [0.3.11] - 2026-12-02
 
 ### Added
 - Arsenal: a chat can archive and unarchive chats (`kore_archive`, `kore_unarchive`, and
-  `kore archive [--undo]` in a terminal). At Act limited it can archive itself and the chats it
-  opened. At Act unlimited it can archive any chat, by id, whose mode is no freer than its own, and a
-  chat on another device needs Act device. A chat that's working, waiting on a card, or holding an
+  `kore archive [--undo]` in a terminal). At Window it can archive itself and the chats it
+  opened. At Workspace it can archive any chat, by id, whose mode is no freer than its own, and a
+  chat on another device needs Device. A chat that's working, waiting on a card, or holding an
   unsent draft or unsent files isn't archived.
 
 ### Changed
@@ -64,8 +215,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   sends it your message asking it to set its own reminder.
 - Arsenal: a chat can set, list and clear reminders (`kore_remind`, `kore_reminders`,
   `kore_remind_clear`, and `kore remind` in a terminal). Its own reminder works at any Arsenal
-  level, Off included. Another chat's needs Act unlimited, and a chat on another device needs Act
-  device. One reminder per chat; a reminder you set yourself is never replaced.
+  level, Off included. Another chat's needs Workspace, and a chat on another device needs Device
+  . One reminder per chat; a reminder you set yourself is never replaced.
 - Arsenal: when a chat finishes the turn another chat's message started, and that message was
   the last one sent to it, the chat that sent it is told: done, stopped, waiting on a card, or its
   CLI ended. The sender can turn this off per message.
@@ -297,7 +448,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ### Added
 - Shift-click selects a run of tabs, Cmd-click picks single ones; right-click groups them ("Group
   N Tabs", "Add N Tabs to Group"), closes them (Cmd-W, Cmd-Shift-T brings all back) or drags them together.
-- `kore new --folder <path>` (Arsenal's Act device tier) opens a chat in another folder or box folder,
+- `kore new --folder <path>` (Arsenal's Device tier) opens a chat in another folder or box folder,
   and `--silent` opens or wakes a chat without moving your focus; the chat picks which from what you asked.
 - Chats with Arsenal on show their CLI logo, working spinner and terminal cue in Arsenal's blue.
 - Claude chats have Full access, as Codex chats do: edits and every command without asking (Claude's
@@ -381,7 +532,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ## [0.3.5] - 2026-11-21
 
 ### Added
-- Arsenal has an Act device tier: a chat can fetch files from another of your devices.
+- Arsenal has a Device tier: a chat can fetch files from another of your devices.
 - A box answers its own chats' Arsenal calls, without the Mac; the tier is kept on both sides.
 - Phone: create a folder on a box from New → Window, open History from +, upload files to box
   chats, and see their images, diffs and earlier messages.
@@ -389,7 +540,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 - ⌘+ and ⌘− scale the whole window, file explorer included.
 - `kore send` reaches a closed chat in its folder: it reopens the chat, then sends.
 - Arsenal can answer another chat's Auto asks card: Run once or Always allow, from a chat at Auto
-  with Act unlimited or above. Removing the working folder, a home or system path stays yours.
+  with Workspace or above. Removing the working folder, a home or system path stays yours.
 
 ### Changed
 - Allowing a command on the phone is a plain tap; the fingerprint is only for raising a mode
@@ -464,7 +615,7 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   is the Mac's copy deleted. Nothing is run on a login while two copies exist.
 - The same login on your Mac and a box shows an amber point, with Keep here or Keep on the box.
   The copy that refreshed last is kept.
-- Arsenal: at Act unlimited, a chat can ask another chat a question and get its reply, or fetch a
+- Arsenal: at Workspace, a chat can ask another chat a question and get its reply, or fetch a
   file from it, without you in between. Asks and fetches are rate-limited, and secret files are
   refused.
 - Phone: a new look across every screen, with landscape and accessibility support. A chat's background

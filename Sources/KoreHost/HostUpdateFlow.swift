@@ -24,13 +24,25 @@ package struct UpdateState: Codable, Equatable, Sendable {
         package var to: String
         package var by: String
         package var at: Date
+        /// A Mac's own build (`host.update.push`), not a signed release.
+        package var unsigned: Bool?
+        /// The device that pushed it (its id): removed from this box, its build goes (`dropRevokedBuild`).
+        package var device: String?
 
-        package init(from: String, to: String, by: String, at: Date) {
+        package init(from: String, to: String, by: String, at: Date, unsigned: Bool? = nil, device: String? = nil) {
             self.from = from
             self.to = to
             self.by = by
             self.at = at
+            self.unsigned = unsigned
+            self.device = device
         }
+    }
+
+    /// Who put the unsigned build that runs now (`current`) here; nil for a signed release.
+    package func unsignedBy(current: String) -> String? {
+        guard let pushed, pushed.unsigned == true, pushed.to == current else { return nil }
+        return pushed.by
     }
 
     package init() {}
@@ -66,7 +78,8 @@ package struct UpdateState: Codable, Equatable, Sendable {
             rows.append(("update", "not checked · kore-host update --check"))
         }
         if let pushed, pushed.to == current {
-            rows.append(("updated", "to \(pushed.to) by \(pushed.by), \(Self.ago(pushed.at, now: now))"))
+            let what = pushed.unsigned == true ? "unsigned build" : "updated"
+            rows.append((what, "to \(pushed.to) by \(pushed.by), \(Self.ago(pushed.at, now: now))"))
         }
         return rows
     }
@@ -265,7 +278,7 @@ package struct UpdateFlow {
                 line("kore-host \(current) is the latest", "update", "latest (\(current))")
                 // Kore's own tailnet missing beside it (an older Set up): the release's.
                 if !FileManager.default.isExecutableFile(atPath: updater.tailnetTarget.path),
-                   let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil) {
+                   let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil, pin: paths.tailnetPin) {
                     step(said, "tailnet", said)
                 }
                 return 0
@@ -314,13 +327,12 @@ package struct UpdateFlow {
         } catch { return refused(error) }
         // Kore's own tailnet from the same release, beside the new kore-host (before the restart:
         // the daemon starts it when it's the box's choice).
-        if let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil) { step(said, "tailnet", said) }
-        if let by {
-            var state = UpdateState.load(paths)
-            state.pushed = .init(from: current, to: latest, by: by, at: now())
-            state.save(paths)
-            HostJournal.note("updated", ["from": current, "to": latest, "by": by])
-        }
+        if let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil, pin: paths.tailnetPin) { step(said, "tailnet", said) }
+        // A signed release in place: whoever asked, no unsigned build is marked any more.
+        var state = UpdateState.load(paths)
+        state.pushed = by.map { .init(from: current, to: latest, by: $0, at: now()) }
+        state.save(paths)
+        if let by { HostJournal.note("updated", ["from": current, "to": latest, "by": by]) }
         step("swapped, restarting… phones and Macs reconnect by themselves", "swapped", latest)
         let restarted = restart()
         if restarted.running {
@@ -334,7 +346,7 @@ package struct UpdateFlow {
     /// `update --unsigned`: a full-grant Mac's own build that came over the link (`host.update.push`),
     /// checked against the SHA-256 the Mac sent and run before the swap; the old one stays
     /// beside it. Only while no chat works (the daemon asked too; a turn may have started since).
-    package func updateUnsigned(file: URL, want: String, sha256: String, commit: String?, by: String, downgrade: Bool) -> Int32 {
+    package func updateUnsigned(file: URL, want: String, sha256: String, commit: String?, by: String, device: String? = nil, downgrade: Bool) -> Int32 {
         let current = updater.current
         if let working = chats()?.working, working > 0 {
             line("\(chatsWord(working)) \(working == 1 ? "is" : "are") working · run again when they finish", "error", "\(chatsWord(working)) working")
@@ -354,9 +366,11 @@ package struct UpdateFlow {
             return refuse(Self.diskFull(error) ? Self.fullLine : "\(error) · nothing changed")
         }
         var state = UpdateState.load(paths)
-        state.pushed = .init(from: current, to: want, by: by, at: now())
+        state.pushed = .init(from: current, to: want, by: by, at: now(), unsigned: true, device: device)
         state.save(paths)
-        HostJournal.audit("updated", ["from": current, "to": want, "by": by, "commit": commit, "sha256": sha256, "unsigned": "1", "kept": updater.previous.lastPathComponent])
+        HostJournal.audit("updated", [
+            "from": current, "to": want, "by": by, "device": device, "commit": commit, "sha256": sha256, "unsigned": "1", "kept": updater.previous.lastPathComponent,
+        ])
         step("swapped (\(current) kept as \(updater.previous.lastPathComponent)), restarting… phones and Macs reconnect by themselves", "swapped", want)
         let restarted = restart()
         if restarted.running {

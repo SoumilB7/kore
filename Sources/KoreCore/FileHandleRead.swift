@@ -72,5 +72,24 @@ extension FileHandle {
     }
 }
 
+extension FileHandle {
+    /// Everything until the other end closes, at most `max` bytes: `over` when there was more
+    /// (the rest isn't read). A failed read is an end.
+    package func readAll(max: Int) -> (data: Data, over: Bool) {
+        var data = Data()
+        while true {
+            switch readNow() {
+            case .data(let chunk):
+                guard data.count + chunk.count <= max else { return (data, true) }
+                data.append(chunk)
+            case .end, .failed: return (data, false)
+            case .nothing:
+                var ready = pollfd(fd: fileDescriptor, events: Int16(POLLIN), revents: 0)
+                _ = poll(&ready, 1, -1)
+            }
+        }
+    }
+}
+
 /// libc's `read`, which a FileHandle extension can't name (its own `read(upToCount:)` hides it).
 private func readRaw(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int { read(fd, buffer, count) }

@@ -30,8 +30,31 @@ extension Workspace {
         if tabs.indices.contains(index) { select(tabs[index]) }
     }
 
+    /// Opens a file of the folder in a kept tab, as Go to File does.
+    package func storyOpenFile(_ relativePath: String) { openFile(folder.appendingPathComponent(relativePath)) }
+
     /// The active file tab has edits not yet saved.
     package var storyActiveFileDirty: Bool { activeFile?.isDirty ?? false }
+
+    /// What the active file tab shows when the editor has it: "loading", "too large: <bytes>",
+    /// "text: <characters>" (read-only and the start shown, if so), or the state's name.
+    package var storyActiveFileState: String? {
+        guard let file = activeFile else { return nil }
+        guard file.loaded else { return "loading" }
+        switch file.file.content {
+        case .tooLarge(let bytes): return "too large: \(bytes)"
+        case .text:
+            let start = file.shownStart.map { ", the first \($0) bytes" } ?? ""
+            return "text: \(file.storage.length)" + (file.readOnly ? " read-only" : "") + start
+        case .image: return "image"
+        case .binary: return "binary"
+        case .missing: return "missing"
+        case .unreadable: return "unreadable"
+        }
+    }
+
+    /// The active file's Open Anyway, as its button does.
+    package func storyOpenAnyway() { activeFile?.openAnyway() }
 
     /// A drop of `paths` on `folder` in the tree (relative to the folder), as a drag lands it.
     package func storyDrop(_ paths: [String], into folder: String, copy: Bool) {
@@ -259,6 +282,12 @@ extension Workspace {
     package func storyPageNumber(_ script: String) async -> Double? {
         guard let page = activeFile?.rendering.memory.current as? WebPageState else { return nil }
         return await page.storyNumber(script)
+    }
+
+    /// Storylines: a link in the active HTML tab's page clicked, by the owner (`real`) or by a
+    /// script of the page's.
+    package func storyPageClick(_ selector: String, real: Bool) async {
+        await (activeFile?.rendering.memory.current as? WebPageState)?.storyClick(selector, real: real)
     }
 
     /// A script's answer from the active tab's diagram (a Mermaid file, or a Markdown file's

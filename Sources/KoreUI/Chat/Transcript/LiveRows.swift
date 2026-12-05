@@ -386,6 +386,33 @@ struct LoadEarlierRow: View {
     }
 }
 
+/// The turns between find's section and the chat's end, not loaded: the load row's look, at a
+/// height of its own (`Layout.Find.gapRow`) that's never measured to another; "Load" reads the
+/// newest of them in under it.
+struct GapRow: View {
+    let text: String
+    let load: () -> Void
+    @StateObject private var hovered = Local(false)
+
+    var body: some View {
+        Button(action: load) {
+            HStack(spacing: Space.xl) {
+                Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
+                Text(text + " · Load")
+                    .font(TextStyle.label)
+                    .foregroundStyle(hovered.value ? Theme.text : Theme.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
+            }
+            .frame(height: Layout.Find.gapRow)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered.value = $0 }
+    }
+}
+
 /// A quiet line across the transcript, the load row's geometry: "Conversation compacted ·
 /// 14:32", "Forked from "…"". Not a button, except a fork's line while its original chat is
 /// open: then its label switches to that chat (`secondary`, `text` under the pointer).
@@ -515,10 +542,12 @@ struct CompactionSummary: View {
 }
 
 /// A message sent while the turn runs (look.md §10): the user's box at 60%, with "Queued" under
-/// it, until the CLI takes it.
+/// it, until the CLI takes it. One Kore holds (`Chat.queueSend`) shows Send now, Edit (the
+/// owner's own) and Delete beside "Queued" under the pointer, as a message's Copy and Fork show.
 struct QueuedMessage: View {
     let entry: TranscriptStore.Entry
     let actions: TranscriptActions
+    @StateObject private var hovered = Local(false)
 
     var body: some View {
         if entry.isReportRow {
@@ -531,10 +560,32 @@ struct QueuedMessage: View {
                 MessageHeader(entry: entry, open: true, actions: actions)
                     .padding(.vertical, -Layout.Timeline.itemPadding)
                     .opacity(Theme.queuedOpacity)
-                Text("Queued").font(TextStyle.caption).foregroundStyle(Theme.secondary)
+                HStack(spacing: Space.sm) {
+                    Text("Queued").font(TextStyle.caption).foregroundStyle(Theme.secondary)
+                    if let held = actions.held(entry) { heldButtons(held) }
+                }
             }
             .padding(.vertical, Space.sm / 2)
+            .contentShape(Rectangle())
+            .onHover { hovered.value = $0 }
             .storyID(StoryID.Composer.queued(entry.id))
         }
+    }
+
+    /// Shown under the pointer; a storyline presses them by name either way.
+    private func heldButtons(_ held: (id: String, mine: Bool)) -> some View {
+        let story = StoryID.Composer.queued(entry.id)
+        return HStack(spacing: Space.xs) {
+            IconButton(symbol: "arrow.up", kind: .mini, font: Chrome.label, help: "Send now") { actions.sendHeldNow(held.id) }
+                .storyID(story.part(.sendNow), press: { actions.sendHeldNow(held.id) })
+            if held.mine {
+                IconButton(symbol: "pencil", kind: .mini, font: Chrome.label, help: "Edit") { actions.editHeld(held.id) }
+                    .storyID(story.part(.edit), press: { actions.editHeld(held.id) })
+            }
+            IconButton(symbol: "trash", kind: .mini, font: Chrome.label, help: "Delete") { actions.deleteHeld(held.id) }
+                .storyID(story.part(.delete), press: { actions.deleteHeld(held.id) })
+        }
+        .opacity(hovered.value ? 1 : 0)
+        .allowsHitTesting(hovered.value)
     }
 }

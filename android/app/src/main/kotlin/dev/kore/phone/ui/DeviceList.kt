@@ -33,8 +33,10 @@ object DeviceList {
         val waiting: Waiting? = null,
         /** Only background commands run, the model idle or waiting on you: ">_" leads (bg-command-cue C). */
         val prompt: Boolean = false,
-        /** It has Arsenal on, at any tier: its logo, spinner and ">_" in the Arsenal mark's blue. */
+        /** It has Arsenal on, at any tier: its logo, spinner and ">_" in that tier's blue. */
         val arsenal: Boolean = false,
+        /** Its Arsenal tier's wire id while on (`watch`, `own`, `drive`, `device`). */
+        val arsenalTier: String? = null,
         /** What this phone pins it by ([pinKeys], the one to pin by first), and that it's pinned here: a pin glyph, at the list's top. */
         val pinKeys: List<String> = emptyList(),
         val pinned: Boolean = false,
@@ -158,6 +160,7 @@ object DeviceList {
             waiting = if (Waiting.promptOnly(chat)) waiting?.let { w -> Waiting(w.agents, 0).takeIf { it.agents > 0 } } else waiting,
             prompt = Waiting.promptOnly(chat),
             arsenal = arsenalOn(chat.str("arsenal")),
+            arsenalTier = chat.str("arsenal")?.takeIf { arsenalOn(it) },
             pinKeys = pinKeys,
             pinned = pinKeys.any(pins::pinned),
         )
@@ -209,9 +212,9 @@ object DeviceList {
 /** Whether a chat's meta says it has Arsenal on, at any tier. */
 fun arsenalOn(tier: String?): Boolean = tier != null && tier != "off"
 
-/** A chat's logo while it has Arsenal at any tier: the Arsenal mark's blue (the Mac's `Theme.Arsenal.mark`, b300); null keeps the logo's own colours. */
-fun logoTint(arsenal: Boolean): Int? = if (arsenal) Tone.accent else null
+/** A chat's logo while it has Arsenal on: its tier's blue (the Mac's `Theme.Arsenal.color`); null keeps the logo's own colours. */
+fun logoTint(tier: String?): Int? = if (arsenalOn(tier)) arsenalTint(tier) else null
 
-/** A chat's working spinner and ">_": its CLI's colour, or the Arsenal mark's blue while it has Arsenal. */
-fun workTint(provider: String?, arsenal: Boolean): Int =
-    if (arsenal) Tone.accent else if (provider == "codex") Tone.spinCodex else Tone.spinClaude
+/** A chat's working spinner and ">_": its CLI's colour, or its Arsenal tier's blue while it has Arsenal. */
+fun workTint(provider: String?, tier: String?): Int =
+    if (arsenalOn(tier)) arsenalTint(tier) else if (provider == "codex") Tone.spinCodex else Tone.spinClaude

@@ -76,8 +76,8 @@ package struct ChatCopy: Sendable, Equatable {
 }
 
 extension ChatSettings {
-    /// As said to box `connection`: a tier it doesn't take is the one below (Act device to an
-    /// older box is Act unlimited), and none while this Mac's chats can't use Arsenal
+    /// As said to box `connection`: a tier it doesn't take is the one below (Device to an
+    /// older box is Workspace), and none while this Mac's chats can't use Arsenal
     /// (`arsenal` false); a mode above Auto is Auto unless this Mac may put the box's chats in Full
     /// access (`takesFullAccess`), each said in `notes`.
     @MainActor package func said(to connection: HostConnection, provider: String, arsenal allowed: Bool = true, notes: inout [String]) -> ChatSettings {

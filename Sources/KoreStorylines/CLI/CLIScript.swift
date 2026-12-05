@@ -99,6 +99,10 @@ package enum Beat: Sendable {
     /// A message Kore queued while this turn runs goes into it, after the last tool or text
     /// (Claude at a tool boundary, Codex's steer). Waits for the queued send if none came yet.
     case takeQueued
+    /// A Bash call that runs `command` in the chat's folder for real. In a helper chat (Kore's delete
+    /// guard on) a command that deletes asks first, as Kore's hook makes Claude ask: the card,
+    /// then it runs on allow and is refused on deny.
+    case bash(String)
     /// An edit tool that writes `content` to `path` (relative to the chat's folder) for real, and
     /// reports it: `.fileChanged` on its row, and the turn's `.turnChanges` once it finishes.
     case fileEdit(path: String, content: String)

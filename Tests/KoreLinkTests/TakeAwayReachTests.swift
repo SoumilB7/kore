@@ -8,8 +8,8 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// Stopping, closing and lowering a chat's mode only take power away: a chat at Auto with Act
-/// unlimited does them to a chat told Always allow, or in a mode above its own, while a message
+/// Stopping, closing and lowering a chat's mode only take power away: a chat at Auto with Window
+/// does them to a chat told Always allow, or in a mode above its own, while a message
 /// or an answer stays out of reach (the owner, 2026-11-28).
 extension AgentChannelTests.SendWakeTests {
     /// A chat of `cli` in the rig's window, named `title`, in `mode`.
@@ -88,14 +88,14 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await until { chat.controls.activeMode.id == "plan" }, "\(chat.controls.activeMode.id)")
     }
 
-    /// Below Act unlimited a stop or a close of another chat is still refused.
-    @Test func actLimitedStillStopsAndClosesOnlyItself() async throws {
+    /// Below Window a stop or a close of another chat is still refused.
+    @Test func readStopsAndClosesNoOtherChat() async throws {
         let rig = try Rig([])
         defer { rig.finish() }
         rig.caller.setMode("auto", remember: false)
         let chat = try target(rig, "claude", "Someone else", mode: "auto")
         chat.alwaysAllowed = true
-        AgentGrants.set(.own, chat: rig.caller.id.uuidString)
+        AgentGrants.set(.watch, chat: rig.caller.id.uuidString)
         for command in ["chat.stop", "chat.close"] {
             let said = try await call(rig, command, ["chat": chat.id.uuidString])
             #expect(!said.ok && ["tier", "not_own"].contains(said.code ?? ""), "\(command): \(said)")

@@ -48,6 +48,13 @@ package struct DevicesPicture: Equatable, Sendable {
     package var addUntil: Date?
     /// Tagged devices turned away while the window is open.
     package var refusals: [DeviceRefusal] = []
+    /// Removals a box hasn't taken yet: "Pixel 9 removed · mybox not told yet".
+    package var untold: [String] = []
+    /// Key lines (RC1): a Mac's key changed at a box ("MacBook's key changed at 14:05. If this
+    /// wasn't you, remove it."), and why this Mac's own key is a file when its enclave failed.
+    package var keyLines: [String] = []
+    /// Kore's own helper keeps stopping: "KoreNet's helper keeps stopping · Restart".
+    package var helperStops = false
     /// Kore's own tailnet waits for the browser's sign-in.
     package var signingIn = false
     /// Kore's own tailnet waits for its sign-in while Tailscale carries the Mac's links.
@@ -118,6 +125,8 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     package var koreTailnet = false
     /// A box that said another identity key under its id: refused until it's forgotten.
     package var identityChanged = false
+    /// Its keys' prints then: "was a1b2 c3d4 e5f6 · now 9f8e 7d6c 5b4a".
+    package var identityPrints: String?
     /// A box's SSH → KoreNet upgrade under way: "Upgrading mybox… · joining the tailnet".
     package var upgrading: String?
     /// Its upgrade stopped (or is on with a catch): the one line, and its action.
@@ -127,6 +136,10 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     package var joinedAt: Date?
     /// Its kore-host update from this Mac: "Updating mybox…", then "updated to 0.3.1".
     package var update: String?
+    /// A pushed, unsigned kore-host build runs there: who pushed it.
+    package var unsigned: String?
+    /// This Mac's key not yet moved there (RC1): its kore-host too old, or its refusal.
+    package var keyNote: String?
     /// Kore's own tailnet there, as the box last said (`net.node`).
     package var own: NetNodeWire.Own?
     /// Claimed a moment ago: "Kore's tailnet on mybox · finish signing in…", then "Ready · …".
@@ -182,14 +195,24 @@ package struct DeviceRefusal: Equatable, Sendable {
     package var name: String
     /// Its first tag ("tag:ci").
     package var tag: String
+    /// Why else it was refused (0.3.12, `NameCheck`): "its name looks like Pixel 9".
+    package var why: String?
 
     package init(name: String, tag: String) {
         self.name = name
         self.tag = tag
     }
 
-    package var line: String { "\(name) can't join · it's tagged" }
-    package var help: String { "Give \(tag) the Kore grant in your tailnet policy" }
+    package init(name: String, why: String) {
+        self.name = name
+        tag = ""
+        self.why = why
+    }
+
+    package var line: String { "\(name) can't join · " + (why ?? "it's tagged") }
+    package var help: String {
+        why == nil ? "Give \(tag) the Kore grant in your tailnet policy" : "A device can't join under a name that reads like another's: rename it and join again"
+    }
 }
 
 /// A phone as the Mac's listener knows it (KoreLink's `MacNet`): its record, its link, the chat
@@ -241,6 +264,10 @@ package struct BoxFacts: Equatable, Sendable {
     package var update: BoxUpdates.Work?
     /// Claimed from here a moment ago: its Kore's tailnet signing in (`BoxOwnFollow`).
     package var ownStep: String?
+    /// The device whose unsigned kore-host build runs there (its welcome's).
+    package var unsigned: String?
+    /// The link's `keyNote`: this Mac's key handover there not done, and why.
+    package var keyNote: String?
 
     package init(key: String, name: String) {
         self.key = key
@@ -257,8 +284,11 @@ package struct NetFacts: Equatable, Sendable {
     package var ownSignIn: String?
     /// Kore's own tailnet on this Mac (signed in as whom, or out and why).
     package var own: NetNodeWire.Own?
+    /// Kore's own helper ended again and again (`KoreNetSwitch.helperKeepsStopping`).
+    package var helperStops = false
 
-    package init(on: Bool, state: NetState, status: TailnetStatus?, ownSignIn: String? = nil, own: NetNodeWire.Own? = nil) {
+    package init(on: Bool, state: NetState, status: TailnetStatus?, ownSignIn: String? = nil, own: NetNodeWire.Own? = nil, helperStops: Bool = false) {
+        self.helperStops = helperStops
         self.on = on
         self.state = state
         self.status = status
@@ -300,6 +330,7 @@ extension DevicesPicture {
         picture.ownSignIn = net.on && net.ownSignIn != nil
         picture.usingTailscale = net.on && net.state == .installed
         picture.own = net.own
+        picture.helperStops = net.helperStops
         picture.signingIn = signingIn && (picture.net == .notJoined || picture.ownSignIn)
         picture.nudge = nudge && picture.net == .running
         if net.on, picture.net.adds {
@@ -323,8 +354,13 @@ extension DevicesPicture {
             row.canJoin = net.on && picture.net == .running && box.entry?.on != true && box.listed != nil
             row.tailscaleOff = box.entry.map { $0.on && !$0.listening } ?? false
             row.identityChanged = box.entry?.identityChanged ?? false
+            if row.identityChanged, let entry = box.entry {
+                row.identityPrints = "was \(KeyPrint.groups(entry.identityKey))" + (entry.changedKey.map { " · now \(KeyPrint.groups($0))" } ?? "")
+            }
             row.enrolled = box.entry?.enrolled ?? false
             row.update = updateLine(box)
+            row.unsigned = box.online ? box.unsigned : nil
+            row.keyNote = box.online ? box.keyNote : nil
             if net.on, let upgrade = box.upgrade {
                 row.upgrading = upgrade.working
                 row.upgradeNote = upgrade.note
@@ -499,11 +535,13 @@ package enum DevicesWords {
     /// A row's detail, after its name: what it is, how it's reached, or why it isn't.
     package static func detail(_ row: DeviceRow, now: Date) -> String? {
         if row.paused { return "taken offline" }
-        if row.identityChanged { return "identity changed · Forget and set up again" }
+        if row.identityChanged { return "may be an attack · its identity changed" }
         if row.needsTailscale { return "needs Tailscale on" }
         if let step = row.ownStep { return step }
         if let upgrading = row.upgrading { return upgrading }
         if let update = row.update { return update }
+        // This Mac's key handover there isn't done: what to do about it (RC1).
+        if let key = row.keyNote { return key }
         if let at = row.joinedAt, now.timeIntervalSince(at) < Double(BoxUpgrades.shownFor.components.seconds) { return "on KoreNet" }
         // Kore's own tailnet there signed out: said until it's signed in (its hover has why).
         if let own = row.own, !own.signedIn, row.status != .offline { return ownOut }
@@ -521,6 +559,8 @@ package enum DevicesWords {
         case .connected: break
         }
         if let expiry = row.keyExpiry, expiry.timeIntervalSince(now) < DevicesPicture.expirySoon { return "key expires " + expiresIn(expiry, now: now) }
+        // A pushed build no release key signed: said until a release replaces it.
+        if row.kind == .box, let by = row.unsigned { return "unsigned build from \(by)" }
         // A box: the route its link is on now, as it moves ("Kore's tailnet", "SSH (mybox-cf)").
         if row.kind == .box { return route(row) }
         switch row.route {
@@ -569,6 +609,11 @@ package enum DevicesWords {
     /// shows it as a line of its own), Kore's tailnet there, as it last said.
     package static func help(_ row: DeviceRow, hint: Bool = true) -> String? {
         var lines: [String] = []
+        if row.identityChanged {
+            lines.append("This may be an attack: \(row.name) shows another identity key, so Kore won't use it.")
+            if let prints = row.identityPrints { lines.append(prints) }
+            lines.append("Check the key kore-host status shows on the box, then Forget and set up again.")
+        }
         if row.kind == .box, row.status == .connected, row.route == .tailnet || row.route == .relayed, let node = row.node {
             lines.append(([node] + [route(row).map { "via " + $0 }].compactMap { $0 }).joined(separator: " · "))
         }

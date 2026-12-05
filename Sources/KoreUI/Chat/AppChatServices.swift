@@ -11,6 +11,10 @@ final class AppChatServices: ChatServices {
     static let shared = AppChatServices()
 
     func makeBackend(_ provider: ProviderDescriptor, _ options: BackendOptions) -> any ChatBackend {
+        var options = options
+        // Read at each start: trusting a folder takes effect at its chats' next launch.
+        let folder = options.folder
+        options.restricted = { FolderTrust.shared.isRestricted(folder) }
         if let seam = StorylineSeams.backend { return seam(provider.id, options) }
         return FeedBackend.enabled ? FeedBackend(options) : provider.makeBackend(options)
     }
@@ -33,6 +37,7 @@ final class AppChatServices: ChatServices {
     func register(_ chat: Chat) {
         AccountStore.shared.register(chat)
         StayAwake.register(chat)
+        ResourceGuardApp.register(chat)
         chat.ownPopups()
         // Once it's in its window and its mode is restored: its Arsenal tier from before, if kept.
         Task { @MainActor [weak chat] in
@@ -64,6 +69,7 @@ final class AppChatServices: ChatServices {
         if case .requestUsage(let request) = event, let session = chat.sessionId { UsageTaps.request?(session, chat.provider.id, request) }
         StorylineSeams.events?(chat, event)
         if LinkTaps.on { LinkTaps.event?(chat, event) }
+        LastWork.shared.tap(chat, event)
         if AgentTaps.on { AgentTaps.event?(chat, event) }
         // A chat brought here from a box: its events go to the box's replica (1.10).
         if !(chat.services is BoxChatServices) { ChatMirrors.shared.event(session: chat.sessionId, event) }
@@ -105,7 +111,7 @@ final class AppChatServices: ChatServices {
 
     func attachments(_ urls: [URL]) -> [Attachment] { urls.map(Attachment.init(url:)) }
 
-    func reattach(_ sent: [Attachment]) -> [Attachment] { Chat.reattach(sent) }
+    func reattach(_ sent: [Attachment]) async -> [Attachment] { await Chat.reattach(sent) }
 }
 
 /// Each request one of this Mac's own chats made, with its CLI session: the Mac's usage ledger

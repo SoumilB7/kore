@@ -50,6 +50,7 @@ final class StreamStandIn: ChatBackend {
     func respond(to approvalID: String, _ decision: Decision) async { calls.append("respond \(approvalID) \(decision)") }
     func setMode(_ id: String) async throws { calls.append("mode \(id)") }
     func setPlanMode(_ on: Bool) async { calls.append("plan \(on)") }
+    func setFileGuard(_ on: Bool) async { calls.append("guard \(on)") }
     func setModel(_ id: String) async throws { calls.append("model \(id)") }
     func setEffort(_ level: String) async { calls.append("effort \(level)") }
     func rename(_ title: String) async throws { calls.append("rename \(title)") }
@@ -65,6 +66,10 @@ final class StreamStandIn: ChatBackend {
         return ([.userMessage(text: "first", attachments: [], id: "m0")], false)
     }
     func earlier() async -> (events: [ChatEvent], more: Bool)? { ([.userMessage(text: "older", attachments: [], id: "m-1")], true) }
+    func history(before cursor: String?, turns: Int) async -> HistoryPage? {
+        calls.append("history \(cursor ?? "-") \(turns)")
+        return HistoryPage(events: [.userMessage(text: "far back", attachments: [], id: "m-9")], earlier: "c0")
+    }
     func compact(instructions: String) async throws {
         calls.append("compact \(instructions)")
         sink.yield(.compactionStarted(auto: false))
@@ -260,6 +265,9 @@ struct StreamTests {
         // Earlier history and an agent's.
         let earlier = try await client.call(hc.id, .earlier(turns: nil))
         #expect(earlier.value?.more == true && earlier.value?.events?.count == 1)
+        // A page for find: read where asked, nothing moved; its cursor above comes back.
+        let page = try await client.call(hc.id, .history(before: "c10", turns: 10))
+        #expect(page.value?.events?.count == 1 && page.value?.unloadEarlier == "c0" && backend.calls.contains("history c10 10"))
         let agent = try await client.call(hc.id, .agentHistory("ag1"))
         #expect(texts(agent.value?.events ?? []) == "agent work")
 

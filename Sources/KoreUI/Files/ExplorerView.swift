@@ -848,6 +848,11 @@ private struct InlineNameField: View {
     @StateObject private var name = Local("")
     @StateObject private var done = Held(false)
     @FocusState private var focused: Bool
+
+    /// The name being renamed, as it was: none for a new file or folder.
+    private var renamed: String {
+        if case .rename(let path) = store.edit { (path as NSString).lastPathComponent } else { "" }
+    }
     @Environment(\.undoManager) private var undoManager
 
     private var folder: String {
@@ -871,6 +876,7 @@ private struct InlineNameField: View {
         TextField("", text: $name.value)
             .textFieldStyle(.plain)
             .storyID(StoryID.Explorer.namefield)
+            .selectsName(renamed, focused: focused, stem: !row.isFolder)
             .font(Chrome.body)
             .foregroundStyle(Theme.text)
             .focused($focused)
@@ -1019,15 +1025,20 @@ private struct InlineNameField: View {
             OptionItem("New File…") { store.pickOnly(path); store.startNew(folder: false) },
             OptionItem("New Folder…") { store.pickOnly(path); store.startNew(folder: true) }, .rule,
         ]
+        // The chat that last edited in it, atop (`LastWork`).
+        if isFolder { items = LastWork.shared.macRow(path, workspace: workspace) { [self] in self.items } + items }
         if !isFolder {
             items += [OptionItem("Open") { workspace.openFile(URL(fileURLWithPath: path)) },
-                      OptionItem("Open with Default App") { StoryHost.open(URL(fileURLWithPath: path)) }]
+                      OptionItem(SafeOpen.defaultAppTitle(URL(fileURLWithPath: path))) { SafeOpen.openWithDefaultApp(URL(fileURLWithPath: path), in: workspace.window) }]
         }
         items += [
             OptionItem("Reveal in Finder") { StoryHost.reveal([URL(fileURLWithPath: path)]) },
             OptionItem("Open in Terminal") { workspace.terminals.newShell(folder: URL(fileURLWithPath: folder)) },
         ]
-        if isFolder { items.append(OptionItem("Find in Folder…") { TreeActions.find(in: path, store: store, workspace: workspace) }) }
+        if isFolder {
+            items.append(OptionItem("Find in Folder…") { TreeActions.find(in: path, store: store, workspace: workspace) })
+            items.append(OptionItem("Info") { FolderInfo.show(.mac(path)) })
+        }
         items += [
             OptionItem("Compress") { Task { if let failure = await store.compress([path]) { TreeActions.show(failure) } } }, .rule,
             OptionItem("Cut") { TreeActions.copy([path], cut: true, store: store) },

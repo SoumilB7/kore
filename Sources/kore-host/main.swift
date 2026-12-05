@@ -23,7 +23,7 @@ let usage = """
            kore-host upgrade [--want <version>] [--grant <name>] [--relogin]
            kore-host tailnet [--within <seconds>] [--until-in]
            kore-host net on|off
-           kore-host devices [allow <id|code> | remove <id|code|name> | logs <id|code|name>]   (a code: "0009 a0e9", or "0009")
+           kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes]]   (a code: "0009 a0e9", or "0009")
            kore-host status
            kore-host attach --as <name> [--proto 2]
            kore-host mcp
@@ -93,6 +93,11 @@ case "pipe":
     exit(PipeClient.run(Array(arguments.dropFirst())))
 case "run":
     signal(SIGPIPE, SIG_IGN)
+    // Started from a chat's shell, the daemon would pass its agent pass to every terminal and
+    // helper: dropped (each box chat's CLI gets its own).
+    HostDaemon.dropInheritedAgentCredentials()
+    // Its memory (keys, grants) isn't readable by the user's other processes.
+    HostMemory.keepPrivate()
     if let problem = paths.runtimeProblem { fail("kore-host: \(problem)") }
     if HostLock.held(paths.lock) { fail("kore-host is already running\(runningPid()); this one stops here") }
     HostAskHook.install()
@@ -106,12 +111,12 @@ case "run":
     reload.setEventHandler { MainActor.assumeIsolated { host.reloadNet() } }
     reload.resume()
     keep.append(reload)
-    // `kore-host devices logs`: a phone's log asked for (SIGUSR1).
+    // `kore-host devices remove`: the book changed (SIGUSR1): links of devices gone end now.
     signal(SIGUSR1, SIG_IGN)
-    let logs = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-    logs.setEventHandler { MainActor.assumeIsolated { host.phoneLogAsks() } }
-    logs.resume()
-    keep.append(logs)
+    let devicesChanged = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+    devicesChanged.setEventHandler { MainActor.assumeIsolated { host.devicesChanged() } }
+    devicesChanged.resume()
+    keep.append(devicesChanged)
     #if DEBUG
     let test = ProcessInfo.processInfo.environment
     if let hold = test["KORE_TEST_HOLD_START"] {
@@ -195,19 +200,21 @@ case "join":
     }
     do {
         let me = try BoxIdentity.loadOrCreate(paths)
-        // An unclaimed box takes its owner Mac's claim for the next 10 minutes.
-        try NetJoin.mark(paths, at: Date())
+        // An unclaimed box takes its owner Mac's claim for the next 10 minutes, with this code.
+        var code = try NetJoin.mark(paths, at: Date())
         setNet(true)
         print("KoreNet is on for this box (kore-host net off turns it off)")
         // Kore's own: signed in first, or no Mac can find this box.
         if case let choice = box.choice(), choice == .sidecar || choice == .beside, box.helper() != nil {
             guard BoxOwnRecord.join(wait: { BoxOwnRecord.wait(paths, within: $0, untilSignedIn: $1) }, say: { print($0) }) else { exit(1) }
             // Its 10 minutes for the claim start now that a Mac can find it.
-            try NetJoin.mark(paths, at: Date())
+            code = try NetJoin.mark(paths, at: Date())
         }
-        print("device  \(me.device.uuidString.lowercased())")
-        print("code    \(me.code)")
-        print("Within 10 minutes, open Devices in Kore on your Mac and check the code matches before you Allow this box.")
+        print("device      \(me.device.uuidString.lowercased())")
+        print("key         \(KeyPrint.groups(me.signer.publicKey))")
+        print("claim code  \(ClaimCode.shown(ClaimCode.printed(secret: code, key: me.signer.publicKey)))")
+        print("Within 10 minutes, open Devices in Kore on your Mac, check the key matches, and type the claim code on its card.")
+        print("Only a Mac that types this code can claim this box.")
     } catch { fail("kore-host: \(error)") }
 case "upgrade":
     // U1–U3 of the SSH → KoreNet upgrade, each only when not done yet (HostUpgrade).
@@ -273,9 +280,13 @@ case "devices":
         guard arguments.count >= 3 else { fail(usage) }
         do {
             // The code as `status` shows it, quoted or not ("0009 a0e9"), or its first 4 digits.
-            let record = try store.allow(arguments[2...].joined(separator: " "), at: Date())
+            // `--owner`: a Mac made an owner on purpose, by whoever has this box's shell; never by default.
+            let owner = arguments.contains("--owner")
+            let record = try store.allow(arguments[2...].filter { $0 != "--owner" }.joined(separator: " "), owner: owner, at: Date())
             HostJournal.audit("allow", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "how": "cli"])
-            print("allowed \(record.name) (\(record.kind.rawValue), \(record.abilities.names.joined(separator: "+")))")
+            // A Mac that isn't an owner reads and asks here, never runs (LS3-10).
+            let can = record.kind == .mac && !record.owner ? "read+ask, not an owner" : record.abilities.names.joined(separator: "+") + (record.owner ? ", owner" : "")
+            print("allowed \(record.name) (\(record.kind.rawValue), \(can))")
         } catch { fail("kore-host: \(error)") }
     case "remove":
         guard arguments.count >= 3 else { fail(usage) }
@@ -283,42 +294,63 @@ case "devices":
             switch try store.remove(arguments[2...].joined(separator: " ")) {
             case .device(let record, let dropped):
                 HostJournal.audit("revoke", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "how": "cli"])
-                // The daemon reads the book on each command: its links end at their next one.
+                // The running daemon hears it: the device's links end now.
+                if HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
+                    let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                {
+                    kill(pid, SIGUSR1)
+                }
                 print("removed \(record.name)" + (dropped.isEmpty ? "" : " and what it added: " + dropped.map(\.name).joined(separator: ", ")))
             case .pending(let entry):
                 HostJournal.audit("deny", ["node": entry.nodeKey, "device": entry.device.map { $0.uuidString.lowercased() }, "how": "cli"])
                 print("denied \(entry.name)")
             }
         } catch { fail("kore-host: \(error)") }
-    case "logs":
-        // A linked phone's own content-free log (1.13): the running daemon reads it over the
-        // phone's live link (asked by a file and SIGUSR1) and writes it under the state folder.
-        guard arguments.count >= 3 else { fail(usage) }
-        let which = arguments[2...].joined(separator: " ")
-        let digits = DeviceRecord.codePrefix(which)
-        let matches = store.all().filter { r in
-            r.kind == .phone && (UUID(uuidString: which) == r.id || (digits.map { r.id.uuidString.lowercased().hasPrefix($0) } ?? false) || r.name == which)
+    case "rekey":
+        // A Mac's key change this box refused for needing its owner (R1-N1): listed, or taken
+        // here, by whoever has this box's shell, after the keys' prints and a yes.
+        let asked = HostRekeys.asked(paths)
+        let typed = arguments.dropFirst(2).filter { $0 != "--yes" }.joined(separator: " ")
+        guard !typed.isEmpty else {
+            if asked.isEmpty { print("no key changes waiting") }
+            for ask in asked {
+                print([DeviceRecord.code(ask.device), ask.name, "was " + KeyPrint.groups(ask.oldKey), "now " + KeyPrint.groups(ask.newKey)].joined(separator: "\t"))
+            }
+            break
         }
-        guard matches.count == 1, let phone = matches.first else { fail(matches.isEmpty ? "kore-host: no phone \(which)" : "kore-host: \(which) names more than one phone") }
-        guard HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
+        guard let digits = DeviceRecord.codePrefix(typed),
+              let ask = asked.last(where: { DeviceRecord.code($0.device).replacingOccurrences(of: " ", with: "").hasPrefix(digits) })
+        else { fail("kore-host: no key change waiting for \(typed) · kore-host devices rekey lists them") }
+        guard let record = try? store.book.record(ask.device), record.identityKey == ask.oldKey else {
+            HostRekeys.dropAsk(ask.device, paths: paths)
+            fail("kore-host: \(ask.name)'s key changed since it asked · nothing done")
+        }
+        print("\(ask.name) (\(DeviceRecord.code(ask.device))) asks to change its key")
+        print("  was \(KeyPrint.groups(ask.oldKey))")
+        print("  now \(KeyPrint.groups(ask.newKey))")
+        if !arguments.contains("--yes") {
+            print("Change it? Only if you just set this Mac up again. [y/N] ", terminator: "")
+            guard let answer = readLine(), answer.lowercased().hasPrefix("y") else {
+                print("left as it was")
+                break
+            }
+        }
+        do {
+            try store.book.swapKey(ask.device, from: ask.oldKey, to: ask.newKey, enclave: true)
+        } catch { fail("kore-host: \(error)") }
+        HostJournal.rekey(device: ask.device, how: "console", old: ask.oldKey, new: ask.newKey)
+        HostRekeys.note(ask.name, grant: "", at: Date(), paths: paths, how: "console", device: ask.device)
+        HostRekeys.dropAsk(ask.device, paths: paths)
+        // The running daemon hears it: the Mac's links end (rekeyed), owner devices are told.
+        if HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
             let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
-        else { fail("kore-host isn't running") }
-        let name = phone.id.uuidString.lowercased()
-        let asks = paths.state.appendingPathComponent("asks", isDirectory: true)
-        let out = paths.state.appendingPathComponent("phone-logs", isDirectory: true)
-        let log = out.appendingPathComponent(name + ".log"), none = out.appendingPathComponent(name + ".none")
-        try? FileManager.default.removeItem(at: log)
-        try? FileManager.default.removeItem(at: none)
-        try? FileManager.default.createDirectory(at: asks, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: asks.appendingPathComponent("phone-logs-" + name).path, contents: Data())
-        kill(pid, SIGUSR1)
-        // Its answer: the log, or a mark that it didn't come (the phone must have Kore open).
-        for _ in 0..<160 {
-            if FileManager.default.fileExists(atPath: log.path) { print(log.path); exit(0) }
-            if FileManager.default.fileExists(atPath: none.path) { fail("\(phone.name) didn't send its logs: open Kore on it, then try again") }
-            usleep(250_000)
+        {
+            kill(pid, SIGUSR1)
         }
-        fail("kore-host: no answer from the daemon")
+        print("\(ask.name)'s key changed")
+    case "logs":
+        // Phones send their own log to their Mac only (0.3.12, LSX-6).
+        fail("kore-host: a phone sends its log to its Mac only · in Kore: Devices, the phone's ⋯, Get logs")
     default:
         fail(usage)
     }
@@ -387,7 +419,10 @@ case "start":
     print(HostService.waitForDaemon(paths) ? "kore-host is running" : "kore-host is starting")
 case "facts":
     // Names only, never a value from inside a config: the Mac compares them with its own.
-    print(String(decoding: AgentFacts.read(home: home).json(), as: UTF8.self))
+    var facts = AgentFacts.read(home: home)
+    let rekeyed = HostRekeys.lines(paths)
+    facts.rekeyed = rekeyed.isEmpty ? nil : rekeyed
+    print(String(decoding: facts.json(), as: UTF8.self))
 case "uninstall":
     var lines = HostService.uninstall(home: home, paths: paths)
     if arguments.contains("--purge") { lines += HostService.purge(paths) }
@@ -431,7 +466,9 @@ case "update":
     if let file = value("--unsigned") {
         // A full-grant Mac's own build, pushed over the link (the daemon runs this).
         guard let want = value("--want"), let sha = value("--sha256"), let by = value("--by") else { fail(usage) }
-        let code = flow.updateUnsigned(file: URL(fileURLWithPath: file), want: want, sha256: sha, commit: value("--commit"), by: by, downgrade: arguments.contains("--downgrade"))
+        let code = flow.updateUnsigned(
+            file: URL(fileURLWithPath: file), want: want, sha256: sha, commit: value("--commit"), by: by, device: value("--device"),
+            downgrade: arguments.contains("--downgrade"))
         try? FileManager.default.removeItem(at: scratch)
         exit(code)
     }

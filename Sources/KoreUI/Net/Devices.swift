@@ -20,6 +20,12 @@ package protocol PhoneDevices: AnyObject {
     func fetchLogs(_ id: UUID, name: String) async -> URL?
     /// A device waiting at a box: its Allow card (Allow makes its record and tells the boxes).
     func ask(_ pending: PendingRow)
+    /// Removals some box hasn't taken yet, one line each.
+    var untold: [String] { get }
+}
+
+extension PhoneDevices {
+    package var untold: [String] { [] }
 }
 
 /// Boxes on the tailnet that run kore-host and aren't this Mac's yet (the Welcome "+" list, New
@@ -34,8 +40,9 @@ package protocol BoxClaims: AnyObject {
     func cancel()
     /// The box's claim: its facts for the claim card, or why it can't be claimed from here.
     func claim(_ peer: ClaimPeer) async -> Result<DeviceCardInfo, ClaimRefusal>
-    /// Allowed on the card: this Mac becomes the box's owner; its key once it's ready.
-    func allow(_ peer: ClaimPeer) async -> String?
+    /// Allowed on the card with the claim code typed there: this Mac becomes the box's owner; its
+    /// key once it's ready, or why not.
+    func allow(_ peer: ClaimPeer, code: String) async -> Result<String, ClaimRefusal>
 }
 
 /// A tailnet peer that runs kore-host.
@@ -91,6 +98,8 @@ package final class Devices {
     @ObservationIgnored package var macNameOverride: String?
     /// "Get logs" didn't get an answer: one line in the popup for a few seconds.
     package private(set) var logsNote: String?
+    /// A claim that didn't take (a wrong code, a closed window): one line until the next claim.
+    package var claimNote: String?
     /// Opens a page in the browser, or an app (storylines: recorded, nothing opens).
     @ObservationIgnored package var openURL: @MainActor (URL) -> Void = { StoryHost.open($0) }
     @ObservationIgnored package var openTailscaleApp: @MainActor () -> Void = { Devices.launchTailscale() }
@@ -130,7 +139,10 @@ package final class Devices {
     /// The install line New box… copies.
     package static let installLine = "curl -fsSL https://github.com/SoumilB7/kore/releases/latest/download/kore-host.sh | sh"
 
-    package init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    package init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        KeyChanges.shared.changed = { [weak self] in self?.changed() }
+    }
 
     package func changed() { revision += 1 }
 
@@ -197,9 +209,14 @@ package final class Devices {
         _ = revision
         // Off: only the boxes added by SSH, from what the list holds (nothing is read or dialled).
         let facts = net?.facts ?? NetFacts(on: false, state: .off, status: nil)
-        return DevicesPicture.make(
+        var picture = DevicesPicture.make(
             net: facts, macName: macNameOverride ?? macName, boxes: boxes?() ?? boxFacts(), phones: phones?.phones ?? [], addUntil: phones?.addUntil, refusals: phones?.refusals ?? [],
             signingIn: signingIn, nudge: nudge, now: now)
+        if facts.on {
+            picture.untold = phones?.untold ?? []
+            picture.keyLines = KeyChanges.shared.lines(now: now) + [KoreNetSwitch.shared?.identities.current?.note].compactMap { $0 }
+        }
+        return picture
     }
 
     /// The icon's look: off costs one read.
@@ -240,6 +257,8 @@ package final class Devices {
         facts.pending = connection?.pendingDevices ?? facts.entry?.pending ?? []
         facts.upgrade = upgrades?.facts(key)
         facts.update = BoxUpdates.shared.work[connection?.alias ?? key]
+        facts.unsigned = connection?.hostUnsigned
+        facts.keyNote = connection?.keyNote
         return facts
     }
 
@@ -404,6 +423,12 @@ package final class Devices {
     package func nudgeSeen() { nudge = false }
 
     package func openTailscale() { openTailscaleApp() }
+
+    /// "KoreNet's helper keeps stopping · Restart".
+    package func restartHelper() {
+        net?.restartHelper()
+        changed()
+    }
 
     /// Renew: installed Tailscale's app, or Kore's own tailnet's re-auth page.
     package func renew() {
@@ -643,6 +668,8 @@ extension StoryID {
         package static let allow = card.part(.allow)
         package static let deny = card.part(.deny)
         package static let cardClose = card.part(.close)
+        /// A claim card's join code field.
+        package static let claimCode = card.part(.field)
         /// The join sheet and its buttons.
         package static let sheet = StoryID(.welcome, "net.join")
         package static func sheetButton(_ name: String) -> StoryID { StoryID(.welcome, "net.join.button", key: name) }

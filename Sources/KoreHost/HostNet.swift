@@ -776,35 +776,40 @@ package final class HostNet {
         let fresh = PendingDevice(
             nodeKey: whois.node.key, device: hello.device, name: hello.enroll?.name ?? Self.shortName(whois.node.name), kind: hello.enroll?.kind,
             identityKey: hello.enroll?.identityKey, raiseKey: hello.enroll?.raiseKey, userId: whois.userId, tags: whois.node.tags,
-            fqdn: whois.node.name, login: whois.user.loginName, at: now)
-        // An unclaimed box: within 10 minutes of `kore-host join`, the first Mac of its own user
-        // (or, for a tagged box, one Kore's app capability lets run) waits as its claimant until
-        // its owner Allows it. Outside the window it's an ordinary pending device.
+            fqdn: whois.node.name, login: whois.user.loginName, enclaveKey: hello.enroll?.enclaveKey, at: now)
+        // An unclaimed box: within 10 minutes of `kore-host join`, any Mac of its own user (or,
+        // for a tagged box, one Kore's app capability lets run) is shown the claim card; its
+        // claim takes only with the code `join` printed here, typed on that Mac (0.3.12): the
+        // first knock decides nothing. Outside the window it's an ordinary pending device.
+        // A claim comes only from a Mac that knocked as a claimant in the window, with that
+        // knock's device, key and node (N4-1: the claimant pin): a node relaying a code it was
+        // given can't claim with a key the box never showed a card for.
         let mayOwn = ownerUser == nil ? cap?.allows(.run) == true : sameUser
-        if mayOwn, let enroll = hello.enroll, enroll.kind == .mac, !store.claimed {
-            let window = NetJoin.open(host.paths, now: now)
-            if let claimant = store.claimant, claimant.device == hello.device {
-                // The claimant's device id is only the claimant's: its key, from its node.
-                guard claimant.identityKey == enroll.identityKey, claimant.nodeKey == whois.node.key else {
-                    HostJournal.audit("deny", ["node": whois.node.key, "device": hello.device.uuidString.lowercased(), "reason": "not the claimant"])
+        if mayOwn, let enroll = hello.enroll, enroll.kind == .mac, !store.claimed, NetJoin.open(host.paths, now: now) {
+            var entry = fresh
+            entry.claim = true
+            if enroll.claim == true {
+                let knocked = store.pending().contains {
+                    $0.claim && $0.nodeKey == whois.node.key && $0.device == hello.device && $0.identityKey == enroll.identityKey
+                }
+                guard knocked else {
+                    HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "node": whois.node.key, "reason": "not a claimant"])
                     return .refuse(NetControl.Reason.unknown)
                 }
-                if enroll.claim == true {
-                    guard window else {
-                        HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "reason": "claim window closed"])
-                        return .refuse(NetControl.Reason.unknown)
-                    }
-                    return claim(claimant, hello: hello)
+                switch NetJoin.check(host.paths, code: enroll.joinCode) {
+                case .ok:
+                    return claim(entry, hello: hello)
+                case .none:
+                    HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "reason": "claim without a code (an older Kore)"])
+                    return .refuse(NetControl.Reason.code)
+                case .wrong:
+                    HostJournal.audit("deny", ["device": hello.device.uuidString.lowercased(), "node": whois.node.key, "reason": "wrong claim code"])
+                    return .refuse(NetControl.Reason.code)
                 }
-                // Its Mac asks again before its owner's Allow: still the claimant.
-                if window { return .refuse(NetControl.Reason.claim) }
-            } else if store.claimant == nil, window {
-                var entry = fresh
-                entry.claim = true
-                notePending(entry, at: now)
-                // The Mac shows its claim card on this answer; `unknown` tells it to run join again.
-                return .refuse(NetControl.Reason.claim)
             }
+            notePending(entry, at: now)
+            // The Mac shows its claim card on this answer; `unknown` tells it to run join again.
+            return .refuse(NetControl.Reason.claim)
         }
         notePending(fresh, at: now)
         return .refuse(NetControl.Reason.unknown)
@@ -842,6 +847,7 @@ package final class HostNet {
                     return false
                 }
                 store.dropPending(device: record.id, nodeKey: claimant.nodeKey)
+                NetJoin.spend(host.paths)
                 HostJournal.audit("allow", ["device": record.id.uuidString.lowercased(), "kind": "mac", "how": "claim"])
                 return true
             }
@@ -865,10 +871,11 @@ package final class HostNet {
         let kind = enroll.kind ?? .mac
         var abilities = grant.control.abilities
         if kind != .mac { abilities = abilities.intersection(DeviceStore.abilities(kind).effective) }
-        let record = DeviceRecord(
+        var record = DeviceRecord(
             id: hello.device, name: enroll.name, kind: kind, abilities: abilities, owner: kind == .mac && grant.control == .full,
             identityKey: enroll.identityKey, nodeKeys: [Binding.Route.sshNodeKey], userId: nil, fqdn: "", raiseKey: enroll.raiseKey, added: now,
             lastSeen: now)
+        record.enclaveKey = enroll.enclaveKey
         guard (try? record.validate()) != nil, !abilities.isEmpty else { return .refuse(NetControl.Reason.refused) }
         let host = host
         return .enroll(record) { _ in
@@ -899,10 +906,12 @@ package final class HostNet {
 
     /// Over SSH only: a Mac this book holds, with a new identity key (Kore 0.3.7 keeps it in a
     /// file and made a new one, never reading the Keychain's). The grant it came in on (`attach`
-    /// fills it in, so the secret never left this box) must be the one that Mac enrolled with:
-    /// the same trust as its first enroll, given by the SSH login that runs `attach`. An expired
-    /// grant counts (its Mac proves itself on it from then on). Only the key changes: its name,
-    /// abilities, owner and node keys stay. Anything else is refused as unknown.
+    /// fills it in, so the secret never left this box) must be the one that Mac enrolled with,
+    /// and unexpired: the same trust as its first enroll, given by the SSH login that runs
+    /// `attach`. An expired one never is (RC1, 2026-12-04: whoever read it on the box took the
+    /// Mac's place): Set up's `allow` gives it a fresh window. Only the key changes: its name,
+    /// abilities, owner and node keys stay; the journal and the owner's box line say it.
+    /// Anything else is refused as unknown.
     func rekey(_ hello: NetControl.Hello, _ known: DeviceRecord) -> NetSession.Stranger? {
         let id = known.id.uuidString.lowercased()
         guard let enroll = hello.enroll, let legacy = hello.legacyGrant, known.kind == .mac, enroll.kind ?? .mac == .mac else {
@@ -921,6 +930,7 @@ package final class HostNet {
         let binds = grant.device == nil
         var record = known
         record.identityKey = enroll.identityKey
+        record.enclaveKey = enroll.enclaveKey ?? false
         guard (try? record.validate()) != nil else { return nil }
         let host = host
         let old = known.identityKey
@@ -933,12 +943,7 @@ package final class HostNet {
                     do { try grants.save(unbound) } catch { return false }
                 }
                 do {
-                    try host.devices.book.update { devices in
-                        guard let i = devices.firstIndex(where: { $0.id == record.id }), devices[i].identityKey == old else {
-                            throw TrustError.refused("changed meanwhile")
-                        }
-                        devices[i].identityKey = record.identityKey
-                    }
+                    try host.devices.book.swapKey(record.id, from: old, to: record.identityKey, enclave: record.enclaveKey)
                 } catch {
                     if binds, var undo = grants.load(legacy.name), undo.device == record.id, undo.secret == grant.secret {
                         undo.device = nil
@@ -948,18 +953,20 @@ package final class HostNet {
                     return false
                 }
                 if binds { HostJournal.audit("bind", ["device": id, "grant": legacy.name, "how": "rekey"]) }
-                HostJournal.audit("rekey", ["device": id, "grant": legacy.name, "route": "ssh"])
+                HostJournal.rekey(device: record.id, how: "ssh", old: old, new: record.identityKey, ["grant": legacy.name])
+                HostRekeys.note(record.name, grant: legacy.name, at: now, paths: host.paths)
                 return true
             }
         }
     }
 
-    /// The grants a Mac's SSH re-key may come in on: the one it enrolled with (expired too), or
-    /// an unexpired one issued again with no device yet, while no grant here is that Mac's
-    /// own. Another device's grant never is.
+    /// The grants a Mac's SSH re-key may come in on, unexpired only: the one it enrolled with, or
+    /// one issued again with no device yet, while no grant here is that Mac's own. Another
+    /// device's grant never is.
     nonisolated static func rekeys(_ grant: Grant, for device: UUID, among all: [Grant], at now: Date) -> Bool {
+        guard !grant.expired(at: now) else { return false }
         if let bound = grant.device { return bound == device }
-        return !grant.expired(at: now) && !all.contains { $0.device == device }
+        return !all.contains { $0.device == device }
     }
 
     /// Equal secrets, compared in constant time.
@@ -1031,6 +1038,7 @@ final class NetLinkWire: LinkWire {
     private var ended: (@MainActor () -> Void)?
     private var done = false
     var drained: (@MainActor () -> Void)?
+    private let cue = DrainCue()
     /// The session's `bye` when this side ends it (the link's own reason).
     var reason = "quit"
 
@@ -1086,6 +1094,10 @@ final class NetLinkWire: LinkWire {
             return false
         }
         arm()
+        cue.sent(backlog: session.backlog) { [weak self] in
+            guard let self, !self.done else { return }
+            self.drained?()
+        }
         return true
     }
 
@@ -1106,7 +1118,9 @@ final class NetLinkWire: LinkWire {
         for message in messages where !done { frame?(message.payload) }
         if case .closed = session.state { return finish() }
         arm()
-        if session.backlog < HostSocket.lowWater { drained?() }
+        guard !done, session.backlog < HostSocket.lowWater else { return }
+        cue.said()
+        drained?()
     }
 
     /// A write source while frames wait, none otherwise.

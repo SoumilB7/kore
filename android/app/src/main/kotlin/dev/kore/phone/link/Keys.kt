@@ -83,7 +83,7 @@ class RaiseKey(private val front: () -> Activity?, private val renewed: (ByteArr
             val cancel = CancellationSignal()
             cont.invokeOnCancellation { cancel.cancel() }
             val prompt = BiometricPrompt.Builder(activity)
-                .setTitle("Raise with your fingerprint")
+                .setTitle("Confirm with your fingerprint")
                 .setSubtitle("Kore")
                 .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
                 .setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> if (cont.isActive) cont.resume(null) }

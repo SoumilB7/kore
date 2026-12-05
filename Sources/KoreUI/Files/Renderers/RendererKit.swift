@@ -28,18 +28,21 @@ struct RendererState: View {
     }
 
     /// "data.csv is 212 MB.": over the renderer's limit.
-    static func tooLarge(_ file: FileInfo, context: RendererContext) -> RendererState {
+    /// `asText` false: a picture or a document, which has no text to open instead.
+    static func tooLarge(_ file: FileInfo, context: RendererContext, asText: Bool = true) -> RendererState {
         RendererState(
             title: "\(file.url.lastPathComponent) is \(FileEditorView.size(Int(file.size))).",
-            line: "Large files open as plain text.",
-            buttons: [("Open as Text", context.openAsText), ("Reveal in Finder", { reveal(file.url) })])
+            line: asText ? "Large files open as plain text." : "Too large to show here.",
+            buttons: asText
+                ? [("Open as Text", context.openAsText), ("Reveal in Finder", { reveal(file.url) })]
+                : [("Open with Default App", { StoryHost.open(file.url) }), ("Reveal in Finder", { reveal(file.url) })])
     }
 
     /// The renderer failed on a file with no raw form (one with a raw form opens its source).
     static func cantRender(_ file: FileInfo, reason: String, context: RendererContext, hasRaw: Bool) -> RendererState {
         var buttons: [(String, () -> Void)] = []
         if hasRaw { buttons.append(("Show Source", context.showSource)) }
-        buttons.append(("Open with Default App", { StoryHost.open(file.url) }))
+        buttons.append((SafeOpen.defaultAppTitle(file.url), { SafeOpen.openWithDefaultApp(file.url, in: nil) }))
         return RendererState(title: "Kore can't show this file.", line: reason, buttons: buttons)
     }
 
@@ -72,19 +75,13 @@ enum Loaded<Value> {
     case failed(String)
 }
 
-/// Reads a file's text off the main actor: UTF-8 (a BOM dropped), else UTF-16 with a BOM, else
-/// Latin-1.
+/// Reads a file's text off the main actor, decoded as the editor decodes it (`TextDecoding`);
+/// bytes that aren't text read as UTF-8 with replacement characters.
 func readText(_ url: URL) async throws -> String {
     try await Task.detached(priority: .userInitiated) {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if data.starts(with: [0xEF, 0xBB, 0xBF]) { return String(decoding: data.dropFirst(3), as: UTF8.self) }
-        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]),
-            let text = String(data: data, encoding: .utf16)
-        {
-            return text
-        }
-        if let text = String(data: data, encoding: .utf8) { return text }
-        return String(decoding: data, as: UTF8.self)
+        // Its size looked at again: one that grew past the page limit isn't read.
+        let data = try FileBytes.mapped(url, cap: Limit.renderBytes).get()
+        return TextDecoding.decode(data)?.text ?? String(decoding: data, as: UTF8.self)
     }.value
 }
 

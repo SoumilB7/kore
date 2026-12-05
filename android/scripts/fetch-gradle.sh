@@ -9,6 +9,7 @@ url=$(sed -n 's/^distributionUrl=//p' "$props" | sed 's/\\:/:/')
 sum=$(sed -n 's/^distributionSha256Sum=//p' "$props")
 version=$(print -r -- "$url" | sed -n 's/.*gradle-\(.*\)-bin\.zip$/\1/p')
 dest="$GRADLE_USER_HOME/wrapper/dists/gradle-$version-bin/kore"
+kore_gradle_keep
 [[ -x "$dest/gradle-$version/bin/gradle" ]] && { print "gradle $version already here"; exit 0; }
 mkdir -p "$dest"
 curl -fsSL "$url" -o "$dest/gradle.zip"

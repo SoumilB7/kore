@@ -120,6 +120,9 @@ public struct PermissionRequest: Sendable, Identifiable {
     /// Rule updates the CLI proposes for "always allow"; echoed back by `.allowAlways`.
     public let suggestions: [JSONValue]
     public let raw: JSONValue
+    /// An Edit ask's first line in its file (where `old_string` is), found off the main actor
+    /// before the ask is shown (`editLine(_:)`); nil: not looked up, or not found.
+    public var editLine: Int?
     /// Why the ask escalated (`decision_reason`), and what kind (`decision_reason_type`:
     /// `safetyCheck`, `classifier`, `rule`, …); `classifier_approvable` false: only a person may
     /// approve it; `requires_user_interaction`: no stored grant or automatic answer may.
@@ -133,7 +136,7 @@ public struct PermissionRequest: Sendable, Identifiable {
     /// AskUserQuestion is routed through the permission channel; answer it with `.answers`.
     public var isQuestion: Bool { toolName == "AskUserQuestion" }
 
-    init(id: String, _ request: JSONValue) {
+    package init(id: String, _ request: JSONValue) {
         self.id = id
         toolName = request["tool_name"]?.string ?? ""
         toolUseId = request["tool_use_id"]?.string
@@ -141,6 +144,16 @@ public struct PermissionRequest: Sendable, Identifiable {
         description = request["description"]?.string
         suggestions = request["permission_suggestions"]?.array ?? []
         raw = request
+    }
+
+    /// The line an Edit's `old_string` starts on in its file (a file past 2 MB isn't read).
+    /// Blocking: call it off the main actor (`FileBytes.off`).
+    public static func editLine(_ input: JSONValue) -> Int? {
+        guard let path = input["file_path"]?.string, let old = input["old_string"]?.string,
+            let data = FileBytes.read(URL(fileURLWithPath: path), cap: 2_000_000),
+            let text = String(data: data, encoding: .utf8), let range = text.range(of: old)
+        else { return nil }
+        return text[..<range.lowerBound].count { $0 == "\n" } + 1
     }
 }
 

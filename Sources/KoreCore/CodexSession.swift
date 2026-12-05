@@ -60,6 +60,24 @@ public actor CodexSession {
         /// `codex app-server`'s own arguments (`-c` overrides, `KoreReach`) and the front of its PATH.
         public var serverArguments: [String] = []
         public var pathFirst: String?
+        /// The folder's own Codex config stays off (Kore's folder trust, restricted): each thread
+        /// is opened with `untrustedProjects(cwd)` as its config.
+        public var untrusted = false
+        /// Codex's own early compactions pinned (`CompactionPin`): the post-turn one off, and its
+        /// auto-compact limit at `compactWindow`, the model's effective window, when known.
+        public var pinCompaction = true
+        public var compactWindow: Int?
+
+        /// Every thread/start, thread/resume and thread/fork's params, made here and only here:
+        /// a restricted folder's `untrustedProjects` config on each, whichever path opens it, and
+        /// the compaction pin.
+        public func thread(_ params: [String: JSONValue]) -> JSONValue {
+            var params = params
+            var config = untrusted ? CodexSession.untrustedProjects(cwd).object ?? [:] : [:]
+            if pinCompaction { config.merge(CompactionPin.codexConfig(window: compactWindow)) { $1 } }
+            if !config.isEmpty { params["config"] = .object(config) }
+            return .object(params)
+        }
 
         public init(
             cwd: URL,
@@ -452,7 +470,7 @@ public actor CodexSession {
             await withCheckedContinuation { unloading = $0 }
             timeout.cancel()
         }
-        let result = try await server.request("thread/resume", Self.reopenParams(threadId, model: model, cwd: options.cwd, permissions))
+        let result = try await server.request("thread/resume", Self.reopenParams(threadId, model: model, options, permissions))
         threadModel = result["model"]?.string
         // A tier set since the last turn may not survive the reopen. Keep the actual value
         // if restoring it fails, and surface the error before any work uses the wrong tier.
@@ -466,12 +484,12 @@ public actor CodexSession {
     }
 
     /// `thread/resume` putting a thread on `model`, under the current permissions, without its turns.
-    static func reopenParams(_ thread: String, model: String, cwd: URL, _ permissions: Permissions) -> JSONValue {
-        [
-            "threadId": .string(thread), "model": .string(model), "cwd": .string(cwd.path), "excludeTurns": true,
+    static func reopenParams(_ thread: String, model: String, _ options: Options, _ permissions: Permissions) -> JSONValue {
+        options.thread([
+            "threadId": .string(thread), "model": .string(model), "cwd": .string(options.cwd.path), "excludeTurns": true,
             "approvalPolicy": permissions.approvalPolicy, "approvalsReviewer": permissions.approvalsReviewer,
             "sandbox": permissions.sandboxMode,
-        ]
+        ])
     }
 
     private func didUnload() {
@@ -505,10 +523,10 @@ public actor CodexSession {
                 guard let server = try? await CodexAppServer.start(cwd: options.cwd, executable: options.executable, environment: options.environment)
                 else { return nil }
                 defer { Task { await server.close() } }
-                guard let started = try? await server.request("thread/start", [
+                guard let started = try? await server.request("thread/start", options.thread([
                     "cwd": .string(options.cwd.path), "model": .string(model), "ephemeral": true, "sandbox": "read-only",
                     "approvalPolicy": "never",
-                ]), let thread = started["thread"]?["id"]?.string,
+                ])), let thread = started["thread"]?["id"]?.string,
                     (try? await server.request("turn/start", [
                         "threadId": .string(thread), "input": [["type": "text", "text": .string(prompt), "text_elements": []]],
                     ])) != nil
@@ -580,6 +598,23 @@ public actor CodexSession {
         get async { (await server.processId, await server.processEnd, await server.closeAsked) }
     }
 
+    /// A thread's config that keeps the folder's own Codex config off (its `.codex` layer: config,
+    /// hooks, MCP servers), whatever the user's config.toml trusts. Codex takes a project's trust
+    /// from the folder or the repo root holding it, so the folder and every folder above it are
+    /// named untrusted. Seen on codex-cli 0.170.0 in a temp CODEX_HOME: a trusted folder's
+    /// `.codex/config.toml` model was used without it and not with it, in the folder and in a
+    /// trusted repo's subfolder; the same override on `codex app-server -c` didn't.
+    public static func untrustedProjects(_ folder: URL) -> JSONValue {
+        var path = folder.standardizedFileURL.path
+        var projects: [String: JSONValue] = [:]
+        while true {
+            projects[path] = ["trust_level": "untrusted"]
+            guard path != "/", !path.isEmpty else { break }
+            path = (path as NSString).deletingLastPathComponent
+        }
+        return ["projects": .object(projects)]
+    }
+
     // MARK: - Wiring
 
     private func openThread(page limit: Int?) async throws -> (turns: [JSONValue], earlier: String?)? {
@@ -600,12 +635,12 @@ public actor CodexSession {
             do {
                 if let limit {
                     let replies = await server.requests([
-                        ("thread/resume", .object(params)), ("thread/turns/list", Self.turnsParams(resume, nil, limit, .full)),
+                        ("thread/resume", options.thread(params)), ("thread/turns/list", Self.turnsParams(resume, nil, limit, .full)),
                     ])
                     result = try replies[0].get()
                     page = (try? replies[1].get()).map(Self.page)
                 } else {
-                    result = try await server.request("thread/resume", .object(params))
+                    result = try await server.request("thread/resume", options.thread(params))
                 }
             } catch where Self.isMissingRollout(error) {
                 // Codex finds a thread's rollout by searching its sessions, which a busy Mac can
@@ -617,7 +652,7 @@ public actor CodexSession {
                     var last: any Error = error
                     for _ in 0..<2 where again == nil {
                         do {
-                            again = try await server.request("thread/resume", .object(params))
+                            again = try await server.request("thread/resume", options.thread(params))
                         } catch {
                             last = error
                             guard Self.isMissingRollout(error) else { throw error }
@@ -629,7 +664,7 @@ public actor CodexSession {
                 } else {
                     params["threadId"] = nil
                     params["excludeTurns"] = nil
-                    result = try await server.request("thread/start", .object(params))
+                    result = try await server.request("thread/start", options.thread(params))
                     page = nil
                     startedFresh = true
                 }
@@ -638,9 +673,9 @@ public actor CodexSession {
             params["threadId"] = .string(resume)
             params["lastTurnId"] = .string(turn)
             params["excludeTurns"] = true
-            result = try await server.request("thread/fork", .object(params))
+            result = try await server.request("thread/fork", options.thread(params))
         } else {
-            result = try await server.request("thread/start", .object(params))
+            result = try await server.request("thread/start", options.thread(params))
         }
         threadId = result["thread"]?["id"]?.string ?? ""
         rolloutPath = result["thread"]?["path"]?.string

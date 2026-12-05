@@ -10,7 +10,7 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// `kore new --folder` (Act device) and `--silent` on new, open and a send's wake (the owner, for
+/// `kore new --folder` (Device) and `--silent` on new, open and a send's wake (the owner, for
 /// 0.3.7): another folder's window, the open one or one opened for it; the tab in front kept, the
 /// window left where it is. Windows open and come forward through `ArsenalWindows`' seams.
 extension AgentChannelTests {
@@ -76,14 +76,14 @@ extension AgentChannelTests {
 
         // MARK: Tiers
 
-        @Test(arguments: ["claude", "codex"]) func onlyActDeviceOpensAChatInAnotherFolder(cli: String) async throws {
+        @Test(arguments: ["claude", "codex"]) func onlyDeviceOpensAChatInAnotherFolder(cli: String) async throws {
             for tier in [AgentTier.watch, .own, .drive] {
                 let (rig, seen, done) = try rig(cli, tier: tier)
                 defer { done() }
                 let other = try rig.other("b", [])
                 let said = try await call(rig, "chat.new", ["folder": other.folder.path])
                 #expect(!said.ok && said.code == "tier", "\(tier): \(said)")
-                #expect(said.message.hasPrefix("A chat in another folder needs Arsenal's Act device tier; this chat has \(AgentTools.tierName(tier.rawValue))."), "\(said.message)")
+                #expect(said.message.hasPrefix("A chat in another folder needs Arsenal's Device tier; this chat has \(AgentTools.tierName(tier.rawValue))."), "\(said.message)")
                 #expect(other.tabs.allSatisfy(\.isEmpty) && seen.opened.isEmpty, "\(tier): \(Self.state(other, seen))")
             }
             for tier in [AgentTier.device, .full] {
@@ -140,7 +140,7 @@ extension AgentChannelTests {
             #expect(
                 said.ok && said.message == "Opened a \(rig.caller.provider.name) chat in b (\(AgentChannel.startsWith(made))). "
                     + "Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it).", "\(said)")
-            #expect(await OpenBox.soon { WakeBackend.made.contains { $0.sent.contains("hello") } })
+            #expect(await OpenBox.soon { WakeBackend.made.contains { $0.sent.contains(HelperRule.applied("hello")) } })
             // In that window, its tab in front, the window brought forward; the caller's untouched.
             #expect(other.activeTab.chat === made && rig.home.activeTab.chat === rig.caller)
             #expect(seen.opened.isEmpty && seen.fronted.count == 1 && seen.fronted[0] === other)

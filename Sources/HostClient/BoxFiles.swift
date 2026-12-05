@@ -1,5 +1,6 @@
 import Foundation
 import LinkProtocol
+import KoreCore
 
 // Link 1.7 on the Mac's side: a box's folders listed and its files read, for a box window's
 // explorer and the Welcome's folder browser (`LinkFiles.swift`). Nothing here runs until asked;
@@ -83,6 +84,12 @@ package protocol BoxFileSource: AnyObject {
     // 1.15 (`LinkFiles.bytesCap`): a file's own bytes from `offset`, of any kind, a piece at a time.
     /// `base`: the stamp held; the box answers `unchanged` when the file is still that.
     func bytes(_ path: String, offset: Int64, base: FileStamp?) async -> Result<BoxBytes, HostRefusal>
+    /// A folder's Info, counted by the box (`fs.usage`): its totals to `run` as they come, its
+    /// Cancel there too; the last word, done or "at least".
+    func usage(_ path: String, run: BoxUsageRun) async -> Result<FolderUsage, HostRefusal>
+    /// A folder's last work on the box (`fs.work`): the box chat that last edited there, its title
+    /// now, when. Nil for none, and from a box too old to say.
+    func lastWork(_ path: String) async -> LastWorkSeen?
 }
 
 /// A piece of a box file's bytes (`fs.read {offset}`): the file's whole size and its stamp.
@@ -154,6 +161,14 @@ extension BoxFileSource {
 
     package func count(_ path: String) async -> Result<CarryCount, HostRefusal> {
         .failure(HostRefusal(message: "\(NodeNames.name(alias)) needs an update to copy files"))
+    }
+
+    /// A stand-in that keeps no last work: as a box from before `fs.work` answers.
+    package func lastWork(_ path: String) async -> LastWorkSeen? { nil }
+
+    /// A stand-in that doesn't count: as a box from before `fs.usage` answers.
+    package func usage(_ path: String, run: BoxUsageRun) async -> Result<FolderUsage, HostRefusal> {
+        .failure(HostRefusal(message: "\(NodeNames.name(alias)) needs an update to count folders"))
     }
 
     /// A stand-in from before 1.12: its callers use the shell.
@@ -263,6 +278,28 @@ package final class BoxCopyRun {
     }
 }
 
+/// A folder Info count on a box under way (`fs.usage`): its totals as the box says them, and
+/// its Cancel (`fs.cancel`), which works once the command has gone.
+@MainActor
+package final class BoxUsageRun {
+    package var progress: ((FolderUsage) -> Void)?
+    package private(set) var cancelled = false
+    private var stop: (() -> Void)?
+
+    package init(progress: ((FolderUsage) -> Void)? = nil) { self.progress = progress }
+
+    func started(_ id: String, stop: @escaping () -> Void) {
+        self.stop = stop
+        if cancelled { stop() }
+    }
+
+    package func cancel() {
+        guard !cancelled else { return }
+        cancelled = true
+        stop?()
+    }
+}
+
 /// Why a save didn't go: the file changed on the box since it was read (its stamp now, if it's
 /// still there), or the box refused.
 package enum BoxWriteFailure: Error, Equatable, Sendable {
@@ -340,6 +377,24 @@ extension HostConnection: BoxFileSource {
         return result.ok ? .success(result.path ?? to) : .failure(refusal(result, copying: true))
     }
 
+    package func usage(_ path: String, run: BoxUsageRun) async -> Result<FolderUsage, HostRefusal> {
+        let result = await files(.fsUsage, ControlArgs(path: path), usage: run)
+        guard result.ok, let usage = result.usage else { return .failure(usageRefusal(result)) }
+        return .success(usage)
+    }
+
+    package func lastWork(_ path: String) async -> LastWorkSeen? {
+        let result = await files(.fsWork, ControlArgs(path: path))
+        return result.ok ? result.work : nil
+    }
+
+    private func usageRefusal(_ result: FilesResult) -> HostRefusal {
+        if result.ok || (result.code == .invalid && [LinkPolicy.unknownCommand, LinkPolicy.unknownBefore, LinkPolicy.notTaken, LinkPolicy.notTakenBefore].contains(result.message)) {
+            return HostRefusal(message: "\(NodeNames.name(alias)) needs an update to count folders")
+        }
+        return refusal(result)
+    }
+
     package func count(_ path: String) async -> Result<CarryCount, HostRefusal> {
         let result = await files(.fsCount, ControlArgs(path: path))
         guard result.ok, let files = result.files else { return .failure(refusal(result, copying: true)) }
@@ -382,6 +437,12 @@ extension HostConnection: BoxFileSource {
     func filesProgress(_ raw: Data) {
         guard let said = try? JSONDecoder().decode(FilesProgress.self, from: raw) else { return }
         fileCopies[said.id]?.progress?(said.bytes, said.total)
+    }
+
+    /// `fs.usage`: a running folder Info count's totals, to its asker.
+    func filesUsage(_ raw: Data) {
+        guard let said = try? JSONDecoder().decode(FilesUsage.self, from: raw) else { return }
+        fileUsages[said.id]?.progress?(said.usage)
     }
 
     /// `fs.hits`: a page of a running search, to its asker.
@@ -487,7 +548,8 @@ extension HostConnection: BoxFileSource {
     /// One `fs.*` command: at once while linked, after the dial while it's connecting; a link that
     /// can't be reached says so at once rather than waiting.
     private func files(
-        _ kind: ControlKind, _ args: ControlArgs, pages: (@MainActor ([FileHit]) -> Void)? = nil, copy: BoxCopyRun? = nil
+        _ kind: ControlKind, _ args: ControlArgs, pages: (@MainActor ([FileHit]) -> Void)? = nil, copy: BoxCopyRun? = nil,
+        usage: BoxUsageRun? = nil
     ) async -> FilesResult {
         switch phase {
         case .refused(let why): return .refused("", .unknown, why.line(alias))
@@ -506,10 +568,19 @@ extension HostConnection: BoxFileSource {
                     Task { _ = await self?.files(.fsCancel, cancel) }
                 }
             }
+            if let usage {
+                fileUsages[id] = usage
+                usage.started(id) { [weak self] in
+                    var cancel = ControlArgs()
+                    cancel.copyId = id
+                    Task { _ = await self?.files(.fsCancel, cancel) }
+                }
+            }
             return HostWire.command(id: id, .control(kind, args))
         }
         fileHits[asked] = nil
         fileCopies[asked] = nil
+        fileUsages[asked] = nil
         if let raw, let decoded = try? JSONDecoder().decode(FilesResult.self, from: raw) { return decoded }
         return FilesResult(id: result.id, ok: result.ok, code: result.code, message: result.message)
     }
@@ -527,4 +598,22 @@ extension HostConnection: BoxFileSource {
 
 extension Array {
     fileprivate var nilIfEmpty: Self? { isEmpty ? nil : self }
+}
+
+/// What this Mac once ran on a box over SSH is asked of its kore-host now (the owner's rule: Kore
+/// and kore-host collaborate, this Mac isn't the box's owner). A box that can't take the request
+/// gets one plain line, never a shell instead.
+package enum BoxRequests {
+    /// Why `files` can't take a 1.12 request now: it isn't linked, its grant for this Mac isn't full
+    /// (kore-host offers these on a full grant only; an update wouldn't help), or its kore-host is
+    /// older (update it first).
+    @MainActor package static func unanswered(_ files: any BoxFileSource) -> String {
+        let name = NodeNames.name(files.alias)
+        if let link = files as? HostConnection, !link.isOnline { return "\(name) isn't connected" }
+        if let link = files as? HostConnection, link.control != .full, link.boxMinor >= 12 { return grantLine(name) }
+        return updateLine(name)
+    }
+
+    package static func updateLine(_ name: String) -> String { "\(name) needs a kore-host update for this · Update it from its card" }
+    package static func grantLine(_ name: String) -> String { "\(name) gives this Mac less than full control · set it up again" }
 }

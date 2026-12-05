@@ -1,5 +1,6 @@
 import Foundation
 import HostClient
+import KoreTrust
 import Observation
 import Tailnet
 
@@ -36,6 +37,9 @@ package final class ScriptedNet: DevicesNet {
     }
 
     package func readStatus() { reads += 1 }
+
+    /// Restart pressed: the line goes, as Kore's does.
+    package func restartHelper() { facts.helperStops = false }
 
     /// The tailnet changes (Tailscale stopped, signed in, a key expiring).
     package func set(state: NetState, status: TailnetStatus?) {
@@ -157,12 +161,20 @@ package final class ScriptedClaims: BoxClaims {
 
     package func claim(_ peer: ClaimPeer) async -> Result<DeviceCardInfo, ClaimRefusal> {
         if let refusal { return .failure(ClaimRefusal(refusal)) }
-        return .success(.box(name: peer.name, node: peer.name, address: peer.address, login: peer.login, firstSeen: Date().addingTimeInterval(-40), device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000")))
+        return .success(.box(
+            name: peer.name, node: peer.name, address: peer.address, login: peer.login, firstSeen: Date().addingTimeInterval(-40),
+            device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000"), key: Self.key, claim: true))
     }
 
-    package func allow(_ peer: ClaimPeer) async -> String? {
+    /// The script's box key, and the code it printed (`kore-host join`): its secret, then the
+    /// check for that key.
+    package static let key = Data("box-2 key".utf8)
+    package static let code = ClaimCode.printed(secret: "482913", key: key)
+
+    package func allow(_ peer: ClaimPeer, code: String) async -> Result<String, ClaimRefusal> {
+        guard code == Self.code else { return .failure(ClaimRefusal(ClaimFailure.wrongCode.line)) }
         allowed.append(peer.name)
-        return peer.name
+        return .success(peer.name)
     }
 }
 

@@ -42,8 +42,8 @@ package enum Reads {
             case "history": try history(client, options)
             case "options": try Own.options(client, options)
             case "remind": try Remind.run(client, options)
-            case "fast", "compact", "autocompact", "rename", "model", "effort", "mode": try Own.set(name, client, options)
-            case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "ask", "reply", "fetch": try Drive.run(name, client, options)
+            case "fast", "planallow", "compact", "autocompact", "rename", "model", "effort", "mode": try Own.set(name, client, options)
+            case "new", "fork", "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "group", "ask", "reply", "fetch": try Drive.run(name, client, options)
             default: return fail("no such command: \(name)", code: 2)
             }
             return 0
@@ -69,11 +69,13 @@ package enum Reads {
                kore pending [<chat>] cards waiting on you
                kore history [--folder F] [--search Q] [--archived]
                                      a window's past chats
-               kore options          what Act limited may set on this chat now
+               kore options          what Window may set on this chat now
                kore rename <name>    rename this chat
                kore model <model>    switch this chat's model
                kore effort <level>   set its effort
                kore fast on|off      its fast mode
+               kore planallow on|off Allow commands in Plan: commands run as in Auto while planning
+                                     (on: this chat at Auto or above, or one it reaches from there)
                kore mode <mode>      lower its mode (only you raise one)
                kore compact          compact it, once this turn ends
                kore autocompact <50..90|off>
@@ -84,23 +86,25 @@ package enum Reads {
                                      clear the reminder an agent set
                kore remind           the chats' reminders
                kore new [--claude|--codex] [--model M] [--mode X] [--folder F] [--silent] ["message"]
-                                     a new chat in this window, in front (Act unlimited); --folder:
+                                     a new chat in this window, in front (Window); --folder:
                                      another folder's window, opened if none is (path or device:path,
-                                     Act device); --silent: the tab in front stays, Kore stays behind.
+                                     Device); --silent: the tab in front stays, Kore stays behind.
                                      Silent for several chats, background workers, fan-out, tabs the
                                      user didn't ask to see; in front for one chat the user wants to
                                      read. Unclear: one in front, several silent
                kore fork <chat> [--at -N|<message>] [--claude|--codex] [--model M] ["message"]
-                                     fork a chat (. for this one) into a tab in front (Act unlimited)
+                                     fork a chat (. for this one) into a tab in front (Window)
                kore wait <chat> [--timeout s]
                                      until its turn ends or a card asks: its answer
                kore ask <short id> "question"
-                                     ask another Act unlimited chat; kore wait --ask <id> for the answer
+                                     ask another chat at Window or above in this window (Workspace:
+                                     any window's); kore wait --ask <id> for the answer
                kore reply <ask id> "answer" [file]
                                      answer an ask this chat was asked, a file of its folder with it
                kore fetch <device:path | path>
                                      copy a file from an open folder into .kore/inbox/ (50 MB, no secrets;
-                                     another device's needs Act device)
+                                     Window: this window's folder; Workspace: any; another device's
+                                     needs Device)
                kore send <chat> "message" [--folder F] [--silent]
                                      send to another chat, queued while it works; one that isn't
                                      open (closed, in History: its id or title) opens first
@@ -108,10 +112,19 @@ package enum Reads {
                kore tab <chat>       bring its tab to the front
                kore open <session> [--folder F] [--silent]
                                      open a past chat (kore history lists them) in front
-               kore close <short id> close a chat as its tab's close does; History keeps it
+               kore close <short id> close a chat as its tab's close does; History keeps it.
+                                     Its window's last tab: the window closes with it, as below
+               kore window close <name | folder>
+                                     close a whole window, once nothing in it would be lost.
+                                     Window and Workspace: one whose tabs this chat all opened; Device:
+                                     any, a box's too. Never this chat's own window or the last one
+               kore group fold|open <group>
+                                     fold a tab group of this window to its chip, or open it: any
+                                     group, the user's too (its name, or @<tab id>); nothing closes,
+                                     the tab in front stays shown
                kore archive [--undo] <id>
                                      archive a chat (its tab closes first); --undo puts it back
-                                     in History. Act limited: this chat and the tabs it opened
+                                     in History. Window: a chat in this window; Workspace: any
                kore answer <chat> <card> <answer>... | --deny | --allow | --always
                                      answer a question card, one answer per question
                kore whoami           who Kore sees calling, and its access
@@ -119,16 +132,17 @@ package enum Reads {
         """
 
     package static let notes = """
-        Act limited's commands change the chat they run in, or with Act unlimited a chat named first:
-        kore model <chat> <model>. Act unlimited reaches the chats it can read at or below this chat's mode.
+        Arsenal's tiers: Read reads; Window acts on this chat and the chats in its window; Workspace
+        in every window; Device across your devices. A command acts on the chat it runs in, or on
+        one named first: kore model <chat> <model>. Only chats at or below this chat's mode.
         A chat is its title (any part only it has), its short id, or . for the chat this runs in.
         Every read takes --json.
         """
 
     /// The commands that go to Kore (`run`), by name.
     package static let names: Set = [
-        "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "mode", "compact", "autocompact", "remind", "new", "fork",
-        "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "ask", "reply", "fetch",
+        "ls", "show", "log", "pending", "history", "whoami", "caps", "options", "rename", "model", "effort", "fast", "planallow", "mode", "compact", "autocompact", "remind", "new", "fork",
+        "send", "stop", "tab", "answer", "wait", "open", "close", "archive", "window", "group", "ask", "reply", "fetch",
     ]
 
     package static func fail(_ message: String, code: Int32) -> Int32 {
@@ -167,6 +181,8 @@ package enum Reads {
         var clear = false
         /// `archive --undo`: put an archived chat back in History.
         var undo = false
+        /// `send` and `ask --now` / `--queue`: to its CLI at once, or held by Kore (the default).
+        var when: String?
         var positional: [String] = []
         var problem: String?
 
@@ -201,6 +217,8 @@ package enum Reads {
                 case "--allow": allow = true
                 case "--always": always = true
                 case "--undo": undo = true
+                case "--now": when = "now"
+                case "--queue": when = "queue"
                 case "--at":
                     guard let m = rest.popFirst() else { problem = "--at takes a message"; return }
                     at = m
@@ -358,8 +376,9 @@ package enum Reads {
         let provider = width(sessions, "provider")
         for s in sessions {
             let when = (s["updated"] as? String).flatMap(parse.date(from:)).map(show.string(from:)) ?? ""
-            // The session's start, for `kore open`.
-            say("\(pad(when, 12))  \(String(str(s["id"]).prefix(8)))  \(pad(str(s["provider"]), provider))  \(str(s["title"]))" + (s["open"] as? Bool == true ? "  (open)" : ""))
+            // Its short id, for `kore open` (`ShortID`; from an older Kore, worked out here).
+            let short = (s["short"] as? String) ?? ShortID.of(str(s["id"]))
+            say("\(pad(when, 12))  \(pad(short, ShortID.length))  \(pad(str(s["provider"]), provider))  \(str(s["title"]))" + (s["open"] as? Bool == true ? "  (open)" : ""))
         }
         if data["more"] as? Bool == true { say("…") }
     }

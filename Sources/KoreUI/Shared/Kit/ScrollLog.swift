@@ -19,6 +19,12 @@ package enum ScrollLog {
     private static var began: CFTimeInterval?
     private static var buffer = ""
 
+    /// What's buffered goes to the file now (a storyline reads it).
+    package static func flushNow() {
+        guard on else { return }
+        flush()
+    }
+
     package static func write(_ event: String, _ fields: @autoclosure () -> String = "") {
         guard on else { return }
         let now = CACurrentMediaTime()

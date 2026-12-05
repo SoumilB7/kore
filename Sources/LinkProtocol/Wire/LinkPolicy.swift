@@ -300,8 +300,11 @@ package enum LinkPolicy {
         case .setArsenal(let tier):
             // The tier the client holds: it answers the agent's calls at it (1.6).
             return check(.chatSetArsenal, ControlArgs(tier: tier ?? "off"), chat, control: control)
+        case .setOpener(let opener):
+            // Kept, or let go (the owner took the chat over): only a full grant calls at all.
+            return opener.map(plainOpener) ?? true ? .allow : .deny(.invalid, "Name the chat that opened it.")
         case .interrupt, .setModel, .setEffort, .setFastMode, .stopAgent, .stopCommand, .backgroundCommand, .commandOutput, .watchCommands,
-            .agentHistory, .fork, .forkAtEnd, .rollback, .restoreFiles, .earlier, .earlierMessages, .unloadPoint, .unloaded, .usage, .useReset, .relaunch,
+            .agentHistory, .fork, .forkAtEnd, .rollback, .restoreFiles, .earlier, .earlierMessages, .history, .unloadPoint, .unloaded, .usage, .useReset, .relaunch,
             .listModels, .close, .draft, .setPlanAllow:
             return .allow
         case .unknown:
@@ -330,6 +333,11 @@ package enum LinkPolicy {
 
     /// A model or effort as a box takes it: a short plain id, so nothing odd reaches the CLI's
     /// arguments (the box also checks it against its CLI's list when it has one).
+    /// An opener a link carries: its chat's plain id, and its turn's one line of at most 256 bytes.
+    package static func plainOpener(_ opener: ArsenalOpener) -> Bool {
+        plainID(opener.by) && opener.turn.map { $0.utf8.count <= 256 && !$0.contains(where: \.isNewline) } ?? true
+    }
+
     package static func plainID(_ id: String?) -> Bool {
         guard let id, (1...128).contains(id.count) else { return false }
         return id.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "._:[]-".unicodeScalars.contains($0) } && id.allSatisfy(\.isASCII)
@@ -356,9 +364,12 @@ package enum LinkPolicy {
                 if let mode = settings.mode, (levels[mode] ?? .danger) > (control == .full ? raiseTop(fullAccess) : leavePlanMaxLevel) {
                     return .deny(.raiseMode, "A new chat can't start in that mode from here.")
                 }
-                // What only a full grant sets on a chat: an Arsenal tier on, its login, commands
-                // allowed in Plan.
-                if control != .full, settings.arsenal != nil || settings.login != nil || settings.planAllow == true {
+                // What only a full grant sets on a chat: an Arsenal tier on, its login; commands
+                // allowed in Plan, as a raise to Auto (`mayAllowInPlan`).
+                if control != .full, settings.arsenal != nil || settings.login != nil {
+                    return .deny(.deniedControl, "That needs a grant with full control.")
+                }
+                if settings.planAllow == true, !mayAllowInPlan(control: control, fullAccess: fullAccess) {
                     return .deny(.deniedControl, "That needs a grant with full control.")
                 }
             }
@@ -370,6 +381,11 @@ package enum LinkPolicy {
         case .chatSetFast:
             return args.on != nil ? .allow : .deny(.invalid, "Name the chat and on or off.")
         case .chatClose, .foldersList, .folderAdd:
+            return .allow
+        case .folderTrust:
+            // Trust is the Mac's to give: never a phone's or another act grant's.
+            if case .deny(let code, let message) = full() { return .deny(code, message) }
+            guard LinkFiles.plainPath(args.path), args.on != nil else { return .deny(.invalid, "Name the folder and on or off.") }
             return .allow
         case .syncWatch, .syncUnwatch:
             // The box also checks it serves the folder.
@@ -396,7 +412,7 @@ package enum LinkPolicy {
                 return .deny(.invalid, "Only a carry's landing.")
             }
             return .allow
-        case .fsStat, .fsFind:
+        case .fsStat, .fsFind, .fsUsage, .fsWork:
             // 1.12: a folder's files and room (its home or a served folder), the paths under a
             // served folder. The box checks where the path leads.
             if case .deny(let code, let message) = full() { return .deny(code, message) }
@@ -473,9 +489,10 @@ package enum LinkPolicy {
             if (args.tier ?? "off") != "off", case .deny(let code, let message) = full() { return .deny(code, message) }
             return check(kind, args, chat, control: .full)
         case .chatSetPlanAllow:
-            // Off lowers; on lets the chat allow every command while planning: full grants only.
+            // Off lowers; on ranks like Auto (commands allowed on Auto's rails, `PlanAllowRails`):
+            // as raising a mode to Auto.
             guard let on = args.on else { return .deny(.invalid, "Name the chat and on or off.") }
-            if on, case .deny(let code, let message) = full() { return .deny(code, message) }
+            if on, !mayAllowInPlan(control: control, fullAccess: fullAccess) { return .deny(.deniedControl, "That needs a grant with full control.") }
             return .allow
         case .authGh:
             return full()
@@ -626,6 +643,12 @@ package enum LinkPolicy {
         guard let provider = Registry.provider(id) else { return nil }
         if let own = provider.modes.first(where: { $0.id == mode }), (ModeLevel(rawValue: own.level) ?? .danger) <= leavePlanMaxLevel { return own.id }
         return provider.modes[0].id
+    }
+
+    /// Allow commands in Plan on: it ranks like Auto (`PlanAllowRails`), so a link turns it on
+    /// where it may raise a chat's mode to Auto: with full control.
+    package static func mayAllowInPlan(control: LinkControlLevel, fullAccess: Bool) -> Bool {
+        control == .full && ModeLevel.auto <= raiseTop(fullAccess)
     }
 
     /// The highest a full-control client may raise a mode: Auto, or Full access for a Mac with

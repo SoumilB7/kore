@@ -21,10 +21,15 @@ extension Chat {
     func arsenalReportHow(_ event: ChatEvent, wasRunning: Bool) -> MessageSender.Outcome? {
         if Self.isReplayed(event) { return nil }
         switch event {
-        case .turnFinished(_, let outcome, _):
+        case .turnFinished(let turn, let outcome, _):
             guard queuedCount == 0 else { return nil }
             if outcome == .interrupted { return .stopped }
-            return approvals.pending.isEmpty ? .endedTurn : .waitingOnCard
+            if !approvals.pending.isEmpty { return .waitingOnCard }
+            // A turn that did nothing (the CLI's own prompt answered before the sent message
+            // was taken: a resumed Claude's scan of tasks its last process left) isn't the
+            // work ending: the message's own turn is still to come.
+            if outcome == .completed, !arsenalTurnDidWork(turn) { return nil }
+            return .endedTurn
         case .approvalRequested:
             return approvals.pending.isEmpty ? nil : .waitingOnCard
         case .exited:
@@ -34,11 +39,26 @@ extension Chat {
         }
     }
 
+    /// Whether `turn` did anything: an answer, a thought, a plan, a tool or an agent of its own.
+    /// Read from the end back over that turn's rows only. Nil (a turn with no id): it did.
+    func arsenalTurnDidWork(_ turn: TurnID?) -> Bool {
+        guard let turn else { return true }
+        for entry in transcriptView.entries.reversed() {
+            guard let of = entry.turn else { continue }
+            if of != turn { return false }
+            if [.answer, .thinking, .plan, .tool, .agent].contains(entry.kind) { return true }
+        }
+        return false
+    }
+
+    /// The card a "waiting on a card" report tells of: the first waiting that no report told of yet.
+    var arsenalCardToReport: Approval? { approvals.pending.first { !arsenalCardsReported.contains($0.id) } }
+
     /// The report's last line: the turn's answer's last line, the card's title, or why the CLI ended.
     func arsenalReportLast(_ event: ChatEvent, _ outcome: MessageSender.Outcome) -> String? {
         switch outcome {
         case .waitingOnCard:
-            return MessageSender.cut(approvals.pending.first?.title, max: MessageSender.lastKept)
+            return MessageSender.cut((arsenalCardToReport ?? approvals.pending.first)?.title, max: MessageSender.lastKept)
         case .cliEnded:
             guard case .exited(let status) = event, status != 0, status != 15 else { return nil }
             return "\(provider.name) exited (code \(status))"
@@ -72,18 +92,30 @@ extension Chat {
     func arsenalReportDone(_ event: ChatEvent, wasRunning: Bool) {
         guard let outcome = arsenalReportHow(event, wasRunning: wasRunning) else {
             if arsenalReportHeld { arsenalHeldWorkMoved(event) }
+            // A turn of the chat's own that ends having done nothing (or with a message queued
+            // after it, whose sender it is then): its report-to was only for this turn.
+            if case .turnFinished = event, arsenalRearmed, !arsenalReportHeld, !arsenalCarriesOn { arsenalReportTo = nil }
             return
         }
         guard arsenalReportTo != nil || arsenalRecord.reportTo != nil else { return }
-        if outcome == .endedTurn, arsenalBackgroundBusy {
+        // Once per card: a card told of already (asked again, or still waiting as the turn
+        // ends) says nothing more.
+        if outcome == .waitingOnCard, arsenalCardToReport == nil { return }
+        // Kore carries the work on by itself (its "Continue" after a compaction or a stalled
+        // turn's restart, or at a limit's reset): that turn's end, not this one, is the work's.
+        if outcome == .endedTurn || outcome == .stopped, arsenalCarriesOn { return }
+        // Not ended yet (background work, a compaction running past the turn, messages sent
+        // during one): the report waits, as Kore's queue does (`workEnded`, one rule for both).
+        if outcome == .endedTurn, !workEnded {
             arsenalReportHeld = true
             return
         }
         arsenalReport(outcome, after: event)
     }
 
-    /// Background work moved while a report waits on it: once none runs and the chat is idle,
-    /// the report goes after `arsenalBackgroundGrace`, unless a turn starts in it (its end
+    /// Work moved while a report waits on it (background work, a compaction, a card): once the
+    /// work has ended (`workEnded`), the report goes after `arsenalBackgroundGrace`, unless a
+    /// turn starts in it (its end
     /// reports). Work that was stopped says "stopped".
     private func arsenalHeldWorkMoved(_ event: ChatEvent) {
         switch event {
@@ -91,13 +123,64 @@ extension Chat {
             arsenalHeldStopped = Self.stopped(state)
         case .agentFinished(_, let status, _):
             arsenalHeldStopped = status == .stopped
+        case .compacted, .compactionFailed, .compactionStopped, .approvalWithdrawn:
+            break
         default:
             return
         }
-        guard !arsenalBackgroundBusy, !status.isRunning, queuedCount == 0 else { return }
+        guard workEnded else { return }
         Self.arsenalSchedule(Self.arsenalBackgroundGrace) { [weak self] in
-            guard let self, self.arsenalReportHeld, !self.closed, !self.status.isRunning, self.queuedCount == 0, !self.arsenalBackgroundBusy else { return }
+            guard let self, self.arsenalReportHeld, self.workEnded else { return }
             self.arsenalReport(self.arsenalHeldStopped ? .stopped : .endedTurn, after: event)
+        }
+    }
+
+    // MARK: Turns a chat starts by itself
+
+    /// How long after a report a turn the chat starts by itself still reports to the same chat.
+    package static let arsenalRearmWindow: TimeInterval = 2 * 3600
+    /// The time, for the window: a test's in place of the clock.
+    @MainActor package static var arsenalNow: () -> Date = { Date() }
+
+    /// A message came, from anyone: what the chat does next is its sender's, and a turn it
+    /// starts by itself later owes the last report's chat nothing more.
+    func arsenalNewMessage() {
+        arsenalReportTo = nil
+        arsenalReported = nil
+        arsenalRearmed = false
+        arsenalWakeTurnDue = false
+    }
+
+    /// A turn the chat starts by itself (its CLI's, for a background task's end, a scheduled
+    /// job or a turn it began; or Kore's wake for reports waiting), soon after its report went
+    /// and with no message since: the chat that sent that work hears once more, as this turn's
+    /// work ends (`arsenalReportDone`, `workEnded`). A report still owed (held) goes as it would.
+    /// Another session's message (a Claude peer's) is someone else's: nothing.
+    func arsenalRearm(_ event: ChatEvent) {
+        switch event {
+        case .turnStarted(_, let origin, _):
+            let woken = arsenalWakeTurnDue
+            arsenalWakeTurnDue = false
+            if origin == .peer {
+                arsenalReported = nil
+                return
+            }
+            guard woken || [.cli, .schedule, .agentFinished].contains(origin), arsenalReportTo == nil, !arsenalReportHeld,
+                let reported = arsenalReported, Self.arsenalNow().timeIntervalSince(reported.at) < Self.arsenalRearmWindow
+            else { return }
+            arsenalReportTo = reported.to
+            arsenalRearmed = true
+        case .turnOrigin(_, .peer):
+            arsenalReported = nil
+            if arsenalRearmed { arsenalReportTo = nil }
+        case .userMessage(_, _, let id?), .messageQueued(let id, _, _):
+            guard arsenalRearmed, status.isRunning, id != arsenalWakeID else { return }
+            // A message typed elsewhere (remote control, the Codex app) came into the turn: its
+            // work is that sender's now. Kore's own sends drop it as they go (`arsenalNewMessage`).
+            arsenalReported = nil
+            arsenalReportTo = nil
+        default:
+            break
         }
     }
 
@@ -108,16 +191,26 @@ extension Chat {
         }
     }
 
-    /// The report, to the chat that sent the work: once.
+    /// The report, to the chat that sent the work: once as it ends. A card waiting is told of
+    /// (once per card) and the sender kept: the work's end, after the card is answered, is told
+    /// too.
     private func arsenalReport(_ outcome: MessageSender.Outcome, after event: ChatEvent) {
         arsenalReportHeld = false
         guard let to = arsenalReportTo ?? arsenalRecord.reportTo.flatMap({ Self.arsenalChat?($0)?.id }) else { return }
-        arsenalReportTo = nil
-        keepReportTo(nil)
         var report = asSender
         report.kind = .report
         report.outcome = outcome
         report.last = arsenalReportLast(event, outcome)
+        if outcome == .waitingOnCard {
+            if let card = arsenalCardToReport { arsenalCardsReported.insert(card.id) }
+            arsenalReportTo = to
+        } else {
+            // Remembered for a turn the chat starts by itself soon after (`arsenalRearm`); a
+            // report such a turn earned doesn't move the window on.
+            if outcome == .endedTurn, !arsenalRearmed { arsenalReported = (to, Self.arsenalNow()) }
+            arsenalReportTo = nil
+            keepReportTo(nil)
+        }
         // After this event has been taken in, not inside it.
         Task { @MainActor [weak self] in
             guard let self, !self.closed else { return }

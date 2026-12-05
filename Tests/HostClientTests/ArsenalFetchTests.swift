@@ -5,7 +5,7 @@ import Testing
 /// `file.fetch` (the owner, 2026-11-17): one file from an open folder, this Mac's or a box's, into
 /// the asker's `.kore/inbox/` through the carry engine; never a secret-looking path, nothing
 /// outside the open folders (links followed), no folder, 50 MB at most, and another device's file
-/// only at Act device. Each refusal leaves the inbox empty.
+/// only at Device. Each refusal leaves the inbox empty.
 @MainActor
 @Suite("Arsenal fetch", .serialized)
 struct ArsenalFetchTests {
@@ -26,10 +26,20 @@ struct ArsenalFetchTests {
             "/w/.env", "/w/.env.local", "/w/config/server.pem", "/w/tls.key", "/home/me/.ssh/config", "/w/id_ed25519",
             "/home/me/.aws/config", "/w/credentials.json", "/home/me/.netrc", "/Users/me/Library/Keychains/login.keychain-db",
             "/home/me/.gnupg/pubring.kbx",
+            // LS3-9: the CLIs' sign-ins and tokens, and Kore's own stores.
+            "/home/me/.claude/.credentials.json", "/Users/me/.claude.json", "/Users/me/.claude.json.backup", "/home/me/.codex/auth.json",
+            "/home/me/.config/gh/hosts.yml", "/home/me/.git-credentials", "/home/me/.npmrc", "/home/me/.pypirc", "/home/me/.docker/config.json",
+            "/home/me/.kube/config", "/home/me/.config/gcloud/credentials.db", "/home/me/.config/claude-accounts/work/.credentials.json",
+            "/home/me/.config/claude-accounts/work/settings.json", "/home/me/.local/state/kore-host/grants/mac.json",
+            "/home/me/.config/kore-host/config.json", "/Users/me/Library/Application Support/Kore/net/identity",
+            "/Users/me/Library/Application Support/kore-host/devices/a.json", "/home/me/.azure/accessTokens.json", "/home/me/.CODEX/AUTH.JSON",
         ] {
             #expect(ArsenalFetch.secret(path), "\(path)")
         }
-        for path in ["/w/schema.sql", "/w/environment.md", "/w/keys.txt", "/w/README.md", "/w/docs/ssh.md"] {
+        for path in [
+            "/w/schema.sql", "/w/environment.md", "/w/keys.txt", "/w/README.md", "/w/docs/ssh.md", "/w/auth.json", "/w/.claude/settings.json",
+            "/w/Sources/kore-host/main.swift", "/w/gh/hosts.yml", "/w/codex/auth.json",
+        ] {
             #expect(!ArsenalFetch.secret(path), "\(path)")
         }
     }
@@ -84,19 +94,19 @@ struct ArsenalFetchTests {
         #expect(await fetch(.mac(root + "/a/sub")) == .folder(root + "/a/sub"))
         #expect(await fetch(.mac(root + "/a/none.txt")) == .missing(root + "/a/none.txt"))
         #expect(await fetch(.mac(root + "/a/big.bin")) == .tooBig("big.bin", bytes: ArsenalFetch.cap + 1))
-        // Another device's file, below Act device: box to Mac, Mac to box, box to box.
+        // Another device's file, below Device: box to Mac, Mac to box, box to box.
         #expect(await fetch(.mac(root + "/a/sub"), into: .box(alias: "mybox", path: "/srv/w/.kore/inbox")) == .otherDevice)
         #expect(await fetch(.box(alias: "mybox", path: "/srv/w/a.sql")) == .otherDevice)
         #expect(await fetch(.box(alias: "other", path: "/srv/w/a.sql"), into: .box(alias: "mybox", path: "/srv/w/.kore/inbox")) == .otherDevice)
-        #expect(ArsenalFetch.Refusal.otherDevice.line == "a file on another device needs Arsenal's Act device tier")
+        #expect(ArsenalFetch.Refusal.otherDevice.line == "a file on another device needs Arsenal's Device tier")
         #expect(ArsenalFetch.Refusal.secret(".env").line == ".env looks like a secret")
         #expect(names(root + "/b").isEmpty)
     }
 
-    /// Across devices, at Act device: a box's file comes to the Mac's inbox through the carry engine
+    /// Across devices, at Device: a box's file comes to the Mac's inbox through the carry engine
     /// (the box's link for its count, rsync over a stand-in ssh for the bytes), and a Mac's file
     /// goes to a box chat's inbox; a path that climbs out of the box's open folder is refused
-    /// before the box is asked. Below Act device, neither goes.
+    /// before the box is asked. Below Device, neither goes.
     @Test func aBoxFileComesOverToTheMacsInbox() async throws {
         let rig = try BoxRig()
         let connection = rig.connection()

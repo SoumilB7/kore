@@ -527,6 +527,12 @@ final class BoxChatServices: ChatServices {
             backend.localPath = { [weak binding] path in path.hasPrefix(folder + "/") ? binding?.standIn(path).path ?? path : path }
         }
         backend.arsenal = { [weak self] in self?.chat?.arsenal?.rawValue }
+        // A helper's opener: the box keeps it and guards its deletes; the box's, taken here.
+        backend.opener = { [weak self] in self?.chat?.opener }
+        backend.onOpener = { [weak self] opener in
+            guard let chat = self?.chat, chat.opener != opener else { return }
+            chat.opener = opener
+        }
         return backend
     }
 
@@ -604,7 +610,7 @@ final class BoxChatServices: ChatServices {
     func releaseAwake(besides chat: Chat) {}
     func sleptThrough(since date: Date) -> Bool { false }
     func attachments(_ urls: [URL]) -> [Attachment] { app.attachments(urls) }
-    func reattach(_ sent: [Attachment]) -> [Attachment] { app.reattach(sent) }
+    func reattach(_ sent: [Attachment]) async -> [Attachment] { await app.reattach(sent) }
 }
 
 // MARK: - The window

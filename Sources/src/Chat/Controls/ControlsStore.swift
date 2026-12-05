@@ -240,4 +240,7 @@ package struct AutoCompactMemory {
         let value: Any = point ?? 0
         defaults?.set(value, forKey: Self.chatKey + session)
     }
+
+    /// The chat is gone for good: its point too.
+    package func forget(chat session: String) { defaults?.removeObject(forKey: Self.chatKey + session) }
 }

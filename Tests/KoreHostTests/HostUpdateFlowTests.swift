@@ -226,6 +226,22 @@ struct HostUpdateFlowTests {
         state.pushed = UpdateState.Pushed(from: "0.2.3", to: "0.3.0", by: "mac", at: now.addingTimeInterval(-60))
         #expect(rows("0.3.0").last == "updated to 0.3.0 by mac, 1 min ago")
         #expect(rows("0.3.1").count == 1)
+        // RC7 (LS4-9): an unsigned build says so, and who pushed it.
+        state.pushed?.unsigned = true
+        #expect(rows("0.3.0").last == "unsigned build to 0.3.0 by mac, 1 min ago")
+        #expect(state.unsignedBy(current: "0.3.0") == "mac" && state.unsignedBy(current: "0.3.1") == nil)
+    }
+
+    /// RC7 (LS4-9): a signed release in place of a pushed build clears its unsigned mark, whoever
+    /// asked for it (here `kore-host update` by hand).
+    @Test func aSignedReleaseClearsTheUnsignedMark() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try publish("0.3.0")
+        var state = UpdateState()
+        state.pushed = UpdateState.Pushed(from: "0.2.2", to: "0.2.3", by: "mac", at: at, unsigned: true, device: UUID().uuidString)
+        state.save(paths)
+        #expect(flow(tty: false, said: Said()).update() == 0)
+        #expect(UpdateState.load(paths).pushed == nil)
     }
 }
 

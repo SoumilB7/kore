@@ -55,7 +55,7 @@ final class FeedBackend: ChatBackend {
             if case .text(let block, let kind, let text, let agent) = event {
                 var rest = Substring(text)
                 while !rest.isEmpty {
-                    sink.yield(.text(block, kind, String(rest.prefix(8)), agent: agent))
+                    sink.yield(.text(block, kind, String(rest.prefix(8)), agent: agent))  // not a short id
                     rest = rest.dropFirst(8)
                     try? await Task.sleep(for: tick)
                 }

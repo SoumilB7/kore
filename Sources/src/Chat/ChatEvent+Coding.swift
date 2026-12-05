@@ -169,6 +169,10 @@ extension ChatEvent: Codable {
         case .agentResumed(let id):
             var t = try Tagged(encoder, "agentResumed")
             try t.put("id", id)
+        case .agentKind(let id, let kind):
+            var t = try Tagged(encoder, "agentKind")
+            try t.put("id", id)
+            try t.put("kind", kind)
         case .agentBackgrounded(let id):
             var t = try Tagged(encoder, "agentBackgrounded")
             try t.put("id", id)
@@ -277,6 +281,7 @@ extension ChatEvent: Codable {
         case "agentProgress": self = .agentProgress(id: try u.get("id"), try u.get("progress"))
         case "agentFinished": self = .agentFinished(id: try u.get("id"), try u.get("status"), result: try u.opt("result"))
         case "agentResumed": self = .agentResumed(id: try u.get("id"))
+        case "agentKind": self = .agentKind(id: try u.get("id"), try u.get("kind"))
         case "agentBackgrounded": self = .agentBackgrounded(id: try u.get("id"))
         case "commandStarted": self = .commandStarted(try u.get("command"))
         case "commandChanged": self = .commandChanged(id: try u.get("id"), try u.get("change"))
@@ -335,6 +340,9 @@ extension ChatCommand: Codable {
             try t.put("message", message)
             try t.put("text", text)
         case .earlier(let turns): try t.put("turns", turns)
+        case .history(let before, let turns):
+            try t.put("before", before)
+            try t.put("turns", turns)
         case .unloaded(let earlier): try t.put("earlier", earlier)
         case .compact(let instructions): try t.put("instructions", instructions)
         case .useReset(let credit, let attempt):
@@ -348,6 +356,7 @@ extension ChatCommand: Codable {
         case .setDraft(let text): try t.put("text", text)
         case .setArsenal(let tier): try t.put("tier", tier)
         case .setPlanAllow(let on): try t.put("on", on)
+        case .setOpener(let opener): try t.put("opener", opener)
         case .restoreFiles(let apply): try t.put("apply", apply)
         case .interrupt, .forkAtEnd, .earlierMessages, .usage, .listModels, .close, .draft, .unknown: break
         }
@@ -376,6 +385,7 @@ extension ChatCommand: Codable {
         case "rollback": self = .rollback(message: try u.opt("message"), text: try u.get("text"))
         case "earlier": self = .earlier(turns: try u.opt("turns"))
         case "earlierMessages": self = .earlierMessages
+        case "history": self = .history(before: try u.opt("before"), turns: try u.get("turns"))
         case "unloadPoint": self = .unloadPoint(message: try u.opt("message"), text: try u.get("text"))
         case "unloaded": self = .unloaded(to: try u.get("earlier"))
         case "compact": self = .compact(instructions: try u.opt("instructions") ?? "")
@@ -391,6 +401,7 @@ extension ChatCommand: Codable {
         case "draft": self = .draft
         case "setArsenal": self = .setArsenal(try u.opt("tier"))
         case "setPlanAllow": self = .setPlanAllow(try u.get("on"))
+        case "setOpener": self = .setOpener(try u.opt("opener"))
         case "restoreFiles": self = .restoreFiles(apply: try u.opt("apply") ?? false)
         default: self = .unknown(u.type)
         }

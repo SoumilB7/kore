@@ -1,5 +1,6 @@
 import HostClient
 import KoreCore
+import src
 import SwiftUI
 
 package struct KoreApp: App {
@@ -14,6 +15,7 @@ package struct KoreApp: App {
         // The login shell's PATH takes a second or two; read it while the window opens.
         CLIExecutable.prepare()
         StayAwake.start()
+        ResourceGuardApp.start()
         // No field here takes a password or a one-time code, yet AppKit's AutoFill heuristics run
         // whenever a text field takes focus (each tab switch focuses its chat's composer): they
         // walk the window's key-view loop, every selectable line of the transcript included, and
@@ -167,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for workspace in Workspace.all.allObjects { workspace.terminals.shutdown(immediately: true) }
         // Box shells end with Kore too: their closes and a goodbye reach each box before it goes.
         HostConnection.quitAll()
+        // Jupyter's server (notebooks) shuts its kernels down on SIGTERM.
+        JupyterEngine.shared.terminate()
         ProcessChild.finishClosing()
         StdioProcess.closeAll()
     }
@@ -212,6 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Synced folders that keep syncing run from now on, windows or not.
         ChatMirrorTabs.install()
         ChatReminders.install()
+        // A Jupyter server a crash left (and its kernels' children): a file check, nothing when none.
+        JupyterEngine.sweepAfterCrash()
         SyncPairList.shared.startKeeping()
     }
 
@@ -243,11 +249,12 @@ private struct WindowActions: ViewModifier {
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) { QuitNotice() }
-            // Under a storyline host no link reaches the system, whatever view opens it.
+            // A link no view of Kore's takes itself (a diff's file, a file tab's changes) is
+            // `SafeOpen`'s too, never SwiftUI's own (which hands any URL to the system). Under a
+            // storyline host no link reaches the system, whatever view opens it.
             .transformEnvironment(\.openURL) { open in
-                guard StoryHost.installed else { return }
                 open = OpenURLAction { url in
-                    StoryHost.open(url)
+                    if StoryHost.installed { StoryHost.open(url) } else { Workspace.followAnywhere(url) }
                     return .handled
                 }
             }

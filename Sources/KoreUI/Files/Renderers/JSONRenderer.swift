@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 
 /// JSON and JSONL files as a collapsible tree (look §2): the explorer tree's geometry, the
@@ -55,10 +56,12 @@ private struct JSONTreeView: View {
         let lines = ["jsonl", "ndjson"].contains(file.ext)
         do {
             let index = try await Task.detached(priority: .userInitiated) {
-                try JSONIndex.parse(Data(contentsOf: url, options: .alwaysMapped), lines: lines)
+                try JSONIndex.parse(FileBytes.mapped(url, cap: Limit.jsonBytes).get(), lines: lines)
             }.value
             loaded.value = .ready(index)
             RenderTiming.ready(JSONRenderer.id)
+        } catch FileBytes.Refusal.tooLarge {
+            loaded.value = .tooLarge
         } catch let failure as JSONIndex.Failure {
             // Opens the source with the caret on the bad line (look §2).
             context.failed("This JSON couldn't be parsed: line \(failure.line), \(failure.message.lowercasedFirst). Showing the source.", failure.line)

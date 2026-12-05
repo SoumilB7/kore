@@ -160,29 +160,20 @@ package struct CarryBox {
     /// from once it is.
     package var reachable: Bool { (files as? HostConnection)?.isOnline ?? true }
 
-    /// The files and links under a folder, by path inside it: `fs.find` on a 1.12 box, else `find`
-    /// over SSH. Nil when it can't be listed (or has more than the box lists).
+    /// The files and links under a folder, by path inside it: the box's own `fs.find` (1.12),
+    /// never a `find` over SSH. Nil when it can't be listed (or has more than the box lists, or the
+    /// box is older or not linked).
     package func listing(_ root: String) async -> Set<String>? {
-        if files.fsOps2 { return (try? await files.find(root).get()) ?? nil }
-        guard let ssh else { return nil }
-        let output = await ssh.shell(#"cd "$1" && exec find . \( -type f -o -type l \) -print"#, [root])
-        guard output.status == 0 else { return nil }
-        return Set(output.out.split(separator: "\n").map { $0.hasPrefix("./") ? String($0.dropFirst(2)) : String($0) })
+        guard files.fsOps2 else { return nil }
+        return (try? await files.find(root).get()) ?? nil
     }
 
-    /// A carry's own partial copy (a landing) gone: to the box's trash on a 1.12 box
-    /// (`fs.delete {landing}`); else `rm -rf` over SSH, and the trash when that didn't go.
-    /// `there`: whether it's still there.
-    package func removeLanding(_ path: String, there: () async -> Bool) async {
-        if files.fsOps2 {
-            _ = await files.trashLanding(path)
-            return
-        }
-        if let ssh, FileCarry.plain(path) {
-            _ = await Spawn().run([ssh.shellArgv(#"exec rm -rf -- "$1""#, [path])])
-        }
-        // No SSH, or it didn't go: to the box's trash.
-        if await there() { _ = await files.trash(path) }
+    /// A carry's own partial copy (a landing) gone: to the box's trash, by the box
+    /// (`fs.delete {landing}`, 1.12), never `rm` over SSH. An older box, or one not linked now,
+    /// keeps it hidden (a later carry to the same place finishes it) and says why in hosts.log.
+    package func removeLanding(_ path: String) async {
+        guard files.fsOps2 else { return HostLog.note(alias, "carry landing kept", BoxRequests.unanswered(files)) }
+        _ = await files.trashLanding(path)
     }
 }
 
@@ -536,7 +527,7 @@ package final class FileCarry {
     }
 
     private var alias: String { folder.alias ?? items.lazy.compactMap(\.source.alias).first ?? "mac" }
-    private var shortId: String { String(id.uuidString.prefix(8)).lowercased() }
+    private var shortId: String { String(id.uuidString.prefix(8)).lowercased() }  // not a short id
 
     /// A box-to-box carry's bytes on this Mac between its legs: beside its checkpoint, or in a
     /// temporary folder when it has none.
@@ -797,19 +788,48 @@ package final class FileCarry {
     /// (a folder: only ever the hidden landing) drops what a source no longer has. The bytes
     /// there are measured as it runs, its progress lines read too when it prints any.
     private func rsync(_ ssh: SyncBox, _ from: String, _ to: String, landing: FilePlace, dir: Bool) async -> Stop? {
-        let command = ["/usr/bin/rsync", "-a", "--partial", "--timeout=\(rsyncTimeout)", "--progress"] + (dir ? ["--delete"] : [])
-            + ssh.rsyncOptions(false) + [from, to]
+        // Landing here: no link out of the tree, no special file (`BoxLanding`).
+        let here = landing.alias == nil
+        // Into a box, deletes are the box's own: over a pipe its rsync runs as kore-host starts it,
+        // inside a served folder (`HostPipes`); over SSH it would run as sshd starts it, where this
+        // Mac points it, so it takes no `--delete` and the box drops what the source lacks itself.
+        let boxPrunes = dir && !here && !ssh.overPipe
+        let command = ["/usr/bin/rsync", "-a", "--partial", "--timeout=\(rsyncTimeout)", "--progress"] + (dir && !boxPrunes ? ["--delete"] : [])
+            + (here ? BoxLanding.rsyncSafety : []) + ssh.rsyncOptions(false) + [from, to]
         let meter = meter
         let parser = RsyncReader()
         let spawn = spawn
         let why = await metering(landing: landing) { await spawn.run([command], output: { meter.set(parser.feed($0)) }) }
         log("carry-rsync", level: spawn.lastStatus == 0 ? .debug : .warn, ["code": String(spawn.lastStatus), "to": landing.alias ?? "mac"])
+        if why == nil, boxPrunes, let alias = landing.alias, let stop = await prune(alias, landing.path, like: from) { return stop }
+        if why == nil, here {
+            // What landed, looked at again without following anything, and quarantined.
+            let path = landing.path
+            let removed = await Task.detached(priority: .userInitiated) { BoxLanding.secure(path) }.value
+            if !removed.isEmpty { log("carry-landed-unsafe", level: .warn, ["removed": String(removed.count)]) }
+        }
         // One plain line (`BoxCopyWords`); rsync's own in hosts.log.
         return why.map { said in
             guard said != "Cancelled" else { return .interrupted(said) }
             HostLog.note(ssh.alias, "carry stopped", "exit \(spawn.lastStatus): " + said)
             return .interrupted(ssh.stopped(status: spawn.lastStatus, said: said))
         }
+    }
+
+    /// What a box's landing holds that the source here (`from`, a folder on this Mac) doesn't,
+    /// dropped by the box (`sync.apply` inside the landing, within its served folder): `--delete`
+    /// without a process this Mac points there. An older box, or one not linked, says so.
+    private func prune(_ alias: String, _ landing: String, like from: String) async -> Stop? {
+        guard let box = boxes[alias] else { return .interrupted("\(NodeNames.name(alias)) can't be reached.") }
+        guard box.files.fsOps2 else { return .failed(BoxRequests.unanswered(box.files)) }
+        let source = from.hasSuffix("/") ? String(from.dropLast()) : from
+        guard let want = await listing(.mac(source)), let have = await box.listing(landing) else {
+            return .interrupted("\(NodeNames.name(alias)) couldn't list the copy")
+        }
+        let extra = have.subtracting(want)
+        guard !extra.isEmpty else { return nil }
+        if case .failure(let why) = await box.files.syncApply(root: landing, deletes: extra.sorted(), mkdirs: []) { return .interrupted(why.message) }
+        return nil
     }
 
     /// On a copy that doesn't count the same: the first paths each side lacks, in hosts.log.
@@ -917,7 +937,7 @@ package final class FileCarry {
             await Task.detached { try? FileManager.default.removeItem(atPath: path) }.value
         case .box(let alias, let path):
             guard let box = boxes[alias], (try? await count(place).get()) != nil else { return }
-            await box.removeLanding(path) { (try? await self.count(place).get()) != nil }
+            await box.removeLanding(path)
         }
     }
 

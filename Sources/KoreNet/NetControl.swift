@@ -105,14 +105,25 @@ package enum NetControl: Equatable, Sendable {
         package var raiseKey: Data?
         /// A Mac claiming an unclaimed box: its owner Allowed the box's claim card.
         package var claim: Bool?
+        /// 0.3.12, with `claim`: the code `kore-host join` printed on the box, as its owner typed
+        /// it on the Mac's card. A 0.3.12 box takes a claim only with it (an older one ignores it).
+        package var joinCode: String?
+        /// 0.3.12: the key is the Mac's Secure Enclave key (`DeviceRecord.enclaveKey`), never
+        /// handed over without its owner; false: a file key. Absent from older Macs (a file key).
+        package var enclaveKey: Bool?
 
-        package init(name: String, model: String? = nil, kind: NodeKind? = nil, identityKey: Data, raiseKey: Data? = nil, claim: Bool? = nil) {
+        package init(
+            name: String, model: String? = nil, kind: NodeKind? = nil, identityKey: Data, raiseKey: Data? = nil, claim: Bool? = nil, joinCode: String? = nil,
+            enclaveKey: Bool? = nil
+        ) {
+            self.enclaveKey = enclaveKey
             self.name = name
             self.model = model
             self.kind = kind
             self.identityKey = identityKey
             self.raiseKey = raiseKey
             self.claim = claim
+            self.joinCode = joinCode
         }
     }
 
@@ -170,6 +181,8 @@ package enum NetControl: Equatable, Sendable {
         /// An unclaimed box took this Mac as its claimant (`kore-host join`'s window is open):
         /// its owner's Allow, sent as `enroll.claim`, makes this Mac the box's owner.
         package static let claim = "claim"
+        /// 0.3.12: a claim whose join code is missing or wrong (`kore-host join` printed it).
+        package static let code = "code"
         package static let limit = "limit"
         package static let protocolError = "protocol"
     }

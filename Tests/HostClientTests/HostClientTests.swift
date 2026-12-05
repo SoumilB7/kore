@@ -279,7 +279,7 @@ struct HostClientTests {
         #expect(dead.calls.isEmpty)
 
         // A host key's line: only SSH answers it, so SSH is asked (and here doesn't answer).
-        list.injectStatus("mybox", .failed("mybox's host key changed · this could be an attack, so Kore won't trust it · check with the box, then ssh-keygen -R mybox", .copy("ssh-keygen -R mybox")))
+        list.injectStatus("mybox", .failed("This could be an attack: mybox's host key changed, so Kore won't trust it · check with the box, then ssh-keygen -R mybox", .copy("ssh-keygen -R mybox")))
         await list.act(.checkAgain, on: "mybox")
         #expect(dead.calls == ["ssh mybox sh -s: # kore: detect"])
         if case .unreachable? = list.box("mybox")?.status {} else { Issue.record("host key line: \(String(describing: list.box("mybox")?.status))") }
@@ -344,7 +344,8 @@ struct HostClientTests {
         #expect(SSHHosts.parse(config) == ["mybox", "web1", "web2", "gpu"])
         #expect(
             SSHTransport.arguments(alias: "mybox", grant: "laptop") == [
-                "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "--", "mybox", "~/.local/bin/kore-host",
+                "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+                "-o", "ForwardAgent=no", "-o", "ClearAllForwardings=yes", "--", "mybox", "~/.local/bin/kore-host",
                 "attach", "--as", "laptop",
             ])
     }

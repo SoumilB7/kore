@@ -116,7 +116,9 @@ struct SyncBatchTests {
         for argv in seen.commands {
             #expect(argv.filter { $0.hasPrefix("--files-from=") }.count == 1)
             #expect(argv.contains("--timeout=60"))
-            #expect(argv.contains("--rsync-path=nice -n 10 rsync --timeout=120"))
+            #expect(argv.contains("--rsync-path=rsync --timeout=120"))
+            // The box sets its own priority: nothing here nices its side.
+            #expect(!argv.contains { $0.contains("nice") })
             #expect(argv.suffix(2) == ["testbox:'\(rig.boxPath)/'", rig.mac.path + "/"])
         }
         #expect(seen.urls[0] != seen.urls[1])

@@ -20,10 +20,22 @@ package final class HostDaemon {
     package private(set) var chats: [HostChat] = []
     /// Chats whose tabs were closed, oldest first: hidden from every client's state, kept to reopen.
     package private(set) var closedChats: [HostChat] = []
+    /// This box's folders' last work (`last-work.json` in its state folder): which of its chats last
+    /// edited a file there, and when. Read off the main thread at first use; the Mac asks (`fs.work`).
+    package private(set) lazy var lastWork: LastWorkFile = {
+        let file = LastWorkFile(url: paths.state.appendingPathComponent("last-work.json"), home: HostPaths.home(sessionEnv).path)
+        file.loadLater()
+        return file
+    }()
+    /// Each chat's edit calls under way (`EditPaths`), by its id.
+    private var edits: [String: EditPaths] = [:]
     private var listener: HostListener?
     /// Held from `start` to `stop`: one daemon per runtime folder.
     private var lock: HostLock?
     private var connections: [LinkClient] = []
+    /// The key changes (`HostRekeys`) told to the linked owner devices, by device and time: those
+    /// from before launch were said by `facts` and the box line already.
+    var keyChangesTold: Set<String> = []
     private let epoch = UUID().uuidString.lowercased()
     /// A chat's CLI stops after this long with nothing to do; the next send resumes it.
     package var idleAfter: TimeInterval = 600
@@ -46,6 +58,10 @@ package final class HostDaemon {
     /// `agent.sock`, where box chats' `kore-host mcp` ask (link 1.6, `HostAgent`), its connections
     /// (each answered once), and the calls waiting for the Mac.
     var agentListener: HostListener?
+    /// Which chat a call on `agent.sock` comes from: the chat whose CLI the calling process runs
+    /// under (`GuardRoots`, by identity, its pid from the socket), its `Chat.id`. Nil: none of
+    /// kore-host's. Never the call's own say: a pass anyone of the user could read once.
+    package var callerChat: @MainActor (_ pid: Int32, _ ask: BoxToolAsk) -> String? = { pid, _ in HostDaemon.chatByAncestry(pid) }
     var askers: [ObjectIdentifier: (socket: HostSocket, asked: Bool)] = [:]
     var toolCalls: [String: HostToolCall] = [:]
     var toolSerial = 0
@@ -75,6 +91,8 @@ package final class HostDaemon {
     var updating: (id: String, client: LinkClient)?
     /// A Mac's update whose files come from the Mac (`from: mac`), while they arrive.
     var receiving: UpdateReceive?
+    /// `dropRevokedBuild` started its update (once per daemon: the release restarts it).
+    var droppingBuild = false
     /// The release file this box runs (tests name another).
     package var updateAsset = HostUpdate(target: URL(fileURLWithPath: "/")).asset
     /// Where a Mac's files land before `kore-host update --file` reads them.
@@ -193,10 +211,16 @@ package final class HostDaemon {
         return moves
     }()
 
+    /// The daemon's own environment without any agent credential it was started with
+    /// (`KoreReach.agentPrefix`): no terminal or helper it starts inherits one. At `run` only.
+    package static func dropInheritedAgentCredentials() { KoreReach.dropInheritedAgentCredentials() }
+
     package init(paths: HostPaths) {
         self.paths = paths
+        keyChangesTold = Set(HostRekeys.read(paths).map(HostRekeys.told))
         devices = DeviceStore(paths: paths)
         config = HostConfig.load(paths.config)
+        services.folderTrust = Self.folderTrust(paths, config)
         services.onEvent = { [weak self] chat, event in self?.noted(chat, event) }
         services.onModels = { [weak self] cli, models in self?.listed(cli, models) }
         services.onPlanWindows = { [weak self] cli, snapshot in
@@ -249,6 +273,7 @@ package final class HostDaemon {
         // Its pid is there before its socket is: whoever finds it running (the lock held, the
         // socket there) reads it at once, however long what follows takes on a busy box.
         try? HostPaths.privateFile(Data("\(getpid())\n".utf8), to: paths.pid)
+        HostResourceGuard.start(daemon: self)
         Self.startHeld?()
         try HostPaths.privateFolder(paths.state)
         listener = try HostListener(path: paths.socket) { [weak self] socket in self?.accepted(socket) }
@@ -257,6 +282,7 @@ package final class HostDaemon {
         sweepUploads()
         findCLIs()
         HostJournal.note("start", ["version": Self.version, "link": HostVersion.link, "pid": "\(getpid())", "chats": "\(chats.count)"])
+        dropRevokedBuild()
     }
 
     /// Stops: links are told `quit`, or `restart` when it's coming straight back (an update, or
@@ -270,6 +296,8 @@ package final class HostDaemon {
 
     package func stop(restarting: Bool = false) {
         ownRestart?.cancel()
+        // Folders' last work noted since the last write goes now, not a few seconds on.
+        if !edits.isEmpty { lastWork.flush() }
         ownRestart = nil
         let told = connections.count
         for connection in connections { connection.end(restarting ? .restart : .quit) }
@@ -287,6 +315,16 @@ package final class HostDaemon {
         self.lock = nil
         // How the links' byes went: how many were told, and how long their ends took to go.
         HostJournal.note("stop", ["restart": restarting ? "yes" : "no", "told": "\(told)", "ending": "\(lastSettle.ending)", "settled_ms": "\(Int(lastSettle.waited / .milliseconds(1)))"])
+    }
+
+    /// The box's copy of its folders' trust, as the Mac decides it (`folder.trust`). A folder no
+    /// Mac decided is restricted, as on the Mac. The folders served before trust are trusted, once,
+    /// when there's no record yet (as the Mac's first run trusts its own); not while `config.json`
+    /// can't be read, so they're taken at the next start that reads it.
+    static func folderTrust(_ paths: HostPaths, _ config: HostConfig) -> FolderTrust {
+        let trust = FolderTrust(file: paths.state.appendingPathComponent("folder-trust.json"), undecided: .restricted)
+        if config.unreadable == nil { trust.seed(config.folders.map { URL(fileURLWithPath: $0) }) }
+        return trust
     }
 
     // MARK: Folders and chats
@@ -388,6 +426,7 @@ package final class HostDaemon {
         sleep(hc, final: true)
         hc.markClosed(at: Date())
         hc.stream.close()
+        edits[hc.id] = nil
         chats.removeAll { $0 === hc }
         // Kept, hidden, so it can be reopened: the last `keptClosed`, and none past a month.
         closedChats.append(hc)
@@ -395,12 +434,30 @@ package final class HostDaemon {
         while let oldest = closedChats.first, closedChats.count > Self.keptClosed || oldest.closedAt < month {
             closedChats.removeFirst()
             oldest.remove()
+            lastWork.forget(chat: oldest.id, cli: oldest.record.provider)
         }
         noteAttention([hc])
         for connection in connections where connection.proven && connection.takesPushes() {
             connection.send(.delta(rev: connection.nextRev(), windows: windows, chats: nil, removed: [hc.id]))
         }
         arsenalNoted(hc)
+    }
+
+    /// A chat's edits, as they end well: its files' folders' last work.
+    private func noteEdits(_ hc: HostChat, _ event: ChatEvent) {
+        var watch = edits[hc.id] ?? EditPaths()
+        let files = watch.edited(event)
+        edits[hc.id] = watch
+        lastWork.note(files, chat: hc.id, cli: hc.record.provider, folder: hc.record.folder)
+    }
+
+    /// A folder's last work as the Mac shows it: its chat's title now (open or kept closed); none
+    /// when that chat is gone.
+    package func lastWorkSeen(_ folder: String) -> LastWorkSeen? {
+        guard let entry = lastWork.entry(folder),
+              let hc = chats.first(where: { $0.id == entry.chat }) ?? closedChats.first(where: { $0.id == entry.chat })
+        else { return nil }
+        return LastWorkSeen(chat: entry.chat, cli: entry.cli, title: hc.title, at: entry.at)
     }
 
     /// Closed chats kept for reopening.
@@ -412,6 +469,7 @@ package final class HostDaemon {
         if chats.contains(where: { $0 === hc }) { close(hc) }
         closedChats.removeAll { $0 === hc }
         hc.remove()
+        lastWork.forget(chat: hc.id, cli: hc.record.provider)
     }
 
     /// A closed chat back among the box's chats (a client's ⇧⌘T, or its History).
@@ -510,6 +568,7 @@ package final class HostDaemon {
             git.touched(hc.record.folder)
             if let ended = attention.turnEnded(hc, turn: turn, outcome: outcome, at: now()) { sendAttention([ended]) }
         }
+        if EditPaths.matters(event) { noteEdits(hc, event) }
         hc.noted(chat)
         arsenalNoted(hc)
         armIdle(hc)
@@ -578,6 +637,9 @@ package final class HostDaemon {
             return
         }
         guard let box = boxTailnet, !choosingTailnet else { return }
+        box.exits.listen { [weak self] how in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ownHelperExited(how) } }
+        }
         choosingTailnet = true
         tailnetChoices += 1
         let mine = tailnetChoices
@@ -697,6 +759,13 @@ package final class HostDaemon {
     private var ownRestartedAt: Date?
     private var ownRestart: DispatchWorkItem?
 
+    /// Kore's own helper ended by itself: journaled with how, and started again as when its listen
+    /// breaks (whichever is heard first; the other finds nothing left to do).
+    package func ownHelperExited(_ how: String) {
+        HostJournal.note("korenet own helper exited", ["how": how])
+        ownTailnetEnded()
+    }
+
     package func ownTailnetEnded(lookedAgain: Bool = false) {
         guard config.netOn, let net, net.tailnet != nil, net.userspace, let kore = koreTailnet else { return }
         // Its listen went with the helper still running (a sign-out there may close it): its own
@@ -792,31 +861,6 @@ package final class HostDaemon {
         on ? startNet() : stopNet()
     }
 
-    /// `kore-host devices logs <code>` asked for a phone's log (it writes `asks/phone-logs-<id>` and
-    /// signals SIGUSR1): each ask is read from that phone's live link and written to
-    /// `phone-logs/<id>.log`, or `phone-logs/<id>.none` when it isn't linked or didn't answer.
-    package func phoneLogAsks() {
-        let asks = paths.state.appendingPathComponent("asks", isDirectory: true)
-        let out = paths.state.appendingPathComponent("phone-logs", isDirectory: true)
-        let files = (try? FileManager.default.contentsOfDirectory(at: asks, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.hasPrefix("phone-logs-") {
-            try? FileManager.default.removeItem(at: file)
-            guard let id = UUID(uuidString: String(file.lastPathComponent.dropFirst("phone-logs-".count))) else { continue }
-            let phone = connections.first { $0.proven && $0.deviceId == id }
-            Task { @MainActor in
-                let text = await phone?.phoneLogs()
-                try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-                let name = id.uuidString.lowercased()
-                if let text {
-                    try? Data(text.utf8).write(to: out.appendingPathComponent(name + ".log"), options: .atomic)
-                    HostJournal.note("phone-logs", ["device": name, "bytes": "\(text.utf8.count)"])
-                } else {
-                    try? Data().write(to: out.appendingPathComponent(name + ".none"))
-                }
-            }
-        }
-    }
-
     /// The CLI changed `config.json`'s `net` (it signals the daemon, SIGHUP): applied now.
     package func reloadNet() {
         config.net = HostConfig.load(paths.config).net
@@ -861,15 +905,19 @@ package final class HostDaemon {
         }
     }
 
-    func welcome(control: GrantControl) -> LinkMessage.Welcome {
+    /// `stale`: a phone at a box no owner Mac has vouched for lately, which only reads (its
+    /// `stale` cap says why).
+    func welcome(control: GrantControl, stale: Bool = false) -> LinkMessage.Welcome {
         readGitHub()
         findCLIs()
         return LinkMessage.Welcome(
             proto: LinkVersion(major: LinkProto.major, minor: LinkProto.boxMinor), epoch: epoch,
-            host: .init(name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn), providers: HostMeta.providers(calls: control == .full, installed: installed),
+            host: .init(
+                name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
+                unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap] + (control != .watch ? ["history", "blob", "diff"] : [])
-                + (control == .full ? ["stream", "live", "pty", "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
+                + (control == .full ? ["stream", "live", "pty", "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
     /// Whether a served folder's window is closed (`window.close`); one with a chat shows anyway.
@@ -1190,6 +1238,12 @@ package final class HostDaemon {
             }
             guard let path = args.path, let added = addFolder(path) else { return fail(.goneFolder, "An absolute path to a folder on the box.") }
             return .init(id: id, ok: true, windowId: Self.windowID(added), folders: folders)
+        case .folderTrust:
+            // The Mac's decision for this folder: its chats' next launches read it.
+            guard control == .full else { return fail(.deniedControl, "Only a Mac with full control decides a folder's trust.") }
+            guard let path = args.path, let on = args.on else { return fail(.invalid, "Name the folder and on or off.") }
+            services.folderTrust?.set(URL(fileURLWithPath: path), on ? .trusted : .restricted)
+            return .init(id: id, ok: true)
         case .authGh:
             guard control == .full else { return fail(.deniedControl, "GitHub's sign-in needs a grant with full control.") }
             return gitHub(id: id, reply: reply)

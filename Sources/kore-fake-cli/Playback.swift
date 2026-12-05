@@ -141,8 +141,28 @@ enum FakeMatch {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// Launch arguments compared without `CompactionPin`'s `--settings` keys (recordings from
+    /// before the pin), the rest of the settings as JSON, its key order aside.
     static func sameArguments(_ recorded: [String], _ live: [String]) -> Bool {
-        recorded == live
+        unpinned(recorded) == unpinned(live)
+    }
+
+    static func unpinned(_ arguments: [String]) -> [String] {
+        var out: [String] = []
+        var index = 0
+        while index < arguments.count {
+            if arguments[index] == "--settings", index + 1 < arguments.count,
+                case .object(var fields)? = try? JSONValue.parse(Data(arguments[index + 1].utf8))
+            {
+                for key in CompactionPin.claudeKeys { fields[key] = nil }
+                if !fields.isEmpty { out += ["--settings", JSONValue.object(fields).compact] }
+                index += 2
+                continue
+            }
+            out.append(arguments[index])
+            index += 1
+        }
+        return out
     }
 }
 

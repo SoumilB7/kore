@@ -584,6 +584,7 @@ struct SectionView: View {
                     .overlay { RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(Theme.accentLine, lineWidth: Stroke.hairline) }
                     .fixedSize()
                     .focused($naming)
+                    .selectsName(section.name, focused: naming)
                     .onSubmit(commitName)
                     .onExitCommand { model.renaming = nil }
                     .onAppear {

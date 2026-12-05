@@ -188,6 +188,7 @@ private struct TerminalNameField: View {
         TextField("Terminal name", text: $panel.nameDraft)
             .fieldWell(focused: focused)
             .focused($focused)
+            .selectsName(panel.entries.first { $0.id == entryID }.map(panel.title(of:)) ?? "", focused: focused)
             .onSubmit { finish(commit: true) }
             .onExitCommand { finish(commit: false) }
             .onChange(of: focused) { _, now in if !now { finish(commit: true, restoreFocus: false) } }

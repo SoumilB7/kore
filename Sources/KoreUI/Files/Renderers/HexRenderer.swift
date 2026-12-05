@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 
 /// A read-only hex view (VS Code's Hex Editor, read-only): offset, 16 bytes in hex and their
@@ -151,18 +152,12 @@ private final class HexPages {
     }
 
     nonisolated private static func read(_ url: URL, page: Int) -> Data? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        try? handle.seek(toOffset: UInt64(page) * UInt64(pageSize))
-        return try? handle.read(upToCount: pageSize) ?? Data()
+        FileBytes.range(url, offset: UInt64(page) * UInt64(pageSize), count: pageSize)
     }
 
     /// Bytes for copying, read directly (a copy is capped, so this stays quick).
     func bytes(_ range: Range<Int64>) -> Data {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return Data() }
-        defer { try? handle.close() }
-        try? handle.seek(toOffset: UInt64(range.lowerBound))
-        return (try? handle.read(upToCount: Int(range.count))) ?? Data()
+        FileBytes.range(url, offset: UInt64(range.lowerBound), count: Int(range.count)) ?? Data()
     }
 }
 

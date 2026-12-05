@@ -82,7 +82,7 @@ extension AgentChannelTests {
     @Suite("send wakes a dormant chat", .serialized)
     struct SendWakeTests {
         /// One past chat of each CLI (and those a test adds) in a Mac window's History, a caller in
-        /// that window at Act unlimited, and the scripted CLI the woken chat runs.
+        /// that window at Workspace, and the scripted CLI the woken chat runs.
         @MainActor
         final class Rig {
             let root: URL
@@ -198,8 +198,9 @@ extension AgentChannelTests {
             #expect(woken.provider.id == "claude" && woken.listedId == Self.login.id && woken.arsenalByAgent)
             #expect(AgentGrants.tier(chat: woken.id.uuidString) == .off)
             let backend = try #require(WakeBackend.made.first { $0.resumed == Self.login.id })
-            #expect(backend.provider == "claude" && backend.sent == ["hello there"])
+            #expect(backend.provider == "claude" && backend.sent == [HelperRule.applied("hello there")])
             #expect(WakeBackend.made.filter { $0.resumed == Self.login.id }.count == 1)
+            // Woken by the caller, it's a chat the caller opened: the ground rule in front.
             // Open now: by its CLI session id (or the start of it) it goes as to any open chat, as before.
             let again = try await rig.send("5e55f00d", "and this")
             #expect(again.ok && again.short == nil && again.message.hasPrefix("Queued"), "\(again)")
@@ -217,7 +218,7 @@ extension AgentChannelTests {
             let woken = try #require(rig.tabs.last)
             #expect(woken.provider.id == "codex" && woken.listedId == Self.thread.id)
             let backend = try #require(WakeBackend.made.first { $0.resumed == Self.thread.id })
-            #expect(backend.provider == "codex" && backend.sent == ["plan the refunds fix"])
+            #expect(backend.provider == "codex" && backend.sent == [HelperRule.applied("plan the refunds fix")])
         }
 
         /// Two sends to the same dormant chat on one line each, before it has opened: it opens once,
@@ -233,7 +234,7 @@ extension AgentChannelTests {
                 // Both in one write: Kore reads them in one go, before the first has opened anything.
                 var data = Data()
                 for (id, text) in [("1", "one"), ("2", "two"), ("3", "three")] {
-                    data += try! JSONSerialization.data(withJSONObject: ["type": "cmd", "id": id, "cmd": "chat.send", "args": ["chat": "login page", "text": text]])
+                    data += try! JSONSerialization.data(withJSONObject: ["type": "cmd", "id": id, "cmd": "chat.send", "args": ["chat": "login page", "text": text, "when": "now"]])
                     data.append(0x0A)
                 }
                 _ = data.withUnsafeBytes { write(client.fd, $0.baseAddress, $0.count) }
@@ -249,7 +250,7 @@ extension AgentChannelTests {
             }
             #expect(rig.tabs.count == 2)
             let backends = WakeBackend.made.filter { $0.resumed == Self.login.id }
-            #expect(backends.count == 1 && backends.first?.sent == ["one", "two", "three"])
+            #expect(backends.count == 1 && backends.first?.sent == ["one", "two", "three"].map(HelperRule.applied))
         }
 
         /// Its CLI doesn't start: the caller is told why, and the message is in the chat's composer.
@@ -356,15 +357,16 @@ extension AgentChannelTests {
             #expect(sent.code != "not_own", "\(sent)")
         }
 
-        /// Act unlimited only, as `chat.open` then `chat.send`; never above the caller's mode.
+        /// Window and up (its window's History), as `chat.open` then `chat.send`; never above the
+        /// caller's mode.
         @Test func tiersAndModesAreChatOpensThenChatSends() async throws {
             let rig = try Rig([Self.login, Self.thread])
             defer { rig.finish() }
-            AgentGrants.set(.own, chat: rig.caller.id.uuidString)
-            let own = try await rig.send("login page", "hello")
-            #expect(!own.ok && own.code == "tier")
+            AgentGrants.set(.watch, chat: rig.caller.id.uuidString)
+            let read = try await rig.send("login page", "hello")
+            #expect(!read.ok && read.code == "tier")
             #expect(rig.tabs.count == 1 && WakeBackend.made.isEmpty)
-            AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
+            AgentGrants.set(.own, chat: rig.caller.id.uuidString)
             // A caller in Plan: a Codex chat's lowest mode does more, so it isn't opened at all…
             rig.caller.setMode("plan", remember: false)
             let codex = try await rig.send("Refunds plan", "hello")

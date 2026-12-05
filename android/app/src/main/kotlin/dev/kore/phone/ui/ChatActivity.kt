@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
 /** One chat: the last entries of its transcript, live, newest at the bottom, with a composer and its cards. */
-class ChatActivity : NodeActivity() {
+class ChatActivity : NodeActivity(), dev.kore.phone.ChatContent {
     private val chatId by lazy { intent.getStringExtra("chat") ?: "" }
     private val transcript by lazy { Transcript(chatId) }
     private lateinit var list: RecyclerView
@@ -380,7 +380,7 @@ class ChatActivity : NodeActivity() {
         barAfter.showWaiting(if (prompt) waiting?.let { w -> Waiting(w.agents, 0).takeIf { it.agents > 0 } } else waiting)
         leadPrompt.visibility = if (prompt) View.VISIBLE else View.GONE
         leadPrompt.needsYou = prompt && chat?.str("state") == "needsYou"
-        val arsenal = arsenalOn(chat?.str("arsenal"))
+        val arsenal = chat?.str("arsenal")
         provider?.let { leadLogo.setImageResource(providerLogo(it)) }
         leadLogo.imageTintList = logoTint(arsenal)?.let { android.content.res.ColorStateList.valueOf(it) }
         leadSpin.tint = workTint(provider, arsenal)

@@ -7,7 +7,7 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A box chat at Auto with Act unlimited stops and closes a box chat told Always allow, as a Mac
+/// A box chat at Auto with Workspace stops and closes a box chat told Always allow, as a Mac
 /// chat does (`TakeAwayReachTests`), while a message stays out of reach (the owner, 2026-11-28).
 extension HostArsenalTests {
     @Test func aBoxChatStopsAndClosesAnAlwaysAllowedOneButDoesNotSend() async throws {

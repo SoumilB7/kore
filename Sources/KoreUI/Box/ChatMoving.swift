@@ -306,7 +306,8 @@ enum ChatMoving {
                 let chat = shown?.1.chat
                 // All of its settings go with it, its draft too.
                 let title = chat?.title ?? moved.title
-                let carried = chat.map { ChatSettings(of: $0, draft: true) } ?? ChatPasting.kept(provider: moved.provider, session: moved.session, folder: moved.macFolder)
+                let carried: ChatSettings
+                if let chat { carried = ChatSettings(of: chat, draft: true) } else { carried = await ChatPasting.kept(provider: moved.provider, session: moved.session, folder: moved.macFolder) }
                 if let (window, tab) = shown {
                     chat?.stop()
                     window.close(tab, remember: false)

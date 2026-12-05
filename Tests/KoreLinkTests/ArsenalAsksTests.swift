@@ -3,7 +3,7 @@ import Testing
 
 @testable import KoreLink
 
-/// Chat to chat's rules (the owner, 2026-11-17): both chats at Act unlimited, never itself, one
+/// Chat to chat's rules (the owner, 2026-11-17): both chats at Workspace, never itself, one
 /// hop (a chat answering an ask asks no one), 20 asks and 50 fetches an hour, an ask ends after 30
 /// minutes, and only the chat asked answers, once. The clock is the test's.
 @MainActor
@@ -18,11 +18,15 @@ struct ArsenalAsksTests {
         return (asks, clock)
     }
 
-    @Test func bothAtActUnlimitedNeverItself() {
+    @Test func bothAtWindowNeverItself() {
         let (asks, _) = asks()
         #expect(asks.askRefusal(asker: "a", target: "a", targetName: "A", targetTier: .drive) == "a chat doesn't ask itself")
-        #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-3", targetTier: .own) == "Kore-3 isn't Act unlimited")
-        #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-3", targetTier: .off) == "Kore-3 isn't Act unlimited")
+        #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-3", targetTier: .watch) == "Kore-3 isn't at Window or above")
+        #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-3", targetTier: .own) == nil)
+        // Another window's chat: Workspace.
+        #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-3", targetTier: .own, sameWindow: false) == "Kore-3 isn't at Workspace or above")
+        #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-3", targetTier: .drive, sameWindow: false) == nil)
+        #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-3", targetTier: .off) == "Kore-3 isn't at Window or above")
         #expect(asks.askRefusal(asker: "a", target: "b", targetName: "Kore-2", targetTier: .drive) == nil)
     }
 

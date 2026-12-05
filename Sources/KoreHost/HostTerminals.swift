@@ -49,6 +49,9 @@ final class HostTerminals {
         pty.onExit = { [weak self] pty in self?.exited(pty) }
         pty.onRan = { [weak self] folder in self?.ran?(folder) }
         ptys[id] = pty
+        // The box's guard's root: a command run in this terminal is this terminal's.
+        GuardRoots.shared.register(pty.pid, start: GuardHere.start(pty.pid), owner: .terminal(id))
+        HostResourceGuard.current?.track()
         pty.attach(client, after: 0)
         HostJournal.note("pty open", ["grant": grant, "pty": id, "shell": pty.shellName])
         return PtyResult(id: ask.id, ok: true, ptyId: id, shell: pty.shellName)
@@ -122,9 +125,16 @@ final class HostTerminals {
 
     /// Kept while no client shows it, so its end is shown on the next attach; dropped then.
     private func exited(_ pty: HostPty) {
+        GuardRoots.shared.ended(pty.pid)
         HostJournal.note("pty exit", ["grant": pty.grant, "pty": pty.id, "code": "\(pty.exitCode ?? -1)"])
         if pty.client != nil { ptys[pty.id] = nil }
     }
+
+    /// The open terminals (the box's guard's owners).
+    var ids: [String] { ptys.values.filter { $0.exitCode == nil }.map(\.id) }
+
+    /// The box's guard's line in a terminal: yellow, on a line of its own.
+    func showGuardLine(_ id: String, _ line: String) { ptys[id]?.showGuardLine(line) }
 
     /// Ptys held now, and those hung up but not yet reaped (tests).
     var count: Int { ptys.count }
@@ -180,7 +190,7 @@ final class HostPty {
     var grant: String
     let cwd: String
     let shellName: String
-    private let pid: pid_t
+    let pid: pid_t
     private var fd: Int32
     /// The terminal's descriptor as it was made (device, inode): a number that no longer is it
     /// (closed by something else and given to another file) is never read, which could take
@@ -301,7 +311,7 @@ final class HostPty {
         while !unwritten.isEmpty, fd >= 0 {
             let done = unwritten.withUnsafeBytes { raw in sysWrite(fd, raw.baseAddress!, raw.count) }
             if done > 0 {
-                unwritten.removeFirst(done)
+                unwritten.dropFront(done)
                 continue
             }
             if done < 0, errno == EINTR { continue }
@@ -383,13 +393,22 @@ final class HostPty {
         schedule()
     }
 
+    /// Lines the box's guard showed here (tests).
+    private(set) var guardLines: [String] = []
+
+    func showGuardLine(_ line: String) {
+        guardLines.append(line)
+        keep(Array("\r\n\u{1B}[33m\(line)\u{1B}[0m\r\n".utf8)[...])
+        if client != nil { schedule() }
+    }
+
     private func keep(_ bytes: ArraySlice<UInt8>) {
         ring.append(contentsOf: bytes)
         written += Int64(bytes.count)
         // Trimmed a slice at a time, not per read.
         if ring.count > PtyWire.scrollback + 64 * 1024 {
             let drop = ring.count - PtyWire.scrollback
-            ring.removeFirst(drop)
+            ring.dropFront(drop)
             kept += Int64(drop)
         }
     }

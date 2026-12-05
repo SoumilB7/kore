@@ -39,6 +39,48 @@ struct FilesCopyTests {
         func finish() { try? FileManager.default.removeItem(atPath: root) }
     }
 
+    /// Audit L3: a file swapped for a link (to the secret, or through a linked folder) or a FIFO
+    /// after the copy looked at it is opened beneath its folder, never followed: refused, unread.
+    @Test func aFileSwappedAfterItWasLookedAtIsNeverFollowed() throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        let run = CopyRun()
+        try FileManager.default.createSymbolicLink(atPath: rig.work + "/swapped.txt", withDestinationPath: rig.outside + "/key.txt")
+        #expect(mkfifo(rig.work + "/pipe.txt", 0o600) == 0)
+        for (names, to) in [(["swapped.txt"], "/one"), (["escape", "key.txt"], "/two"), (["pipe.txt"], "/three")] {
+            #expect(!HostFiles.copyFile(rig.work, names, rig.other + to, run: run))
+            #expect(rig.text(rig.other + to) == nil || rig.text(rig.other + to) == "")
+        }
+        // A plain file still copies.
+        #expect(HostFiles.copyFile(rig.work, ["src", "a.swift"], rig.other + "/four", run: run))
+        #expect(rig.text(rig.other + "/four") == "let a = 1\n")
+    }
+
+    /// Audit L3b (`poc/l3b`): a folder above the copied one swapped for a link to outside while
+    /// the copy runs (here, after its first file). Every file is opened from the served folder
+    /// itself, a name at a time, so the rest is refused, never read from outside.
+    @Test func aFolderAboveTheSourceSwappedForALinkIsNeverFollowed() throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        let manager = FileManager.default
+        for (folder, text) in [(rig.work + "/a/b", "served file\n"), (rig.outside + "/b", "OUTSIDE-SECRET\n")] {
+            try manager.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            for name in ["one", "two"] { try Data(text.utf8).write(to: URL(fileURLWithPath: folder + "/" + name)) }
+        }
+        let (work, outside) = (rig.work, rig.outside)
+        let run = CopyRun { _, _ in
+            let manager = FileManager.default
+            guard (try? manager.destinationOfSymbolicLink(atPath: work + "/a")) == nil else { return }
+            try? manager.moveItem(atPath: work + "/a", toPath: outside + "/a-old")
+            try? manager.createSymbolicLink(atPath: work + "/a", withDestinationPath: outside)
+        }
+        let copied = rig.files.copy(id: "1", from: rig.work + "/a/b", to: rig.other + "/b", run: run)
+        #expect(try manager.destinationOfSymbolicLink(atPath: rig.work + "/a") == rig.outside)
+        #expect(!copied.ok)
+        let landed = (manager.enumerator(atPath: rig.other)?.allObjects as? [String]) ?? []
+        #expect(!landed.contains { rig.text(rig.other + "/" + $0) == "OUTSIDE-SECRET\n" })
+    }
+
     @Test func aFolderCopiesWholeLinksAsLinksAndCountsTheSame() throws {
         let rig = try Rig()
         defer { rig.finish() }

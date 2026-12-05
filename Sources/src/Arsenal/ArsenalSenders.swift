@@ -31,10 +31,16 @@ extension Chat {
     /// run kept goes with it, so the same messages keep their senders across it.
     private func loadArsenalRecord() {
         guard let key = arsenalRecordKey, key != arsenalRecordRead else { return }
+        let old = arsenalRecordRead
         arsenalRecordRead = key
         let mine = arsenalRecordKept
         arsenalRecordKept = mine.merged(over: ArsenalRecords.read(key) ?? ArsenalRecord())
         if !mine.isEmpty { ArsenalRecords.write(arsenalRecordKept, key: key) }
+        // Kore's queue went with it: the old key's record holds it no more, so nothing goes twice.
+        if let old, !mine.queue.isEmpty, var left = ArsenalRecords.read(old), !left.queue.isEmpty {
+            left.queue = []
+            ArsenalRecords.write(left, key: old)
+        }
     }
 
     func changeArsenalRecord(_ change: (inout ArsenalRecord) -> Bool) {
@@ -46,7 +52,7 @@ extension Chat {
     /// This chat as a message's sender, now.
     package var asSender: MessageSender {
         MessageSender(
-            kind: .chat, key: arsenalSenderKey, name: Self.senderName(title), short: String(id.uuidString.prefix(8)).lowercased(),
+            kind: .chat, key: arsenalSenderKey, name: Self.senderName(title), short: shortID,
             device: Self.boxAlias(self))
     }
 
@@ -235,13 +241,17 @@ extension Chat {
         guard !reports.isEmpty, arsenalIdle else { return }
         let text = MessageSender.wakeText(reports)
         let id = UUID().uuidString.lowercased()
-        let (kept, keptKey) = (arsenalReportTo, arsenalRecordKept.reportTo)
+        let (kept, keptKey, reported) = (arsenalReportTo, arsenalRecordKept.reportTo, arsenalReported)
         changeArsenalRecord { record in
             record.pending = []
             return true
         }
         bindSender(.wake(reports), to: id, text: text, startsTurn: true)
-        if !sendFromLink(text, giveBack: false, id: id) {
+        if sendFromLink(text, giveBack: false, id: id) {
+            // Its turn is this chat's own: it may owe its last sender one more report.
+            arsenalWakeTurnDue = true
+            arsenalWakeID = id
+        } else {
             changeArsenalRecord { record in
                 record.pending = reports + record.pending
                 record.messages.removeAll { $0.ids.contains(id) }
@@ -250,6 +260,7 @@ extension Chat {
         }
         arsenalReportTo = kept
         keepReportTo(keptKey)
+        arsenalReported = reported
     }
 
     /// After each event: a chat that has just gone idle with reports waiting is woken for them.

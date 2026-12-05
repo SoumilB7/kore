@@ -137,7 +137,7 @@ struct ChatOpsTests {
         #expect(try await apply(rig, .chatSetArsenal, ControlArgs(chatId: hc.id, tier: "drive"), .act).code == .deniedControl)
         #expect(try await apply(rig, .chatSetArsenal, ControlArgs(chatId: hc.id, tier: "drive"), .full).ok)
         #expect(hc.arsenal == "drive")
-        // Act device: this box takes it and says so; an older one is told Act unlimited.
+        // Device: this box takes it and says so; an older one is told Workspace.
         #expect(try await apply(rig, .chatSetArsenal, ControlArgs(chatId: hc.id, tier: "device"), .full).ok)
         #expect(hc.arsenal == "device" && HostMeta.meta(hc).arsenal == "device")
         #expect(rig.host.welcome(control: .full).caps.contains(BoxTools.deviceCap))

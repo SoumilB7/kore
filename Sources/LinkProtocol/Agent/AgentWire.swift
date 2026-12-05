@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 
 /// The agent channel's messages (`z-docs/agent-protocol.md`): one JSON object per line, each way.
@@ -50,44 +51,56 @@ package struct AgentCommand: Sendable, Equatable {
     package static let model = Self(name: "chat.model", tier: .own)
     package static let effort = Self(name: "chat.effort", tier: .own)
     package static let fast = Self(name: "chat.fast", tier: .own)
+    /// "Allow commands in Plan" on or off: on ranks like Auto (`Chat.arsenalPlanAllow`).
+    package static let planAllow = Self(name: "chat.planallow", tier: .own)
     package static let mode = Self(name: "chat.mode", tier: .own)
     package static let compact = Self(name: "chat.compact", tier: .own)
     /// Its auto-compact point, as the context wheel sets it: 50, 60, 70, 80, 90 or off.
     package static let autoCompact = Self(name: "chat.autocompact", tier: .own)
     /// A chat's one reminder, set or cleared: the caller's own at any tier (Off too, `atOff`);
-    /// another it drives with Act unlimited, on another device with Act device (`remindable`).
+    /// another it drives (Window in its window, Workspace in any), on another device with Device
+    /// (`remindable`).
     package static let remind = Self(name: "chat.remind", tier: .watch)
     package static let unremind = Self(name: "chat.unremind", tier: .watch)
 
-    // Drive: the caller's window, at or below its own mode. Own's changes reach those chats too.
-    package static let new = Self(name: "chat.new", tier: .drive)
+    // Window (`own`) and up (the owner, 2026-12-04): chats at or below the caller's mode, in its
+    // window at Window, in any window at Workspace (`drive`); Device (`device`) adds what crosses
+    // devices (a file, a reminder, an archive, another folder's window). Its changes (model, mode,
+    // …) reach the same chats.
+    package static let new = Self(name: "chat.new", tier: .own)
     /// A fork of a chat it reaches, in a tab of its own: a new chat for the limits.
-    package static let fork = Self(name: "chat.fork", tier: .drive)
-    package static let send = Self(name: "chat.send", tier: .drive)
-    package static let stop = Self(name: "chat.stop", tier: .drive)
-    package static let showTab = Self(name: "tab.show", tier: .drive)
-    package static let answer = Self(name: "cards.answer", tier: .drive)
+    package static let fork = Self(name: "chat.fork", tier: .own)
+    package static let send = Self(name: "chat.send", tier: .own)
+    package static let stop = Self(name: "chat.stop", tier: .own)
+    package static let showTab = Self(name: "tab.show", tier: .own)
+    package static let answer = Self(name: "cards.answer", tier: .own)
     /// A past chat opened as History opens it: a new chat for the limits.
-    package static let open = Self(name: "chat.open", tier: .drive)
+    package static let open = Self(name: "chat.open", tier: .own)
     /// A chat closed as its tab's close closes it, named by its id only.
-    package static let close = Self(name: "chat.close", tier: .drive)
+    package static let close = Self(name: "chat.close", tier: .own)
     /// A chat archived (its tab closed first, when open) and put back in History, named by its id
-    /// only (the owner via Kore-main, 2026-12-01). Act limited: this chat and the tabs it opened;
-    /// Act unlimited: any chat at or below its mode (`AgentChannel.archiveChat`).
+    /// only (the owner via Kore-main, 2026-12-01): any chat at or below its mode, in its window
+    /// at Window, in any at Workspace (`AgentChannel.archiveChat`).
     package static let archive = Self(name: "chat.archive", tier: .own)
     package static let unarchive = Self(name: "chat.unarchive", tier: .own)
-    /// Chat to chat (the owner, 2026-11-17): a question to another Act unlimited chat, queued as its
-    /// next message; that chat's answer to one; a file from another open folder into the inbox.
-    package static let ask = Self(name: "chat.ask", tier: .drive)
-    package static let reply = Self(name: "chat.reply", tier: .drive)
-    package static let fetch = Self(name: "file.fetch", tier: .drive)
-    /// The caller's window's tabs and groups arranged: layout only, so Act limited's
+    /// A whole window closed (the owner via Kore-main, for 0.3.12), named by its name or folder:
+    /// Window and Workspace one all of whose tabs the caller opened (or none), Device any,
+    /// a box's too; refused while anything in it would be lost; never the caller's own or the last
+    /// (`AgentChannel.closeWindow`).
+    package static let closeWindow = Self(name: "window.close", tier: .own)
+    /// Chat to chat (the owner, 2026-11-17): a question to another chat at Window or above in its
+    /// window (Workspace for another window's), queued as its next message; that chat's answer to
+    /// one; a file from an open folder into the inbox (Window: its window's folder).
+    package static let ask = Self(name: "chat.ask", tier: .own)
+    package static let reply = Self(name: "chat.reply", tier: .own)
+    package static let fetch = Self(name: "file.fetch", tier: .own)
+    /// The caller's window's tabs and groups arranged: layout only, so Window's
     /// (the owner via Kore-main, 2026-11-24).
     package static let arrange = Self(name: "tabs.arrange", tier: .own)
 
     package static let all: [Self] = [
-        whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, reminders, options, rename, model, effort, fast, mode, compact,
-        autoCompact, remind, unremind, arrange, archive, unarchive, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
+        whoami, caps, chats, show, read, follow, unfollow, cards, history, wait, reminders, options, rename, model, effort, fast, planAllow, mode, compact,
+        autoCompact, remind, unremind, arrange, archive, unarchive, closeWindow, new, fork, send, stop, showTab, answer, open, close, ask, reply, fetch,
     ]
 
     /// Why `tier` may not run `name`; nil when it may.
@@ -150,15 +163,15 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     /// Rows to read (`tx.read`, `tx.follow`), and the row to read back from.
     package var last: Int?
     package var before: String?
-    /// `history.list` and `chat.open`: the folder asked for: the caller's own chat's, or with Act
-    /// unlimited any folder a Kore window on this Mac has open. `chat.new`: another folder's
-    /// window, opened if none is (Act device).
+    /// `history.list` and `chat.open`: the folder asked for: the caller's own chat's, or with Workspace
+    /// any folder a Kore window on this Mac has open. `chat.new`: another folder's
+    /// window, opened if none is (Device).
     package var folder: String?
     package var query: String?
     package var archived: Bool?
     package var offset: Int?
     /// Own's: what to set (`chat.rename`'s name, `chat.model`'s model, `chat.effort`'s level,
-    /// `chat.mode`'s mode), and `chat.fast` on or off.
+    /// `chat.mode`'s mode), and `chat.fast` and `chat.planallow` on or off.
     package var to: String?
     package var on: Bool?
     /// `chat.autocompact`: the point, "50" to "90" or "off".
@@ -174,7 +187,7 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var deny: Bool?
     /// `cards.answer`: a permission card allowed once (a caller at Auto or above).
     package var allow: Bool?
-    /// `cards.answer`: Always allow on an Auto-asks card (a caller at Auto or above, Act unlimited).
+    /// `cards.answer`: Always allow on an Auto-asks card (a caller at Auto or above, Workspace).
     package var always: Bool?
     /// `chat.fork`: the user message to fork from (its row id, or its text or a part only it
     /// has); none forks at the end. `chat.wait`: seconds to wait, 300 at most.
@@ -194,7 +207,7 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     /// Tab groups and the strip (the owner via Kore-main, 2026-11-24): `chat.new`, `chat.open` and
     /// `chat.fork`'s group for the tab; `tabs.arrange`'s tabs, group, place (`to`), fold, name, end
     /// of the group, tab shown, and whether the user asked for a change to their own group.
-    /// `chats.list`: one window only.
+    /// `chats.list`: one window only; `window.close`: the window closed.
     package var group: String?
     package var tabs: [String]?
     package var fold: Bool?
@@ -205,6 +218,9 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var window: String?
     /// `chat.send` and `chat.new`: false, no report back once that chat's work on the message ends.
     package var report: Bool?
+    /// `chat.send` and `chat.ask`: "now" (to the chat's CLI at once) or "queue" (the default: Kore
+    /// holds it until that chat's work ends).
+    package var when: String?
     /// `chat.remind`: when, as a span from now ("45m", "2h") or (`at`) a clock or ISO time; its note.
     package var after: String?
     package var note: String?
@@ -592,9 +608,12 @@ package struct AgentSession: Encodable, Sendable {
     package var archived: Bool
     /// Open in a tab now.
     package var open: Bool
+    /// Its short id, its own among the folder's History (`ShortID`): what `kore open` takes.
+    package var short: String
 
-    package init(id: String, provider: String, title: String, updated: String, archived: Bool, open: Bool) {
+    package init(id: String, provider: String, title: String, updated: String, archived: Bool, open: Bool, short: String? = nil) {
         self.id = id
+        self.short = short ?? ShortID.of(id)
         self.provider = provider
         self.title = title
         self.updated = updated

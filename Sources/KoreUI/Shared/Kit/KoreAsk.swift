@@ -28,6 +28,8 @@ struct AskQuestion {
     var field: String?
     var fieldPrompt = ""
     var tick: String?
+    /// The exact command it would run, in a mono well under the detail (Install Jupyter).
+    var command: String? = nil
     /// Its name in logs and storylines ("trash", "rename-chat").
     var key: String
     /// Answers picked from rows above the field (a reminder's "15 min"…): answer
@@ -77,6 +79,8 @@ package final class KoreAsk {
     package static let shared = KoreAsk()
 
     private(set) var question: AskQuestion?
+    /// The question up now, as a storyline reads it.
+    package var storyQuestion: (title: String, detail: String?)? { question.map { ($0.title, $0.detail) } }
     package var text = ""
     package var note = ""
     package var ticked = false
@@ -286,7 +290,7 @@ package final class KoreAsk {
     private static func alert(_ question: AskQuestion) -> AskAnswer {
         let alert = NSAlert()
         alert.messageText = question.title
-        alert.informativeText = question.detail ?? ""
+        alert.informativeText = [question.detail, question.command].compactMap { $0 }.joined(separator: "\n\n")
         // The preferred answer first (Return), the rest after it.
         let order = [question.preferred] + question.choices.indices.filter { $0 != question.preferred }
         for index in order {
@@ -420,6 +424,18 @@ private struct AskOverlay: View {
                     .foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let command = question.command {
+                Text(command)
+                    .font(TextStyle.code)
+                    .foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Space.lg)
+                    .padding(.vertical, Space.sm)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.chip))
+                    .storyID(StoryID(.ask, "command"))
+            }
             if !question.picks.isEmpty {
                 picks(question)
             }
@@ -431,6 +447,7 @@ private struct AskOverlay: View {
                           prompt: Text(question.fieldPrompt).foregroundStyle(Theme.tertiary))
                     .focused($fieldFocused)
                     .fieldWell(focused: fieldFocused)
+                    .selectsName(question.field ?? "", focused: fieldFocused)
                     .onAppear { fieldFocused = true }
                     .accessibilityLabel(Text(question.fieldPrompt))
                     .storyID(StoryID.Ask.field)

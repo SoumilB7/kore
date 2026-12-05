@@ -3,7 +3,7 @@ import KoreLink
 import KoreUI
 import src
 
-/// Act unlimited on another chat's mode and commands, at the caller's level (the owner,
+/// Workspace on another chat's mode and commands, at the caller's level (the owner,
 /// 2026-11-15): it moves another chat up or down to any mode that leaves it no freer than itself
 /// (a chat in Edit automatically can't put another in Auto), and allows another's permission card
 /// once only from Auto or above. Plans, Always allow (but an Auto-asks card's) and sign-ins stay the user's.
@@ -43,8 +43,8 @@ final class ArsenalLevel: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
         ] + (codex ? [user("a", "fullAccess")] : [user("a", "acceptEdits")]) + [
-            Do("a at Act unlimited") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
-            Expect("a at Act unlimited") { story in try AgentCast.of(story).chat("a").arsenal == .drive },
+            Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
+            Expect("a at Workspace") { story in try AgentCast.of(story).chat("a").arsenal == .drive },
             CastChat("b"), SendTo("b", "hello"), TurnsDone("b", 1),
         ] + (codex ? [
             // A caller in Full access: any of b's modes, up and down.

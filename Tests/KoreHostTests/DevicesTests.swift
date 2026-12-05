@@ -99,7 +99,8 @@ struct DevicesTests {
         let code = DeviceRecord.code(mac.device!)
         #expect(code.count == 9 && code.split(separator: " ").count == 2)
         let allowed = try store.allow(code.uppercased().replacingOccurrences(of: " ", with: "-"), at: t0)
-        #expect(allowed.kind == .mac && allowed.owner && allowed.abilities.allows(.run) && allowed.nodeKeys == ["nk:mac"])
+        // An owner Mac only with `--owner` (LinkSecurityTests): a code alone allows a Mac, not an owner.
+        #expect(allowed.kind == .mac && !allowed.owner && allowed.abilities.allows(.run) && allowed.nodeKeys == ["nk:mac"])
         let phoneRecord = try store.allow(phone.device!.uuidString, at: t0)
         #expect(!phoneRecord.owner && phoneRecord.abilities == [.read, .ask])
         #expect(throws: DeviceStore.StoreError.noKey("pixel")) { try store.allow(keyless.device!.uuidString, at: t0) }

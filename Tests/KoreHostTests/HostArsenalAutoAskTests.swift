@@ -8,8 +8,8 @@ import Testing
 @testable import src
 
 /// A box chat's Arsenal on another box chat's "Auto asks" card, answered on the box as a Mac chat's
-/// is (the owner, 2026-11-21): run once or Always allowed from Auto with Act unlimited or Act
-/// device, never a critical removal, and below Act unlimited `kore_answer` isn't the chat's.
+/// is (the owner, 2026-11-21): run once or Always allowed from Auto with Window or above,
+/// never a critical removal, and below Window `kore_answer` isn't the chat's.
 extension HostArsenalTests {
     func autoAsk(_ id: String, _ command: String, rule: String? = nil, folder: String) -> Approval {
         var card = Approval(id: id, title: "Auto asks: \(command) (Kore asks you first.)", detail: nil, body: nil, canAlwaysAllow: rule != nil, questions: [])
@@ -38,20 +38,20 @@ extension HostArsenalTests {
         func pending() -> [String] { theirs.approvals.pending.map(\.id) }
 
         theirs.approvals.apply(.approvalRequested(autoAsk("r-sudo", "sudo reboot", folder: folder)))
-        // Below Act unlimited: kore_answer isn't this chat's at all.
-        rig.host.arsenalSaid("own", hc)
+        // Below Window: kore_answer isn't this chat's at all.
+        rig.host.arsenalSaid("watch", hc)
         mine.setMode("auto", remember: false)
-        let own = await answer("r-sudo")
-        #expect(!own.ok && own.text.contains("Act unlimited"), "\(own.text)")
+        let read = await answer("r-sudo")
+        #expect(!read.ok && read.text.contains("Window"), "\(read.text)")
         // Below Auto: refused.
-        rig.host.arsenalSaid("drive", hc)
+        rig.host.arsenalSaid("own", hc)
         mine.setMode("acceptEdits", remember: false)
         let edits = await answer("r-sudo")
         #expect(!edits.ok && edits.text.contains("Only a chat at Auto or above runs a command Auto asks about"), "\(edits.text)")
         #expect(pending() == ["r-sudo"])
         mine.setMode("auto", remember: false)
 
-        // A critical removal, even at Act device, run once or always.
+        // A critical removal, even at Device, run once or always.
         rig.host.arsenalSaid("device", hc)
         theirs.approvals.apply(.approvalRequested(autoAsk("r-rm", "rm -rf ~", folder: folder)))
         for key in ["allow", "always"] {
@@ -59,8 +59,8 @@ extension HostArsenalTests {
             #expect(!rm.ok && rm.text.contains("it removes the working folder or one above it, a home folder or a system path"), "\(key): \(rm.text)")
         }
 
-        // Run once at Act unlimited, then at Act device.
-        for (tier, id) in [("drive", "r-sudo"), ("device", "r-sudo2")] {
+        // Run once at Window, Workspace and Device.
+        for (tier, id) in [("own", "r-sudo"), ("drive", "r-sudo2"), ("device", "r-sudo3")] {
             rig.host.arsenalSaid(tier, hc)
             if id != "r-sudo" { theirs.approvals.apply(.approvalRequested(autoAsk(id, "sudo reboot", folder: folder))) }
             let ran = await answer(id)

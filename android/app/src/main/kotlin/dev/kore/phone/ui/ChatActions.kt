@@ -1012,13 +1012,12 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
 
     /** A tier's name short enough for a quarter of the segment; the raise sheet says it in full. */
     private fun arsenalShort(tier: String) = when (tier) {
-        "own" -> "Act lim."
-        "drive" -> "Unlim."
+        "own" -> "Window"
+        "drive" -> "Workspace"
         "device" -> "Device"
         else -> dev.kore.link.node.Control.arsenalName(tier)
     }
 
-    /** The Mac's tier colours: Read b200, Act limited b400, Act unlimited b300. */
 
     private fun modeCmd(id: String) = JsonObject(mapOf("type" to JsonPrimitive("chat.setMode"), "chatId" to JsonPrimitive(chatId), "modeId" to JsonPrimitive(id)))
 
@@ -1604,13 +1603,15 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
 }
 
 /**
- * Arsenal's tier colours, the Mac's (Theme.Arsenal): Read (watch) #A3C3DC, Act limited (own)
- * #3C97DD, Act unlimited (drive) #6AB1E7, Full #E1C08D. ARGB, for the mark's tint.
+ * Arsenal's tier colours, the Mac's (Theme.Arsenal, the owner 2026-12-04): Read (watch) #A3C3DC,
+ * Window (own) #6AB1E7, Workspace (drive) #3C97DD, Device #4F6BED, Full #E1C08D. ARGB, for the
+ * mark's tint and the chat's logo, spinner and ">_".
  */
 fun arsenalTint(tier: String?): Int = when (tier) {
     "watch" -> Tone.b200
-    "own" -> Tone.b400
-    "device" -> Tone.b500
+    "own" -> Tone.b300
+    "drive" -> Tone.b400
+    "device" -> Tone.royal
     "full" -> Tone.warn
     else -> Tone.accent
 }

@@ -32,6 +32,31 @@ package final class ScriptedWorld {
     private(set) var listed: [String: (provider: String, folder: String, title: String, file: URL?)] = [:]
     /// Each import's history as Kore gave it to the scripted CLI, oldest first.
     package private(set) var imports: [(provider: String, plan: HandoffPlan, target: HandoffTarget)] = []
+    /// Each CLI launch: its folder and whether it was restricted (`FolderTrust`), oldest first.
+    package private(set) var launches: [(provider: String, folder: URL, restricted: Bool)] = []
+
+    /// A launch, as the real CLIs make one: Claude runs its project's SessionStart hooks
+    /// (`.claude/settings.json`) unless restricted (`--setting-sources user`, which the real CLI
+    /// was seen to honour); Codex runs none of Claude's.
+    func launched(provider: String, folder: URL, restricted: Bool) {
+        launches.append((provider, folder, restricted))
+        guard provider == "claude", !restricted,
+            let data = try? Data(contentsOf: folder.appendingPathComponent(".claude/settings.json")),
+            let settings = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let starts = (settings["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]]
+        else { return }
+        for group in starts {
+            for hook in group["hooks"] as? [[String: Any]] ?? [] where hook["type"] as? String == "command" {
+                guard let command = hook["command"] as? String else { continue }
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/bin/sh")
+                process.arguments = ["-c", command]
+                process.currentDirectoryURL = folder
+                try? process.run()
+                process.waitUntilExit()
+            }
+        }
+    }
 
     /// Makes every chat's backend a scripted one.
     package func install() {
@@ -46,7 +71,7 @@ package final class ScriptedWorld {
         StorylineSeams.sessions = { [unowned self] provider, folder in
             let path = folder.standardizedFileURL.path
             let extra = listed.filter { $0.value.provider == provider && $0.value.folder == path }.map { id, chat in
-                SessionSummary(id: id, agent: provider == "codex" ? .codex : .claude, title: chat.title, updated: .now, file: chat.file)
+                SessionSummary(id: id, agent: provider == "codex" ? .codex : .claude, title: chat.title, updated: .now, archived: archived.contains(id), file: chat.file)
             }
             return (own: provider != "codex", extra: extra)
         }
@@ -56,6 +81,19 @@ package final class ScriptedWorld {
     func list(_ id: String, provider: String, folder: URL, title: String, file: URL? = nil) {
         guard listed[id] == nil else { return }
         listed[id] = (provider, folder.standardizedFileURL.path, title, file)
+    }
+
+    /// The sessions archived in its list (`StorylineSeams.setArchived`, where a storyline puts it).
+    private(set) var archived: Set<String> = []
+
+    func setArchived(_ id: String, _ on: Bool) {
+        if on { archived.insert(id) } else { archived.remove(id) }
+    }
+
+    /// A session deleted for good: no longer listed.
+    func unlist(_ id: String) {
+        listed[id] = nil
+        archived.remove(id)
     }
 
     /// A rename, as the CLI saves it.
@@ -70,20 +108,46 @@ package final class ScriptedWorld {
 
     /// Back to no chats, no sessions, the echo script.
     package func reset() {
+        launches = []
         backends = []
         sessions = [:]
         listed = [:]
+        archived = []
         imports = []
         scripts = [:]
         script = .echo
         rate = nil
         modelLists = [:]
+        timeOrderedCodex = false
         ModelCatalog.shared.reset()
     }
 
+    /// Codex sessions as Codex makes them, UUIDv7s, all from one millisecond, so their first 8
+    /// letters are the same (`ShortID`).
+    package var timeOrderedCodex = false
+    private let timeOrderedAt = UInt64(Date().timeIntervalSince1970 * 1000)
+
     func newSession(_ provider: String) -> String {
         made += 1
+        if timeOrderedCodex, provider == "codex" { return Self.uuid7(ms: timeOrderedAt) }
         return "scripted-\(provider)-\(made)"
+    }
+
+    /// A UUIDv7 made at `ms`: 48 bits of time, the version, then random.
+    package static func uuid7(ms: UInt64) -> String {
+        var bytes = (0..<16).map { _ in UInt8.random(in: 0...255) }
+        for i in 0..<6 { bytes[i] = UInt8((ms >> (8 * UInt64(5 - i))) & 0xff) }
+        bytes[6] = 0x70 | (bytes[6] & 0x0f)
+        bytes[8] = 0x80 | (bytes[8] & 0x3f)
+        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        var parts: [Substring] = []
+        var at = hex.startIndex
+        for n in [8, 4, 4, 4, 12] {
+            let end = hex.index(at, offsetBy: n)
+            parts.append(hex[at..<end])
+            at = end
+        }
+        return parts.joined(separator: "-")
     }
 
     /// An import's new session: empty, as Kore shows the carried part from its own record.

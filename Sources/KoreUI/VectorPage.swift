@@ -1,4 +1,5 @@
 import AppKit
+import KoreCore
 import SwiftUI
 import WebKit
 
@@ -74,6 +75,7 @@ import WebKit
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.mediaTypesRequiringUserActionForPlayback = .all
+        // The offline rules before anything loads: waited for below when not compiled yet.
         if let rules = OfflineRules.compiled { configuration.userContentController.add(rules) }
         let view = VectorWebView(frame: .zero, configuration: configuration)
         view.page = self
@@ -93,8 +95,11 @@ import WebKit
     private func load(into view: VectorWebView) {
         let (url, known) = (url, data)
         Task { [weak self, weak view] in
+            let ruled = OfflineRules.compiled != nil
             let page = await Task.detached(priority: .userInitiated) { Self.page(url: url, data: known) }.value
+            let rules = ruled ? nil : await OfflineRules.shared()
             guard let self, let view, view === self.view else { return }
+            if let rules { view.configuration.userContentController.add(rules) }
             guard let page else {
                 UILog.event("svg-unreadable", ["id": self.id])
                 return
@@ -118,7 +123,7 @@ import WebKit
 
     /// The page: the SVG as an image, from its own bytes, contained in the view.
     private nonisolated static func page(url: URL, data: Data?) -> (data: Data, size: CGSize?, html: String)? {
-        guard let data = data ?? (try? Data(contentsOf: url)) else { return nil }
+        guard let data = data ?? FileBytes.read(url, cap: Limit.renderBytes) else { return nil }
         let size = SVGFile.ownSize(data)
         let html = """
             <!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}\

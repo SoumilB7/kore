@@ -19,10 +19,11 @@ public struct CodexHandoffWriter: HandoffWriter {
     public func window(model: String?) -> Int { HandoffBudget.codexWindow(model: model) }
 
     public func write(_ plan: HandoffPlan, into target: HandoffTarget) async throws -> HandoffWritten {
-        let options = CodexSession.Options(
+        var options = CodexSession.Options(
             cwd: target.folder, model: target.model, effort: target.effort,
             permissions: CodexSession.Permissions(rawValue: target.mode) ?? .askForApproval, plan: target.planMode,
             developerInstructions: target.instructions.flatMap(HandoffWriters.instructionText))
+        options.untrusted = target.untrusted
         return HandoffWritten(session: try await Self.open(plan, options: options, title: target.title))
     }
 

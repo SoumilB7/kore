@@ -21,9 +21,11 @@ package enum HostToolServer {
 
     static func call(_ name: String, _ arguments: AgentTools.Object, _ env: [String: String]) -> AgentTools.Object {
         guard let tool = AgentTools.tool(name, box: true) else { return MCPStdio.failure("No such tool: \(name).") }
-        guard let socket = env["KORE_AGENT_SOCKET"], let chat = env[KoreReach.chatVariable], let pass = env["KORE_AGENT_PASS"], !pass.isEmpty else {
+        // kore-host knows the chat by this process (its ancestry): there's no pass to send.
+        guard let socket = env["KORE_AGENT_SOCKET"], let chat = env[KoreReach.chatVariable] else {
             return MCPStdio.failure("This runs only under a chat kore-host started.")
         }
+        let pass = env["KORE_AGENT_PASS"] ?? ""
         let given = (try? JSONSerialization.data(withJSONObject: arguments)).flatMap { try? JSONValue.parse($0) }
         let ask = BoxToolAsk(chatId: chat, pass: pass, tool: tool.name, args: given)
         guard let data = exchange(BoxTools.encode(ask), at: socket, wait: wait(tool.name, given) + 5),

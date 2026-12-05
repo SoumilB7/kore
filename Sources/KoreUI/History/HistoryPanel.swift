@@ -108,6 +108,7 @@ struct HistoryPanel: View {
                                 toggleArchive: {
                                     Task { chat.archived ? await workspace.unarchive(chat) : await workspace.archive(chat) }
                                 },
+                                delete: deletable(chat) ? { delete([chat]) } : nil,
                                 locked: workspace.historyLocked(chat),
                                 elsewhere: elsewhere,
                                 live: arsenal.live,
@@ -217,9 +218,40 @@ struct HistoryPanel: View {
             .buttonStyle(.plain)
             .tip(showArchived.value ? "Show chats" : "Show archived chats")
             .storyID(StoryID.History.archived)
+            if showArchived.value, !deletableArchive.isEmpty {
+                // Every archived chat of this Mac's, for good, after one confirm.
+                Button { delete(deletableArchive) } label: {
+                    Image(systemName: "trash")
+                        .font(Chrome.label)
+                        .foregroundStyle(Theme.tertiary)
+                        .padding(.horizontal, Space.sm)
+                        .padding(.vertical, Space.xs)
+                        .hoverFill(false)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .tip("Delete all archived chats")
+                .storyID(StoryID.History.deleteAll)
+            }
         }
         .padding(Inset.search)
         .panel(.well)
+    }
+
+    /// An archived chat of this Mac's (a box's stay on the box): the owner may delete it for good.
+    private func deletable(_ chat: SessionSummary) -> Bool {
+        chat.archived && workspace.box == nil && workspace.boxRowPlace(chat.id) == nil
+    }
+
+    /// The archive's chats Delete all would take: this Mac's.
+    private var deletableArchive: [SessionSummary] { workspace.historyChats.filter(deletable) }
+
+    /// Delete (a row's) or Delete all: History steps aside for the one confirm, which names the
+    /// count and the space (`Workspace.deleteArchived`).
+    private func delete(_ chats: [SessionSummary]) {
+        let window = window.value
+        close()
+        Task { await workspace.deleteArchived(chats, in: window) }
     }
 
     /// Return: the lit row, the first until the pointer or the keys move.
@@ -329,6 +361,8 @@ private struct HistoryRow: View {
     /// The new name, or nil when cancelled.
     let finishRename: (String?) -> Void
     let toggleArchive: () -> Void
+    /// An archived chat's Delete, for good (nil: none here, a box's or one not archived).
+    var delete: (() -> Void)? = nil
     /// Why Rename and Archive can't be done here (a box too old to keep its history); nil when
     /// they can. They show dim, saying so.
     var locked: String? = nil
@@ -356,15 +390,21 @@ private struct HistoryRow: View {
                     .storyID(StoryID.History.rename(session.id))
                 iconButton(session.archived ? "tray.and.arrow.up" : "archivebox", help: locked ?? (session.archived ? "Unarchive" : "Archive"), action: toggleArchive)
                     .storyID(StoryID.History.row(session.id).part(.archive))
-                    .padding(.trailing, Space.xs)
+                    .padding(.trailing, delete == nil ? Space.xs : 0)
+                if let delete {
+                    iconButton("trash", help: "Delete for good", action: delete)
+                        .storyID(StoryID.History.row(session.id).part(.delete))
+                        .padding(.trailing, Space.xs)
+                }
             }
         }
         // Archive is built only on hover: pressed through its action meanwhile.
         .storyAction(StoryID.History.row(session.id).part(.archive)) { if locked == nil { toggleArchive() } }
+        .storyAction(StoryID.History.row(session.id).part(.delete)) { delete?() }
         .hoverFill(fill != nil, fill ?? .clear)
         .background(StoryAnchor(id: current ? StoryID.History.row(session.id).part(.selected).raw : nil, press: nil))
         .koreContextMenu("history") {
-            HistoryMenu.items(session, locked: locked, open: open, rename: startRename, archive: toggleArchive, clip: clip, paste: paste)
+            HistoryMenu.items(session, locked: locked, open: open, rename: startRename, archive: toggleArchive, delete: delete, clip: clip, paste: paste)
         }
         // Built only on the lit row: VoiceOver and the keyboard reach them on any row.
         .accessibilityAction(named: "Rename", startRename)
@@ -449,6 +489,7 @@ private struct HistoryRow: View {
                 .textFieldStyle(.plain)
                 .font(Chrome.body)
                 .focused($fieldFocused)
+                .selectsName(session.title, focused: fieldFocused)
                 .onSubmit { finish(draft.value) }
                 .onKeyPress(.escape) {
                     finish(nil)
@@ -503,14 +544,19 @@ extension Date {
 
 @MainActor
 enum HistoryMenu {
-    /// The row's right-click: Open, Rename, Archive; dim with why when they can't be done here.
+    /// The row's right-click: Open, Rename, Archive (an archived one's Delete beside Unarchive);
+    /// dim with why when they can't be done here.
     static func items(
         _ session: SessionSummary, locked: String?, open: @escaping () -> Void, rename: @escaping () -> Void, archive: @escaping () -> Void,
-        clip: @escaping (Bool) -> Void = { _ in }, paste: (() -> Void)? = nil
+        delete: (() -> Void)? = nil, clip: @escaping (Bool) -> Void = { _ in }, paste: (() -> Void)? = nil
     ) -> [OptionItem] {
         var items = [
             OptionItem("Open", action: open), OptionItem("Rename…", enabled: locked == nil, action: rename),
-            OptionItem(session.archived ? "Unarchive" : "Archive", enabled: locked == nil, action: archive), .rule,
+            OptionItem(session.archived ? "Unarchive" : "Archive", enabled: locked == nil, action: archive),
+        ]
+        if let delete { items.append(OptionItem("Delete…", action: delete)) }
+        items += [
+            .rule,
             OptionItem("Copy", key: "⌘C") { clip(false) }, OptionItem("Cut", key: "⌘X") { clip(true) },
         ]
         if let paste { items.append(OptionItem("Paste Chat", key: "⌘V", action: paste)) }
@@ -531,6 +577,8 @@ private struct PressFill: ButtonStyle {
 extension StoryID.History {
     /// The search bar's archive button: archived chats, or back to the rest.
     package static let archived = StoryID(.history, "archived")
+    /// Beside it in the archive: Delete all, for good.
+    package static let deleteAll = StoryID(.history, "deleteall")
     /// A lit row's pencil (`.part(.field)` its name field while renaming).
     package static func rename(_ session: String) -> StoryID { StoryID(.history, "rename", key: session) }
 }

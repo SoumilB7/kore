@@ -214,13 +214,13 @@ final class ArsenalButton: ChatStoryline {
             Expect("the popup: Off, the tiers, Stop agent control") { _ in
                 // A rule is a row with no title: the names are what's left.
                 let rows = StoryID.Options.rows.map(\.title).filter { !$0.isEmpty }
-                return rows == ["Off", "Read", "Act limited", "Act unlimited", "Act device", "Stop agent control"]
+                return rows == ["Off", "Read", "Window", "Workspace", "Device", "Stop agent control"]
             },
-            // Act device, the top tier: picked, named, kept; then back to Read.
-            PressRow(title: "Act device"),
-            tier("a", .device, "Act device from the popup"),
-            Expect("kept as Act device") { story in try ArsenalMemory.tier(AgentCast.of(story).chat("a")) == .device },
-            KoreAs(["whoami"], a, "whoami says Act device", expect: ["{a}", "· Act device"]),
+            // Device, the top tier: picked, named, kept; then back to Read.
+            PressRow(title: "Device"),
+            tier("a", .device, "Device from the popup"),
+            Expect("kept as Device") { story in try ArsenalMemory.tier(AgentCast.of(story).chat("a")) == .device },
+            KoreAs(["whoami"], a, "whoami says Device", expect: ["{a}", "· Device"]),
             OpenArsenalTiers(role: "a"),
             PressRow(title: "Read"),
             tier("a", .watch, "back to Read"),

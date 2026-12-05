@@ -42,8 +42,14 @@ cp "${BIN:h}/kore-command" "$APP/Contents/Helpers/kore"
 cp scripts/kore "$APP/Contents/Resources/kore.zsh"
 ln -s ../Helpers/kore "$APP/Contents/Resources/kore"
 cp -R Resources/ThirdParty "$APP/Contents/Resources/ThirdParty"
-# The package's resource bundles (mermaid.js).
+# The package's resource bundles (mermaid.js, SwiftMath's math fonts).
 cp -R "${BIN:h}"/*.bundle "$APP/Contents/Resources/"
+# SwiftMath bundles 14 math fonts (7 MB) and loads one on demand; Kore sets math in Latin Modern
+# only (MathTypeset), so the rest stay out. Their license texts stay.
+FONTS="$(find "$APP/Contents/Resources/SwiftMath_SwiftMath.bundle" -type d -name mathFonts.bundle | head -1)"
+[[ -n $FONTS ]] || { print -u2 "build-app: SwiftMath's mathFonts.bundle is missing"; exit 1; }
+find "$FONTS" -type f \( -name '*.otf' -o -name '*.plist' -o -name '*.py' \) ! -name 'latinmodern-math.*' -delete
+[[ -f $FONTS/latinmodern-math.otf && -f $FONTS/latinmodern-math.plist ]] || { print -u2 "build-app: SwiftMath's Latin Modern font is missing"; exit 1; }
 
 # kore-host isn't built here: box Set up builds it on this Mac from the same source, when first needed.
 

@@ -238,9 +238,10 @@ extension AgentChannelTests.NewFolderSilentTests {
         #expect(AgentChannel.startsWith(made).contains("small-1") && made.controls.mode == mode, "\(AgentChannel.startsWith(made))")
         // Its CLI on the box started on that model and in that mode.
         let waited = try await said(rig, "chat.wait", ["chat": short, "timeout": 10])
-        // The wait holds while its CLI starts, and ends with its turn.
-        #expect(waited.ok && waited.data["timedOut"] as? Bool != true && waited.data["answer"] as? String == "echo: hello", "\(waited)")
-        #expect(await OpenBox.soon { made.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: hello" } })
+        // The wait holds while its CLI starts, and ends with its turn. A helper this chat opened on the box: its CLI
+        // reads the ground rule first (the echo shows it).
+        #expect(waited.ok && waited.data["timedOut"] as? Bool != true && waited.data["answer"] as? String == "echo: " + HelperRule.applied("hello"), "\(waited)")
+        #expect(await OpenBox.soon { made.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: " + HelperRule.applied("hello") } })
         let launch = try #require(box.launches.made.first)
         #expect(box.launches.made.count == 1 && launch.options.model == "small-1" && launch.options.mode == mode, "\(launch.options.model ?? "-") \(launch.options.mode)")
         let boxId = try #require((made.services as? BoxChatServices)?.chatId)
@@ -264,14 +265,14 @@ extension AgentChannelTests.NewFolderSilentTests {
         let shown = try await said(rig, "chat.show", ["chat": short])
         #expect(shown.ok && (shown.data["chat"] as? [String: Any])?["id"] as? String == made.id.uuidString, "\(shown)")
         let read = try await said(rig, "tx.read", ["chat": short])
-        #expect(read.ok && (read.data["rows"] as? [[String: Any]] ?? []).contains { $0["text"] as? String == "echo: hello" }, "\(read)")
+        #expect(read.ok && (read.data["rows"] as? [[String: Any]] ?? []).contains { $0["text"] as? String == "echo: " + HelperRule.applied("hello") }, "\(read)")
 
         // Sent to and waited on.
         let sent = try await said(rig, "chat.send", ["chat": short, "text": "again"])
         #expect(sent.ok && (sent.message == "Sent." || sent.message.hasPrefix("Queued")), "\(sent)")
-        #expect(await OpenBox.soon { made.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: again" } && !made.status.isRunning })
+        #expect(await OpenBox.soon { made.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: " + HelperRule.applied("again") } && !made.status.isRunning })
         let after = try await said(rig, "chat.wait", ["chat": short, "timeout": 5])
-        #expect(after.ok && after.data["answer"] as? String == "echo: again", "\(after)")
+        #expect(after.ok && after.data["answer"] as? String == "echo: " + HelperRule.applied("again"), "\(after)")
 
         // A file in that folder, by either spelling; a dotfile isn't refused for being one.
         #expect(Workspace.arsenalRoots(on: box.alias) == [box.root.path, "~"])
