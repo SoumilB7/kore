@@ -213,34 +213,58 @@ final class DriveMenuPasteClash: Storyline {
     }
 }
 
-/// A carry that can pause: its Cancel asks Pause or remove the partial copy; Pause pauses it,
-/// and Cancel and remove cancels it.
+/// A carry's row (the owner, 2026-12-05: "make those buttons"): Pause and Cancel as buttons while
+/// it goes; Resume tries again at once while it waits to reconnect; Cancel asks on the row, Keep
+/// partial (paused, kept) or Remove partial, which acts only on a deliberate click.
 final class DriveMenuTransfer: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
     override class var files: [(path: String, text: String)] { [("notes.txt", "n\n")] }
 
     override func steps() -> [any Step] {
-        let paused = DriveChatNote(0), cancelled = DriveChatNote(0)
-        let cancel = Locator.id(StoryID.Explorer.transfer("Cancel"))
+        let paused = DriveChatNote(0), resumed = DriveChatNote(0), cancelled = DriveChatNote(0)
+        let button: @MainActor @Sendable (String) -> Locator = { Locator.id(StoryID.Explorer.transfer($0)) }
+        let counts: @MainActor @Sendable (StoryContext) -> String = { _ in "paused \(paused.value), resumed \(resumed.value), cancelled \(cancelled.value)" }
+        final class Kept: @unchecked Sendable { var id: UUID? }
+        let kept = Kept()
         return super.steps() + [
             Command(.toggleExplorer),
             WaitForElement(.treeRow("notes.txt")),
             Do("A copy into the folder going, one that pauses") { story in
                 guard let workspace = story.app.workspace else { throw StoryFailure.modelMissing("the window") }
-                let id = workspace.storyRunningTransfer("Copying big.bin", pause: { paused.value += 1 }, cancel: { cancelled.value += 1 })
-                story.atFinish { [weak workspace] in workspace?.storyForgetTransfer(id) }
+                let id = workspace.storyRunningTransfer(
+                    "Copying big.bin", pause: { paused.value += 1 }, resume: { resumed.value += 1 }, cancel: { cancelled.value += 1 })
+                kept.id = id
+                story.atFinish { [weak workspace] in
+                    workspace?.storyForgetTransfer(id)
+                    workspace?.storyTransferArm(0.5)
+                }
             },
-            Press(cancel),
-            WaitForElement(.id(StoryID.Options.panel)),
-            Expect("Pause, then Cancel and remove", found: { _ in "\(StoryMenus.open)" }) { _ in
-                StoryMenus.open.filter { !$0.isEmpty } == ["Pause", "Cancel and remove the partial copy"]
+            ExpectElement(button("Pause"), .visible), ExpectElement(button("Cancel"), .visible),
+            Press(button("Pause")),
+            Expect("Pause: paused", found: counts) { _ in paused.value == 1 && cancelled.value == 0 },
+            Do("Its link dropped: waiting to reconnect") { story in
+                if let id = kept.id { story.app.workspace?.storyTransferTurns(id, to: "waiting") }
             },
-            DriveMenuPick("Pause"),
-            Expect("Pause: paused, not cancelled") { _ in paused.value == 1 && cancelled.value == 0 },
-            Press(cancel),
-            DriveMenuPick("Cancel and remove the partial copy"),
-            Expect("Cancel and remove: cancelled") { _ in cancelled.value == 1 && paused.value == 1 },
+            Press(button("Resume")),
+            Expect("Resume while waiting: it tries now", found: counts) { _ in resumed.value == 1 },
+            // Cancel asks on the row; Keep partial pauses it.
+            Press(button("Cancel")),
+            ExpectElement(button("Keep partial"), .visible), ExpectElement(button("Remove partial"), .visible),
+            ExpectElement(button("Cancel"), .absent),
+            Snapshot("transfer-cancel-choice"),
+            Press(button("Keep partial")),
+            Expect("Keep partial: paused, kept", found: counts) { _ in paused.value == 2 && cancelled.value == 0 },
+            ExpectElement(button("Remove partial"), .absent),
+            // Remove partial: nothing on a click as it shows, then it cancels.
+            Do("Remove partial waits a long while (as if clicked at once)") { $0.app.workspace?.storyTransferArm(3600) },
+            Press(button("Cancel")),
+            Press(button("Remove partial")),
+            Expect("too soon: nothing removed, the choice still there", found: counts) { _ in cancelled.value == 0 },
+            ExpectElement(button("Remove partial"), .visible),
+            Do("Its moment passed") { $0.app.workspace?.storyTransferArm(0) },
+            Press(button("Remove partial")),
+            Expect("Remove partial: cancelled, its partial copy gone", found: counts) { _ in cancelled.value == 1 && paused.value == 2 },
         ]
     }
 }

@@ -202,6 +202,54 @@ struct TransferProgressTests {
         #expect(item() == nil)
     }
 
+    /// The owner, 2026-12-05: "make those buttons". A carry's Cancel asks on its row: Keep partial
+    /// stops it with what's copied kept (paused, Resume goes on); Remove partial stops it and deletes
+    /// that, only once the choice has shown a moment (a double click never removes). Anything that
+    /// keeps nothing stops at once. Waiting to reconnect, Resume reaches the carry (try now).
+    @Test func cancelAsksKeepOrRemovePartialOnTheRow() {
+        let progress = TransferProgress()
+        var clock = Date(timeIntervalSince1970: 1_000)
+        progress.now = { clock }
+        var said: [String] = []
+        let carry = progress.begin(
+            "Copying NCDEX to mybox", done: "Copied to mybox", total: 100, peer: "mybox", shown: true, cancel: { said.append("cancel") },
+            retry: { said.append("retry") }, pause: { said.append("pause") }, resume: { said.append("resume") })
+        // Waiting to reconnect: Resume is there, and it reaches the carry now.
+        progress.waiting(carry)
+        #expect(progress.canResume(carry))
+        progress.resume(carry)
+        #expect(said == ["resume"])
+        // Cancel asks; Keep partial pauses it (kept), and the ask is gone.
+        progress.running(carry)
+        progress.askCancel(carry)
+        #expect(progress.asking == carry && said == ["resume"], "nothing stopped yet")
+        progress.keepPartial(carry)
+        #expect(progress.asking == nil && said == ["resume", "pause"])
+        // Paused: Keep partial leaves it as it is.
+        progress.paused(carry)
+        progress.askCancel(carry)
+        progress.keepPartial(carry)
+        #expect(said == ["resume", "pause"])
+        // Remove partial: nothing at the same moment as the ask, then it cancels (the partial goes).
+        progress.askCancel(carry)
+        clock = clock.addingTimeInterval(0.2)
+        #expect(!progress.removePartial(carry) && progress.asking == carry && said == ["resume", "pause"])
+        clock = clock.addingTimeInterval(progress.armAfter)
+        #expect(progress.removePartial(carry) && progress.asking == nil && said == ["resume", "pause", "cancel"])
+        #expect(!progress.removePartial(carry), "once")
+        // A stopped carry's Cancel asks too; the row gone, so is its ask.
+        progress.finish(carry, failure: "It stopped.", resumable: true)
+        progress.askCancel(carry)
+        #expect(progress.asking == carry)
+        progress.remove(carry)
+        #expect(progress.asking == nil)
+        // A chat copy keeps nothing: its Cancel stops it at once, no ask.
+        var stopped = false
+        let chat = progress.begin("Copying chat to mybox", done: "Copied", shown: true, cancel: { stopped = true })
+        progress.askCancel(chat)
+        #expect(stopped && progress.asking == nil && !progress.canResume(chat))
+    }
+
     /// What a quit left: a running carry goes on at the next launch ("Resuming…"), a paused one
     /// waits for Resume, and Cancel removes a paused one's partial copy and checkpoint.
     @Test func aRelaunchGoesOnFromTheCheckpoints() async throws {

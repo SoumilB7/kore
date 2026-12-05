@@ -328,8 +328,9 @@ extension StoryID.Explorer {
     package static let state = StoryID(.explorer, "state")
     /// The empty part below the tree's rows.
     package static let below = StoryID(.explorer, "below")
-    /// A transfer's action on the explorer's bottom bar, by its word (Cancel, Resume, Retry).
-    package static func transfer(_ title: String) -> StoryID { StoryID(.explorer, "transfer", key: title) }
+    /// A transfer's button on the explorer's bottom bar, by its word (Pause, Resume, Cancel, Keep
+    /// partial, Remove partial, Retry) and its row (the first unless said).
+    package static func transfer(_ title: String, row: Int = 0) -> StoryID { StoryID(.explorer, "transfer", key: row == 0 ? title : "\(title)#\(row)") }
     /// A failed transfer's ✕.
     package static let transferDismiss = StoryID(.explorer, "transfer.dismiss")
     /// The explorer's bottom bar of transfers.

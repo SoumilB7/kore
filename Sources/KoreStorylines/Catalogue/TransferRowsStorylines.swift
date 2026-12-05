@@ -77,7 +77,7 @@ final class TransferRowsStack: FilesStoryline {
             RowsApart(count: 1),
             Do("Five more, each in its own state") { story in
                 _ = try make(story, "Copying NCDEX to mybox", 601_000_000, 2_120_000_000, true)
-                let waiting = try make(story, "Copying data.csv to mybox", 300, 1000, false)
+                let waiting = try make(story, "Copying data.csv to mybox", 300, 1000, true)
                 story.app.workspace?.storyTransferTurns(waiting, to: "waiting")
                 let paused = try make(story, "Copying photos to mybox", 700, 1000, true)
                 story.app.workspace?.storyTransferTurns(paused, to: "paused")
