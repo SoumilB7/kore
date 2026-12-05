@@ -185,7 +185,7 @@ package final class Devices {
     /// Nothing shows the devices any more: the links held for them go.
     private func letGoOfBoxes() {
         guard !popupOpen, panes == 0 else { return }
-        for connection in popupLinks { connection.release() }
+        for connection in popupLinks { connection.release(.keep) }
         popupLinks = []
     }
 
@@ -199,7 +199,9 @@ package final class Devices {
             let key = entry.rekeyed ? entry.id.raw : entry.ssh ?? entry.id.raw
             guard !NetPauses.shared.contains(key) else { continue }
             let connection = BoxList.shared.link(key)
-            connection.retain()
+            // Kept while it shows, never redialled for it: a box whose link went says
+            // "offline · reconnects when opened".
+            connection.retain(.keep)
             popupLinks.append(connection)
         }
     }
@@ -263,6 +265,7 @@ package final class Devices {
         facts.update = BoxUpdates.shared.work[connection?.alias ?? key]
         facts.unsigned = connection?.hostUnsigned
         facts.keyNote = connection?.keyNote
+        facts.waitsForOpen = connection?.waitsForNeed ?? false
         return facts
     }
 

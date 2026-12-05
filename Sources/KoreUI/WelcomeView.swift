@@ -211,11 +211,11 @@ struct WelcomeView: View {
     /// sign-in); asked fresh once.
     private func hold(_ place: String?) {
         if held.value?.alias == place { return }
-        held.value?.release()
+        held.value?.release(.window)
         held.value = nil
         guard let place else { return }
         let connection = BoxList.shared.link(place)
-        connection.retain()
+        connection.retain(.window)
         held.value = connection
         Task { await BoxList.shared.probe(place) }
     }

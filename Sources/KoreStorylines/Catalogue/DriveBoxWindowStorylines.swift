@@ -45,6 +45,60 @@ final class DriveBoxTryAgain: Storyline {
     }
 }
 
+/// Owner design 2026-12-05: a window is what dials a box. With its window closed, a link only a
+/// kept sync holds stays up while it can; once it drops nothing dials it (no backoff, no retry)
+/// and Devices says "offline · reconnects when opened". The window opened again dials at once.
+final class DriveBoxWindowDials: Storyline {
+    override class var tags: Set<Tag> { [.drive] }
+    override class var variants: [Variant] { [.claude] }
+
+    override func steps() -> [any Step] {
+        let spec = DriveBoxSpec(alias: "drive-window-dial", folder: "/home/me/app")
+        let box: @MainActor @Sendable (StoryContext) -> ScriptedDriveBox = { driveBox($0, spec) }
+        let state: @MainActor @Sendable (StoryContext) -> String? = { story in
+            let link = box(story).connection
+            return "\(box(story).dials) dials, \(box(story).mark) before, \(link.phase), online \(link.isOnline), waits \(link.waitsForNeed), dialing \(link.dialing)"
+        }
+        return [
+            BoxStep("Open the box folder's window, linked") { try await box($0).open($0) },
+            Do("A kept sync holds the link too; its waits are short, so any timer would show") { story in
+                let scripted = box(story)
+                scripted.connection.backoff = [.milliseconds(200)]
+                scripted.connection.parkedRetry = .milliseconds(500)
+                scripted.keep()
+            },
+            Do("Close the box window") { story in try box(story).workspace().window?.performClose(nil) },
+            Expect("the window gone, the link kept", timeout: .seconds(10), found: state) { story in
+                (try? box(story).workspace()) == nil && box(story).connection.isOnline && !box(story).connection.windowOpen
+            },
+            Do("The box goes away; the link drops") { story in
+                let scripted = box(story)
+                scripted.down = true
+                scripted.mark = scripted.dials
+                scripted.hangUp()
+            },
+            Expect("dropped, and waiting for a window", timeout: .seconds(10), found: state) { story in
+                let scripted = box(story)
+                return !scripted.connection.isOnline && scripted.connection.waitsForNeed && Devices.shared.facts(forBox: scripted.alias).waitsForOpen
+            },
+            BoxStep("Two seconds go by (ten of its waits)") { _ in try await Task.sleep(for: .seconds(2)) },
+            Expect("nothing dialled it", found: state) { story in
+                box(story).dials == box(story).mark && !box(story).connection.dialing && box(story).connection.waitsForNeed
+            },
+            Do("The box is back; a timer would take ten minutes now") { story in
+                let scripted = box(story)
+                scripted.down = false
+                scripted.mark = scripted.dials
+                scripted.connection.backoff = [.seconds(600)]
+            },
+            BoxStep("Open the box folder's window again") { try await box($0).open($0) },
+            Expect("it dialled at once: one dial, linked", found: state) { story in
+                box(story).dials == box(story).mark + 1 && box(story).connection.isOnline && !box(story).connection.waitsForNeed
+            },
+        ]
+    }
+}
+
 /// Taken offline here: the card says so with Bring online, which dials and links again.
 final class DriveBoxBringOnline: Storyline {
     override class var tags: Set<Tag> { [.drive] }

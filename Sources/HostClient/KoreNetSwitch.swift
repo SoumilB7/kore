@@ -314,7 +314,10 @@ package final class KoreNetSwitch: NetRouter {
         state = .choosing
         busRetry = 0
         holders = Set(connections().filter(\.inUse).map(\.alias))
-        if global { HostConnection.net = self }
+        if global {
+            HostConnection.net = self
+            HostConnection.windowOpened = { [weak self] _ in self?.helperNow() }
+        }
         env.sidecarExits.listen { [weak self] how in
             Task { @MainActor in self?.helperExited(how) }
         }
@@ -879,7 +882,10 @@ package final class KoreNetSwitch: NetRouter {
         watchBeside(nil, beside: false)
         chosen = nil
         generation += 1
-        if global, HostConnection.net === self { HostConnection.net = nil }
+        if global, HostConnection.net === self {
+            HostConnection.net = nil
+            HostConnection.windowOpened = nil
+        }
         bus?.cancel()
         bus = nil
         cancelBusRetry()
@@ -981,6 +987,14 @@ package final class KoreNetSwitch: NetRouter {
             if helperEnds >= Self.helperStopsShown, !helperKeepsStopping { helperKeepsStopping = true }
             restartHelper(after: Self.helperRestartWaits[min(helperEnds - 1, Self.helperRestartWaits.count - 1)])
         }
+    }
+
+    /// A box's window opened (owner 2026-12-05: a window is what asks for a link): a helper waiting
+    /// to start again starts now, its steps and Devices' line as they are.
+    package func helperNow() {
+        guard on, env != nil, helperRestart != nil else { return }
+        HostLog.note("korenet", "own tailnet helper", "starting now · a window opened")
+        restartHelper(after: 0)
     }
 
     /// Devices' Restart: its ends start over and the helper starts now (one that runs is stopped

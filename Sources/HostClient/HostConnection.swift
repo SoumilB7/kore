@@ -239,6 +239,9 @@ package final class HostConnection {
     @ObservationIgnored private var redial: Task<Void, Never>?
     @ObservationIgnored private var attempts = 0
     @ObservationIgnored private var users = 0
+    /// What holds the link, by kind (owner 2026-12-05: "the existence of a window should be the
+    /// actuator for the connection request if it ever fails").
+    @ObservationIgnored private var holds: [Hold: Int] = [:]
     /// The box's snapshot came on this link: commands go straight out.
     @ObservationIgnored private var ready = false
     @ObservationIgnored private var heard = false
@@ -406,23 +409,93 @@ package final class HostConnection {
         made[connection.alias] = connection
     }
 
-    /// A window on the box opened: the link starts with the first.
-    package func retain() {
+    /// What holds a link, and so what a drop does.
+    package enum Hold: Sendable {
+        /// A window showing the box (its box window, the Welcome on it, its History or logins):
+        /// opened, it dials at once, skipping any wait; while it's open a drop dials again on
+        /// the backoff.
+        case window
+        /// Something that needs the box now (a command's carry, a move, an Arsenal call, a
+        /// phone's ask): dials at once, and keeps trying while it holds.
+        case need
+        /// Something that keeps a link it has (a kept sync, the Devices popup): no idle cost, and
+        /// a drop isn't dialled again on a timer; the next window or need dials it.
+        case keep
+    }
+
+    /// A window or a need holds it: a drop dials again on the backoff. Held only by keepers, a
+    /// drop waits for one (`waitsForNeed`).
+    package var wanted: Bool { (holds[.window] ?? 0) + (holds[.need] ?? 0) > 0 }
+    /// A window on the box holds it now.
+    package var windowOpen: Bool { (holds[.window] ?? 0) > 0 }
+    /// Down with no window or need holding it: nothing dials until one comes ("offline ·
+    /// reconnects when opened").
+    package private(set) var waitsForNeed = false
+    /// A window on a box opened (KoreNet's helper, waiting to restart, starts now).
+    package static var windowOpened: (@MainActor (HostConnection) -> Void)?
+
+    /// Held once more. The first hold starts the link; a window or a need dials a link that's
+    /// down at once, skipping any wait. A keeper's hold never dials a link that waits for a need.
+    package func retain(_ hold: Hold = .need) {
         if !forgotten, Self.open[alias] == nil { Self.open[alias] = self }
         users += 1
+        holds[hold, default: 0] += 1
+        if users == 1 { activeRouter?.using(self, true) }
+        if hold == .window { Self.windowOpened?(self) }
         if users == 1 {
-            activeRouter?.using(self, true)
+            waitsForNeed = false
             dial()
+        } else if hold != .keep {
+            dialNow()
         }
     }
 
-    /// One closed: the link ends with the last, and nothing of it runs.
-    package func release() {
+    /// Held once less: the link ends with the last hold, and nothing of it runs. With only
+    /// keepers left, a link that's down stops trying (no timer dials it for nobody).
+    package func release(_ hold: Hold = .need) {
         users = max(0, users - 1)
-        guard users == 0 else { return }
+        holds[hold] = max(0, (holds[hold] ?? 0) - 1)
+        guard users == 0 else {
+            if !wanted, transport == nil, !waitsForNeed, redial != nil || parked { waitForNeed() }
+            return
+        }
         stop()
         activeRouter?.using(self, false)
         if Self.open[alias] === self { Self.open[alias] = nil }
+    }
+
+    /// Something needs the box now (a command, a sync's run, a phone's ask): a link waiting for a
+    /// need dials at once.
+    package func need() {
+        guard users > 0, waitsForNeed else { return }
+        dialNow()
+    }
+
+    /// Down: dials now, its backoff from the start (a window opened, a need came). A link that
+    /// isn't waiting to dial again (refused, taken offline) stays as it is.
+    private func dialNow() {
+        guard users > 0, transport == nil, !forgotten, redial != nil || parked || waitsForNeed else { return }
+        redial?.cancel()
+        redial = nil
+        attempts = 0
+        failedDials = 0
+        // A link that waited for a window connects afresh: "Connecting…" from the first frame,
+        // not a reconnect card.
+        if waitsForNeed, case .offline = phase { phase = .connecting }
+        waitsForNeed = false
+        dial()
+    }
+
+    /// Nothing that holds it wants it now: no dial until a window or a need.
+    private func waitForNeed() {
+        redial?.cancel()
+        redial = nil
+        restartWaits = []
+        parked = false
+        if trying != nil { trying = nil }
+        guard !waitsForNeed else { return }
+        waitsForNeed = true
+        HostLog.note(alias, "waiting", "no window · dials when opened or needed")
     }
 
     /// Whether a window (or a carry) holds it now.
@@ -554,6 +627,7 @@ package final class HostConnection {
                 armWatchdog()
             } else {
                 outbox.append((id, data))
+                need()
             }
         }
     }
@@ -718,6 +792,7 @@ package final class HostConnection {
         guard users > 0, transport == nil, !forgotten else { return }
         redial = nil
         parked = false
+        waitsForNeed = false
         if isPaused(alias) { return refuse(.paused) }
         if phase != .offline { phase = .connecting }
         let useNet = !skipNet
@@ -782,6 +857,7 @@ package final class HostConnection {
     private func stop() {
         redial?.cancel()
         redial = nil
+        waitsForNeed = false
         clearNetHold()
         restartWaits = []
         netDead = false
@@ -919,6 +995,9 @@ package final class HostConnection {
         }
         if !quiet, !restarting, restartWaits.isEmpty { failedDials += 1 }
         guard users > 0 else { return }
+        // Held by keepers only (no window, no need): an immediate step of a dial under way still
+        // goes (KoreNet to SSH, a route switch); no timer dials it again for nobody.
+        if !wanted, !now || failedDials >= Self.giveUpDials { return waitForNeed() }
         // A box restarting while on KoreNet: every node it's known on, at 0, 1, 2 and 5 s after.
         if !restartWaits.isEmpty, !skipNet {
             let wait = restartWaits.removeFirst()
@@ -1364,6 +1443,8 @@ package final class HostConnection {
             netFailures = 0
         }
         if transport == nil {
+            // Held by keepers only, it waits for a window or a need, not the tailnet.
+            guard wanted else { return }
             redial?.cancel()
             redial = nil
             attempts = 0

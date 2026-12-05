@@ -868,6 +868,9 @@ package final class HostSync {
     /// One round at a time: the whole lists when they're due, else what changed. Box changes that
     /// came while a whole round waited stay for the round after it.
     private func kick() {
+        // A change to carry with the link down and nothing dialling it (a kept sync, no window):
+        // the sync is the need that dials it.
+        if started, !connection.isOnline { connection.need() }
         guard started, !running, listing == nil, connection.isOnline else { return }
         if let file = listed {
             listed = nil
@@ -1612,14 +1615,16 @@ package final class SyncPairList {
         for (mac, held) in kept where !(wanted[mac]?.sameFolders(held.pair) ?? false) || !held.sync.isRunning {
             kept[mac] = nil
             relinquish(held.sync)
-            held.connection.release()
+            held.connection.release(.keep)
         }
         for (mac, pair) in wanted where kept[mac] == nil {
             let connection = link(pair.alias)
             guard !connection.forgotten else { continue }
-            connection.retain()
+            // Kept with no window: its link isn't redialled on a timer; a run that needs the box
+            // dials it (`need`).
+            connection.retain(.keep)
             guard let sync = acquire(pair, connection: connection) else {
-                connection.release()
+                connection.release(.keep)
                 continue
             }
             kept[mac] = (pair, sync, connection)

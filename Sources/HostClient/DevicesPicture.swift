@@ -110,6 +110,8 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     package var status: Status
     package var route: Route?
     package var lastSeen: Date?
+    /// A box whose link went with no window on it: "offline · reconnects when opened".
+    package var waitsForOpen = false
     /// A phone's presence: the chat open on it now.
     package var presence: String?
     package var keyExpiry: Date?
@@ -271,6 +273,9 @@ package struct BoxFacts: Equatable, Sendable {
     package var unsigned: String?
     /// The link's `keyNote`: this Mac's key handover there not done, and why.
     package var keyNote: String?
+    /// Its link went with no window open on the box: nothing dials it until one opens or
+    /// something needs it (`HostConnection.waitsForNeed`).
+    package var waitsForOpen = false
 
     package init(key: String, name: String) {
         self.key = key
@@ -351,6 +356,7 @@ extension DevicesPicture {
             let reached = (box.entry?.knownKeys ?? []).lazy.compactMap { peer($0) }.first { $0.online } ?? tailnetPeer
             row.node = reached.map { peer in ([peer.hostName] + Array(peer.tailscaleIPs.filter { !$0.contains(":") }.prefix(1))).filter { !$0.isEmpty }.joined(separator: " · ") }
             row.paused = box.paused
+            row.waitsForOpen = box.waitsForOpen && row.status == .offline
             row.keyExpiry = tailnetPeer?.keyExpiry
             row.lastSeen = tailnetPeer?.lastSeen ?? box.lastHeard
             // Join only while the box's KoreNet is off: on with its Tailscale off, it says so.
@@ -481,6 +487,8 @@ extension DevicesPicture {
 
     static func boxStatus(_ box: BoxFacts) -> DeviceRow.Status {
         if box.online { return box.older ? .needsUpdate : .connected }
+        // Its link went and waits for a window: offline, whatever an older listing said.
+        if box.waitsForOpen, box.refused == nil { return .offline }
         switch box.refused {
         case .auth?, .oldKey?: return .needsAllow
         case .version?: return .needsUpdate
@@ -556,7 +564,7 @@ package enum DevicesWords {
         case .needsUpdate: return "needs an update"
         case .stopped: return "kore-host stopped"
         case .notSetUp: return "not set up"
-        case .offline: return away(row, now: now)
+        case .offline: return row.waitsForOpen ? waitsForOpen : away(row, now: now)
         case .unknown where row.tailscaleOff, .connected where row.tailscaleOff:
             if row.koreTailnet { return "Sign in for \(row.name)" }
             return row.macOS ? BoxNetJoin.openLine(row.name) : "Tailscale is off on \(row.name)"
@@ -594,6 +602,9 @@ package enum DevicesWords {
         guard row.kind == .box, row.status == .connected, row.route == .tailnet || row.route == .relayed, let ssh = row.ssh else { return nil }
         return NodeDirectory.sshRoute(ssh) + " · not needed now; \(row.tailnetName ?? "the tailnet") carries \(row.name)"
     }
+
+    /// A box whose link went with no window on it: nothing retries it in the background.
+    package static let waitsForOpen = "offline · reconnects when opened"
 
     /// Why a device is away, and since when: a phone "asleep since 11:24" (its app closed or
     /// its screen off), a box or Mac "offline since 11:24".

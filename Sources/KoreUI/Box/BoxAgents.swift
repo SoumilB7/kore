@@ -143,12 +143,12 @@ struct BoxAgentsView: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { resized($0) }
         .onAppear {
             let link = list.link(alias)
-            link.retain()
+            link.retain(.window)
             connection.value = link
             Task { await readLogins() }
         }
         .onDisappear {
-            connection.value?.release()
+            connection.value?.release(.window)
             connection.value = nil
         }
     }

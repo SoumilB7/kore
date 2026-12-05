@@ -471,6 +471,15 @@ final class ScriptedDriveBox: StoryFinishing {
 
     private func send(_ message: LinkMessage) { transport?.send((try? message.encoded()) ?? Data()) }
 
+    /// The box's end of the link closes (it went away mid-link).
+    func hangUp() { transport?.close() }
+
+    /// Something with no window keeps the link too (a kept sync), until the storyline ends.
+    func keep() {
+        connection.retain(.keep)
+        restores.append { [connection] in connection.release(.keep) }
+    }
+
     private func send(_ result: FilesResult) { transport?.send((try? JSONEncoder().encode(result)) ?? Data()) }
 
     private func result(_ id: String, ok: Bool = true, _ fields: [String: Any] = [:]) {

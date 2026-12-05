@@ -140,6 +140,30 @@ struct HelperRelaunchTests {
         rig.net.set(false)
     }
 
+    /// A box's window opening (owner 2026-12-05): a helper waiting to start again starts now, its
+    /// steps kept; with none waiting it's nothing.
+    @Test func aWindowOpeningStartsAWaitingHelperNow() async throws {
+        let rig = await rig()
+        defer { try? FileManager.default.removeItem(at: rig.root) }
+        rig.net.helperNow()
+        #expect(rig.waits.asked.isEmpty)
+        for wait in KoreNetSwitch.helperRestartWaits.prefix(2) {
+            rig.exits.fire("signal 15")
+            await rig.settled.next { $0 == "helper ended" }
+            rig.waits.run(wait)
+            await rig.settled.next { $0 == "chose" }
+        }
+        rig.exits.fire("signal 15")
+        await rig.settled.next { $0 == "helper ended" }
+        #expect(rig.waits.last == 5)
+        rig.net.helperNow()
+        #expect(rig.waits.last == 0 && rig.net.helperKeepsStopping)
+        rig.waits.run(0)
+        await rig.settled.next { $0 == "chose" }
+        #expect(rig.net.state == .sidecar && sidecars(rig.calls) == 4)
+        rig.net.set(false)
+    }
+
     /// Off, an end is nothing: no start, no wait.
     @Test func offAnEndStartsNothing() async throws {
         let rig = await rig()

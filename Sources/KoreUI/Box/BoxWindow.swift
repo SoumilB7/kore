@@ -142,7 +142,7 @@ final class BoxBinding {
         connection.onChatMeta(key) { [weak connection] ids in
             for id in ids { if let meta = connection?.chats[id] { ChatPlaces.shared.heard(alias, meta) } }
         }
-        connection.retain()
+        connection.retain(.window)
         followPair()
         Workspace.boxLinkChanged(alias)
     }
@@ -156,7 +156,7 @@ final class BoxBinding {
         if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
         occlusion = nil
         connection.onScreen(key, false)
-        connection.release()
+        connection.release(.window)
         Workspace.boxLinkChanged(alias)
     }
 
