@@ -131,6 +131,8 @@ package final class PipeSplice: @unchecked Sendable {
 
     private var first: [NetMessage]
     private var pending = Data()
+    /// Times round the loop (tests: a loop that only waits turns rarely).
+    package private(set) var turns = 0
     private var peerEOF = false
     private var inputEOF = false
     private var farStatus: Int32?
@@ -190,6 +192,7 @@ package final class PipeSplice: @unchecked Sendable {
         var lastHeard = (bytes: session.heard, at: Date())
         var asked = lastHeard.at
         while true {
+            turns += 1
             if let reason = stopReason.value {
                 session.close(reason)
                 return .stopped(reason)
@@ -212,7 +215,7 @@ package final class PipeSplice: @unchecked Sendable {
             let readSocket = pending.count < Self.receiveHigh
             var sockEvents: Int16 = 0
             if readSocket { sockEvents |= Int16(POLLIN) }
-            if session.wantsWrite { sockEvents |= Int16(POLLOUT) }
+            if session.canWrite { sockEvents |= Int16(POLLOUT) }
             // Left out while nothing is wanted of it: a hung-up socket would wake poll at once.
             fds.append(pollfd(fd: sockEvents == 0 ? -1 : sock, events: sockEvents, revents: 0))
             fds.append(pollfd(fd: wake.read, events: Int16(POLLIN), revents: 0))
@@ -235,7 +238,7 @@ package final class PipeSplice: @unchecked Sendable {
                 return .broken("poll failed")
             }
             if fds[1].revents != 0 { drainWake() }
-            if fds[0].revents != 0 || session.wantsWrite {
+            if fds[0].revents != 0 || session.canWrite {
                 for message in session.pump(reading: readSocket) where message.stream == PipeWire.data {
                     guard let piece = PipeWire.decode(message.payload) else {
                         session.close(NetControl.Reason.protocolError)
@@ -445,7 +448,7 @@ package enum PipeHandshake {
             session.close(NetControl.Reason.timeout)
             throw .timedOut
         }
-        var fd = pollfd(fd: session.descriptor, events: Int16(POLLIN) | (session.wantsWrite ? Int16(POLLOUT) : 0), revents: 0)
+        var fd = pollfd(fd: session.descriptor, events: Int16(POLLIN) | (session.canWrite ? Int16(POLLOUT) : 0), revents: 0)
         _ = poll(&fd, 1, Int32(min(left, 1) * 1000))
         let messages = session.pump()
         if case .closed(let why) = session.state, messages.isEmpty { throw .closed(why.hasPrefix("bye ") ? String(why.dropFirst(4)) : why) }

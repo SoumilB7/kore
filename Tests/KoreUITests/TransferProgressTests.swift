@@ -8,6 +8,31 @@ import Testing
 /// it's done, fades, or stays with a failure.
 @MainActor
 struct TransferProgressTests {
+    /// What a transfer waits on is said, never a frozen number: its turn for a pipe, a long file
+    /// list, a box restarting; back after a wait it's "Resuming…" until bytes move (2026-12-05:
+    /// "735 MB of 7.5 GB" for five minutes, and "waiting for mybox" with nothing moving).
+    @Test func whatItWaitsOnIsSaid() {
+        let progress = TransferProgress()
+        let id = progress.begin("Copying ChangeManagement to mybox", done: "Copied", total: 1000, peer: "mybox", shown: true)
+        func line() -> String { TransferProgress.line(progress.items.first { $0.id == id }!) }
+        progress.note(id, "Reading 23,699 files…")
+        #expect(line().hasPrefix("Copying ChangeManagement to mybox · ") && line().hasSuffix(" · Reading 23,699 files…"))
+        progress.note(id, PipeSlots.waitingLine(2))
+        #expect(line().hasSuffix("· Waiting · 2 copies ahead"))
+        // Bytes move: the note goes.
+        progress.update(id, bytes: 300)
+        #expect(progress.items.first { $0.id == id }?.note == nil)
+        // The box restarting: paused, and why.
+        progress.waiting(id)
+        progress.note(id, "mybox restarting")
+        #expect(line().hasSuffix("· Paused · mybox restarting"))
+        // Back: "Resuming…" until new bytes move, then the bytes again.
+        progress.running(id)
+        #expect(line().hasPrefix("Resuming ChangeManagement to mybox…"))
+        progress.update(id, bytes: 400)
+        #expect(line().hasPrefix("Copying ChangeManagement to mybox · 400 bytes of "))
+    }
+
     @Test func timeLeftIsSaidRoughly() {
         #expect(TransferProgress.left(remaining: 0, rate: 1000) == nil)
         #expect(TransferProgress.left(remaining: 1000, rate: 0) == nil)

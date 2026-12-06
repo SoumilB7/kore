@@ -1,4 +1,5 @@
 import AppKit
+import HostClient
 import KoreUI
 
 // The explorer's transfer rows (the owner, 2026-12-05: "Lost mybox·10% before it answered"): each
@@ -97,6 +98,92 @@ final class TransferRowsStack: FilesStoryline {
             },
             Snapshot("transfer-six-switch"),
             RowsApart(count: 6),
+        ]
+    }
+}
+
+/// Six chats pasted to mybox at once, then the ChangeManagement folder copied there (2026-12-05:
+/// three of the six failed on the box's two-pipe cap, one was lost, and the folder sat on
+/// "waiting for mybox" with nothing moving). Through this Mac's pipe slots two go at a time; the
+/// rest say their turn ("Waiting · 2 copies ahead"), the folder what it waits on; each starts by
+/// itself as one ends, and all seven land, none failed.
+final class TransferRowsPasteSix: FilesStoryline {
+    override class var tags: Set<Tag> { [.files] }
+    override class var files: [(path: String, text: String)] { [("notes.txt", "n\n")] }
+
+    /// The copies, their rows and their turn, as the engines run them (`PipeSlots`).
+    @MainActor final class Copies {
+        let slots = PipeSlots(perBox: 2)
+        var rows: [(title: String, id: UUID)] = []
+        var holding: [UUID] = []
+        var landed: [String] = []
+        var tasks: [Task<Void, Never>] = []
+    }
+
+    static let chats = ["Repos", "Deploy fix", "Arabic UI", "DB notes", "Slack", "Release"].map { "Copying “\($0)” to mybox" }
+    static let folder = "Copying ChangeManagement to mybox"
+
+    override func steps() -> [any Step] {
+        let copies: @MainActor @Sendable (StoryContext) -> Copies = { $0.stash(Copies.self) { Copies() } }
+        let lines: @MainActor @Sendable (StoryContext) -> String = { ($0.app.workspace?.storyTransferLines ?? []).joined(separator: " | ") }
+        let line: @MainActor @Sendable (StoryContext, String) -> String? = { story, title in
+            story.app.workspace?.storyTransferLines.first { $0.hasPrefix(title) }
+        }
+        return super.steps() + [
+            ExplorerShown(),
+            WaitForElement(.treeRow("notes.txt")),
+            Do("Six chats pasted to mybox at once, then the folder copied there") { story in
+                guard let workspace = story.app.workspace else { throw StoryFailure.modelMissing("the window") }
+                let state = copies(story)
+                for title in Self.chats + [Self.folder] {
+                    let id = workspace.storyTransfer(title, bytes: 0, total: 1000)
+                    story.atFinish { [weak workspace] in workspace?.storyForgetTransfer(id) }
+                    state.rows.append((title, id))
+                    // The folder counted first: its many files said until its turn and its bytes.
+                    if title == Self.folder { workspace.storyTransferNote(id, "Reading 23,699 files…") }
+                    state.tasks.append(Task { @MainActor [weak workspace] in
+                        let got = await state.slots.take("mybox") { ahead in workspace?.storyTransferNote(id, PipeSlots.waitingLine(ahead)) }
+                        guard got else { return }
+                        workspace?.storyTransferNote(id, title == Self.folder ? "Reading 23,699 files…" : nil)
+                        state.holding.append(id)
+                    })
+                }
+                story.atFinish { for task in state.tasks { task.cancel() } }
+            },
+            Do("Every row shown, as under the pointer") { story in
+                story.app.workspace?.storyExpandTransfers(true)
+                story.atFinish { [weak workspace = story.app.workspace] in workspace?.storyExpandTransfers(false) }
+            },
+            WaitForElement(.id(StoryID.Explorer.transferRow(6))),
+            Expect("two going, the rest each told its turn, the folder last", found: lines) { story in
+                copies(story).holding.count == 2
+                    && line(story, Self.chats[2])?.hasSuffix("Waiting · 2 copies ahead") == true
+                    && line(story, Self.chats[5])?.hasSuffix("Waiting · 5 copies ahead") == true
+                    && line(story, Self.folder)?.hasSuffix("Waiting · 6 copies ahead") == true
+                    && !(story.app.workspace?.storyTransferLines ?? []).contains { $0.contains("can't be reached") || $0.contains("Lost") }
+            },
+            WaitIdle(), Snapshot("paste-six-waiting"),
+            BoxStep("Each copy lands in turn, the next starting by itself") { story in
+                let state = copies(story)
+                let workspace = story.app.workspace
+                while state.landed.count < 7 {
+                    guard let id = state.holding.first, let row = state.rows.first(where: { $0.id == id }) else {
+                        try await Task.sleep(for: .milliseconds(20))
+                        continue
+                    }
+                    state.holding.removeFirst()
+                    workspace?.storyTransferBytes(id, 500)
+                    workspace?.storyTransferBytes(id, 1000)
+                    workspace?.storyTransferDone(id)
+                    state.landed.append(row.title)
+                    state.slots.give("mybox")
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+            },
+            Expect("all seven landed, in the order they were asked, none failed", found: lines) { story in
+                copies(story).landed == Self.chats + [Self.folder]
+                    && !(story.app.workspace?.storyTransferLines ?? []).contains { $0.contains("can't") || $0.contains("Lost") || $0.contains("stopped") }
+            },
         ]
     }
 }

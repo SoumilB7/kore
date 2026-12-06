@@ -224,7 +224,13 @@ package struct SyncBox: Sendable {
     /// SSH" with the box linked); anything else as `BoxCopyWords` says it.
     @MainActor package func stopped(status: Int32, said: String) -> String {
         if let needs = pipe?.needs() { return needs }
-        return BoxCopyWords.line(BoxCopyWords.why(status: status, said: said), box: NodeNames.name(alias))
+        return BoxCopyWords.line(why(status: status, said: said), box: NodeNames.name(alias))
+    }
+
+    /// Why it stopped, as this route says: over a pipe (KoreNet) SSH had no part in it, so rsync's
+    /// "unexpected end of file" is the pipe's end, never "can't be reached over SSH" (2026-12-05).
+    @MainActor package func why(status: Int32, said: String) -> BoxCopyWords.Why {
+        BoxCopyWords.why(status: status, said: said, overPipe: overPipe)
     }
 
     /// Whether this spawn would go over a pipe: no SSH master, shell or alias is needed then.

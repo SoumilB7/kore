@@ -114,7 +114,8 @@ package final class NetTransport: HostTransport, @unchecked Sendable {
         queue.async { [self] in
             let deadline = Date().addingTimeInterval(timeout)
             while let session, session.wantsWrite, !ended, Date() < deadline {
-                _ = Sockets.wait(session.descriptor, write: true, timeoutMs: 50)
+                // Waiting for credit: a read brings it, not a writable socket.
+                _ = Sockets.wait(session.descriptor, write: session.canWrite, timeoutMs: 50)
                 _ = session.pump()
             }
             done.signal()
@@ -144,7 +145,7 @@ package final class NetTransport: HostTransport, @unchecked Sendable {
     private func arm() {
         guard !ended, let session else { return }
         if case .closed(let why) = session.state { return end(why) }
-        if session.wantsWrite {
+        if session.canWrite {
             guard writer == nil, let watched = Self.watched(session.descriptor) else { return }
             let source = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: queue)
             source.setCancelHandler { Sockets.closeFD(watched) }

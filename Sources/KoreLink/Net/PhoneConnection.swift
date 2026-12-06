@@ -199,7 +199,7 @@ package final class PhoneConnection: @unchecked Sendable {
     /// A write source while frames wait; a timer for the handshake's deadline.
     private func arm() {
         guard !told.closed else { return }
-        if session.wantsWrite {
+        if session.canWrite {
             if writer == nil, let watched = Self.dup(session.descriptor) {
                 let source = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: queue)
                 source.setCancelHandler { Darwin.close(watched) }

@@ -113,6 +113,13 @@ package final class HostDaemon {
     /// started it (one that ends aborts it).
     package var sessionEnv = ProcessInfo.processInfo.environment
     var moveClients: [String: ObjectIdentifier] = [:]
+    /// Adopts committed lately, by move: a commit sent again (its link dropped before the answer)
+    /// gets the same answer, never a second chat.
+    var adoptedMoves: [(moveId: String, result: MoveResult)] = []
+    /// How long an adopt's staging outlives the link that started it: its files may still be on
+    /// their pipe, and the Mac commits on its next link (2026-12-05: a drop mid-copy removed it,
+    /// and rsync failed "mkstemp … No such file or directory").
+    package var stagingGrace: TimeInterval = 600
     /// 1.12: what in the chats needs the user, for every client's alerts.
     let attention = HostAttention()
     /// 1.12: the time a client's limits are counted against (tests set their own).

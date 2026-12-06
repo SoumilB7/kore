@@ -51,6 +51,9 @@ final class TransferProgress {
         var pausable = false
         /// A failure it can go on from (Retry resumes; Cancel removes the partial copy).
         var resumable = false
+        /// What it waits on now, said in place of its stall: "Waiting · 2 copies ahead", "Reading
+        /// 23,699 files…", "mybox restarting". Gone once its bytes move.
+        var note: String?
 
         var fraction: Double? { total > 0 ? min(1, Double(bytes) / Double(total)) : nil }
         var running: Bool { state == .running }
@@ -59,7 +62,7 @@ final class TransferProgress {
 
         static func == (a: Item, b: Item) -> Bool {
             a.id == b.id && a.title == b.title && a.bytes == b.bytes && a.total == b.total && a.state == b.state && a.shown == b.shown
-                && a.rate == b.rate && a.stalled == b.stalled && a.resuming == b.resuming && a.resumable == b.resumable
+                && a.rate == b.rate && a.stalled == b.stalled && a.resuming == b.resuming && a.resumable == b.resumable && a.note == b.note
         }
     }
 
@@ -127,6 +130,7 @@ final class TransferProgress {
             if bytes > item.bytes {
                 item.moved = time
                 item.stalled = false
+                item.note = nil
                 // New bytes past where its checkpoint left it: no longer "resuming".
                 if item.bytes > 0 { item.resuming = false }
             }
@@ -134,10 +138,17 @@ final class TransferProgress {
         }
     }
 
-    /// Going again (resumed, or back after a wait): its rate measured afresh.
+    /// What it waits on now (nil: nothing more than its stall says).
+    func note(_ id: UUID, _ text: String?) {
+        edit(id) { if $0.note != text { $0.note = text } }
+    }
+
+    /// Going again (resumed, or back after a wait): its rate measured afresh, and "Resuming…"
+    /// until new bytes move, never a frozen number.
     func running(_ id: UUID) {
         let time = now()
         edit(id) {
+            if $0.state != .running, $0.bytes > 0 { $0.resuming = true }
             $0.state = .running
             $0.rate = 0
             $0.sampled = time
@@ -371,8 +382,9 @@ final class TransferProgress {
         case .done: return []
         case .failed(let why): return [why]
         case .paused: return [[amount, "Paused"].compactMap { $0 }.joined(separator: " · ")]
-        case .waiting: return [[amount, "Paused · " + waitingFor].compactMap { $0 }.joined(separator: " · ")]
+        case .waiting: return [[amount, "Paused · " + (item.note ?? waitingFor)].compactMap { $0 }.joined(separator: " · ")]
         case .running:
+            if let note = item.note { return [[amount, note].compactMap { $0 }.joined(separator: " · ")] }
             guard let amount else { return item.stalled ? [waitingFor] : [] }
             if item.stalled { return [amount + " · " + waitingFor, amount] }
             guard item.rate > 0, item.bytes > 0, item.bytes < item.total, !item.resuming else { return [amount] }
@@ -577,6 +589,11 @@ extension Workspace {
             }
         }
     }
+
+    /// Storylines: what a transfer waits on, its bytes, its end, as the engines tell them.
+    package func storyTransferNote(_ id: UUID, _ text: String?) { TransferProgress.shared.note(id, text) }
+    package func storyTransferBytes(_ id: UUID, _ bytes: Int64) { TransferProgress.shared.update(id, bytes: bytes) }
+    package func storyTransferDone(_ id: UUID) { TransferProgress.shared.finish(id) }
 
     /// Storylines: the bars show every row, as under the pointer.
     package func storyExpandTransfers(_ on: Bool) { TransferProgress.shared.storyExpanded = on }

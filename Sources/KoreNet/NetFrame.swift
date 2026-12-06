@@ -123,6 +123,9 @@ package struct NetFrameDecoder: Sendable {
 
     package init(preAuth: Bool) { self.preAuth = preAuth }
 
+    /// Bytes its storage spans: what it holds, and what was taken off the front but not yet let go.
+    package var held: Int { buffer.endIndex }
+
     /// Lets one more pre-auth frame in: the client's welcome after its challenge.
     package mutating func expectAnotherPreAuthFrame() { preAuthFrames = 0 }
 

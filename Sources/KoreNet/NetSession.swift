@@ -360,6 +360,12 @@ package final class NetSession {
     /// Whether frames are waiting for the socket to take them.
     package var wantsWrite: Bool { !out.isEmpty || !scheduler.isEmpty }
 
+    /// Something can go on the socket now. A write source or a poll for POLLOUT follows this, not
+    /// `wantsWrite`: stream frames waiting for the peer's credit can't go, and a writable socket
+    /// asked about them anyway wakes at once, again and again (2026-12-05: `kore pipe` at 90% CPU
+    /// moving 2.7 MB/s). Credit comes on a read, which looks again.
+    package var canWrite: Bool { !out.isEmpty || scheduler.canSend }
+
     /// Stream-queue bytes the peer will still take from this side.
     package var credit: Int { scheduler.credit }
 

@@ -325,9 +325,10 @@ struct ChatCopyClientTests {
         await expectLeft(b, m, files: files, folder: folder, chats: 1)
     }
 
-    /// It goes before the box has the last step: nothing was made, one plain line, and the same
-    /// copy again makes one.
-    @Test func aLinkLostBeforeTheBoxHeardChangesNothingAndSaysSo() async throws {
+    /// It goes before the box has the last step: the box keeps what was staged (its files came on
+    /// their own pipe), and the last step on the next link makes the one chat (2026-12-05: a link
+    /// moving from SSH to KoreNet mid-copy lost it, "Lost mybox").
+    @Test func aLinkLostBeforeTheBoxHeardIsMadeOnTheNextLink() async throws {
         let drop = DropLink()
         let (b, m) = (try await box(drop: drop), try mac())
         defer { b.finish(); m.finish() }
@@ -335,11 +336,10 @@ struct ChatCopyClientTests {
         try write(files.text(SessionFiles.real(folder), Self.session), files.file(m.env, folder, Self.session))
         drop.at = .sending("chat.adoptCopy", phase: "commit")
         let source = CopySource(end: .mac(folder), id: Self.session, provider: "claude", title: "Repos")
-        let said = await m.copies.copy(source, to: b.end)
-        #expect(throws: MoveFailure("Lost local partway · nothing changed", .goneSession)) { try said.get() }
-        await expectLeft(b, m, files: files, folder: folder, chats: 0)
         let made = try await m.copies.copy(source, to: b.end).get()
-        #expect(b.rig.host.chats.map(\.id) == [made.chatId])
+        #expect(drop.dropped == 1 && b.rig.host.chats.map(\.id) == [made.chatId])
+        #expect(files.read(b.rig.host.sessionEnv, b.real, made.session) == files.text(b.real, made.session))
+        await expectLeft(b, m, files: files, folder: folder, chats: 1)
     }
 
     /// It goes as the box makes the copy and never comes back: the line says it may be there.
@@ -364,6 +364,8 @@ struct ChatCopyClientTests {
         let drop = DropLink()
         let (b, m) = (try await box(drop: drop), try mac())
         defer { b.finish(); m.finish() }
+        // What was staged is dropped once no next link took it up (`stagingGrace`, short here).
+        b.rig.host.stagingGrace = 0.2
         let folder = try m.folder("app"), files = Files(provider: "claude")
         try write(files.text(SessionFiles.real(folder), Self.session), files.file(m.env, folder, Self.session))
         drop.stays = true

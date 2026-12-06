@@ -196,6 +196,44 @@ struct PipeTests {
         #expect(rig.pipes.running == 0 && rig.pipes.held(by: rig.mac.device) == 0)
     }
 
+    /// Six copies to one box at once, as six chats pasted together (2026-12-05: three failed on the
+    /// box's two-pipe cap): through this Mac's slots two run, the rest wait their turn, and all six
+    /// land with no refusal from the box.
+    @MainActor @Test func sixCopiesAtOnceAllLand() async throws {
+        let rig = try PipeRig()
+        defer { rig.finish() }
+        let slots = PipeSlots(perBox: LinkPipe.perDevice)
+        let source = rig.root.appendingPathComponent("mac/six", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        for n in 0..<6 {
+            try bytes(2 << 20, seed: UInt8(n + 1)).write(to: source.appendingPathComponent("chat-\(n).jsonl"))
+            // Each copy's staging on the box, as `chat.adoptCopy` makes it.
+            try FileManager.default.createDirectory(at: rig.home.appendingPathComponent("staging/\(n)"), withIntermediateDirectories: true)
+        }
+        var tasks: [Task<(Int, Int32, String), Never>] = []
+        for n in 0..<6 {
+            tasks.append(Task { @MainActor in
+                let there = rig.home.appendingPathComponent("staging/\(n)", isDirectory: true)
+                let file = source.appendingPathComponent("chat-\(n).jsonl").path
+                let done = await slots.within("box") { () async -> (Int32, String) in
+                    let ran = try? await rig.rsync(["-a", file, rig.spec(there.path + "/")])
+                    return (ran?.status ?? -1, ran?.said ?? "didn't run")
+                }
+                return (n, done?.0 ?? -1, done?.1 ?? "cancelled")
+            })
+        }
+        var results: [(Int, Int32, String)] = []
+        for task in tasks { results.append(await task.value) }
+        #expect(results.count == 6)
+        for (n, status, said) in results {
+            #expect(status == 0, "copy \(n): \(said)")
+            #expect(!said.lowercased().contains("two copies"), "copy \(n) was refused: \(said)")
+            let landed = rig.home.appendingPathComponent("staging/\(n)/chat-\(n).jsonl")
+            #expect((try? Data(contentsOf: landed)) == bytes(2 << 20, seed: UInt8(n + 1)), "copy \(n) didn't land whole")
+        }
+        #expect(rig.pipes.running == 0)
+    }
+
     /// What the box won't do: a path out of its home (or through a link out of it), a third pipe
     /// at once, a ticket spent or gone stale, another device's ticket.
     /// Closed while its thread polls: the listener stays that thread's to close as it ends. Closed

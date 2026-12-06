@@ -29,6 +29,12 @@ package enum BoxCopyWords {
         case other(Int32)
     }
 
+    /// As `why`, for a copy over the box's pipe (KoreNet) when `overPipe`: SSH had no part in it.
+    package static func why(status: Int32, said: String, overPipe: Bool) -> Why {
+        let why = why(status: status, said: said)
+        return why == .unreachable && overPipe ? .pipeBroke : why
+    }
+
     /// Why it stopped: what it said first, then its exit code.
     package static func why(status: Int32, said: String) -> Why {
         let text = said.lowercased()

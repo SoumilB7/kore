@@ -249,6 +249,15 @@ package final class FileCarry {
     package var fraction: Double? { totalBytes > 0 && bytes > 0 ? min(1, Double(bytes) / Double(totalBytes)) : nil }
     /// Told as the bytes move: at most every `tick`, and never while nothing moves.
     package var onProgress: (@MainActor () -> Void)?
+    /// What it waits on now, for its row: "Reading 23,699 files…" until bytes move, "Waiting ·
+    /// 2 copies ahead" for a pipe; nil while bytes move.
+    package private(set) var note: String?
+
+    private func noted(_ text: String?) {
+        guard note != text else { return }
+        note = text
+        onProgress?()
+    }
     /// What it did, in order (`copy name`, `resume name`, `verify name`, `trash name`…), for tests.
     package private(set) var steps: [String] = []
     /// How often the bytes said so far are read for the progress.
@@ -394,6 +403,9 @@ package final class FileCarry {
         journal.total = totalBytes
         journal.bytes = bytes
         save()
+        // Many files: rsync lists them all before its first byte (23,699 took most of a minute).
+        let files = counts.dropFirst(journal.done).reduce(0) { $0 + $1.files }
+        if files >= 1000 { note = "Reading \(files.formatted()) files…" }
         onProgress?()
         for index in journal.done..<items.count {
             if let halt = halted() { return await end(outcome, halt) }
@@ -799,6 +811,19 @@ package final class FileCarry {
         let meter = meter
         let parser = RsyncReader()
         let spawn = spawn
+        // Over the box's pipes, a slot first (`PipeSlots`): past the box's two it waits its turn,
+        // said on the row, and goes on by itself; a pause or cancel ends the wait.
+        let slot = ssh.overPipe ? ssh.alias : nil
+        if let slot {
+            let reading = note
+            let waiter = Task { @MainActor [weak self] in
+                await PipeSlots.shared.take(slot) { self?.noted(PipeSlots.waitingLine($0)) }
+            }
+            spawn.whenStopped { waiter.cancel() }
+            guard await waiter.value else { return halted() ?? .interrupted("Paused") }
+            noted(reading)
+        }
+        defer { if let slot { PipeSlots.shared.give(slot) } }
         let why = await metering(landing: landing) { await spawn.run([command], output: { meter.set(parser.feed($0)) }) }
         log("carry-rsync", level: spawn.lastStatus == 0 ? .debug : .warn, ["code": String(spawn.lastStatus), "to": landing.alias ?? "mac"])
         if why == nil, boxPrunes, let alias = landing.alias, let stop = await prune(alias, landing.path, like: from) { return stop }
@@ -892,10 +917,13 @@ package final class FileCarry {
                 let current = self.halve ? self.meter.value / 2 : self.meter.value
                 let now = max(self.floor, min(self.doneBytes + self.legBase + current, self.totalBytes))
                 if now != self.bytes {
+                    if now > self.bytes { self.note = nil }
                     self.bytes = now
                     self.journal.bytes = now
                     self.checkpoint()
                     self.onProgress?()
+                    // Bytes moving: each box in it is alive, whatever a probe waits for.
+                    for box in self.boxes.values { (box.files as? HostConnection)?.bulkMoved() }
                 }
             }
         }
@@ -1061,12 +1089,25 @@ package final class Spawn: @unchecked Sendable {
     package var lastErrors: String { lock.withLock { errorLines } }
 
     package var isStopped: Bool { lock.withLock { stopped } }
+    private var stopHooks: [@Sendable () -> Void] = []
+
+    /// Runs `action` on `stop` (at once when stopped already): a wait for a pipe slot ends with it.
+    package func whenStopped(_ action: @escaping @Sendable () -> Void) {
+        let now = lock.withLock { () -> Bool in
+            if stopped { return true }
+            stopHooks.append(action)
+            return false
+        }
+        if now { action() }
+    }
 
     package func stop() {
-        let running: [Process] = lock.withLock {
+        let (running, hooks): ([Process], [@Sendable () -> Void]) = lock.withLock {
             stopped = true
-            return live
+            defer { stopHooks = [] }
+            return (live, stopHooks)
         }
+        for hook in hooks { hook() }
         for process in running where process.isRunning { process.terminate() }
     }
 

@@ -6,11 +6,16 @@ import Glibc
 #elseif canImport(Musl)
 import Musl
 #endif
+import KoreCore
 import KoreHost
 import KoreNet
 import KoreTrust
 import LinkProtocol
 import Tailnet
+
+// A child kore-host starts through itself (`Disclaim`): it becomes that program here, its signals
+// at their defaults and none blocked, before anything else runs.
+Disclaim.execIfAsked()
 
 // Small pages only, before anything is allocated (`run` and `attach` alike): a huge page touched
 // once stays resident whole.
@@ -100,6 +105,9 @@ case "run":
     HostMemory.keepPrivate()
     if let problem = paths.runtimeProblem { fail("kore-host: \(problem)") }
     if HostLock.held(paths.lock) { fail("kore-host is already running\(runningPid()); this one stops here") }
+    // Every child (a chat's CLI, rsync, the reaper) starts through this binary, so it can be
+    // stopped: the daemon ignores and blocks the signals it handles itself.
+    Disclaim.trampoline = Bundle.main.executablePath
     HostAskHook.install()
     let host = HostDaemon(paths: paths)
     // `kore-host net on|off` (and `join`, and a Mac's upgrade) change config.json and signal:

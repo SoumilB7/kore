@@ -280,8 +280,10 @@ package final class HostPipes: Sendable {
     private func spawnAndSplice(_ session: NetSession, command: [String], cwd: String, run: Run) -> PipeSplice.Outcome {
         signal(SIGPIPE, SIG_IGN)
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: command[0])
-        process.arguments = Array(command.dropFirst())
+        // Through kore-host itself (`Disclaim`): rsync's signals at their defaults, so SIGTERM ends it.
+        let started = Disclaim.wrap(command[0], Array(command.dropFirst()))
+        process.executableURL = URL(fileURLWithPath: started.executable)
+        process.arguments = started.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: cwd)
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         process.standardInput = stdin

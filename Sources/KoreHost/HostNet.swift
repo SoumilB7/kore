@@ -1128,7 +1128,7 @@ final class NetLinkWire: LinkWire {
         guard !done else { return }
         // A write that failed ended the session (and closed its descriptor).
         if case .closed = session.state { return finish() }
-        if session.wantsWrite {
+        if session.canWrite {
             guard writer == nil else { return }
             guard let watched = Self.watched(session.descriptor) else { return finish() }
             let source = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: .main)

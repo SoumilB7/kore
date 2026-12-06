@@ -76,7 +76,7 @@ let package = Package(
         // kore-host's calls Swift can't make (variadic ones): huge pages off on Linux,
         // and its pseudo-terminals (`forkpty`, `TIOCSWINSZ`, `pidfd_open`).
         .target(name: "KoreHostSys", linkerSettings: [.linkedLibrary("util", .when(platforms: [.linux]))]),
-        .executableTarget(name: "kore-host", dependencies: ["KoreHost", "LinkProtocol", "KoreNet"], swiftSettings: releaseForSize),
+        .executableTarget(name: "kore-host", dependencies: ["KoreHost", "KoreCore", "LinkProtocol", "KoreNet"], swiftSettings: releaseForSize),
         .executableTarget(name: "Kore", dependencies: ["KoreUI", "KoreCore", "KoreLink"], swiftSettings: releaseForSize),
         .executableTarget(name: "kore-cli", dependencies: ["KoreCore"], swiftSettings: releaseForSize),
         // The `kore` command in Kore.app (Contents/Helpers/kore): the reads over Kore's agent

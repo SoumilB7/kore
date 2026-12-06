@@ -209,6 +209,22 @@ package final class HostConnection {
     @ObservationIgnored private var heldWrites = false
     /// Probes sent (tests).
     @ObservationIgnored package private(set) var probes = 0
+    /// When a copy with the box last moved bytes (its pipes are sessions of their own).
+    @ObservationIgnored private var bulkAt: ContinuousClock.Instant?
+    /// Unanswered probes asked again since bytes were last heard moving.
+    @ObservationIgnored private var bulkAsks = 0
+    /// Bytes moved within this long: the box is alive, however slow its answer.
+    @ObservationIgnored package var bulkAlive: Duration = .seconds(20)
+    /// How many times an unanswered probe is asked again while bytes move, each wait twice the last.
+    package static let bulkAsksMax = 3
+
+    /// A copy with the box moved bytes (its meter): the box is alive. On a slow uplink a copy's
+    /// bytes queue ahead of the link's own frames, and a probe's answer comes late; that's no
+    /// reason to drop the link (2026-12-05: "probe unanswered" mid-copy, then every copy lost).
+    package func bulkMoved() {
+        bulkAt = .now
+        bulkAsks = 0
+    }
     /// The windows showing the box now (on screen, not hidden or covered), by key: only while one
     /// does, an idle link is checked every `onScreenCheck`. Off screen, nothing runs.
     @ObservationIgnored private var shownBy: Set<String> = []
@@ -633,8 +649,8 @@ package final class HostConnection {
     }
 
     /// A command whose result's own bytes are wanted too (fields 1.4's types don't read).
-    package func commandRaw(_ payload: (String) -> Data) async -> (LinkMessage.Result, Data?) {
-        await commandRaw(payload, resending: false)
+    package func commandRaw(_ payload: (String) -> Data, resend: Bool = false) async -> (LinkMessage.Result, Data?) {
+        await commandRaw(payload, resending: resend)
     }
 
     private func commandRaw(_ payload: (String) -> Data, resending: Bool) async -> (LinkMessage.Result, Data?) {
@@ -1490,6 +1506,13 @@ package final class HostConnection {
             guard let self, !Task.isCancelled, self.transport === transport else { return }
             self.probing = nil
             guard self.heardCount == heard else { return }
+            // Bytes are moving with the box: it's alive, its answer queued behind them. Asked again,
+            // with a longer wait.
+            if let at = self.bulkAt, ContinuousClock.now - at < self.bulkAlive, self.bulkAsks < Self.bulkAsksMax {
+                self.bulkAsks += 1
+                HostLog.note(self.alias, "probe late", "bytes moving · asked again")
+                return self.probe(why, wait: wait * 2)
+            }
             HostLog.note(self.alias, "probe unanswered", why)
             // Quiet on the tailnet (cut, or the node it's on gone while its control server still
             // lists it): SSH next, not the same dead node again.

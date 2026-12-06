@@ -58,6 +58,9 @@ package enum HostService {
             # Up again whatever ended it (a host.update swap exits 0 under systemd).
             Restart=always
             RestartSec=2
+            # A stop waits at most this long: the daemon ends in a second or two, and its children
+            # stop on SIGTERM now (2026-12-05: Xvfb, x11vnc and openbox held the default 90 s).
+            TimeoutStopSec=15
 
             [Install]
             WantedBy=default.target

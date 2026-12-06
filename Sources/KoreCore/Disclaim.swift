@@ -1,5 +1,9 @@
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#elseif canImport(Musl)
+import Musl
 #endif
 import Foundation
 
@@ -62,8 +66,25 @@ public enum Disclaim {
     private static let responsibleFor = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
         .map { unsafeBitCast($0, to: ResponsibleFor.self) }
     #else
-    /// Off macOS nothing charges energy to the starter: programs start directly.
-    public static func execIfAsked() {}
+    /// Off macOS nothing charges energy to the starter, but kore-host starts its children through
+    /// itself all the same: it ignores SIGTERM, SIGINT, SIGHUP and SIGPIPE (it handles them) and
+    /// its threads block signals, and a child started by Foundation kept both, so SIGTERM never
+    /// reached rsync, a CLI or the reaper and systemd's stop waited its whole 90 s (2026-12-05).
+    /// Started with `flag`, this becomes the program with every signal at its default and none
+    /// blocked, in place (same process, pipes and group); otherwise it returns at once.
+    public static func execIfAsked() {
+        let args = CommandLine.arguments
+        guard args.count >= 3, args[1] == flag else { return }
+        for number: Int32 in 1..<65 where number != SIGKILL && number != SIGSTOP { _ = signal(number, SIG_DFL) }
+        var none = sigset_t()
+        sigemptyset(&none)
+        sigprocmask(SIG_SETMASK, &none, nil)
+        var argv: [UnsafeMutablePointer<CChar>?] = args.dropFirst(2).map { strdup($0) } + [nil]
+        execv(args[2], &argv)
+        // Only a failed exec returns.
+        FileHandle.standardError.write(Data("\(args[2]): \(String(cString: strerror(errno)))\n".utf8))
+        exit(127)
+    }
 
     package static func responsible(for pid: pid_t) -> pid_t? { nil }
     #endif

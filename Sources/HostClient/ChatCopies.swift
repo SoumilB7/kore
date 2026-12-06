@@ -125,6 +125,8 @@ package struct ChatCopies {
     package var progress: (@MainActor (_ bytes: Int64, _ total: Int64) -> Void)?
     /// Stops a running rsync (the bar's Cancel): the copy fails before anything is placed.
     package var stopper: Spawn?
+    /// What the copy waits on, for its row ("Waiting · 2 copies ahead"); nil once it goes.
+    package var noted: (@MainActor (String?) -> Void)?
     /// This Mac lets chats use Arsenal: a tier goes with a copy to a box only then.
     package var arsenalAllowed = true
     /// A phone asked for it (`chat.copyVia`): the copy's settings are capped (`ChatSettings.asked`).
@@ -200,6 +202,7 @@ package struct ChatCopies {
     func metered(_ moves: ChatMoves, base: Int64, total: Int64) -> ChatMoves {
         var moves = moves
         moves.stopper = stopper
+        moves.noted = noted
         if let progress { moves.progress = { bytes, _ in progress(min(base + bytes, total), total) } }
         return moves
     }
@@ -319,7 +322,10 @@ package struct ChatCopies {
         if let failure = unchecked(connection) { return .failure(failure) }
         var made = settings
         let moveId = UUID().uuidString.lowercased()
-        let prepared = await connection.move(.chatAdoptCopy, told(ControlArgs(provider: provider, sessionId: new, phase: MovePhase.prepare.rawValue, moveId: moveId)))
+        // A prepare is the same asked twice (its staging made afresh): a drop before its answer
+        // is waited out and it's sent again, never "Lost mybox" (2026-12-05).
+        let prepared = await connection.move(
+            .chatAdoptCopy, told(ControlArgs(provider: provider, sessionId: new, phase: MovePhase.prepare.rawValue, moveId: moveId)), resend: true)
         made.cost.linkBytes += connection.lastMoveBytes
         guard prepared.ok, let info = prepared.move else { return .failure(MoveFailure(prepared.message ?? "Couldn't copy it there", prepared.code)) }
         // Told only while linked, and not waited for: a box whose link went clears its own staging.
