@@ -119,6 +119,14 @@ extension HostDaemon {
             start = try? await chat.connect().forkAtEnd()
         }
         guard let start else { return fail(.busy, "Couldn't fork it: the chat says why.") }
+        guard let made = forked(hc, chat, start, draft: draft, arsenal: arsenal, fullAccess: fullAccess) else { return fail(.goneFolder, "That folder isn't on this box.") }
+        return .init(id: id, ok: true, chatId: made.id, windowId: Self.windowID(made.record.folder))
+    }
+
+    /// The fork itself, from where its CLI said it starts: a new chat in the same folder, "<title>
+    /// (fork)", with the chat's settings (`fork`'s rules), `draft` in its composer. Nil: the folder
+    /// is no longer the box's.
+    func forked(_ hc: HostChat, _ chat: Chat, _ start: ForkStart, draft: String, arsenal: Bool, fullAccess: Bool) -> HostChat? {
         let from: (from: String, at: String)? = if case .pending(let point) = start { (point.from, point.at) } else { nil }
         var settings = Self.said(hc)
         if !arsenal { settings.arsenal = nil }
@@ -130,12 +138,12 @@ extension HostDaemon {
             let made = newChat(
                 folder: hc.record.folder, provider: hc.record.provider, modelId: chat.controls.modelId ?? chat.launchModel, fork: from,
                 title: "\(chat.title) (fork)", mode: mode, effort: chat.controls.effort ?? chat.launchEffort, settings: settings)
-        else { return fail(.goneFolder, "That folder isn't on this box.") }
+        else { return nil }
         if !draft.isEmpty {
             made.setDraft(draft)
             broadcast(chats: [made])
         }
-        return .init(id: id, ok: true, chatId: made.id, windowId: Self.windowID(made.record.folder))
+        return made
     }
 
     /// A message by the id a client holds: the live chat's, else the message with the same words

@@ -123,13 +123,17 @@ extension HostDaemon {
         // As many at once as a chat on the Mac holds (`AgentTools.callsAtOnce`), here and at the Mac.
         let held = (boxArsenal.inFlight[hc.id] ?? 0) + toolCalls.values.filter { $0.chatId == hc.id }.count
         guard held < AgentTools.callsAtOnce else {
+            journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue)
             socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.rateLimited.rawValue, text: AgentTools.tooManyLine)))
             return
         }
         let given = (try? ask.args?.encoded()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? AgentTools.Object ?? [:]
         let client = toolClient(hc)
         if answersHere(hc, ask.tool, given, mac: client != nil) { return answerHere(hc, ask.tool, given, socket) }
-        guard let client else { return reply(Self.notConnected) }
+        guard let client else {
+            journalTool(hc.id, ask.tool, by: "none", result: "not_connected")
+            return reply(Self.notConnected)
+        }
         toolSerial += 1
         let id = "a\(toolSerial)"
         let timer = DispatchWorkItem { [weak self] in
@@ -169,6 +173,7 @@ extension HostDaemon {
         {
             toolCalls[result.id] = nil
             call.timer.cancel()
+            journalTool(call.chatId, call.tool, by: "mac", result: "no_tab")
             return answerHere(hc, call.tool, call.given, call.socket)
         }
         answer(result.id, BoxToolResult(id: "", ok: result.ok, code: result.code, text: result.text))
@@ -184,6 +189,8 @@ extension HostDaemon {
     private func answer(_ id: String, _ result: BoxToolResult) {
         guard let call = toolCalls.removeValue(forKey: id) else { return }
         call.timer.cancel()
+        let ended = result.ok ? "ok" : result.code ?? (result.text == AgentTools.noAnswerLine ? "no_answer" : result.text == Self.notConnected ? "not_connected" : "refused")
+        journalTool(call.chatId, call.tool, by: "mac", result: ended)
         call.socket.send(BoxTools.encode(result))
     }
 

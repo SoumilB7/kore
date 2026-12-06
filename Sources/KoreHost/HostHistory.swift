@@ -91,6 +91,8 @@ extension HostDaemon {
             // A ceiling with it (Arsenal's open): only ever lowers one, and only that is taken.
             let ceiling = args.settings?.modeCeiling.map { min(ModeCeilings.at(session) ?? .max, $0) }
             if let hc {
+                // One moved to another device runs there: never here as well.
+                guard hc.ownedHere else { return fail(.busy, "That chat runs on another device now: open it there.") }
                 if let ceiling { hc.carry(ChatSettings(modeCeiling: min(hc.modeCeiling ?? .max, ceiling)), draft: false) }
                 // Opened, it's no longer archived.
                 hc.setArchived(false)
@@ -103,6 +105,11 @@ extension HostDaemon {
                 // A past session of the folder's CLI: a box chat resuming it.
                 guard let (provider, listed) = await pastSession(session, named: args.provider, folder: folder) else {
                     return reply(fail(.goneSession, "That chat isn't in this folder's history."))
+                }
+                // Opened while its CLI listed it (another client's History, an agent's open): that
+                // chat, never a second one on the same session.
+                if let open = chats.first(where: { $0.id == session || $0.record.session == session }) {
+                    return reply(.init(id: id, ok: true, chatId: open.id, windowId: Self.windowID(open.record.folder)))
                 }
                 let title = args.title ?? kept.titles[session] ?? (listed.title.isEmpty ? nil : listed.title)
                 guard let made = newChat(folder: folder, provider: provider, modelId: nil, title: title, session: session, settings: ceiling.map { ChatSettings(modeCeiling: $0) }) else {

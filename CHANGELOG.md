@@ -20,6 +20,13 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   and the others' cards close. Off screen, the phone notifies you.
 
 ### Changed
+- A box chat's Arsenal opens, wakes, forks, archives and puts back the box's own chats, and
+  closes the box's windows (Device), on the box itself, with or without a Mac linked: "Kore isn't
+  connected" no longer stops a box chat reopening one from its History. Each call is judged by
+  that chat's own tier and mode: what it opens starts no freer than it, never above Auto, Arsenal
+  off; archived chats are put back first; nothing is closed that would lose work. Every call is
+  one line in the box's journal, saying who answered it. A Mac on an older version shows the
+  chats a box chat opens at the end of the window, ungrouped.
 - Arsenal's Device tier sees every chat Kore holds, whatever its folder or Arsenal switch: it
   lists, reads and acts on them all. Below Device, a chat acts only on chats on its own device,
   whether it opened them or not, and another device's windows are listed without their folders.

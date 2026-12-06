@@ -404,12 +404,25 @@ How the box handles its files:
 ## Arsenal
 
 A box chat's agent can use Kore's own tools (new tabs, other chats, this chat's model), as a chat
-on the Mac can, once you turn Arsenal on for it: right-click its tab, or ⌥⌘K. The tier and its
-limits are the Mac's, and only the Mac decides each call.
+on the Mac can, once you turn Arsenal on for it: right-click its tab, or ⌥⌘K. The tier is the one
+the Mac last gave the chat, kept in its record on the box, with the same rules and limits as on the
+Mac.
 - While Arsenal is on, kore-host starts the chat's CLI with `kore-host mcp`, the `kore_app` MCP
   server. Turned on or off, the CLI starts again at its next message.
 - Each tool call goes to the daemon on `agent.sock` with the chat's id and a secret the daemon gave
-  that CLI alone, then on to the Mac over the link. kore-host decides nothing.
+  that CLI alone. A call about the box's own chats, History and windows kore-host answers itself,
+  a Mac linked or not, judged by the calling chat's tier and mode (never a link's grant): open a
+  past chat, send to a closed one, fork, close, archive and put back, new chats here, close one
+  of the box's windows (Device). Calls about the Mac's chats, windows and files go to the Mac.
+- Opened, woken or forked by a chat, a chat starts no freer than that chat and never above Auto,
+  with its Arsenal off, counted against that chat's new chats, and recorded as its helper. An
+  archived chat is put back first, and only by the chat that opened it (else from History). A
+  window closes only with nothing in it to lose, never forced, and never the caller's own.
+- `kore_show_tab` needs a screen: the Mac's while one is linked; with none it says so.
+- Every call is one journal line: the chat, the command, who answered it (`box`, `mac`, or `none`)
+  and how it ended, never what it said; a refusal repeated is written once a minute.
+- The tier is a field in the chat's record: code running as the box user can change it, but such
+  code can already act as you with `kore-host attach --as`, so it gains nothing new.
 - A chat's Device comes from the Mac with its end time (Touch ID there, 24 hours): kore-host
   keeps both in the chat's record and ends it itself at that time, by the box's clock, with or
   without a Mac linked, and after a restart. Device with no end (a phone's, an older Mac's) is
@@ -425,8 +438,8 @@ limits are the Mac's, and only the Mac decides each call.
   is: the new or opened tab isn't selected, its window isn't brought forward (a new one opens
   behind) and Kore isn't activated. The chat decides from what the user asked.
 - `kore_send` (`kore send`) to a chat that isn't open opens it from the folder's History first,
-  as `kore_open_chat` does, then sends; the Mac opens it, on the box.
-- With no Mac connected, a call says "Kore isn't connected to <box> right now".
+  as `kore_open_chat` does, then sends; every refusal is checked before anything opens.
+- A call that needs the Mac, with no Mac connected, says "Kore isn't connected to <box> right now".
 
 ## Services
 
@@ -509,6 +522,6 @@ Mac, remove the box's row.
   lines, Always allow and API keys stay refused, and only a full grant may raise a chat's mode,
   up to Auto.
 - `revoke` (or `allow` again) ends that grant's live connection at its next command.
-- Arsenal's tool calls go only to a full grant's connection, and each is checked on the Mac against
-  that chat's tier there. `agent.sock` is yours alone, as `link.sock` is, and a call names its chat
+- Arsenal's tool calls that need the Mac go only to a full grant's connection, and each is checked
+  on the Mac against that chat's tier there; the box's own are checked on the box. `agent.sock` is yours alone, as `link.sock` is, and a call names its chat
   by a secret that only that chat's running CLI has; it never leaves the box.

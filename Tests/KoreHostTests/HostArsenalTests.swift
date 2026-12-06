@@ -149,9 +149,17 @@ struct HostArsenalTests {
         let itself = await ask("kore_close", me, socket: socket, ["chat": "."])
         #expect(!itself.ok && itself.text == "A chat never closes itself.")
 
+        // The box's own History and tabs: answered here (`HostArsenalWindowsTests`).
+        let noScreen = await ask("kore_show_tab", me, socket: socket, ["chat": short])
+        #expect(!noScreen.ok && noScreen.text.hasPrefix("No device is showing"), "\(noScreen.text)")
+        let notYet = await ask("kore_fork", me, socket: socket, ["chat": "."])
+        #expect(!notYet.ok && notYet.text == "This chat can't be forked yet.", "\(notYet.text)")
+        let noPast = await ask("kore_open_chat", me, socket: socket, ["session": "abc123"])
+        #expect(!noPast.ok && noPast.text == "No past chat in \(rig.folder.lastPathComponent) has that id.", "\(noPast.text)")
+
         // What only the Mac has: said cleanly, nothing else tried.
         for (tool, args) in [
-            ("kore_new_chat", ["place": "mac"]), ("kore_show_tab", ["chat": short]), ("kore_fork", ["chat": "."]), ("kore_open_chat", ["session": "abc123"]),
+            ("kore_new_chat", ["place": "mac"]),
             ("kore_ask", ["chat": short, "text": "q"]), ("kore_reply", ["ask": "a1", "text": "x"]), ("kore_fetch", ["path": "mac:/tmp/x"]),
             ("kore_wait", ["ask": "a1"]), ("kore_read_chat", ["chat": "deadbeef"]),
         ] as [(String, [String: String])] {
@@ -162,7 +170,7 @@ struct HostArsenalTests {
 
     /// With no Mac connected, the box archives its own open chats by the same rules: Window
     /// archives any chat in its box window (the user's too, and itself once its turn ends) and none
-    /// in another, which is Workspace's. A past chat's archive, and putting one back, are the Mac's.
+    /// in another, which is Workspace's. A past chat's, and putting one back: its History's here too.
     @Test func archiveWithTheLinkDownFollowsTheTiers() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
@@ -185,7 +193,7 @@ struct HostArsenalTests {
         let theirs = await ask("kore_archive", me, socket: socket, ["chat": AgentRefs.short(target.id)])
         #expect(theirs.ok && target.record.archived == true, "\(theirs.text)")
         let past = await ask("kore_unarchive", me, socket: socket, ["chat": "abc12345"])
-        #expect(!past.ok && past.text == HostDaemon.notConnected, "\(past.text)")
+        #expect(!past.ok && past.text == "No chat in \(rig.folder.lastPathComponent) has the id \u{201C}abc12345\u{201D}.", "\(past.text)")
 
         // Two helpers it opens (Workspace), then archived at Window.
         rig.host.arsenalSaid("drive", hc)
