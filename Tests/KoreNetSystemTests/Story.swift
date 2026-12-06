@@ -25,7 +25,8 @@ extension World {
     /// Devices popup → "+" (the Add device window opens).
     func plus() async {
         // Open already (its 10 minutes aren't up): the owner sees the countdown and taps nothing.
-        guard !mac.macNet.addOpen else { return }
+        // Saying a phone joined, it's closing itself: "+" opens it again for the next.
+        guard !mac.macNet.addOpen || mac.macNet.joined != nil else { return }
         await step("+", .plus, until: { self.mac.macNet.addOpen && self.mac.macNet.listening }) {
             Devices.shared.openAddWindow()
         }

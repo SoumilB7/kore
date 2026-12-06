@@ -180,8 +180,10 @@ package final class NetSession {
     package static let initialCredit = 512 << 10
     package static let maxCredit = 64 << 20
     package static let notSentLowWater = 16 << 10
-    /// How long a server waits for the hello.
-    package static let preAuthWindow: TimeInterval = 2
+    /// How long a server waits for the hello: the challenge's way out and the hello's way back
+    /// over a relayed mobile path, with the phone's signing between (2 s refused the owner's
+    /// phone on mobile data three times, 2026-12-06).
+    package static let preAuthWindow: TimeInterval = 10
     /// How long a client waits for the welcome (as the SSH route's 20 s handshake).
     package static let clientWindow: TimeInterval = 20
 
@@ -297,10 +299,6 @@ package final class NetSession {
             flush()
             return []
         }
-        if let deadline, clock() >= deadline {
-            fail(NetControl.Reason.timeout)
-            return []
-        }
         var inbox: [NetMessage] = []
         reading: while !isClosed {
             let bytes: [UInt8]
@@ -334,6 +332,12 @@ package final class NetSession {
                     fail(NetControl.Reason.protocolError)
                 }
             }
+        }
+        // The deadline after the read: a hello that came in time is answered however late this
+        // side got to it (a busy main thread).
+        if let deadline, !isClosed, clock() >= deadline {
+            fail(NetControl.Reason.timeout)
+            return []
         }
         if case .established = state {
             let owed = decoder.takeStreamBytes()

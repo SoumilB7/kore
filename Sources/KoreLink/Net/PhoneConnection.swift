@@ -111,7 +111,7 @@ package final class PhoneConnection: @unchecked Sendable {
         session = NetSession(fd: fd, role: .server(setup), clock: clock)
     }
 
-    /// The challenge goes; the proof has its 2 s.
+    /// The challenge goes; the proof has its window (`NetSession.preAuthWindow`).
     package func start() {
         queue.async { [self] in
             guard let watched = Self.dup(session.descriptor) else { return close(NetControl.Reason.limit) }

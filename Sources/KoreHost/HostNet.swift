@@ -649,7 +649,7 @@ package final class HostNet {
             nodeKey: who.node.key, userId: who.userId, tags: who.node.tags, cap: AppCap.abilities(capMap: who.capMap, tagged: !who.node.tags.isEmpty))
     }
 
-    /// A connected socket's session, server side: the challenge goes now, the proof has 2 s.
+    /// A connected socket's session, server side: the challenge goes now, the proof has its window.
     package func greet(_ fd: Int32, route: Binding.Route, facts: NetPeerFacts, whois: TailnetWhoIs?, remote: String? = nil) {
         let nodeKey = route == .ssh ? Binding.Route.sshNodeKey : (selfNode?.publicKey ?? "")
         guard !nodeKey.isEmpty else { return Sockets.closeFD(fd) }
@@ -708,7 +708,10 @@ package final class HostNet {
             // A connect that closed without a word (Kore's "is kore-host there?" probe) costs no
             // pre-auth slot; a silent one held to its deadline still does.
             let probe = shake.quietEnd && !shake.heard
-            if probe, let remote = shake.remote { limiter.refund(remote) }
+            // A device's own node on a slow path (mobile data, relayed) that ran out of time costs
+            // none either: three of those in a minute would turn its next connect away unheard.
+            let slow = reason == NetControl.Reason.timeout && known(shake)
+            if probe || slow, let remote = shake.remote { limiter.refund(remote) }
             // Every refusal before the proof, and every peer that hung up after the challenge
             // (its `bye`, or gone), says who and why; a probe that never spoke isn't one.
             if !probe || reason == NetControl.Reason.timeout || reason == NetControl.Reason.limit { refused(shake, reason) }
@@ -722,6 +725,11 @@ package final class HostNet {
             established(shake, peer)
         }
         greetWaiting()
+    }
+
+    /// A tailnet handshake from a node key a device in the book holds (its WhoIs, not its word).
+    private func known(_ shake: Handshake) -> Bool {
+        shake.route == .tailnet && (try? host.devices.book.record(nodeKey: shake.facts.nodeKey)) != nil
     }
 
     /// A handshake that ended before its proof held: the device as its hello named it, else (on

@@ -116,7 +116,7 @@ package final class MacNet {
     package let feed: LinkFeed
     package let asks: DeviceAsks
     package let clock: @Sendable () -> Date
-    private let limiter: PreAuthLimiter
+    package let limiter: PreAuthLimiter
     private let tickets = ResumeTickets()
     /// What the connection queues read of this Mac's state.
     private let shared = SharedState()
@@ -952,6 +952,9 @@ package final class MacNet {
         case .established(let peer, let binding):
             shaking[key] = nil
             shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) }
+            // Proven as a device the book holds: not the pre-auth traffic the limit is for (a
+            // phone on mobile data reconnects at every network change).
+            limiter.refund(connection.remote)
             defer { if joinLinks.contains(key) { joinedUp(peer.record.name) } }
             if peer.record.kind == .mac { return macUp(peer, connection: connection) }
             phoneUp(peer, connection: connection, binding: binding)
@@ -961,7 +964,13 @@ package final class MacNet {
             }
             for mac in macs.values where mac.connection === connection { mac.take(incoming, record: record) }
         case .closed(let reason):
-            if shaking.removeValue(forKey: key) != nil { shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) } }
+            if shaking.removeValue(forKey: key) != nil {
+                shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) }
+                // A device's own node that ran out of time on a slow path costs none either.
+                if reason == NetControl.Reason.timeout, (try? host.book.record(nodeKey: connection.whois.node.key)) != nil {
+                    limiter.refund(connection.remote)
+                }
+            }
             heldDevices[key] = nil
             let joinLink = joinLinks.remove(key) != nil
             if let entry = held.removeValue(forKey: key) { asks.cancel(entry.ask) }

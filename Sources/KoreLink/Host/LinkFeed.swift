@@ -13,12 +13,12 @@ package protocol LinkFeedSource: AnyObject {
     func extras(_ chats: [Chat]) -> LinkExtras
 }
 
-/// Kore's windows and chats, as the link has always read them.
+/// This Mac's own windows and chats (`LinkSnapshot.ownWorkspaces`): a box's window here is the box's.
 @MainActor
 package final class LinkSnapshotSource: LinkFeedSource {
     package init() {}
-    package func chats() -> [String: Chat] { LinkSnapshot.chatsByID() }
-    package func windows(view: LinkFeed.View) -> [LinkWindow] { LinkSnapshot.workspaces().map { LinkSnapshot.window($0, full: view != .standard) } }
+    package func chats() -> [String: Chat] { LinkSnapshot.ownChatsByID() }
+    package func windows(view: LinkFeed.View) -> [LinkWindow] { LinkSnapshot.ownWorkspaces().map { LinkSnapshot.window($0, full: view != .standard) } }
     package func meta(_ chat: Chat, view: LinkFeed.View) -> ChatMeta { LinkSnapshot.meta(chat, view: view) }
     package func extras(_ chats: [Chat]) -> LinkExtras { LinkExtras(mac: LinkSnapshot.mac(), clis: LinkSnapshot.clis(chats)) }
 }

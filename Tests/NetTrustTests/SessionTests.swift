@@ -187,7 +187,7 @@ struct SessionTests {
     }
 }
 
-/// What a server takes before the hello is verified: one control frame ≤ 4 KiB within 2 s.
+/// What a server takes before the hello is verified: one control frame ≤ 4 KiB within 10 s.
 @Suite("pre-auth limits")
 struct PreAuthTests {
     func server() throws -> (Pairing, NetSession, Int32) {
@@ -292,7 +292,7 @@ struct PreAuthTests {
             if let bytes {
                 try? Sockets.writeAll(raw, bytes)
             } else {
-                p.clock.advance(2)
+                p.clock.advance(NetSession.preAuthWindow)
             }
             for _ in 0..<5 { _ = s.pump() }
             let closed = if case .closed = s.state { true } else { false }
@@ -309,15 +309,37 @@ struct PreAuthTests {
         #expect(s.state == .closed(NetControl.Reason.limit))
     }
 
-    @Test func silenceEndsItAtTwoSeconds() throws {
+    @Test func silenceEndsItAtTenSeconds() throws {
         let (p, s, raw) = try server()
         defer { Sockets.closeFD(raw) }
-        p.clock.advance(1.9)
+        #expect(NetSession.preAuthWindow == 10)
+        p.clock.advance(9.9)
         _ = s.pump()
         #expect(s.state == .handshaking)
         p.clock.advance(0.1)
         _ = s.pump()
         #expect(s.state == .closed(NetControl.Reason.timeout))
+    }
+
+    /// The owner's phone on mobile data was refused for time three times in five minutes
+    /// (mybox, 2026-12-06): a hello that came within the window is answered however late the
+    /// server reads it, and a slow path has 10 s, not 2.
+    @Test func aHelloThatCameInTimeIsAnsweredWhenReadLate() throws {
+        let p = try Pairing()
+        let (a, b) = try Sockets.pair()
+        let s = p.server(fd: b)
+        let c = p.client(fd: a)
+        s.start()
+        // A slow way: the hello comes at 9 s.
+        p.clock.advance(9)
+        for _ in 0..<4 { _ = c.pump() }
+        #expect(c.state == .handshaking)
+        // The server gets to it after its deadline (its thread was busy).
+        p.clock.advance(5)
+        _ = s.pump()
+        #expect(s.state.peer?.record.id == p.mac.id)
+        _ = Pairing.run(c, s)
+        #expect(c.state.peer?.record.id == p.box.id)
     }
 
     @Test func aDataFrameBeforeTheHelloEndsIt() throws {

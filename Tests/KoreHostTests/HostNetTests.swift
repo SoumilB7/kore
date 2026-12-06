@@ -424,6 +424,55 @@ struct HostNetTests {
         }
     }
 
+    /// A device's own node on a slow path that runs out of time spends none of its source's
+    /// three pre-auth connections a minute (the owner's phone on mobile data was refused for time
+    /// three times in five minutes, mybox 2026-12-06); a node the book doesn't hold still does.
+    @Test func aKnownNodeThatRanOutOfTimeSpendsNoPreAuthSlot() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let phone = Device("phone", kind: .phone)
+        try rig.allow(phone)
+        let limits = HandClock()
+        let tailnet = FakeTailnet(status: FakeTailnet.status(.running, ips: ["127.0.0.1"]))
+        tailnet.state.withLock { $0.whois["127.0.0.1"] = FakeTailnet.who(key: phone.nodeKey) }
+        let net = HostNet(host: rig.rig.host, identity: rig.identity, port: 0, limiter: PreAuthLimiter(clock: { limits.now }))
+        net.join(tailnet)
+        await net.settled()
+        defer { net.stop() }
+        let port = try #require(net.listenerPort)
+        /// Connects, takes the challenge, then is too slow: its first byte comes after the window.
+        /// Whether the challenge came and the box then closed it.
+        func slow() async throws -> Bool {
+            let fd = try Sockets.connectTCP(try #require(IPAddress("127.0.0.1")), port: port)
+            defer { Sockets.closeFD(fd) }
+            Sockets.setNonBlocking(fd)
+            var challenged = false
+            let end = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < end {
+                await Task.yield()
+                do {
+                    let bytes = try Sockets.read(fd, max: 4096)
+                    if bytes.isEmpty { return challenged }
+                    guard !challenged else { continue }
+                    challenged = true
+                    rig.clock.advance(NetSession.preAuthWindow + 1)
+                    try Sockets.writeAll(fd, Data([0]))
+                } catch SocketError.timedOut {
+                    continue
+                } catch {
+                    return challenged
+                }
+            }
+            return false
+        }
+        for i in 0..<5 { #expect(try await slow(), "connect \(i + 1) turned away") }
+        // A node no device here holds: three a minute, the fourth closed unread.
+        tailnet.state.withLock { $0.whois["127.0.0.1"] = FakeTailnet.who(key: "nodekey:stranger-\(UUID().uuidString.prefix(8))") }
+        var answered = 0
+        for _ in 0..<4 { if try await slow() { answered += 1 } }
+        #expect(answered == 3)
+    }
+
     @Test func aTailnetLinkReplacesAnSSHOneNeverTheReverse() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }

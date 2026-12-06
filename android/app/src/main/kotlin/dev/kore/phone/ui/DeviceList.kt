@@ -1,5 +1,6 @@
 package dev.kore.phone.ui
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.longOrNull
 
@@ -68,6 +69,25 @@ object DeviceList {
 
     /** A past chat's key in a window's History: its session. */
     fun historyPinKey(sessionId: String) = "s:$sessionId"
+
+    /**
+     * What a device's page lists as its own (owner, 2026-12-06: mybox's ~/Onfinance showed under
+     * the Mac, its chats in the Mac's "All"). A chat a Mac sent that runs on a box (its `device`)
+     * is the box's, listed under the box from the box's own link; so is a window whose chats are
+     * all such. A Mac from 0.3.13 sends neither; one before it sent the box windows open on it.
+     * A view: the snapshot as kept still holds them, so a delta's windows are judged by them.
+     */
+    fun own(snapshot: JsonObject): JsonObject {
+        val chats = snapshot.objs("chats")
+        val boxChats = chats.filter { !it.str("device").isNullOrBlank() }.mapNotNull { it.str("id") }.toSet()
+        if (boxChats.isEmpty()) return snapshot
+        val windows = snapshot.objs("windows").filterNot { w ->
+            val ids = chatsIn(w, chats).mapNotNull { it.str("id") } +
+                boardsIn(w).flatMap { b -> b.obj("board")?.objs("sections").orEmpty().flatMap { it.strs("chatIds") } }
+            ids.isNotEmpty() && ids.all { it in boxChats }
+        }
+        return JsonObject(snapshot + mapOf("windows" to JsonArray(windows), "chats" to JsonArray(chats.filterNot { it.str("id") in boxChats })))
+    }
 
     /** The windows, in the device's order, each with its chats' count. */
     fun chips(snapshot: JsonObject): List<Chip> {
