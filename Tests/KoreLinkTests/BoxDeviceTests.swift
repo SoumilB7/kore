@@ -97,6 +97,9 @@ extension AgentChannelTests {
             await Self.until(box.arsenal == .device)
             #expect(owner.asked.count == 2 && box.arsenal == .device && AgentGrants.tier(chat: id) == .device)
             #expect(owner.timers.map(\.at) == [owner.now.addingTimeInterval(Arsenal.deviceLease)])
+            // Its end goes to the box with the tier, so the box ends it then itself.
+            let ends = Int64(owner.now.addingTimeInterval(Arsenal.deviceLease).timeIntervalSince1970 * 1000)
+            #expect(Arsenal.shared.deviceEnds(box) == ends)
 
             owner.now += Arsenal.deviceLease - 1
             #expect(AgentGrants.tier(chat: id) == .device)
@@ -105,7 +108,7 @@ extension AgentChannelTests {
             #expect(AgentGrants.tier(chat: id) == .own)
             owner.tick()
             #expect(box.arsenal == .own && box.arsenalLast == .own && AgentGrants.tier(chat: id) == .own)
-            #expect(Arsenal.shared.deviceEnded.contains(box.id))
+            #expect(Arsenal.shared.deviceEnded.contains(box.id) && Arsenal.shared.deviceEnds(box) == nil)
             #expect(Arsenal.shared.row(box).title == "Arsenal · Window · Device ended")
             let again = try #require(Arsenal.shared.tierItems(box).first)
             #expect(again.title == Arsenal.deviceEndedLine)

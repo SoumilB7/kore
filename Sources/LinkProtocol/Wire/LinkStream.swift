@@ -18,12 +18,15 @@ package struct ChatFollow: Codable, Sendable, Equatable {
     /// 1.6: the chat's Arsenal tier, as with a message (`ChatCall.arsenal`): a chat whose CLI
     /// starts for this follow starts with it.
     package var arsenal: String?
+    /// 0.3.13: with `device`, when it ends (`ChatCall.arsenalUntil`).
+    package var arsenalUntil: Int64?
 
-    package init(chatId: String, after: Int?, log: String?, arsenal: String? = nil) {
+    package init(chatId: String, after: Int?, log: String?, arsenal: String? = nil, arsenalUntil: Int64? = nil) {
         self.chatId = chatId
         self.after = after
         self.log = log
         self.arsenal = arsenal
+        self.arsenalUntil = arsenalUntil
     }
 }
 
@@ -46,17 +49,21 @@ package struct ChatCall: Codable, Sendable {
     /// for off), so the box gives its CLI the `kore_app` server or not, and a `KoreReach.note`
     /// the message carries when the tier changed since the agent was last told.
     package var arsenal: String?
+    /// 0.3.13, with `device`: when it ends (ms since 1970). A box chat's Device is given on the
+    /// Mac with Touch ID for 24 hours; the box ends it then itself, the Mac linked or not.
+    package var arsenalUntil: Int64?
     package var note: String?
 
-    package init(id: String, chatId: String, command: ChatCommand, arsenal: String? = nil, note: String? = nil) {
+    package init(id: String, chatId: String, command: ChatCommand, arsenal: String? = nil, arsenalUntil: Int64? = nil, note: String? = nil) {
         self.id = id
         self.chatId = chatId
         self.command = command
         self.arsenal = arsenal
+        self.arsenalUntil = arsenalUntil
         self.note = note
     }
 
-    private enum Key: String, CodingKey { case t, id, chatId, command, arsenal, note }
+    private enum Key: String, CodingKey { case t, id, chatId, command, arsenal, arsenalUntil, note }
 
     package init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
@@ -64,6 +71,7 @@ package struct ChatCall: Codable, Sendable {
         chatId = try c.decode(String.self, forKey: .chatId)
         command = ChatCommand.decode(try c.superDecoder(forKey: .command))
         arsenal = try c.decodeIfPresent(String.self, forKey: .arsenal)
+        arsenalUntil = try c.decodeIfPresent(Int64.self, forKey: .arsenalUntil)
         note = try c.decodeIfPresent(String.self, forKey: .note)
     }
 }

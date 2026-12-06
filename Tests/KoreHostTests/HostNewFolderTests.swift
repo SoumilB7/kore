@@ -33,7 +33,8 @@ extension HostArsenalTests {
             let said = await ask("kore_new_chat", me, socket: socket, ["folder": other.path])
             #expect(!said.ok && said.text == AgentTools.folderTierLine(has: tier), "\(tier): \(said.text)")
         }
-        rig.host.arsenalSaid("device", hc)
+        // Device, as the Mac gives it: with its end.
+        rig.host.arsenalSaid("device", until: Int64((Date().timeIntervalSince1970 + 3600) * 1000), hc)
         let opened = Self.data(await ask("kore_new_chat", me, socket: socket, ["folder": other.path, "silent": true]).text)
         let id = try #require(opened["chat"] as? String, "\(opened)")
         #expect(opened["message"] as? String == "Opened a \(name) chat in other.")

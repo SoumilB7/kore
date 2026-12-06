@@ -266,6 +266,8 @@ package final class HostDaemon {
         chats = all.filter { $0.record.closed != true }
         closedChats = all.filter { $0.record.closed == true }
         for chat in chats { watch(chat) }
+        // A box chat's Device ends at its time, kept across this restart (ended already: now).
+        for chat in chats { chat.endArsenalOnTime() }
         // A box that stopped without ending its CLIs (a crash, a kill) closes what they left open.
         for chat in all { chat.settleAfterCrash() }
         terminals.ran = { [weak self] folder in self?.git.touched(folder) }

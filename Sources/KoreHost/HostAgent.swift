@@ -62,10 +62,12 @@ extension HostDaemon {
     /// The chat's tier on the Mac, said with a message, a follow or a change there: kept in its
     /// record, for its meta, its notes and the calls the box answers itself while the Mac is away.
     /// Its CLI has the server whatever the tier (`server(for:)`), so nothing starts again.
-    func arsenalSaid(_ tier: String?, _ hc: HostChat) {
+    /// With Device, `until` is when it ends (`HostChat.arsenalEnded`).
+    func arsenalSaid(_ tier: String?, until: Int64? = nil, _ hc: HostChat) {
         let next = tier.flatMap { BoxTools.tiers.contains($0) ? $0 : nil }
-        if next != hc.arsenal { hc.stamp() }
-        hc.arsenal = next
+        let before = hc.arsenal
+        hc.setArsenal(next, until: until)
+        if hc.arsenal != before { hc.stamp() }
     }
 
     // MARK: agent.sock

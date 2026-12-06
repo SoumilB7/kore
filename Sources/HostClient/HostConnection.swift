@@ -675,12 +675,12 @@ package final class HostConnection {
 
     /// One forwarded backend call on a chat (1.5 `chat.call`): its answer, typed, sent again after
     /// a drop. A message carries the chat's Arsenal tier and any note owed (1.6).
-    package func call(_ chatId: String, _ command: ChatCommand, arsenal: String? = nil, note: String? = nil) async -> ChatCallResult {
+    package func call(_ chatId: String, _ command: ChatCommand, arsenal: String? = nil, arsenalUntil: Int64? = nil, note: String? = nil) async -> ChatCallResult {
         var asked = ""
         let result = await self.command({ id in
             asked = id
             calls.insert(id)
-            return StreamWire.encode(ChatCall(id: id, chatId: chatId, command: command, arsenal: arsenal, note: note))
+            return StreamWire.encode(ChatCall(id: id, chatId: chatId, command: command, arsenal: arsenal, arsenalUntil: arsenalUntil, note: note))
         }, resending: true, keeping: Self.keeps(command) ? chatId : nil)
         calls.remove(asked)
         return answers.removeValue(forKey: result.id) ?? ChatCallResult(id: result.id, ok: result.ok, code: result.code, message: result.message)

@@ -354,7 +354,9 @@ extension ChatCommand: Codable {
             try t.put("id", id)
         case .setAutoCompact(let at): try t.put("at", at)
         case .setDraft(let text): try t.put("text", text)
-        case .setArsenal(let tier): try t.put("tier", tier)
+        case .setArsenal(let tier, let until):
+            try t.put("tier", tier)
+            try t.put("until", until)
         case .setPlanAllow(let on): try t.put("on", on)
         case .setOpener(let opener): try t.put("opener", opener)
         case .restoreFiles(let apply): try t.put("apply", apply)
@@ -399,7 +401,7 @@ extension ChatCommand: Codable {
         case "setAutoCompact": self = .setAutoCompact(try u.opt("at"))
         case "setDraft": self = .setDraft(try u.get("text"))
         case "draft": self = .draft
-        case "setArsenal": self = .setArsenal(try u.opt("tier"))
+        case "setArsenal": self = .setArsenal(try u.opt("tier"), until: try u.opt("until"))
         case "setPlanAllow": self = .setPlanAllow(try u.get("on"))
         case "setOpener": self = .setOpener(try u.opt("opener"))
         case "restoreFiles": self = .restoreFiles(apply: try u.opt("apply") ?? false)

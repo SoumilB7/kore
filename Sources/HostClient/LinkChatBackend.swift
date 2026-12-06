@@ -83,6 +83,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     /// The chat's Arsenal tier here (`watch`, `own`, `drive`, `device`; nil for off), told to the
     /// box with each message so its CLI has the `kore_app` server while it's on (1.6).
     package var arsenal: () -> String? = { nil }
+    /// With Device: when it ends (ms since 1970), said with the tier so the box ends it then.
+    package var arsenalUntil: () -> Int64? = { nil }
     /// The tier as the box takes it: `device` is `drive` to a box that doesn't know it.
     private func boxTier(_ tier: String?) -> String? { BoxTools.said(tier, caps: connection.caps) }
     /// A `KoreReach.note` for the next message (the tier changed since the agent was told).
@@ -199,7 +201,12 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     // MARK: From the box
 
-    package var following: ChatFollow? { chatId.map { ChatFollow(chatId: $0, after: seq, log: log, arsenal: boxTier(arsenal())) } }
+    package var following: ChatFollow? {
+        chatId.map { ChatFollow(chatId: $0, after: seq, log: log, arsenal: boxTier(arsenal()), arsenalUntil: until(boxTier(arsenal()))) }
+    }
+
+    /// Device's end, for a tier said as `tier`.
+    private func until(_ tier: String?) -> Int64? { tier == "device" ? arsenalUntil() : nil }
 
     /// A mirror's copy took a batch: what it holds past what's shown, shown.
     package func reread() async {
@@ -571,7 +578,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     @discardableResult
     private func call(_ command: ChatCommand, arsenal: String? = nil, note: String? = nil) async throws -> CallValue {
         let chatId = try await ready()
-        let result = await connection.call(chatId, command, arsenal: arsenal, note: note)
+        let result = await connection.call(chatId, command, arsenal: arsenal, arsenalUntil: until(arsenal), note: note)
         guard result.ok else { throw HostRefusal(result, command: command, alias: connection.alias, modes: provider.modes) }
         return result.value ?? CallValue()
     }
@@ -780,7 +787,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         seen.arsenal = .some(tier)
         setting.arsenal += 1
         Task {
-            _ = try? await call(.setArsenal(tier))
+            _ = try? await call(.setArsenal(tier, until: until(tier)))
             setting.arsenal -= 1
         }
     }

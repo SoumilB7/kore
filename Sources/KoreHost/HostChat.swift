@@ -51,6 +51,9 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// Link 1.6: its Arsenal tier as the Mac last said it (nil: off), kept so kore-host answers
     /// the chat's own calls by it while the Mac is away, and after a restart.
     package var arsenal: String?
+    /// 0.3.13: with `device`, when it ends (ms since 1970), as the Mac said it: the box ends it
+    /// then itself (`HostChat.arsenalEnded`).
+    package var arsenalUntil: Int64?
     /// The chat an Arsenal chat opened it from (a client's said one, or a box chat's), until the
     /// owner takes it over: its Claude CLI's deletes and replaces ask the owner first (`HelperFileGuard`).
     package var opener: ArsenalOpener?
@@ -144,12 +147,48 @@ package final class HostChat {
     /// in its record (a change only is written), and whether its running CLI was given the
     /// `kore_app` server (nil: no CLI yet).
     var arsenal: String? {
-        get { record.arsenal }
-        set {
-            guard newValue != record.arsenal else { return }
-            record.arsenal = newValue
-            try? saveRecord()
-        }
+        get { arsenalEnded ? "own" : record.arsenal }
+        set { setArsenal(newValue, until: newValue == record.arsenal ? record.arsenalUntil : nil) }
+    }
+
+    /// The box's clock for Device's end, and its timer by the wall clock (tests move and hold them).
+    package static var now: @MainActor () -> Date = Date.init
+    package static var at: @MainActor (Date, @escaping @MainActor () -> Void) -> Void = { date, work in
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(date.timeIntervalSinceNow, 0)) { MainActor.assumeIsolated { work() } }
+    }
+
+    /// A box chat at Device holds it only until the end the Mac gave with it (Touch ID there, for
+    /// 24 hours): past it, or with none (a phone's, an older Mac's, a move's), it's Window here,
+    /// whether or not a Mac is linked, and after a restart.
+    var arsenalEnded: Bool {
+        guard record.arsenal == "device" else { return false }
+        return record.arsenalUntil.map { Int64(Self.now().timeIntervalSince1970 * 1000) >= $0 } ?? true
+    }
+
+    /// The tier and, with Device, its end: kept (a change only is written), and its end timed.
+    func setArsenal(_ tier: String?, until: Int64?) {
+        let until = tier == "device" ? until : nil
+        guard tier != record.arsenal || until != record.arsenalUntil else { return }
+        record.arsenal = tier
+        record.arsenalUntil = until
+        try? saveRecord()
+        endArsenalOnTime()
+    }
+
+    /// Device's end, timed: at it, Window, written and said to the clients (the meta moves).
+    func endArsenalOnTime() {
+        guard record.arsenal == "device" else { return }
+        guard !arsenalEnded, let until = record.arsenalUntil else { return endArsenalIfDue() }
+        Self.at(Date(timeIntervalSince1970: Double(until) / 1000)) { [weak self] in self?.endArsenalIfDue() }
+    }
+
+    func endArsenalIfDue() {
+        guard arsenalEnded else { return }
+        record.arsenal = "own"
+        record.arsenalUntil = nil
+        stamp()
+        try? saveRecord()
+        HostJournal.note("arsenal device ended", ["chat": id])
     }
     /// What gave way when it was made with carried settings (a login not here, a tier capped).
     package var carriedNote: String?

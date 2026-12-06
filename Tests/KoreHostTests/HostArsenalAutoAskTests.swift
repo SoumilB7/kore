@@ -52,7 +52,7 @@ extension HostArsenalTests {
         mine.setMode("auto", remember: false)
 
         // A critical removal, even at Device, run once or always.
-        rig.host.arsenalSaid("device", hc)
+        rig.host.arsenalSaid("device", until: Int64((Date().timeIntervalSince1970 + 3600) * 1000), hc)
         theirs.approvals.apply(.approvalRequested(autoAsk("r-rm", "rm -rf ~", folder: folder)))
         for key in ["allow", "always"] {
             let rm = await answer("r-rm", key)

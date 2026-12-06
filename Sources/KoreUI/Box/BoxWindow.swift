@@ -529,6 +529,8 @@ final class BoxChatServices: ChatServices {
             backend.localPath = { [weak binding] path in path.hasPrefix(folder + "/") ? binding?.standIn(path).path ?? path : path }
         }
         backend.arsenal = { [weak self] in self?.chat?.arsenal?.rawValue }
+        // Device's end goes with it: the box ends it then itself, this Mac linked or not.
+        backend.arsenalUntil = { [weak self] in self?.chat.flatMap(Arsenal.shared.deviceEnds) }
         // A helper's opener: the box keeps it and guards its deletes; the box's, taken here.
         backend.opener = { [weak self] in self?.chat?.opener }
         backend.onOpener = { [weak self] opener in

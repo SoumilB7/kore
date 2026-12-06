@@ -29,6 +29,12 @@ extension Arsenal {
         return until
     }
 
+    /// A box chat at Device: when it ends (ms since 1970), said to its box with the tier.
+    package func deviceEnds(_ chat: Chat) -> Int64? {
+        guard chat.arsenal == .device, chat.services.onBox, let until = deviceUntil(chat) else { return nil }
+        return Int64((until.timeIntervalSince1970 * 1000).rounded(.down))
+    }
+
     /// The channel's look, by chat id, on every call: a box chat's Device past its time is over
     /// even before the timer has turned it back (a Mac asleep through it).
     package func deviceOver(chat id: String) -> Bool {

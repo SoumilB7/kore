@@ -520,7 +520,7 @@ extension HostDaemon {
         let fresh = hc.stream.isEmpty && hc.ownedHere
         followersChanged(hc)
         // Its CLI starts with the tier the Mac has for it (1.6), not again at its first message.
-        if fresh, !hc.cliRunning { arsenalSaid(request.arsenal, hc) }
+        if fresh, !hc.cliRunning { arsenalSaid(request.arsenal, until: request.arsenalUntil, hc) }
         hc.stream.identify()
         client.catchUpStarts(hc.id, log: hc.stream.id)
         hc.chat?.automatic = false
@@ -610,7 +610,7 @@ extension HostDaemon {
         // 1.6: a message says the chat's Arsenal tier on the Mac, and any note the agent is owed.
         var note: String?
         if case .send = call.command {
-            arsenalSaid(call.arsenal, hc)
+            arsenalSaid(call.arsenal, until: call.arsenalUntil, hc)
             note = call.note.flatMap { KoreReach.isNote($0) && $0.count <= 400 ? $0 : nil }
         }
         Task {
@@ -695,8 +695,8 @@ extension HostDaemon {
             var value = CallValue()
             value.text = hc.record.draft ?? ""
             return ok(value)
-        case .setArsenal(let tier):
-            arsenalSaid(tier, hc)
+        case .setArsenal(let tier, let until):
+            arsenalSaid(tier, until: until, hc)
             return ok()
         case .setPlanAllow(let on):
             hc.setPlanAllow(on)

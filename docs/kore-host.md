@@ -410,6 +410,10 @@ limits are the Mac's, and only the Mac decides each call.
   server. Turned on or off, the CLI starts again at its next message.
 - Each tool call goes to the daemon on `agent.sock` with the chat's id and a secret the daemon gave
   that CLI alone, then on to the Mac over the link. kore-host decides nothing.
+- A chat's Device comes from the Mac with its end time (Touch ID there, 24 hours): kore-host
+  keeps both in the chat's record and ends it itself at that time, by the box's clock, with or
+  without a Mac linked, and after a restart. Device with no end (a phone's, an older Mac's) is
+  Window here.
 - New chats open on the same box and folder; `place: "mac"` (Device) opens one in a window on the
   Mac: the one `folder` names, else the synced folder's; else it's refused, listing the Mac's open
   windows.
