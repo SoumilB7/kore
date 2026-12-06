@@ -284,32 +284,145 @@ extension AgentChannel {
                 guard let self, let client else { return }
                 return self.refuse(client, .denied, "This Mac's identity key couldn't be read: nothing was allowed.")
             }
-            guard let self, let client, AgentChannel.current === self else { return }
+            guard let self, AgentChannel.current === self, client != nil else { return }
             let asked = ServicePasses.asked(request, to: to?.id, machine: me.device, now: Date())
-            let info = Self.serviceCard(asked.approval, toTitle: to?.title, machine: "this Mac", replaces: replaces, kind: .mac)
-            Self.serviceAsks().ask(info) { [weak self, weak client] answer in
+            Self.serviceAskOwner(asked.approval, toTitle: to?.title, replaces: replaces, me: me) { [weak self, weak client] decision in
                 guard let self, let client else { return }
-                guard answer == .allow else {
-                    UILog.event("service-denied", ["service": request.name, "reason": answer == .timeout ? "timeout" : nil])
-                    return self.refuse(client, .denied, answer == .timeout ? "No answer on the card in time: nothing was allowed." : "Not allowed on this Mac.")
+                let approval: ServiceApproval, signature: Data, on: String?
+                switch decision {
+                case .refused(let line, let reason):
+                    UILog.event("service-denied", ["service": request.name, "reason": reason])
+                    return self.refuse(client, .denied, line)
+                case .allowed(let by, let signed, let phone):
+                    var allowed = asked.approval
+                    allowed.by = by
+                    (approval, signature, on) = (allowed, signed, phone)
                 }
-                var approval = asked.approval
-                approval.by = me.device
                 do {
-                    let signature = try me.signer.sign(approval.digest)
                     try Self.serviceGrants.save(ServiceGrant(approval, pass: asked.pass, toTitle: to?.title, signature: signature))
                 } catch {
                     return self.refuse(client, .denied, "The pass couldn't be kept: \(error).")
                 }
-                UILog.event("service-allowed", ["service": request.name, "to": to?.id, "from": request.from, "replaced": replaces ? "1" : nil])
+                UILog.event(
+                    "service-allowed", ["service": request.name, "to": to?.id, "from": request.from, "replaced": replaces ? "1" : nil, "on": on == nil ? nil : "phone"])
                 AgentGrants.servicesChanged()
                 let grant = ServiceGrant(approval, pass: asked.pass, toTitle: to?.title, signature: Data())
-                let line = "allowed service \(request.name) on this Mac: sends to \(grant.toLine)" + (request.from.map { " from \($0)" } ?? "")
+                let line = "allowed service \(request.name) on this Mac\(on.map { " (on \($0))" } ?? ""): sends to \(grant.toLine)" + (request.from.map { " from \($0)" } ?? "")
                     + (replaces ? " (a new pass: the old one no longer sends)" : "")
                 self.clients[client.token] = nil
                 client.finish(after: Self.encode(AgentServiceAllowed(message: line)))
             }
         }
+    }
+
+    // MARK: Asked on this Mac's card and on the owner's phones
+
+    /// A phone of the owner's linked to this Mac now, that can sign a service's approval with
+    /// its fingerprint key (in this Mac's book).
+    package struct ServicePhone {
+        package let device: UUID
+        package let name: String
+        package let key: Data
+        package let tell: @MainActor (Data) -> Void
+        package init(device: UUID, name: String, key: Data, tell: @escaping @MainActor (Data) -> Void) {
+            (self.device, self.name, self.key, self.tell) = (device, name, key, tell)
+        }
+    }
+
+    /// The owner's phones linked now (their own, untagged; online; with a fingerprint key). Tests
+    /// set their own.
+    static var servicePhones: @MainActor () -> [ServicePhone] = {
+        guard let net = MacNet.shared else { return [] }
+        return net.phones.values.compactMap { link in
+            guard !link.ended, !link.parked, link.record.tags.isEmpty, let key = ServiceApproval.key(of: link.record) else { return nil }
+            return ServicePhone(device: link.id, name: link.record.name, key: key) { [weak link] data in link?.tell(data) }
+        }
+    }
+
+    /// How a Mac service's ask ended: allowed (by this Mac, or on the phone named), or not, said
+    /// in one line.
+    enum ServiceDecision {
+        case allowed(by: UUID, signature: Data, phone: String?)
+        case refused(String, reason: String?)
+    }
+
+    /// A Mac service waiting for the owner: its card here and the phones asked, by the ask's id.
+    final class MacServiceAsk {
+        let approval: ServiceApproval
+        let phones: [UUID: ServicePhone]
+        let done: @MainActor (ServiceDecision) -> Void
+        var card: DeviceAsks.Ask?
+        init(approval: ServiceApproval, phones: [UUID: ServicePhone], done: @escaping @MainActor (ServiceDecision) -> Void) {
+            (self.approval, self.phones, self.done) = (approval, phones, done)
+        }
+    }
+
+    private static var macAsks: [String: MacServiceAsk] = [:]
+    private static var macAskSerial = 0
+
+    /// Asks the owner for `approval`: the card on this Mac and, so a service can be allowed while
+    /// away, the same ask on each owner phone linked now. The first answer wins (this Mac's
+    /// signature, or a phone's with its fingerprint key); the rest close.
+    static func serviceAskOwner(
+        _ approval: ServiceApproval, toTitle: String?, replaces: Bool, me: (device: UUID, signer: any IdentitySigner),
+        done: @escaping @MainActor (ServiceDecision) -> Void
+    ) {
+        macAskSerial += 1
+        let id = "m\(macAskSerial)"
+        let phones = servicePhones()
+        let pending = MacServiceAsk(approval: approval, phones: Dictionary(phones.map { ($0.device, $0) }) { first, _ in first }, done: done)
+        macAsks[id] = pending
+        // The phones first: a card answered at once (a test's) closes them again.
+        if !phones.isEmpty {
+            let ask = BoxTools.encode(ServiceWire.Ask(id: id, approval: approval, toTitle: toTitle, machineName: Host.current().localizedName ?? "Mac", replaces: replaces))
+            for phone in phones { phone.tell(ask) }
+            UILog.event("service-asked", ["service": approval.name, "phones": "\(phones.count)"])
+        }
+        let info = serviceCard(approval, toTitle: toTitle, machine: "this Mac", replaces: replaces, kind: .mac)
+        let card = serviceAsks().ask(info) { answer in
+            switch answer {
+            case .gone:
+                // Closed by a phone's answer, decided already.
+                return
+            case .allow:
+                var signed = approval
+                signed.by = me.device
+                do {
+                    decide(id, .allowed(by: me.device, signature: try me.signer.sign(signed.digest), phone: nil))
+                } catch {
+                    decide(id, .refused("The pass couldn't be kept: \(error).", reason: "sign"))
+                }
+            case .deny:
+                decide(id, .refused("Not allowed on this Mac.", reason: nil))
+            case .timeout:
+                decide(id, .refused("No answer on the card in time: nothing was allowed.", reason: "timeout"))
+            }
+        }
+        if macAsks[id] != nil { pending.card = card }
+    }
+
+    /// A phone's answer: only from a phone asked, a Deny ends it, an Allow counts only when the
+    /// phone signed it, as itself, with the fingerprint key this Mac holds for it.
+    static func servicePhoneAnswered(_ device: UUID, _ answer: ServiceWire.Answer) {
+        guard let pending = macAsks[answer.id], let phone = pending.phones[device] else { return }
+        guard let by = answer.by, let signature = answer.signature.flatMap({ Data(base64Encoded: $0) }) else {
+            return decide(answer.id, .refused("Not allowed on \(phone.name).", reason: "phone"))
+        }
+        var approval = pending.approval
+        approval.by = by
+        guard by == device, approval.verify(signature, key: phone.key) else {
+            return decide(answer.id, .refused("\(phone.name)'s answer didn't check: nothing was allowed.", reason: "signature"))
+        }
+        decide(answer.id, .allowed(by: by, signature: signature, phone: phone.name))
+    }
+
+    /// The ask's end, once: the phones still showing its card hear it's over, the card here closes.
+    private static func decide(_ id: String, _ decision: ServiceDecision) {
+        guard let pending = macAsks.removeValue(forKey: id) else { return }
+        let over = BoxTools.encode(ServiceWire.Answer(id: id, by: nil, signature: nil))
+        for phone in pending.phones.values { phone.tell(over) }
+        if let card = pending.card { serviceAsks().cancel(card) }
+        pending.done(decision)
     }
 
     /// The Allow card for a service: what it sends into, from what, on which machine.
@@ -372,6 +485,7 @@ extension AgentChannel {
                 }
             }
         }
+        PhoneLink.serviceAnswered = { device, answer in servicePhoneAnswered(device, answer) }
         HostConnection.serviceAskOver = { connection, id in
             if let card = boxCards.removeValue(forKey: "\(ObjectIdentifier(connection).hashValue):\(id)") { serviceAsks().cancel(card) }
         }

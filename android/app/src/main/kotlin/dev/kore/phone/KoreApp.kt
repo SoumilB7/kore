@@ -99,6 +99,8 @@ class KoreApp : Application() {
             }
             override fun onActivityResumed(a: Activity) {
                 front = java.lang.ref.WeakReference(a)
+                // A service's card waiting (asked while Kore was away): it shows now.
+                mesh.services.showNext()
                 val chat = if (a is dev.kore.phone.ui.ChatActivity) a.intent?.getStringExtra("chat") else null
                 focus(a.nodeId, chat)
             }

@@ -13,6 +13,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   every send. It sends and nothing else, into its own machine's chats, 10 a minute (30 for all),
   shows the service's tag from Kore's record, and is listed under Services in Arsenal's popup on
   the Mac, with Revoke.
+- The phone shows a service's Allow card, from a box or from your Mac (so you can allow a Mac's
+  service while away): what it sends into, from what program, where, and whether it replaces one.
+  Deny is the default; Allow takes your fingerprint. The first answer on any of your devices wins
+  and the others' cards close. Off screen, the phone notifies you.
 
 ## [0.3.12] - 2026-12-04
 

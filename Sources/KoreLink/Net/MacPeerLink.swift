@@ -73,7 +73,7 @@ package final class MacPeerLink {
                     guard let self, !self.ended, let data = try? JSONEncoder().encode(page) else { return }
                     self.write(data)
                 }
-            case .raise, .leave, .link, .rekeyResult:
+            case .raise, .leave, .link, .rekeyResult, .serviceAnswer:
                 continue
             }
         }

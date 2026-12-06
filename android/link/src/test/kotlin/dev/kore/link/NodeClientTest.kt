@@ -806,6 +806,77 @@ class NodeClientTest {
         assertEquals(listOf(mac to 1_800_000_000_000L), heard)
     }
 
+    /** A service's ask for [machine], as a box or Mac sends it. */
+    private fun serviceAsk(id: String, machine: java.util.UUID, name: String = "watcher") = buildJsonObject {
+        put("t", "service.ask"); put("id", id); put("machineName", "mybox"); put("replaces", false)
+        put("approval", buildJsonObject {
+            put("name", name); put("machine", machine.toString().uppercase()); put("passHash", "ab".repeat(32)); put("made", 1_800_000_000)
+            put("by", "00000000-0000-0000-0000-000000000000")
+        })
+    }
+
+    /**
+     * A box's service asking the owner: its card waits here; Allow signs the approval, `by` this
+     * phone, with kore_raise and answers on that link; a box's word that it's over (answered on the
+     * Mac) closes it; one for another machine is answered no at once.
+     */
+    @Test fun aServiceAskIsAllowedWithTheFingerprintOrClosesWhenOver() = runTest {
+        val key = dev.kore.link.trust.SoftwareIdentity.fresh()
+        val me = java.util.UUID.randomUUID()
+        val boxed = box()
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), signer = { d -> key.sign(d) }, device = boxed)
+        rig.client.start()
+        runCurrent()
+        first.push(serviceAsk("s1", boxed.id))
+        first.push(serviceAsk("s2", boxed.id, name = "other"))
+        first.push(serviceAsk("x", java.util.UUID.randomUUID()))
+        runCurrent()
+        assertEquals(listOf("s1", "s2"), rig.client.serviceAsks.value.map { it.id })
+        val refused = first.sent.single { it.s("t") == "service.answer" }
+        assertEquals("x", refused.s("id"))
+        assertEquals(null, refused["by"])
+        // Allow: signed by this phone's fingerprint key, over the approval with `by` set.
+        val ask = rig.client.serviceAsks.value[0]
+        assertEquals(null, rig.client.allowService(ask, me))
+        val answer = first.sent.single { it.s("t") == "service.answer" && it.s("id") == "s1" }
+        assertEquals(me.toString(), answer.s("by"))
+        val signed = ask.approval.copy(by = me)
+        assertTrue(signed.verify(Base64.getDecoder().decode(answer.s("signature")), key.publicKey))
+        assertEquals(listOf("s2"), rig.client.serviceAsks.value.map { it.id })
+        // Answered on the Mac: the box says it's over; a late Allow sends nothing.
+        val other = rig.client.serviceAsks.value[0]
+        first.push(buildJsonObject { put("t", "service.answer"); put("id", "s2") })
+        runCurrent()
+        assertTrue(rig.client.serviceAsks.value.isEmpty())
+        assertEquals("gone", rig.client.allowService(other, me))
+        assertEquals(2, first.sent.count { it.s("t") == "service.answer" })
+    }
+
+    /** Deny (the default) answers without `by`; no fingerprint sends nothing and keeps the card; the link going takes the cards. */
+    @Test fun aServiceDeniedOrWithoutAFingerprint() = runTest {
+        val boxed = box()
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), signer = { null }, device = boxed)
+        rig.client.start()
+        runCurrent()
+        first.push(serviceAsk("s1", boxed.id))
+        first.push(serviceAsk("s2", boxed.id, name = "other"))
+        runCurrent()
+        val (one, two) = rig.client.serviceAsks.value
+        assertEquals("cancelled", rig.client.allowService(one, java.util.UUID.randomUUID()))
+        assertTrue(first.sent.none { it.s("t") == "service.answer" })
+        assertEquals(2, rig.client.serviceAsks.value.size)
+        rig.client.denyService(one)
+        val denied = first.sent.single { it.s("t") == "service.answer" }
+        assertEquals("s1", denied.s("id"))
+        assertEquals(setOf("t", "id"), denied.keys)
+        assertEquals(listOf(two.id), rig.client.serviceAsks.value.map { it.id })
+        first.drop(null)
+        runCurrent()
+        assertTrue(rig.client.serviceAsks.value.isEmpty())
+    }
+
     /** Only a Mac moves its own key here: a box's handover is never taken. */
     @Test fun aBoxsHandoverIsIgnored() = runTest {
         val old = dev.kore.link.trust.SoftwareIdentity.fresh()

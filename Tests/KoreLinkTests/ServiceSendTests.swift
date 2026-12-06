@@ -29,6 +29,10 @@ extension AgentChannelTests {
         final class Cards {
             var shown: [DeviceCardInfo] = []
             var allow = true
+            /// Left showing (the owner away): `answer` answers it later.
+            var hold = false
+            var answer: (@MainActor (Bool) -> Void)?
+            var dismissed = 0
         }
 
         /// The rig, its test process outside every chat (the rig's caller CLI is this test's parent).
@@ -42,10 +46,11 @@ extension AgentChannelTests {
             let asks = DeviceAsks()
             asks.present = { info, answer in
                 cards.shown.append(info)
-                answer(cards.allow)
+                if cards.hold { cards.answer = answer } else { answer(cards.allow) }
             }
-            asks.dismiss = {}
+            asks.dismiss = { cards.dismissed += 1 }
             AgentChannel.serviceAsks = { asks }
+            AgentChannel.servicePhones = { [] }
             AgentChannel.installServiceCards()
             _ = await AgentChannel.serviceReady()
             return (rig, cards)
@@ -144,6 +149,81 @@ extension AgentChannelTests {
             AgentPasses.shared.ended(getppid())
             let missing = await allow("x", ["from": "/nonexistent/watch"])
             #expect((missing?["message"] as? String)?.hasPrefix("No program at") == true)
+        }
+
+        /// An owner phone linked to this Mac, as `servicePhones` lists it: what it was told.
+        @MainActor final class Phone {
+            let device = UUID()
+            let raise = SoftwareIdentity()
+            var told: [Data] = []
+            var asks: [ServiceWire.Ask] { told.compactMap { DevicesWire.decode(ServiceWire.Ask.self, $0) }.filter { $0.t == ServiceWire.ask } }
+            var overs: [String] { told.compactMap { DevicesWire.decode(ServiceWire.Answer.self, $0) }.filter { $0.t == ServiceWire.answer && $0.by == nil }.map(\.id) }
+            func entry(_ name: String) -> AgentChannel.ServicePhone { .init(device: device, name: name, key: raise.publicKey) { [weak self] in self?.told.append($0) } }
+            /// Its answer as the phone sends it: signed with its fingerprint key, or a Deny.
+            func answer(_ ask: ServiceWire.Ask, allow: Bool, key: SoftwareIdentity? = nil, by: UUID? = nil) throws -> ServiceWire.Answer {
+                guard allow else { return .init(id: ask.id, by: nil, signature: nil) }
+                var approval = ask.approval
+                approval.by = by ?? device
+                return .init(id: ask.id, by: by ?? device, signature: try (key ?? raise).sign(approval.digest))
+            }
+        }
+
+        func until(_ done: () -> Bool) async {
+            for _ in 0..<20000 where !done() { await Task.yield() }
+        }
+
+        /// `kore allow --service` while away: the ask goes to the owner's phones too. A phone's
+        /// Allow, signed with its fingerprint key, keeps the pass (signed by it) and closes this
+        /// Mac's card; a phone's Deny ends it as a Deny here does; this Mac's answer first tells the
+        /// phones it's over; an answer that doesn't check, or from a phone not asked, keeps nothing.
+        @Test func aPhoneAllowsAMacServiceAndTheFirstAnswerWins() async throws {
+            let (rig, cards) = try await rig()
+            defer { finish(rig) }
+            let pixel = Phone(), other = Phone()
+            AgentChannel.servicePhones = { [pixel.entry("Pixel")] }
+            cards.hold = true
+            func allow(_ name: String) -> Task<AgentLine?, Never> {
+                Task { await say(rig, ["type": "hello", "proto": 1, "client": "kore", "allow": ["name": name]])[0] }
+            }
+            // Allowed on the phone.
+            let first = allow("watcher")
+            await until { pixel.asks.count == 1 && cards.answer != nil }
+            let ask = try #require(pixel.asks.first)
+            #expect(ask.approval.machine == Self.me.device && ask.approval.name == "watcher" && ask.approval.to == nil && !ask.replaces && !ask.machineName.isEmpty)
+            // One not asked, and one signed by another key: nothing.
+            AgentChannel.servicePhoneAnswered(other.device, try other.answer(ask, allow: true))
+            AgentChannel.servicePhoneAnswered(pixel.device, try pixel.answer(ask, allow: true, by: other.device))
+            #expect(pixel.overs.contains(ask.id))
+            let forged = await first.value
+            #expect(forged?["type"] as? String == "bye" && forged?["message"] as? String == "Pixel's answer didn't check: nothing was allowed.", "\(String(describing: forged?.object))")
+            #expect(AgentChannel.serviceGrants.load("watcher") == nil && cards.dismissed == 1)
+            let second = allow("watcher")
+            await until { pixel.asks.count == 2 }
+            let again = try #require(pixel.asks.last)
+            AgentChannel.servicePhoneAnswered(pixel.device, try pixel.answer(again, allow: true))
+            let allowed = await second.value
+            #expect((allowed?["message"] as? String)?.hasPrefix("allowed service watcher on this Mac (on Pixel): sends to") == true, "\(String(describing: allowed?.object))")
+            let grant = try #require(AgentChannel.serviceGrants.load("watcher"))
+            #expect(grant.by == pixel.device.uuidString.lowercased())
+            #expect(ServicePasses.unapproved(grant, machine: Self.me.device) { $0 == pixel.device ? pixel.raise.publicKey : nil } == nil)
+            #expect(cards.dismissed == 2 && pixel.overs.contains(again.id))
+            // Denied on the phone.
+            let third = allow("other")
+            await until { pixel.asks.count == 3 }
+            AgentChannel.servicePhoneAnswered(pixel.device, try pixel.answer(pixel.asks[2], allow: false))
+            #expect(await third.value?["message"] as? String == "Not allowed on Pixel.")
+            #expect(AgentChannel.serviceGrants.load("other") == nil)
+            // This Mac's card first: the phone hears it's over, its late Allow changes nothing.
+            cards.answer = nil
+            let fourth = allow("mine")
+            await until { pixel.asks.count == 4 && cards.answer != nil }
+            let mine = pixel.asks[3]
+            cards.answer?(true)
+            let kept = await fourth.value
+            #expect((kept?["message"] as? String)?.hasPrefix("allowed service mine on this Mac: sends to") == true)
+            #expect(pixel.overs.contains(mine.id))
+            AgentChannel.servicePhoneAnswered(pixel.device, try pixel.answer(mine, allow: true))
+            #expect(AgentChannel.serviceGrants.load("mine")?.by == Self.me.device.uuidString.lowercased())
         }
 
         /// A file Kore didn't sign (or signed for another machine) sends nothing.

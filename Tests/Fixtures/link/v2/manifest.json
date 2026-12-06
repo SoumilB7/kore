@@ -6,7 +6,8 @@
     "devices": "devices.json",
     "frames": "frames.json",
     "raise": "raise.json",
-    "rekey": "rekey.json"
+    "rekey": "rekey.json",
+    "service": "service.json"
   },
   "port": 47470,
   "proto": {

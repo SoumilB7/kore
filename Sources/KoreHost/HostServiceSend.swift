@@ -168,9 +168,10 @@ extension HostDaemon {
     nonisolated static let serviceTimeoutLine = "No answer on the card in time: nothing was allowed."
     nonisolated static let serviceTooManyLine = "This box keeps \(ServiceLimits.most) services at most: revoke one first."
 
-    /// The owner devices connected now: an owner Mac's link, a phone's with its fingerprint key.
+    /// The owner devices connected now: an owner Mac's full link, a phone's (its link acts, never
+    /// full) with its fingerprint key.
     var serviceApprovers: [LinkClient] {
-        fullClients.filter { client in client.deviceId.map { serviceKey($0) != nil } ?? false }
+        provenClients.filter { client in (client.control == .full || client.isPhone) && (client.deviceId.map { serviceKey($0) != nil } ?? false) }
     }
 
     /// `kore-host allow <name> --service …` from `peer`: `--to` resolved to one chat, the card
@@ -261,7 +262,7 @@ extension HostDaemon {
         pending.timer.cancel()
         if let result { pending.socket.send(BoxTools.encode(result)) }
         let over = BoxTools.encode(ServiceWire.Answer(id: id, by: nil, signature: nil))
-        for client in fullClients where pending.asked.contains(ObjectIdentifier(client)) { client.sendRaw(over) }
+        for client in provenClients where pending.asked.contains(ObjectIdentifier(client)) { client.sendRaw(over) }
     }
 
     /// `kore-host allow` went before an answer.

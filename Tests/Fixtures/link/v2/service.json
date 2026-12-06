@@ -1,0 +1,62 @@
+{
+ "about": "service.ask / service.answer (ServiceWire). preimage = \"kore.service-approval.v1\", then name, machine, to, from, passHash, by (UUIDs lowercase) each after a 4-byte big-endian length (absent: 0xFFFFFFFF, no bytes), then made as big-endian int64; digest = SHA256(preimage). The answering device sets approval.by to its own id and signs the digest (ECDSA P-256, SHA-256 over the 32-byte digest, DER) with its key: a phone's is kore_raise (raise.json raiseKey). An ask's by is the null UUID until answered.",
+ "by": "5b2e8c1a-7d44-4f0e-9a31-c6e2f08d4b17",
+ "cases": {
+  "full": {
+   "answer": {
+    "by": "5b2e8c1a-7d44-4f0e-9a31-c6e2f08d4b17",
+    "id": "s7",
+    "signature": "MEUCIDT2V77qOLq67Jl30iD4FsIejcsBtOzsEHZWJd9eHo3+AiEAq+/8wZ8hZD57M4uy7QNlg9cv4ATqqHEylFuYO0VvJu4=",
+    "t": "service.answer"
+   },
+   "ask": {
+    "approval": {
+     "by": "00000000-0000-0000-0000-000000000000",
+     "from": "/usr/local/bin/watch-ci",
+     "machine": "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF",
+     "made": 1800000123,
+     "name": "ci-watch",
+     "passHash": "a5c1d9ef7e56de0b4d85f0bc329e0273e3c4f744b2375e2a4c5d9098d41202b5",
+     "to": "019aa3c4-5e6f-7a8b-9c0d-1e2f3a4b5c6d"
+    },
+    "id": "s7",
+    "machineName": "mybox",
+    "replaces": true,
+    "t": "service.ask",
+    "toTitle": "Build “nightly”"
+   },
+   "digest": "7a967ec065ba71a08c926b685576872773a1b59c325229f86ad8db95c85234da",
+   "preimage": "6b6f72652e736572766963652d617070726f76616c2e76310000000863692d77617463680000002461316232633364342d653566362d343731312d383839392d6161626263636464656566660000002430313961613363342d356536662d376138622d396330642d316532663361346235633664000000172f7573722f6c6f63616c2f62696e2f77617463682d636900000040613563316439656637653536646530623464383566306263333239653032373365336334663734346232333735653261346335643930393864343132303262350000002435623265386331612d376434342d346630652d396133312d633665326630386434623137000000006b49d27b",
+   "sig": "MEUCIDT2V77qOLq67Jl30iD4FsIejcsBtOzsEHZWJd9eHo3+AiEAq+/8wZ8hZD57M4uy7QNlg9cv4ATqqHEylFuYO0VvJu4="
+  },
+  "open": {
+   "answer": {
+    "by": "5b2e8c1a-7d44-4f0e-9a31-c6e2f08d4b17",
+    "id": "m3",
+    "signature": "MEQCIDI+vvAGNEIL4p6Zg0d7sluxbj/OU/WeaAIlAcnibsrXAiA0RaJwUGG7AhhdB3cjVI4pnU5UQDPPntUesz/WwvgAZg==",
+    "t": "service.answer"
+   },
+   "ask": {
+    "approval": {
+     "by": "00000000-0000-0000-0000-000000000000",
+     "machine": "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF",
+     "made": 1800000123,
+     "name": "wéb",
+     "passHash": "d0f2ac95a905bdcb398dcebb86af039c625d97cd7f04cd1d9eeadaaa3d8e9fd1"
+    },
+    "id": "m3",
+    "machineName": "mybox",
+    "replaces": false,
+    "t": "service.ask"
+   },
+   "digest": "5f0f2789fa7b7252ebb1af4b1619d50954f54778a6c5ecef61227c1badc41405",
+   "preimage": "6b6f72652e736572766963652d617070726f76616c2e76310000000477c3a9620000002461316232633364342d653566362d343731312d383839392d616162626363646465656666ffffffffffffffff00000040643066326163393561393035626463623339386463656262383661663033396336323564393763643766303463643164396565616461616133643865396664310000002435623265386331612d376434342d346630652d396133312d633665326630386434623137000000006b49d27b",
+   "sig": "MEQCIDI+vvAGNEIL4p6Zg0d7sluxbj/OU/WeaAIlAcnibsrXAiA0RaJwUGG7AhhdB3cjVI4pnU5UQDPPntUesz/WwvgAZg=="
+  }
+ },
+ "over": {
+  "id": "s7",
+  "t": "service.answer"
+ },
+ "raiseKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9uKTngqQU5wK1avQRcm45u1z5elMD+1LNxPEygeMZvvgzlNbSqqK1G0nlrO7YaPj1dxutDvBYJstDzJJm0IqQ=="
+}

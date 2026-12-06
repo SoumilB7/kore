@@ -108,6 +108,8 @@ package final class PhoneLink {
                 return leave(id)
             case .rekeyResult(let result):
                 rekeyAnswered(result)
+            case .serviceAnswer(let answer):
+                Self.serviceAnswered?(id, answer)
             case .usageSince(let ask):
                 // A Mac's usage bookkeeping: never a phone's.
                 NetAudit.line("denied", ["device": self.id.uuidString.lowercased(), "kind": UsageWire.since])
@@ -119,6 +121,11 @@ package final class PhoneLink {
             }
         }
     }
+
+    // MARK: This Mac's services
+
+    /// A phone's answer to a service's Allow card this Mac sent it (`AgentChannel`'s).
+    package static var serviceAnswered: (@MainActor (UUID, ServiceWire.Answer) -> Void)?
 
     // MARK: This Mac's key handover (RC1)
 

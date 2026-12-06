@@ -384,6 +384,41 @@ extension HostArsenalTests {
             #expect(ServiceGrantStore(grants: rig.rig.paths.grants).load("other") == nil)
         }
 
+        /// A phone is asked too (its link acts, never full): its Allow, signed with its fingerprint
+        /// key from the book, keeps the pass; the other device asked hears it's over. A phone
+        /// without that key isn't asked.
+        @Test func aPhoneAllowsWithItsFingerprintKey() async throws {
+            let rig = try await NetRig.make()
+            defer { rig.finish() }
+            let host = rig.rig.host
+            let mac = Device("mac"), phone = Device("pixel", kind: .phone), bare = Device("tablet", kind: .phone)
+            let raise = SoftwareIdentity()
+            try rig.allow(mac)
+            try rig.allow(phone, issuedBy: mac.id)
+            try rig.allow(bare, issuedBy: mac.id)
+            try rig.store.book.update { devices in for i in devices.indices where devices[i].id == phone.id { devices[i].raiseKey = raise.publicKey } }
+            let socket = rig.rig.paths.agentSocket.path
+            let macLink = try rig.dial(mac), phoneLink = try rig.dial(phone), bareLink = try rig.dial(bare)
+            for link in [macLink, phoneLink, bareLink] { try await link.until { link.types.contains("snapshot") || link.closed != nil } }
+            func asks(_ link: Dialled) -> [ServiceWire.Ask] { link.got.compactMap { DevicesWire.decode(ServiceWire.Ask.self, $0) }.filter { $0.t == ServiceWire.ask } }
+            let frame = BoxTools.encode(BoxServiceAllow(ServiceRequest(name: "watcher", to: nil, from: nil)))
+            let asking = Task.detached { HostToolServer.exchange(frame, at: socket, wait: 20).flatMap { try? JSONDecoder().decode(BoxToolResult.self, from: $0) } }
+            try await phoneLink.until { !asks(phoneLink).isEmpty }
+            try await macLink.until { !asks(macLink).isEmpty }
+            #expect(asks(bareLink).isEmpty)
+            let ask = try #require(asks(phoneLink).first)
+            var approval = ask.approval
+            approval.by = phone.id
+            try phoneLink.sendRaw(BoxTools.encode(ServiceWire.Answer(id: ask.id, by: phone.id, signature: try raise.sign(approval.digest))))
+            let allowed = await asking.value
+            #expect(allowed?.ok == true && allowed?.text.hasPrefix("allowed service watcher on pixel") == true, "\(allowed?.text ?? "")")
+            let grant = try #require(ServiceGrantStore(grants: rig.rig.paths.grants).load("watcher"))
+            #expect(grant.by == phone.id.uuidString.lowercased())
+            #expect(ServicePasses.unapproved(grant, machine: try #require(host.serviceMachine), key: host.serviceKey) == nil)
+            // The Mac's card closes: the ask is over there.
+            try await macLink.until { macLink.got.contains { DevicesWire.decode(ServiceWire.Answer.self, $0).map { $0.t == ServiceWire.answer && $0.id == ask.id && $0.by == nil } ?? false } }
+        }
+
         /// Its file 0600 in a 0700 folder apart from the link's grants; `allow`'s words; `revoke`
         /// ends it; a chat's shell can't ask for one.
         @Test func itsFileAndItsCommands() throws {
