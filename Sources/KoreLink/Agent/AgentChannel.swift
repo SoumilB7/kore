@@ -41,7 +41,8 @@ package final class AgentChannel {
     private let slots = AgentSlots()
     var clients: [UUID: Client] = [:]
     /// Each caller's budget (a chat's, or every external caller's together), for this opening.
-    private var limits: [String: RateLimiter] = [:]
+    /// Commands a minute, by caller (tests clear it between table rows).
+    var limits: [String: RateLimiter] = [:]
     private var strikesLeft: [String: RateLimiter] = [:]
     private var logBudgets: [String: RateLimiter] = [:]
     private var throttleLogged: [String: Date] = [:]

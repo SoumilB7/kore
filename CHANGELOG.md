@@ -19,6 +19,15 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   Deny is the default; Allow takes your fingerprint. The first answer on any of your devices wins
   and the others' cards close. Off screen, the phone notifies you.
 
+### Changed
+- Arsenal's Device tier sees every chat Kore holds, whatever its folder or Arsenal switch: it
+  lists, reads and acts on them all. Below Device, a chat acts only on chats on its own device,
+  whether it opened them or not, and another device's windows are listed without their folders.
+- A box chat's new chat on the Mac (Device) opens in the Mac window its `folder` names or the
+  one its folder syncs with, and the answer says which; otherwise it's refused with the Mac's
+  open windows, never put in the front window. Minimised windows are listed, marked so, and
+  their chats reached like any.
+
 ## [0.3.12] - 2026-12-04
 
 ### Added

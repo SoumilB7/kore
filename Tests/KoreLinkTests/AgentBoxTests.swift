@@ -126,14 +126,15 @@ extension AgentChannelTests {
             defer { rig.finish() }
             // Device: a chat on the Mac is another device's.
             AgentGrants.set(.device, chat: rig.boxChat.id.uuidString)
-            // On the box by default, in its window; with place mac, in the Mac's.
+            // On the box by default, in its window; with place mac, in the Mac window it names.
+            let mac: [String: JSONValue] = ["place": .string("mac"), "folder": .string(rig.mac.folder.path)]
             for place in ["box", "mac", "box", "mac", "box"] {
-                let result = await rig.call("kore_new_chat", place == "box" ? [:] : ["place": .string(place)])
+                let result = await rig.call("kore_new_chat", place == "box" ? [:] : mac)
                 #expect(result.ok, "\(result.text)")
             }
             #expect(rig.box.tabs.compactMap(\.chat).filter { $0.services.onBox }.count == 4)
             #expect(rig.mac.tabs.compactMap(\.chat).count == 3)
-            #expect(await rig.call("kore_new_chat", ["place": .string("mac")]).ok)
+            #expect(await rig.call("kore_new_chat", mac).ok)
             // Six it opened are open, wherever they are.
             let seventh = await rig.call("kore_new_chat")
             #expect(!seventh.ok && seventh.code == "limit" && seventh.text.contains("\(AgentChannel.madeOpen)"))

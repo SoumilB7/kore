@@ -161,8 +161,9 @@ extension AgentChannelTests {
         }
 
         /// A chat it opened in another folder's window (its Arsenal off) is the caller's to follow:
-        /// listed, read, waited on and sent to, as one in its own folder; another folder's chat it
-        /// didn't open stays out (a box's, 2026-11-29: chats opened there were in no list).
+        /// listed, read, waited on and sent to, as one in its own folder; below Device another
+        /// folder's chat it didn't open stays out (a box's, 2026-11-29: chats opened there were in
+        /// no list), at Device it's seen too (the owner, 2026-12-06: Device sees all).
         @Test(arguments: ["claude", "codex"]) func aChatItOpenedInAnotherFolderIsListedReadAndWaitedOn(cli: String) async throws {
             let (rig, _, done) = try rig(cli)
             defer { done() }
@@ -176,6 +177,12 @@ extension AgentChannelTests {
             let tab = ChatTab()
             tab.chat = theirs
             other.tabs.append(tab)
+            // At Device: theirs too.
+            let all = AgentReads.chats(own: rig.caller.id.uuidString).map(\.short)
+            #expect(all.contains(short) && all.contains(AgentReads.short(theirs.id.uuidString)), "\(all)")
+            let seen = try await call(rig, "tx.read", ["chat": AgentReads.short(theirs.id.uuidString)])
+            #expect(seen.ok, "\(seen)")
+            AgentGrants.set(.drive, chat: rig.caller.id.uuidString)
             let listed = try await call(rig, "chats.list", [:])
             #expect(listed.ok, "\(listed)")
             let ids = AgentReads.chats(own: rig.caller.id.uuidString).map(\.short)

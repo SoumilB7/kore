@@ -29,7 +29,11 @@ extension AgentChannel {
         if args.folder != nil {
             guard let window = window(args, client, id) else { return nil }
             // Another device's folder (where a past chat would be woken): Device's.
-            if let own = callerChat(client), let home = AgentReads.workspace(of: own), !onDevice(window, from: home, client, id) { return nil }
+            guard let own = callerChat(client), let home = AgentReads.workspace(of: own) else {
+                fail(client, id, .noWindow, "Only a chat in Kore sends to another.")
+                return nil
+            }
+            guard onDevice(window, from: home, client, id) else { return nil }
             scope = window
         }
         if let ref = args.chat, !ref.isEmpty, case .none = lookup(ref, client, in: scope).found {

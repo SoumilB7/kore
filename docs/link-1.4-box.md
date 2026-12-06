@@ -300,8 +300,10 @@ and never sees the new messages.
 ### Calls
 
 - `kore-host mcp` lists the same tools and schemas as the Mac's `kore mcp`, and `kore_new_chat`
-  takes `place`: `box` (the default: the same box and folder) or `mac` (the Mac window of the
-  folder this one syncs with, else the Mac's front window). With `folder` (Device) the box
+  takes `place`: `box` (the default: the same box and folder) or `mac` (Device only: the open Mac
+  window `folder` names, else the one of the Mac folder this one syncs with, else refused with
+  the Mac's open windows; never the front window, a path in the message or a look-alike folder
+  name). Without `place`, with `folder` (Device) the box
   answers itself for a folder it serves, and passes any other to the Mac; `silent` leaves the tab
   in front where it is.
 - Its environment holds `KORE_AGENT_CHAT` (the box chat's id), `KORE_AGENT_PASS` (a secret made

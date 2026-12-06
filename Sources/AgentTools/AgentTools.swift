@@ -55,7 +55,7 @@ package enum AgentTools {
     /// A chat on a box opens its new chats on that box, in its folder; `place` opens one on the Mac.
     static let placeArg = (
         "place", "string",
-        "box (default: this chat's box and folder) or mac: the Mac window of the folder this one syncs with, of a path your message names, or with this folder's name; with folder, that open Mac window. Refused when there's none."
+        "box (default: this chat's box and folder) or mac: the Mac window of the folder this one syncs with, or with folder, that open Mac window (its path or name). Refused otherwise, with the open Mac windows; Device only."
     )
 
     /// Every tool, in the order an agent reads them. `box`: as a chat on a box sees them.

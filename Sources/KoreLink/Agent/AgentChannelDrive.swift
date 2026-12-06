@@ -73,10 +73,14 @@ extension AgentChannel {
         if let kept = window.arsenalWindowKept(caller: own) { return (.refused, kept) }
         let tier = tier(client)
         if tier >= .device { return nil }
+        // Another device's window (a Mac one for a box chat): Device's, whatever it holds. No
+        // window of its own to tell: refused.
+        guard let own, let home = AgentReads.workspace(of: own) else { return (.noWindow, "This chat closed.") }
+        if !Self.sameDevice(window.device, home.device) { return (.tier, AgentTools.otherDeviceLine(has: tier.rawValue)) }
         if window.boxFolder != nil {
             return (.tier, "A box's window needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier.rawValue)). " + AgentTools.howLine)
         }
-        guard let own, window.arsenalOpenedAll(by: Workspace.openerKey(own)) else {
+        guard window.arsenalOpenedAll(by: Workspace.openerKey(own)) else {
             return (.notOwn, "That window has tabs this chat didn't open: below \(AgentTools.tierName("device")), only a window all its own closes.")
         }
         return nil
@@ -98,6 +102,11 @@ extension AgentChannel {
         let found = (AgentReads.workspaces().filter { AgentReads.named($0, ref) } + Self.windows(named: ref, from: home))
             .filter { !$0.isClosed && seen.insert(ObjectIdentifier($0)).inserted }
         let folder = { (window: Workspace) in window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path) }
+        // Another device's window: Device's, said before any folder is named.
+        if tier(client) < .device, found.contains(where: { !Self.sameDevice($0.device, home.device) }) {
+            fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
+            return nil
+        }
         guard let window = found.first else {
             fail(client, id, .noWindow, "No Kore window is called \(ref.prefix(64)).")
             return nil
@@ -240,12 +249,18 @@ extension AgentChannel {
         switch args.place {
         case nil, "box": window = home
         case "mac":
-            // From a box: a chat on another device, Device's before anything else.
-            if home.deviceAlias != nil, tier(client) < .device {
+            // From a box: a chat on another device, Device's before anything else; a Mac chat
+            // naming a folder: another window, Device's too. Either before any window is looked
+            // up, so no refusal below Device names the Mac's folders.
+            if home.device != nil, tier(client) < .device {
                 fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
                 return nil
             }
-            switch home.macWindow(folder: args.folder, text: args.text) {
+            if args.folder?.trimmingCharacters(in: .whitespaces).isEmpty == false, tier(client) < Self.folderTier {
+                fail(client, id, .tier, AgentTools.folderTierLine(has: tier(client).rawValue))
+                return nil
+            }
+            switch home.macWindow(folder: args.folder) {
             case .failure(let refusal):
                 fail(client, id, .noWindow, refusal.message)
                 return nil
@@ -498,11 +513,13 @@ extension AgentChannel {
                 let own = client.chat.flatMap { AgentReads.chatsByID()[$0] }
                 return self.fail(client, id, .notOwn, own.map { chat.freerLine(than: $0) } ?? Chat.freerLine(always: false))
             }
+            // Its device too: a tier lowered from Device while the CLI started forks nothing there.
+            guard self.onDevice(chat, of: own, client, id) else { return }
             guard self.roomForNew(client, id) else { return }
             let opened: Result<Chat, ArsenalRefusal>
             if let across {
                 opened = await window.arsenalForkAcross(chat, to: across, model: args.model, under: own)
-                guard AgentChannel.current === self, self.tier(client) >= .own else { return }
+                guard AgentChannel.current === self, self.tier(client) >= .own, self.onDevice(chat, of: own, client, id) else { return }
             } else {
                 switch start {
                 case .failure(let refusal): opened = .failure(refusal)
@@ -592,13 +609,19 @@ extension AgentChannel {
             return nil
         }
         guard let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }), let window = window(args, client, id) else { return nil }
-        // A past chat opened on another device: Device's.
-        if let home = AgentReads.workspace(of: own), !onDevice(window, from: home, client, id) { return nil }
+        // A past chat opened on another device: Device's. No window of its own: refused.
+        guard let home = AgentReads.workspace(of: own) else {
+            fail(client, id, .noWindow, "Only a chat in Kore opens chats.")
+            return nil
+        }
+        guard onDevice(window, from: home, client, id) else { return nil }
         guard roomForNew(client, id) else { return nil }
         // A box window's opens over the link: answered when the box has it.
         Task { @MainActor [weak self, weak client] in
             let result = await window.arsenalOpen(session: session, under: own, quiet: args.silent == true)
             guard let self, let client, AgentChannel.current === self else { return }
+            // Its device again after the wait: a tier lowered from Device meanwhile gets no chat there.
+            guard self.onDevice(window, from: home, client, id) else { return }
             switch result {
             case .failure(let refusal):
                 self.fail(client, id, .refused, refusal.message)

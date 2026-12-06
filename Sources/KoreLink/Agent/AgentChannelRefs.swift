@@ -69,7 +69,7 @@ extension AgentChannel {
     /// and stopped chats on the Mac). Every command that acts on another chat, makes one or opens
     /// one goes through this; false: refused with why.
     func onDevice(_ chat: Chat, of own: Chat, _ client: Client, _ id: String) -> Bool {
-        guard tier(client) >= .device || Self.sameDevice(chat.boxPlace?.connection.alias, own.boxPlace?.connection.alias) else {
+        guard tier(client) >= .device || Self.sameDevice(chat.device, own.device) else {
             fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
             return false
         }
@@ -78,15 +78,16 @@ extension AgentChannel {
 
     /// The same, for a window a command makes or opens a chat in.
     func onDevice(_ window: Workspace, from home: Workspace, _ client: Client, _ id: String) -> Bool {
-        guard tier(client) >= .device || Self.sameDevice(window.deviceAlias, home.deviceAlias) else {
+        guard tier(client) >= .device || Self.sameDevice(window.device, home.device) else {
             fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
             return false
         }
         return true
     }
 
-    /// Two places on one device: both on the Mac (no box), or on the same box.
-    static func sameDevice(_ a: String?, _ b: String?) -> Bool { a == b }
+    /// Two places on one device: both on the Mac (no box), or on the same box, by its one link
+    /// (`HostConnection.named` keeps one per box, across a rekey), never by an alias's spelling.
+    static func sameDevice(_ a: HostConnection?, _ b: HostConnection?) -> Bool { a === b }
 
     /// Window reaches `chat`: in the caller's own window; Workspace and up, any window.
     func inReach(_ chat: Chat, of own: Chat, _ client: Client) -> Bool {

@@ -410,7 +410,9 @@ limits are the Mac's, and only the Mac decides each call.
   server. Turned on or off, the CLI starts again at its next message.
 - Each tool call goes to the daemon on `agent.sock` with the chat's id and a secret the daemon gave
   that CLI alone, then on to the Mac over the link. kore-host decides nothing.
-- New chats open on the same box and folder; `place: "mac"` opens one in a window on the Mac.
+- New chats open on the same box and folder; `place: "mac"` (Device) opens one in a window on the
+  Mac: the one `folder` names, else the synced folder's; else it's refused, listing the Mac's open
+  windows.
 - `folder` (`kore new --folder F`, Device) opens a new chat in another folder: one this box
   serves opens here, as the Mac would; any other goes to the Mac, which opens that folder's window
   if none is open (an existing folder; a box's as `box:path`, only on a box Kore has and is
