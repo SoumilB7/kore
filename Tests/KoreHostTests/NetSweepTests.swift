@@ -167,7 +167,7 @@ struct NetSweepTests {
         let minutes = Mutex(Date(timeIntervalSince1970: 0))
         let net = HostNet(
             host: rig.host, identity: try BoxIdentity.loadOrCreate(rig.paths), port: 0,
-            limiter: PreAuthLimiter(clock: { minutes.withLock { $0 = $0.addingTimeInterval(61); return $0 } }))
+            limiter: PreAuthLimiter(clock: { minutes.withLock { $0 = $0.addingTimeInterval(61); return $0 } }, atOnce: .max))
         net.join(tailnet)
         await net.settled()
         defer {

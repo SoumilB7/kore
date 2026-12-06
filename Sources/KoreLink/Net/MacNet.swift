@@ -116,7 +116,7 @@ package final class MacNet {
     package let feed: LinkFeed
     package let asks: DeviceAsks
     package let clock: @Sendable () -> Date
-    package let limiter: PreAuthLimiter
+    package var limiter: PreAuthLimiter
     private let tickets = ResumeTickets()
     /// What the connection queues read of this Mac's state.
     private let shared = SharedState()
@@ -175,6 +175,8 @@ package final class MacNet {
     private var shaking: [ObjectIdentifier: PhoneConnection] = [:]
     /// WhoIs lookups under way (counted against `maxHandshakes` with the handshakes).
     package private(set) var whoising = 0
+    /// Those lookups by source address (`limiter.atOnce` with its handshakes).
+    private var whoisingFrom: [String: Int] = [:]
     /// Times `stop` ran: a lookup from before the last one isn't counted down twice.
     private var stops = 0
     private var kept: [UUID: (projector: LinkProjector, at: Date)] = [:]
@@ -656,6 +658,7 @@ package final class MacNet {
         held = [:]
         shaking = [:]
         whoising = 0
+        whoisingFrom = [:]
         stops += 1
         // Their `closed` events find nothing left to count down: the count starts again here.
         shared.withLock { $0.handshakes = 0 }
@@ -743,14 +746,22 @@ package final class MacNet {
         guard let tailnet = host.tailnet else { return Sockets.closeFD(fd) }
         // WhoIs lookups under way count too: each holds a LocalAPI round trip off the main actor.
         guard shared.withLock({ $0.handshakes }) + whoising < Self.maxHandshakes else { return Sockets.closeFD(fd) }
+        // One source has at most `limiter.atOnce` under way: no device, even one the book
+        // holds, takes the room every other device needs.
+        guard underway(from: remote) + whoisingFrom[remote, default: 0] < limiter.atOnce else { return Sockets.closeFD(fd) }
         whoising += 1
+        whoisingFrom[remote, default: 0] += 1
         let mine = stops
         let foreground = foreground
         background { [weak self] in
             let who = try? tailnet.whois(remote)
             _ = self
             foreground { [weak self] in
-                if let self, self.stops == mine { self.whoising = max(0, self.whoising - 1) }
+                if let self, self.stops == mine {
+                    self.whoising = max(0, self.whoising - 1)
+                    let left = self.whoisingFrom[remote, default: 1] - 1
+                    self.whoisingFrom[remote] = left > 0 ? left : nil
+                }
                 guard let self, let who else {
                     HostLog.note("korenet", "refused", "whois")
                     return Sockets.closeFD(fd)
@@ -769,6 +780,10 @@ package final class MacNet {
     /// A connected socket's session, server side (tests hand theirs here as an accepted
     /// connection would come).
     package func greet(_ fd: Int32, remote: String, whois: TailnetWhoIs) {
+        // A node has two addresses (IPv4 and IPv6): its node key is held to the same few.
+        let node = whois.node.key
+        guard underway(from: remote) < limiter.atOnce, shaking.values.filter({ $0.whois.node.key == node }).count < limiter.atOnce
+        else { return Sockets.closeFD(fd) }
         let state = shared.withLock { $0 }
         if addOpen, let tag = whois.node.tags.first, AppCap.abilities(capMap: whois.capMap, tagged: true) == nil {
             let name = Self.shortName(whois.node.name)
@@ -953,8 +968,9 @@ package final class MacNet {
             shaking[key] = nil
             shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) }
             // Proven as a device the book holds: not the pre-auth traffic the limit is for (a
-            // phone on mobile data reconnects at every network change).
-            limiter.refund(connection.remote)
+            // phone on mobile data reconnects at every network change). Bounded a minute, and
+            // never for a paused one (parked here, not refused).
+            if !peer.record.isPaused { limiter.refund(connection.remote, .proven) }
             defer { if joinLinks.contains(key) { joinedUp(peer.record.name) } }
             if peer.record.kind == .mac { return macUp(peer, connection: connection) }
             phoneUp(peer, connection: connection, binding: binding)
@@ -966,9 +982,10 @@ package final class MacNet {
         case .closed(let reason):
             if shaking.removeValue(forKey: key) != nil {
                 shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) }
-                // A device's own node that ran out of time on a slow path costs none either.
-                if reason == NetControl.Reason.timeout, (try? host.book.record(nodeKey: connection.whois.node.key)) != nil {
-                    limiter.refund(connection.remote)
+                // A device's own node that ran out of time on a slow path costs none either: once a
+                // minute at most, and never a paused one.
+                if reason == NetControl.Reason.timeout, let record = try? host.book.record(nodeKey: connection.whois.node.key), !record.isPaused {
+                    limiter.refund(connection.remote, .slow)
                 }
             }
             heldDevices[key] = nil
@@ -1405,6 +1422,9 @@ package final class MacNet {
 
     /// Handshakes under way.
     package var handshaking: Int { shaking.count }
+
+    /// Handshakes under way from `remote`.
+    private func underway(from remote: String) -> Int { shaking.values.filter { $0.remote == remote }.count }
 
     /// Handshakes under way that aren't waiting on the owner's card: work still running (a WhoIs,
     /// the proofs), each inside its pre-auth window.

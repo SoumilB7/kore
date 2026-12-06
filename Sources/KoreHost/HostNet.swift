@@ -136,6 +136,8 @@ package final class HostNet {
     /// WhoIs lookups under way (each a LocalAPI round trip off the main thread), counted with the
     /// tailnet handshakes against `maxHandshakes`.
     package private(set) var whoising = 0
+    /// Those lookups by source address (`limiter.atOnce` with its handshakes).
+    private var whoisingFrom: [String: Int] = [:]
     /// A status read under way (off the main thread), whether another was asked for meanwhile,
     /// and who waits for it to settle (tests).
     private var reading = false
@@ -613,8 +615,12 @@ package final class HostNet {
 
     /// A tailnet connection in: room first (handshakes and WhoIs lookups under way: one turned
     /// away for capacity doesn't spend its source's limit), then its source's limit, then WhoIs.
+    /// One source has at most `limiter.atOnce` under way: no device, even one the book
+    /// holds, takes the room every other device needs.
     private func admit(_ fd: Int32, remote: String?) {
-        guard handshaking(.tailnet) + whoising < Self.maxHandshakes, let remote, limiter.admit(remote) else { return Sockets.closeFD(fd) }
+        guard handshaking(.tailnet) + whoising < Self.maxHandshakes, let remote,
+            underway(from: remote) + whoisingFrom[remote, default: 0] < limiter.atOnce, limiter.admit(remote)
+        else { return Sockets.closeFD(fd) }
         whoisThenGreet(fd, remote: remote)
     }
 
@@ -623,6 +629,7 @@ package final class HostNet {
     private func whoisThenGreet(_ fd: Int32, remote: String) {
         guard let tailnet else { return Sockets.closeFD(fd) }
         whoising += 1
+        whoisingFrom[remote, default: 0] += 1
         let mine = joins
         let counting = Self.counting
         counting(true)
@@ -632,6 +639,8 @@ package final class HostNet {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     self.whoising -= 1
+                    let left = self.whoisingFrom[remote, default: 1] - 1
+                    self.whoisingFrom[remote] = left > 0 ? left : nil
                     guard mine == self.joins, self.tailnet != nil else { return Sockets.closeFD(fd) }
                     guard let who else {
                         HostJournal.note("korenet refused", ["from": remote, "reason": "whois"])
@@ -653,6 +662,11 @@ package final class HostNet {
     package func greet(_ fd: Int32, route: Binding.Route, facts: NetPeerFacts, whois: TailnetWhoIs?, remote: String? = nil) {
         let nodeKey = route == .ssh ? Binding.Route.sshNodeKey : (selfNode?.publicKey ?? "")
         guard !nodeKey.isEmpty else { return Sockets.closeFD(fd) }
+        // A node has two addresses (IPv4 and IPv6): its node key is held to the same few.
+        if route == .tailnet {
+            let mine = handshakes.values.filter { $0.route == .tailnet && $0.facts.nodeKey == facts.nodeKey }.count
+            guard mine < limiter.atOnce, remote.map({ underway(from: $0) < limiter.atOnce }) ?? true else { return Sockets.closeFD(fd) }
+        }
         let local = NetLocal(device: identity.device, kind: .box, nodeKey: nodeKey, signer: identity.signer)
         var setup = NetSession.Server(local: local, route: route, peer: facts, book: host.devices.book, tickets: tickets)
         setup.ownUser = selfNode?.owner
@@ -710,8 +724,11 @@ package final class HostNet {
             let probe = shake.quietEnd && !shake.heard
             // A device's own node on a slow path (mobile data, relayed) that ran out of time costs
             // none either: three of those in a minute would turn its next connect away unheard.
+            // Once a minute at most: one held open on purpose still spends its three.
             let slow = reason == NetControl.Reason.timeout && known(shake)
-            if probe || slow, let remote = shake.remote { limiter.refund(remote) }
+            if let remote = shake.remote {
+                if probe { limiter.refund(remote, .probe) } else if slow { limiter.refund(remote, .slow) }
+            }
             // Every refusal before the proof, and every peer that hung up after the challenge
             // (its `bye`, or gone), says who and why; a probe that never spoke isn't one.
             if !probe || reason == NetControl.Reason.timeout || reason == NetControl.Reason.limit { refused(shake, reason) }
@@ -721,15 +738,23 @@ package final class HostNet {
             // Proven as a device the book holds: not the pre-auth traffic the limit is for. A Mac
             // following this box between its nodes dials it several times a minute, and must
             // never be turned away unread for that.
-            if let remote = shake.remote { limiter.refund(remote) }
+            // Bounded a minute too: a device churning links spends its three.
+            if let remote = shake.remote, !peer.record.isPaused { limiter.refund(remote, .proven) }
             established(shake, peer)
         }
         greetWaiting()
     }
 
     /// A tailnet handshake from a node key a device in the book holds (its WhoIs, not its word).
+    /// A paused one isn't: it's never given anything back.
     private func known(_ shake: Handshake) -> Bool {
-        shake.route == .tailnet && (try? host.devices.book.record(nodeKey: shake.facts.nodeKey)) != nil
+        guard shake.route == .tailnet, let record = try? host.devices.book.record(nodeKey: shake.facts.nodeKey) else { return false }
+        return !record.isPaused
+    }
+
+    /// Tailnet handshakes under way from `remote`.
+    private func underway(from remote: String) -> Int {
+        handshakes.values.filter { $0.route == .tailnet && $0.remote == remote }.count
     }
 
     /// A handshake that ended before its proof held: the device as its hello named it, else (on

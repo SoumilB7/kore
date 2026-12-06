@@ -196,10 +196,11 @@ struct NetReviewTests {
         await rig.net.settled()
         let port = try #require(rig.net.listenerPort)
         var held: [Int32] = []
-        for _ in 0..<HostNet.maxHandshakes {
+        // Each its own node: one node holds at most `PreAuthLimiter.atOnce`.
+        for i in 0..<HostNet.maxHandshakes {
             let (mine, box) = try Sockets.pair()
             held.append(mine)
-            rig.net.greet(box, route: .tailnet, facts: NetPeerFacts(nodeKey: "nodekey:x", userId: 7), whois: FakeTailnet.who(key: "nodekey:x"))
+            rig.net.greet(box, route: .tailnet, facts: NetPeerFacts(nodeKey: "nodekey:x\(i)", userId: 7), whois: FakeTailnet.who(key: "nodekey:x\(i)"))
         }
         #expect(rig.net.handshaking(.tailnet) == HostNet.maxHandshakes)
         // Full: three connections closed unread.

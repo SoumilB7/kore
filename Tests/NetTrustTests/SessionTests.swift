@@ -368,6 +368,24 @@ struct PreAuthTests {
         #expect(limiter.admit("100.64.0.9"))
     }
 
+    /// What it gives back is bounded a minute per source (Edge Cases NG-1): a probe always, a
+    /// known node's timeout once, a proven link thirty times.
+    @Test func whatItGivesBackIsBounded() {
+        let clock = FakeClock()
+        let limiter = PreAuthLimiter(clock: clock.function)
+        let a = "100.64.0.9"
+        for _ in 0..<10 { #expect(limiter.admit(a) && limiter.refund(a, .probe)) }
+        #expect(limiter.admit(a) && limiter.refund(a, .slow))
+        #expect(limiter.admit(a) && !limiter.refund(a, .slow))
+        for _ in 0..<PreAuthLimiter.provenPerMinute { #expect(limiter.admit(a) && limiter.refund(a, .proven)) }
+        #expect(limiter.admit(a) && !limiter.refund(a, .proven))
+        #expect(limiter.admit(a))
+        #expect(!limiter.admit(a))
+        #expect(limiter.admit("100.64.0.10") && limiter.refund("100.64.0.10", .slow))
+        clock.advance(60)
+        #expect(limiter.admit(a) && limiter.refund(a, .slow))
+    }
+
     @Test func aClientGivesUpAfterTwentySeconds() throws {
         let p = try Pairing()
         let (a, raw) = try Sockets.pair()

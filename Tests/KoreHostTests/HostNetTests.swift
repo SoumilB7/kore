@@ -424,10 +424,11 @@ struct HostNetTests {
         }
     }
 
-    /// A device's own node on a slow path that runs out of time spends none of its source's
-    /// three pre-auth connections a minute (the owner's phone on mobile data was refused for time
-    /// three times in five minutes, mybox 2026-12-06); a node the book doesn't hold still does.
-    @Test func aKnownNodeThatRanOutOfTimeSpendsNoPreAuthSlot() async throws {
+    /// The owner's phone on mobile data, too slow for the window three times in a minute (mybox
+    /// 2026-12-06: three in five), still gets in: its node's timeout is given back, once a minute.
+    /// Once only: a fourth timeout spends its slot, and the next connect is closed unread. A node
+    /// the book doesn't hold gets nothing back.
+    @Test func aSlowPhoneGetsInWithinItsMinute() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
         let phone = Device("phone", kind: .phone)
@@ -465,12 +466,81 @@ struct HostNetTests {
             }
             return false
         }
-        for i in 0..<5 { #expect(try await slow(), "connect \(i + 1) turned away") }
+        for i in 0..<3 { #expect(try await slow(), "slow \(i + 1) turned away") }
+        let link = try rig.client(phone, fd: try Sockets.connectTCP(try #require(IPAddress("127.0.0.1")), port: port))
+        try await link.until { link.up || link.closed != nil }
+        #expect(link.up, "the phone turned away: \(link.closed ?? "")")
+        link.session.close("quit")
+        #expect(try await slow(), "its third slot")
+        #expect(try await slow() == false, "a timeout given back twice in a minute")
         // A node no device here holds: three a minute, the fourth closed unread.
+        limits.advance(61)
         tailnet.state.withLock { $0.whois["127.0.0.1"] = FakeTailnet.who(key: "nodekey:stranger-\(UUID().uuidString.prefix(8))") }
         var answered = 0
         for _ in 0..<4 { if try await slow() { answered += 1 } }
         #expect(answered == 3)
+    }
+
+    /// One device the book holds (a stolen phone not yet removed, a compromised box) holds at
+    /// most two handshakes open at once, from an address or its node: with its minute never
+    /// running out (as unbounded refunds made it), it still can't fill the box's sixteen, and
+    /// every other device gets in (Edge Cases NG-1, 2026-12-06).
+    @Test func oneKnownNodeCantHoldEveryHandshake() async throws {
+        let rig = try await NetRig.make()
+        defer { rig.finish() }
+        let phone = Device("phone", kind: .phone)
+        let mac = Device("mac")
+        try rig.allow(phone)
+        try rig.allow(mac)
+        let limits = HandClock()
+        let tailnet = FakeTailnet(status: FakeTailnet.status(.running, ips: ["127.0.0.1"]))
+        tailnet.state.withLock { $0.whois["127.0.0.1"] = FakeTailnet.who(key: phone.nodeKey) }
+        let net = HostNet(host: rig.rig.host, identity: rig.identity, port: 0, limiter: PreAuthLimiter(clock: { limits.now }))
+        net.join(tailnet)
+        await net.settled()
+        defer { net.stop() }
+        let port = try #require(net.listenerPort)
+        /// Whether the box sent `fd` its challenge (else closed it unread).
+        func challenged(_ fd: Int32) async -> Bool {
+            Sockets.setNonBlocking(fd)
+            let end = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < end {
+                await Task.yield()
+                do {
+                    return !(try Sockets.read(fd, max: 4096)).isEmpty
+                } catch SocketError.timedOut {
+                    continue
+                } catch {
+                    return false
+                }
+            }
+            return false
+        }
+        var silent: [Int32] = []
+        defer { for fd in silent { Sockets.closeFD(fd) } }
+        var held = 0
+        for _ in 0..<5 {
+            limits.advance(61)
+            let fd = try Sockets.connectTCP(try #require(IPAddress("127.0.0.1")), port: port)
+            silent.append(fd)
+            if await challenged(fd) { held += 1 }
+        }
+        #expect(held == PreAuthLimiter.atOnce)
+        #expect(net.handshaking(.tailnet) == PreAuthLimiter.atOnce)
+        // Its node from its other address: held to the same two.
+        let (other, otherBox) = try Sockets.pair()
+        silent.append(other)
+        let who = FakeTailnet.who(key: phone.nodeKey)
+        net.greet(otherBox, route: .tailnet, facts: HostNet.facts(who), whois: who, remote: "fd7a:115c:a1e0::9")
+        #expect(await challenged(other) == false)
+        // Another device, while those two are held: in.
+        let (macEnd, macBox) = try Sockets.pair()
+        let link = try rig.client(mac, fd: macEnd)
+        let macWho = FakeTailnet.who(key: mac.nodeKey)
+        net.greet(macBox, route: .tailnet, facts: HostNet.facts(macWho), whois: macWho, remote: "100.64.0.20")
+        try await link.until { link.up || link.closed != nil }
+        #expect(link.up, "the Mac turned away: \(link.closed ?? "")")
+        link.session.close("quit")
     }
 
     @Test func aTailnetLinkReplacesAnSSHOneNeverTheReverse() async throws {

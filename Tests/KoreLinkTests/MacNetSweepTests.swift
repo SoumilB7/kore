@@ -202,10 +202,11 @@ struct MacNetSweepTests {
         #expect(await eventually { rig.count("listening") == 1 })
         var halves: [Int32] = []
         defer { halves.forEach(Sockets.closeFD) }
-        for _ in 0..<MacNet.maxHandshakes {
+        // Each its own node: one node or address holds at most `PreAuthLimiter.atOnce`.
+        for i in 0..<MacNet.maxHandshakes {
             let (a, b) = try Sockets.pair()
             halves.append(a)
-            rig.net.greet(b, remote: "100.64.0.9", whois: StubTailnet.who(key: rig.phone.nodeKey))
+            rig.net.greet(b, remote: "100.64.1.\(i + 1)", whois: StubTailnet.who(key: "nodekey:n\(i)"))
         }
         #expect(rig.net.handshaking == MacNet.maxHandshakes)
         rig.net.stop()
@@ -260,6 +261,9 @@ struct MacNetSweepTests {
             rig.finish()
         }
         rig.tailnet.hold()
+        // On loopback every connection is one source: no cap per source here, the room is the test.
+        let minutes = Mutex(Date(timeIntervalSince1970: 0))
+        rig.net.limiter = PreAuthLimiter(clock: { minutes.withLock { $0 = $0.addingTimeInterval(61); return $0 } }, atOnce: .max)
         rig.net.refresh()
         #expect(await eventually { rig.count("listening") == 1 })
         var clients: [Int32] = []
