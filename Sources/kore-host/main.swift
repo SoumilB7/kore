@@ -32,7 +32,7 @@ let usage = """
            kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes]]   (a code: "0009 a0e9", or "0009")
            kore-host status
            kore-host attach --as <name> [--proto 2]
-           kore-host allow <name> [--control watch|act|full] | allow <name> --service [--to <chat id>]
+           kore-host allow <name> [--control watch|act|full] | allow <name> --service [--to <chat id>] [--from <program>]
            kore-host revoke <name>
            kore-host grants
            kore-host mcp
@@ -115,6 +115,7 @@ case "run":
     // stopped: the daemon ignores and blocks the signals it handles itself.
     Disclaim.trampoline = Bundle.main.executablePath
     HostAskHook.install()
+    HostDaemon.keepSenders(paths)
     let host = HostDaemon(paths: paths)
     // `kore-host net on|off` (and `join`, and a Mac's upgrade) change config.json and signal:
     // KoreNet follows at once. Taken before start: its pid is there from the start's first
@@ -167,9 +168,9 @@ case "run":
     keep.append(host)
     dispatchMain()
 case "allow" where arguments.contains("--service"):
-    // A service on this box (a watcher, a cron job): messages into chats, nothing else.
-    exit(ServiceCommands.allow(
-        Array(arguments.dropFirst()), ServiceGrantStore(grants: paths.grants), inChat: inChat, taken: { grants.load($0) != nil }, sendWith: "kore-host kore"))
+    // A service on this box (a watcher, a cron job): messages into chats, nothing else, once you
+    // Allow it on the card on your Mac or phone.
+    exit(ServiceCommands.allow(Array(arguments.dropFirst()), inChat: inChat, sendWith: "kore-host kore") { HostServiceCommands.ask($0, paths: paths) })
 case "allow":
     guard arguments.count >= 2 else { fail(usage) }
     guard ServiceGrantStore(grants: paths.grants).load(arguments[1]) == nil else {
@@ -197,7 +198,7 @@ case "revoke":
     exit(ServiceCommands.revoke(arguments[1], ServiceGrantStore(grants: paths.grants), inChat: inChat, other: { grants.revoke($0) }))
 case "grants":
     for grant in grants.all() { print("\(grant.name)\t\(grant.control.rawValue)") }
-    for line in ServiceCommands.lines(ServiceGrantStore(grants: paths.grants)) { print(line) }
+    for line in HostServiceCommands.lines(paths: paths) { print(line) }
 case "status":
     for line in HostStatus.lines(paths: paths, home: home.path, tailnet: { HostStatus.tailnet(paths) }) { print(line) }
 case "join":

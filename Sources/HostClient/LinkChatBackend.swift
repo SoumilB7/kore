@@ -242,6 +242,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             log = frame.log
             seq = frame.seq ?? seq
             if keep { connection.cache.restart(log: frame.log, items: frame.items, chat: chatId) }
+            heard(taken.map(\.item))
             arrive(list)
             return
         }
@@ -257,7 +258,19 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             guard let event = assembler.take(item), !ownRow(item, event) else { continue }
             list.append(event)
         }
+        heard(items)
         arrive(list)
+    }
+
+    /// Who sent a message, as the box's record says by its id (`StreamItem.from`): the chat's
+    /// record here takes it before its row is made, so the tag is the record's, never its text's.
+    package var onSender: (@MainActor (_ id: String, _ text: String, _ sender: MessageSender) -> Void)?
+
+    private func heard(_ items: [StreamItem]) {
+        guard let onSender else { return }
+        for item in items {
+            if let sender = item.from, case .userMessage(let text, _, let id?)? = item.e { onSender(id, text, sender) }
+        }
     }
 
     /// This chat's own row (its message, its answer), shown here already. The box marks it with

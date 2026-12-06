@@ -53,6 +53,10 @@ extension AgentChannel {
             fail(client, id, .invalid, "Say the question, \(Self.textMax / 1024) KiB at most.")
             return nil
         }
+        if MessageSender.serviceLed(question) {
+            fail(client, id, .refused, Chat.serviceLedRefusal.message)
+            return nil
+        }
         let target: Chat
         switch byID(args.chat, client) {
         case .failure(let why):

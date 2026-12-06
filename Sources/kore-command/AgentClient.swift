@@ -58,9 +58,29 @@ final class AgentClient: AgentCalls {
         try self.init(service: grant)
     }
 
+    /// `kore allow <name> --service …`: Kore shows the owner the Allow card and keeps the pass
+    /// once allowed (the owner, 2026-12-06: only their Allow makes one). Its line, or why not.
+    static func allowService(_ request: ServiceRequest) -> Result<String, ServiceGrantError.Said> {
+        do {
+            let client = try AgentClient(allow: request)
+            return .success(client.welcome["message"] as? String ?? "allowed service \(request.name)")
+        } catch {
+            switch error {
+            case .refused(_, let message): return .failure(.init(message, code: 1))
+            case .unreachable: return .failure(.init(serviceUnreachableLine, code: 1))
+            case .timedOut: return .failure(.init("No answer on the card in time: nothing was allowed.", code: 1))
+            case .notKore, .closed: return .failure(.init("Kore closed the connection: nothing was allowed.", code: 1))
+            }
+        }
+    }
+
+    /// No socket for a service: Kore isn't running, or Arsenal's switch is off (no service has a
+    /// pass yet, so the socket isn't kept open for them).
+    static let serviceUnreachableLine = "Kore isn't running, or Arsenal is off on this Mac: turn Arsenal on in Kore, then try again."
+
     /// Connects and says hello with the chat's pass, if this runs under one of Kore's chats; as
-    /// `service` with its pass.
-    init(service: ServiceGrant? = nil) throws(Failure) {
+    /// `service` with its pass; or asking to allow one (`allow`).
+    init(service: ServiceGrant? = nil, allow: ServiceRequest? = nil) throws(Failure) {
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         // Before connecting: once Kore has closed it, this can't be set.
         var on: Int32 = 1
@@ -94,7 +114,12 @@ final class AgentClient: AgentCalls {
             throw .closed
         }
         var hello: Object = ["type": "hello", "proto": 1, "client": "kore"]
-        if let service {
+        if let allow {
+            var asked: Object = ["name": allow.name]
+            if let to = allow.to { asked["to"] = to }
+            if let from = allow.from { asked["from"] = from }
+            hello["allow"] = asked
+        } else if let service {
             hello["service"] = service.name
             hello["pass"] = service.secret
         } else if let pass = ProcessInfo.processInfo.environment["KORE_AGENT_PASS"], !pass.isEmpty {
@@ -106,6 +131,8 @@ final class AgentClient: AgentCalls {
             try readTurnAway()
             throw .closed
         }
+        // The owner's card waits up to 100 s.
+        if allow != nil { timeout(130) }
         let first = try next()
         if first["type"] as? String == "bye" { throw Self.refusal(first) }
         welcome = first

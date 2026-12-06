@@ -69,6 +69,7 @@ extension Chat {
     ) -> Result<String, ArsenalRefusal> {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let refusal = Self.arsenalRefusal(text) { return .failure(refusal) }
+        if sender?.isService != true, MessageSender.serviceLed(text) { return .failure(Self.serviceLedRefusal) }
         if Self.arsenalLead(text) == "/" {
             text = String(String.UnicodeScalarView(text.unicodeScalars.drop { $0 != "/" }))
             if case .failure(let refusal) = arsenalCommand(text) { return .failure(refusal) }
@@ -76,6 +77,9 @@ extension Chat {
         if when == .queue, !queueGoesNow {
             guard !closed, !accountRestartPending else { return .failure(.init("This chat can't take a message right now.")) }
             if sender == nil { note("Arsenal · queued by \(caller)") }
+            if let sender, sender.kind == .chat, heldSends.count(where: { $0.sender?.key == sender.key }) >= Self.heldPerSender {
+                return .failure(.init(Self.heldFullLine))
+            }
             queueSend(text, sender: sender, reportTo: reportTo == nil ? nil : sender?.key)
             done?(.success(true))
             return .success(Self.heldLine)
@@ -106,6 +110,14 @@ extension Chat {
 
     /// What the sender is told of a message Kore holds.
     package static let heldLine = "Queued: Kore holds it until that chat's work ends (its turn, background work, cards), then sends it."
+
+    /// Another sender's message dressed as a service's.
+    package static let serviceLedRefusal = ArsenalRefusal("Only a service's messages start with \u{201C}From service\u{201D}: say it another way.")
+
+    /// The messages Kore holds for a chat from one sender (a chat or a service) at most: a sender
+    /// that keeps sending into a chat that's stuck is told, not queued without end.
+    package static let heldPerSender = 20
+    package static let heldFullLine = "Kore holds \(heldPerSender) of your messages for that chat already: not sent. They go once its work ends."
 
     /// The first character that counts: invisible format characters (U+200B, U+FEFF, U+2060, …)
     /// before a "/" or "!" don't hide it, as a CLI may drop them.

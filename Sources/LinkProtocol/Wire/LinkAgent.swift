@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 
@@ -85,6 +86,17 @@ package struct BoxServiceSend: Codable, Sendable, Equatable {
         self.text = text
         self.when = when
     }
+}
+
+/// `kore-host allow <name> --service …` on `agent.sock`: the box resolves `--to`, asks its owner
+/// devices for the Allow card, and keeps the pass once one allows it. Answered with a
+/// `BoxToolResult` (its `id` empty) once the owner has, or not.
+package struct BoxServiceAllow: Codable, Sendable, Equatable {
+    package static let type = "service.allow"
+    package var t = BoxServiceAllow.type
+    package var request: ServiceRequest
+
+    package init(_ request: ServiceRequest) { self.request = request }
 }
 
 /// How long a call waits for the Mac is `AgentTools.answerWait` and the link's margin, as kore-host

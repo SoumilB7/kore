@@ -30,6 +30,7 @@ package enum AgentGrants {
         }
         AgentTaps.stopAll = { stopAll() }
         AgentBoxCalls.install()
+        AgentChannel.installServiceCards()
         Arsenal.shared.adopt(allowed: enabled)
         // Chats open before the switch was read (none at launch) get their kept tiers now.
         for chat in AgentReads.chatsByID().values { Arsenal.shared.restore(chat) }
@@ -80,8 +81,15 @@ package enum AgentGrants {
         tiers = tiers.filter { ids.contains($0.key) }
     }
 
-    /// Some grant is live, and the switch is on: the socket should exist.
-    package static var wanted: Bool { enabled && (!tiers.isEmpty || external != .off || ownReminders) }
+    /// Some grant is live, and the switch is on: the socket should exist. Or this Mac has a
+    /// service: the socket stays to tell it, clearly, that Arsenal is off (`serviceOffLine`).
+    package static var wanted: Bool { enabled && (!tiers.isEmpty || external != .off || ownReminders) || hasServices() }
+
+    /// Whether any service's file is there (read when the socket's state is decided).
+    package static var hasServices: @MainActor () -> Bool = { AgentChannel.serviceGrants.count > 0 }
+
+    /// A service made, replaced or revoked: the socket opens or closes for it.
+    package static func servicesChanged() { AgentChannel.sync() }
 
     /// A chat sets its own reminder at Off (`AgentCommand.atOff`), so the socket stays while the
     /// switch is on, every chat Off or not: Kore sets it at launch (`main.swift`). Off in tests and

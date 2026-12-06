@@ -487,6 +487,8 @@ final class BoxChatServices: ChatServices {
         let backend = LinkChatBackend(connection: connection, provider: provider, folder: folder, chatId: chatId, making: made(with: options))
         backend.mirror = mirror
         // A rename on the box (from another Mac, or its CLI's own title) shows in this tab.
+        // Who sent a message, as the box's record says (a service, another box chat): its tag here.
+        backend.onSender = { [weak self] id, text, sender in self?.chat?.heardSender(sender, id: id, text: text) }
         backend.onTitle = { [weak self] title in
             guard let chat = self?.chat, chat.title != title else { return }
             chat.adoptName(title)

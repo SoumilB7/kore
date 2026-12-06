@@ -119,16 +119,20 @@ package struct StreamItem: Codable, Sendable {
     package var open: String?
     package var close: Bool?
     package var by: String?
+    /// A message's sender as the box's record keeps it by the message's id (a service, another
+    /// chat): its tag on the Mac, never read from its text.
+    package var from: MessageSender?
 
-    package init(s: Int, e: ChatEvent? = nil, open: String? = nil, close: Bool? = nil, by: String? = nil) {
+    package init(s: Int, e: ChatEvent? = nil, open: String? = nil, close: Bool? = nil, by: String? = nil, from: MessageSender? = nil) {
         self.s = s
         self.e = e
         self.open = open
         self.close = close
         self.by = by
+        self.from = from
     }
 
-    private enum Key: String, CodingKey { case s, e, open, close, by }
+    private enum Key: String, CodingKey { case s, e, open, close, by, from }
 
     /// An event this side can't read leaves the item empty: it's skipped, never a failure.
     package init(from decoder: any Decoder) throws {
@@ -138,6 +142,7 @@ package struct StreamItem: Codable, Sendable {
         open = try c.decodeIfPresent(String.self, forKey: .open)
         close = try c.decodeIfPresent(Bool.self, forKey: .close)
         by = try c.decodeIfPresent(String.self, forKey: .by)
+        from = try? c.decodeIfPresent(MessageSender.self, forKey: .from)
     }
 
     package func encode(to encoder: any Encoder) throws {
@@ -147,6 +152,7 @@ package struct StreamItem: Codable, Sendable {
         try c.encodeIfPresent(open, forKey: .open)
         try c.encodeIfPresent(close, forKey: .close)
         try c.encodeIfPresent(by, forKey: .by)
+        try c.encodeIfPresent(from, forKey: .from)
     }
 
     /// The items an event goes as: a history piece by piece (it can be larger than a frame), any

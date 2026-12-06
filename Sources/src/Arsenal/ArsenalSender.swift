@@ -125,10 +125,11 @@ package struct MessageSender: Codable, Equatable, Sendable {
         MessageSender(kind: .report, key: "kore", name: "Kore", short: "kore", at: at, reports: reports)
     }
 
-    /// A service on a box (`kore-host allow <name> --service`), sending with no chat in the
-    /// middle. Its messages reach the CLI as "From service <name>: …" (`serviceText`), and that
-    /// lead is its sender wherever the transcript is read: a Mac that wasn't linked then, a replay,
-    /// a phone. Always on the chat's own device: a service sends only on its own box.
+    /// A service (`allow <name> --service`), sending with no chat in the middle. Its messages
+    /// reach the CLI as "From service <name>: …" (`serviceText`); its tag is the chat's record's,
+    /// by the message's id (kept on the Mac and on a box, and carried from a box to the Mac with
+    /// the message), never read from the text. Always on the chat's own device: a service sends
+    /// only on its own machine.
     package static func service(_ name: String, at: Date = Date()) -> MessageSender {
         MessageSender(kind: .chat, key: serviceKey + name, name: name, short: "service", at: at)
     }
@@ -141,18 +142,12 @@ package struct MessageSender: Codable, Equatable, Sendable {
     /// A service's message as its chat's CLI reads it.
     package static func serviceText(_ name: String, _ text: String) -> String { serviceLead + name + ": " + text }
 
-    /// The service a message's text says sent it (`serviceText`), when its name is a grant's
-    /// (letters, digits and ._-, up to 64) and there's a message after it.
-    package static func service(in text: String, at: Date = Date()) -> MessageSender? {
-        guard text.hasPrefix(serviceLead) else { return nil }
-        let rest = text.dropFirst(serviceLead.count)
-        guard let colon = rest.firstIndex(of: ":") else { return nil }
-        let name = rest[..<colon]
-        let body = rest[colon...].dropFirst()
-        guard (1...64).contains(name.count), name.first != ".", body.first == " ", !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            name.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) })
-        else { return nil }
-        return service(String(name), at: at)
+    /// Whether a message starts with a service's lead (`serviceText`), whatever its case and any
+    /// invisible characters before it: only a service's own messages may, so no one else's reads
+    /// to the model as a service's. Its tag comes only from the chat's record by the message's id.
+    package static func serviceLed(_ text: String) -> Bool {
+        let shown = String(String.UnicodeScalarView(text.unicodeScalars.drop { $0.properties.isWhitespace || $0.properties.generalCategory == .format }))
+        return shown.prefix(serviceLead.count).caseInsensitiveCompare(serviceLead) == .orderedSame
     }
 
     /// The chips a Kore message shows: a wake's reports, or the one report it is.

@@ -1,0 +1,116 @@
+import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+
+/// A service's approval (the owner, 2026-12-06: "who creates a pass: you, on Mac or phone"): what
+/// the owner allowed on an Allow card, signed by the device they allowed it on (a Mac's identity
+/// key, a phone's fingerprint key). The machine the service works on keeps it beside the pass and
+/// checks it at every send against its own record of that device; a pass whose approval is
+/// missing, unsigned, signed by a key it doesn't know, or made for another machine sends nothing.
+package struct ServiceApproval: Codable, Equatable, Sendable {
+    /// The service's name.
+    package var name: String
+    /// The device it works on (a Mac's, a box's): a pass copied to another machine is refused there.
+    package var machine: UUID
+    /// The one chat it may send to, as resolved when it was allowed (a box chat's id, a Mac chat's
+    /// CLI session id), matched exactly; nil: any chat.
+    package var to: String?
+    /// The program it sends from (`ServiceCaller`), nil: any program.
+    package var from: String?
+    /// SHA-256 of its pass, hex: the pass itself never leaves the machine.
+    package var passHash: String
+    /// Unix seconds.
+    package var made: Int
+    /// The owner device that allowed it.
+    package var by: UUID
+
+    package init(name: String, machine: UUID, to: String?, from: String?, passHash: String, made: Int, by: UUID) {
+        (self.name, self.machine, self.to, self.from, self.passHash, self.made, self.by) = (name, machine, to, from, passHash, made, by)
+    }
+
+    package static let label = "kore.service-approval.v1"
+
+    /// "kore.service-approval.v1", then name, machine, to, from, passHash and by, each after a
+    /// 4-byte big-endian length (an absent one as length 0xFFFFFFFF), then `made` as big-endian
+    /// int64.
+    package var preimage: Data {
+        var bytes = Data(Self.label.utf8)
+        func field(_ value: String?) {
+            guard let value else {
+                var none = UInt32.max.bigEndian
+                return withUnsafeBytes(of: &none) { bytes.append(contentsOf: $0) }
+            }
+            let data = Data(value.utf8)
+            var n = UInt32(data.count).bigEndian
+            withUnsafeBytes(of: &n) { bytes.append(contentsOf: $0) }
+            bytes.append(data)
+        }
+        for value in [name, machine.uuidString.lowercased(), to, from, passHash, by.uuidString.lowercased()] { field(value) }
+        var seconds = Int64(made).bigEndian
+        withUnsafeBytes(of: &seconds) { bytes.append(contentsOf: $0) }
+        return bytes
+    }
+
+    /// What the owner device signs (`IdentitySigner.sign` hashes it again, as every identity
+    /// signature does).
+    package var digest: Data { Data(SHA256.hash(data: preimage)) }
+
+    /// A pass's hash as `passHash` holds it.
+    package static func hash(_ pass: String) -> String {
+        SHA256.hash(data: Data(pass.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The key an owner device signs approvals with: an owner Mac's identity key, a phone's
+    /// fingerprint key (each signature needs the owner's finger there). Nil for any other device,
+    /// a paused one, or a phone without its fingerprint key.
+    package static func key(of record: DeviceRecord) -> Data? {
+        guard !record.isPaused else { return nil }
+        switch record.kind {
+        case .mac: return record.owner ? record.identityKey : nil
+        case .phone: return record.issuedBy == nil ? nil : record.raiseKey
+        default: return nil
+        }
+    }
+
+    /// Whether `signature` (DER) is `key`'s over this approval.
+    package func verify(_ signature: Data, key: Data) -> Bool { IdentityProof.verify(signature, over: digest, key: key) }
+}
+
+/// A service's approval on the link: the machine asks its owner devices, one answers.
+package enum ServiceWire {
+    package static let ask = "service.ask"
+    package static let answer = "service.answer"
+
+    /// Machine → owner device: show the Allow card for this approval (`by` left for the answer).
+    package struct Ask: Codable, Equatable, Sendable {
+        package var t = ServiceWire.ask
+        package var id: String
+        package var approval: ServiceApproval
+        /// The chat `to` names, by its title then, for the card.
+        package var toTitle: String?
+        /// The machine's name, for the card.
+        package var machineName: String
+        /// It replaces a service of that name (a new pass: the old one stops).
+        package var replaces: Bool
+
+        package init(id: String, approval: ServiceApproval, toTitle: String?, machineName: String, replaces: Bool) {
+            (self.id, self.approval, self.toTitle, self.machineName, self.replaces) = (id, approval, toTitle, machineName, replaces)
+        }
+    }
+
+    /// Owner device → machine: allowed (the approval with its `by`, and the signature), or not.
+    package struct Answer: Codable, Equatable, Sendable {
+        package var t = ServiceWire.answer
+        package var id: String
+        package var by: UUID?
+        /// DER, base64.
+        package var signature: String?
+
+        package init(id: String, by: UUID?, signature: Data?) {
+            (self.id, self.by, self.signature) = (id, by, signature?.base64EncodedString())
+        }
+    }
+}

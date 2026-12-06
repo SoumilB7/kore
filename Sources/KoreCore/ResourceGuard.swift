@@ -592,6 +592,22 @@ public final class GuardRoots: @unchecked Sendable {
         return nil
     }
 
+    /// `owner(under:)`, failing closed: `known` is false when `pid` or a process above it can't be
+    /// read (gone, or past the walk's depth), so a caller whose parents can't be told is never
+    /// taken for one outside every chat.
+    public func lineage(under pid: Int32, process: (Int32) -> (parent: Int32, start: Double)?) -> (known: Bool, owner: GuardOwner?) {
+        let snapshot = lock.withLock { roots }
+        guard pid > 1 else { return (false, nil) }
+        var at = pid
+        for _ in 0..<64 {
+            guard at > 1 else { return (true, nil) }
+            guard let found = process(at) else { return (false, nil) }
+            if let r = snapshot[at], r.start == 0 || abs(r.start - found.start) < 1 { return (true, r.owner) }
+            at = found.parent
+        }
+        return (false, nil)
+    }
+
     /// By identity; a root registered without its start time matches the live process's.
     public func identities(_ processes: [GuardProcess]) -> [GuardProcess.Identity: GuardOwner] {
         let snapshot = lock.withLock { roots }

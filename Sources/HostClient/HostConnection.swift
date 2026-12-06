@@ -549,6 +549,15 @@ package final class HostConnection {
     package static var devicesCatchUp: (@MainActor (HostConnection) -> Void)?
     /// A box answered a `devices.set` on this link.
     package static var devicesResult: (@MainActor (HostConnection, DevicesWire.Result) -> Void)?
+    /// A box's service asking for the owner's Allow, and that ask over (KoreLink shows the card).
+    package static var serviceAsked: (@MainActor (HostConnection, ServiceWire.Ask) -> Void)?
+    package static var serviceAskOver: (@MainActor (HostConnection, String) -> Void)?
+
+    /// The box's device id, as KoreNet proved it or the directory keeps it.
+    package var boxDevice: UUID? { netPeer?.record.id ?? NodeDirectory.shared.entry(forKey: alias)?.device }
+
+    /// The owner's answer to a service's card.
+    package func serviceAnswer(_ answer: ServiceWire.Answer) { transport?.send(BoxTools.encode(answer)) }
 
     /// Dials again now (a refused link, after the user fixed the grant).
     package func retry() {
@@ -1259,6 +1268,12 @@ package final class HostConnection {
             }
         case .unknown(let type) where type == DevicesWire.result:
             if let result = DevicesWire.decode(DevicesWire.Result.self, raw) { Self.devicesResult?(self, result) }
+        // A service on the box waits for the owner's Allow (`kore-host allow --service`); its
+        // answer from elsewhere, or its end, takes the card away.
+        case .unknown(let type) where type == ServiceWire.ask:
+            if let ask = DevicesWire.decode(ServiceWire.Ask.self, raw) { Self.serviceAsked?(self, ask) }
+        case .unknown(let type) where type == ServiceWire.answer:
+            if let over = DevicesWire.decode(ServiceWire.Answer.self, raw) { Self.serviceAskOver?(self, over.id) }
         default:
             break
         }

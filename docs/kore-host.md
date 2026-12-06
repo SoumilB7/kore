@@ -352,9 +352,9 @@ What both sides last agreed on (each file's size and mtime) is kept in
 |---|---|
 | `kore-host status` | Shows the version, whether the daemon runs, the service and linger, updates (`update`, and `updated` after a Mac's), grants, folders (missing ones marked), and where claude and codex were found. Offline: it reads only what's kept. |
 | `kore-host allow <name> [--control watch\|act\|full]` | Grants a client. `allow` again issues a new secret. |
-| `kore-host allow <name> --service [--to <chat id>]` | Grants a service on this box (a watcher, a cron job) messages into its chats, with no chat in the middle; `--to` keeps it to one chat. See [Services](#services). |
+| `kore-host allow <name> --service [--to <chat id>] [--from <program>]` | Asks you to allow a service on this box (a watcher, a cron job): messages into its chats, with no chat in the middle, once you Allow it on your Mac or phone. `--to` keeps it to one chat, `--from` to one program. See [Services](#services). |
 | `kore-host revoke <name>` | Removes a grant, a service's too. Its connection ends at its next command; a service's next send is refused. |
-| `kore-host grants` | Lists the grants and their control, and the services and the chat each sends to. |
+| `kore-host grants` | Lists the grants and their control, and the services: the chat each sends to, its program, and the device that allowed it (or "ignored"). |
 | `kore-host run` | Runs the daemon (what the service runs). A second one exits and leaves the first alone. |
 | `kore-host install-service` | Installs and (re)starts it: the systemd user service, the LaunchAgent, or on demand. |
 | `kore-host start` | Starts the daemon as it was installed. |
@@ -425,22 +425,41 @@ limits are the Mac's, and only the Mac decides each call.
 ## Services
 
 A process on the box that isn't a chat (an always-on watcher, a cron job) can send messages into
-the box's chats with a grant of its own, so no chat has to stay open to relay them.
-- `kore-host allow <name> --service [--to <chat id>]` makes it: a secret in
-  `grants/services/<name>.json` (0600), apart from the link's grants, so no Mac or phone can
-  connect with it. `--to` keeps it to one chat; without it, any chat on the box.
+the box's chats with a pass of its own, so no chat has to stay open to relay them. Only you make
+one, on an owner device.
+- `kore-host allow <name> --service [--to <chat id>] [--from <program>]` asks for it: the box
+  shows an Allow card on each of your Macs (and phones) linked to it over KoreNet, and waits up to
+  100 s. Only Allow makes it, or gives an existing one a new pass; the old pass stops then. With
+  none of your devices connected it says so and makes nothing.
+- What you allowed is signed by the device you allowed it on (a Mac's identity key, a phone's
+  fingerprint key) and kept with the pass in `grants/services/<name>.json` (0600), apart from the
+  link's grants. At every send the box checks the signature against its device book, and that it
+  was made for this box. A file without a good signature is ignored and journaled once
+  (`audit service ignored`), whoever wrote it.
+- `--to` is resolved to one chat when you allow it and matched exactly after. `--from` keeps it
+  to one program: a full path (the sender or a process above it must run that executable), or a
+  systemd unit (`slack-watch.service`: the sender must run in that unit's cgroup).
 - The service sends with `kore-host kore send --as <name> <chat id> "message" [--now]`, which
-  reads the secret from that file and asks the daemon on `agent.sock`. Nothing else goes over
+  reads the pass from that file and asks the daemon on `agent.sock`. Nothing else goes over
   the network: the box answers it itself, whether or not a Mac is connected.
 - It does one thing: a message into a chat, named by its id (never its title), queued until the
-  chat's work ends unless `--now`. A closed chat is opened first; an archived one isn't. No reads,
-  no modes, no cards, no other commands. A "!" line is refused, as for chats.
+  chat's work ends unless `--now`. A closed chat is opened first (2 a minute); an archived one
+  isn't. No reads, no modes, no cards, no other commands. A "!" line is refused, as for chats.
+  Kore holds 20 of its messages for one chat at most.
 - The chat's CLI reads it as "From service <name>: …", and Kore shows the service's tag (a gear
-  and its name) on the message, on the Mac, on a phone and after a replay.
-- 10 messages a minute per service. A process under a chat's CLI can't send as a service.
-- `kore-host revoke <name>` ends it at its next send; `kore-host grants` lists it. Each send,
-  sent or refused, is one journal line (`service send`, with the service, the chat, the result
-  and the size).
+  and its name) from the chat's record of who sent each message, kept on the box and carried to
+  the Mac and the phone; never from the text. Another sender's message that starts "From
+  service" is refused.
+- Every attempt counts, refused or not: 10 a minute per service, 30 for all of them together;
+  32 services at most. A sender whose parent processes can't be read, or one under a chat's CLI,
+  is refused. A Mac's services send only into the Mac's own chats.
+- `kore-host revoke <name>` ends it at its next send, from the box's console; `kore-host grants`
+  lists it, with the device that allowed it or "ignored". Each send is one journal line
+  (`service send`, with the service, the chat, the result and the size); a burst of refusals is
+  one line a minute, with how many more.
+- What this doesn't stop: a program of your user on the box can read a pass and send with it,
+  unless `--from` names the program; and a program running that same executable (any script,
+  when the program is an interpreter), or moving itself into the unit's cgroup, still can.
 
 ## Uninstalling
 

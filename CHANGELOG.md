@@ -5,11 +5,14 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ## [Unreleased]
 
 ### Added
-- Services on a box: `kore-host allow <name> --service [--to <chat id>]` lets a process that
-  isn't a chat (a watcher, a cron job) send messages into the box's chats with
-  `kore-host kore send --as <name> <chat id> "message"`, with no chat in the middle. It sends
-  and nothing else, opens a closed chat first, is limited to 10 a minute, works on the box's own
-  socket only, and shows on the message as the service's tag. `revoke` ends it, `grants` lists it.
+- Services: a program that isn't a chat (a watcher, a cron job) sends messages into chats with a
+  pass of its own, with no chat in the middle: `allow <name> --service [--to <chat id>]
+  [--from <program>]`, then `send --as <name> <chat id> "message"`, the same words with `kore` on
+  the Mac and `kore-host` on a box. Only your Allow makes or replaces one: a card on the Mac (a
+  box's asks your linked Macs and phones), signed by the device you allow it on and checked at
+  every send. It sends and nothing else, into its own machine's chats, 10 a minute (30 for all),
+  shows the service's tag from Kore's record, and is listed under Services in Arsenal's popup on
+  the Mac, with Revoke.
 
 ## [0.3.12] - 2026-12-04
 

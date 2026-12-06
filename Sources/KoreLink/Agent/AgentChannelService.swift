@@ -1,57 +1,148 @@
 import AgentTools
 import Foundation
+import HostClient
 import KoreCore
+import KoreTrust
 import KoreUI
 import LinkProtocol
 import src
 
-/// A service on this Mac (`ServiceGrant`: `kore allow <name> --service`), sending with
-/// `kore send --as <name>` through this socket: a program that isn't a chat, with a pass of its
-/// own in a 0600 file beside the socket. Welcomed only from a process no chat's CLI runs (a chat
-/// uses its own tools), it sends messages and does nothing else: no reads, no modes, no cards.
-/// The grant's file decides on every command, so a `kore revoke` takes effect at the next one.
+/// A service on this Mac (`ServiceGrant`), sending with `kore send --as <name>` through this
+/// socket: a program that isn't a chat, with a pass of its own in a 0600 file beside the socket.
+/// Only the owner makes one (2026-12-06): `kore allow <name> --service` shows the Allow card, and
+/// Kore keeps the pass with this Mac's identity key's signature over what was allowed
+/// (`ServiceApproval`); a file that doesn't check is ignored and logged. Welcomed only from a
+/// process no chat's CLI runs and whose parents can be read, from its `--from` program if it has
+/// one, while Arsenal's switch is on; it sends messages into this Mac's chats and does nothing
+/// else. Its file decides at every command, so a `kore revoke` takes effect at the next one.
 extension AgentChannel {
     /// This Mac's services: `services/` in the socket's folder (`kore` finds it beside the socket).
     static var serviceGrants: ServiceGrantStore { ServiceGrantStore(folder: directory.appendingPathComponent("services", isDirectory: true)) }
 
-    static let serviceDeniedLine = "This service has no grant on this Mac: kore allow <name> --service, then send with --as <name>."
+    static let serviceDeniedLine = "This service has no grant on this Mac: kore allow <name> --service (you Allow it on Kore's card), then send with --as <name>."
     static let serviceChatLine = "A chat sends with its own kore tools, never as a service."
     static let serviceOnlyLine = "A service sends messages only."
+    static let serviceOffLine = "Arsenal is off on this Mac: services send only while it's on. Turn it on in Kore."
+    static let serviceUnknownLine = "Kore can't tell which program this is (its parent processes can't be read): not sent."
+    static let serviceBoxLine = "A Mac service sends into this Mac's chats only: for a box's chats, make it on the box (kore-host allow <name> --service)."
+    static let serviceTooManyLine = "This Mac keeps \(ServiceLimits.most) services at most: revoke one first."
+
+    /// This Mac's identity (its device id and key), read once: what signs its services'
+    /// approvals and checks them. Tests set their own.
+    static var serviceIdentity: @MainActor () async -> (device: UUID, signer: any IdentitySigner)? = {
+        if let known = MacNet.shared?.identity { return known }
+        if let net = KoreNetSwitch.shared, let env = net.env {
+            let identities = net.identities
+            return await Task.detached { (try? identities.get(env)).map { ($0.device, $0.signer) } }.value
+        }
+        return await Task.detached {
+            let support = NodeMigration.standardRoot()
+            return (try? MacIdentity.loadOrCreate(secrets: FileSecrets(folder: FileSecrets.folder(support: support)), defaults: .standard)).map { ($0.device, $0.signer) }
+        }.value
+    }
+
+    /// The card, asked of the owner: Kore's queue of Allow cards (`DeviceAsks`). Tests set their own.
+    static var serviceAsks: @MainActor () -> DeviceAsks = { MacNet.shared?.asks ?? fallbackAsks }
+    private static let fallbackAsks = DeviceAsks()
+
+    /// The identity once read (each command checks the file against it without waiting).
+    private(set) static var serviceSelf: (device: UUID, key: Data)?
+    static var serviceLimits = ServiceLimits()
+    /// Files ignored and logged already, by name and modification time.
+    private static var serviceIgnored: Set<String> = []
+    /// Boxes' services' cards showing, by the box link and the ask's id.
+    private static var boxCards: [String: DeviceAsks.Ask] = [:]
+
+    /// Reads the identity (once), for the checks that follow.
+    static func serviceReady() async -> (device: UUID, signer: any IdentitySigner)? {
+        guard let me = await serviceIdentity() else { return nil }
+        serviceSelf = (me.device, me.signer.publicKey)
+        return me
+    }
+
+    /// The key a device signs this Mac's services' approvals with: this Mac's own, or a phone's
+    /// fingerprint key from this Mac's book.
+    static func serviceKey(_ device: UUID) -> Data? {
+        if let me = serviceSelf, me.device == device { return me.key }
+        guard let record = (try? MacNet.shared?.host.book.read().devices)?.first(where: { $0.id == device }), record.kind == .phone else { return nil }
+        return ServiceApproval.key(of: record)
+    }
+
+    /// The grant `name`'s file holds for `pass`, if its approval checks; a file that doesn't is
+    /// logged once.
+    static func serviceGrant(_ name: String, pass: String) -> ServiceGrant? {
+        guard let me = serviceSelf else { return nil }
+        switch ServicePasses.check(serviceGrants, name: name, pass: pass, machine: me.device, key: serviceKey) {
+        case .sends(let grant): return grant
+        case .none: return nil
+        case .unapproved(let why):
+            let file = serviceGrants.folder.appendingPathComponent(name + ".json")
+            let stamp = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            if serviceIgnored.insert("\(name):\(stamp)").inserted { UILog.event("service-ignored", ["service": name, "reason": why]) }
+            return nil
+        }
+    }
+
+    /// Where a caller stands, before anything it says counts: nil when it may go on as a service.
+    func serviceRefusal(_ verdict: AgentCaller.Verdict, _ client: Client) -> String? {
+        guard AgentGrants.enabled else { return Self.serviceOffLine }
+        guard client.peer != nil else { return Self.serviceUnknownLine }
+        guard case .external = verdict else { return Self.serviceChatLine }
+        return nil
+    }
+
+    // MARK: Hello
 
     /// The hello of a service: its grant, from a process outside every chat.
     func serviceHello(_ name: String, pass: String?, verdict: AgentCaller.Verdict, _ client: Client) {
-        guard case .external = verdict else { return refuse(client, .denied, Self.serviceChatLine) }
-        guard let pass, Self.serviceGrants.current(name, secret: pass) != nil else { return refuse(client, .denied, Self.serviceDeniedLine) }
-        client.service = name
-        client.servicePass = pass
-        client.named = true
-        log("agent-hello", client, ["caller": "service", "service": name])
-        send(client, AgentWelcome(caller: AgentCallerInfo(class: "service", title: name), tier: .watch, commands: [AgentCommand.send.name]))
+        let key = ServiceGrant.validName(name) && Self.serviceGrants.names().contains(name) ? name : "?"
+        if let free = Self.serviceLimits.attempt(key, at: Date()) {
+            return refuse(client, .rateLimited, "\(ServiceLimits.perMinute) messages a minute at most a service, \(ServiceLimits.machinePerMinute) for all: " + Self.freesUp(free))
+        }
+        if let refusal = serviceRefusal(verdict, client) { return refuse(client, .denied, refusal) }
+        Task { @MainActor [weak self, weak client] in
+            _ = await Self.serviceReady()
+            guard let self, let client, AgentChannel.current === self else { return }
+            guard let pass, let grant = Self.serviceGrant(name, pass: pass) else { return self.refuse(client, .denied, Self.serviceDeniedLine) }
+            if let from = grant.from, let pid = client.peer?.pid, !ServiceCaller.here.runs(from, pid: pid) {
+                return self.refuse(client, .denied, "This service sends only from \(from).")
+            }
+            client.service = name
+            client.servicePass = pass
+            client.named = true
+            self.log("agent-hello", client, ["caller": "service", "service": name])
+            self.send(client, AgentWelcome(caller: AgentCallerInfo(class: "service", title: name), tier: .watch, commands: [AgentCommand.send.name]))
+        }
     }
 
     /// A service's command: `chat.send`, under its grant as its file says now.
     func serviceCommand(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) {
         guard let service = client.service else { return }
         var target: String?
-        // Revoked, or made again with a new pass, since its hello.
-        let revoked = Self.serviceGrants.current(service, secret: client.servicePass) == nil
-        if revoked {
+        // Revoked, made again with a new pass, or Arsenal turned off since its hello.
+        let revoked = Self.serviceGrant(service, pass: client.servicePass) == nil
+        if !AgentGrants.enabled {
+            fail(client, id, .denied, Self.serviceOffLine)
+        } else if revoked {
             fail(client, id, .denied, Self.serviceDeniedLine)
         } else if name != AgentCommand.send.name {
             fail(client, id, .denied, Self.serviceOnlyLine)
+        } else if let free = Self.serviceLimits.attempt(service, at: Date()) {
+            fail(client, id, .limit, "\(ServiceLimits.perMinute) messages a minute at most a service, \(ServiceLimits.machinePerMinute) for all: " + Self.freesUp(free))
         } else {
             target = serviceSend(args, client, id)
         }
         let known = Self.commands.contains { $0.name == name } ? name : "unknown"
         log("agent-cmd", client, ["caller": "service", "service": service, "cmd": known, "target": target, "result": lastResult])
         // Revoked: its connection ends too.
-        if revoked { refuse(client, .denied, Self.serviceDeniedLine) }
+        if revoked || !AgentGrants.enabled { refuse(client, .denied, revoked ? Self.serviceDeniedLine : Self.serviceOffLine) }
     }
 
-    /// The message, to an open chat named by its id or its CLI session's (never a title), in any
-    /// window; a chat that isn't open, from `folder`'s History, opened as History opens it.
+    /// The message, to an open chat of this Mac named by its id or its CLI session's (never a
+    /// title), in any window; a chat that isn't open, from `folder`'s History, opened as History
+    /// opens it. Never a box's chat: a box's services are the box's.
     private func serviceSend(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
-        guard let service = client.service, let grant = Self.serviceGrants.current(service, secret: client.servicePass) else { return nil }
+        guard let service = client.service, let grant = Self.serviceGrant(service, pass: client.servicePass) else { return nil }
         guard let text = args.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.utf8.count <= Self.textMax else {
             fail(client, id, .invalid, "Say the message, \(Self.textMax / 1024) KiB at most.")
             return nil
@@ -60,31 +151,29 @@ extension AgentChannel {
             fail(client, id, .refused, refusal.message)
             return nil
         }
-        if let free = sendBudgets[client.key, default: RateLimiter(limit: Self.sendsPerMinute, per: 60)].nextFree() {
-            fail(client, id, .limit, "\(Self.sendsPerMinute) messages a minute at most: " + Self.freesUp(free))
-            return nil
-        }
         guard let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 128 else {
             fail(client, id, .noChat, "Name the chat by its id.")
             return nil
         }
         let said = MessageSender.serviceText(service, text)
-        let open = Array(AgentReads.chatsByID().values)
-        let wanted = ref.lowercased()
-        var found = open.filter { ShortID.names(wanted, $0.id.uuidString.lowercased()) }
-        if found.isEmpty, wanted.count >= 8 { found = open.filter { $0.listedId.map { ShortID.names(wanted, $0.lowercased()) } ?? false } }
+        let found = Self.serviceOpenChats(ref)
         if found.count > 1 {
             fail(client, id, .ambiguous, "Several chats have that id: give more of it.")
             return nil
         }
         if let chat = found.first {
-            guard grant.reaches([chat.id.uuidString, chat.listedId]) else {
-                fail(client, id, .denied, "This service sends only to \(grant.to ?? "").")
+            guard !chat.services.onBox else {
+                fail(client, id, .denied, Self.serviceBoxLine)
                 return chat.id.uuidString
             }
-            delivered(chat, said, lead: "", spend: true, named: false, reportTo: nil, when: Self.when(args), client, id)
+            guard grant.reaches([chat.listedId, chat.sessionId]) else {
+                fail(client, id, .denied, "This service sends only to \(grant.toLine).")
+                return chat.id.uuidString
+            }
+            delivered(chat, said, lead: "", spend: false, named: false, reportTo: nil, when: Self.when(args), client, id)
             return chat.id.uuidString
         }
+        let wanted = ref.lowercased()
         guard wanted.count >= 8, wanted.allSatisfy({ $0.isHexDigit || $0 == "-" }) else {
             fail(client, id, .noChat, "A service names a chat by its id, never a title.")
             return nil
@@ -97,6 +186,15 @@ extension AgentChannel {
             fail(client, id, .noWindow, "No Kore window has that folder open.")
             return nil
         }
+        guard window.boxFolder == nil else {
+            fail(client, id, .denied, Self.serviceBoxLine)
+            return nil
+        }
+        if let free = Self.serviceLimits.open(service, at: Date()) {
+            fail(client, id, .limit, "\(ServiceLimits.opensPerMinute) chats opened a minute at most a service: " + Self.freesUp(free))
+            return nil
+        }
+        let pass = client.servicePass
         Task { @MainActor [weak self, weak client] in
             var past = await window.arsenalPast(fresh: false)
             if !past.contains(where: { ShortID.names(wanted, $0.id.lowercased()) }) { past = await window.arsenalPast(fresh: true) }
@@ -105,16 +203,29 @@ extension AgentChannel {
             guard matches.count == 1, let summary = matches.first else {
                 return self.fail(client, id, matches.isEmpty ? .noChat : .ambiguous, matches.isEmpty ? "No past chat in that folder has that id." : "Several past chats match that id: give more of it.")
             }
-            guard grant.reaches([summary.id]) else { return self.fail(client, id, .denied, "This service sends only to \(grant.to ?? "").") }
+            // Revoked while History was read: nothing opens.
+            guard let grant = Self.serviceGrant(service, pass: pass), AgentGrants.enabled else { return self.fail(client, id, .denied, Self.serviceDeniedLine) }
+            guard grant.reaches([summary.id]) else { return self.fail(client, id, .denied, "This service sends only to \(grant.toLine).") }
             switch await window.arsenalOpen(session: summary.id, under: nil, quiet: true) {
             case .failure(let refusal):
                 self.fail(client, id, .refused, refusal.message)
             case .success(let (chat, opened)):
+                // And again once it's open: a revoke meanwhile sends nothing.
+                guard Self.serviceGrant(service, pass: pass) != nil, AgentGrants.enabled else { return self.fail(client, id, .denied, Self.serviceDeniedLine) }
                 let lead = opened ? "Opened \u{201C}\(AgentReads.title(chat.title))\u{201D}. " : ""
-                self.delivered(chat, said, lead: lead, spend: true, opened: opened, reportTo: nil, when: Self.when(args), client, id)
+                self.delivered(chat, said, lead: lead, spend: false, opened: opened, reportTo: nil, when: Self.when(args), client, id)
             }
         }
         return nil
+    }
+
+    /// The open chats `ref` names: by Kore's id (or its short form), else by its CLI session's id.
+    static func serviceOpenChats(_ ref: String) -> [Chat] {
+        let open = Array(AgentReads.chatsByID().values)
+        let wanted = ref.lowercased()
+        var found = open.filter { ShortID.names(wanted, $0.id.uuidString.lowercased()) }
+        if found.isEmpty, wanted.count >= 8 { found = open.filter { $0.listedId.map { ShortID.names(wanted, $0.lowercased()) } ?? false } }
+        return found
     }
 
     /// The open window a service's `--folder` names: its path (`~` for the home), or a box's
@@ -127,5 +238,142 @@ extension AgentChannel {
             if window.boxFolder == nil, window.folder.standardizedFileURL.path == path { return window }
         }
         return nil
+    }
+}
+
+// MARK: Allowing one
+
+/// `kore allow` once allowed: its line.
+struct AgentServiceAllowed: Encodable, Sendable {
+    var type = "allowed"
+    let message: String
+}
+
+extension AgentChannel {
+    /// `kore allow <name> --service …`: from a process outside every chat, `--to` resolved to one
+    /// of this Mac's chats, the owner asked on the card; once allowed, the pass is kept with this
+    /// Mac's signature, and the caller told.
+    func serviceAllowHello(_ request: ServiceRequest, verdict: AgentCaller.Verdict, _ client: Client) {
+        if let refusal = serviceRefusal(verdict, client) { return refuse(client, .denied, refusal == Self.serviceChatLine ? ServiceCommands.inChatLine : refusal) }
+        var request = request
+        guard ServiceGrant.validName(request.name) else { return refuse(client, .invalid, ServiceGrantError.badName.description) }
+        if let from = request.from {
+            guard ServiceGrant.validFrom(from), from.hasPrefix("/") else { return refuse(client, .invalid, "--from takes the program's full path on a Mac.") }
+            guard let resolved = ServiceCaller.resolved(from) else { return refuse(client, .invalid, "No program at \(from) on this Mac.") }
+            request.from = resolved
+        }
+        let store = Self.serviceGrants
+        let replaces = store.names().contains(request.name)
+        guard replaces || store.count < ServiceLimits.most else { return refuse(client, .invalid, Self.serviceTooManyLine) }
+        var to: (id: String, title: String)?
+        if let ref = request.to {
+            guard ServiceGrant.validTo(ref) else { return refuse(client, .invalid, ServiceGrantError.badChat.description) }
+            let found = Self.serviceOpenChats(ref)
+            guard found.count == 1, let chat = found.first else {
+                return refuse(client, .noChat, found.isEmpty ? "--to names a chat open in Kore now: open it, then try again." : "Several chats have that id: give more of it.")
+            }
+            guard !chat.services.onBox else { return refuse(client, .denied, Self.serviceBoxLine) }
+            // Its CLI session's id: the one that stays the same across Kore's launches.
+            guard let session = chat.listedId ?? chat.sessionId else {
+                return refuse(client, .noChat, "That chat has no session yet: send it a message first, then try again.")
+            }
+            to = (session.lowercased(), AgentReads.title(chat.title))
+        }
+        Task { @MainActor [weak self, weak client] in
+            guard let me = await Self.serviceReady() else {
+                guard let self, let client else { return }
+                return self.refuse(client, .denied, "This Mac's identity key couldn't be read: nothing was allowed.")
+            }
+            guard let self, let client, AgentChannel.current === self else { return }
+            let asked = ServicePasses.asked(request, to: to?.id, machine: me.device, now: Date())
+            let info = Self.serviceCard(asked.approval, toTitle: to?.title, machine: "this Mac", replaces: replaces, kind: .mac)
+            Self.serviceAsks().ask(info) { [weak self, weak client] answer in
+                guard let self, let client else { return }
+                guard answer == .allow else {
+                    UILog.event("service-denied", ["service": request.name, "reason": answer == .timeout ? "timeout" : nil])
+                    return self.refuse(client, .denied, answer == .timeout ? "No answer on the card in time: nothing was allowed." : "Not allowed on this Mac.")
+                }
+                var approval = asked.approval
+                approval.by = me.device
+                do {
+                    let signature = try me.signer.sign(approval.digest)
+                    try Self.serviceGrants.save(ServiceGrant(approval, pass: asked.pass, toTitle: to?.title, signature: signature))
+                } catch {
+                    return self.refuse(client, .denied, "The pass couldn't be kept: \(error).")
+                }
+                UILog.event("service-allowed", ["service": request.name, "to": to?.id, "from": request.from, "replaced": replaces ? "1" : nil])
+                AgentGrants.servicesChanged()
+                let grant = ServiceGrant(approval, pass: asked.pass, toTitle: to?.title, signature: Data())
+                let line = "allowed service \(request.name) on this Mac: sends to \(grant.toLine)" + (request.from.map { " from \($0)" } ?? "")
+                    + (replaces ? " (a new pass: the old one no longer sends)" : "")
+                self.clients[client.token] = nil
+                client.finish(after: Self.encode(AgentServiceAllowed(message: line)))
+            }
+        }
+    }
+
+    /// The Allow card for a service: what it sends into, from what, on which machine.
+    static func serviceCard(_ approval: ServiceApproval, toTitle: String?, machine: String, replaces: Bool, kind: DeviceRow.Kind) -> DeviceCardInfo {
+        var info = DeviceCardInfo(
+            title: "Allow service \(approval.name)?", note: ServicePasses.cardNote(approval, toTitle: toTitle, machineName: machine, replaces: replaces), node: "", address: "",
+            login: "", firstSeen: Date(), kind: kind, name: approval.name)
+        info.facts = [
+            .init("Sends to", approval.to.map { id in toTitle.map { "\u{201C}\($0)\u{201D}" } ?? ShortID.of(id) } ?? "Any chat"),
+            .init("From", approval.from ?? "Any program", mono: approval.from != nil),
+            .init("On", machine),
+        ] + (replaces ? [.init("Replaces", "The service of that name")] : [])
+        return info
+    }
+
+    // MARK: A box's services
+
+    /// A box's service asking the owner (`ServiceWire.Ask`): its card here; allowed, this Mac signs
+    /// what the box asked, only for that box (its device id as this Mac knows it), with the key
+    /// that box holds for this Mac.
+    static func installServiceCards() {
+        ArsenalServices.list = {
+            if serviceSelf == nil { Task { _ = await serviceReady() } }
+            let store = serviceGrants
+            return store.names().map { name in
+                guard let grant = store.load(name) else { return ArsenalServices.Row(name: name, to: "—", from: nil, allowed: false, created: 0) }
+                let allowed = serviceSelf.map { ServicePasses.unapproved(grant, machine: $0.device, key: serviceKey) == nil }
+                return ArsenalServices.Row(name: name, to: grant.toLine, from: grant.from, allowed: allowed, created: grant.created)
+            }
+        }
+        ArsenalServices.revoke = { name in
+            guard serviceGrants.revoke(name) else { return }
+            UILog.event("service-revoked", ["service": name])
+            // Its connection, if one is open, ends at its next command (the file decides).
+            AgentGrants.servicesChanged()
+        }
+        HostConnection.serviceAsked = { connection, ask in
+            let cardKey = "\(ObjectIdentifier(connection).hashValue):\(ask.id)"
+            guard let box = connection.boxDevice, ask.approval.machine == box else {
+                UILog.event("service-refused", ["service": ask.approval.name, "reason": "machine"])
+                return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil))
+            }
+            let name = NodeNames.name(connection.alias)
+            let info = serviceCard(ask.approval, toTitle: ask.toTitle, machine: name, replaces: ask.replaces, kind: .box)
+            boxCards[cardKey] = serviceAsks().ask(info) { [weak connection] answer in
+                boxCards[cardKey] = nil
+                guard let connection else { return }
+                guard answer == .allow else {
+                    if answer != .gone { connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil)) }
+                    return
+                }
+                Task { @MainActor in
+                    guard let me = await serviceIdentity(), me.device != box else { return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil)) }
+                    var approval = ask.approval
+                    approval.by = me.device
+                    let signer = (me.signer as? any PeerSigner)?.signer(for: box) ?? me.signer
+                    guard let signature = try? signer.sign(approval.digest) else { return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil)) }
+                    UILog.event("service-allowed", ["service": approval.name, "box": name])
+                    connection.serviceAnswer(.init(id: ask.id, by: me.device, signature: signature))
+                }
+            }
+        }
+        HostConnection.serviceAskOver = { connection, id in
+            if let card = boxCards.removeValue(forKey: "\(ObjectIdentifier(connection).hashValue):\(id)") { serviceAsks().cancel(card) }
+        }
     }
 }

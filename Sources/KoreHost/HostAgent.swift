@@ -90,9 +90,10 @@ extension HostDaemon {
                 self.askers[key]?.asked = true
                 self.ask(data, asker.socket)
             },
-            ended: { [weak self] in
+            ended: { [weak self, weak socket] in
                 guard let self else { return }
                 self.askers[key] = nil
+                if let socket { self.serviceAskerGone(socket) }
                 for (id, call) in self.toolCalls where ObjectIdentifier(call.socket) == key {
                     call.timer.cancel()
                     self.toolCalls[id] = nil
@@ -100,13 +101,17 @@ extension HostDaemon {
             })
     }
 
-    /// One call: from a process under a chat's own CLI (`callerChat`), to a connected Mac; or a
-    /// service's message, answered here (`serviceSent`).
+    /// One call: from a process under a chat's own CLI (`callerChat`), to a connected Mac; a
+    /// service's message, answered here (`serviceSent`); or `kore-host allow --service`, answered
+    /// once the owner has (`serviceAllow`).
     private func ask(_ data: Data, _ socket: HostSocket) {
         func reply(_ text: String) { socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, text: text))) }
         if let send = try? JSONDecoder().decode(BoxServiceSend.self, from: data), send.t == BoxServiceSend.type {
             _ = socket.send(BoxTools.encode(serviceSent(send, peer: socket.peerPid)))
             return
+        }
+        if let allow = try? JSONDecoder().decode(BoxServiceAllow.self, from: data), allow.t == BoxServiceAllow.type {
+            return serviceAllow(allow, peer: socket.peerPid, socket: socket)
         }
         guard let ask = try? JSONDecoder().decode(BoxToolAsk.self, from: data), ask.t == BoxToolAsk.type else { return reply("Not a tool call.") }
         guard let hc = chat(ask.chatId), let live = hc.chat, callerChat(socket.peerPid, ask) == live.id.uuidString else {

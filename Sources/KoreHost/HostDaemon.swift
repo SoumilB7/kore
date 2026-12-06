@@ -272,6 +272,15 @@ package final class HostDaemon {
         sweepStaging()
     }
 
+    /// Who sent each message (a service, another chat), by its id: kept in the box's state as on
+    /// the Mac, so a tag outlives a restart and never comes from a message's text. `kore-host run`
+    /// sets it (process-wide: tests keep theirs).
+    package static func keepSenders(_ paths: HostPaths) {
+        let records = paths.state.appendingPathComponent("arsenal-messages", isDirectory: true)
+        try? HostPaths.privateFolder(records)
+        ArsenalRecords.root.value = records
+    }
+
     /// Starts listening; the socket exists when this returns. Throws `HostLockError.held`, and
     /// leaves the socket alone, while another daemon runs on the same runtime folder.
     package func start() throws {
@@ -510,6 +519,7 @@ package final class HostDaemon {
             guard let self, let chat else { return }
             self.streamed(chat, items, reset: reset)
         }
+        chat.stream.senderOf = { [weak chat] id in MainActor.assumeIsolated { chat?.chat?.arsenalRecord.sender(for: id) } }
     }
 
     /// The chat's live `Chat`, its CLI let in under the cap: an idle one stops to make room.

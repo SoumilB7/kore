@@ -399,11 +399,14 @@ package final class AgentChannel {
         guard message.type == "hello" else { return refuse(client, .invalid, "Say hello first.") }
         guard message.proto == AgentProto.version else { return refuse(client, .version, "Kore speaks agent protocol \(AgentProto.version).") }
         let verdict = AgentCaller.verdict(ancestors: client.peer?.ancestors ?? [], pass: message.pass, clis: AgentPasses.shared.pids())
-        if let service = message.service {
+        if message.service != nil || message.allow != nil {
             // Its pass is the service's, not a chat's: under no chat's CLI is what counts.
             let outside = AgentCaller.verdict(ancestors: client.peer?.ancestors ?? [], pass: nil, clis: AgentPasses.shared.pids())
-            return serviceHello(service, pass: message.pass, verdict: outside, client)
+            if let allow = message.allow { return serviceAllowHello(allow, verdict: outside, client) }
+            return serviceHello(message.service ?? "", pass: message.pass, verdict: outside, client)
         }
+        // The socket stays open for services while Arsenal's switch is off: no one else is let in.
+        guard AgentGrants.enabled else { return refuse(client, .denied, Self.offLine) }
         switch verdict {
         case .mismatch:
             return refuse(client, .mismatch, "This caller's pass doesn't match the chat it runs in.")

@@ -71,6 +71,17 @@ extension Chat {
         arsenalAwaitingTurn = startsTurn ? id : nil
     }
 
+    /// A message's sender as the box this chat runs on keeps it by the message's id
+    /// (`StreamItem.from`): kept here too, unless this Mac bound one already.
+    package func heardSender(_ sender: MessageSender, id: String, text: String) {
+        loadArsenalRecord()
+        guard arsenalRecordKept.sender(for: id) == nil else { return }
+        changeArsenalRecord { record in
+            record.add(sender, id: id, text: text)
+            return true
+        }
+    }
+
     /// Senders found by the ids messages go by; until a message's id is known (a box's own id
     /// for it, an id read back Kore never saw), by its text: live, within `textWindow` of now;
     /// read back (`replayed`), at any time. Each message binds once.

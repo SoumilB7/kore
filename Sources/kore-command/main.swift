@@ -40,8 +40,9 @@ case "hook" where arguments.dropFirst().first == "pretool":
 case "mcp":
     exit(MCPServer.run())
 case "allow" where arguments.contains("--service"):
-    // A service on this Mac: a program that sends messages into chats, with its own pass.
-    exit(ServiceCommands.allow(Array(arguments.dropFirst()), AgentClient.services, inChat: AgentClient.inChat, sendWith: "kore"))
+    // A service on this Mac: a program that sends messages into chats, with its own pass, once
+    // you Allow it on Kore's card.
+    exit(ServiceCommands.allow(Array(arguments.dropFirst()), inChat: AgentClient.inChat, sendWith: "kore", ask: AgentClient.allowService))
 case "revoke" where arguments.count == 2:
     exit(ServiceCommands.revoke(arguments[1], AgentClient.services, inChat: AgentClient.inChat))
 case "grants":
@@ -52,7 +53,7 @@ case "send" where arguments.contains("--as"):
     let name = arguments[at + 1]
     var rest = Array(arguments.dropFirst())
     rest.removeSubrange((at - 1)...at)
-    exit(Reads.run("send", rest, unreachable: MCPServer.unreachableLine) { () throws(AgentFailure) in try AgentClient(service: name) })
+    exit(Reads.run("send", rest, unreachable: AgentClient.serviceUnreachableLine) { () throws(AgentFailure) in try AgentClient(service: name) })
 case "pipe":
     // rsync's remote shell for a copy to or from a box over KoreNet: Kore hands it the pipe.
     exit(PipeClient.run(Array(arguments.dropFirst())))

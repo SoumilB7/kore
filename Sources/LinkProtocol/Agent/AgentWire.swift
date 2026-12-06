@@ -153,6 +153,8 @@ package struct AgentIn: Decodable, Sendable {
     package var pass: String?
     /// A service's hello (`kore send --as`): its grant's name, its pass in `pass`.
     package var service: String?
+    /// `kore allow <name> --service …`: the request, answered once the owner has on the card.
+    package var allow: ServiceRequest?
     package var id: String?
     package var cmd: String?
     package var args: AgentArgs?
