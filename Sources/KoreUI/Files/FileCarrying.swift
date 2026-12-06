@@ -82,6 +82,10 @@ final class FileCarries {
     @ObservationIgnored var backoff: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(30), .seconds(60), .seconds(120)]
     /// Interruptions in a row with no new bytes before it's said failed (Retry goes on).
     @ObservationIgnored var giveUpAfter = 8
+    /// How it waits out a backoff step (tests: their own clock).
+    @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// Runs started, across every carry (tests).
+    @ObservationIgnored private(set) var runs = 0
     /// Makes the boxes a carry reaches (tests: their own).
     @ObservationIgnored var reach: (String) -> (connection: HostConnection, box: CarryBox) = { alias in
         let connection = BoxBinding.connection(alias)
@@ -206,6 +210,7 @@ final class FileCarries {
         hold(job)
         let carry = FileCarry(journal: job.journal, boxes: job.boxes, journals: journals, resuming: resuming)
         job.carry = carry
+        runs += 1
         transfers.running(id)
         showPending(job)
         let items = job.journal.items.map(\.carry)
@@ -281,8 +286,9 @@ final class FileCarries {
     private func later(_ job: Job) {
         job.wait?.cancel()
         let delay = backoff[min(max(0, job.tries - 1), backoff.count - 1)]
+        let sleep = sleep
         job.wait = Task { [weak self, weak job] in
-            try? await Task.sleep(for: delay)
+            try? await sleep(delay)
             // Called off (a resume, a link back, a pause) or a run under way: nothing more.
             guard !Task.isCancelled, let self, let job, job.carry == nil, job.waiting else { return }
             job.wait = nil

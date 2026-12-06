@@ -62,5 +62,18 @@ struct PipeSlotsTests {
         #expect(BoxCopyWords.why(status: 255, said: "kore pipe: Two copies to this box are running already", overPipe: true) == .busy)
     }
 
+    /// A box-to-box send waits on the sender's two pipes into the receiver, apart from this Mac's
+    /// two there and from the reverse direction's.
+    @Test func boxToBoxSendsWaitOnTheirOwnPair() async {
+        let slots = PipeSlots(perBox: 2)
+        let mac1 = await slots.take("b"), mac2 = await slots.take("b")
+        let ab = await slots.take(PipeSlots.between("a", "b"))
+        let ba = await slots.take(PipeSlots.between("b", "a"))
+        #expect(mac1 && mac2 && ab && ba)
+        #expect(PipeSlots.between("a", "b") == "b from a" && PipeSlots.between("a", "b") != PipeSlots.between("b", "a"))
+        #expect(slots.running("b") == 2 && slots.running("b from a") == 1 && slots.running("a from b") == 1)
+        #expect(PipeSlots.waitingLine(1) == "Waiting · 1 copy ahead" && PipeSlots.waitingLine(3) == "Waiting · 3 copies ahead")
+    }
+
     func settle() async { for _ in 0..<10 { await Task.yield() } }
 }

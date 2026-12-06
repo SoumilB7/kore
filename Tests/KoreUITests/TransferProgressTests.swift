@@ -306,7 +306,58 @@ struct TransferProgressTests {
         #expect(await waitFor(60) { journals.load(paused.id) == nil })
         #expect(try FileManager.default.contentsOfDirectory(atPath: root + "/into") == ["proj"])
     }
+
+    /// "Try now" (Resume) while a carry waits out its backoff calls the wait off: when its time
+    /// comes it starts nothing, so the carry never runs twice; a later stop's own wait is the one
+    /// that goes on (Kore-3, 2026-12-05). The backoff's clock is the test's.
+    @Test func tryNowCallsOffTheWaitSoTheRetryNeverRunsTwice() async throws {
+        let root = "/tmp/ktp-\(UUID().uuidString.prefix(6))"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try FileManager.default.createDirectory(atPath: root + "/from", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/into", withIntermediateDirectories: true)
+        try Data("notes\n".utf8).write(to: URL(fileURLWithPath: root + "/from/notes.md"))
+        let journals = CarryJournals(directory: URL(fileURLWithPath: root + "/transfers"))
+        let progress = TransferProgress()
+        progress.doneHold = .milliseconds(10)
+        let carries = FileCarries(journals: journals, transfers: progress)
+        let clock = HeldWaits()
+        carries.sleep = { await clock.sleep($0) }
+        let ends = Counter()
+        carries.start([CarryItem(source: .mac(root + "/from/notes.md"))], into: .mac(root + "/into"), move: false) { _ in ends.n += 1 }
+        let id = try #require(progress.items.first?.id)
+        let state = { progress.items.first { $0.id == id }?.state }
+        // Stopped before a byte (as a sleep stops it): it waits out its first step.
+        carries.slept()
+        #expect(await waitFor(30) { clock.count == 1 })
+        #expect(carries.runs == 1 && state() == .waiting)
+        // Try now: a run at once, which stops too and waits out a step of its own.
+        carries.resume(id)
+        #expect(carries.runs == 2 && state() == .running)
+        carries.slept()
+        #expect(await waitFor(30) { clock.count == 2 })
+        #expect(state() == .waiting)
+        // The first wait's time comes: called off, it starts nothing.
+        clock.end(0)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(carries.runs == 2 && state() == .waiting)
+        // The second's: one run, and the copy lands once.
+        clock.end(1)
+        #expect(await waitFor(30) { journals.load(id) == nil })
+        #expect(carries.runs == 3 && ends.n == 1 && carries.active == 0)
+        #expect(FileManager.default.contentsEqual(atPath: root + "/from/notes.md", andPath: root + "/into/notes.md"))
+    }
 }
+
+/// Backoff waits held until the test ends each one, in any order.
+private final class HeldWaits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var count: Int { lock.withLock { held.count } }
+    func sleep(_: Duration) async { await withCheckedContinuation { c in lock.withLock { held.append(c) } } }
+    func end(_ index: Int) { lock.withLock { held[index] }.resume() }
+}
+
+@MainActor private final class Counter { var n = 0 }
 
 /// Busy test runs run the main actor late: waits for `check`, up to `seconds` (only a copy that
 /// never ends takes that long; 5 s ran out on a busy Mac with the copy on its way).

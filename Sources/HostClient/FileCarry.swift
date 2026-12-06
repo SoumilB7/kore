@@ -775,6 +775,18 @@ package final class FileCarry {
               let sender = sending.files as? HostConnection, let receiver = receiving.files as? HostConnection,
               let aDevice = NodeDirectory.shared.entry(forKey: a)?.device, let bDevice = NodeDirectory.shared.entry(forKey: b)?.device
         else { return false }
+        // B counts A's pipes on it (tickets too) apart from this Mac's: past A's two this send
+        // waits its turn there (`PipeSlots`), said on the row, rather than B refusing it and the
+        // copy going the long way round; a pause or cancel ends the wait.
+        let slot = PipeSlots.between(a, b)
+        let reading = note
+        let waiter = Task { @MainActor [weak self] in
+            await PipeSlots.shared.take(slot) { self?.noted(PipeSlots.waitingLine($0)) }
+        }
+        spawn.whenStopped { waiter.cancel() }
+        guard await waiter.value else { return false }
+        noted(reading)
+        defer { PipeSlots.shared.give(slot) }
         let ticket = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
         let folder = (staged.path as NSString).deletingLastPathComponent
         if case .failure(let why) = await receiver.pipeExpect(ticket: ticket, from: aDevice, path: folder) {

@@ -69,6 +69,11 @@ package final class PipeSlots {
         for (at, waiter) in (queued[box] ?? []).enumerated() { waiter.place(running + at) }
     }
 
-    /// The row's words for a copy waiting with `ahead` before it.
-    package static func waitingLine(_ ahead: Int) -> String { "Waiting · \(ahead) \(ahead == 1 ? "copy" : "copies") ahead" }
+    /// The row's words for a copy waiting with `count` copies before it.
+    package static func waitingLine(_ count: Int) -> String { "Waiting · " + ahead(count) }
+    /// "1 copy ahead", "2 copies ahead".
+    package static func ahead(_ count: Int) -> String { "\(count) \(count == 1 ? "copy" : "copies") ahead" }
+    /// The slot key for box `from`'s pipes into box `to`: `to` counts each device's pipes on its
+    /// own, so a box-to-box send waits on the sender's two there, not this Mac's.
+    package static func between(_ from: String, _ to: String) -> String { to + " from " + from }
 }

@@ -652,6 +652,10 @@ package final class HostSync {
     /// Paused on a box SSH can't reach: the next route change, link up or `routeRetry` tries again.
     @ObservationIgnored package private(set) var waitingRoute = false
     @ObservationIgnored private var routeRetryTask: Task<Void, Never>?
+    /// A round waiting for a slot on the box's pipes (`PipeSlots`): a stop ends the wait.
+    @ObservationIgnored private var slotWait: Task<Bool, Never>?
+    /// Its slots (tests: their own).
+    @ObservationIgnored package var slots: PipeSlots = .shared
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
     /// While it waits, it tries again this often anyway (a box that answers again by itself).
     package static var routeRetry: Duration = .seconds(60)
@@ -746,6 +750,8 @@ package final class HostSync {
         channel = nil
         routeRetryTask?.cancel()
         routeRetryTask = nil
+        slotWait?.cancel()
+        slotWait = nil
         waitingRoute = false
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
         routeObserver = nil
@@ -1010,6 +1016,25 @@ package final class HostSync {
         // Each rsync and shell of the round through the box's held connection.
         var box = self.box
         if let channel, !box.overPipe { box = await channel.box() }
+        // Over the box's pipes its rsyncs go one at a time in a slot of this Mac's (`PipeSlots`):
+        // past the box's two the round waits its turn, said in the row, rather than the box
+        // refusing it; a stop ends the wait and the round with it.
+        let slot = box.overPipe && (!plan.both.isEmpty || plan.pulls + plan.pushes > 0) ? box.alias : nil
+        if let slot {
+            let slots = slots
+            let wait = Task { @MainActor [weak self] in
+                await slots.take(slot) { ahead in self?.notice = "Sync waiting · " + PipeSlots.ahead(ahead) }
+            }
+            slotWait = wait
+            let got = await wait.value
+            if slotWait == wait { slotWait = nil }
+            if notice?.hasPrefix("Sync waiting") == true { notice = nil }
+            guard got, started else {
+                if got { slots.give(slot) }
+                return false
+            }
+        }
+        defer { if let slot { slots.give(slot) } }
         let mac = tree.root.path + "/", remote = box.spec(pair.box + "/")
         let rsync = Self.rsyncArguments(box, low: low)
         // rename(2): a case-only rename on a volume that ignores case.
