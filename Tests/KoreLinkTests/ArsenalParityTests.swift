@@ -466,7 +466,8 @@ extension AgentChannelTests {
         }
 
         /// What differs on purpose: a box chat opens chats on its box or the Mac (`place`). Asks go
-        /// both ways alike (the owner, 2026-11-19); files from another device, both ways, at Device
+        /// both ways alike (the owner, 2026-11-19), at Device only, as everything done to another
+        /// device's chat is (the owner, 2026-12-06); files from another device, both ways, at Device
         /// only (the owner, 2026-11-20).
         @Test func whatABoxChatDoesDifferently() async throws {
             let rig = try Rig("claude")
@@ -478,11 +479,19 @@ extension AgentChannelTests {
             func call(_ tool: String, _ args: [String: JSONValue]) async -> BoxToolResult {
                 await AgentBoxCalls.answer(rig.connection, BoxToolCall(id: "d", chatId: "bc1", tool: tool, args: .object(args)))
             }
-            // Box to Mac and Mac to box: the same answer, the same rules after it.
+            // Box to Mac and Mac to box: at Workspace, refused alike, another device's.
             AgentGrants.set(.drive, chat: rig.boxTarget.id.uuidString)
+            let channel = try #require(AgentChannel.current)
+            let refused = await call("kore_ask", ["chat": .string(AgentReads.short(rig.macTarget.id.uuidString)), "text": .string("q")])
+            #expect(!refused.ok && refused.text == AgentTools.otherDeviceLine(has: "drive"), "\(refused.text)")
+            let refusedLine = await channel.boxCall(chat: rig.macCaller.id.uuidString, "chat.ask", ["chat": AgentReads.short(rig.boxTarget.id.uuidString), "text": "q"])
+            let refusedBack = AgentTools.answer((try JSONSerialization.jsonObject(with: refusedLine)) as? [String: Any] ?? [:], box: false)
+            #expect(!refusedBack.ok && refusedBack.text == AgentTools.otherDeviceLine(has: "drive"), "\(refusedBack.text)")
+            // At Device: the same answer, the same rules after it.
+            AgentGrants.set(.device, chat: rig.boxCaller.id.uuidString)
+            AgentGrants.set(.device, chat: rig.macCaller.id.uuidString)
             let asked = await call("kore_ask", ["chat": .string(AgentReads.short(rig.macTarget.id.uuidString)), "text": .string("q")])
             #expect(asked.ok && asked.text.contains("Asked"), "\(asked.text)")
-            let channel = try #require(AgentChannel.current)
             let line = await channel.boxCall(chat: rig.macCaller.id.uuidString, "chat.ask", ["chat": AgentReads.short(rig.boxTarget.id.uuidString), "text": "q"])
             let back = AgentTools.answer((try JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:], box: false)
             #expect(back.ok && back.text.contains("Asked"), "\(back.text)")
@@ -494,6 +503,8 @@ extension AgentChannelTests {
             AgentGrants.set(.watch, chat: rig.macTarget.id.uuidString)
             let notDrive = await call("kore_ask", ["chat": .string(AgentReads.short(rig.macTarget.id.uuidString)), "text": .string("q")])
             #expect(!notDrive.ok && notDrive.text.hasPrefix("Not asked:") && notDrive.text.hasSuffix("isn't at Workspace or above"), "\(notDrive.text)")
+            AgentGrants.set(.drive, chat: rig.boxCaller.id.uuidString)
+            AgentGrants.set(.drive, chat: rig.macCaller.id.uuidString)
             // A file from another device: refused at Workspace, box to Mac and Mac to box.
             let notes = rig.mac.folder.appendingPathComponent("notes.md")
             try Data("notes".utf8).write(to: notes)

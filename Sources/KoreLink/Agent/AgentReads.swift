@@ -101,7 +101,9 @@ enum AgentReads {
     }
 
     /// Each window's strip as `chats.list` gives it: the caller's own whole, another only the
-    /// tabs of the chats it may read (no files, boards or sub-agents' tabs). `scope`: one window.
+    /// tabs of the chats it may read (no files, boards or sub-agents' tabs). Every open window is
+    /// listed, with its folder, a minimised one marked (one left out hid the chats a box chat had
+    /// opened there, 2026-12-06). `scope`: one window.
     static func windows(own: String?, scope: String? = nil) -> [AgentWindow] {
         let shown = Set(readable(own: own).map(ObjectIdentifier.init))
         let home = own.flatMap { chatsByID()[$0] }.flatMap(workspace(of:))
@@ -109,10 +111,10 @@ enum AgentReads {
             guard named(window, scope) else { return nil }
             let here = window === home
             let view = window.arsenalView(whole: here) { shown.contains(ObjectIdentifier($0)) }
-            guard here || !view.tabs.isEmpty else { return nil }
             let groups = view.groups.map { AgentWindow.Group(name: $0.name, by: $0.by, folded: $0.folded ? true : nil, tabs: $0.tabs) }
             return AgentWindow(
-                name: view.name, selected: view.selected, tabs: view.tabs, groups: groups.isEmpty ? nil : groups,
+                name: view.name, folder: window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path), minimised: window.isMinimised ? true : nil,
+                selected: view.selected, tabs: view.tabs, groups: groups.isEmpty ? nil : groups,
                 other: view.other.isEmpty ? nil : view.other, here: here ? true : nil)
         }
     }

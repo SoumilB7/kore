@@ -197,10 +197,7 @@ extension AgentChannel {
             fail(client, id, .notOwn, chat.freerLine(than: own))
             return chatId
         }
-        guard tier(client) >= .device || chat.boxPlace?.connection === own.boxPlace?.connection else {
-            fail(client, id, .tier, "A chat on another device needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
-            return chatId
-        }
+        guard onDevice(chat, of: own, client, id) else { return chatId }
         guard let window = AgentReads.workspace(of: chat), let session = window.arsenalSession(of: chat) else {
             fail(client, id, .refused, Chat.archiveNothingLine)
             return chatId
@@ -236,16 +233,31 @@ extension AgentChannel {
             fail(client, id, .noWindow, "Only a chat in Kore opens chats, in its own window.")
             return nil
         }
-        if let folder = args.folder { return newChat(in: folder, args, from: home, client, id) }
+        // A folder with place mac names one of the Mac's open windows (`macWindow`); alone, any
+        // folder's window, opened if it must be (Device).
+        if let folder = args.folder, args.place != "mac" { return newChat(in: folder, args, from: home, client, id) }
         let window: Workspace
         switch args.place {
         case nil, "box": window = home
         case "mac":
-            guard let mac = home.macWindow else {
-                fail(client, id, .noWindow, "No Kore window is open on the Mac.")
+            // From a box: a chat on another device, Device's before anything else.
+            if home.deviceAlias != nil, tier(client) < .device {
+                fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
                 return nil
             }
-            window = mac
+            switch home.macWindow(folder: args.folder, text: args.text) {
+            case .failure(let refusal):
+                fail(client, id, .noWindow, refusal.message)
+                return nil
+            case .success(let mac):
+                window = mac
+            }
+            // Another window than its own (a folder a Mac chat names): Device's, as a chat in
+            // another folder is (`folderTier`).
+            if window !== home, tier(client) < Self.folderTier {
+                fail(client, id, .tier, AgentTools.folderTierLine(has: tier(client).rawValue))
+                return nil
+            }
         default:
             fail(client, id, .invalid, "place is box or mac.")
             return nil
@@ -260,7 +272,10 @@ extension AgentChannel {
             fail(client, id, .refused, refusal.message)
             return nil
         case .success(let chat):
-            return made(chat, "Opened a \(chat.provider.name) chat.", args, client, id)
+            // Another window than its own (a box chat's on the Mac): where it went, so the caller can
+            // say and find it. Its own: as the box alone says it.
+            let lead = window === home ? "Opened a \(chat.provider.name) chat." : "Opened a \(chat.provider.name) chat in \(window.placeLine)."
+            return made(chat, lead, args, client, id)
         }
     }
 
@@ -577,6 +592,8 @@ extension AgentChannel {
             return nil
         }
         guard let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }), let window = window(args, client, id) else { return nil }
+        // A past chat opened on another device: Device's.
+        if let home = AgentReads.workspace(of: own), !onDevice(window, from: home, client, id) { return nil }
         guard roomForNew(client, id) else { return nil }
         // A box window's opens over the link: answered when the box has it.
         Task { @MainActor [weak self, weak client] in

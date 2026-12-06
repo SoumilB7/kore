@@ -36,7 +36,8 @@ extension AgentChannelTests {
                 connection = HostConnection(alias: alias, cache: HostCache(alias: alias, root: URL(fileURLWithPath: "/tmp/\(alias)")))
                 HostConnection.adopt(connection)
                 let binding = BoxBinding(alias: alias, folder: "/home/me/app")
-                mac = Workspace(folder: URL(fileURLWithPath: "/tmp/\(alias)-mac"), restore: false)
+                // The Mac folder shares the box folder's name: `place` mac opens there.
+                mac = Workspace(folder: URL(fileURLWithPath: "/tmp/\(alias)/app"), restore: false)
                 box = Workspace(folder: binding.folderURL, restore: false, box: binding)
                 let claude = try #require(Registry.provider("claude"))
                 macChat = Chat(provider: claude, folder: mac.folder)
@@ -123,7 +124,8 @@ extension AgentChannelTests {
         @Test func newChatsCountTogetherOnTheBoxAndTheMac() async throws {
             let rig = try Rig()
             defer { rig.finish() }
-            AgentGrants.set(.drive, chat: rig.boxChat.id.uuidString)
+            // Device: a chat on the Mac is another device's.
+            AgentGrants.set(.device, chat: rig.boxChat.id.uuidString)
             // On the box by default, in its window; with place mac, in the Mac's.
             for place in ["box", "mac", "box", "mac", "box"] {
                 let result = await rig.call("kore_new_chat", place == "box" ? [:] : ["place": .string(place)])

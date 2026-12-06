@@ -53,7 +53,10 @@ package enum AgentTools {
     static let toArg = ("to", "string", "Where its tab goes: start, end, before:<tab|group> or after:<tab|group> (default: beside this chat).")
 
     /// A chat on a box opens its new chats on that box, in its folder; `place` opens one on the Mac.
-    static let placeArg = ("place", "string", "box (default: this chat's box and folder) or mac (a Kore window on the Mac).")
+    static let placeArg = (
+        "place", "string",
+        "box (default: this chat's box and folder) or mac: the Mac window of the folder this one syncs with, of a path your message names, or with this folder's name; with folder, that open Mac window. Refused when there's none."
+    )
 
     /// Every tool, in the order an agent reads them. `box`: as a chat on a box sees them.
     package static func tools(box: Bool = false) -> [Tool] {
@@ -337,6 +340,11 @@ package enum AgentTools {
     /// acts only in its own window; on a box, the box window (its folder) the chat is in.
     package static func otherWindowLine(has tier: String) -> String {
         "A chat in another window needs Arsenal's \(tierName("drive")) tier; this chat has \(tierName(tier)). " + howLine
+    }
+
+    /// A chat on another device, or a new one there, below Device (the owner, 2026-12-06).
+    package static func otherDeviceLine(has tier: String) -> String {
+        "A chat on another device needs Arsenal's \(tierName("device")) tier; this chat has \(tierName(tier)). " + howLine
     }
 
     /// `chat.new` with `folder` below Device (the owner, 2026-11-22), on the Mac and on a box.

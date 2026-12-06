@@ -587,14 +587,23 @@ package struct AgentWindow: Encodable, Sendable, Equatable {
     }
 
     package var name: String
+    /// Its folder ("~/Code/OnFinance"; a box window's "mybox:~/app").
+    package var folder: String?
+    /// Minimised to the Dock: still open, its chats too.
+    package var minimised: Bool?
     package var selected: String?
     package var tabs: [String]
     package var groups: [Group]?
     package var other: [String: String]?
     package var here: Bool?
 
-    package init(name: String, selected: String?, tabs: [String], groups: [Group]?, other: [String: String]?, here: Bool?) {
+    package init(
+        name: String, folder: String? = nil, minimised: Bool? = nil, selected: String?, tabs: [String], groups: [Group]?, other: [String: String]?,
+        here: Bool?
+    ) {
         self.name = name
+        self.folder = folder
+        self.minimised = minimised
         self.selected = selected
         self.tabs = tabs
         self.groups = groups

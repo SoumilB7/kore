@@ -55,12 +55,38 @@ extension AgentChannel {
             fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return nil
         }
+        guard onDevice(chat, of: own, client, id) else { return nil }
         guard takesAway || chat.noFreer(than: own) else {
             fail(client, id, .notOwn, chat.freerLine(than: own))
             return nil
         }
         return chat
     }
+
+    /// A chat on another device than the caller's (a box's for a Mac's, the Mac's or another
+    /// box's for a box's) is Device's, whatever else reaches it, and whether or not the caller
+    /// opened it (the owner, 2026-12-06: a box chat at Workspace opened, set the mode of, sent to
+    /// and stopped chats on the Mac). Every command that acts on another chat, makes one or opens
+    /// one goes through this; false: refused with why.
+    func onDevice(_ chat: Chat, of own: Chat, _ client: Client, _ id: String) -> Bool {
+        guard tier(client) >= .device || Self.sameDevice(chat.boxPlace?.connection.alias, own.boxPlace?.connection.alias) else {
+            fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
+            return false
+        }
+        return true
+    }
+
+    /// The same, for a window a command makes or opens a chat in.
+    func onDevice(_ window: Workspace, from home: Workspace, _ client: Client, _ id: String) -> Bool {
+        guard tier(client) >= .device || Self.sameDevice(window.deviceAlias, home.deviceAlias) else {
+            fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
+            return false
+        }
+        return true
+    }
+
+    /// Two places on one device: both on the Mac (no box), or on the same box.
+    static func sameDevice(_ a: String?, _ b: String?) -> Bool { a == b }
 
     /// Window reaches `chat`: in the caller's own window; Workspace and up, any window.
     func inReach(_ chat: Chat, of own: Chat, _ client: Client) -> Bool {
@@ -77,12 +103,8 @@ extension AgentChannel {
             fail(client, id, .tier, "Another chat's reminder needs Arsenal's \(AgentTools.tierName("own")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
             return nil
         }
-        guard let chat = drivable(chat, client, id), let own = callerChat(client) else { return nil }
-        guard tier(client) >= .device || chat.boxPlace?.connection === own.boxPlace?.connection else {
-            fail(client, id, .tier, "A chat on another device needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
-            return nil
-        }
-        return chat
+        // `drivable` holds it to the caller's device below Device.
+        return drivable(chat, client, id)
     }
 
     /// The chat a message's sender is, to be told once the work it sent ends; none with `report: false`.

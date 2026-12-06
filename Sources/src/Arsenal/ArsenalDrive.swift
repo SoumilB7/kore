@@ -256,9 +256,16 @@ extension Chat {
 
 extension Chat {
     /// What a chat's agent is told when it would allow a command in a chat it made.
-    package static let startedLine = "Only you allow commands in a chat this one started."
+    package static let startedLine = "Only the owner approves commands in a chat this one started."
     /// What a chat's agent is told when it would allow a helper chat's delete or replace.
-    package static let fileGuardLine = "Only you allow deleting or replacing files in a chat an agent opened."
+    package static let fileGuardLine = "Only the owner approves deleting or replacing files in a chat an agent opened."
+    /// Refusals only the owner's own click gets past: the answer says where that card is.
+    package static let ownerOnlyLines: Set<String> = [startedLine, fileGuardLine]
+
+    /// Where the owner approves a card an agent may not: the chat and its window.
+    package static func approveWhereLine(chat: String, window: String) -> String {
+        "Approve it on the Mac or phone: “\(chat)” in \(window)."
+    }
 
     /// `caller` made this chat, or made, forked or woke one that did, while this one has been open:
     /// its agent could have the new chat run what it wants and allow that itself.

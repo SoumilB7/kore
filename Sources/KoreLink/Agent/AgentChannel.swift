@@ -661,7 +661,15 @@ package final class AgentChannel {
                 fail(client, id, .invalid, "Name the card, and give an answer per question or deny.")
                 return chat.id.uuidString
             }
-            done(chat.arsenalAnswer(card, args.answers ?? [], deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: callerChat(client), tier: ArsenalTier(rawValue: tier(client).rawValue)), chat, client, id)
+            var outcome = chat.arsenalAnswer(
+                card, args.answers ?? [], deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: callerChat(client),
+                tier: ArsenalTier(rawValue: tier(client).rawValue))
+            // Only the owner's click gets past it: where they click, so the caller can say.
+            if case .failure(let refusal) = outcome, Chat.ownerOnlyLines.contains(refusal.message) {
+                let window = AgentReads.workspace(of: chat).map(\.placeLine) ?? chat.folder.lastPathComponent
+                outcome = .failure(ArsenalRefusal(refusal.message + " " + Chat.approveWhereLine(chat: AgentReads.title(chat.title), window: window)))
+            }
+            done(outcome, chat, client, id)
             return chat.id.uuidString
         default:
             fail(client, id, .unknownCommand, Self.message(.unknownCommand))

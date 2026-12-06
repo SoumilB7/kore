@@ -200,7 +200,7 @@ struct BoxFullAccessTests {
             let said = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: agent, tier: .drive)
             if refused {
                 guard case .failure(let refusal) = said else { Issue.record("allowed in a chat it made"); continue }
-                #expect(refusal.message == "Only you allow commands in a chat this one started.")
+                #expect(refusal.message == Chat.startedLine)
                 #expect(chat.approvals.pending.map(\.id) == [card.id])
             } else {
                 #expect((try? said.get()) == "Allowed once.")

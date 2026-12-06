@@ -75,6 +75,7 @@ extension AgentChannel {
             fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return targetId
         }
+        guard onDevice(target, of: asker, client, id) else { return targetId }
         guard target.noFreer(than: asker) else {
             let always = target.alwaysAllowed && !asker.alwaysAllowed
             refuseLine(asker, client, id, "asked", always ? "\(name) was told Always allow and this chat wasn't" : "\(name)'s mode lets it do more on its own than this chat's")

@@ -185,7 +185,7 @@ extension AgentChannelTests {
                     #expect(allowed.ok && allowed.message == "Allowed once.", "\(allowed)")
                 } else {
                     for said in [ran, always, allowed] {
-                        #expect(!said.ok && said.message == "Only you allow commands in a chat this one started.", "\(name): \(said)")
+                        #expect(!said.ok && said.message.hasPrefix(Chat.startedLine + " Approve it on the Mac or phone: "), "\(name): \(said)")
                     }
                     #expect(target.approvals.pending.map(\.id) == [ask.id, plain.id], "\(name)")
                     // Denying stays any driver's.

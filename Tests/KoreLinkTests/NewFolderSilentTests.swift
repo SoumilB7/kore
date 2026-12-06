@@ -110,8 +110,9 @@ extension AgentChannelTests {
             #expect(!notFolder.ok && notFolder.message.hasSuffix("notes.txt is a file, not a folder."), "\(notFolder)")
             let empty = try await call(rig, "chat.new", ["folder": " "])
             #expect(!empty.ok && empty.code == "invalid")
+            // With place mac, a folder names an open Mac window: none open is this one.
             let both = try await call(rig, "chat.new", ["folder": rig.root.path, "place": "mac"])
-            #expect(!both.ok && both.message == "Give folder or place, not both.")
+            #expect(!both.ok && both.code == "no_window" && both.message.hasPrefix("No Mac window for \(rig.root.path) · name a folder"), "\(both)")
             #expect(seen.opened.isEmpty)
             // A link to an open window's folder is that window; a relative path is under the caller's.
             let other = try rig.other("b", [])
