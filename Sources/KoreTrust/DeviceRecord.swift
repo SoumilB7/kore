@@ -38,6 +38,10 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
     /// saying its key is a file; absent for a record made before 0.3.12 (a file key then). Only a
     /// record that isn't `true` takes a handover, once; any later change needs the owner.
     package var enclaveKey: Bool?
+    /// An owner Mac's service-approval key (SPKI DER): a Secure Enclave key that signs only with
+    /// the owner there (Touch ID or the Mac's password), and only service approvals. A box learns
+    /// it with the Mac's first approval, proven by the Mac's identity key, and holds it after.
+    package var approvalKey: Data?
 
     package static let maxNodeKeys = 3
 
@@ -133,6 +137,7 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused)
         model = try c.decodeIfPresent(String.self, forKey: .model)
         enclaveKey = try c.decodeIfPresent(Bool.self, forKey: .enclaveKey)
+        approvalKey = try c.decodeIfPresent(Data.self, forKey: .approvalKey)
         try validate()
     }
 }

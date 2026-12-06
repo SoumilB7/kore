@@ -27,8 +27,9 @@ extension AgentChannel {
     static let serviceBoxLine = "A Mac service sends into this Mac's chats only: for a box's chats, make it on the box (kore-host allow <name> --service)."
     static let serviceTooManyLine = "This Mac keeps \(ServiceLimits.most) services at most: revoke one first."
 
-    /// This Mac's identity (its device id and key), read once: what signs its services'
-    /// approvals and checks them. Tests set their own.
+    /// This Mac's identity: its device id names the machine a service works on, and its key
+    /// proves the approval key to a box (`ServiceWire.Answer.keyProof`). It never signs an
+    /// approval. Tests set their own.
     static var serviceIdentity: @MainActor () async -> (device: UUID, signer: any IdentitySigner)? = {
         if let known = MacNet.shared?.identity { return known }
         if let net = KoreNetSwitch.shared, let env = net.env {
@@ -41,27 +42,67 @@ extension AgentChannel {
         }.value
     }
 
+    /// This Mac's service-approval key (`EnclaveApprovalKey`): the one key that signs its
+    /// approvals, each signature with Touch ID or the Mac's password. Nil when it can't be made or
+    /// read (said in the log); approvals are refused then. Tests set their own.
+    static var serviceApprover: @MainActor () async -> (any ServiceApprover)? = {
+        if let kept = approverKept { return kept }
+        let made: Result<any ServiceApprover, Error> = await Task.detached {
+            do {
+                let secrets = FileSecrets(folder: FileSecrets.folder(support: NodeMigration.standardRoot()))
+                return .success(try EnclaveApprovalKey.loadOrCreate(secrets) as any ServiceApprover)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+        switch made {
+        case .success(let key):
+            approverKept = key
+            return key
+        case .failure(let error):
+            UILog.event(.warn, "service-approval-key", ["reason": "\(error)"])
+            return nil
+        }
+    }
+    private static var approverKept: (any ServiceApprover)?
+
     /// The card, asked of the owner: Kore's queue of Allow cards (`DeviceAsks`). Tests set their own.
     static var serviceAsks: @MainActor () -> DeviceAsks = { MacNet.shared?.asks ?? fallbackAsks }
     private static let fallbackAsks = DeviceAsks()
 
-    /// The identity once read (each command checks the file against it without waiting).
-    private(set) static var serviceSelf: (device: UUID, key: Data)?
+    /// This Mac's id and approval key once read (each command checks the file against them
+    /// without waiting).
+    private(set) static var serviceSelf: (device: UUID, key: Data?)?
     static var serviceLimits = ServiceLimits()
     /// Files ignored and logged already, by name and modification time.
     private static var serviceIgnored: Set<String> = []
     /// Boxes' services' cards showing, by the box link and the ask's id.
     private static var boxCards: [String: DeviceAsks.Ask] = [:]
 
-    /// Reads the identity (once), for the checks that follow.
-    static func serviceReady() async -> (device: UUID, signer: any IdentitySigner)? {
-        guard let me = await serviceIdentity() else { return nil }
-        serviceSelf = (me.device, me.signer.publicKey)
-        return me
+    /// This Mac as its services know it: its id, its identity key, its approval key.
+    struct ServiceMe {
+        let device: UUID
+        let signer: any IdentitySigner
+        let approver: (any ServiceApprover)?
     }
 
-    /// The key a device signs this Mac's services' approvals with: this Mac's own, or a phone's
-    /// fingerprint key from this Mac's book.
+    /// Reads the identity and the approval key (once), for the checks that follow.
+    static func serviceReady() async -> ServiceMe? {
+        guard let me = await serviceIdentity() else { return nil }
+        let approver = await serviceApprover()
+        serviceSelf = (me.device, approver?.publicKey)
+        return ServiceMe(device: me.device, signer: me.signer, approver: approver)
+    }
+
+    /// Signs an approval with the approval key, off the main actor (the system asks the owner).
+    static func approve(_ approval: ServiceApproval, with approver: any ServiceApprover) async throws -> Data {
+        let digest = approval.digest
+        let reason = "allow the service \u{201C}\(approval.name)\u{201D}"
+        return try await Task.detached { try approver.sign(digest, reason: reason) }.value
+    }
+
+    /// The key a device signs this Mac's services' approvals with: this Mac's approval key, or a
+    /// phone's fingerprint key from this Mac's book. Never an identity key.
     static func serviceKey(_ device: UUID) -> Data? {
         if let me = serviceSelf, me.device == device { return me.key }
         guard let record = (try? MacNet.shared?.host.book.read().devices)?.first(where: { $0.id == device }), record.kind == .phone else { return nil }
@@ -94,17 +135,26 @@ extension AgentChannel {
     // MARK: Hello
 
     /// The hello of a service: its grant, from a process outside every chat.
+    /// A hello counts nothing against a service: its sends do (`serviceCommand`). A hello without
+    /// a good pass counts against the process that said it.
     func serviceHello(_ name: String, pass: String?, verdict: AgentCaller.Verdict, _ client: Client) {
-        let key = ServiceGrant.validName(name) && Self.serviceGrants.names().contains(name) ? name : "?"
-        if let free = Self.serviceLimits.attempt(key, at: Date()) {
-            return refuse(client, .rateLimited, "\(ServiceLimits.perMinute) messages a minute at most a service, \(ServiceLimits.machinePerMinute) for all: " + Self.freesUp(free))
+        let caller = client.peer?.pid ?? 0
+        if let free = Self.serviceLimits.blocked(caller, at: Date()) {
+            return refuse(client, .rateLimited, "\(ServiceLimits.failuresPerMinute) failed tries a minute at most: " + Self.freesUp(free))
         }
-        if let refusal = serviceRefusal(verdict, client) { return refuse(client, .denied, refusal) }
+        if let refusal = serviceRefusal(verdict, client) {
+            if refusal != Self.serviceOffLine { Self.serviceLimits.failed(caller, at: Date()) }
+            return refuse(client, .denied, refusal)
+        }
         Task { @MainActor [weak self, weak client] in
             _ = await Self.serviceReady()
             guard let self, let client, AgentChannel.current === self else { return }
-            guard let pass, let grant = Self.serviceGrant(name, pass: pass) else { return self.refuse(client, .denied, Self.serviceDeniedLine) }
-            if let from = grant.from, let pid = client.peer?.pid, !ServiceCaller.here.runs(from, pid: pid) {
+            guard let pass, let grant = Self.serviceGrant(name, pass: pass) else {
+                Self.serviceLimits.failed(caller, at: Date())
+                return self.refuse(client, .denied, Self.serviceDeniedLine)
+            }
+            if let from = grant.from, !ServiceCaller.here.runs(from, pid: caller) {
+                Self.serviceLimits.failed(caller, at: Date())
                 return self.refuse(client, .denied, "This service sends only from \(from).")
             }
             client.service = name
@@ -149,6 +199,10 @@ extension AgentChannel {
         }
         if let refusal = Chat.arsenalRefusal(text) {
             fail(client, id, .refused, refusal.message)
+            return nil
+        }
+        if MessageSender.serviceLed(text) {
+            fail(client, id, .refused, Chat.serviceLedRefusal.message)
             return nil
         }
         guard let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 128 else {
@@ -260,6 +314,7 @@ extension AgentChannel {
         if let from = request.from {
             guard ServiceGrant.validFrom(from), from.hasPrefix("/") else { return refuse(client, .invalid, "--from takes the program's full path on a Mac.") }
             guard let resolved = ServiceCaller.resolved(from) else { return refuse(client, .invalid, "No program at \(from) on this Mac.") }
+            if let why = ServiceCaller.refusal(resolved) { return refuse(client, .invalid, why) }
             request.from = resolved
         }
         let store = Self.serviceGrants
@@ -280,9 +335,9 @@ extension AgentChannel {
             to = (session.lowercased(), AgentReads.title(chat.title))
         }
         Task { @MainActor [weak self, weak client] in
-            guard let me = await Self.serviceReady() else {
+            guard let me = await Self.serviceReady(), me.approver != nil || !Self.servicePhones().isEmpty else {
                 guard let self, let client else { return }
-                return self.refuse(client, .denied, "This Mac's identity key couldn't be read: nothing was allowed.")
+                return self.refuse(client, .denied, "This Mac's approval key couldn't be made or read (it needs the Secure Enclave and Touch ID or a password): nothing was allowed.")
             }
             guard let self, AgentChannel.current === self, client != nil else { return }
             let asked = ServicePasses.asked(request, to: to?.id, machine: me.device, now: Date())
@@ -364,7 +419,7 @@ extension AgentChannel {
     /// away, the same ask on each owner phone linked now. The first answer wins (this Mac's
     /// signature, or a phone's with its fingerprint key); the rest close.
     static func serviceAskOwner(
-        _ approval: ServiceApproval, toTitle: String?, replaces: Bool, me: (device: UUID, signer: any IdentitySigner),
+        _ approval: ServiceApproval, toTitle: String?, replaces: Bool, me: ServiceMe,
         done: @escaping @MainActor (ServiceDecision) -> Void
     ) {
         macAskSerial += 1
@@ -387,10 +442,14 @@ extension AgentChannel {
             case .allow:
                 var signed = approval
                 signed.by = me.device
-                do {
-                    decide(id, .allowed(by: me.device, signature: try me.signer.sign(signed.digest), phone: nil))
-                } catch {
-                    decide(id, .refused("The pass couldn't be kept: \(error).", reason: "sign"))
+                guard let approver = me.approver else { return decide(id, .refused("This Mac has no approval key: nothing was allowed.", reason: "key")) }
+                // Then Touch ID (or the Mac's password): the key signs only with the owner there.
+                Task { @MainActor in
+                    do {
+                        decide(id, .allowed(by: me.device, signature: try await approve(signed, with: approver), phone: nil))
+                    } catch {
+                        decide(id, .refused("Not allowed: Touch ID or the password wasn't given.", reason: "presence"))
+                    }
                 }
             case .deny:
                 decide(id, .refused("Not allowed on this Mac.", reason: nil))
@@ -432,7 +491,7 @@ extension AgentChannel {
             login: "", firstSeen: Date(), kind: kind, name: approval.name)
         info.facts = [
             .init("Sends to", approval.to.map { id in toTitle.map { "\u{201C}\($0)\u{201D}" } ?? ShortID.of(id) } ?? "Any chat"),
-            .init("From", approval.from ?? "Any program", mono: approval.from != nil),
+            .init("From", approval.from ?? ServicePasses.anyProgramLine, mono: approval.from != nil),
             .init("On", machine),
         ] + (replaces ? [.init("Replaces", "The service of that name")] : [])
         return info
@@ -454,6 +513,7 @@ extension AgentChannel {
             }
         }
         ArsenalServices.revoke = { name in
+            ArsenalServices.forget(name)
             guard serviceGrants.revoke(name) else { return }
             UILog.event("service-revoked", ["service": name])
             // Its connection, if one is open, ends at its next command (the file decides).
@@ -475,13 +535,19 @@ extension AgentChannel {
                     return
                 }
                 Task { @MainActor in
-                    guard let me = await serviceIdentity(), me.device != box else { return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil)) }
+                    guard let me = await serviceReady(), me.device != box, let approver = me.approver else {
+                        return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil))
+                    }
                     var approval = ask.approval
                     approval.by = me.device
-                    let signer = (me.signer as? any PeerSigner)?.signer(for: box) ?? me.signer
-                    guard let signature = try? signer.sign(approval.digest) else { return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil)) }
+                    // The approval with the approval key (Touch ID); the key itself vouched for by the
+                    // identity key that box holds for this Mac, for a box that doesn't know it yet.
+                    let identity = (me.signer as? any PeerSigner)?.signer(for: box) ?? me.signer
+                    guard let signature = try? await approve(approval, with: approver),
+                        let proof = try? identity.sign(ServiceApproval.keyDigest(device: me.device, key: approver.publicKey))
+                    else { return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil)) }
                     UILog.event("service-allowed", ["service": approval.name, "box": name])
-                    connection.serviceAnswer(.init(id: ask.id, by: me.device, signature: signature))
+                    connection.serviceAnswer(.init(id: ask.id, by: me.device, signature: signature, approvalKey: approver.publicKey, keyProof: proof))
                 }
             }
         }

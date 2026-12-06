@@ -9,8 +9,9 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   pass of its own, with no chat in the middle: `allow <name> --service [--to <chat id>]
   [--from <program>]`, then `send --as <name> <chat id> "message"`, the same words with `kore` on
   the Mac and `kore-host` on a box. Only your Allow makes or replaces one: a card on the Mac (a
-  box's asks your linked Macs and phones), signed by the device you allow it on and checked at
-  every send. It sends and nothing else, into its own machine's chats, 10 a minute (30 for all),
+  box's asks your linked Macs and phones), signed with a key that needs you there (Touch ID or the
+  Mac's password after Allow, the phone's fingerprint) and checked at every send; a revoked pass
+  never comes back. It sends and nothing else, into its own machine's chats, 10 a minute (30 for all),
   shows the service's tag from Kore's record, and is listed under Services in Arsenal's popup on
   the Mac, with Revoke.
 - The phone shows a service's Allow card, from a box or from your Mac (so you can allow a Mac's

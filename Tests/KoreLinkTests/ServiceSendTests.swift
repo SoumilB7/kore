@@ -1,5 +1,6 @@
 import AgentTools
 import AppKit
+import CryptoKit
 import Foundation
 import KoreCore
 import KoreTrust
@@ -26,6 +27,9 @@ extension AgentChannelTests {
 
         /// This Mac's identity in the test, and its cards, answered as `allow` says.
         static let me = (device: UUID(), signer: SoftwareIdentity())
+        /// This Mac's approval key in the test: the one key its approvals are signed with (Touch ID
+        /// in Kore).
+        static let approver = SoftwareIdentity()
         final class Cards {
             var shown: [DeviceCardInfo] = []
             var allow = true
@@ -42,6 +46,7 @@ extension AgentChannelTests {
             try? FileManager.default.removeItem(at: AgentChannel.serviceGrants.folder)
             AgentChannel.serviceLimits = ServiceLimits()
             AgentChannel.serviceIdentity = { (Self.me.device, Self.me.signer) }
+            AgentChannel.serviceApprover = { Self.approver }
             let cards = Cards()
             let asks = DeviceAsks()
             asks.present = { info, answer in
@@ -66,7 +71,7 @@ extension AgentChannelTests {
         func grant(_ name: String, to: String? = nil, from: String? = nil, signer: (any IdentitySigner)? = nil, machine: UUID? = nil) throws -> String {
             var made = ServicePasses.asked(ServiceRequest(name: name, to: to, from: from), to: to, machine: machine ?? Self.me.device, now: Date())
             made.approval.by = Self.me.device
-            let signature = try (signer ?? Self.me.signer).sign(made.approval.digest)
+            let signature = try (signer ?? Self.approver).sign(made.approval.digest)
             try AgentChannel.serviceGrants.save(ServiceGrant(made.approval, pass: made.pass, toTitle: nil, signature: signature))
             return made.pass
         }
@@ -320,19 +325,55 @@ extension AgentChannelTests {
             #expect(await reached(MessageSender.serviceText("watcher", "again")))
         }
 
-        /// Every attempt counts: 10 a minute a service, 30 for this Mac; a wrong pass counts too.
+        /// Each send counts once: 10 a minute a service (its hello counts nothing); a wrong pass
+        /// counts against the process that tried, never the service.
         @Test func aMinutesRate() async throws {
             let (rig, _) = try await rig()
             defer { finish(rig) }
             let id = AgentReads.short(rig.caller.id.uuidString)
             let pass = try grant("chatty")
-            // Its hello is one; its sends the rest.
-            let lines = await call(rig, "chatty", pass, (0..<ServiceLimits.perMinute).map { sendTo(id, "m\($0)", when: "queue") })
-            #expect(lines.dropFirst().prefix(ServiceLimits.perMinute - 1).allSatisfy { $0?["ok"] as? Bool == true })
+            let wrong = await call(rig, "chatty", "wrong", [])
+            #expect(wrong[0]?["type"] as? String == "bye")
+            let lines = await call(rig, "chatty", pass, (0...ServiceLimits.perMinute).map { sendTo(id, "m\($0)", when: "queue") })
+            #expect(lines.dropFirst().prefix(ServiceLimits.perMinute).allSatisfy { $0?["ok"] as? Bool == true }, "\(lines.map { $0?.object as Any })")
             #expect(lines.last??["code"] as? String == "limit")
             let quiet = try grant("quiet")
             let other = await call(rig, "quiet", quiet, [sendTo(id, "mine", when: "queue")])
             #expect(other[1]?["ok"] as? Bool == true)
+        }
+
+        /// Its approval is the approval key's: one signed with the Mac's identity key (its file key
+        /// mid-handover too) sends nothing; a revoked pass put back sends nothing; a launcher is
+        /// never a `--from`; the card says plainly when any program may use the pass.
+        @Test func onlyTheApprovalKeySignsAndRevokedStaysRevoked() async throws {
+            let (rig, cards) = try await rig()
+            defer { finish(rig) }
+            let id = AgentReads.short(rig.caller.id.uuidString)
+            let identity = try grant("identity", signer: Self.me.signer)
+            let signed = await call(rig, "identity", identity, [])
+            #expect(signed[0]?["type"] as? String == "bye" && signed[0]?["message"] as? String == AgentChannel.serviceDeniedLine)
+            let pass = try grant("watcher")
+            let file = AgentChannel.serviceGrants.folder.appendingPathComponent("watcher.json")
+            let copy = try Data(contentsOf: file)
+            #expect(AgentChannel.serviceGrants.revoke("watcher"))
+            try copy.write(to: file)
+            let back = await call(rig, "watcher", pass, [sendTo(id, "x", when: "queue")])
+            #expect(back[0]?["type"] as? String == "bye")
+            let shell = await say(rig, ["type": "hello", "proto": 1, "client": "kore", "allow": ["name": "x", "from": "/bin/zsh"]])[0]
+            #expect((shell?["message"] as? String)?.contains("never a shell, an interpreter or a launcher") == true, "\(String(describing: shell?.object))")
+            let any = await say(rig, ["type": "hello", "proto": 1, "client": "kore", "allow": ["name": "any"]])[0]
+            #expect(any?["type"] as? String == "allowed")
+            #expect(cards.shown.last?.facts?.first { $0.name == "From" }?.value == ServicePasses.anyProgramLine)
+            #expect(cards.shown.last?.note.contains(ServicePasses.anyProgramLine) == true)
+        }
+
+        /// The approval key is an enclave key that signs only with the owner there: one that signs
+        /// without them (made without user presence) is refused, never used. (Making the real one
+        /// would ask for Touch ID, so the test only reads keys.)
+        @Test func anUngatedKeyIsNeverTheApprovalKey() throws {
+            guard SecureEnclave.isAvailable else { return }
+            let ungated = try SecureEnclave.P256.Signing.PrivateKey()
+            #expect(throws: EnclaveApprovalKey.Failure.self) { try EnclaveApprovalKey(blob: ungated.dataRepresentation) }
         }
 
         /// The Services row in Arsenal's popup: each service, "new" once, and Revoke.
@@ -350,6 +391,14 @@ extension AgentChannelTests {
             #expect(second.last?.key == "1" && second.last?.children.first?.key == nil)
             second.last?.children.first?.children.last?.action?()
             #expect(AgentChannel.serviceGrants.load("watcher") == nil)
+            // Revoked here: no cue. Gone another way: "removed", once.
+            #expect(ArsenalServices.items().isEmpty)
+            try grant("cron")
+            _ = ArsenalServices.items()
+            try FileManager.default.removeItem(at: AgentChannel.serviceGrants.folder.appendingPathComponent("cron.json"))
+            let gone = ArsenalServices.items()
+            #expect(gone.last?.key == "1 removed" && gone.last?.children.first?.title == "cron", "\(gone.map(\.title))")
+            #expect(ArsenalServices.items().isEmpty)
         }
 
         /// Its file: 0600, in a 0700 folder beside the socket.

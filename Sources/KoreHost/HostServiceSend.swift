@@ -49,8 +49,9 @@ extension HostDaemon {
         let name = String(ask.service.prefix(64))
         let at = now()
         let store = serviceGrants
-        // Names no file has share one key: a guess can't spread across many.
-        let key = ServiceGrant.validName(name) && store.names().contains(name) ? name : "?"
+        // A try without a good pass counts against the process that tried; a service's send
+        // against the service and the box (`ServiceLimits`).
+        var key = "pid:\(peer)"
         func said(_ line: Data, chat: String? = nil, bytes: Int? = nil) -> BoxToolResult {
             // A refusal in its own words: the chats' answer would read "denied" as Arsenal off.
             let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:]
@@ -61,31 +62,40 @@ extension HostDaemon {
                 HostJournal.note("service send", ["service": name, "chat": chat, "bytes": bytes.map { "\($0)" }, "result": "ok"])
             } else if let more = boxArsenal.serviceLimits.refusal(key, at: at) {
                 HostJournal.note(
-                    "service send", ["service": key == "?" ? "?" : name, "chat": chat, "result": result.code ?? "refused", "more": more > 0 ? "\(more)" : nil])
+                    "service send", ["service": key == name ? name : nil, "caller": key == name ? nil : key, "chat": chat, "result": result.code ?? "refused", "more": more > 0 ? "\(more)" : nil])
             }
             return result
         }
-        if let free = boxArsenal.serviceLimits.attempt(key, at: at) {
-            return said(Self.failed(.limit, "\(ServiceLimits.perMinute) messages a minute at most a service, \(ServiceLimits.machinePerMinute) for all: " + ArsenalRules.freesUp(free, now: at)))
+        func failed(_ line: String) -> BoxToolResult {
+            boxArsenal.serviceLimits.failed(peer, at: at)
+            return said(Self.failed(.denied, line))
         }
-        guard ServiceGrant.validName(name), let machine = serviceMachine else { return said(Self.failed(.denied, Self.serviceDeniedLine)) }
+        if let free = boxArsenal.serviceLimits.blocked(peer, at: at) {
+            return said(Self.failed(.limit, "\(ServiceLimits.failuresPerMinute) failed tries a minute at most: " + ArsenalRules.freesUp(free, now: at)))
+        }
+        guard ServiceGrant.validName(name), let machine = serviceMachine else { return failed(Self.serviceDeniedLine) }
         let grant: ServiceGrant
         switch ServicePasses.check(store, name: name, pass: ask.pass, machine: machine, key: serviceKey) {
         case .none:
-            return said(Self.failed(.denied, Self.serviceDeniedLine))
+            return failed(Self.serviceDeniedLine)
         case .unapproved(let why):
             serviceIgnored(name, why)
-            return said(Self.failed(.denied, Self.serviceDeniedLine))
+            return failed(Self.serviceDeniedLine)
         case .sends(let found):
             grant = found
         }
-        if let refusal = serviceCaller(peer) { return said(Self.failed(.denied, refusal)) }
-        if let from = grant.from, !ServiceCaller.here.runs(from, pid: peer) { return said(Self.failed(.denied, Self.serviceFromLine(from))) }
+        if let refusal = serviceCaller(peer) { return failed(refusal) }
+        if let from = grant.from, !ServiceCaller.here.runs(from, pid: peer) { return failed(Self.serviceFromLine(from)) }
+        key = name
+        if let free = boxArsenal.serviceLimits.attempt(name, at: at) {
+            return said(Self.failed(.limit, "\(ServiceLimits.perMinute) messages a minute at most a service, \(ServiceLimits.machinePerMinute) for all: " + ArsenalRules.freesUp(free, now: at)))
+        }
         let text = ask.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text.utf8.count <= ArsenalRules.textMax else {
             return said(Self.failed(.invalid, "Say the message, \(ArsenalRules.textMax / 1024) KiB at most."))
         }
         if let refusal = Chat.arsenalRefusal(text) { return said(Self.failed(.refused, refusal.message)) }
+        if MessageSender.serviceLed(text) { return said(Self.failed(.refused, Chat.serviceLedRefusal.message)) }
         let target: HostChat
         switch serviceTarget(ask.chat) {
         case .failure(let refused): return said(refused.line)
@@ -171,7 +181,11 @@ extension HostDaemon {
     /// The owner devices connected now: an owner Mac's full link, a phone's (its link acts, never
     /// full) with its fingerprint key.
     var serviceApprovers: [LinkClient] {
-        provenClients.filter { client in (client.control == .full || client.isPhone) && (client.deviceId.map { serviceKey($0) != nil } ?? false) }
+        provenClients.filter { client in
+            guard client.control == .full || client.isPhone, let id = client.deviceId, let record = try? devices.book.record(id) else { return false }
+            // An owner Mac is asked before the box knows its approval key: its first Allow brings it.
+            return ServiceApproval.key(of: record) != nil || (record.kind == .mac && record.owner && !record.isPaused)
+        }
     }
 
     /// `kore-host allow <name> --service …` from `peer`: `--to` resolved to one chat, the card
@@ -187,6 +201,7 @@ extension HostDaemon {
             guard ServiceGrant.validFrom(from), let resolved = ServiceCaller.resolved(from) else {
                 return refuse(from.hasPrefix("/") ? "No program at \(from) on this box." : ServiceGrantError.badFrom.description)
             }
+            if let why = ServiceCaller.refusal(resolved) { return refuse(why) }
             request.from = resolved
         }
         let store = serviceGrants
@@ -238,6 +253,10 @@ extension HostDaemon {
         }
         var approval = pending.approval
         approval.by = by
+        if by == device, let refusal = serviceLearnKey(by, answer, approval: approval, signature: signature) {
+            HostJournal.audit("service refused", ["service": approval.name, "device": device?.uuidString.lowercased(), "reason": "approval key"])
+            return serviceAskEnded(answer.id, result: BoxToolResult(id: "", ok: false, code: AgentCode.denied.rawValue, text: refusal))
+        }
         guard by == device, let key = serviceKey(by), approval.verify(signature, key: key) else {
             HostJournal.audit("service refused", ["service": approval.name, "device": device?.uuidString.lowercased(), "reason": "signature"])
             return serviceAskEnded(answer.id, result: BoxToolResult(id: "", ok: false, code: AgentCode.denied.rawValue, text: "\(name)'s answer didn't check: nothing was allowed."))
@@ -253,6 +272,31 @@ extension HostDaemon {
         let line = "allowed service \(approval.name) on \(name): sends to \(grant.toLine)" + (approval.from.map { " from \($0)" } ?? "")
             + (pending.replaces ? " (a new pass: the old one no longer sends)" : "")
         serviceAskEnded(answer.id, result: BoxToolResult(id: "", ok: true, text: line))
+    }
+
+    /// An owner Mac's approval key, with its answer: learned once (the Mac's identity key in the
+    /// book vouching for it, and the approval signed by it), held after. Another key from the same
+    /// Mac is refused until the box's console forgets the one it holds. Nil: go on.
+    func serviceLearnKey(_ by: UUID, _ answer: ServiceWire.Answer, approval: ServiceApproval, signature: Data) -> String? {
+        guard let record = try? devices.book.record(by), record.kind == .mac, record.owner,
+            let offered = answer.approvalKey.flatMap({ Data(base64Encoded: $0) })
+        else { return nil }
+        if let held = record.approvalKey {
+            return held == offered ? nil : "This box holds another approval key for \(record.name): if that Mac's key changed, run kore-host devices forget-approval \(record.name) on the box, then allow again."
+        }
+        guard approval.verify(signature, key: offered), let proof = answer.keyProof.flatMap({ Data(base64Encoded: $0) }),
+            IdentityProof.verify(proof, over: ServiceApproval.keyDigest(device: by, key: offered), key: record.identityKey)
+        else { return "\(record.name)'s answer didn't check: nothing was allowed." }
+        do {
+            _ = try devices.book.update { devices in
+                guard let at = devices.firstIndex(where: { $0.id == by }) else { throw TrustError.unknownDevice }
+                devices[at].approvalKey = offered
+            }
+        } catch {
+            return "\(record.name)'s approval key couldn't be kept: \(error)."
+        }
+        HostJournal.audit("service approval key", ["device": by.uuidString.lowercased(), "how": "learned"])
+        return nil
     }
 
     /// The ask answered, timed out or its `kore-host allow` gone: the devices still showing the

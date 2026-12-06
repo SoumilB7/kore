@@ -3,8 +3,10 @@ import src
 
 /// This Mac's services (`kore allow <name> --service`), in Arsenal's popup: one "Services" row,
 /// each service inside with where it sends, from what and Revoke. One quiet cue: a service made
-/// or replaced since the popup last showed it says "new" there once. A file Kore didn't make
-/// (no owner's approval) is listed as ignored. KoreLink fills `list` and `revoke`.
+/// or replaced since the popup last showed it says "new" there once, and one whose file went
+/// without Kore's Revoke (deleted by another program, or `kore revoke`) says "removed" once. A
+/// file Kore didn't make (no owner's approval) is listed as ignored. KoreLink fills `list` and
+/// `revoke`.
 @MainActor
 package enum ArsenalServices {
     package struct Row: Equatable, Sendable {
@@ -36,12 +38,27 @@ package enum ArsenalServices {
         defaults.set(Dictionary(rows.map { ($0.name, $0.created) }, uniquingKeysWith: { a, _ in a }), forKey: seenKey)
     }
 
-    /// The popup's rows: nothing while there's no service.
+    /// Names the popup showed that are gone now, not by its own Revoke.
+    package static func removed(_ rows: [Row]) -> [String] {
+        let seen = defaults.dictionary(forKey: seenKey) as? [String: Int] ?? [:]
+        return seen.keys.filter { name in !rows.contains { $0.name == name } }.sorted()
+    }
+
+    /// Revoked here: no cue for it.
+    package static func forget(_ name: String) {
+        var seen = defaults.dictionary(forKey: seenKey) as? [String: Int] ?? [:]
+        seen[name] = nil
+        defaults.set(seen, forKey: seenKey)
+    }
+
+    /// The popup's rows: nothing while there's no service and none went.
     static func items() -> [OptionItem] {
         let rows = list()
-        guard !rows.isEmpty else { return [] }
+        let removed = removed(rows)
+        guard !rows.isEmpty || !removed.isEmpty else { return [] }
         let fresh = fresh(rows)
         markSeen(rows)
+        for name in removed { UILog.event("service-removed", ["service": name, "how": "outside"]) }
         let children = rows.map { row -> OptionItem in
             var inner: [OptionItem] = [.fact("Sends to", row.to)]
             inner.append(.fact("From", row.from ?? "any program"))
@@ -50,6 +67,8 @@ package enum ArsenalServices {
             let note = row.allowed == false ? "ignored" : fresh.contains(row.name) ? "new" : nil
             return OptionItem(row.name, glyph: "gearshape", key: note, children: inner)
         }
-        return [.rule, OptionItem("Services", key: fresh.isEmpty ? "\(rows.count)" : "\(fresh.count) new", children: children)]
+        let gone = removed.map { OptionItem.fact($0, "removed outside Kore", glyph: "gearshape") }
+        let key = !removed.isEmpty ? "\(removed.count) removed" : fresh.isEmpty ? "\(rows.count)" : "\(fresh.count) new"
+        return [.rule, OptionItem("Services", key: key, children: children + gone)]
     }
 }

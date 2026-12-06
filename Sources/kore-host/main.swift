@@ -29,7 +29,7 @@ let usage = """
            kore-host upgrade [--want <version>] [--grant <name>] [--relogin]
            kore-host tailnet [--within <seconds>] [--until-in]
            kore-host net on|off
-           kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes]]   (a code: "0009 a0e9", or "0009")
+           kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes] | forget-approval <code|name>]   (a code: "0009 a0e9", or "0009")
            kore-host status
            kore-host attach --as <name> [--proto 2]
            kore-host allow <name> [--control watch|act|full] | allow <name> --service [--to <chat id>] [--from <program>]
@@ -311,6 +311,14 @@ case "devices":
             // A Mac that isn't an owner reads and asks here, never runs (LS3-10).
             let can = record.kind == .mac && !record.owner ? "read+ask, not an owner" : record.abilities.names.joined(separator: "+") + (record.owner ? ", owner" : "")
             print("allowed \(record.name) (\(record.kind.rawValue), \(can))")
+        } catch { fail("kore-host: \(error)") }
+    case "forget-approval":
+        // An owner Mac's service-approval key, forgotten: its next Allow teaches the new one.
+        guard arguments.count >= 3 else { fail(usage) }
+        do {
+            let record = try store.forgetApproval(arguments[2...].joined(separator: " "))
+            HostJournal.audit("service approval key", ["device": record.id.uuidString.lowercased(), "how": "forgotten"])
+            print("forgot \(record.name)'s approval key: its next Allow sets it again; services it allowed with the old one stop")
         } catch { fail("kore-host: \(error)") }
     case "remove":
         guard arguments.count >= 3 else { fail(usage) }

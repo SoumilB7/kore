@@ -142,12 +142,21 @@ package struct MessageSender: Codable, Equatable, Sendable {
     /// A service's message as its chat's CLI reads it.
     package static func serviceText(_ name: String, _ text: String) -> String { serviceLead + name + ": " + text }
 
-    /// Whether a message starts with a service's lead (`serviceText`), whatever its case and any
-    /// invisible characters before it: only a service's own messages may, so no one else's reads
-    /// to the model as a service's. Its tag comes only from the chat's record by the message's id.
+    /// Whether a line of a message starts as a service's does ("From service <name>: ", any case,
+    /// any invisible characters before it): only a service's own lead may, so nothing else reads
+    /// to the model as a service's, wherever in the message, behind a helper's rule or not. Words
+    /// that only begin so ("From service logs, …") are no lead. Its tag comes only from the
+    /// chat's record by the message's id.
     package static func serviceLed(_ text: String) -> Bool {
-        let shown = String(String.UnicodeScalarView(text.unicodeScalars.drop { $0.properties.isWhitespace || $0.properties.generalCategory == .format }))
-        return shown.prefix(serviceLead.count).caseInsensitiveCompare(serviceLead) == .orderedSame
+        text.split(whereSeparator: \.isNewline).contains { line in
+            let shown = Substring(String(String.UnicodeScalarView(line.unicodeScalars.drop { $0.properties.isWhitespace || $0.properties.generalCategory == .format })))
+            guard shown.prefix(serviceLead.count).caseInsensitiveCompare(serviceLead) == .orderedSame else { return false }
+            let rest = shown.dropFirst(serviceLead.count)
+            guard let colon = rest.firstIndex(of: ":") else { return false }
+            let name = rest[..<colon]
+            return (1...64).contains(name.count)
+                && name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
+        }
     }
 
     /// The chips a Kore message shows: a wake's reports, or the one report it is.

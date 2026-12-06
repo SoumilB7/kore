@@ -134,19 +134,41 @@ package struct ServiceGrantStore: Sendable {
     /// How many there are.
     package var count: Int { names().count }
 
-    /// Kept, replacing one of the same name: only once its approval is in.
+    /// Kept, replacing one of the same name: only once its approval is in. The pass it replaces
+    /// is revoked for good (`revoked`).
     package func save(_ grant: ServiceGrant) throws {
         guard ServiceGrant.validName(grant.name) else { throw ServiceGrantError.badName }
+        if let old = load(grant.name), old.passHash != grant.passHash { try tombstone(old.passHash) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try store(encoder.encode(grant), to: file(grant.name))
     }
 
-    /// Whether there was one.
+    /// Whether there was one. Its pass is revoked for good first (`revoked`): a copy of the file
+    /// put back sends nothing.
     @discardableResult
     package func revoke(_ name: String) -> Bool {
         guard ServiceGrant.validName(name) else { return false }
+        if let grant = load(name) { try? tombstone(grant.passHash) }
         return (try? FileManager.default.removeItem(at: file(name))) != nil
+    }
+
+    /// The passes revoked or replaced here, by their hash (`.revoked`, 0600): checked at every
+    /// send. The newest `revokedMost` are kept.
+    package func revoked() -> Set<String> {
+        guard let data = try? Data(contentsOf: revokedFile), let hashes = try? JSONDecoder().decode([String].self, from: data) else { return [] }
+        return Set(hashes)
+    }
+
+    package static let revokedMost = 1024
+    private var revokedFile: URL { folder.appendingPathComponent(".revoked") }
+
+    private func tombstone(_ hash: String) throws {
+        guard !hash.isEmpty else { return }
+        var hashes = (try? Data(contentsOf: revokedFile)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        guard !hashes.contains(hash) else { return }
+        hashes.append(hash)
+        try store(JSONEncoder().encode(Array(hashes.suffix(Self.revokedMost))), to: revokedFile)
     }
 
     /// 32 random bytes as hex.

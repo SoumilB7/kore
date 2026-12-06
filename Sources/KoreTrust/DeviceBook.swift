@@ -197,7 +197,12 @@ package struct DeviceBook: Sendable {
             guard Set(devices.map(\.id)).count == devices.count else { throw TrustError.invalidRecord("duplicate id") }
             // Records the set's Macs didn't issue stay out: a Mac gone takes what it issued.
             let macs = Set(devices.filter { $0.kind == .mac }.map(\.id))
-            let kept = devices.filter { $0.issuedBy.map(macs.contains) ?? true }
+            // An owner Mac's approval key is the box's own word of it (`approvalKey`): a set never clears it.
+            let kept = devices.filter { $0.issuedBy.map(macs.contains) ?? true }.map { record in
+                var record = record
+                if record.approvalKey == nil { record.approvalKey = book.devices.first { $0.id == record.id }?.approvalKey }
+                return record
+            }
             let next = Contents(rev: rev, devices: kept)
             try write(next, over: book)
             if let now { try vouch(issuer.device, rev: 0, at: now) }

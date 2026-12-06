@@ -431,14 +431,22 @@ one, on an owner device.
   shows an Allow card on each of your Macs (and phones) linked to it over KoreNet, and waits up to
   100 s. Only Allow makes it, or gives an existing one a new pass; the old pass stops then. With
   none of your devices connected it says so and makes nothing.
-- What you allowed is signed by the device you allowed it on (a Mac's identity key, a phone's
-  fingerprint key) and kept with the pass in `grants/services/<name>.json` (0600), apart from the
+- What you allowed is signed by the device you allowed it on, with a key that needs you there
+  for each signature: a Mac's service-approval key (a Secure Enclave key that asks for Touch ID
+  or the Mac's password after Allow), a phone's fingerprint key. Never a Mac's identity key. The
+  box learns a Mac's approval key with that Mac's first Allow, vouched for by the identity key it
+  holds for the Mac, and keeps it; `kore-host devices forget-approval <Mac>` forgets it (a Mac
+  set up again), after which that Mac's earlier approvals stop.
+- The approval is kept with the pass in `grants/services/<name>.json` (0600), apart from the
   link's grants. At every send the box checks the signature against its device book, and that it
   was made for this box. A file without a good signature is ignored and journaled once
-  (`audit service ignored`), whoever wrote it.
+  (`audit service ignored`), whoever wrote it. A pass revoked or replaced here is listed by its
+  hash (`grants/services/.revoked`), so a copy of its file put back sends nothing.
 - `--to` is resolved to one chat when you allow it and matched exactly after. `--from` keeps it
-  to one program: a full path (the sender or a process above it must run that executable), or a
-  systemd unit (`slack-watch.service`: the sender must run in that unit's cgroup).
+  to one program: a full path (the process that runs `kore-host kore send` must be that
+  executable; not a shell, an interpreter or a launcher, which run anything), or a systemd unit
+  (`slack-watch.service`: the sender must run in that unit's own cgroup under your user manager).
+  Without `--from`, the card says so: any program running as you can use the pass.
 - The service sends with `kore-host kore send --as <name> <chat id> "message" [--now]`, which
   reads the pass from that file and asks the daemon on `agent.sock`. Nothing else goes over
   the network: the box answers it itself, whether or not a Mac is connected.
@@ -450,16 +458,18 @@ one, on an owner device.
   and its name) from the chat's record of who sent each message, kept on the box and carried to
   the Mac and the phone; never from the text. Another sender's message that starts "From
   service" is refused.
-- Every attempt counts, refused or not: 10 a minute per service, 30 for all of them together;
-  32 services at most. A sender whose parent processes can't be read, or one under a chat's CLI,
+- Each send counts once, sent or refused: 10 a minute per service, 30 for all of them together;
+  32 services at most. A try without a good pass counts against the process that tried (10 a
+  minute), never against a service. A sender whose parent processes can't be read, or one under a chat's CLI,
   is refused. A Mac's services send only into the Mac's own chats.
 - `kore-host revoke <name>` ends it at its next send, from the box's console; `kore-host grants`
   lists it, with the device that allowed it or "ignored". Each send is one journal line
   (`service send`, with the service, the chat, the result and the size); a burst of refusals is
   one line a minute, with how many more.
 - What this doesn't stop: a program of your user on the box can read a pass and send with it,
-  unless `--from` names the program; and a program running that same executable (any script,
-  when the program is an interpreter), or moving itself into the unit's cgroup, still can.
+  unless `--from` names the program; and one running that same executable, injecting code into
+  it, or moving itself into the unit's cgroup, still can. A program of your user can also delete
+  the list of revoked passes, or a pass (the Mac's Services list says "removed" when one goes).
 
 ## Uninstalling
 

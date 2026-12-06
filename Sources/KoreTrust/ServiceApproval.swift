@@ -63,16 +63,29 @@ package struct ServiceApproval: Codable, Equatable, Sendable {
         SHA256.hash(data: Data(pass.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The key an owner device signs approvals with: an owner Mac's identity key, a phone's
-    /// fingerprint key (each signature needs the owner's finger there). Nil for any other device,
-    /// a paused one, or a phone without its fingerprint key.
+    /// The key an owner device signs approvals with, each signature needing the owner there: an
+    /// owner Mac's approval key (Touch ID or its password), a phone's fingerprint key. Never an
+    /// identity key. Nil for any other device, a paused one, or one without that key yet.
     package static func key(of record: DeviceRecord) -> Data? {
         guard !record.isPaused else { return nil }
         switch record.kind {
-        case .mac: return record.owner ? record.identityKey : nil
+        case .mac: return record.owner ? record.approvalKey : nil
         case .phone: return record.issuedBy == nil ? nil : record.raiseKey
         default: return nil
         }
+    }
+
+    package static let keyLabel = "kore.service-approval-key.v1"
+
+    /// What a Mac's identity key signs to give a box its approval key: the label, the Mac's id
+    /// and the key, length-prefixed, hashed once.
+    package static func keyDigest(device: UUID, key: Data) -> Data {
+        var bytes = Data(keyLabel.utf8)
+        bytes.append(withUnsafeBytes(of: device.uuid) { Data($0) })
+        var n = UInt32(key.count).bigEndian
+        withUnsafeBytes(of: &n) { bytes.append(contentsOf: $0) }
+        bytes.append(key)
+        return Data(SHA256.hash(data: bytes))
     }
 
     /// Whether `signature` (DER) is `key`'s over this approval.
@@ -108,9 +121,14 @@ package enum ServiceWire {
         package var by: UUID?
         /// DER, base64.
         package var signature: String?
+        /// A Mac's: its approval key (SPKI DER, base64), and its identity key's signature over
+        /// `keyDigest` (base64), for a box that doesn't hold it yet.
+        package var approvalKey: String?
+        package var keyProof: String?
 
-        package init(id: String, by: UUID?, signature: Data?) {
+        package init(id: String, by: UUID?, signature: Data?, approvalKey: Data? = nil, keyProof: Data? = nil) {
             (self.id, self.by, self.signature) = (id, by, signature?.base64EncodedString())
+            (self.approvalKey, self.keyProof) = (approvalKey?.base64EncodedString(), keyProof?.base64EncodedString())
         }
     }
 }

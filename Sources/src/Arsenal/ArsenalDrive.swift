@@ -69,7 +69,8 @@ extension Chat {
     ) -> Result<String, ArsenalRefusal> {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let refusal = Self.arsenalRefusal(text) { return .failure(refusal) }
-        if sender?.isService != true, MessageSender.serviceLed(text) { return .failure(Self.serviceLedRefusal) }
+        // A service's own lead is its one; anything after it, and anyone else's text, has none.
+        if MessageSender.serviceLed(sender?.isService == true ? MessageSender.shownText(text, sender: sender) : text) { return .failure(Self.serviceLedRefusal) }
         if Self.arsenalLead(text) == "/" {
             text = String(String.UnicodeScalarView(text.unicodeScalars.drop { $0 != "/" }))
             if case .failure(let refusal) = arsenalCommand(text) { return .failure(refusal) }

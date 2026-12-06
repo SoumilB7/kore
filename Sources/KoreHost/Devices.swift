@@ -339,6 +339,27 @@ package struct DeviceStore: Sendable {
         return .pending(entry)
     }
 
+    /// `devices forget-approval <code|name>`: the box forgets an owner Mac's service-approval key,
+    /// so its next Allow teaches it the new one (a Mac set up again). Its services allowed with
+    /// the old key stop.
+    package func forgetApproval(_ which: String) throws -> DeviceRecord {
+        let digits = DeviceRecord.codePrefix(which)
+        let id = UUID(uuidString: which)
+        let records = all().filter { r in
+            guard r.kind == .mac else { return false }
+            if let id { return r.id == id }
+            if let digits, r.id.uuidString.lowercased().hasPrefix(digits) { return true }
+            return r.name == which
+        }
+        if records.count > 1 { throw StoreError.ambiguous(which, records.map { Self.line($0.id, $0.name) }) }
+        guard let record = records.first else { throw StoreError.noSuch(which) }
+        _ = try book.update { devices in
+            guard let at = devices.firstIndex(where: { $0.id == record.id }) else { throw TrustError.unknownDevice }
+            devices[at].approvalKey = nil
+        }
+        return record
+    }
+
     /// `devices.set{rev, records}` from a proven owner Mac: the book becomes the set (records whose
     /// issuing Mac isn't in it dropped), pending entries now allowed leave the list.
     @discardableResult

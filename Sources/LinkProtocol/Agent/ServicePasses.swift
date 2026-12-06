@@ -20,6 +20,8 @@ package enum ServicePasses {
     package static func check(_ store: ServiceGrantStore, name: String, pass: String, machine: UUID, key: (UUID) -> Data?) -> Checked {
         guard let grant = store.load(name) else { return store.names().contains(name) ? .unapproved("unreadable") : .none }
         if let why = unapproved(grant, machine: machine, key: key) { return .unapproved(why) }
+        // Revoked or replaced here once: a copy put back sends nothing.
+        if store.revoked().contains(grant.passHash) { return .unapproved("revoked") }
         guard !pass.isEmpty, ServiceGrant.same(ServiceApproval.hash(pass), grant.passHash) else { return .none }
         return .sends(grant)
     }
@@ -44,11 +46,14 @@ package enum ServicePasses {
         return (approval, pass)
     }
 
+    /// A pass with no `--from`, said plainly on the card.
+    package static let anyProgramLine = "Any program running as you can use this pass"
+
     /// The card's lines: where it sends and from what.
     package static func cardNote(_ approval: ServiceApproval, toTitle: String?, machineName: String, replaces: Bool) -> String {
         let to = approval.to.map { id in toTitle.map { "\u{201C}\($0)\u{201D}" } ?? "chat \(ShortID.of(id))" } ?? "any chat"
-        let from = approval.from.map { " from \($0)" } ?? " from any program"
-        return "Sends messages into \(to) on \(machineName)\(from), as any chat may. "
+        let from = approval.from.map { " from \($0)" } ?? ""
+        return "Sends messages into \(to) on \(machineName)\(from), as any chat may. " + (approval.from == nil ? anyProgramLine + ". " : "")
             + (replaces ? "It replaces the service of that name: its old pass stops." : "Revoke it there any time.")
     }
 }
@@ -71,8 +76,11 @@ extension ServiceGrant {
     }
 }
 
-/// A machine's services' limits, the same on a Mac and a box. Every attempt counts, refused or
-/// not (a wrong pass, a name with no grant): a program can't try without end.
+/// A machine's services' limits, the same on a Mac and a box. A service's every send counts once,
+/// sent or refused, against its own minute and the machine's; a try with no good pass (a wrong
+/// one, a name with no grant, a caller that isn't the service's program) counts against the
+/// process that tried, never against a service or the machine: a program can't try without end,
+/// nor spend a real service's minute.
 package struct ServiceLimits: Sendable {
     /// Each service's messages a minute, as a chat's (`ArsenalRules.sendsPerMinute`).
     package static let perMinute = ArsenalRules.sendsPerMinute
@@ -82,18 +90,33 @@ package struct ServiceLimits: Sendable {
     package static let opensPerMinute = 2
     /// Services a machine keeps at most.
     package static let most = 32
+    /// Failed tries a minute from one process.
+    package static let failuresPerMinute = 10
     /// A burst of refusals is one journal line, then one a minute with how many more.
     package static let refusalQuiet: TimeInterval = 60
 
     private var each: [String: RateLimiter] = [:]
+    private var failures: [Int32: RateLimiter] = [:]
     private var all = RateLimiter(limit: machinePerMinute, per: 60)
     private var opens: [String: RateLimiter] = [:]
     private var refused: [String: (since: Date, more: Int)] = [:]
 
     package init() {}
 
-    /// One attempt by `key` (a service's name, or "?" for a name no file has): when the next
-    /// frees up if there's no room (nothing taken), nil once it's taken.
+    /// Whether `caller` may try now: when its next try frees up, if it failed too often.
+    package func blocked(_ caller: Int32, at now: Date) -> Date? { failures[caller]?.nextFree(at: now) }
+
+    /// A failed try by `caller`.
+    package mutating func failed(_ caller: Int32, at now: Date) {
+        var mine = failures[caller] ?? RateLimiter(limit: Self.failuresPerMinute, per: 60)
+        _ = mine.take(at: now)
+        // Bounded: processes come and go; a full table starts again.
+        if failures[caller] == nil, failures.count >= 256 { failures = [:] }
+        failures[caller] = mine
+    }
+
+    /// One send by the service `key`, its pass good: when the next frees up if there's no room
+    /// (nothing taken), nil once it's taken.
     package mutating func attempt(_ key: String, at now: Date) -> Date? {
         var mine = each[key] ?? RateLimiter(limit: Self.perMinute, per: 60)
         if let free = [mine.nextFree(at: now), all.nextFree(at: now)].compactMap({ $0 }).max() { return free }
@@ -112,16 +135,16 @@ package struct ServiceLimits: Sendable {
         return nil
     }
 
-    /// A refusal for `key`: the number left out of the journal since its last line, when this
-    /// one should be written; nil inside a burst (counted).
+    /// A refusal for `key` (a service's name, or a process's `pid:<n>`): the number left out of the
+    /// journal since its last line, when this one should be written; nil inside a burst (counted).
     package mutating func refusal(_ key: String, at now: Date) -> Int? {
         if let last = refused[key], now.timeIntervalSince(last.since) < Self.refusalQuiet {
             refused[key] = (last.since, last.more + 1)
             return nil
         }
         let more = refused[key]?.more ?? 0
-        // Bounded: names no file has share one key, so this holds a machine's services and "?".
-        if refused.count > Self.most * 2 { refused = [:] }
+        // Bounded.
+        if refused.count > 256 { refused = [:] }
         refused[key] = (now, 0)
         return more
     }
