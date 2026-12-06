@@ -6,6 +6,7 @@ import Glibc
 #elseif canImport(Musl)
 import Musl
 #endif
+import AgentTools
 import KoreCore
 import KoreHost
 import KoreNet
@@ -31,6 +32,9 @@ let usage = """
            kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes]]   (a code: "0009 a0e9", or "0009")
            kore-host status
            kore-host attach --as <name> [--proto 2]
+           kore-host allow <name> [--control watch|act|full] | allow <name> --service [--to <chat id>]
+           kore-host revoke <name>
+           kore-host grants
            kore-host mcp
            kore-host kore <command>     (Kore's chat commands for a box chat: kore help)
            kore-host install-service
@@ -56,6 +60,8 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 if URL(fileURLWithPath: CommandLine.arguments.first ?? "").lastPathComponent == "kore" { exit(HostCommand.run(arguments)) }
 let paths = HostPaths()
 let grants = GrantStore(paths.grants)
+/// Run in a box chat's shell, where its `kore` finds the chat: services and grants are the owner's.
+let inChat = ProcessInfo.processInfo.environment[KoreReach.chatVariable] != nil
 let home = HostPaths.home()
 var keep: [Any] = []
 
@@ -160,8 +166,15 @@ case "run":
     }
     keep.append(host)
     dispatchMain()
+case "allow" where arguments.contains("--service"):
+    // A service on this box (a watcher, a cron job): messages into chats, nothing else.
+    exit(ServiceCommands.allow(
+        Array(arguments.dropFirst()), ServiceGrantStore(grants: paths.grants), inChat: inChat, taken: { grants.load($0) != nil }, sendWith: "kore-host kore"))
 case "allow":
     guard arguments.count >= 2 else { fail(usage) }
+    guard ServiceGrantStore(grants: paths.grants).load(arguments[1]) == nil else {
+        fail("A service grant is named \(arguments[1]): pick another name, or kore-host revoke \(arguments[1]) first.")
+    }
     var control = GrantControl.act
     if let at = arguments.firstIndex(of: "--control") {
         guard at + 1 < arguments.count, let picked = GrantControl(rawValue: arguments[at + 1]) else { fail("--control is watch, act or full") }
@@ -178,11 +191,13 @@ case "allow":
     } catch { fail("\(error)") }
 case "revoke":
     guard arguments.count >= 2 else { fail(usage) }
-    guard grants.revoke(arguments[1]) else { fail("no grant named \(arguments[1])") }
-    // The daemon reads the grant again on each command: a live connection ends at its next one.
-    print("revoked \(arguments[1])")
+    // A link grant or a service's: a name is only ever one of them.
+    // The daemon reads the grant again on each command (a service's, each send): a live
+    // connection ends at its next one.
+    exit(ServiceCommands.revoke(arguments[1], ServiceGrantStore(grants: paths.grants), inChat: inChat, other: { grants.revoke($0) }))
 case "grants":
     for grant in grants.all() { print("\(grant.name)\t\(grant.control.rawValue)") }
+    for line in ServiceCommands.lines(ServiceGrantStore(grants: paths.grants)) { print(line) }
 case "status":
     for line in HostStatus.lines(paths: paths, home: home.path, tailnet: { HostStatus.tailnet(paths) }) { print(line) }
 case "join":

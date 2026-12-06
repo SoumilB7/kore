@@ -28,6 +28,8 @@ extension Workspace {
     /// window: found by its key, else (a report Kore kept no record of) by its short id or name.
     @discardableResult
     package static func showSender(_ sender: MessageSender) -> Bool {
+        // A service has no tab.
+        guard !sender.isService else { return false }
         let windows = openWindows()
         let chats = windows.flatMap { window in window.tabs.compactMap { $0.agent == nil ? $0.chat : nil }.map { (window, $0) } }
                 guard let (window, chat) = chats.first(where: { $0.1.arsenalSenderKey == sender.key || $0.1.id.uuidString == sender.key })

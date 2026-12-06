@@ -76,6 +76,9 @@ package final class AgentChannel {
         /// Set by its hello: the chat it runs in, or nil for an external caller.
         var named = false
         var chat: String?
+        /// A service's grant (`kore allow <name> --service`): it sends, nothing else.
+        var service: String?
+        var servicePass = ""
         var follows: [String: Follow] = [:]
         /// `chat.wait`s, by the chat waited on.
         var waits: [String: Wait] = [:]
@@ -120,8 +123,8 @@ package final class AgentChannel {
             if let connection { connection.finish(after: last) } else { answer?(last) }
         }
 
-        var key: String { chat.map { "chat:" + $0 } ?? "external" }
-        var callerClass: String { chat == nil ? "external" : "chat" }
+        var key: String { service.map { "service:" + $0 } ?? chat.map { "chat:" + $0 } ?? "external" }
+        var callerClass: String { service != nil ? "service" : chat == nil ? "external" : "chat" }
     }
 
     // MARK: Opening and closing
@@ -334,7 +337,7 @@ package final class AgentChannel {
         if !client.follows.isEmpty || !client.waits.isEmpty { followsChanged() }
     }
 
-    private func refuse(_ client: Client, _ code: AgentCode, _ message: String) {
+    func refuse(_ client: Client, _ code: AgentCode, _ message: String) {
         clients[client.token] = nil
         client.finish(after: Self.encode(AgentBye(code: code, message: message)))
         log("agent-refused", client, ["caller": client.callerClass, "chat": client.chat, "code": code.rawValue])
@@ -396,6 +399,11 @@ package final class AgentChannel {
         guard message.type == "hello" else { return refuse(client, .invalid, "Say hello first.") }
         guard message.proto == AgentProto.version else { return refuse(client, .version, "Kore speaks agent protocol \(AgentProto.version).") }
         let verdict = AgentCaller.verdict(ancestors: client.peer?.ancestors ?? [], pass: message.pass, clis: AgentPasses.shared.pids())
+        if let service = message.service {
+            // Its pass is the service's, not a chat's: under no chat's CLI is what counts.
+            let outside = AgentCaller.verdict(ancestors: client.peer?.ancestors ?? [], pass: nil, clis: AgentPasses.shared.pids())
+            return serviceHello(service, pass: message.pass, verdict: outside, client)
+        }
         switch verdict {
         case .mismatch:
             return refuse(client, .mismatch, "This caller's pass doesn't match the chat it runs in.")
@@ -431,6 +439,7 @@ package final class AgentChannel {
 
     private func command(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) {
         lastResult = "ok"
+        if client.service != nil { return serviceCommand(id, name, args, client) }
         var target: String?
         // A chat at Off: its own reminder only; a reminder's command on another chat is refused as
         // Off, the connection kept; anything else as before the welcome, and the connection closed.

@@ -2,6 +2,15 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- Services on a box: `kore-host allow <name> --service [--to <chat id>]` lets a process that
+  isn't a chat (a watcher, a cron job) send messages into the box's chats with
+  `kore-host kore send --as <name> <chat id> "message"`, with no chat in the middle. It sends
+  and nothing else, opens a closed chat first, is limited to 10 a minute, works on the box's own
+  socket only, and shows on the message as the service's tag. `revoke` ends it, `grants` lists it.
+
 ## [0.3.12] - 2026-12-04
 
 ### Added

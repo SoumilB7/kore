@@ -93,6 +93,7 @@ extension AgentChannel {
     /// The caller as the receiving chat names it: its title in quotes, and its short id, which
     /// no title can be or fake ("sent by you" can't be made).
     func callerName(_ client: Client) -> String {
+        if let service = client.service { return "service \(service)" }
         guard let chat = client.chat, let own = AgentReads.chatsByID()[chat] else { return "an agent" }
         let title = AgentReads.title(own.title).filter { !"“”\"\n\r".contains($0) }.prefix(60)
         return "“\(title)” · \(AgentReads.short(chat))"
@@ -100,6 +101,7 @@ extension AgentChannel {
 
     /// The caller as a message's sender (its tag in the receiving chat); nil outside Kore.
     func callerSender(_ client: Client) -> MessageSender? {
+        if let service = client.service { return .service(service) }
         guard let chat = client.chat, let own = AgentReads.chatsByID()[chat] else { return nil }
         var sender = own.asSender
         sender.name = Chat.senderName(AgentReads.title(own.title))

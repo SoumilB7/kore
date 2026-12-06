@@ -25,6 +25,8 @@ final class HostArsenal {
     var commands: [String: RateLimiter] = [:]
     var sends: [String: RateLimiter] = [:]
     var news: [String: RateLimiter] = [:]
+    /// Each service grant's sends (`serviceSent`), by its name.
+    var services: [String: RateLimiter] = [:]
     /// The chats each chat made, taken over or not: only its budget of open ones (`madeOpen`), as
     /// the Mac's channel keeps it. Who is whose helper is each chat's record (`ArsenalHelpers`).
     var made: [String: [String]] = [:]

@@ -63,6 +63,30 @@ package struct BoxToolAsk: Codable, Sendable, Equatable {
     }
 }
 
+/// On the box, a service (no chat: a watcher, a cron job) to the daemon (`agent.sock`): one
+/// message into a chat, with the name of its service grant and that grant's secret
+/// (`kore-host allow <name> --service`). Only this socket takes it, never the link: the box
+/// answers it itself, with a `BoxToolResult` (its `id` empty), and closes.
+package struct BoxServiceSend: Codable, Sendable, Equatable {
+    package static let type = "service.send"
+    package var t = BoxServiceSend.type
+    package var service: String
+    package var pass: String
+    /// The chat, by its id (full or short), never a title.
+    package var chat: String
+    package var text: String
+    /// "now" or "queue" (`SendWhen`); the queue when absent.
+    package var when: String?
+
+    package init(service: String, pass: String, chat: String, text: String, when: String? = nil) {
+        self.service = service
+        self.pass = pass
+        self.chat = chat
+        self.text = text
+        self.when = when
+    }
+}
+
 /// How long a call waits for the Mac is `AgentTools.answerWait` and the link's margin, as kore-host
 /// reckons it (`HostToolServer.wait`): the Mac's own callers wait as long, less the link.
 package enum BoxTools {

@@ -100,9 +100,14 @@ extension HostDaemon {
             })
     }
 
-    /// One call: from a process under a chat's own CLI (`callerChat`), to a connected Mac.
+    /// One call: from a process under a chat's own CLI (`callerChat`), to a connected Mac; or a
+    /// service's message, answered here (`serviceSent`).
     private func ask(_ data: Data, _ socket: HostSocket) {
         func reply(_ text: String) { socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, text: text))) }
+        if let send = try? JSONDecoder().decode(BoxServiceSend.self, from: data), send.t == BoxServiceSend.type {
+            _ = socket.send(BoxTools.encode(serviceSent(send, peer: socket.peerPid)))
+            return
+        }
         guard let ask = try? JSONDecoder().decode(BoxToolAsk.self, from: data), ask.t == BoxToolAsk.type else { return reply("Not a tool call.") }
         guard let hc = chat(ask.chatId), let live = hc.chat, callerChat(socket.peerPid, ask) == live.id.uuidString else {
             HostJournal.note("tool refused", ["reason": "caller", "pid": "\(socket.peerPid)"])

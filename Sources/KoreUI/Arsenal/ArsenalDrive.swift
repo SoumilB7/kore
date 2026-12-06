@@ -194,7 +194,9 @@ extension Workspace {
     /// Opened, its mode is capped as a new chat's is (no freer than the caller's), and its Arsenal
     /// stays off whatever it had: a tier is the user's to give it back. In a box's window it opens
     /// on the box, as that window's History does. `quiet`: the tab in front stays (`--silent`).
-    package func arsenalOpen(session: String, under caller: Chat, quiet: Bool = false) async -> Result<(chat: Chat, opened: Bool), ArsenalRefusal> {
+    /// `caller` nil: a service's (`kore send --as`), which the owner allowed: opened at its own
+    /// mode, as History opens it.
+    package func arsenalOpen(session: String, under caller: Chat?, quiet: Bool = false) async -> Result<(chat: Chat, opened: Bool), ArsenalRefusal> {
         let wanted = session.trimmingCharacters(in: .whitespaces).lowercased()
         func lookup() -> [SessionSummary] {
             let ids = Set(ShortID.matches(wanted, in: chats.map(\.id)))
@@ -216,16 +218,21 @@ extension Workspace {
             return .success((chat, false))
         }
         let provider = Registry.provider(for: summary.agent)
-        let rank = caller.arsenalRank
-        let cap = { (mode: String) in Chat.noFreer(mode, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed) }
+        let rank = caller?.arsenalRank
+        func cap(_ mode: String) -> Bool {
+            guard let rank else { return true }
+            return Chat.noFreer(mode, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed)
+        }
         // As a new chat's: Codex's Read only isn't in the menu, but a chat can be put in it here.
         let capped = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }.filter { cap($0.id) }
         guard !capped.isEmpty else {
-            return .failure(.init("Only you can open a \(provider.name) chat from this one: its lowest mode does more on its own than \(caller.controls.activeMode.label)."))
+            let callerMode: String = caller?.controls.activeMode.label ?? ""
+            return .failure(.init("Only you can open a \(provider.name) chat from this one: its lowest mode does more on its own than \(callerMode)."))
         }
         // No freer than the caller from its first start: its history may end higher, and its
         // replay never takes it there (`ModeCeilings`, here or on the box); the user's pick still can.
-        let ceiling = capped.map(\.level).max().map { max($0, 1) }
+        let highest: Int? = capped.map(\.level).max().map { max($0, 1) }
+        let ceiling: Int? = caller == nil ? nil : highest
         let chat: Chat
         if let box {
             // On the box, as its History opens it (a closed chat back on the box, or a session its CLI keeps).
@@ -244,7 +251,7 @@ extension Workspace {
         }
         chat.arsenalByAgent = true
         let opened = chat.arsenalRank
-        if !Chat.noFreer(opened.id, unreviewed: opened.unreviewed, than: rank.id, unreviewed: rank.unreviewed), let mode = capped.max(by: { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) }) {
+        if let rank, !Chat.noFreer(opened.id, unreviewed: opened.unreviewed, than: rank.id, unreviewed: rank.unreviewed), let mode = capped.max(by: { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) }) {
             chat.setMode(mode.id, remember: false, raises: false)
         }
         return .success((chat, true))

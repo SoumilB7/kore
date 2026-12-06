@@ -100,7 +100,7 @@ package struct MessageSender: Codable, Equatable, Sendable {
     }
 
     package func place(seenFrom viewer: String?) -> Place {
-        if device == viewer { return .same }
+        if device == viewer || isService { return .same }
         return device.map { .box($0) } ?? .mac
     }
 
@@ -125,6 +125,36 @@ package struct MessageSender: Codable, Equatable, Sendable {
         MessageSender(kind: .report, key: "kore", name: "Kore", short: "kore", at: at, reports: reports)
     }
 
+    /// A service on a box (`kore-host allow <name> --service`), sending with no chat in the
+    /// middle. Its messages reach the CLI as "From service <name>: …" (`serviceText`), and that
+    /// lead is its sender wherever the transcript is read: a Mac that wasn't linked then, a replay,
+    /// a phone. Always on the chat's own device: a service sends only on its own box.
+    package static func service(_ name: String, at: Date = Date()) -> MessageSender {
+        MessageSender(kind: .chat, key: serviceKey + name, name: name, short: "service", at: at)
+    }
+
+    static let serviceKey = "service:"
+    static let serviceLead = "From service "
+
+    package var isService: Bool { kind == .chat && key.hasPrefix(Self.serviceKey) }
+
+    /// A service's message as its chat's CLI reads it.
+    package static func serviceText(_ name: String, _ text: String) -> String { serviceLead + name + ": " + text }
+
+    /// The service a message's text says sent it (`serviceText`), when its name is a grant's
+    /// (letters, digits and ._-, up to 64) and there's a message after it.
+    package static func service(in text: String, at: Date = Date()) -> MessageSender? {
+        guard text.hasPrefix(serviceLead) else { return nil }
+        let rest = text.dropFirst(serviceLead.count)
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        let name = rest[..<colon]
+        let body = rest[colon...].dropFirst()
+        guard (1...64).contains(name.count), name.first != ".", body.first == " ", !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            name.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) })
+        else { return nil }
+        return service(String(name), at: at)
+    }
+
     /// The chips a Kore message shows: a wake's reports, or the one report it is.
     package var chips: [MessageSender] { kind == .report ? reports ?? [self] : [] }
 
@@ -134,6 +164,12 @@ package struct MessageSender: Codable, Equatable, Sendable {
     package static func shownText(_ text: String, sender: MessageSender?) -> String {
         let text = sender?.kind == .report ? text : HelperRule.shown(text)
         guard let sender, sender.kind == .chat, !sender.name.isEmpty else { return text }
+        if sender.isService {
+            let lead = serviceText(sender.name, "")
+            guard text.hasPrefix(lead) else { return text }
+            let body = text.dropFirst(lead.count)
+            return body.isEmpty ? text : String(body)
+        }
         var rest = Substring(text)
         guard rest.prefix(5).caseInsensitiveCompare("From ") == .orderedSame else { return text }
         rest = rest.dropFirst(5)

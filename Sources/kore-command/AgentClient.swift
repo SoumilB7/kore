@@ -42,8 +42,25 @@ final class AgentClient: AgentCalls {
         return me.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    /// Connects and says hello with the chat's pass, if this runs under one of Kore's chats.
-    init() throws(Failure) {
+    /// This Mac's services (`ServiceGrant`): `services/` beside the socket, as Kore.app keeps them.
+    static var services: ServiceGrantStore {
+        ServiceGrantStore(folder: URL(fileURLWithPath: socketPath).deletingLastPathComponent().appendingPathComponent("services", isDirectory: true))
+    }
+
+    /// Run in one of Kore's chats (its shell or its agent): it has the chat's pass.
+    static var inChat: Bool { !(ProcessInfo.processInfo.environment["KORE_AGENT_PASS"] ?? "").isEmpty }
+
+    /// Connects and says hello as the service `name`, with the pass its file holds.
+    convenience init(service name: String) throws(Failure) {
+        guard let grant = Self.services.load(name) else {
+            throw .refused(code: "denied", message: "No service named \(name) on this Mac: kore allow \(name) --service makes one.")
+        }
+        try self.init(service: grant)
+    }
+
+    /// Connects and says hello with the chat's pass, if this runs under one of Kore's chats; as
+    /// `service` with its pass.
+    init(service: ServiceGrant? = nil) throws(Failure) {
         fd = socket(AF_UNIX, SOCK_STREAM, 0)
         // Before connecting: once Kore has closed it, this can't be set.
         var on: Int32 = 1
@@ -77,7 +94,12 @@ final class AgentClient: AgentCalls {
             throw .closed
         }
         var hello: Object = ["type": "hello", "proto": 1, "client": "kore"]
-        if let pass = ProcessInfo.processInfo.environment["KORE_AGENT_PASS"], !pass.isEmpty { hello["pass"] = pass }
+        if let service {
+            hello["service"] = service.name
+            hello["pass"] = service.secret
+        } else if let pass = ProcessInfo.processInfo.environment["KORE_AGENT_PASS"], !pass.isEmpty {
+            hello["pass"] = pass
+        }
         do {
             try write(hello)
         } catch {
