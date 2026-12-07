@@ -528,10 +528,12 @@ package final class AgentChannel {
         case AgentCommand.read.name:
             guard let chat = resolve(args.chat, client, id) else { return nil }
             send(client, AgentResult(id: id, ok: true, data: AgentReads.rows(chat, last: args.last, before: args.before)))
+            readFromAfar(chat, client)
             return chat.id.uuidString
         case AgentCommand.follow.name:
             guard let chat = resolve(args.chat, client, id) else { return nil }
             follow(chat, id, args, client)
+            readFromAfar(chat, client)
             return chat.id.uuidString
         case AgentCommand.unfollow.name:
             guard let chat = resolve(args.chat, client, id) else { return nil }

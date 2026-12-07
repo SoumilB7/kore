@@ -42,10 +42,20 @@ extension AgentChannelTests {
             let connection: HostConnection
             let provider: ProviderDescriptor
             var macs: [Workspace] = []
+            /// The owner's cards (a close or archive across devices): an asker of the rig's own that
+            /// says no at once, never the real panel.
+            let asks = DeviceAsks()
+            private let keptAsks = AgentChannel.serviceAsks
 
             init(_ cli: String, boxFolder: String = "/home/me/Onfinance") throws {
                 _ = AgentChannelTests.reset()
                 AgentGrants.setEnabled(true)
+                asks.present = { _, answer in answer(false) }
+                asks.dismiss = {}
+                asks.schedule = { _, _ in {} }
+                let asks = asks
+                AgentChannel.serviceAsks = { asks }
+                DeviceCardPanel.refusedInTests = []
                 let alias = "kmp-\(UUID().uuidString.prefix(6))"
                 root = "/tmp/\(alias)"
                 connection = HostConnection(alias: alias, cache: HostCache(alias: alias, root: URL(fileURLWithPath: root + "-cache")))
@@ -139,6 +149,10 @@ extension AgentChannelTests {
             func chats(_ window: Workspace) -> [Chat] { window.tabs.compactMap(\.chat) }
 
             func finish() {
+                AgentChannel.serviceAsks = keptAsks
+                // No test reaches the real card.
+                #expect(DeviceCardPanel.refusedInTests.isEmpty, "a test reached the real device card: \(DeviceCardPanel.refusedInTests)")
+                DeviceCardPanel.refusedInTests = []
                 AgentGrants.stopAll()
                 ArsenalAsks.shared.reset()
                 Workspace.syncPair = { SyncPairs.pair(alias: $0, box: $1) }

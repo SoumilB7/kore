@@ -49,15 +49,21 @@ extension AgentChannel {
             return chatId
         }
         guard drivable(chat, client, id, takesAway: true) != nil else { return chatId }
-        guard let window = AgentReads.workspace(of: chat) else {
+        guard AgentReads.workspace(of: chat) != nil else {
             fail(client, id, .noWindow, "That chat has no window.")
             return chatId
         }
         let short = AgentReads.short(chatId)
-        switch window.arsenalClose(chat, closesWindow: windowRefusal(window, client) == nil) {
-        case .failure(let refusal): fail(client, id, .refused, refusal.message)
-        case .success(let said): send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+        let close: @MainActor () -> Void = { @MainActor [weak self, weak client, weak chat] in
+            guard let self, let client, let chat else { return }
+            guard let window = AgentReads.workspace(of: chat) else { return self.fail(client, id, .noWindow, "That chat has no window.") }
+            switch window.arsenalClose(chat, closesWindow: self.windowRefusal(window, client) == nil) {
+            case .failure(let refusal): self.fail(client, id, .refused, refusal.message)
+            case .success(let said): self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+            }
         }
+        // Another device's chat with its Arsenal off: the owner's card first.
+        if ownerFirst("close", chat, client, id, then: close) { close() }
         return chatId
     }
 
@@ -219,18 +225,23 @@ extension AgentChannel {
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: Chat.archiveAtEndLine, short: short)))
             return chatId
         }
-        let closes = windowRefusal(window, client) == nil
-        Task { @MainActor [weak self, weak client] in
-            let result = await window.arsenalArchive(chat, closesWindow: closes)
-            guard let self, let client, AgentChannel.current === self else { return }
-            switch result {
-            case .failure(let refusal):
-                self.fail(client, id, .refused, refusal.message)
-            case .success(let said):
-                own.arsenalKeepArchived(session.id)
-                self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+        let archive: @MainActor () -> Void = { @MainActor [weak self, weak client] in
+            guard let self, let client else { return }
+            let closes = self.windowRefusal(window, client) == nil
+            Task { @MainActor [weak self, weak client] in
+                let result = await window.arsenalArchive(chat, closesWindow: closes)
+                guard let self, let client, AgentChannel.current === self else { return }
+                switch result {
+                case .failure(let refusal):
+                    self.fail(client, id, .refused, refusal.message)
+                case .success(let said):
+                    own.arsenalKeepArchived(session.id)
+                    self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chatId, message: said, short: short)))
+                }
             }
         }
+        // Another device's chat with its Arsenal off: the owner's card first.
+        if ownerFirst("archive", chat, client, id, then: archive) { archive() }
         return chatId
     }
 

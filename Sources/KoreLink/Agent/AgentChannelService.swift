@@ -94,6 +94,16 @@ extension AgentChannel {
         return ServiceMe(device: me.device, signer: me.signer, approver: approver)
     }
 
+    /// The owner at this Mac, said by the approval key: its signature needs Touch ID or the Mac's
+    /// password (`EnclaveApprovalKey`), whoever asks. What it signs is thrown away, and is never an
+    /// approval's digest (a fixed prefix and a fresh id). No key (no Secure Enclave): nobody, as
+    /// approvals are refused then. Tests set `serviceApprover`.
+    static func ownerHere(_ reason: String) async -> Bool {
+        guard let approver = await serviceApprover() else { return false }
+        let message = Data("kore-arsenal-device-presence:\(UUID().uuidString)".utf8)
+        return (try? await Task.detached { try approver.sign(message, reason: reason) }.value) != nil
+    }
+
     /// Signs an approval with the approval key, off the main actor (the system asks the owner).
     static func approve(_ approval: ServiceApproval, with approver: any ServiceApprover) async throws -> Data {
         let digest = approval.digest

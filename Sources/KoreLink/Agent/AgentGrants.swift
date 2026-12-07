@@ -29,6 +29,8 @@ package enum AgentGrants {
             set(granted, chat: chat)
         }
         AgentTaps.stopAll = { stopAll() }
+        // A box chat's Device: the owner at this Mac, by the approval key's Touch ID.
+        Arsenal.shared.presence = { reason in await AgentChannel.ownerHere(reason) }
         AgentBoxCalls.install()
         AgentChannel.installServiceCards()
         Arsenal.shared.adopt(allowed: enabled)
@@ -42,7 +44,16 @@ package enum AgentGrants {
     /// whose card comes later. Tests and storylines set it.
     package private(set) static var external: AgentTier = .off
 
-    package static func tier(chat id: String) -> AgentTier { tiers[id] ?? .off }
+    package static func tier(chat id: String) -> AgentTier {
+        let tier = tiers[id] ?? .off
+        // A box chat's Device past its 24 hours is Window from that moment, whatever the timer
+        // (`Arsenal.checkLeases`) hasn't done yet.
+        if tier == .device, Arsenal.shared.deviceOver(chat: id) {
+            Task { @MainActor in Arsenal.shared.checkLeases() }
+            return .own
+        }
+        return tier
+    }
 
     package static func set(_ tier: AgentTier, chat id: String) {
         tiers[id] = tier == .off ? nil : tier

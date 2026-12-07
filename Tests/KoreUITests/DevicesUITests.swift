@@ -135,9 +135,11 @@ struct DevicesUITests {
         let sides = Sides(ScriptedNet(on: true, state: .installed, status: ScriptedNet.running))
         let devices = devices(sides)
         let waiting = PendingDevice(nodeKey: "k", device: UUID(), name: "Pixel 9", kind: .phone, identityKey: Data([1]), userId: 7, tags: [], fqdn: "pixel-9", login: "me", at: Date())
+        DeviceCardPanel.refusedInTests = []
         devices.ask(PendingRow(device: waiting, box: "mybox", at: "mybox"))
-        #expect(sides.phones.log == ["ask Pixel 9"] && DeviceCardPanel.isOpen)
-        DeviceCardPanel.close()
+        // Its card, asked of the panel: in a test, never on the screen, denied at once.
+        #expect(sides.phones.log.first == "ask Pixel 9" && DeviceCardPanel.refusedInTests == ["Pixel 9 wants to join"] && !DeviceCardPanel.isOpen, "\(sides.phones.log) \(DeviceCardPanel.refusedInTests)")
+        DeviceCardPanel.refusedInTests = []
     }
 
     @Test func aJoinRunsThroughItsRunner() {

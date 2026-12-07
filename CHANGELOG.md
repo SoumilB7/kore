@@ -27,6 +27,11 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   one its folder syncs with, and the answer says which; otherwise it's refused with the Mac's
   open windows, never put in the front window. Minimised windows are listed, marked so, and
   their chats reached like any.
+- A box chat gets Arsenal's Device tier only on the Mac, with Touch ID, and for 24 hours; then
+  it's back at Window, its tab and Arsenal's popup saying "Device ended · give again". A phone or
+  a move never gives it. Mac chats' Device is as before.
+- A chat whose Arsenal is off says so when another device's chat reads it (at most hourly), and
+  closing or archiving it from another device asks you on a card first.
 
 ## [0.3.12] - 2026-12-04
 

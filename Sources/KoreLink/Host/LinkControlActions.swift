@@ -93,7 +93,10 @@ enum LinkControlActions {
     static func setArsenal(_ id: String?, _ chat: Chat) -> Outcome {
         let tier = ArsenalTier(rawValue: id ?? "")
         guard id == "off" || tier?.built == true else { return .failed(.invalid, "Arsenal has no such tier.") }
-        guard Arsenal.shared.linkSet(tier, chat) else { return .failed(.busy, Arsenal.unavailable(chat) ?? "Arsenal can't be on here now.") }
+        guard Arsenal.shared.linkSet(tier, chat) else {
+            let why = tier.map { Arsenal.shared.needsPresence($0, chat) } == true ? Arsenal.deviceHereLine : Arsenal.unavailable(chat)
+            return .failed(.busy, why ?? "Arsenal can't be on here now.")
+        }
         return .done
     }
 

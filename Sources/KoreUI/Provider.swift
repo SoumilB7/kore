@@ -36,8 +36,18 @@ struct ChatLogo: View {
 
     var body: some View {
         let tier = chat.arsenal
-        ProviderLogo(provider: chat.provider, size: size, arsenal: tier)
+        // A box chat's Device ran out: one quiet dot in Device's blue, its tip saying so.
+        let logo = ProviderLogo(provider: chat.provider, size: size, arsenal: tier)
             .overlay { if ProviderLogo.tint(tier) != nil, let story { Color.clear.storyMark(story.part(.arsenal)) } }
+        if chat.services.onBox, Arsenal.shared.deviceEnded.contains(chat.id) {
+            logo
+                .overlay(alignment: .bottomTrailing) {
+                    Circle().fill(Theme.Arsenal.color(.device)).frame(width: Size.dot, height: Size.dot).offset(x: Size.chipBadge.width, y: -Size.chipBadge.height)
+                }
+                .tip(Arsenal.deviceEndedLine)
+        } else {
+            logo
+        }
     }
 }
 

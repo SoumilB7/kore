@@ -18,7 +18,23 @@ package final class Arsenal {
     package private(set) var allowed = false
     /// Some chat has it on.
     package private(set) var anyOn = false
-    @ObservationIgnored private let chats = NSHashTable<Chat>.weakObjects()
+    @ObservationIgnored let chats = NSHashTable<Chat>.weakObjects()
+
+    /// Box chats' Device, given here with Touch ID, until when, by chat id (`ArsenalDeviceLease`).
+    @ObservationIgnored var deviceUntil: [UUID: Date] = [:]
+    /// Box chats whose Device ended (ran out, or wasn't given back): their tab and popup say so.
+    package internal(set) var deviceEnded: Set<UUID> = []
+    /// Box chats whose Device the owner is being asked for now.
+    @ObservationIgnored var asking: Set<UUID> = []
+    /// The clock leases run on (tests move their own).
+    @ObservationIgnored package var now: @MainActor () -> Date = Date.init
+    /// The owner here, at this Mac: Touch ID or the Mac's password, `reason` in the prompt.
+    /// KoreLink puts the approval key's (`AgentGrants.install`); unset, nobody is.
+    @ObservationIgnored package var presence: @MainActor (_ reason: String) async -> Bool = { _ in false }
+    /// Runs `work` at `date` by the wall clock (a Mac asleep past it runs it on waking); tests hold it.
+    @ObservationIgnored package var at: @MainActor (Date, @escaping @MainActor () -> Void) -> Void = { date, work in
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(date.timeIntervalSinceNow, 0)) { MainActor.assumeIsolated { work() } }
+    }
 
     /// The switch as saved, at launch: no chat has it yet, so nothing opens.
     package func adopt(allowed: Bool) { self.allowed = allowed }
@@ -39,6 +55,8 @@ package final class Arsenal {
 
     private func clearChats() {
         ArsenalMemory.clear()
+        deviceUntil = [:]
+        deviceEnded = []
         for chat in chats.allObjects {
             chat.arsenalKept = nil
             chat.arsenal = nil
@@ -67,6 +85,15 @@ package final class Arsenal {
     /// At the chat's last tier, or Watch the first time.
     package func turnOn(_ chat: Chat) {
         guard allowed, chat.arsenal == nil, Self.unavailable(chat) == nil else { return }
+        // A box's chat comes back at Device only while what Touch ID gave runs; else at Window,
+        // saying so.
+        if needsPresence(chat.arsenalLast, chat) {
+            chat.arsenalLast = .own
+            deviceEnded.insert(chat.id)
+            dropLease(chat)
+        } else if chat.arsenalLast == .device, chat.services.onBox, let until = deviceUntil(chat) {
+            scheduleLapse(chat, at: until)
+        }
         chat.arsenal = chat.arsenalLast
         chats.add(chat)
         anyOn = true
@@ -80,6 +107,10 @@ package final class Arsenal {
     /// A tier from its popup: on at it, or moved to it while on. It's the chat's last tier from then.
     package func choose(_ tier: ArsenalTier, _ chat: Chat) {
         guard tier.built, allowed, Self.unavailable(chat) == nil else { return }
+        // A box's chat at Device: the owner at this Mac first (Touch ID), for 24 hours.
+        if needsPresence(tier, chat) { return giveDevice(chat) }
+        deviceEnded.remove(chat.id)
+        if tier != .device { dropLease(chat) }
         chat.arsenalLast = tier
         guard chat.arsenal != nil else { return turnOn(chat) }
         guard chat.arsenal != tier else { return }
@@ -103,6 +134,12 @@ package final class Arsenal {
             return true
         }
         guard tier.built, Self.unavailable(chat) == nil else { return false }
+        // A box's chat's Device is given only here, with Touch ID: never by the link (a phone, or
+        // the box's other clients). The box hears the tier it has.
+        if needsPresence(tier, chat) {
+            Self.told(chat)
+            return false
+        }
         if !allowed {
             setAllowed(true)
             chat.note("Chats can use Arsenal now")
@@ -112,6 +149,8 @@ package final class Arsenal {
     }
 
     package func turnOff(_ chat: Chat) {
+        deviceEnded.remove(chat.id)
+        dropLease(chat)
         guard chat.arsenal != nil else { return }
         chat.arsenal = nil
         // A compaction it asked for doesn't outlive its access.
@@ -144,7 +183,7 @@ package final class Arsenal {
     }
 
     /// Kept for the next time the chat comes back (a box's chat by its box and id there).
-    private static func keep(_ chat: Chat) { ArsenalMemory.save(chat) }
+    static func keep(_ chat: Chat) { ArsenalMemory.save(chat) }
 
     func closed(_ chat: Chat) {
         chats.remove(chat)
@@ -152,7 +191,7 @@ package final class Arsenal {
     }
 
     /// A box's chat: the box shows its new tier to its other clients (1.9).
-    private static func told(_ chat: Chat) { (chat.services as? BoxChatServices)?.arsenalChanged(chat) }
+    static func told(_ chat: Chat) { (chat.services as? BoxChatServices)?.arsenalChanged(chat) }
 
     /// Why this chat can't have it now. Codex's default sandbox refuses the socket, and Kore doesn't
     /// open a hole in it: only Full access reaches Kore. A chat on a box reaches Kore through its
@@ -166,7 +205,8 @@ package final class Arsenal {
     /// Its row in the tab's right-click popup: the tier while on, dim with why when it can't be.
     func row(_ chat: Chat) -> OptionItem {
         if let tier = chat.arsenal {
-            return OptionItem("Arsenal · \(tier.title)", tint: Theme.Arsenal.color(tier), key: Self.key) { [self] in flip(chat) }
+            let ended = deviceEnded.contains(chat.id) ? " · Device ended" : ""
+            return OptionItem("Arsenal · \(tier.title)" + ended, tint: Theme.Arsenal.color(tier), key: Self.key) { [self] in flip(chat) }
         }
         if Self.unavailable(chat) != nil { return OptionItem("Arsenal · Codex needs Full access", enabled: false, key: Self.key) }
         return OptionItem("Arsenal", key: Self.key) { [self] in flip(chat) }
@@ -174,7 +214,12 @@ package final class Arsenal {
 
     /// The tiers' popup: the tier names and the way out, nothing else.
     func tierItems(_ chat: Chat) -> [OptionItem] {
-        var items = [OptionItem("Off", checked: chat.arsenal == nil) { [self] in turnOff(chat) }]
+        var items: [OptionItem] = []
+        // Its Device ran out: one quiet row to give it again (Touch ID).
+        if deviceEnded.contains(chat.id) {
+            items += [OptionItem(Self.deviceEndedLine, tint: Theme.Arsenal.color(.device)) { [self] in choose(.device, chat) }, .rule]
+        }
+        items += [OptionItem("Off", checked: chat.arsenal == nil) { [self] in turnOff(chat) }]
         items += ArsenalTier.allCases.filter(\.built).map { tier in
             OptionItem(tier.title, checked: chat.arsenal == tier, tint: chat.arsenal == tier ? Theme.Arsenal.color(tier) : nil) { [self] in
                 choose(tier, chat)

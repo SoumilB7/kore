@@ -260,6 +260,17 @@ package enum DeviceCardPanel {
     /// How long Allow waits (UX pass: 1 s).
     package static var allowDelay: Duration = Size.Link.deviceAllowDelay
 
+    /// A unit test's process (`swift test`): no card ever goes on the screen there (2026-12-07: a
+    /// test's close card reached the owner's). Storylines draw theirs as before.
+    package static let inUnitTest: Bool = {
+        let process = ProcessInfo.processInfo.processName
+        return process == "xctest" || process.hasPrefix("swiftpm-testing-helper") || Bundle.main.bundlePath.hasSuffix(".xctest")
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }()
+    /// The cards a unit test asked to show, each denied at once: test rigs check it stays empty
+    /// (their cards go to an asker of their own).
+    package internal(set) static var refusedInTests: [String] = []
+
     /// Shows a card, answered once.
     package static func show(_ info: DeviceCardInfo, answer: @escaping (Bool) -> Void) {
         show(info) { allow, _ in answer(allow) }
@@ -267,6 +278,11 @@ package enum DeviceCardPanel {
 
     /// Shows a card, answered once, with the claim code typed on it (empty for other cards).
     package static func show(_ info: DeviceCardInfo, coded answer: @escaping (Bool, String) -> Void) {
+        if inUnitTest {
+            refusedInTests.append(info.title)
+            UILog.event(.warn, "device-card-in-test", ["title": info.title])
+            return answer(false, "")
+        }
         close()
         let state = DeviceCardState(info)
         var answered = false
