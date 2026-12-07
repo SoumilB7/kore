@@ -40,6 +40,32 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   linked. A phone or a move never gives it. Mac chats' Device is as before.
 - A chat whose Arsenal is off says so when another device's chat reads it (at most hourly), and
   closing or archiving it from another device asks you on a card first.
+- An open box window is what keeps its link dialling: opening the window (its Welcome, History
+  or logins too) or anything that needs the box (a copy, a move, an Arsenal call, a phone's ask)
+  dials at once, and a box nothing needs waits quietly, "offline · reconnects when opened" in
+  Devices. Opening a window also restarts Kore's network helper if it had stopped.
+- The transfer row has its own buttons: Pause, Resume ("try now" while it waits to reconnect)
+  and Cancel, which offers Keep partial or Remove partial on the row itself, no popup.
+- Copies wait their turn instead of failing: two at a time per box, the rest "Waiting · N copies
+  ahead" and starting as slots free, sync rounds and box-to-box sends included. A box restarting
+  mid-copy shows "Paused · mybox restarting", then "Resuming", and picks up where it was.
+- A device's page on the phone lists only that device's windows and chats: a box window the Mac
+  has open shows under the box, never under the Mac.
+
+### Fixed
+- Add device stops searching once the phone has joined, and closes by itself.
+- kore-host no longer keeps every byte it passes during a copy: a 7.5 GB copy grew it to 1.5 GB
+  and the box's memory guard killed it mid-copy. Its children stop when asked, and the service
+  stops within 15 s instead of 90.
+- `kore pipe` no longer spins a CPU core while a copy waits for room to send.
+- A copy's staging on the box outlives a dropped link long enough to be resumed, a resend after
+  a drop is answered once, and "Try now" never retries twice.
+- Heavy copies no longer make the Mac think the box has gone.
+- Transfer rows never draw over each other.
+- A phone on a slow mobile link is let in: the box waits 10 s for its hello, and a known device
+  reconnecting doesn't use up its tries. One device can hold at most 2 handshakes at once, so it
+  can't lock the others out.
+- A copy over KoreNet that loses its link says so, never "over SSH".
 
 ## [0.3.12] - 2026-12-04
 
