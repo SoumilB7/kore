@@ -66,6 +66,8 @@ package struct ServiceApproval: Codable, Equatable, Sendable {
     /// The key an owner device signs approvals with, each signature needing the owner there: an
     /// owner Mac's approval key (Touch ID or its password), a phone's fingerprint key. Never an
     /// identity key. Nil for any other device, a paused one, or one without that key yet.
+    /// A phone's counts as the book says it: where an owner Mac's approval key is held, use
+    /// `key(of:vouchedBy:)`, so a phone written into the book counts only once that Mac vouched.
     package static func key(of record: DeviceRecord) -> Data? {
         guard !record.isPaused else { return nil }
         switch record.kind {
@@ -73,6 +75,38 @@ package struct ServiceApproval: Codable, Equatable, Sendable {
         case .phone: return record.issuedBy == nil ? nil : record.raiseKey
         default: return nil
         }
+    }
+
+    /// As `key(of:)`, but a phone's fingerprint key only with `approverProof`: the Mac whose
+    /// approval key is `macKey` signed that phone's id and that key, at the owner's Touch ID. The
+    /// book is a file its user can write; a phone added there signs nothing that counts.
+    package static func key(of record: DeviceRecord, vouchedBy macKey: Data?) -> Data? {
+        guard record.kind == .phone else { return key(of: record) }
+        guard let raise = key(of: record), let macKey, let proof = record.approverProof,
+            IdentityProof.verify(proof, over: phoneDigest(phone: record.id, raiseKey: raise), key: macKey)
+        else { return nil }
+        return raise
+    }
+
+    package static let phoneLabel = "kore.service-approver-phone.v1"
+
+    /// What a Mac's approval key signs to let a phone allow its services: the label, the phone's
+    /// id and its fingerprint key, length-prefixed, hashed once. A new fingerprint key needs it again.
+    package static func phoneDigest(phone: UUID, raiseKey: Data) -> Data {
+        var bytes = Data(phoneLabel.utf8)
+        bytes.append(withUnsafeBytes(of: phone.uuid) { Data($0) })
+        var n = UInt32(raiseKey.count).bigEndian
+        withUnsafeBytes(of: &n) { bytes.append(contentsOf: $0) }
+        bytes.append(raiseKey)
+        return Data(SHA256.hash(data: bytes))
+    }
+
+    /// A key's print, to compare by eye: its SHA-256's first 8 bytes, as four groups of hex.
+    package static func keyPrint(_ key: Data) -> String {
+        let hex = SHA256.hash(data: key).prefix(8).map { String(format: "%02x", $0) }.joined()  // not a short id: a key print
+        return stride(from: 0, to: hex.count, by: 4).map { i in
+            String(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: i + 4)])
+        }.joined(separator: " ")
     }
 
     package static let keyLabel = "kore.service-approval-key.v1"
@@ -108,6 +142,9 @@ package enum ServiceWire {
         package var machineName: String
         /// It replaces a service of that name (a new pass: the old one stops).
         package var replaces: Bool
+        /// To an owner Mac: the machine holds no approval key for it yet, so this Allow teaches it
+        /// the Mac's (first, or after `forget-approval`). Absent otherwise.
+        package var learns: Bool?
 
         package init(id: String, approval: ServiceApproval, toTitle: String?, machineName: String, replaces: Bool) {
             (self.id, self.approval, self.toTitle, self.machineName, self.replaces) = (id, approval, toTitle, machineName, replaces)

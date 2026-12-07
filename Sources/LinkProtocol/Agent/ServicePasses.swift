@@ -20,8 +20,8 @@ package enum ServicePasses {
     package static func check(_ store: ServiceGrantStore, name: String, pass: String, machine: UUID, key: (UUID) -> Data?) -> Checked {
         guard let grant = store.load(name) else { return store.names().contains(name) ? .unapproved("unreadable") : .none }
         if let why = unapproved(grant, machine: machine, key: key) { return .unapproved(why) }
-        // Revoked or replaced here once: a copy put back sends nothing.
-        if store.revoked().contains(grant.passHash) { return .unapproved("revoked") }
+        // Revoked or replaced here once, or older than one that was: a copy put back sends nothing.
+        if store.isRevoked(grant) { return .unapproved("revoked") }
         guard !pass.isEmpty, ServiceGrant.same(ServiceApproval.hash(pass), grant.passHash) else { return .none }
         return .sends(grant)
     }

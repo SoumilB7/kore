@@ -4,6 +4,8 @@ import CryptoKit
 import Foundation
 import KoreCore
 import KoreTrust
+import LocalAuthentication
+import Security
 @testable import LinkProtocol
 @testable import src
 import Testing
@@ -56,6 +58,8 @@ extension AgentChannelTests {
             asks.dismiss = { cards.dismissed += 1 }
             AgentChannel.serviceAsks = { asks }
             AgentChannel.servicePhones = { [] }
+            AgentChannel.serviceBook = { [] }
+            AgentChannel.serviceUnvouched = { [] }
             AgentChannel.installServiceCards()
             _ = await AgentChannel.serviceReady()
             return (rig, cards)
@@ -367,6 +371,86 @@ extension AgentChannelTests {
             #expect(cards.shown.last?.note.contains(ServicePasses.anyProgramLine) == true)
         }
 
+        /// FG1-1: a phone counts only once this Mac's approval key vouched for it (Touch ID). A
+        /// phone written into the book (a file its user can write), with a key of the writer's,
+        /// signs nothing that sends: not alone, not with a vouch by another key, not once its
+        /// fingerprint key changed. Vouched on the card, its approvals send; asked once a launch.
+        @Test func aPhoneTheBookAloneNamesAllowsNothing() async throws {
+            let (rig, cards) = try await rig()
+            defer { finish(rig) }
+            let id = AgentReads.short(rig.caller.id.uuidString)
+            let raise = SoftwareIdentity()
+            var phone = DeviceRecord(
+                id: UUID(), name: "Pixel", kind: .phone, abilities: [.read, .ask], identityKey: SoftwareIdentity().publicKey, nodeKeys: ["nodekey:1"],
+                userId: 1, fqdn: "pixel.ts.net", raiseKey: raise.publicKey, issuedBy: Self.me.device, added: Date())
+            AgentChannel.serviceBook = { [phone] }
+            func phoneGrant(_ name: String) throws -> String {
+                var made = ServicePasses.asked(ServiceRequest(name: name, to: nil, from: nil), to: nil, machine: Self.me.device, now: Date())
+                made.approval.by = phone.id
+                try AgentChannel.serviceGrants.save(ServiceGrant(made.approval, pass: made.pass, toTitle: nil, signature: try raise.sign(made.approval.digest)))
+                return made.pass
+            }
+            let pass = try phoneGrant("planted")
+            #expect(AgentChannel.serviceKey(phone.id) == nil)
+            let alone = await call(rig, "planted", pass, [sendTo(id, "x", when: "queue")])
+            #expect(alone[0]?["type"] as? String == "bye" && alone[0]?["message"] as? String == AgentChannel.serviceDeniedLine, "\(String(describing: alone[0]?.object))")
+            // Vouched by a key that isn't this Mac's approval key: nothing.
+            phone.approverProof = try SoftwareIdentity().sign(ServiceApproval.phoneDigest(phone: phone.id, raiseKey: raise.publicKey))
+            #expect(AgentChannel.serviceKey(phone.id) == nil)
+            // Vouched on the card (this Mac's approval key, Touch ID in Kore).
+            phone.approverProof = nil
+            AgentChannel.serviceUnvouched = { [phone] }
+            var written: Data?
+            AgentChannel.serviceBookVouch = { device, key, proof in
+                guard device == phone.id, key == raise.publicKey else { return false }
+                written = proof
+                return true
+            }
+            let wasOn = AgentGrants.enabled
+            AgentGrants.setEnabled(true)
+            defer { AgentGrants.setEnabled(wasOn) }
+            AgentChannel.servicePhoneVouch(force: true)
+            #expect(cards.shown.last?.title == "Let Pixel allow services?")
+            #expect(cards.shown.last?.facts?.first?.value == ServiceApproval.keyPrint(raise.publicKey))
+            await until { written != nil }
+            phone.approverProof = written
+            #expect(AgentChannel.serviceKey(phone.id) == raise.publicKey)
+            let vouched = await call(rig, "planted", pass, [sendTo(id, "now it may", when: "queue")])
+            #expect(vouched[1]?["ok"] as? Bool == true, "\(String(describing: vouched[1]?.object))")
+            // Asked once a launch.
+            let shown = cards.shown.count
+            AgentChannel.servicePhoneVouch(force: true)
+            #expect(cards.shown.count == shown)
+            // A new fingerprint key isn't the one vouched for.
+            phone.raiseKey = SoftwareIdentity().publicKey
+            #expect(AgentChannel.serviceKey(phone.id) == nil)
+            AgentChannel.serviceBookVouch = { _, _, _ in false }
+        }
+
+        /// Launchers by name and by bytes: a renamed copy of an interpreter, or a link to one, is one.
+        @Test func aRenamedLauncherIsStillALauncher() throws {
+            for name in ["npx", "uv", "uvx", "go", "tmux", "ssh", "python3.12", "node22", "pnpm", "deno", "sudo", "git"] {
+                #expect(ServiceCaller.launcher("/opt/x/" + name), "\(name)")
+            }
+            #expect(!ServiceCaller.launcher("/opt/x/slack-watch"))
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-launchers-\(UUID().uuidString.prefix(6))")
+            let bin = folder.appendingPathComponent("bin"), mine = folder.appendingPathComponent("mine")
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try Data("#!interp one\n".utf8).write(to: bin.appendingPathComponent("python3"))
+            try Data("#!interp one\n".utf8).write(to: mine.appendingPathComponent("watcher"))
+            try Data("#!interp two\n".utf8).write(to: mine.appendingPathComponent("other"))
+            try FileManager.default.linkItem(at: bin.appendingPathComponent("python3"), to: mine.appendingPathComponent("linked"))
+            #expect(ServiceCaller.launcherCopy(mine.appendingPathComponent("watcher").path, folders: [bin.path]))
+            #expect(ServiceCaller.launcherCopy(mine.appendingPathComponent("linked").path, folders: [bin.path]))
+            #expect(!ServiceCaller.launcherCopy(mine.appendingPathComponent("other").path, folders: [bin.path]))
+            // A Mac's own shell, copied under another name: the same bytes as /bin/zsh.
+            let copy = mine.appendingPathComponent("helper")
+            try FileManager.default.copyItem(atPath: "/bin/zsh", toPath: copy.path)
+            #expect(ServiceCaller.launcher(copy.path))
+        }
+
         /// The approval key is an enclave key that signs only with the owner there: one that signs
         /// without them (made without user presence) is refused, never used. (Making the real one
         /// would ask for Touch ID, so the test only reads keys.)
@@ -374,6 +458,26 @@ extension AgentChannelTests {
             guard SecureEnclave.isAvailable else { return }
             let ungated = try SecureEnclave.P256.Signing.PrivateKey()
             #expect(throws: EnclaveApprovalKey.Failure.self) { try EnclaveApprovalKey(blob: ungated.dataRepresentation) }
+        }
+
+        /// The side finding: a kept key is used only when its rule is Kore's own (Touch ID or the
+        /// Mac's password for each signature). One gated by an app password (signed by whoever
+        /// knows it, with nobody there), or by the passcode alone, is refused (presence or an app
+        /// password isn't a rule the system makes). Kore's own is read and taken. (A locked Mac
+        /// makes no key: nothing to check then.)
+        @Test func aKeyWithAnotherRuleIsNeverTheApprovalKey() throws {
+            guard SecureEnclave.isAvailable, let kore = try? EnclaveApprovalKey.make() else { return }
+            #expect(EnclaveApprovalKey.koreRule != nil && EnclaveApprovalKey.rule(of: kore.blob) == EnclaveApprovalKey.koreRule)
+            #expect(try EnclaveApprovalKey(blob: kore.blob).publicKey == kore.publicKey)
+            let password = LAContext()
+            password.setCredential(Data("pw".utf8), type: .applicationPassword)
+            let flags: [SecAccessControlCreateFlags] = [[.privateKeyUsage, .applicationPassword], [.privateKeyUsage, .userPresence, .or, .applicationPassword], [.privateKeyUsage, .devicePasscode]]
+            for rule in flags {
+                guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, rule, nil) else { continue }
+                guard let other = try? SecureEnclave.P256.Signing.PrivateKey(accessControl: access, authenticationContext: password) else { continue }
+                #expect(EnclaveApprovalKey.rule(of: other.dataRepresentation) != EnclaveApprovalKey.koreRule, "\(rule)")
+                #expect(throws: EnclaveApprovalKey.Failure.self, "\(rule)") { try EnclaveApprovalKey(blob: other.dataRepresentation) }
+            }
         }
 
         /// The Services row in Arsenal's popup: each service, "new" once, and Revoke.

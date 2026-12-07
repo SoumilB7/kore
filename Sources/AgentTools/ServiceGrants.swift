@@ -138,7 +138,7 @@ package struct ServiceGrantStore: Sendable {
     /// is revoked for good (`revoked`).
     package func save(_ grant: ServiceGrant) throws {
         guard ServiceGrant.validName(grant.name) else { throw ServiceGrantError.badName }
-        if let old = load(grant.name), old.passHash != grant.passHash { try tombstone(old.passHash) }
+        if let old = load(grant.name), old.passHash != grant.passHash { try tombstone(old) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try store(encoder.encode(grant), to: file(grant.name))
@@ -149,7 +149,7 @@ package struct ServiceGrantStore: Sendable {
     @discardableResult
     package func revoke(_ name: String) -> Bool {
         guard ServiceGrant.validName(name) else { return false }
-        if let grant = load(name) { try? tombstone(grant.passHash) }
+        if let grant = load(name) { try? tombstone(grant) }
         return (try? FileManager.default.removeItem(at: file(name))) != nil
     }
 
@@ -162,13 +162,44 @@ package struct ServiceGrantStore: Sendable {
 
     package static let revokedMost = 1024
     private var revokedFile: URL { folder.appendingPathComponent(".revoked") }
+    private var floorsFile: URL { folder.appendingPathComponent(".floors") }
 
-    private func tombstone(_ hash: String) throws {
+    /// Whether `grant` was revoked or replaced here: its pass in `.revoked`, or made (`created`,
+    /// signed) before the newest pass of its name that was (`.floors`, one time a name, outliving
+    /// `revokedMost`), so a file put back from an old backup sends nothing either.
+    package func isRevoked(_ grant: ServiceGrant) -> Bool {
+        if revoked().contains(grant.passHash) { return true }
+        guard let floor = floors()[grant.name] else { return false }
+        return grant.created < floor
+    }
+
+    /// Per name, when its newest revoked or replaced pass was made (Unix seconds).
+    package func floors() -> [String: Int] {
+        guard let data = try? Data(contentsOf: floorsFile) else { return [:] }
+        return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
+    }
+
+    /// The most names `.floors` keeps (the newest); far beyond `ServiceLimits.most` services.
+    package static let floorsMost = 4096
+
+    private func tombstone(_ grant: ServiceGrant) throws {
+        let hash = grant.passHash
         guard !hash.isEmpty else { return }
         var hashes = (try? Data(contentsOf: revokedFile)).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
-        guard !hashes.contains(hash) else { return }
-        hashes.append(hash)
-        try store(JSONEncoder().encode(Array(hashes.suffix(Self.revokedMost))), to: revokedFile)
+        if !hashes.contains(hash) {
+            hashes.append(hash)
+            try store(JSONEncoder().encode(Array(hashes.suffix(Self.revokedMost))), to: revokedFile)
+        }
+        let made = grant.created
+        var floors = floors()
+        guard made > floors[grant.name] ?? .min else { return }
+        floors[grant.name] = made
+        if floors.count > Self.floorsMost {
+            for (name, _) in floors.sorted(by: { $0.value < $1.value }).prefix(floors.count - Self.floorsMost) { floors[name] = nil }
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        try store(encoder.encode(floors), to: floorsFile)
     }
 
     /// 32 random bytes as hex.

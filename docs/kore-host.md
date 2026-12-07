@@ -435,18 +435,29 @@ one, on an owner device.
   none of your devices connected it says so and makes nothing.
 - What you allowed is signed by the device you allowed it on, with a key that needs you there
   for each signature: a Mac's service-approval key (a Secure Enclave key that asks for Touch ID
-  or the Mac's password after Allow), a phone's fingerprint key. Never a Mac's identity key. The
-  box learns a Mac's approval key with that Mac's first Allow, vouched for by the identity key it
-  holds for the Mac, and keeps it; `kore-host devices forget-approval <Mac>` forgets it (a Mac
-  set up again), after which that Mac's earlier approvals stop.
+  or the Mac's password after Allow; Kore refuses a kept key that asks for anything else, such as
+  an app password), a phone's fingerprint key. Never a Mac's identity key. The
+  box learns a Mac's approval key with that Mac's first Allow, vouched for by the Secure Enclave
+  identity key it holds for the Mac (not an older file key: that Mac links again first), and
+  keeps it: the Mac's card says the box will learn it, with the key's print, and the box's answer
+  and journal show the same print. A devices push from the Mac never sets or changes it.
+  `kore-host devices forget-approval <Mac>` forgets it (a Mac set up again; journaled), after
+  which that Mac's earlier approvals stop and its next card says the box learns a key again.
+- A phone allows services once a Mac of yours vouched for it: the Mac asks "Let <phone> allow
+  services?" (once, when you use services) and signs the phone's fingerprint key with its
+  approval key, at Touch ID. A Mac takes a phone's Allow only with its own vouch; a box, once it
+  holds that Mac's approval key, only with that Mac's vouch.
 - The approval is kept with the pass in `grants/services/<name>.json` (0600), apart from the
   link's grants. At every send the box checks the signature against its device book, and that it
   was made for this box. A file without a good signature is ignored and journaled once
   (`audit service ignored`), whoever wrote it. A pass revoked or replaced here is listed by its
-  hash (`grants/services/.revoked`), so a copy of its file put back sends nothing.
+  hash (`grants/services/.revoked`, the newest 1024), and each name keeps when its newest revoked
+  pass was made (`.floors`), so a copy of its file put back, or an older one, sends nothing.
 - `--to` is resolved to one chat when you allow it and matched exactly after. `--from` keeps it
   to one program: a full path (the process that runs `kore-host kore send` must be that
-  executable; not a shell, an interpreter or a launcher, which run anything), or a systemd unit
+  executable; not a shell, an interpreter, a package runner like `npx` or `uv`, or a launcher like
+  `tmux` or `ssh`, which run anything, by its name, its code signature on a Mac, or the same
+  bytes as one installed here), or a systemd unit
   (`slack-watch.service`: the sender must run in that unit's own cgroup under your user manager).
   Without `--from`, the card says so: any program running as you can use the pass.
 - The service sends with `kore-host kore send --as <name> <chat id> "message" [--now]`, which
@@ -471,7 +482,8 @@ one, on an owner device.
 - What this doesn't stop: a program of your user on the box can read a pass and send with it,
   unless `--from` names the program; and one running that same executable, injecting code into
   it, or moving itself into the unit's cgroup, still can. A program of your user can also delete
-  the list of revoked passes, or a pass (the Mac's Services list says "removed" when one goes).
+  the list of revoked passes, or a pass (the Mac's Services list says "removed" when one goes),
+  and edit the box's device book, including the approval key it holds.
 
 ## Uninstalling
 

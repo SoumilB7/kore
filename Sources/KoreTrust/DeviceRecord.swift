@@ -42,6 +42,10 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
     /// the owner there (Touch ID or the Mac's password), and only service approvals. A box learns
     /// it with the Mac's first approval, proven by the Mac's identity key, and holds it after.
     package var approvalKey: Data?
+    /// An owner phone's: its Mac's approval key's signature over the phone's id and fingerprint
+    /// key (`ServiceApproval.phoneDigest`), made at the owner's Touch ID. Only with it does the
+    /// phone allow that Mac's services (and, on a box holding that Mac's approval key, the box's).
+    package var approverProof: Data?
 
     package static let maxNodeKeys = 3
 
@@ -138,6 +142,7 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
         model = try c.decodeIfPresent(String.self, forKey: .model)
         enclaveKey = try c.decodeIfPresent(Bool.self, forKey: .enclaveKey)
         approvalKey = try c.decodeIfPresent(Data.self, forKey: .approvalKey)
+        approverProof = try c.decodeIfPresent(Data.self, forKey: .approverProof)
         try validate()
     }
 }

@@ -6,6 +6,11 @@ import Glibc
 #elseif canImport(Musl)
 import Musl
 #endif
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 /// The program a service sends from (`allow <name> --service --from <program>`): a pass copied
 /// out of its file sends nothing from another program. Read from the kernel, never from what the
@@ -58,18 +63,77 @@ public struct ServiceCaller: Sendable {
         return parts.count == 2 && parts[0] == "system.slice"
     }
 
-    /// Programs that run what they're told (shells, interpreters, launchers): never a service's
-    /// `--from`, since anything run through them would pass.
+    /// Programs that run what they're told (shells, interpreters, launchers, runners): never a
+    /// service's `--from`, since anything run through them would pass. By name, and by what the
+    /// file is: the same file or the same bytes as a launcher installed here (`launcherCopy`), so
+    /// a renamed copy or link of one is one too.
     public static func launcher(_ path: String) -> Bool {
-        let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
-        let exact: Set<String> = [
-            "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "tcsh", "csh", "busybox", "env", "nohup", "sudo", "doas", "xargs", "timeout", "nice",
-            "script", "osascript", "open", "launchctl", "systemd-run", "java", "bun", "deno", "node", "nodejs", "rscript", "r", "pwsh", "make", "awk", "gawk",
-            "kore", "kore-host",
-        ]
-        if exact.contains(name) { return true }
-        let families = ["python", "pypy", "ruby", "perl", "php", "lua", "luajit", "tclsh", "wish", "node", "swift", "guile", "sbcl"]
-        return families.contains { family in name.hasPrefix(family) && name.dropFirst(family.count).allSatisfy { $0.isNumber || $0 == "." } }
+        launcherName(URL(fileURLWithPath: path).lastPathComponent) || launcherCopy(path)
+    }
+
+    static let launchers: Set<String> = [
+        // shells, multi-call binaries
+        "sh", "bash", "zsh", "dash", "ksh", "mksh", "oksh", "yash", "fish", "tcsh", "csh", "nu", "xonsh", "elvish", "busybox", "toybox", "coreutils",
+        // run a command they're given
+        "env", "nohup", "sudo", "sudoedit", "doas", "su", "runuser", "pkexec", "xargs", "timeout", "nice", "renice", "ionice", "chrt", "taskset",
+        "setsid", "stdbuf", "unbuffer", "time", "watch", "entr", "flock", "parallel", "script", "expect", "caffeinate", "sandbox-exec", "arch",
+        "xcrun", "unshare", "nsenter", "chroot", "firejail", "bwrap", "systemd-run", "systemctl", "launchctl", "open", "osascript", "shortcuts",
+        "automator", "at", "batch", "tmux", "screen", "ssh", "socat", "find", "sed", "git", "strace", "ltrace", "gdb", "lldb", "valgrind", "wine",
+        "docker", "podman", "nix", "nix-shell", "make", "gmake", "just", "rake", "ninja", "awk", "gawk", "mawk", "nawk", "vim", "nvim", "vi", "emacs",
+        // language runners and package runners
+        "java", "jshell", "kotlin", "scala", "groovy", "clojure", "clj", "lein", "dotnet", "mono", "go", "cargo", "rustc", "swiftc", "bun", "bunx",
+        "deno", "node", "nodejs", "npx", "npm", "pnpm", "pnpx", "yarn", "corepack", "tsx", "ts-node", "nodemon", "pm2", "forever", "uv", "uvx",
+        "pipx", "poetry", "pdm", "hatch", "conda", "mamba", "micromamba", "rscript", "r", "julia", "octave", "pwsh", "erl", "escript", "elixir",
+        "iex", "mix", "ghc", "ghci", "runghc", "runhaskell", "stack", "cabal", "ocaml", "racket", "jruby", "jython", "kore", "kore-host",
+    ]
+    static let launcherFamilies = [
+        "python", "pypy", "pip", "ruby", "irb", "perl", "php", "lua", "luajit", "tclsh", "wish", "node", "swift", "guile", "sbcl", "gawk", "ipython",
+    ]
+
+    /// A launcher's name, a version after it allowed (`python3.12`, `node22`).
+    static func launcherName(_ file: String) -> Bool {
+        let name = file.lowercased()
+        if launchers.contains(name) { return true }
+        return launcherFamilies.contains { family in name.hasPrefix(family) && name.dropFirst(family.count).allSatisfy { $0.isNumber || $0 == "." || $0 == "-" } }
+    }
+
+    /// Where launchers are installed, besides `PATH`.
+    static var launcherFolders: [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let usual = ["/bin", "/usr/bin", "/usr/local/bin", "/sbin", "/usr/sbin", "/opt/homebrew/bin", "/snap/bin", "/usr/libexec",
+                     home + "/.local/bin", home + "/.cargo/bin", home + "/go/bin", home + "/.bun/bin", home + "/.deno/bin", home + "/.volta/bin"]
+        var seen = Set<String>()
+        return (path + usual).filter { $0.hasPrefix("/") && seen.insert($0).inserted }
+    }
+
+    /// Whether `path` is a launcher installed here under another name: the same file (a hard
+    /// link), or the same bytes (a copy). Only files of its size are read.
+    public static func launcherCopy(_ path: String, folders: [String]? = nil) -> Bool {
+        var me = stat()
+        guard stat(path, &me) == 0 else { return false }
+        var mine: Data?
+        for folder in folders ?? launcherFolders {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
+            for name in names where launcherName(name) {
+                let other = folder + "/" + name
+                var it = stat()
+                guard stat(other, &it) == 0, (it.st_mode & S_IFMT) == S_IFREG else { continue }
+                if it.st_dev == me.st_dev && it.st_ino == me.st_ino { return true }
+                guard it.st_size == me.st_size else { continue }
+                if mine == nil { mine = digest(path) }
+                if let mine, mine == digest(other) { return true }
+            }
+        }
+        return false
+    }
+
+    static func digest(_ path: String) -> Data? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try? handle.read(upToCount: 1 << 20), !chunk.isEmpty { hash.update(data: chunk) }
+        return Data(hash.finalize())
     }
 
     /// Why `from` can't be a service's program, or nil.

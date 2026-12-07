@@ -219,10 +219,14 @@ struct ArsenalMessagesTests {
     /// Live, a message comes back under a box's own id: bound by its text, once. One already shown
     /// under its own id never takes the owner's same words typed after it.
     @Test func liveTextBindsOnlyAMessageNotYetShown() {
+        // Sent now: `Self.lead` is as old as the run's first read of it (a Mac asleep mid-run
+        // puts that past `textWindow`).
+        var lead = Self.lead
+        lead.at = Date()
         var record = ArsenalRecord()
-        record.add(Self.lead, id: "kore-1", text: "restore mybox")
+        record.add(lead, id: "kore-1", text: "restore mybox")
         // A box's chat: its id for it isn't Kore's.
-        #expect(record.bind(id: "box-1", text: "restore mybox", at: Date()).sender == Self.lead)
+        #expect(record.bind(id: "box-1", text: "restore mybox", at: Date()).sender == lead)
         #expect(record.bind(id: "box-2", text: "restore mybox", at: Date()).sender == nil)
         // A chat here: shown under Kore's id, then the owner types the same.
         record.add(Self.lead, id: "kore-2", text: "check it")

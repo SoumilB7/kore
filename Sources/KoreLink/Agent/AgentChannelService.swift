@@ -111,12 +111,31 @@ extension AgentChannel {
         return try await Task.detached { try approver.sign(digest, reason: reason) }.value
     }
 
-    /// The key a device signs this Mac's services' approvals with: this Mac's approval key, or a
-    /// phone's fingerprint key from this Mac's book. Never an identity key.
+    /// The key a device signs this Mac's services' approvals with: this Mac's approval key, or the
+    /// fingerprint key of a phone in this Mac's book that this Mac's approval key vouched for (at
+    /// the owner's Touch ID, `servicePhoneVouch`). Never an identity key; never a phone the book
+    /// alone names (a file its user can write).
     static func serviceKey(_ device: UUID) -> Data? {
-        if let me = serviceSelf, me.device == device { return me.key }
-        guard let record = (try? MacNet.shared?.host.book.read().devices)?.first(where: { $0.id == device }), record.kind == .phone else { return nil }
-        return ServiceApproval.key(of: record)
+        guard let me = serviceSelf else { return nil }
+        if me.device == device { return me.key }
+        guard let record = serviceBook().first(where: { $0.id == device }), record.kind == .phone else { return nil }
+        return ServiceApproval.key(of: record, vouchedBy: me.key)
+    }
+
+    /// This Mac's device book's records. Tests set their own.
+    static var serviceBook: @MainActor () -> [DeviceRecord] = { (try? MacNet.shared?.host.book.read().devices) ?? [] }
+    /// Writes a phone's vouch into the book: false when the phone is gone or its fingerprint key
+    /// changed since. Tests set their own.
+    static var serviceBookVouch: @MainActor (_ phone: UUID, _ raiseKey: Data, _ proof: Data) -> Bool = { phone, raise, proof in
+        guard let net = MacNet.shared else { return false }
+        var kept = false
+        _ = try? net.host.book.update { devices in
+            guard let at = devices.firstIndex(where: { $0.id == phone && $0.raiseKey == raise }) else { return }
+            devices[at].approverProof = proof
+            kept = true
+        }
+        if kept { net.phonesChanged() }
+        return kept
     }
 
     /// The grant `name`'s file holds for `pass`, if its approval checks; a file that doesn't is
@@ -394,13 +413,67 @@ extension AgentChannel {
         }
     }
 
-    /// The owner's phones linked now (their own, untagged; online; with a fingerprint key). Tests
-    /// set their own.
+    /// The owner's phones linked now (their own, untagged; online; with a fingerprint key this
+    /// Mac's approval key vouched for). Tests set their own.
     static var servicePhones: @MainActor () -> [ServicePhone] = {
         guard let net = MacNet.shared else { return [] }
         return net.phones.values.compactMap { link in
-            guard !link.ended, !link.parked, link.record.tags.isEmpty, let key = ServiceApproval.key(of: link.record) else { return nil }
+            guard !link.ended, !link.parked, link.record.tags.isEmpty, let key = serviceKey(link.id) else { return nil }
             return ServicePhone(device: link.id, name: link.record.name, key: key) { [weak link] data in link?.tell(data) }
+        }
+    }
+
+    // MARK: Phones that may allow this Mac's services
+
+    /// The owner's phones linked now that could allow services once vouched for: untagged, added
+    /// by a Mac, with a fingerprint key, not paused, and not vouched for by this Mac's approval
+    /// key yet. Tests set their own.
+    static var serviceUnvouched: @MainActor () -> [DeviceRecord] = {
+        guard let net = MacNet.shared else { return [] }
+        let book = serviceBook()
+        return net.phones.values.compactMap { link -> DeviceRecord? in
+            guard !link.ended, link.record.tags.isEmpty, let record = book.first(where: { $0.id == link.id }) else { return nil }
+            return record
+        }.filter { ServiceApproval.key(of: $0) != nil && serviceKey($0.id) == nil }
+    }
+
+    /// Phones asked about this launch, by id and fingerprint key: each is asked once.
+    private static var vouchAsked: Set<String> = []
+
+    /// A phone of the owner's lets this Mac's services be allowed on it only once this Mac's
+    /// approval key signed its id and fingerprint key, at the owner's Touch ID (the owner,
+    /// 2026-12-06: "Touch ID on each Allow"). Asked on a card, once a launch per phone, while this
+    /// Mac has services or is asking for one: never for an owner who doesn't use them.
+    static func servicePhoneVouch(force: Bool = false) {
+        guard AgentGrants.enabled, force || serviceGrants.count > 0 || !macAsks.isEmpty else { return }
+        // Which phones are vouched for needs this Mac's approval key read first.
+        guard serviceSelf != nil else {
+            Task { @MainActor in if await serviceReady() != nil { servicePhoneVouch(force: force) } }
+            return
+        }
+        for record in serviceUnvouched() {
+            guard let raise = record.raiseKey, vouchAsked.insert("\(record.id):\(ServiceApproval.keyPrint(raise))").inserted else { continue }
+            var info = DeviceCardInfo(
+                title: "Let \(record.name) allow services?",
+                note: "Then a service's Allow card shows on \(record.name) too, and its fingerprint allows it while you're away. Touch ID confirms this here.",
+                node: "", address: "", login: "", firstSeen: record.added, kind: .phone, name: record.name)
+            info.facts = [.init("Fingerprint key", ServiceApproval.keyPrint(raise), mono: true)]
+            _ = serviceAsks().ask(info) { answer in
+                guard answer == .allow else {
+                    UILog.event("service-phone", ["device": record.id.uuidString.lowercased(), "vouched": "0", "reason": answer == .timeout ? "timeout" : nil])
+                    return
+                }
+                Task { @MainActor in
+                    guard let approver = await serviceApprover() else { return UILog.event(.warn, "service-phone", ["reason": "no approval key"]) }
+                    let digest = ServiceApproval.phoneDigest(phone: record.id, raiseKey: raise)
+                    let reason = "let \(record.name) allow services"
+                    guard let proof = try? await Task.detached(operation: { try approver.sign(digest, reason: reason) }).value else {
+                        return UILog.event("service-phone", ["device": record.id.uuidString.lowercased(), "vouched": "0", "reason": "presence"])
+                    }
+                    let kept = serviceBookVouch(record.id, raise, proof)
+                    UILog.event("service-phone", ["device": record.id.uuidString.lowercased(), "vouched": kept ? "1" : "0", "reason": kept ? nil : "changed"])
+                }
+            }
         }
     }
 
@@ -437,6 +510,8 @@ extension AgentChannel {
         let phones = servicePhones()
         let pending = MacServiceAsk(approval: approval, phones: Dictionary(phones.map { ($0.device, $0) }) { first, _ in first }, done: done)
         macAsks[id] = pending
+        // Phones not vouched for yet: asked about once, for the next service.
+        servicePhoneVouch(force: true)
         // The phones first: a card answered at once (a test's) closes them again.
         if !phones.isEmpty {
             let ask = BoxTools.encode(ServiceWire.Ask(id: id, approval: approval, toTitle: toTitle, machineName: Host.current().localizedName ?? "Mac", replaces: replaces))
@@ -536,7 +611,11 @@ extension AgentChannel {
                 return connection.serviceAnswer(.init(id: ask.id, by: nil, signature: nil))
             }
             let name = NodeNames.name(connection.alias)
-            let info = serviceCard(ask.approval, toTitle: ask.toTitle, machine: name, replaces: ask.replaces, kind: .box)
+            var info = serviceCard(ask.approval, toTitle: ask.toTitle, machine: name, replaces: ask.replaces, kind: .box)
+            // The box holds no approval key for this Mac (its first service, or forgotten there).
+            if ask.learns == true {
+                info.facts?.append(.init("New to \(name)", "It learns this Mac's approval key" + (serviceSelf?.key.map { " \(ServiceApproval.keyPrint($0))" } ?? "")))
+            }
             boxCards[cardKey] = serviceAsks().ask(info) { [weak connection] answer in
                 boxCards[cardKey] = nil
                 guard let connection else { return }
@@ -562,6 +641,7 @@ extension AgentChannel {
             }
         }
         PhoneLink.serviceAnswered = { device, answer in servicePhoneAnswered(device, answer) }
+        MacNet.servicePhonesChanged = { servicePhoneVouch() }
         HostConnection.serviceAskOver = { connection, id in
             if let card = boxCards.removeValue(forKey: "\(ObjectIdentifier(connection).hashValue):\(id)") { serviceAsks().cancel(card) }
         }

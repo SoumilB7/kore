@@ -317,8 +317,11 @@ case "devices":
         guard arguments.count >= 3 else { fail(usage) }
         do {
             let record = try store.forgetApproval(arguments[2...].joined(separator: " "))
-            HostJournal.audit("service approval key", ["device": record.id.uuidString.lowercased(), "how": "forgotten"])
-            print("forgot \(record.name)'s approval key: its next Allow sets it again; services it allowed with the old one stop")
+            let held = record.approvalKey.map(ServiceApproval.keyPrint)
+            HostJournal.audit("service approval key", ["device": record.id.uuidString.lowercased(), "how": "forgotten", "print": held])
+            print(record.approvalKey == nil
+                ? "\(record.name) had no approval key here"
+                : "forgot \(record.name)'s approval key (print \(held ?? "")): its next Allow sets it again, and its card says so; services it allowed with the old one stop")
         } catch { fail("kore-host: \(error)") }
     case "remove":
         guard arguments.count >= 3 else { fail(usage) }

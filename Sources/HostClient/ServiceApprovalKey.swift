@@ -21,9 +21,14 @@ import LocalAuthentication
 import Security
 
 /// This Mac's service-approval key: a P-256 key in the Secure Enclave made with user presence
-/// (`SecAccessControl` `.userPresence`: Touch ID, or the Mac's password), so every signature needs
+/// (an access rule of `.userPresence`: Touch ID, or the Mac's password), so every signature needs
 /// the owner at the Mac, whoever asks for it. What's kept is CryptoKit's encrypted blob in Kore's
 /// secrets folder (0600): no Keychain item. It signs service approvals and nothing else.
+/// A kept key is used only when its signing rule is exactly the one Kore makes (`rule(of:)`):
+/// one made with no rule, an app password, or presence or a password, is refused.
+/// Security calls here, and only here (the owner, 2026-12-07: "Allow, full check"; listed in
+/// NoKeychainTests): the access rule made in memory, and a key's rule read in memory. No
+/// Keychain item, no access group.
 package struct EnclaveApprovalKey: ServiceApprover {
     package static let account = "service-approval"
 
@@ -32,12 +37,16 @@ package struct EnclaveApprovalKey: ServiceApprover {
 
     package enum Failure: Error, CustomStringConvertible {
         case noEnclave(String)
-        /// The kept key signs without the owner: not one Kore made.
+        /// The kept key signs without the owner, or by another rule than Touch ID or the Mac's
+        /// password: not one Kore made.
         case notGated
+        /// The kept key's rule can't be read: not used.
+        case unreadable
         package var description: String {
             switch self {
             case .noEnclave(let why): "This Mac can't make a key that needs you to sign (\(why))."
-            case .notGated: "Kore's service-approval key signs without you: it isn't one Kore made."
+            case .notGated: "Kore's service-approval key doesn't need your Touch ID or the Mac's password to sign: it isn't one Kore made."
+            case .unreadable: "Kore can't read what its service-approval key needs to sign: it isn't used."
             }
         }
     }
@@ -61,7 +70,30 @@ package struct EnclaveApprovalKey: ServiceApprover {
         publicKey = key.publicKey.derRepresentation
         // A key that signs with no one there isn't Kore's: a gated key refuses, asked not to ask.
         if (try? key.signature(for: Data(Self.account.utf8))) != nil { throw Failure.notGated }
+        // Nor one whose rule isn't Kore's own (an app password, presence or a password, ...).
+        guard let rule = Self.rule(of: blob), let kore = Self.koreRule else { throw Failure.unreadable }
+        guard rule == kore else { throw Failure.notGated }
     }
+
+    /// What a Secure Enclave key needs to sign, as the system describes its access rule (the
+    /// key read in memory, never asking; addresses left out). Nil: unreadable.
+    package static func rule(of blob: Data) -> String? {
+        let quiet = LAContext()
+        quiet.interactionNotAllowed = true
+        let query: [String: Any] = [kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave, tokenObject: blob, kSecUseAuthenticationContext as String: quiet]
+        var error: Unmanaged<CFError>?
+        guard let key = SecKeyCreateWithData(Data() as CFData, query as CFDictionary, &error),
+            let read = SecKeyCopyAttributes(key) as? [String: Any], let rule = read[kSecAttrAccessControl as String]
+        else { return nil }
+        let text = String(describing: rule)
+        return text.replacingOccurrences(of: #"0x[0-9a-fA-F]+"#, with: "", options: .regularExpression)
+    }
+
+    /// The attribute naming a token's key by its object data (CryptoKit's `dataRepresentation`).
+    private static let tokenObject = "toid"
+
+    /// The rule of a key Kore makes now (`make`), read once: what a kept key's must be.
+    package static let koreRule: String? = (try? make()).flatMap { rule(of: $0.blob) }
 
     private init(blob: Data, publicKey: Data) {
         (self.blob, self.publicKey) = (blob, publicKey)

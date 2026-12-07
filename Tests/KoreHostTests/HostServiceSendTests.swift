@@ -252,7 +252,7 @@ extension HostArsenalTests {
 
         /// A pass revoked or replaced here never sends again, even with its file put back.
         @Test func aRevokedPassNeverComesBack() throws {
-            let (rig, target, owner, _) = try rig()
+            let (rig, target, owner, clock) = try rig()
             defer { rig.finish() }
             let (_, pass) = try grant(rig, owner, "watcher")
             let file = store(rig).folder.appendingPathComponent("watcher.json")
@@ -265,11 +265,23 @@ extension HostArsenalTests {
             try FileManager.default.removeItem(at: file)
             let (_, first) = try grant(rig, owner, "cron")
             let old = try Data(contentsOf: store(rig).folder.appendingPathComponent("cron.json"))
+            clock.now += 5
             let (_, second) = try grant(rig, owner, "cron")
             #expect(send(rig, "cron", second, target.id).ok)
             try old.write(to: store(rig).folder.appendingPathComponent("cron.json"))
             #expect(!send(rig, "cron", first, target.id, "old").ok)
             #expect(store(rig).revoked().count == 2)
+            // FG1-6: past the newest hashes kept, a pass made before its name's newest revoked one
+            // still sends nothing (the floor); the pass made since does.
+            try FileManager.default.removeItem(at: store(rig).folder.appendingPathComponent(".revoked"))
+            clock.now += 5
+            let (_, third) = try grant(rig, owner, "cron")
+            #expect(store(rig).revoked().count == 1)
+            try old.write(to: store(rig).folder.appendingPathComponent("cron.json"))
+            #expect(!send(rig, "cron", first, target.id, "older").ok)
+            let (_, fourth) = try grant(rig, owner, "cron")
+            #expect(send(rig, "cron", fourth, target.id, "new").ok)
+            #expect(!third.isEmpty)
         }
 
         /// `--to` is one chat, resolved when it's allowed, matched exactly: a prefix of its id is no
@@ -398,6 +410,7 @@ extension HostArsenalTests {
             #expect(alone?.ok == false && alone?.text == HostDaemon.serviceNoOwnerLine, "\(alone?.text ?? "")")
             let link = try rig.dial(mac)
             try await link.until { link.types.contains("snapshot") || link.closed != nil }
+            let approvalKey = SoftwareIdentity()
             var seen = 0
             func asked() async throws -> ServiceWire.Ask {
                 func asks() -> [ServiceWire.Ask] { link.got.compactMap { DevicesWire.decode(ServiceWire.Ask.self, $0) }.filter { $0.t == ServiceWire.ask } }
@@ -414,7 +427,14 @@ extension HostArsenalTests {
                 let proof = try offered.map { try (vouch ?? mac.key).sign(ServiceApproval.keyDigest(device: mac.id, key: $0.publicKey)) }
                 try link.sendRaw(BoxTools.encode(ServiceWire.Answer(id: ask.id, by: by, signature: signature, approvalKey: offered?.publicKey, keyProof: proof)))
             }
-            let approvalKey = SoftwareIdentity()
+            // FG1-3: learned only when the box holds the Mac's Secure Enclave identity key (never a
+            // file key mid-handover).
+            let filed = Task { await allow("watcher") }
+            try answered(try await asked(), by: mac.id, key: approvalKey, offered: approvalKey)
+            let older = await filed.value
+            #expect(older?.ok == false && older?.text.contains("older key") == true, "\(older?.text ?? "")")
+            #expect(try rig.store.book.record(mac.id)?.approvalKey == nil)
+            try rig.store.book.update { devices in for i in devices.indices where devices[i].id == mac.id { devices[i].enclaveKey = true } }
             // The Mac's identity key alone signs nothing: an approval needs its approval key.
             let early = Task { await allow("watcher") }
             try answered(try await asked(), by: mac.id, key: mac.key)
@@ -428,16 +448,18 @@ extension HostArsenalTests {
             // Allowed: signed by the Mac's approval key, which the box learns.
             let first = Task { await allow("watcher") }
             let ask = try await asked()
-            #expect(ask.approval.machine == host.serviceMachine && ask.machineName == host.deviceName && !ask.replaces)
+            #expect(ask.approval.machine == host.serviceMachine && ask.machineName == host.deviceName && !ask.replaces && ask.learns == true)
             try answered(ask, by: mac.id, key: approvalKey, offered: approvalKey)
             let allowed = await first.value
             #expect(allowed?.ok == true && allowed?.text.hasPrefix("allowed service watcher on mac") == true, "\(allowed?.text ?? "")")
+            // The key's print, on the box's answer.
+            #expect(allowed?.text.contains("learned mac's approval key, print \(ServiceApproval.keyPrint(approvalKey.publicKey))") == true)
             let grant = try #require(ServiceGrantStore(grants: rig.rig.paths.grants).load("watcher"))
             #expect(ServicePasses.unapproved(grant, machine: try #require(host.serviceMachine), key: host.serviceKey) == nil)
             // Again: the card says it replaces it; a Deny keeps the old one.
             let second = Task { await allow("watcher") }
             let again = try await asked()
-            #expect(again.replaces)
+            #expect(again.replaces && again.learns == nil)
             try answered(again, by: nil, key: nil)
             #expect(await second.value?.text == "Not allowed on mac.")
             #expect(ServiceGrantStore(grants: rig.rig.paths.grants).load("watcher") == grant)
@@ -457,7 +479,9 @@ extension HostArsenalTests {
             #expect(try rig.store.forgetApproval("mac").id == mac.id)
             #expect(ServicePasses.unapproved(grant, machine: try #require(host.serviceMachine), key: host.serviceKey) != nil)
             let fifth = Task { await allow("other") }
-            try answered(try await asked(), by: mac.id, key: fresh, offered: fresh)
+            let relearn = try await asked()
+            #expect(relearn.learns == true)
+            try answered(relearn, by: mac.id, key: fresh, offered: fresh)
             #expect(await fifth.value?.ok == true)
             #expect(try rig.store.book.record(mac.id)?.approvalKey == fresh.publicKey)
         }
@@ -495,6 +519,19 @@ extension HostArsenalTests {
             #expect(ServicePasses.unapproved(grant, machine: try #require(host.serviceMachine), key: host.serviceKey) == nil)
             // The Mac's card closes: the ask is over there.
             try await macLink.until { macLink.got.contains { DevicesWire.decode(ServiceWire.Answer.self, $0).map { $0.t == ServiceWire.answer && $0.id == ask.id && $0.by == nil } ?? false } }
+            // Once the box holds that Mac's approval key, the phone counts only with that key's
+            // vouch for it (a phone a pushed book names alone signs nothing).
+            let macApproval = SoftwareIdentity()
+            try rig.store.book.update { devices in for i in devices.indices where devices[i].id == mac.id { devices[i].approvalKey = macApproval.publicKey } }
+            #expect(host.serviceKey(phone.id) == nil)
+            #expect(ServicePasses.unapproved(grant, machine: try #require(host.serviceMachine), key: host.serviceKey) != nil)
+            let other = try SoftwareIdentity().sign(ServiceApproval.phoneDigest(phone: phone.id, raiseKey: raise.publicKey))
+            try rig.store.book.update { devices in for i in devices.indices where devices[i].id == phone.id { devices[i].approverProof = other } }
+            #expect(host.serviceKey(phone.id) == nil)
+            let vouch = try macApproval.sign(ServiceApproval.phoneDigest(phone: phone.id, raiseKey: raise.publicKey))
+            try rig.store.book.update { devices in for i in devices.indices where devices[i].id == phone.id { devices[i].approverProof = vouch } }
+            #expect(host.serviceKey(phone.id) == raise.publicKey)
+            #expect(ServicePasses.unapproved(grant, machine: try #require(host.serviceMachine), key: host.serviceKey) == nil)
         }
 
         /// Its file 0600 in a 0700 folder apart from the link's grants; `allow`'s words; `revoke`

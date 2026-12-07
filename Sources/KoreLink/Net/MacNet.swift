@@ -1051,8 +1051,12 @@ package final class MacNet {
         }
     }
 
+    /// A phone linked or the phones changed (Arsenal's services ask about vouching for a phone).
+    static var servicePhonesChanged: (@MainActor () -> Void)?
+
     /// The phones changed: the boxes hear (merging, only what this Mac issued), the port follows.
     package func phonesChanged() {
+        Self.servicePhonesChanged?()
         if let pushDevices {
             pushDevices(issued()?.records ?? [])
         } else {
@@ -1110,6 +1114,7 @@ package final class MacNet {
         StayAwakePhones.connected(awakePhones)
         changed?("up \(peer.record.id.uuidString)")
         Devices.shared.changed()
+        Self.servicePhonesChanged?()
         if phone.waitsForCursors {
             // Its cursors come first; a phone with none sends something else, or a second goes by.
             _ = schedule(1) { [weak phone] in phone?.beginIfWaiting() }

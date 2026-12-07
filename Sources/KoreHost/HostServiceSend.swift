@@ -30,10 +30,14 @@ extension HostDaemon {
     /// This box's device id: what its services' approvals name.
     var serviceMachine: UUID? { net?.identity.device ?? (try? BoxIdentity.loadOrCreate(paths))?.device }
 
-    /// The key an owner device of this box's book signs approvals with.
+    /// The key an owner device of this box's book signs approvals with. A phone's counts once
+    /// the Mac that added it vouched for it with that Mac's approval key, where this box holds
+    /// that key; before it holds one, as the book says (the Mac's first Allow brings it).
     func serviceKey(_ device: UUID) -> Data? {
         guard let record = try? devices.book.record(device) else { return nil }
-        return ServiceApproval.key(of: record)
+        guard record.kind == .phone, let issuer = record.issuedBy, let mac = try? devices.book.record(issuer), let held = mac.approvalKey
+        else { return ServiceApproval.key(of: record) }
+        return ServiceApproval.key(of: record, vouchedBy: held)
     }
 
     /// Where a process stands: under a chat's CLI, outside every chat, or unknown (fail closed).
@@ -184,7 +188,7 @@ extension HostDaemon {
         provenClients.filter { client in
             guard client.control == .full || client.isPhone, let id = client.deviceId, let record = try? devices.book.record(id) else { return false }
             // An owner Mac is asked before the box knows its approval key: its first Allow brings it.
-            return ServiceApproval.key(of: record) != nil || (record.kind == .mac && record.owner && !record.isPaused)
+            return serviceKey(id) != nil || (record.kind == .mac && record.owner && !record.isPaused)
         }
     }
 
@@ -233,8 +237,12 @@ extension HostDaemon {
         boxArsenal.serviceAsks[id] = HostServiceAsk(
             approval: made.approval, pass: made.pass, toTitle: to?.title, replaces: replaces, socket: socket, asked: approvers.map(ObjectIdentifier.init), timer: timer)
         let card = ServiceWire.Ask(id: id, approval: made.approval, toTitle: to?.title, machineName: deviceName, replaces: replaces)
-        let frame = BoxTools.encode(card)
-        for client in approvers { client.sendRaw(frame) }
+        for client in approvers {
+            // An owner Mac this box holds no approval key for hears its Allow teaches it one.
+            var asked = card
+            if let device = client.deviceId, let record = try? devices.book.record(device), record.kind == .mac, record.approvalKey == nil { asked.learns = true }
+            client.sendRaw(BoxTools.encode(asked))
+        }
         HostJournal.audit("service asked", ["service": request.name, "to": to?.id, "from": request.from, "replaces": replaces ? "1" : nil, "devices": "\(approvers.count)"])
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.serviceAskWait, execute: timer)
     }
@@ -253,9 +261,15 @@ extension HostDaemon {
         }
         var approval = pending.approval
         approval.by = by
-        if by == device, let refusal = serviceLearnKey(by, answer, approval: approval, signature: signature) {
-            HostJournal.audit("service refused", ["service": approval.name, "device": device?.uuidString.lowercased(), "reason": "approval key"])
-            return serviceAskEnded(answer.id, result: BoxToolResult(id: "", ok: false, code: AgentCode.denied.rawValue, text: refusal))
+        var learned: String?
+        if by == device {
+            switch serviceLearnKey(by, answer, approval: approval, signature: signature) {
+            case .failure(let refusal):
+                HostJournal.audit("service refused", ["service": approval.name, "device": device?.uuidString.lowercased(), "reason": "approval key"])
+                return serviceAskEnded(answer.id, result: BoxToolResult(id: "", ok: false, code: AgentCode.denied.rawValue, text: refusal.line))
+            case .success(let print):
+                learned = print
+            }
         }
         guard by == device, let key = serviceKey(by), approval.verify(signature, key: key) else {
             HostJournal.audit("service refused", ["service": approval.name, "device": device?.uuidString.lowercased(), "reason": "signature"])
@@ -271,32 +285,40 @@ extension HostDaemon {
         let grant = ServiceGrant(approval, pass: pending.pass, toTitle: pending.toTitle, signature: signature)
         let line = "allowed service \(approval.name) on \(name): sends to \(grant.toLine)" + (approval.from.map { " from \($0)" } ?? "")
             + (pending.replaces ? " (a new pass: the old one no longer sends)" : "")
+            + (learned.map { "\nlearned \(name)'s approval key, print \($0): from now on only that key allows services here (kore-host devices forget-approval \(name) resets it)" } ?? "")
         serviceAskEnded(answer.id, result: BoxToolResult(id: "", ok: true, text: line))
     }
 
-    /// An owner Mac's approval key, with its answer: learned once (the Mac's identity key in the
-    /// book vouching for it, and the approval signed by it), held after. Another key from the same
-    /// Mac is refused until the box's console forgets the one it holds. Nil: go on.
-    func serviceLearnKey(_ by: UUID, _ answer: ServiceWire.Answer, approval: ServiceApproval, signature: Data) -> String? {
+    struct ServiceKeyRefusal: Error { let line: String }
+
+    /// An owner Mac's approval key, with its answer: learned once (vouched by the Mac's Secure
+    /// Enclave identity key in the book, never a file key mid-handover, and the approval signed by
+    /// it), held after: its print, when learned now. Another key from the same Mac is refused
+    /// until the box's console forgets the one it holds.
+    func serviceLearnKey(_ by: UUID, _ answer: ServiceWire.Answer, approval: ServiceApproval, signature: Data) -> Result<String?, ServiceKeyRefusal> {
         guard let record = try? devices.book.record(by), record.kind == .mac, record.owner,
             let offered = answer.approvalKey.flatMap({ Data(base64Encoded: $0) })
-        else { return nil }
+        else { return .success(nil) }
         if let held = record.approvalKey {
-            return held == offered ? nil : "This box holds another approval key for \(record.name): if that Mac's key changed, run kore-host devices forget-approval \(record.name) on the box, then allow again."
+            return held == offered ? .success(nil) : .failure(.init(line: "This box holds another approval key for \(record.name): if that Mac's key changed, run kore-host devices forget-approval \(record.name) on the box, then allow again."))
+        }
+        guard record.enclaveKey == true else {
+            return .failure(.init(line: "This box still holds \(record.name)'s older key, not its Secure Enclave key: it learns the approval key once that Mac has linked here again (its key moves then), then allow again."))
         }
         guard approval.verify(signature, key: offered), let proof = answer.keyProof.flatMap({ Data(base64Encoded: $0) }),
             IdentityProof.verify(proof, over: ServiceApproval.keyDigest(device: by, key: offered), key: record.identityKey)
-        else { return "\(record.name)'s answer didn't check: nothing was allowed." }
+        else { return .failure(.init(line: "\(record.name)'s answer didn't check: nothing was allowed.")) }
         do {
             _ = try devices.book.update { devices in
                 guard let at = devices.firstIndex(where: { $0.id == by }) else { throw TrustError.unknownDevice }
                 devices[at].approvalKey = offered
             }
         } catch {
-            return "\(record.name)'s approval key couldn't be kept: \(error)."
+            return .failure(.init(line: "\(record.name)'s approval key couldn't be kept: \(error)."))
         }
-        HostJournal.audit("service approval key", ["device": by.uuidString.lowercased(), "how": "learned"])
-        return nil
+        let print = ServiceApproval.keyPrint(offered)
+        HostJournal.audit("service approval key", ["device": by.uuidString.lowercased(), "how": "learned", "print": print])
+        return .success(print)
     }
 
     /// The ask answered, timed out or its `kore-host allow` gone: the devices still showing the
