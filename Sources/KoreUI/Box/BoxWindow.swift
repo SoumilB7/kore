@@ -136,7 +136,10 @@ final class BoxBinding {
         BoxBinding.opened(alias: alias, folder: folder)
         // The folder's chats opened anywhere (the box, the phone, another Mac, an agent) as tabs,
         // as the box lists them: on each snapshot and each delta.
-        connection.onTabs(key) { [weak self] in self?.adoptChats() }
+        connection.onTabs(key) { [weak self] in
+            self?.dropClosed()
+            self?.adoptChats()
+        }
         // 1.10: where each chat lives (a replica's dimmed tab and pill).
         let alias = alias
         connection.onChatMeta(key) { [weak connection] ids in
@@ -195,6 +198,19 @@ final class BoxBinding {
             workspace.followPairedBox()
             workspace.adoptMirrors()
         }
+    }
+
+    /// Chats the box closed or archived (there, from a phone, from another Mac): their tabs here go
+    /// too, nothing sent back (T11). A chat still being made, or held on this Mac by a move, stays;
+    /// so does anything while the box's state isn't in.
+    func dropClosed() {
+        guard let workspace, !workspace.isClosed, connection.isOnline else { return }
+        let open = Set(connection.chats.keys)
+        let gone = workspace.tabs.filter { tab in
+            guard tab.agent == nil, let services = tab.chat?.services as? BoxChatServices, !services.creating, let id = services.chatId else { return false }
+            return !open.contains(id) && ChatPlaces.shared.moved(alias: connection.alias, chatId: id) == nil
+        }
+        for tab in gone { workspace.dropGone(tab) }
     }
 
     /// Chats in this folder the window doesn't show yet (opened on the box or elsewhere, or none

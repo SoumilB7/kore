@@ -132,6 +132,36 @@ struct TerminalTests {
         try await until { rig.rig.host.terminals.count == 0 && rig.rig.host.terminals.reaping == 0 }
     }
 
+    /// T18: Kore quitting says goodbye and lets its box shells go without closing them: each runs
+    /// on, listed (`pty.list`) for that grant only, and attached to again with its output kept.
+    @Test func aGoodbyeLeavesItsShellsListedToAttachAgain() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect()
+        let pty = try await rig.open("o1")
+        rig.type(pty, "echo fir''st\r")
+        try await until { rig.text(pty).contains("first\r\n") }
+        rig.client.socket.send(.bye(.quit))
+        try await until { rig.client.ended || rig.rig.host.terminals.left(grant: "mac").count == 1 }
+        #expect(rig.rig.host.terminals.count == 1)
+        #expect(rig.rig.host.terminals.left(grant: "other").isEmpty)
+        // The next Kore: listed, then attached, its output from the start.
+        try await rig.connect()
+        rig.send(PtyList(id: "l1"))
+        try await until { rig.client.raws.contains { StreamWire.id($0) == "l1" } }
+        let listed = try #require(rig.client.raws.first { StreamWire.id($0) == "l1" }.flatMap { try? JSONDecoder().decode(PtyListed.self, from: $0) })
+        #expect(listed.ptys.map(\.ptyId) == [pty] && listed.ptys.first?.cwd == rig.rig.folder.path && listed.ptys.first?.shell == "sh")
+        rig.send(PtyAttach(id: "a1", ptyId: pty, after: nil))
+        #expect(try await rig.result("a1").ok)
+        try await until { rig.text(pty).contains("first\r\n") }
+        // Shown again: not listed.
+        rig.send(PtyList(id: "l2"))
+        try await until { rig.client.raws.contains { StreamWire.id($0) == "l2" } }
+        #expect(rig.client.raws.first { StreamWire.id($0) == "l2" }.flatMap { try? JSONDecoder().decode(PtyListed.self, from: $0) }?.ptys == [])
+        rig.send(PtyClose(ptyId: pty))
+        try await until { rig.rig.host.terminals.count == 0 }
+    }
+
     @Test func aGrantHoldsEightAndAShellNoClientShowsGivesWay() async throws {
         let rig = try Rig()
         defer { rig.finish() }

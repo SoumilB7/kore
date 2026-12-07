@@ -1,4 +1,5 @@
 import Foundation
+import HostClient
 import Observation
 import src
 
@@ -43,7 +44,10 @@ package final class Arsenal {
     package func setAllowed(_ allowed: Bool) {
         guard allowed != self.allowed else { return }
         self.allowed = allowed
-        if !allowed { clearChats() }
+        if !allowed {
+            clearChats()
+            stopBoxes()
+        }
         AgentTaps.setAllowed?(allowed)
         UILog.event("arsenal-switch", ["on": allowed ? "yes" : "no"])
     }
@@ -51,8 +55,17 @@ package final class Arsenal {
     /// "Stop agent control": every chat off and the socket closed; the switch stays as it is.
     package func stopAll() {
         clearChats()
+        stopBoxes()
         AgentTaps.stopAll?()
     }
+
+    /// Every box's chats too, those with no tab here included (T2): each box turns them off itself,
+    /// now if linked, else once it links (`BoxStops`). Nothing until Kore's launch says so
+    /// (`reachBoxes`): a test or a storyline never reaches the owner's boxes.
+    @ObservationIgnored package var stopBoxes: @MainActor () -> Void = {}
+
+    /// Kore's own launch: Stop all and the switch turned off reach every box.
+    package func reachBoxes() { stopBoxes = { BoxStops.shared.stopAll() } }
 
     private func clearChats() {
         ArsenalMemory.clear()

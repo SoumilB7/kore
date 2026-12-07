@@ -244,6 +244,7 @@ enum LinkControlActions {
             }
             workspace.closeGroup(group)
         case .boardNew:
+            guard workspace.boxAlias == nil else { return .failed(.invalid, Workspace.boxBoardLine) }
             guard let tab = workspace.linkNewBoard() else { return .failed(.busy, "Kore couldn't make a board.") }
             return Outcome(ok: true, newWindowId: LinkSnapshot.windowID(workspace), newTabId: tab.id.uuidString)
         case .boardAttach:

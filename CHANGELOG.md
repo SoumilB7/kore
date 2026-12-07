@@ -25,6 +25,15 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   answer a question, or deny, in a chat it opened too and from any mode. The chat's line says
   who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions and a
   command removing a home folder or a system path stay yours.
+- Arsenal's Stop all, and its switch turned off, reach every box: a box chat with no tab on this
+  Mac is turned off too, and a box not linked hears it once it links.
+- A box chat closed or archived on the box (or from a phone, or another Mac) closes its tab on
+  this Mac too.
+- A box's shells run on when Kore quits; opening the terminal in that box window again brings
+  them back with their output.
+- Boards are for Mac windows for now: a box window's + menu says so.
+- A box removed and added again starts clean: its chats' reminders, openers, groups, Arsenal
+  tiers and sync toggles go with it, and move with it when it moves to KoreNet.
 - A box chat's Arsenal opens, wakes, forks, archives and puts back the box's own chats, and
   closes the box's windows (Device), on the box itself, with or without a Mac linked: "Kore isn't
   connected" no longer stops a box chat reopening one from its History. Each call is judged by

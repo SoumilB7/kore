@@ -113,10 +113,16 @@ final class HostTerminals {
         for pty in ptys.values where pty.client === client { pty.resume() }
     }
 
-    /// The client said goodbye (a window closed, Kore quit): its shells end with it, as a Mac's
-    /// do. A link that only dropped never says it.
-    func closeAll(of client: LinkClient) {
-        for pty in ptys.values where pty.client === client { close(pty.id) }
+    /// The client said goodbye (Kore quitting, its last window closed): its shells wait for the
+    /// next link, as after a drop (T18): a Mac closes the shells it means to end one by one
+    /// (`pty.close`), and lists those left (`pty.list`) to attach to them again.
+    func closeAll(of client: LinkClient) { detach(client) }
+
+    /// `grant`'s live shells no link shows, oldest left first (`pty.list`).
+    func left(grant: String) -> [PtyListed.Entry] {
+        ptys.values.filter { $0.grant == grant && $0.client == nil && $0.exitCode == nil }
+            .sorted { ($0.detachedAt ?? .distantPast) < ($1.detachedAt ?? .distantPast) }
+            .map { PtyListed.Entry(ptyId: $0.id, cwd: $0.cwd, shell: $0.shellName, left: Int64(($0.detachedAt ?? Date()).timeIntervalSince1970 * 1000)) }
     }
 
     func stopAll() {

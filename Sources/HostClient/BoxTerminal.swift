@@ -65,8 +65,30 @@ package final class BoxPty {
         size = (cols, rows)
     }
 
+    /// A shell the box kept with no link showing it (`pty.list`, T18): `open` attaches to it,
+    /// its kept output shown from the start.
+    package init(connection: HostConnection, left: PtyListed.Entry, cols: Int = 80, rows: Int = 24) {
+        self.connection = connection
+        cwd = left.cwd
+        size = (cols, rows)
+        ptyId = left.ptyId
+        shell = left.shell
+        resuming = true
+    }
+
+    /// Attaches to the kept shell, once.
+    private var resuming = false
+
     /// Opens the shell on the box (once): now while linked, else once the link is up.
     package func open() {
+        if resuming, let ptyId, !closed {
+            resuming = false
+            listen(ptyId)
+            opened?(shell ?? "shell")
+            // Now while linked; else the link coming up attaches it (`listen`).
+            if connection.isOnline { reattach() }
+            return
+        }
         guard ptyId == nil, !opening, !closed else { return }
         let waiting = "pty-open:" + String(UInt(bitPattern: ObjectIdentifier(self).hashValue))
         guard connection.isOnline else {
@@ -135,6 +157,16 @@ package final class BoxPty {
         size = (cols, rows)
         guard let ptyId, exitCode == nil, sentSize.map({ $0 != (cols, rows) }) ?? true else { return }
         if connection.post(StreamWire.encode(PtyResize(ptyId: ptyId, cols: cols, rows: rows))) { sentSize = (cols, rows) }
+    }
+
+    /// Kore is quitting: this side lets go, the shell runs on, kept by the box for the next Kore to
+    /// attach to (T18).
+    package func leave() {
+        closed = true
+        if let waitingKey { connection.onSnapshot(waitingKey, nil) }
+        guard let ptyId else { return }
+        connection.boxReaders[BoxStreams.pty(ptyId)] = nil
+        connection.onSnapshot(BoxStreams.pty(ptyId), nil)
     }
 
     /// The tab closed: the box hangs the shell up.
@@ -207,5 +239,16 @@ package final class BoxPty {
         }
         if result.code == .deniedControl { return "Terminals need a grant with full control on \(NodeNames.name(alias))" }
         return message ?? "\(NodeNames.name(alias)) couldn't start a shell"
+    }
+}
+
+extension HostConnection {
+    /// The shells this Mac's grant left on the box (`pty.list`, T18), oldest left first; none
+    /// while the link is down or from a box that doesn't list them.
+    package func leftShells() async -> [PtyListed.Entry] {
+        guard isOnline, caps.contains(PtyWire.listCap) else { return [] }
+        let (result, raw) = await commandRaw { StreamWire.encode(PtyList(id: $0)) }
+        guard result.ok, let raw, let listed = try? JSONDecoder().decode(PtyListed.self, from: raw) else { return [] }
+        return listed.ptys
     }
 }

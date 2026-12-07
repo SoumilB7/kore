@@ -153,7 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             title = terminals > 0 ? "Work is running in Kore" : (working == 1 ? "1 chat is working" : "\(working) chats are working")
             detail = (terminals > 0
-                ? "Quitting stops working chats and terminal commands, and ends every shell."
+                ? "Quitting stops working chats and this Mac's terminal commands, and ends its shells (a box's run on there)."
                 : "Quitting stops their turns, agents and background commands.")
                 + (transfers > 0 ? " \(pausing) until Kore opens again." : "")
         }
@@ -166,8 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LinkTaps.quit?()
         // Transfers stop where they are, their checkpoints kept: the next launch goes on.
         FileCarries.shared.quit()
-        for workspace in Workspace.all.allObjects { workspace.terminals.shutdown(immediately: true) }
-        // Box shells end with Kore too: their closes and a goodbye reach each box before it goes.
+        // A box's shells run on there, for the next Kore to attach to (T18); this Mac's end.
+        for workspace in Workspace.all.allObjects { workspace.terminals.shutdown(immediately: true, leaving: true) }
+        // Each linked box hears goodbye before Kore goes.
         HostConnection.quitAll()
         // Jupyter's server (notebooks) shuts its kernels down on SIGTERM.
         JupyterEngine.shared.terminate()

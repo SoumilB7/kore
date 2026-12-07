@@ -121,23 +121,24 @@ extension AgentChannelTests {
             #expect(whoami.ok && whoami.text.contains(rig.boxChat.id.uuidString) && !whoami.text.contains(rig.macChat.id.uuidString))
         }
 
-        @Test func newChatsCountTogetherOnTheBoxAndTheMac() async throws {
+        /// What production sends this Mac of a box chat's new chats: those placed on the Mac (an
+        /// unplaced one is the box's own, answered there: `MacBoxFixesTests`, T20). They open in
+        /// the Mac window named and count against the box chat's open chats here.
+        @Test func aBoxChatsChatsPlacedOnTheMacCountHere() async throws {
             let rig = try Rig()
             defer { rig.finish() }
             // Device: a chat on the Mac is another device's.
             AgentGrants.set(.device, chat: rig.boxChat.id.uuidString)
-            // On the box by default, in its window; with place mac, in the Mac window it names.
             let mac: [String: JSONValue] = ["place": .string("mac"), "folder": .string(rig.mac.folder.path)]
-            for place in ["box", "mac", "box", "mac", "box"] {
-                let result = await rig.call("kore_new_chat", place == "box" ? [:] : mac)
+            for _ in 0..<AgentChannel.madeOpen {
+                let result = await rig.call("kore_new_chat", mac)
                 #expect(result.ok, "\(result.text)")
             }
-            #expect(rig.box.tabs.compactMap(\.chat).filter { $0.services.onBox }.count == 4)
-            #expect(rig.mac.tabs.compactMap(\.chat).count == 3)
-            #expect(await rig.call("kore_new_chat", mac).ok)
-            // Six it opened are open, wherever they are.
-            let seventh = await rig.call("kore_new_chat")
-            #expect(!seventh.ok && seventh.code == "limit" && seventh.text.contains("\(AgentChannel.madeOpen)"))
+            #expect(rig.mac.tabs.compactMap(\.chat).count == 1 + AgentChannel.madeOpen)
+            #expect(rig.box.tabs.compactMap(\.chat).filter { $0.services.onBox }.count == 1)
+            // As many as it may have open are open.
+            let next = await rig.call("kore_new_chat", mac)
+            #expect(!next.ok && next.code == "limit" && next.text.contains("\(AgentChannel.madeOpen)"))
             #expect(await rig.call("kore_new_chat", ["place": .string("elsewhere")]).code == "invalid")
         }
     }

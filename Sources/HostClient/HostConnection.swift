@@ -1160,6 +1160,8 @@ package final class HostConnection {
             becameReady()
             // Keep boxes updated: the box hears the setting, and is asked when it's behind and idle.
             if let box = BoxUpdates.Box(self) { BoxUpdates.shared.linkedUp(box) }
+            // A Stop all made while it was away reaches it now.
+            BoxStops.shared.linkedUp(alias, self)
             for (id, entry) in followers where self.chats[id] != nil || old[id] != nil {
                 entry.follower?.meta(self.chats[id])
             }

@@ -7,7 +7,8 @@ import KoreTrust
 ///
 /// What a box leaves on this Mac, and what forgetting does with each:
 /// - dropped: the list (`boxHosts`), `boxGrant.*` and `boxKoreHost.*` (a re-add uses this Mac's
-///   grant name, as a first add does), `boxRecents.*`, its sync pairs (`syncPairs`, their syncs
+///   grant name, as a first add does), `boxRecents.*`, what its chats left (`BoxChatStores`:
+///   reminders, openers, forgotten Recents, kept groups, tiers, Device ends, sync toggles), its sync pairs (`syncPairs`, their syncs
 ///   stopped and what they agreed on: files stay on both sides), KoreNet's
 ///   entry (`koreNodes`: enrolled, rekeyed, node key, pushed, pending), the name it was given
 ///   (`koreNodeNames`), its pause (`koreNetPaused`), its record in this Mac's book (phones hear
@@ -70,6 +71,8 @@ package struct BoxForget {
         defaults?.set(listed.filter { !names.contains($0) }, forKey: Self.listedKey)
         for name in names {
             for prefix in Self.prefixes { defaults?.removeObject(forKey: prefix + name) }
+            // What its chats left here: reminders, openers, kept groups, tiers, Device ends, sync toggles.
+            if let defaults { BoxChatStores.move(defaults, from: name, to: nil) }
         }
         let files = FileManager.default
         // Its syncs stop and their pairs go with what they agreed on; files stay on both sides.

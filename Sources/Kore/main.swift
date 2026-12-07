@@ -27,6 +27,8 @@ MacNetSwitch.install()
 MacNetDevices.install()
 // Arsenal's way to the agent channel; no chat has it at launch, so nothing opens.
 AgentGrants.install()
+// Stop all and the switch turned off reach every box, a box away owed it till it links (not a dev run's).
+if !KoreReach.isDevRun(ProcessInfo.processInfo.environment) { Arsenal.shared.reachBoxes() }
 // A chat's own reminder reaches Kore with its Arsenal off: the socket stays while the switch is on.
 AgentGrants.ownReminders = true
 AgentChannel.sync()

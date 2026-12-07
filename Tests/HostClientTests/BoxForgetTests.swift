@@ -103,6 +103,14 @@ struct BoxForgetTests {
         kore.defaults.set([id, other.id.raw], forKey: "boxHosts")
         for prefix in ["boxGrant.", "boxKoreHost.", "boxRecents."] { kore.defaults.set("x", forKey: prefix + id) }
         kore.defaults.set("Soumils-MacBook-Air", forKey: "boxGrant.forgetbox")
+        // What its chats left (T8), by its id and by its old alias; the other box's and the Mac's stay.
+        for name in [id, "forgetbox", other.id.raw] {
+            for prefix in ["boxReminders.", "boxOpeners.", "boxRecentsForgotten."] { kore.defaults.set(["x"], forKey: prefix + name) }
+            kore.defaults.set(Data([1]), forKey: "boxTabGroups.box:\(name):/home/me/p")
+        }
+        kore.defaults.set([["box:\(id):c1", "drive"], ["box:forgetbox:c2", "own"], ["box:\(other.id.raw):c3", "own"], ["claude:s1", "watch"]], forKey: "arsenalTiers")
+        kore.defaults.set(["box:\(id):c1": 1.0, "box:\(other.id.raw):c3": 2.0], forKey: "arsenalDeviceUntil")
+        kore.defaults.set(["\(id)/c1": true, "forgetbox/c2": false, "\(other.id.raw)/c3": true], forKey: "syncChats")
         kore.pairs([id, other.id.raw])
         NetPauses.shared.set(id, paused: true)
         defer { NetPauses.shared.drop([id]) }
@@ -126,6 +134,14 @@ struct BoxForgetTests {
         #expect(kore.defaults.stringArray(forKey: "boxHosts") == [other.id.raw])
         for key in ["boxGrant.", "boxKoreHost.", "boxRecents."].flatMap({ [$0 + id, $0 + "forgetbox"] }) { #expect(kore.defaults.object(forKey: key) == nil, "\(key)") }
         #expect(SyncPairs.all(kore.defaults).map(\.alias) == [other.id.raw])
+        for name in [id, "forgetbox"] {
+            for prefix in ["boxReminders.", "boxOpeners.", "boxRecentsForgotten."] { #expect(kore.defaults.object(forKey: prefix + name) == nil, "\(prefix)\(name)") }
+            #expect(kore.defaults.object(forKey: "boxTabGroups.box:\(name):/home/me/p") == nil)
+        }
+        #expect(kore.defaults.object(forKey: "boxReminders." + other.id.raw) != nil && kore.defaults.object(forKey: "boxTabGroups.box:\(other.id.raw):/home/me/p") != nil)
+        #expect(kore.defaults.array(forKey: "arsenalTiers") as? [[String]] == [["box:\(other.id.raw):c3", "own"], ["claude:s1", "watch"]])
+        #expect(kore.defaults.dictionary(forKey: "arsenalDeviceUntil") as? [String: Double] == ["box:\(other.id.raw):c3": 2.0])
+        #expect(kore.defaults.dictionary(forKey: "syncChats") as? [String: Bool] == ["\(other.id.raw)/c3": true])
         #expect(!FileManager.default.fileExists(atPath: copy.path))
         #expect(!FileManager.default.fileExists(atPath: kore.support.appendingPathComponent("nodes/migrations/forgetbox.json").path))
         #expect(link.forgotten && HostConnection.live(id) == nil && HostConnection.existing(id) == nil)
