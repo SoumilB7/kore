@@ -20,6 +20,11 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   and the others' cards close. Off screen, the phone notifies you.
 
 ### Changed
+- A chat at any Arsenal Act tier (Window, Workspace, Device) answers any card in a chat it
+  reaches, as you would: Allow a command or a file change once, Always allow, approve a plan,
+  answer a question, or deny, in a chat it opened too and from any mode. The chat's line says
+  who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions and a
+  command removing a home folder or a system path stay yours.
 - A box chat's Arsenal opens, wakes, forks, archives and puts back the box's own chats, and
   closes the box's windows (Device), on the box itself, with or without a Mac linked: "Kore isn't
   connected" no longer stops a box chat reopening one from its History. Each call is judged by

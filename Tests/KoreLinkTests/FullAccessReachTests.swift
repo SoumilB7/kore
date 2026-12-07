@@ -180,17 +180,10 @@ extension AgentChannelTests {
                 let plain = Self.permission("p-\(name)")
                 target.approvals.apply(.approvalRequested(plain))
                 let allowed = try await call(rig, "cards.answer", ["chat": target.id.uuidString, "card": plain.id, "allow": true])
-                if target === unrelated {
-                    #expect(ran.ok && ran.message == "Ran once.", "\(ran)")
-                    #expect(allowed.ok && allowed.message == "Allowed once.", "\(allowed)")
-                } else {
-                    for said in [ran, always, allowed] {
-                        #expect(!said.ok && said.message.hasPrefix(Chat.startedLine + " Approve it on the Mac or phone: "), "\(name): \(said)")
-                    }
-                    #expect(target.approvals.pending.map(\.id) == [ask.id, plain.id], "\(name)")
-                    // Denying stays any driver's.
-                    #expect(try await call(rig, "cards.answer", ["chat": target.id.uuidString, "card": plain.id, "deny": true]).ok)
-                }
+                // A chat it made, woke or forked is its to allow too, as any other (the owner, 2026-12-08).
+                #expect(ran.ok && ran.message == "Ran once.", "\(name): \(ran)")
+                #expect(!always.ok, "\(name): answered already: \(always)")
+                #expect(allowed.ok && allowed.message == "Allowed once.", "\(name): \(allowed)")
             }
             #expect(made.arsenalOrigins == [rig.caller.id.uuidString] && forked.arsenalOrigins == [rig.caller.id.uuidString])
         }

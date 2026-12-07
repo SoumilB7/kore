@@ -112,7 +112,7 @@ struct AutoAsksTests {
             Issue.record("an agent ran a command Auto asks about")
             return
         }
-        #expect(refusal.message.hasPrefix("Only a chat at Auto or above runs a command Auto asks about"))
+        #expect(refusal.message == "Running a command Auto asks about needs Window or above: this chat has Arsenal off.")
         #expect((try? chat.arsenalAnswer("r-hook", [], deny: true, by: agent).get()) == "Denied.")
     }
 

@@ -86,13 +86,12 @@ struct ArsenalAutoAskTests {
             let backend = Backend()
             let chat = await target(ask, backend)
             let agent = caller()
-            #expect(Chat.mayApprove(agent))
             #expect((try? chat.arsenalAnswer("r-ask", [], deny: false, allow: true, by: agent, tier: tier).get()) == "Ran once.", "\(tier)")
             await reached(backend)
             #expect(backend.answered == person.answered, "\(tier): the same answer as Run once")
             #expect(chat.approvals.pending.isEmpty)
             let short = agent.shortID
-            #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text == "Arsenal · ran once “sudo reboot” · by \(short)" })
+            #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Allowed by \u{201C}") && $0.text.contains("(\(short))") && $0.text.hasSuffix(" · sudo reboot") })
             chat.close()
         }
         theirs.close()
@@ -108,9 +107,8 @@ struct ArsenalAutoAskTests {
             #expect(said == "Running a command Auto asks about needs Window or above: this chat has \(tier?.title ?? "Arsenal off").")
             #expect(refusal(chat.arsenalAnswer("r-ask", [], deny: false, always: true, by: caller(), tier: tier)) == said)
         }
-        let edits = caller("acceptEdits")
-        #expect(refusal(chat.arsenalAnswer("r-ask", [], deny: false, allow: true, by: edits, tier: .device)).hasPrefix("Only a chat at Auto or above runs a command Auto asks about"))
-        #expect(refusal(chat.arsenalAnswer("r-ask", [], deny: false, allow: true, by: nil, tier: .device)).hasPrefix("Only a chat at Auto or above"))
+        // No chat in Kore: no. (Any mode runs it: the owner, 2026-12-08.)
+        #expect(refusal(chat.arsenalAnswer("r-ask", [], deny: false, allow: true, by: nil, tier: .device)) == "Only a chat in Kore runs a command Auto asks about.")
         #expect(chat.approvals.pending.map(\.id) == ["r-ask"] && backend.answered.isEmpty)
 
         // A forced removal of the working folder, above it, a home folder or a system path: never, at any tier.
@@ -149,7 +147,7 @@ struct ArsenalAutoAskTests {
         #expect(backend.answered == ["r-ask allowAlways"] && backend.answered == person.answered)
         #expect(chat.alwaysAllowed == theirs.alwaysAllowed)
         let short = agent.shortID
-        #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text == "Arsenal · always allowed “sudo apt install …” · by \(short)" })
+        #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Always allowed by \u{201C}") && $0.text.contains("(\(short))") })
         // The rule the CLI keeps in the project's local settings: the card's, from the same request.
         let payload = PermissionDecision.allowRule(try #require(ask.alwaysRule)).payload(
             for: PermissionRequest(id: "r-ask", ["tool_name": "Bash", "input": ["command": "sudo apt install cowsay"]]))
@@ -167,11 +165,11 @@ struct ArsenalAutoAskTests {
         let plainChat = await target(once, plainBackend)
         defer { plainChat.close() }
         #expect(refusal(plainChat.arsenalAnswer("r-once", [], deny: false, always: true, by: caller(), tier: .device)) == "This card has no Always allow: run it once.")
-        // Another permission card's Always allow stays the person's.
+        // Another permission card's Always allow: the agent's too now, as the person's button (the owner, 2026-12-08).
         let plain = Approval(id: "r-plain", title: "Allow Bash?", detail: nil, body: "ls", canAlwaysAllow: true, questions: [])
         plainChat.approvals.apply(.approvalRequested(plain))
-        #expect(refusal(plainChat.arsenalAnswer("r-plain", [], deny: false, always: true, by: caller(), tier: .device)).hasPrefix("Only you choose Always allow here"))
-        #expect(plainChat.approvals.pending.count == 2 && plainBackend.answered.isEmpty)
+        #expect((try? plainChat.arsenalAnswer("r-plain", [], deny: false, always: true, by: caller(), tier: .device).get()) == "Always allowed.")
+        #expect(plainChat.approvals.pending.map(\.id) == ["r-once"])
     }
 
     /// Codex's Auto-asks card is its reviewer's denial: Run once is its one retry, never Always,

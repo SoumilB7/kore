@@ -12,6 +12,7 @@ package final class Arsenal {
 
     private init() {
         Chat.heldLetIn = { chat, by, messages in UILog.event("arsenal-held-let-in", ["chat": chat, "by": by, "messages": "\(messages)"]) }
+        Chat.cardAnswered = { chat, card, what, by in UILog.event("arsenal-card-answered", ["chat": chat, "card": card, "what": what, "by": by]) }
     }
 
     /// The switch "Let chats use Arsenal". Off: no chat can have it and no button shows.

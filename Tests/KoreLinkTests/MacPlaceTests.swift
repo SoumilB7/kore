@@ -258,21 +258,20 @@ extension AgentChannelTests {
             #expect(olmicro.isMinimised)
         }
 
-        /// Allowing a command in a chat it opened: only the owner does, and the answer says where.
+        /// Allowing a command in a chat it opened on the Mac: its to allow (the owner, 2026-12-08),
+        /// the chat's line saying who.
         @Test(arguments: ["claude", "codex"])
-        func onlyTheOwnerApprovesAndTheAnswerSaysWhere(cli: String) async throws {
+        func itAllowsACommandInAChatItOpened(cli: String) async throws {
             let rig = try Rig(cli)
             defer { rig.finish() }
             let onfinance = rig.mac("OnFinance")
-            rig.boxChat.setMode(rig.provider.modes.last?.id ?? "auto", remember: false)
             let made = await rig.call("kore_new_chat", ["place": .string("mac"), "folder": .string("OnFinance"), "silent": .bool(true)])
             #expect(made.ok, "\(made.text)")
             let chat = try #require(rig.chats(onfinance).last)
             chat.approvals.apply(.approvalRequested(Approval(id: "r1", title: "Run ls", detail: nil, body: "ls", canAlwaysAllow: false, questions: [])))
             let answered = await rig.call("kore_answer", ["chat": .string(chat.id.uuidString), "card": .string("r1"), "allow": .bool(true)])
-            #expect(!answered.ok && answered.code == "refused", "\(answered.text)")
-            #expect(answered.text == Chat.startedLine + " " + Chat.approveWhereLine(chat: chat.title, window: onfinance.placeLine), "\(answered.text)")
-            #expect(!chat.approvals.pending.isEmpty)
+            #expect(answered.ok && chat.approvals.pending.isEmpty, "\(answered.text)")
+            #expect(chat.transcript.entries.contains { $0.text.hasPrefix("Allowed by \u{201C}") && $0.text.hasSuffix(" · Run ls") })
         }
 
         // MARK: Tiers across devices

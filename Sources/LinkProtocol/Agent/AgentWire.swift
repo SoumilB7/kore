@@ -189,9 +189,9 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var card: String?
     package var answers: [String]?
     package var deny: Bool?
-    /// `cards.answer`: a permission card allowed once (a caller at Auto or above).
+    /// `cards.answer`: a card allowed once, or its plan approved (any Act tier, in reach).
     package var allow: Bool?
-    /// `cards.answer`: Always allow on an Auto-asks card (a caller at Auto or above, Workspace).
+    /// `cards.answer`: Always allow, where the card offers it (any Act tier, in reach).
     package var always: Bool?
     /// `chat.fork`: the user message to fork from (its row id, or its text or a part only it
     /// has); none forks at the end. `chat.wait`: seconds to wait, 300 at most.

@@ -6,7 +6,7 @@ import src
 /// Workspace on another chat's mode and commands, at the caller's level (the owner,
 /// 2026-11-15): it moves another chat up or down to any mode that leaves it no freer than itself
 /// (a chat in Edit automatically can't put another in Auto), and allows another's permission card
-/// once only from Auto or above. Plans, Always allow (but an Auto-asks card's) and sign-ins stay the user's.
+/// from any mode (the owner, 2026-12-08: an Act tier fully allows another chat), b's line saying who.
 final class ArsenalLevel: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     /// A model that offers Claude's Auto.
@@ -70,15 +70,11 @@ final class ArsenalLevel: ChatStoryline {
             // A permission card in b.
             KoreAs(["send", "{b}", "list it"], a, "b runs into a card", expect: ["Sent."]),
             Expect("b's card") { story in try AgentCast.of(story).chat("b").pendingApprovals.contains { $0.id == card } },
-        ] + (codex ? [] : [
-            KoreAs(["answer", "{b}", card, "--allow"], a, "Edit automatically can't allow", status: 1, says: "Only a chat at Auto or above"),
-            Expect("still waiting") { story in try AgentCast.of(story).chat("b").pendingApprovals.contains { $0.id == card } },
-            user("a", "auto"),
-        ]) + [
+            // From Edit automatically too: any mode allows (2026-12-08).
             KoreAs(["answer", "{b}", card, "--allow"], a, "allowed once", expect: ["Allowed once."]),
             Expect("b's card gone, its turn on") { story in try AgentCast.of(story).chat("b").pendingApprovals.isEmpty },
             TurnsDone("b", 2),
-            Expect.rows("b says who allowed it") { rows in rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Arsenal · allowed") } },
+            Expect.rows("b says who allowed it") { rows in rows.contains { $0.kind == "notice" && $0.text.hasPrefix("Allowed by \u{201C}") } },
         ]
     }
 }

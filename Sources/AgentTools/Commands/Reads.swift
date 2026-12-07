@@ -166,9 +166,9 @@ package enum Reads {
         var deny = false
         /// `new`, `open` and `send --silent`: the tab in front stays, Kore isn't activated.
         var silent = false
-        /// `answer --allow`: a permission card allowed once.
+        /// `answer --allow`: a card allowed once, or its plan approved.
         var allow = false
-        /// `answer --always`: Always allow on an Auto-asks card.
+        /// `answer --always`: Always allow, where the card offers it.
         var always = false
         /// `wait --ask`: an ask's id.
         var ask: String?

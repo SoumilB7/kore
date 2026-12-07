@@ -224,6 +224,9 @@ package final class HostDaemon {
 
     package init(paths: HostPaths) {
         self.paths = paths
+        // A card another chat's agent answered here: who, in the journal (the Mac logs its own).
+        Chat.cardAnswered = { chat, card, what, by in HostJournal.note("arsenal card answered", ["chat": chat, "card": card, "what": what, "by": by]) }
+        Chat.heldLetIn = { chat, by, messages in HostJournal.note("arsenal held let in", ["chat": chat, "by": by, "messages": "\(messages)"]) }
         keyChangesTold = Set(HostRekeys.read(paths).map(HostRekeys.told))
         devices = DeviceStore(paths: paths)
         config = HostConfig.load(paths.config)

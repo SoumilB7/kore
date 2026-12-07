@@ -369,31 +369,20 @@ struct AutoStopTests {
 
     // MARK: L: Arsenal
 
-    @Test func arsenalRunsOnceForAnotherChatButNeverInAChatItStarted() async throws {
+    @Test func arsenalRunsOnceForAnotherChatOneItStartedToo() async throws {
         let rig = try rig([Self.refusedApt, Self.refusedApt])
         defer { rig.finish() }
         let chat = try await rig.start()
         let card = try stopCard(rig, "sudo apt install ffmpeg")
         let caller = Chat(provider: .claude, folder: rig.folder)
-        caller.setMode("auto", remember: false)
-        // A chat it started: never.
         chat.arsenalOrigins = Chat.origins(madeBy: caller)
-        guard case .failure(let refusal) = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .drive) else {
-            Issue.record("ran in a chat it started")
-            return
-        }
-        #expect(refusal.message == Chat.startedLine)
-        guard case .failure = chat.arsenalAnswer(card.id, [], deny: false, always: true, by: caller, tier: .drive) else {
-            Issue.record("always allowed in a chat it started")
-            return
-        }
         // Below Window: no.
-        chat.arsenalOrigins = []
         guard case .failure = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .watch) else {
             Issue.record("ran below Window")
             return
         }
-        // Another chat's card, at Workspace (Window alike): Run once, as the person's.
+        // A chat it started, from any mode, at Workspace (Window alike): Run once, as the person's
+        // (the owner, 2026-12-08).
         let before = rig.results
         #expect((try? chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .drive).get()) == "Ran once.")
         try await rig.turnEnds(after: before)
