@@ -1077,6 +1077,8 @@ final class NetLinkWire: LinkWire {
     var reason = "quit"
     /// 0.3.13: the CLIs' hash the client's hello said it holds.
     var clisHash: String? { session.hello?.clisHash }
+    /// 0.3.13: the "/" lists the client's hello said it holds; nil when it said nothing.
+    var commandLists: [String]? { session.hello?.commandLists }
 
     init(_ session: NetSession) { self.session = session }
 

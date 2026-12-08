@@ -98,6 +98,9 @@ package final class HostConnection {
     /// 0.3.13: the box's hash of `clis` (`LinkExtras.clisHash`), said at each dial so an unchanged
     /// list isn't sent again; nil (from an older box, or none yet) and the box sends it whole.
     @ObservationIgnored package private(set) var clisHash: String?
+    /// 0.3.13: the box's "/" lists by their hash (`ChatMeta.commandsHash`): each comes once per
+    /// link, and a meta naming one gets it from here.
+    @ObservationIgnored package private(set) var commandLists: [String: [LinkSlash]] = [:]
     @ObservationIgnored package private(set) var providers: [ProviderInfo] = []
     /// The welcome's: what the box offers this grant (1.5's "stream" with full control), and the
     /// grant's control.
@@ -339,6 +342,7 @@ package final class HostConnection {
         if let state = self.cache.state() {
             windows = state.windows
             chats = Dictionary(state.chats.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+            for meta in state.chats { if let hash = meta.commandsHash, let commands = meta.commands { commandLists[hash] = commands } }
             clis = state.clis
             providers = state.providers
             folders = state.folders
@@ -1129,10 +1133,33 @@ package final class HostConnection {
         }
     }
 
+    /// 0.3.13: the "/" lists a new link starts with, said in its hello: those the chats here
+    /// name (the rest are let go first, so a box never names one this side dropped mid-link).
+    package func listsForHello() -> [String] {
+        let named = Set(chats.values.compactMap(\.commandsHash))
+        commandLists = commandLists.filter { named.contains($0.key) }
+        return commandLists.keys.sorted()
+    }
+
+    /// A meta with its "/" list: the one it brought (kept by its hash), or the one kept here under
+    /// the hash it names.
+    private func resolved(_ meta: ChatMeta) -> ChatMeta {
+        guard let hash = meta.commandsHash else { return meta }
+        var meta = meta
+        if let commands = meta.commands {
+            commandLists[hash] = commands
+        } else if let kept = commandLists[hash] {
+            meta.commands = kept
+        } else {
+            HostLog.note(alias, "link", "a chat's / list isn't here (\(hash))")
+        }
+        return meta
+    }
+
     private func handle(_ message: LinkMessage, raw: Data) {
         switch message {
         case .challenge:
-            transport?.send(HostWire.hello(build: HostLog.build, clisHash: clisHash))
+            transport?.send(HostWire.hello(build: HostLog.build, clisHash: clisHash, commandLists: listsForHello()))
         case .welcome(let welcome):
             hostOlder = HostWire.older(welcome)
             hostVersion = welcome.host.koreVersion
@@ -1184,7 +1211,7 @@ package final class HostConnection {
         case .snapshot(_, let windows, let chats, let extras):
             self.windows = windows
             let old = self.chats
-            self.chats = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+            self.chats = Dictionary(chats.map { ($0.id, resolved($0)) }, uniquingKeysWith: { _, b in b })
             // CLIs left out with the hash this side holds are the ones it has (`clisHash`).
             if let clis = extras?.clis {
                 self.clis = clis
@@ -1213,6 +1240,7 @@ package final class HostConnection {
                 }
             }
             for chat in chats ?? [] {
+                let chat = resolved(chat)
                 self.chats[chat.id] = chat
                 followers[chat.id]?.follower?.meta(chat)
             }

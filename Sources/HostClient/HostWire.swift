@@ -67,9 +67,10 @@ package enum HostWire {
 
     // MARK: Out
 
-    /// `clisHash`: the box's CLIs this Mac holds (0.3.13), so an unchanged list isn't sent again.
-    package static func hello(build: String, clisHash: String? = nil) -> Data {
-        encode(.hello(proto: proto, client: .init(name: "Kore", build: build, clisHash: clisHash), proof: "", commands: nil))
+    /// `clisHash`, `commandLists`: the box's CLIs and "/" lists this Mac holds (0.3.13), so what
+    /// didn't change isn't sent again. `commandLists` nil says nothing (every list comes).
+    package static func hello(build: String, clisHash: String? = nil, commandLists: [String]? = nil) -> Data {
+        encode(.hello(proto: proto, client: .init(name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists), proof: "", commands: nil))
     }
 
     package static func command(id: String, _ command: LinkCommand) -> Data { encode(.cmd(id: id, command)) }

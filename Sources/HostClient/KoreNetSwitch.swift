@@ -1502,6 +1502,7 @@ package final class KoreNetSwitch: NetRouter {
         let alias = connection.alias
         let everyNode = connection.everyNode
         let clisHash = connection.clisHash
+        let commandLists = connection.listsForHello()
         let reached = Mutex<String?>(nil)
         return NetTransport(
             route: .tailnet,
@@ -1562,6 +1563,7 @@ package final class KoreNetSwitch: NetRouter {
                     peer: NetPeerFacts(nodeKey: who.node.key, userId: who.userId, tags: who.node.tags), book: book, server: server, service: "link")
                 setup.ownUser = me.owner
                 setup.clisHash = clisHash
+                setup.commandLists = commandLists
                 return NetTransport.Opened(fd: fd, setup: setup)
             },
             established: { [weak self, weak connection] _, append in

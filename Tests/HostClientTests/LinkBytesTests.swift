@@ -124,4 +124,49 @@ struct LinkBytesTests {
         // The same CLIs hash the same, whatever order their fields were written in.
         #expect(LinkExtras.hash(Self.clis) == LinkExtras.hash(try JSONDecoder().decode([CLIState].self, from: JSONEncoder().encode(Self.clis))))
     }
+
+    // MARK: "/" lists
+
+    /// Four lists of the size a box's are (mybox, 2026-12-09: 4 distinct among 15 chats, ~8 KB each).
+    static func list(_ count: Int, _ tag: String) -> [LinkSlash] {
+        (0..<count).map { LinkSlash(name: "\(tag)-command-\($0)", description: "What \(tag) command \($0) does, as the menu shows it under its name.", kind: .command) }
+    }
+
+    static let lists = [list(70, "a"), list(70, "b"), list(70, "c"), list(45, "d")]
+
+    static let chats: [ChatMeta] = (0..<15).map { i in
+        ChatMeta(
+            id: "chat-\(i)", provider: "claude", title: "Chat \(i)", state: .idle, mode: .init(id: "default", level: .manual), modeIds: ["default"],
+            allowedModeIds: ["default"], model: nil, queued: 0, running: false, cards: [], can: .init(send: true, stop: false), commands: lists[i % 4])
+    }
+
+    @Test func aReconnectBringsEachSlashListOnceThenNone() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let box = FakeNetBox(root: root)
+        box.chats = Self.chats
+        let connection = try await reconnect(box, root: root)
+        let hashes = Self.lists.map { LinkHash.of($0) }.sorted()
+        // The first link holds none (and says so); the second holds all four.
+        #expect(box.heardLists == [[], hashes])
+        let today = try LinkMessage.snapshot(rev: 1, windows: [], chats: Self.chats).encoded().count
+        let (once, none) = (box.snapshotBytes[0], box.snapshotBytes[1])
+        #expect(once < today / 3 && none < once / 2, "today \(today), once \(once), none \(none)")
+        // The Mac's chats have their lists either way.
+        #expect(Self.chats.allSatisfy { meta in connection.chats[meta.id]?.commands == meta.commands })
+        #expect(Set(connection.commandLists.keys) == Set(hashes))
+    }
+
+    /// An older box (0.3.12): no hashes, every meta whole, as before; the Mac takes them so.
+    @Test func anOlderBoxsMetasCarryTheirListsAsBefore() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let box = FakeNetBox(root: root)
+        box.chats = Self.chats
+        box.namesLists = false
+        let connection = try await reconnect(box, root: root)
+        #expect(box.snapshotBytes[0] == box.snapshotBytes[1])
+        #expect(Self.chats.allSatisfy { meta in connection.chats[meta.id]?.commands == meta.commands })
+        #expect(connection.commandLists.isEmpty)
+    }
 }

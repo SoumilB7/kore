@@ -24,10 +24,15 @@ package enum LinkMessage: Sendable, Equatable {
         /// CLIs still hash the same leaves them out of the hello's snapshot (they're the bulk of it).
         /// Absent from an older client, or one holding none: it's sent them all, as before.
         package var clisHash: String?
-        package init(name: String, build: String, clisHash: String? = nil) {
+        /// 0.3.13: the "/" lists (`ChatMeta.commandsHash`) it holds; present (even empty), the box
+        /// sends each list once and names it after. Absent (an older client): every meta carries
+        /// its list, as before.
+        package var commandLists: [String]?
+        package init(name: String, build: String, clisHash: String? = nil, commandLists: [String]? = nil) {
             self.name = name
             self.build = build
             self.clisHash = clisHash
+            self.commandLists = commandLists
         }
     }
 

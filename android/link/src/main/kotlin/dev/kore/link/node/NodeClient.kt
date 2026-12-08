@@ -46,7 +46,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** What a node client resumes from: the last welcome's ticket and the cursors it holds. */
-class NetResume(val ticket: ByteArray, val cursors: JsonObject)
+class NetResume(val ticket: ByteArray, val cursors: JsonObject, val commandLists: List<String>? = null)
 
 /** Opens one link to a node (the app's [dev.kore.link.net.NetDialer]; a fake in tests). */
 fun interface NodeDialer {
@@ -348,11 +348,21 @@ class NodeClient(
 
     private fun dial() {
         val device = deviceFlow.value
-        val resume = ticket?.let { NetResume(it, cursors()) }
+        val resume = ticket?.let { NetResume(it, cursors(), listsForHello()) }
         dialing = scope.launch {
             val outcome = runCatching { dialer.dial(device, resume) { events.trySend(Internal.Enrolling) } }
             events.trySend(outcome.fold({ Internal.LinkUp(it) }, { Internal.DialFailed(it) }))
         }
+    }
+
+    /** 0.3.13: a box's "/" lists by hash, as they came on this phone's links. */
+    private val commandLists = java.util.concurrent.ConcurrentHashMap<String, JsonArray>()
+
+    /** The lists a new link starts with: those the chats here name (the rest let go first). */
+    private fun listsForHello(): List<String> {
+        val named = (snapshotFlow.value?.get("chats") as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.str("commandsHash") }.toSet()
+        commandLists.keys.retainAll(named)
+        return commandLists.keys.sorted()
     }
 
     private fun cursors(): JsonObject = buildJsonObject {
@@ -875,11 +885,12 @@ class NodeClient(
             }
             "snapshot" -> {
                 endedSince.clear()
-                snapshotFlow.value = oneWindowEach(message)
+                snapshotFlow.value = oneWindowEach(withLists(message, commandLists))
             }
             "delta" -> {
                 (message["chats"] as? JsonArray)?.forEach { c -> (c as? JsonObject)?.str("id")?.let { endedSince -= it } }
-                snapshotFlow.value = snapshotFlow.value?.let { merge(it, message) } ?: oneWindowEach(message)
+                val delta = withLists(message, commandLists)
+                snapshotFlow.value = snapshotFlow.value?.let { merge(it, delta) } ?: oneWindowEach(delta)
             }
             "tx.page", "tx.delta", "tx.reset" -> transcriptFlow.tryEmit(message)
             "attn.state", "attn.event" -> {
@@ -923,6 +934,27 @@ class NodeClient(
          * The state with each window once: a Mac before 0.3.11 listed a folder's closed window beside
          * its window opened again, under the same id (two pills for one window). The first stays.
          */
+        /**
+         * 0.3.13: a box names a chat's "/" list by hash after its first time on a link: each chat's
+         * list kept by its hash when it came, and filled in from [kept] when only the hash did.
+         */
+        fun withLists(message: JsonObject, kept: MutableMap<String, JsonArray>): JsonObject {
+            val chats = message["chats"] as? JsonArray ?: return message
+            var filled = false
+            val out = chats.map { c ->
+                val chat = c as? JsonObject ?: return@map c
+                val hash = chat.str("commandsHash") ?: return@map c
+                val listed = chat["commands"] as? JsonArray
+                if (listed != null) {
+                    kept[hash] = listed
+                    c
+                } else {
+                    kept[hash]?.let { filled = true; JsonObject(chat + ("commands" to it)) } ?: c
+                }
+            }
+            return if (filled) JsonObject(message + ("chats" to JsonArray(out))) else message
+        }
+
         fun oneWindowEach(state: JsonObject): JsonObject {
             val windows = state["windows"] as? JsonArray ?: return state
             val seen = HashSet<String>()
