@@ -26,8 +26,9 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   reaches, as you would: Allow a command or a file change once, Always allow, approve a plan,
   answer a question, or deny, in a chat it opened too and from any mode. The chat's line says
   who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions, a
-  command removing the working folder, a home folder or a system path (on any card), and an
-  Always rule wider than the one line stay yours. An Always rule kept in a folder marks every
+  command removing the working folder, a home folder or a system path (on any card), a removal
+  whose target Kore can't read (`$(…)`, an unset variable, `xargs`), and an Always rule wider
+  than the one line stay yours. An Always rule kept in a folder marks every
   Claude chat there.
 - Arsenal's Stop all, and its switch turned off, reach every box: a box chat with no tab on this
   Mac is turned off too, and a box not linked hears it once it links (even after it moved to
