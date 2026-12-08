@@ -2,7 +2,7 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
-## [Unreleased]
+## [0.3.13] - 2026-12-08
 
 ### Added
 - Services: a program that isn't a chat (a watcher, a cron job) sends messages into chats with a
