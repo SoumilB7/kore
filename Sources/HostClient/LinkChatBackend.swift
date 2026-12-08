@@ -183,6 +183,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             chatId = id
             if opener != nil { seen.opener = .some(opener) }
             onCreated?(id)
+            // Its tier here, said to the box, which keeps it from now on (S1).
+            if boxTier(arsenal()) != nil, m.settings?.arsenal == nil { sayArsenal(arsenal()) }
         }
         guard let chatId, !closed else { return }
         // The copy first, as the chat's history: shown at once, never played as live turns.
@@ -488,21 +490,35 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             }
         }
         let tier = meta.arsenal.flatMap { $0 == "off" ? nil : $0 }
+        // 0.3.13: the box is the one writer of the tier and the opener (S1): this Mac shows its
+        // word, and says only what changed here (`sayArsenal`), on the version it saw.
+        let writer = meta.arsenalRev != nil
+        if let rev = meta.arsenalRev { arsenalRev = rev }
         if setting.arsenal == 0, seen.arsenal != .some(tier) {
             let first = seen.arsenal == nil
             seen.arsenal = .some(tier)
-            if !first {
-                onArsenal?(tier)
+            if !writer {
+                // An older box: this Mac's tier is said to it again, as before.
+                if !first {
+                    onArsenal?(tier)
+                } else if tier != boxTier(arsenal()) {
+                    sayArsenal(arsenal())
+                }
+            } else if first, let owed = unsaid {
+                // Changed here while the box was away: said now, on the version this Mac last saw,
+                // so a change on the box meanwhile stands.
+                unsaid = nil
+                if owed != tier { sayArsenal(owed) }
             } else if tier != boxTier(arsenal()) {
-                sayArsenal(arsenal())
+                onArsenal?(tier)
             }
         }
-        // The box keeps the opener: the first seen is said to it only when it has none (a chat
-        // made before it kept them); else this chat takes the box's.
+        // The box keeps the opener: an older box is told this Mac's when it has none (a chat made
+        // before it kept them); else this chat takes the box's.
         if setting.opener == 0, seen.opener != .some(meta.opener) {
             let first = seen.opener == nil
             seen.opener = .some(meta.opener)
-            if first, meta.opener == nil, let mine = opener() {
+            if first, !writer, meta.opener == nil, let mine = opener() {
                 sayOpener(mine)
             } else if meta.opener != opener() {
                 onOpener?(meta.opener)
@@ -780,17 +796,35 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
     }
 
-    /// 1.9: the chat's Arsenal tier changed here: the box shows it, and says it to other clients.
+    /// 1.9: the chat's Arsenal tier changed here: the box keeps it, and says it to other clients.
+    /// 0.3.13: on the version this Mac last saw (`ChatMeta.arsenalRev`): a raise over a change made
+    /// elsewhere since is refused, and this chat takes the box's again; one the box didn't get
+    /// (away) is said once it's back (`unsaid`).
     package func sayArsenal(_ tier: String?) {
-        guard offers("setArsenal"), chatId != nil else { return }
+        guard offers("setArsenal"), let chatId else { return }
         let tier = boxTier(tier)
+        let saw = arsenalRev
         seen.arsenal = .some(tier)
         setting.arsenal += 1
         Task {
-            _ = try? await call(.setArsenal(tier, until: until(tier)))
+            let result = await connection.call(chatId, .setArsenal(tier, until: until(tier), rev: saw), arsenal: nil, arsenalUntil: nil, note: nil)
             setting.arsenal -= 1
+            if result.ok {
+                unsaid = nil
+            } else if result.code == .conflict {
+                unsaid = nil
+                seen.arsenal = nil
+                if let meta = connection.chats[chatId] { self.meta(meta) }
+            } else if !connection.isOnline {
+                unsaid = .some(tier)
+            }
         }
     }
+
+    /// The tier's version as the box last showed it (`ChatMeta.arsenalRev`; nil: an older box).
+    private var arsenalRev: Int?
+    /// A tier changed here while the box was away: said when it's back.
+    private var unsaid: String??
 
     /// The chat became a helper here, or the owner took it over: the box keeps it, so its CLI's
     /// deletes and replaces ask the owner first (`HelperFileGuard`). Not made there yet: `chat.new` takes it.

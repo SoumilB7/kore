@@ -81,43 +81,39 @@ extension HostDaemon {
     }
 
     /// `history.open`, `history.rename`, `history.archive`: a closed box chat, or a past session of
-    /// the folder's CLIs. The result of an open names the chat (`chatId`, `windowId`).
-    func historyOp(_ kind: ControlKind, _ args: ControlArgs, id: String, reply: @escaping @MainActor (LinkMessage.Result) -> Void) -> LinkMessage.Result? {
+    /// the folder's CLIs. The result of an open names the chat (`chatId`, `windowId`). A phone's
+    /// open, or a grant's without full control, starts no freer than Auto (T3).
+    func historyOp(
+        _ kind: ControlKind, _ args: ControlArgs, id: String, phone: Bool = false, full: Bool = true,
+        reply: @escaping @MainActor (LinkMessage.Result) -> Void
+    ) -> LinkMessage.Result? {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         guard let session = args.sessionId else { return fail(.invalid, "Name the chat.") }
         let hc = boxChat(session)
         switch kind {
         case .historyOpen:
-            // A ceiling with it (Arsenal's open): only ever lowers one, and only that is taken.
-            let ceiling = args.settings?.modeCeiling.map { min(ModeCeilings.at(session) ?? .max, $0) }
-            if let hc {
-                // One moved to another device runs there: never here as well.
-                guard hc.ownedHere else { return fail(.busy, "That chat runs on another device now: open it there.") }
-                if let ceiling { hc.carry(ChatSettings(modeCeiling: min(hc.modeCeiling ?? .max, ceiling)), draft: false) }
-                // Opened, it's no longer archived.
-                hc.setArchived(false)
-                let open = chats.contains { $0 === hc } ? hc : reopen(hc.id)
-                guard let open else { return fail(.goneSession, "That chat isn't kept any more.") }
-                return .init(id: id, ok: true, chatId: open.id, windowId: Self.windowID(open.record.folder))
+            // A ceiling with it only ever lowers one.
+            let cap = phone || !full ? LinkPolicy.raiseCap.rawValue : nil
+            let ceiling = [args.settings?.modeCeiling, cap].compactMap { $0 }.min()
+            func answer(_ outcome: Result<(HostChat, OpenOutcome), OpenRefusal>) -> LinkMessage.Result {
+                switch outcome {
+                case .failure(let refused): fail(refused.code, refused.message)
+                case .success(let (open, _)): .init(id: id, ok: true, chatId: open.id, windowId: Self.windowID(open.record.folder))
+                }
             }
-            guard let folder = args.windowId.flatMap(folder(windowId:)) else { return fail(.goneWindow, "Name the folder it's in.") }
+            let folder = args.windowId.flatMap(folder(windowId:))
+            if hc != nil {
+                return answer(commitOpen(session, provider: nil, folder: folder, title: nil, ceiling: ceiling, unarchives: true) { _ in .success(nil) })
+            }
+            guard let folder else { return fail(.goneWindow, "Name the folder it's in.") }
             Task {
-                // A past session of the folder's CLI: a box chat resuming it.
+                // A past session of the folder's CLI: a box chat resuming it, made once the list
+                // says it's there, by what the box holds then (`commitOpen`).
                 guard let (provider, listed) = await pastSession(session, named: args.provider, folder: folder) else {
                     return reply(fail(.goneSession, "That chat isn't in this folder's history."))
                 }
-                // Opened while its CLI listed it (another client's History, an agent's open): that
-                // chat, never a second one on the same session.
-                if let open = chats.first(where: { $0.id == session || $0.record.session == session }) {
-                    return reply(.init(id: id, ok: true, chatId: open.id, windowId: Self.windowID(open.record.folder)))
-                }
                 let title = args.title ?? kept.titles[session] ?? (listed.title.isEmpty ? nil : listed.title)
-                guard let made = newChat(folder: folder, provider: provider, modelId: nil, title: title, session: session, settings: ceiling.map { ChatSettings(modeCeiling: $0) }) else {
-                    return reply(fail(.goneFolder, "That folder isn't on this box."))
-                }
-                kept.titles[session] = nil
-                readInPast(made)
-                reply(.init(id: id, ok: true, chatId: made.id, windowId: Self.windowID(folder)))
+                reply(answer(commitOpen(session, provider: provider, folder: folder, title: title, ceiling: ceiling, unarchives: true) { _ in .success(nil) }))
             }
             return nil
         case .historyRename:
@@ -145,6 +141,80 @@ extension HostDaemon {
         default:
             return fail(.invalid, LinkPolicy.notTaken)
         }
+    }
+
+    /// Whether a past chat is archived now: a box chat's record, or the box's own list for a CLI's
+    /// session.
+    func pastArchived(_ session: String) -> Bool {
+        if let hc = boxChat(session) { return hc.record.archived == true }
+        return kept.archived.contains(session)
+    }
+
+    /// One open of a past chat for every caller (a viewer's History, a phone's, a box chat's
+    /// agent), done at one moment on the main actor after any wait (CX2-1, CX2-3): the chat open
+    /// on its session already (`alreadyOpen`, nothing applied to it), its kept box chat back
+    /// (`reopened`), or its CLI's session resumed in a new one (`created`); never a second chat on
+    /// one session, nor one that runs on another device now. `terms` judges the caller then, by the
+    /// chat as it is then, and gives what it starts with (nil: as kept), written with its record in
+    /// the one write that opens it, before it shows or starts (RB1-16). `ceiling` only lowers.
+    /// `unarchives`: a viewer's open puts an archived chat back; an agent's is refused.
+    func commitOpen(
+        _ session: String, provider: String?, folder: String?, title: String?, ceiling: Int?, unarchives: Bool,
+        terms: (ChatRecord?) -> Result<OpenTerms?, OpenRefusal>
+    ) -> Result<(HostChat, OpenOutcome), OpenRefusal> {
+        let moved = OpenRefusal(.busy, .refused, "That chat runs on another device now: open it there.")
+        if let open = chats.first(where: { $0.id == session || $0.record.session == session }) {
+            guard open.ownedHere else { return .failure(moved) }
+            return .success((open, .alreadyOpen))
+        }
+        if let hc = closedChats.first(where: { $0.id == session || $0.record.session == session }) {
+            guard hc.ownedHere else { return .failure(moved) }
+            if hc.record.archived == true, !unarchives { return .failure(OpenRefusal(.busy, .refused, Self.archivedLine(hc))) }
+            let given: OpenTerms?
+            switch terms(hc.record) {
+            case .failure(let refused): return .failure(refused)
+            case .success(let made): given = made
+            }
+            let cli = hc.provider
+            hc.reshape { record in
+                given?.apply(to: &record)
+                if let ceiling { Self.lower(&record, to: ceiling, provider: cli) }
+                // Opened, it's no longer archived.
+                record.archived = nil
+            }
+            guard let open = reopen(hc.id) else { return .failure(OpenRefusal(.goneSession, .noChat, "That chat isn't kept any more.")) }
+            if let kept = open.record.session, let level = open.record.modeCeiling { ModeCeilings.put(level, for: kept) }
+            return .success((open, .reopened))
+        }
+        guard let folder, let provider, let cli = Registry.provider(provider) else { return .failure(OpenRefusal(.goneWindow, .noChat, "Name the folder it's in.")) }
+        if kept.archived.contains(session), !unarchives {
+            return .failure(OpenRefusal(.busy, .refused, "It's archived: kore unarchive \(AgentRefs.short(session)) puts it back first."))
+        }
+        let given: OpenTerms?
+        switch terms(nil) {
+        case .failure(let refused): return .failure(refused)
+        case .success(let made): given = made
+        }
+        let shape: (inout ChatRecord) -> Void = { record in
+            given?.apply(to: &record)
+            if let ceiling { Self.lower(&record, to: ceiling, provider: cli) }
+        }
+        guard let made = newChat(folder: folder, provider: provider, modelId: nil, title: kept.titles[session] ?? title, session: session, shape: shape) else {
+            return .failure(OpenRefusal(.goneFolder, .noWindow, "That folder isn't on this box."))
+        }
+        kept.titles[session] = nil
+        if let level = made.record.modeCeiling { ModeCeilings.put(level, for: session) }
+        readInPast(made)
+        return .success((made, .created))
+    }
+
+    /// A ceiling an open came with: it only ever lowers the chat's, and puts its mode under it (no
+    /// higher than Auto where Auto fits).
+    static func lower(_ record: inout ChatRecord, to ceiling: Int, provider: ProviderDescriptor) {
+        let level = min(record.modeCeiling ?? .max, ceiling)
+        record.modeCeiling = level
+        guard let mode = record.mode, provider.held(mode, under: level) != mode else { return }
+        record.mode = provider.held(LinkPolicy.cappedMode(mode, provider: provider.id), under: level)
     }
 
     /// A chat resuming a session the box never logged: its newest page read in without a CLI
@@ -176,7 +246,7 @@ extension HostDaemon {
 
     /// The CLI that lists a past session for the folder, and the session as listed: the CLI
     /// named, else each in turn (Claude's list is a file read; Codex is asked only after).
-    private func pastSession(_ session: String, named: String?, folder: String) async -> (String, SessionSummary)? {
+    func pastSession(_ session: String, named: String?, folder: String) async -> (String, SessionSummary)? {
         let url = URL(fileURLWithPath: folder)
         let list = pastSessions
         for provider in Registry.all where named == nil || named == provider.id {

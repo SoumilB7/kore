@@ -288,6 +288,11 @@ case "net":
     }
 case "devices":
     let store = DeviceStore(paths: paths)
+    if let what = arguments.dropFirst().first, ["allow", "remove", "rekey", "forget-approval"].contains(what), !(what == "rekey" && arguments.count < 3),
+        let refused = HostServiceCommands.adminRefusal(what, paths: paths, inChat: inChat)
+    {
+        fail("kore-host: " + refused)
+    }
     switch arguments.dropFirst().first {
     case nil:
         let devices = store.all()

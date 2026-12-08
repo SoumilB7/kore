@@ -266,9 +266,11 @@ package final class HostDaemon {
         services.instructions = note
         let dirs = (try? FileManager.default.contentsOfDirectory(at: paths.chats, includingPropertiesForKeys: nil)) ?? []
         let all = dirs.compactMap(HostChat.load).sorted { $0.record.created < $1.record.created }
-        chats = all.filter { $0.record.closed != true }
+        chats = all.filter { $0.record.closed != true }.sorted { $0.openOrder < $1.openOrder }
         closedChats = all.filter { $0.record.closed == true }
         for chat in chats { watch(chat) }
+        // What its agent asked for as a turn ends, and hadn't happened yet (F35).
+        boxArsenal.archiveAtEnd = Set(chats.filter { $0.record.archiveAtEnd == true }.map(\.id))
         // A box chat's Device ends at its time, kept across this restart (ended already: now).
         for chat in chats { chat.endArsenalOnTime() }
         // A box that stopped without ending its CLIs (a crash, a kill) closes what they left open.
@@ -384,13 +386,13 @@ package final class HostDaemon {
     /// `carriedNote`, one line.
     package func newChat(
         folder: String, provider: String, modelId: String?, fork: (from: String, at: String)? = nil, title: String? = nil, mode: String? = nil,
-        effort: String? = nil, session: String? = nil, settings: ChatSettings? = nil
+        effort: String? = nil, session: String? = nil, settings: ChatSettings? = nil, shape: ((inout ChatRecord) -> Void)? = nil
     ) -> HostChat? {
         let login = carried(login: settings?.login, provider: provider, fallback: provider == "claude" ? accounts.folderDefault(folder) : nil)
         guard config.folders.contains(folder), !HostConfig.missing(folder), Registry.provider(provider) != nil,
             let chat = try? HostChat.create(
                 provider: provider, folder: folder, modelId: modelId, in: paths.chats, fork: fork, title: title, mode: mode, effort: effort,
-                session: session, account: login.account)
+                session: session, account: login.account, shape: shape)
         else { return nil }
         var notes = [login.note].compactMap { $0 }
         if let settings {
@@ -441,7 +443,9 @@ package final class HostDaemon {
 
     /// A tab closed on a client: the chat leaves the box's windows and its CLI ends. Its record
     /// and logs stay on disk, marked closed.
-    func close(_ hc: HostChat) {
+    /// `prune`: History's keeping applied now; a window's close applies it once, after all its
+    /// chats closed (`closeWindow`).
+    func close(_ hc: HostChat, prune: Bool = true) {
         // Its kept files for a restore go with it (`FileHistory`).
         if let session = hc.chat?.sessionId ?? hc.record.session { FileHistory.drop(session) }
         sleep(hc, final: true)
@@ -451,17 +455,22 @@ package final class HostDaemon {
         chats.removeAll { $0 === hc }
         // Kept, hidden, so it can be reopened: the last `keptClosed`, and none past a month.
         closedChats.append(hc)
+        if prune { pruneClosed() }
+        noteAttention([hc])
+        for connection in connections where connection.proven && connection.takesPushes() {
+            connection.send(.delta(rev: connection.nextRev(), windows: windows, chats: nil, removed: [hc.id]))
+        }
+        arsenalNoted(hc)
+    }
+
+    /// Closed chats past what History keeps: the last `keptClosed`, and none past a month.
+    func pruneClosed() {
         let month = Date().addingTimeInterval(-30 * 86400)
         while let oldest = closedChats.first, closedChats.count > Self.keptClosed || oldest.closedAt < month {
             closedChats.removeFirst()
             oldest.remove()
             lastWork.forget(chat: oldest.id, cli: oldest.record.provider)
         }
-        noteAttention([hc])
-        for connection in connections where connection.proven && connection.takesPushes() {
-            connection.send(.delta(rev: connection.nextRev(), windows: windows, chats: nil, removed: [hc.id]))
-        }
-        arsenalNoted(hc)
     }
 
     /// A chat's edits, as they end well: its files' folders' last work.
@@ -540,7 +549,30 @@ package final class HostDaemon {
         HostJournal.note("cli start", ["chat": hc.id, "cli": hc.record.provider])
         let chat = hc.live(services: services)
         chat.automatic = !drivenByFull(hc)
+        // Its work for another box chat is reported to that chat here, and its senders are found
+        // here, a Mac linked or not (F6); never through Kore's channel on a Mac.
+        boxArsenal.chatIds[chat.id] = hc.id
+        if boxArsenal.chatIds.count > 512 {
+            let kept = Set((chats + closedChats).map(\.id))
+            boxArsenal.chatIds = boxArsenal.chatIds.filter { kept.contains($0.value) }
+        }
+        chat.reportHandoff = { [weak self] to, _, report in self?.reportArrived(to, report) }
+        chat.senderLookup = { [weak self] key in self?.senderChat(key) }
         return chat
+    }
+
+    /// A report for the box chat whose `Chat` was `to`: waiting for its agent's next tool result,
+    /// or one wake once it's idle (`Chat.arsenalQueueReport`); only while it's open here with its
+    /// Arsenal on.
+    func reportArrived(_ to: UUID, _ report: MessageSender) {
+        guard let id = boxArsenal.chatIds[to], let hc = chat(id), tier(hc) != .off, let sender = live(hc) else { return }
+        sender.arsenalQueueReport(report)
+    }
+
+    /// An open box chat by its sender key (`Chat.arsenalSenderKey`), its CLI started for it.
+    func senderChat(_ key: String) -> Chat? {
+        guard let hc = chats.first(where: { $0.chat?.arsenalSenderKey == key || $0.id == key || $0.record.session == key }) else { return nil }
+        return live(hc)
     }
 
     /// `final`: the CLI ends for more than a rest (a close, a cut, a move): nothing it offered stands.
@@ -898,6 +930,14 @@ package final class HostDaemon {
     nonisolated(unsafe) package static var reloaded: (() -> Void)?
 
     /// 1.10: why a chat takes nothing now: it's being moved, or it lives elsewhere (a replica).
+    /// What a phone's close would lose that its force doesn't cover (a turn it does): a card, a
+    /// draft, files or messages waiting, sub-agents or commands running (`closeHold`, T10).
+    static func phoneCloseHold(_ hc: HostChat) -> String? {
+        var hold = closeHold(hc)
+        (hold.turn, hold.lastTab) = (false, false)
+        return hold.refusal
+    }
+
     static func held(_ hc: HostChat) -> (code: ResultCode, message: String)? {
         if let moving = hc.record.moving { return (.moving, "Moving to \(moving.grant)") }
         if hc.isReplica, let owner = hc.record.owner { return (.elsewhere, "On \(owner.name ?? owner.host) · read-only here") }
@@ -946,13 +986,20 @@ package final class HostDaemon {
     func isClosed(_ folder: String) -> Bool { config.closed?.contains(folder) == true }
 
     /// A folder's window closed or open again: kept in `config.json` so a restart keeps it.
-    func setClosed(_ folder: String, _ on: Bool, broadcast: Bool = true) {
-        guard config.folders.contains(folder), isClosed(folder) != on else { return }
+    /// False: it couldn't be saved (said in the journal).
+    @discardableResult
+    func setClosed(_ folder: String, _ on: Bool, broadcast: Bool = true) -> Bool {
+        guard config.folders.contains(folder), isClosed(folder) != on else { return true }
         var closed = (config.closed ?? []).filter { $0 != folder }
         if on { closed.append(folder) }
         config.closed = closed.isEmpty ? nil : closed
-        do { try config.save(paths.config) } catch { HostJournal.note("closed window not saved", ["path": folder, "reason": "\(error)"]) }
+        var saved = true
+        do { try config.save(paths.config) } catch {
+            saved = false
+            HostJournal.note("closed window not saved", ["path": folder, "reason": "\(error)"])
+        }
         if broadcast { broadcastWindows() }
+        return saved
     }
 
     /// The box's windows: one per served folder, but a closed one only while a chat is in it. A
@@ -1167,6 +1214,8 @@ package final class HostDaemon {
             guard let hc = args.chatId.flatMap(chat) else { return fail(.goneChat, "No such chat on this box.") }
             // As a Mac's: a working chat isn't closed without `force` (its turn would stop).
             if args.force != true, hc.running { return fail(.confirmClose, "It's working; closing stops it. Send again with force to close.") }
+            // A phone's close, forced or not, never loses what Arsenal's close keeps (T10).
+            if phone, let held = Self.phoneCloseHold(hc) { return fail(.confirmClose, "\u{201C}\(Self.title(hc.title))\u{201D}: " + held) }
             close(hc)
             return .init(id: id, ok: true)
         case .windowClose:
@@ -1176,19 +1225,32 @@ package final class HostDaemon {
             if args.force != true, closing.contains(where: \.running) {
                 return fail(.confirmClose, "A chat in it is working; closing stops it. Send again with force.")
             }
-            closing.forEach(close)
+            if phone {
+                for hc in closing {
+                    if let held = Self.phoneCloseHold(hc) { return fail(.confirmClose, "\u{201C}\(Self.title(hc.title))\u{201D} in it: " + held) }
+                }
+            }
+            // Closed together, History's keeping after, once (CX2-6).
+            for hc in closing { close(hc, prune: false) }
             // Its window goes too, even with no chat in it (the folder stays served: History,
             // its files, and a new chat or `window.open` show it again).
-            setClosed(folder, true)
-            return .init(id: id, ok: true)
+            let saved = setClosed(folder, true)
+            pruneClosed()
+            return saved ? .init(id: id, ok: true) : fail(.busy, "Its chats closed, but the box couldn't save the window as closed.")
         case .windowOpen:
             // 1.13 (a box): a closed folder's window back, by its `windowId`.
             guard let folder = args.windowId.flatMap(self.folder(windowId:)) else { return fail(.goneWindow, "That folder isn't on this box any more.") }
             setClosed(folder, false)
             return .init(id: id, ok: true, windowId: Self.windowID(folder))
         case .tabReopen:
-            guard let hc = args.sourceId.flatMap(reopen) else { return fail(.goneChat, "That chat isn't kept any more.") }
-            return .init(id: id, ok: true, chatId: hc.id, windowId: Self.windowID(hc.record.folder))
+            // As History's open (`commitOpen`): a phone's, or a grant's without full control, no
+            // freer than Auto (T3).
+            guard let ref = args.sourceId, closedChats.contains(where: { $0.id == ref }) || chat(ref) != nil else { return fail(.goneChat, "That chat isn't kept any more.") }
+            let cap = phone || control != .full ? LinkPolicy.raiseCap.rawValue : nil
+            switch commitOpen(ref, provider: nil, folder: nil, title: nil, ceiling: cap, unarchives: true, terms: { _ in .success(nil) }) {
+            case .failure(let refused): return fail(refused.code, refused.message)
+            case .success(let (hc, _)): return .init(id: id, ok: true, chatId: hc.id, windowId: Self.windowID(hc.record.folder))
+            }
         case .chatSetModel:
             guard let hc = args.chatId.flatMap(chat), let model = args.modelId, offers(model: model, hc.record.provider) else {
                 return fail(.invalid, "The chat's CLI doesn't offer that model.")
@@ -1282,7 +1344,7 @@ package final class HostDaemon {
             .chatCancelContinue, .chatSetDraft, .chatSetArsenal, .arsenalStopAll:
             return chatOp(kind, args, id: id, control: control, phone: phone, reply: reply)
         case .historyOpen, .historyRename, .historyArchive:
-            return historyOp(kind, args, id: id, reply: reply)
+            return historyOp(kind, args, id: id, phone: phone, full: control == .full, reply: reply)
         default:
             return fail(.invalid, LinkPolicy.notTaken)
         }

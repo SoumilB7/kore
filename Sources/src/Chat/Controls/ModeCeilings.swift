@@ -60,6 +60,15 @@ extension ProviderDescriptor {
         return mode
     }
 
+    /// `mode` under `ceiling`, and no freer than `most` (`Chat.noFreer`): an exact mode an
+    /// opener allowed, which a level can't say (Codex's Read only and Ask for approval share one;
+    /// Claude's Edit automatically sits under Auto's but does more on its own).
+    package func held(_ mode: String, under ceiling: Int?, most: String?) -> String {
+        let held = held(mode, under: ceiling)
+        guard let most, !Chat.noFreer(held, unreviewed: false, than: most, unreviewed: false) else { return held }
+        return most
+    }
+
     /// The ceiling once the owner picks `mode`: that mode's own level (the highest holds nothing,
     /// and is kept, so a move says it was raised).
     package func ceiling(picking mode: String) -> Int { modes.first { $0.id == mode }?.level ?? 0 }

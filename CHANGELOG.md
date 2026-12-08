@@ -41,6 +41,25 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   off; archived chats are put back first; nothing is closed that would lose work. Every call is
   one line in the box's journal, saying who answered it. A Mac on an older version shows the
   chats a box chat opens at the end of the window, ungrouped.
+- Those calls are judged again at the moment they act, not only when asked: a chat lowered,
+  closed or archived while the box lists its History opens nothing, and a viewer's and an
+  agent's open of one chat at once make one chat. What a box chat opens or forks starts in a mode
+  no freer than the caller's exactly (Codex's Read only stays Read only; a sleeping chat planning
+  with "Allow commands in Plan" counts as Auto), with its Arsenal off and its opener written in
+  the same save, so a restart in between can't bring back its old tier. A send that can't go
+  closes again what it opened. A window's close waits for a command running in one of its
+  terminals.
+- A box chat's tier and opener are kept by the box alone: a Mac shows the box's and says only a
+  change made on it, on the version it saw. A message, a reopened tab or an old Mac's memory no
+  longer brings back a tier the box lowered (Device's end, Stop all, a phone's, a chat it opened
+  with Arsenal off).
+- A box chat's message to another box chat carries its sender tag, and the sender hears once the
+  work ends, as on the Mac. Its answer comes once the chat took the message.
+- A box chat at Device lists every chat on the box. With no Mac linked, a chat name nothing on
+  the box matches says so, and a reminder says it needs Kore on the Mac for now. Box chats are
+  no longer told they run "on the user's Mac".
+- The box's journal line for each call has a request id, the tier it was judged by and which Mac
+  answered.
 - Arsenal's Device tier sees every chat Kore holds, whatever its folder or Arsenal switch: it
   lists, reads and acts on them all. Below Device, a chat acts only on chats on its own device,
   whether it opened them or not, and another device's windows are listed without their folders.
@@ -67,6 +86,11 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   has open shows under the box, never under the Mac.
 
 ### Fixed
+- A phone's reopen of a box chat last run at Full access starts it at Auto, and a phone's close
+  never loses a draft, a card or waiting messages, forced or not.
+- `kore-host devices allow` and the other device changes are refused from inside a Kore chat's
+  shell on the box: only your own SSH or console changes devices.
+- A box chat opened again keeps its place among the open tabs after kore-host restarts.
 - Add device stops searching once the phone has joined, and closes by itself.
 - kore-host no longer keeps every byte it passes during a copy: a 7.5 GB copy grew it to 1.5 GB
   and the box's memory guard killed it mid-copy. Its children stop when asked, and the service

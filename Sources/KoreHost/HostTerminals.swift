@@ -23,6 +23,12 @@ final class HostTerminals {
     /// The environment shells start from: the daemon's own unless a test sets another.
     var base: [String: String]?
 
+    /// Whether a shell started in `folder` (or under it) runs a command now: what a window's close
+    /// from an agent holds on (`closeWindow`, CX2-6).
+    func busy(in folder: String) -> Bool {
+        ptys.values.contains { $0.busy && ($0.cwd == folder || $0.cwd.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")) }
+    }
+
     /// The upgrade: a grant's shells are its device's from now on.
     func rehome(_ grant: String, to holder: String) {
         for pty in ptys.values where pty.grant == grant { pty.grant = holder }
@@ -275,6 +281,13 @@ final class HostPty {
         saidBusy = nil
         tellBusy()
         resume()
+    }
+
+    /// A job runs in the foreground now.
+    var busy: Bool {
+        guard exitCode == nil, fd >= 0 else { return false }
+        let group = tcgetpgrp(fd)
+        return group > 0 && group != pid
     }
 
     /// Tells the client when a foreground job starts or ends: sampled as output goes and when a

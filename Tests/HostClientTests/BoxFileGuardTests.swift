@@ -89,10 +89,11 @@ struct BoxFileGuardTests {
         chat.close()
     }
 
-    /// A box chat a Mac kept an opener for before the box kept them (or while it was away):
-    /// the box has none, so this Mac says its own.
-    @Test func aBoxWithoutTheOpenerIsToldThisMacs() async throws {
-        let (rig, launched) = try rig()
+    /// A box chat a Mac remembers an opener for (an old memory, a take-over it missed): the box
+    /// is the opener's one writer (S1, F1), so this Mac takes the box's word, none, and says
+    /// nothing back.
+    @Test func aMacsOldOpenerNeverComesBackOverTheBoxs() async throws {
+        let (rig, _) = try rig()
         defer { rig.finish() }
         let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
         let connection = await connected(rig)
@@ -100,11 +101,8 @@ struct BoxFileGuardTests {
         let (chat, _) = rig.chat(connection, id: hc.id)
         chat.opener = Self.opener
         await chat.startOnce()
-        #expect(await until { hc.record.opener == Self.opener })
-        // Its CLI guarded: from its start, or at once if it was up before the opener came.
-        #expect(await until { rig.made.last?.calls.contains("guard true") == true || launched.guards.last == true })
-        // The box's meta saying it back changes nothing here.
-        #expect(chat.opener == Self.opener)
+        #expect(await until { chat.opener == nil })
+        #expect(hc.record.opener == nil)
         chat.close()
     }
 }

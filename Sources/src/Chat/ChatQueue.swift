@@ -180,7 +180,7 @@ extension Chat {
     private func sendHeld(_ item: HeldSend) {
         heldPaused = false
         arsenalNewMessage()
-        arsenalReportTo = item.reportTo.flatMap { Self.arsenalChat?($0)?.id }
+        arsenalReportTo = item.reportTo.flatMap { senderChat($0)?.id }
         keepReportTo(item.reportTo)
         arsenalCardsReported = []
         if let sender = item.sender { bindSender(sender, to: item.id, text: item.text, startsTurn: true) }

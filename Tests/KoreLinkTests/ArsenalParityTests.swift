@@ -297,6 +297,8 @@ extension AgentChannelTests {
                 for call in ArsenalParityTests.calls {
                     let args = ArsenalParityTests.filled(call.args, tokens)
                     guard host.answersHere(caller, call.tool, args, mac: false) else {
+                        // Counted as kore-host counts it (`HostAgent.ask`), as the Mac counts every call.
+                        _ = host.boxArsenal.commands[caller.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take()
                         out.append((false, Said(ok: false, text: HostDaemon.notConnected)))
                         continue
                     }

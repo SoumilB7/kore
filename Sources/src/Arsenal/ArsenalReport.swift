@@ -196,7 +196,7 @@ extension Chat {
     /// too.
     private func arsenalReport(_ outcome: MessageSender.Outcome, after event: ChatEvent) {
         arsenalReportHeld = false
-        guard let to = arsenalReportTo ?? arsenalRecord.reportTo.flatMap({ Self.arsenalChat?($0)?.id }) else { return }
+        guard let to = arsenalReportTo ?? arsenalRecord.reportTo.flatMap({ senderChat($0)?.id }) else { return }
         var report = asSender
         report.kind = .report
         report.outcome = outcome
@@ -214,7 +214,7 @@ extension Chat {
         // After this event has been taken in, not inside it.
         Task { @MainActor [weak self] in
             guard let self, !self.closed else { return }
-            Self.arsenalReportSend?(to, self, report)
+            if let handoff = self.reportHandoff { handoff(to, self, report) } else { Self.arsenalReportSend?(to, self, report) }
         }
     }
 }

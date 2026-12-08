@@ -210,7 +210,7 @@ struct HostArsenalWindowsTests {
         mine.sink.yield(.turnFinished("t-1", .completed, duration: .seconds(1)))
         try await until { hc.chat?.transcriptView.entries.contains { $0.kind == .answer } == true }
         let other = await kit.ask("kore_fork", me, socket: socket, ["chat": ".", "provider": "codex"])
-        #expect(!other.ok && other.text.hasSuffix(HostDaemon.notConnected), "\(other.text)")
+        #expect(!other.ok && other.text == "A box chat can't be forked into another CLI: fork it in Claude.", "\(other.text)")
         let forked = await kit.ask("kore_fork", me, socket: socket, ["chat": ".", "text": "carry on"])
         #expect(forked.ok && data(forked.text)["message"] as? String == "Forked it. Sent.", "\(forked.text)")
         let fork = try #require((data(forked.text)["chat"] as? String).flatMap(rig.host.chat))
@@ -297,8 +297,8 @@ struct HostArsenalWindowsTests {
         }
         rig.host.arsenalSaid("drive", hc)
         let summary = HistorySession(id: "sess-past-0002", provider: "claude", title: "Old work", updatedAt: 0, archived: false, open: false)
-        async let first = rig.host.openSession(summary, folder: rig.folder.path, under: hc)
-        async let second = rig.host.openSession(summary, folder: rig.folder.path, under: hc)
+        async let first = rig.host.openSession(summary, folder: rig.folder.path, under: hc, need: .own)
+        async let second = rig.host.openSession(summary, folder: rig.folder.path, under: hc, need: .own)
         try await until { gate.waiting >= 1 }
         // Both have run up to their first wait: only the first is listing.
         for _ in 0..<200 { await Task.yield() }
@@ -345,7 +345,7 @@ struct HostArsenalWindowsTests {
         #expect(await shown.ok)
     }
 
-    /// With no screen linked a tab to the front is refused, said why.
+    /// With no screen linked a tab to the front is the Mac's, and it isn't connected.
     @Test func noScreenNoFrontTab() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
@@ -353,7 +353,7 @@ struct HostArsenalWindowsTests {
         rig.host.arsenalSaid("drive", hc)
         let me = try kit.caller(rig, hc)
         let said = await kit.ask("kore_show_tab", me, socket: rig.paths.agentSocket.path, ["chat": AgentRefs.short(target.id)])
-        #expect(!said.ok && said.text == "No device is showing \(HostDaemon.boxName) right now: \u{201C}\(target.title)\u{201D} is open here.", "\(said.text)")
+        #expect(!said.ok && said.text == HostDaemon.notConnected, "\(said.text)")
     }
 
     /// RB1-15: every call is journaled once, wherever it was answered, with no content; a
@@ -372,7 +372,9 @@ struct HostArsenalWindowsTests {
         rig.host.arsenalSaid("watch", hc)
         for _ in 0..<3 { _ = await kit.ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(target.id), "text": secret]) }
         // Its own lines: suites side by side write theirs too.
-        let tools = journal.lines.filter { $0.hasPrefix("tool chat=\(hc.id) ") }
+        let tools = journal.lines.filter { $0.hasPrefix("tool ") && $0.contains(" chat=\(hc.id) ") }
+        // One request id each, and the tier it was judged by.
+        #expect(tools.allSatisfy { $0.contains("req=r") && $0.contains("tier=") }, "\(tools)")
         #expect(tools.filter { $0.contains("cmd=chat.send") && $0.contains("by=box") && $0.contains("result=ok") }.count == 1, "\(tools)")
         #expect(tools.filter { $0.contains("cmd=chat.ask") && $0.contains("by=none") && $0.contains("result=not_connected") }.count == 1, "\(tools)")
         #expect(tools.filter { $0.contains("cmd=chat.send") && $0.contains("result=tier") }.count == 1, "\(tools)")

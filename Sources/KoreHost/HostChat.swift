@@ -76,6 +76,29 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     package var cliStarted: Bool?
     /// When a client last changed its settings here, ms since 1970: a send back's newer wins.
     package var settingsAt: Int64?
+    /// 0.3.13: the freest mode it may carry on in without its owner, exactly: a chat a box chat's
+    /// agent opened or forked is no freer than that chat (`Chat.modeMost`); the owner's pick lifts it.
+    package var modeMost: String?
+    /// 0.3.13: its user said Always allow in it (its CLI keeps a rule Arsenal can't see), kept so
+    /// a sleeping chat ranks as the live one did (`HostDaemon.rank`).
+    package var alwaysAllowed: Bool?
+    /// 0.3.13: its tier's version, moved by every change; a client's raise names the one it saw
+    /// (`HostDaemon.tierSaid`). `arsenalByBox`: the last change was the box's own (an open, a
+    /// fork, Device's end, Stop all) or a lowering, so a client that names no version can't
+    /// raise it back.
+    package var arsenalRev: Int?
+    package var arsenalByBox: Bool?
+    /// 0.3.13: the box chats whose agents made it, nearest first (`HostChat.arsenalOrigins`),
+    /// and an archive its agent asked for as its turn ends (`HostArsenal.archiveAtEnd`): kept
+    /// across a restart.
+    package var origins: [String]?
+    package var archiveAtEnd: Bool?
+    /// 0.3.13: when it was opened again from History (seconds since 1970): its place among the
+    /// open chats after a restart (T14).
+    package var openedAt: Double?
+    /// 0.3.13: when its tier last changed (ms since 1970): a Stop all given before that leaves it
+    /// on (T2).
+    package var arsenalAt: Int64?
 }
 
 /// A chat frozen for a move (`chat.release` prepare): which move, the grant it goes to, and since
@@ -165,12 +188,17 @@ package final class HostChat {
         return record.arsenalUntil.map { Int64(Self.now().timeIntervalSince1970 * 1000) >= $0 } ?? true
     }
 
-    /// The tier and, with Device, its end: kept (a change only is written), and its end timed.
-    func setArsenal(_ tier: String?, until: Int64?) {
+    /// The tier and, with Device, its end: kept (a change only is written, its version moved), and
+    /// its end timed. `byBox`: the box's own change or a lowering, which a client naming no
+    /// version can't raise back (`HostDaemon.tierSaid`).
+    func setArsenal(_ tier: String?, until: Int64?, byBox: Bool = false) {
         let until = tier == "device" ? until : nil
         guard tier != record.arsenal || until != record.arsenalUntil else { return }
         record.arsenal = tier
         record.arsenalUntil = until
+        record.arsenalRev = (record.arsenalRev ?? 0) + 1
+        record.arsenalByBox = byBox ? true : nil
+        record.arsenalAt = Int64(Self.now().timeIntervalSince1970 * 1000)
         try? saveRecord()
         endArsenalOnTime()
     }
@@ -186,6 +214,8 @@ package final class HostChat {
         guard arsenalEnded else { return }
         record.arsenal = "own"
         record.arsenalUntil = nil
+        record.arsenalRev = (record.arsenalRev ?? 0) + 1
+        record.arsenalByBox = true
         stamp()
         try? saveRecord()
         HostJournal.note("arsenal device ended", ["chat": id])
@@ -195,8 +225,16 @@ package final class HostChat {
     /// The box chats whose agents made it, nearest first, while kore-host runs: none of them
     /// allows its commands (`Chat.arsenalOrigins`).
     package var arsenalOrigins: [String] = [] {
-        didSet { chat?.arsenalOrigins = arsenalOrigins }
+        didSet {
+            chat?.arsenalOrigins = arsenalOrigins
+            let kept = arsenalOrigins.isEmpty ? nil : Array(arsenalOrigins.prefix(Self.originsKept))
+            if record.origins != kept {
+                record.origins = kept
+                try? saveRecord()
+            }
+        }
     }
+    nonisolated static let originsKept = 16
     var serverGiven: Bool?
     /// The full grant whose call sent each recent message, by the message's id: a message the CLI
     /// drops goes back to that client's composer (its chat restores it from the log), any other
@@ -211,6 +249,7 @@ package final class HostChat {
         self.dir = dir
         folderURL = URL(fileURLWithPath: record.folder)
         stream = StreamLog(url: dir.appendingPathComponent("events.jsonl"))
+        arsenalOrigins = record.origins ?? []
         stream.session = { [weak self] in self?.record.session }
         stream.context = { [weak self] in self?.chat?.context.usage }
         // The box stopped with messages waiting: those no Mac's chat restores come back in the draft.
@@ -242,7 +281,8 @@ package final class HostChat {
 
     static func create(
         provider: String, folder: String, modelId: String?, in chats: URL, fork: (from: String, at: String)? = nil, title: String? = nil,
-        mode: String? = nil, effort: String? = nil, session: String? = nil, account: String? = nil
+        mode: String? = nil, effort: String? = nil, session: String? = nil, account: String? = nil,
+        shape: ((inout ChatRecord) -> Void)? = nil
     ) throws -> HostChat {
         let id = UUID().uuidString.lowercased()
         var record = ChatRecord(
@@ -251,6 +291,8 @@ package final class HostChat {
         if provider == "claude" { record.account = account }
         record.forkFrom = fork?.from
         record.forkAt = fork?.at
+        // What it starts with that must be on disk before it can show or start (`OpenTerms`).
+        shape?(&record)
         let chat = HostChat(record: record, dir: chats.appendingPathComponent(id))
         try chat.saveRecord()
         return chat
@@ -442,7 +484,9 @@ package final class HostChat {
         if provider.planToggle != nil, let on = record.planMode { chat.controls.planMode = on }
         if let on = record.planAllow { chat.controls.planAllow = on }
         if let ceiling = record.modeCeiling, chat.modeCeiling != ceiling { chat.setModeCeiling(ceiling) }
-        chat.controls.mode = provider.held(chat.controls.mode, under: chat.modeCeiling)
+        chat.setModeMost(record.modeMost)
+        chat.controls.mode = provider.held(chat.controls.mode, under: chat.modeCeiling, most: chat.modeMost)
+        chat.alwaysAllowed = record.alwaysAllowed == true
         chat.copiedFrom = record.copied
         // Arsenal names it by its box chat id: the origins of the chats it makes, and its own.
         chat.hostKey = id
@@ -614,6 +658,8 @@ package final class HostChat {
         }
         next.mode = chat.controls.mode
         next.modeCeiling = chat.modeCeiling
+        next.modeMost = chat.modeMost
+        if chat.alwaysAllowed { next.alwaysAllowed = true }
         if provider.planToggle != nil { next.planMode = chat.controls.planMode }
         // Fast mode as its CLI last said it (a model without it says off, and keeps it for the next).
         if chat.controls.fastKnown, chat.controls.currentModel?.supportsFastMode != false { next.fast = chat.controls.fastMode }
@@ -636,6 +682,18 @@ package final class HostChat {
     func markOpen() {
         record.closed = nil
         record.closedAt = nil
+        // Its place among the open ones: where it was opened again, also after a restart (T14).
+        record.openedAt = Date().timeIntervalSince1970
+        try? saveRecord()
+    }
+
+    /// Where it sits among the open chats: as opened last, else as made.
+    var openOrder: Double { record.openedAt ?? Double(record.created) }
+
+    /// An archive its agent asked for as its turn ends, kept across a restart (F35).
+    func keepArchiveAtEnd(_ on: Bool) {
+        guard (record.archiveAtEnd == true) != on else { return }
+        record.archiveAtEnd = on ? true : nil
         try? saveRecord()
     }
 
@@ -840,6 +898,10 @@ package final class HostChat {
         expectingWake = false
     }
 
+    /// Its record changed in memory only: written by the next save (a reopen's `markOpen`), so a
+    /// reopen and what it reopens with are one write.
+    func reshape(_ change: (inout ChatRecord) -> Void) { change(&record) }
+
     func setArchived(_ on: Bool) {
         record.archived = on ? true : nil
         try? saveRecord()
@@ -870,13 +932,21 @@ package final class HostChat {
         try? saveRecord()
     }
 
-    func setMode(_ id: String) {
+    /// `raises`: the owner's own pick, which lifts a ceiling below it and what an opener allowed
+    /// (`Chat.setMode`); any other stays under both.
+    func setMode(_ id: String, raises: Bool = true) {
+        guard raises else {
+            record.mode = provider.held(id, under: modeCeiling, most: record.modeMost)
+            try? saveRecord()
+            return
+        }
         record.mode = id
         // A chat asleep: its ceiling comes up as the live one's would (`Chat.raiseCeiling`).
         if chat == nil, let ceiling = modeCeiling, provider.held(id, under: ceiling) != id {
             record.modeCeiling = provider.ceiling(picking: id)
             if let session = record.session { ModeCeilings.put(record.modeCeiling, for: session) }
         }
+        if let most = record.modeMost, provider.held(id, under: nil, most: most) != id { record.modeMost = nil }
         try? saveRecord()
     }
 

@@ -13,8 +13,62 @@ import src
 // for what it does the same for both (an open, an archive flag).
 
 extension HostArsenal {
-    /// A past chat being opened by a call, so a second call for it waits for that one.
-    typealias Opening = Task<(hc: HostChat, opened: Bool)?, Never>
+    /// A past chat being opened by a call, by its CLI and session, so a second call for it waits
+    /// for that one and then judges for itself.
+    typealias Opening = Task<Result<(hc: HostChat, opened: Bool), Refused>, Never>
+}
+
+/// Why an open wasn't made: the link's code, the agent channel's, and the words; `line`, an agent
+/// refusal already said in full.
+struct OpenRefusal: Error {
+    let code: ResultCode
+    let agent: AgentCode
+    let message: String
+    var line: Data?
+
+    init(_ code: ResultCode, _ agent: AgentCode, _ message: String) {
+        (self.code, self.agent, self.message) = (code, agent, message)
+    }
+
+    init(line: Data) {
+        (code, agent, message) = (.busy, .refused, "")
+        self.line = line
+    }
+}
+
+/// What `commitOpen` did: the chat was open already (nothing applied to it), a kept box chat
+/// came back, or a past session got a new box chat.
+enum OpenOutcome: Equatable { case created, reopened, alreadyOpen }
+
+/// What a chat a box chat's agent opens or forks starts with, written in its record before it
+/// can show or start (RB1-16): its exact mode, no freer than the caller (`modeMost`, also through
+/// its history's replay, H2), its ceiling only lowered, "Allow commands in Plan" off where that
+/// would make it freer, its Arsenal off (the box's own word, S1), and the caller its opener.
+struct OpenTerms {
+    var mode: String
+    var most: String
+    var ceiling: Int
+    var planAllowOff: Bool
+    var opener: ArsenalOpener
+    var origins: [String]
+
+    func apply(to record: inout ChatRecord) {
+        record.mode = mode
+        record.modeMost = most
+        record.modeCeiling = min(record.modeCeiling ?? .max, ceiling)
+        if planAllowOff {
+            record.planAllow = false
+            record.controls?.planAllow = false
+        }
+        if record.arsenal != nil || record.arsenalUntil != nil {
+            record.arsenal = nil
+            record.arsenalUntil = nil
+            record.arsenalRev = (record.arsenalRev ?? 0) + 1
+        }
+        record.arsenalByBox = true
+        record.opener = opener
+        record.origins = Array(origins.prefix(HostChat.originsKept))
+    }
 }
 
 extension HostDaemon {
@@ -22,7 +76,8 @@ extension HostDaemon {
 
     /// `chat.open`: a past chat of the caller's folder's History (another the box serves at
     /// Workspace), opened on the box as History opens it, its mode no freer than the caller's,
-    /// its Arsenal off. A new chat for the limits when it wasn't open.
+    /// its Arsenal off. A new chat for the limits when it wasn't open. What's checked here first
+    /// is checked again as it opens (`openTerms`).
     func openPast(_ hc: HostChat, _ args: AgentArgs) async -> Data {
         guard let session = args.session?.trimmingCharacters(in: .whitespaces), !session.isEmpty, session.utf8.count <= 128 else {
             return Self.failed(.invalid, "Name the past chat: its session id, as kore history shows it.")
@@ -32,7 +87,7 @@ extension HostDaemon {
             // Another device's folder: its History is there.
             guard let found = historyFolder(named, of: hc) else { return Self.failed(.noWindow, Self.notConnected) }
             if Self.standard(found) != Self.standard(folder) {
-                guard tier(hc) >= .drive else { return Self.failed(.noWindow, "Past chats can be read only for this chat's own folder: other folders need Workspace.") }
+                guard tier(hc) >= .drive else { return Self.failed(.noWindow, Self.otherHistoryLine) }
                 folder = found
             }
         }
@@ -45,9 +100,9 @@ extension HostDaemon {
             let ids = past.map(\.id)
             let named = found.map { "\(AgentRefs.short($0.id, among: ids)) \u{201C}\(Self.title($0.title))\u{201D}" }.joined(separator: ", ")
             let name = URL(fileURLWithPath: folder).lastPathComponent
-            return Self.failed(.refused, found.isEmpty ? "No past chat in \(name) has that id." : "Several past chats match that id: \(named). Name one by its id.")
+            return Self.failed(found.isEmpty ? .noChat : .ambiguous, found.isEmpty ? "No past chat in \(name) has that id." : "Several past chats match that id: \(named). Name one by its id.")
         }
-        switch await openSession(summary, folder: folder, under: hc) {
+        switch await openSession(summary, folder: folder, under: hc, need: AgentCommand.open.tier) {
         case .failure(let refused): return refused.line
         case .success(let (target, opened)):
             let message = opened ? "Opened \u{201C}\(Self.title(target.title))\u{201D}." : "It was open."
@@ -55,63 +110,84 @@ extension HostDaemon {
         }
     }
 
-    /// The past chat open on the box, as History opens it: its box chat back, or its CLI's session
-    /// resumed in a new one. Opened by this call: no freer than the caller from its first start,
-    /// its Arsenal off, the caller's helper, and spent from the caller's new chats. One call opens
-    /// it however many ask at once; the rest have it as open.
-    func openSession(_ summary: HistorySession, folder: String, under hc: HostChat) async -> Result<(hc: HostChat, opened: Bool), Refused> {
-        if let open = chats.first(where: { $0.id == summary.id || $0.record.session == summary.id }) { return .success((open, false)) }
-        let key = folder + "\n" + summary.id
-        if let underway = boxArsenal.opening[key] {
-            guard let done = await underway.value else { return .failure(Refused(Self.failed(.refused, "Kore couldn't open that chat."))) }
-            return .success((done.hc, false))
-        }
-        if let refused = openRefusal(summary, under: hc) { return .failure(refused) }
-        guard let provider = Registry.provider(summary.provider) else { return .failure(Refused(Self.failed(.refused, "Kore runs claude or codex."))) }
-        let rank = rank(hc)
-        // No freer than the caller, and never above what a box chat goes to from Arsenal (Auto).
-        let capped = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }.filter {
-            Chat.noFreer($0.id, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed) && LinkPolicy.cappedMode($0.id, provider: provider.id) == $0.id
-        }
-        guard let highest = capped.max(by: { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) }) else {
-            let label = hc.chat?.controls.activeMode.label ?? hc.provider.modes.first { $0.id == rank.id }?.label ?? rank.id
-            return .failure(Refused(Self.failed(.refused, "Only you can open a \(provider.name) chat from this one: its lowest mode does more on its own than \(label).")))
-        }
-        let ceiling = min(max(capped.map(\.level).max() ?? 1, 1), LinkPolicy.raiseCap.rawValue)
+    static let otherHistoryLine = "Past chats can be read only for this chat's own folder: other folders need Workspace."
+
+    /// The past chat open on the box for a box chat's agent, through the one open every caller
+    /// uses (`commitOpen`), judged as it opens, not before its wait (CX2-1): no freer than the
+    /// caller from its first start, its Arsenal off, the caller's helper, and spent from the
+    /// caller's new chats in the same moment (the budget can't be raced, RV1-2). A second call for
+    /// the same chat waits for the first, then judges for itself. `opened`: this call opened it.
+    func openSession(_ summary: HistorySession, folder: String, under hc: HostChat, need: AgentTier) async -> Result<(hc: HostChat, opened: Bool), Refused> {
+        let key = summary.provider + "\n" + summary.id
+        if let underway = boxArsenal.opening[key] { _ = await underway.value }
         let opening: HostArsenal.Opening = Task { @MainActor [weak self] in
-            guard let self else { return nil }
-            // Opened meanwhile (a client's History, another call): that chat, not a second one.
-            if let open = self.chats.first(where: { $0.id == summary.id || $0.record.session == summary.id }) { return (open, false) }
-            let args = ControlArgs(windowId: Self.windowID(folder), provider: summary.provider, sessionId: summary.id, settings: ChatSettings(modeCeiling: ceiling))
-            let result = await withCheckedContinuation { (done: CheckedContinuation<LinkMessage.Result, Never>) in
-                if let now = self.historyOp(.historyOpen, args, id: "box", reply: { done.resume(returning: $0) }) { done.resume(returning: now) }
+            guard let self else { return .failure(Refused(Self.failed(.refused, "Kore couldn't open that chat."))) }
+            var provider = summary.provider
+            var title: String?
+            // A past session no box chat holds: its CLI's list says it's there (the one wait).
+            if self.boxChat(summary.id) == nil {
+                guard let (cli, listed) = await self.pastSession(summary.id, named: summary.provider, folder: folder) else {
+                    return .failure(Refused(Self.failed(.noChat, "That chat isn't in this folder's history any more.")))
+                }
+                provider = cli
+                title = listed.title.isEmpty ? nil : listed.title
             }
-            guard result.ok, let made = result.chatId.flatMap(self.chat) else { return nil }
-            return (made, true)
+            let outcome = self.commitOpen(summary.id, provider: provider, folder: folder, title: title, ceiling: nil, unarchives: false) { record in
+                self.openTerms(record, provider: provider, folder: folder, under: hc, need: need).map { Optional($0) }
+            }
+            switch outcome {
+            case .failure(let refused): return .failure(Refused(refused.line ?? Self.failed(refused.agent, refused.message)))
+            case .success(let (made, how)):
+                guard how != .alreadyOpen else { return .success((made, false)) }
+                self.spentNew(made, by: hc)
+                self.broadcast(chats: [made])
+                return .success((made, true))
+            }
         }
         boxArsenal.opening[key] = opening
         let done = await opening.value
-        boxArsenal.opening[key] = nil
-        guard let (made, opened) = done else { return .failure(Refused(Self.failed(.refused, "Kore couldn't open that chat."))) }
-        guard opened else { return .success((made, false)) }
-        // As the Mac's open: its Arsenal is the user's to give back, its mode no freer than the caller's.
-        arsenalSaid(nil, made)
-        lower(made, to: highest.id, under: hc)
-        spentNew(made, by: hc)
-        broadcast(chats: [made])
-        return .success((made, true))
+        if boxArsenal.opening[key] == opening { boxArsenal.opening[key] = nil }
+        return done
     }
 
-    /// Why a box chat may not open this past chat, before anything starts: one that runs on
-    /// another device now, an archived one (put back first), or one kept in a mode freer than the
-    /// caller's that isn't its own helper (only the owner opens that; it isn't lowered quietly).
-    func openRefusal(_ summary: HistorySession, under hc: HostChat) -> Refused? {
-        if summary.archived { return Refused(Self.failed(.refused, "It's archived: kore unarchive \(AgentRefs.short(summary.id)) puts it back first.")) }
-        guard let kept = closedChats.first(where: { $0.id == summary.id || $0.record.session == summary.id }) else { return nil }
-        if !kept.ownedHere { return Refused(Self.failed(.refused, "That chat runs on another device now: open it there.")) }
-        if kept.record.archived == true { return Refused(Self.failed(.refused, "It's archived: kore unarchive \(AgentRefs.short(kept.id)) puts it back first.")) }
-        if !kept.isHelper(of: hc.id), !noFreer(kept, than: hc) { return Refused(Self.failed(.notOwn, Chat.freerLine(always: false))) }
-        return nil
+    /// What a box chat's agent may open or fork a chat with, judged now (CX2-1): the caller still
+    /// open here with its tier, the folder still served and in its reach, room for a new chat, and
+    /// the chat (`record`, nil for a session no box chat holds) no freer than the caller unless
+    /// it's the caller's own helper (put back under it); one always allowed by its user, only by
+    /// a caller that is too. Its terms (`OpenTerms`), or why not, in the Mac's words.
+    func openTerms(_ record: ChatRecord?, provider id: String, folder: String, under hc: HostChat, need: AgentTier) -> Result<OpenTerms, OpenRefusal> {
+        guard chats.contains(where: { $0 === hc }), hc.ownedHere else { return .failure(OpenRefusal(line: Self.failed(.refused, "This chat isn't open here any more."))) }
+        let has = tier(hc)
+        guard has >= need else {
+            return .failure(OpenRefusal(line: Self.failed(.tier, "This needs Arsenal's \(AgentTools.tierName(need.rawValue)) tier; this chat has \(AgentTools.tierName(has.rawValue)) now. " + AgentTools.howLine)))
+        }
+        guard config.folders.contains(folder), !HostConfig.missing(folder) else { return .failure(OpenRefusal(line: Self.failed(.noWindow, "That folder isn't on this box."))) }
+        if Self.standard(folder) != Self.standard(hc.record.folder), has < .drive { return .failure(OpenRefusal(line: Self.failed(.noWindow, Self.otherHistoryLine))) }
+        if let refused = roomForNew(hc) { return .failure(OpenRefusal(line: refused)) }
+        guard let provider = Registry.provider(id) else { return .failure(OpenRefusal(line: Self.failed(.refused, "Kore runs claude or codex."))) }
+        let rank = rank(hc)
+        if let record {
+            let kept = Self.keptRank(record, provider: provider)
+            if kept.always, !rank.always { return .failure(OpenRefusal(line: Self.failed(.notOwn, Chat.freerLine(always: true)))) }
+            let freer = !Chat.noFreer(kept.id, unreviewed: kept.unreviewed, than: rank.id, unreviewed: rank.unreviewed)
+            if freer, !ArsenalHelpers.isHelper(record.opener, of: hc.id) { return .failure(OpenRefusal(line: Self.failed(.notOwn, Chat.freerLine(always: false)))) }
+        }
+        // Its modes no freer than the caller's, and never above what a box chat goes to from
+        // Arsenal (Auto), by the ladder Arsenal ranks on, not a level (H2).
+        let allowed = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }.filter {
+            Chat.noFreer($0.id, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed) && LinkPolicy.cappedMode($0.id, provider: provider.id) == $0.id
+        }
+        guard let most = allowed.max(by: { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) }) else {
+            let label = hc.chat?.controls.activeMode.label ?? hc.provider.modes.first { $0.id == rank.id }?.label ?? rank.id
+            return .failure(OpenRefusal(line: Self.failed(.refused, "Only you can open a \(provider.name) chat from this one: its lowest mode does more on its own than \(label).")))
+        }
+        // Its own mode where the caller may have it, else the freest it may.
+        let mode = record?.mode.flatMap { kept in allowed.contains { $0.id == kept } ? kept : nil } ?? most.id
+        let allow = record?.planAllow ?? record?.controls?.planAllow ?? false
+        let planAllowOff = allow && !Chat.noFreer(mode, unreviewed: true, than: rank.id, unreviewed: rank.unreviewed)
+        let ceiling = min(provider.ceiling(picking: most.id), LinkPolicy.raiseCap.rawValue)
+        let opener = ArsenalOpener(by: hc.id, turn: hc.chat?.arsenalTurn)
+        return .success(OpenTerms(mode: mode, most: most.id, ceiling: ceiling, planAllowOff: planAllowOff, opener: opener, origins: [hc.id] + hc.arsenalOrigins.filter { $0 != hc.id }))
     }
 
     /// A closed chat of the folder's that's archived, which `ref` names by its id: never opened
@@ -127,12 +203,6 @@ extension HostDaemon {
         var hold = hc.chat?.arsenalCloseHold ?? ArsenalCloseHold()
         if !(hc.record.draft ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { hold.draft = true }
         return hold
-    }
-
-    /// A chat a caller opened, put in `mode` when it would do more on its own than the caller.
-    func lower(_ made: HostChat, to mode: String, under hc: HostChat) {
-        guard !noFreer(made, than: hc) else { return }
-        if let chat = made.chat { chat.setMode(mode, remember: false, raises: false) } else { made.setMode(mode) }
     }
 
     /// A chat this one opened (a new one, a past one, a fork): its helper, made by it, against its limits.
@@ -156,7 +226,7 @@ extension HostDaemon {
         let place = Self.shownFolder(window)
         let wanted = ref.trimmingCharacters(in: .whitespaces).lowercased()
         let bySession = readable(hc, in: folder).filter { chat in chat.record.session.map { ShortID.names(wanted, $0.lowercased()) } ?? false }
-        if bySession.count == 1 { return sendOpen(bySession[0], hc, args.text, when: args.when) }
+        if bySession.count == 1 { return await sendOpen(bySession[0], hc, args.text, when: args.when, report: args.report) }
         if bySession.count > 1 {
             let names = bySession.map { "\(AgentRefs.short($0.id)) \u{201C}\(Self.title($0.title))\u{201D}" }
             return Self.failed(.ambiguous, "Several open chats' sessions start with \(quoted): " + names.joined(separator: ", ") + ".")
@@ -191,16 +261,36 @@ extension HostDaemon {
                 .notOwn,
                 "\u{201C}\(Self.title(summary.title))\u{201D} is in History in \(place), another folder: opened from here its Arsenal is off, so this chat couldn't reach it. Nothing was opened or sent.")
         }
-        switch await openSession(summary, folder: window, under: hc) {
+        switch await openSession(summary, folder: window, under: hc, need: AgentCommand.send.tier) {
         case .failure(let refused): return refused.line
         case .success(let (target, opened)):
-            let lead = opened ? "Opened \u{201C}\(Self.title(target.title))\u{201D}. " : ""
             // Opened, it must be one this caller reads and drives, as `chat.send` would find it.
-            guard readable(hc).contains(where: { $0 === target }) else { return Self.failed(.notOwn, lead + "This chat can't reach it now: not sent.") }
-            let line = sendOpen(target, hc, text, when: args.when)
+            guard readable(hc).contains(where: { $0 === target }) else {
+                if opened { closeAgain(target) }
+                return Self.failed(.notOwn, "This chat can't reach it now: nothing was opened or sent.")
+            }
+            let line = await sendOpen(target, hc, text, when: args.when, report: args.report)
             guard opened else { return line }
-            return Self.led(lead, line, short: AgentRefs.short(target.id))
+            // Refused as it went (RB1-7): what this call opened closes again, nothing lost.
+            if Self.refusedLine(line) {
+                closeAgain(target)
+                return line
+            }
+            return Self.led("Opened \u{201C}\(Self.title(target.title))\u{201D}. ", line, short: AgentRefs.short(target.id))
         }
+    }
+
+    /// A chat a call opened and then couldn't use: back to History as it was, when nothing in it
+    /// would be lost.
+    func closeAgain(_ hc: HostChat) {
+        var hold = Self.closeHold(hc)
+        hold.lastTab = false
+        guard chats.contains(where: { $0 === hc }), hold.refusal == nil else { return }
+        close(hc)
+    }
+
+    static func refusedLine(_ line: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: line)) as? [String: Any])?["ok"] as? Bool == false
     }
 
     /// The answer with `lead` in front of its message (a failure's too), and the chat's short id.
@@ -235,7 +325,7 @@ extension HostDaemon {
             return Self.failed(.invalid, "A message can be \(ArsenalRules.textMax / 1024) KiB at most.")
         }
         if let other = args.provider, other != target.record.provider {
-            return Self.failed(.noWindow, "A fork into another CLI is made by Kore on a Mac. " + Self.notConnected)
+            return Self.failed(.refused, "A box chat can't be forked into another CLI: fork it in \(target.provider.name).")
         }
         var launch: String?
         if let model = args.model {
@@ -249,12 +339,18 @@ extension HostDaemon {
             }
         }
         if let held = Self.held(target) { return Self.failed(.refused, held.message) }
+        if case .failure(let refused) = openTerms(target.record, provider: target.record.provider, folder: target.record.folder, under: hc, need: AgentCommand.fork.tier) {
+            return refused.line ?? Self.failed(refused.agent, refused.message)
+        }
         guard let chat = live(target) else { return Self.failed(.refused, "Too many CLIs are running on this box.") }
         await chat.startOnce()
+        // Where it forks first, as the Mac says it (a chat that hasn't answered), then its session.
+        let point = Self.forkPoint(args.at.map { String($0.prefix(4096)) }, in: chat.transcriptView.entries)
+        if case .failure(let refusal) = point { return Self.failed(.refused, refusal.message) }
         guard chat.sessionId != nil else { return Self.failed(.refused, "This chat can't be forked yet.") }
         let start: ForkStart
         var draft = ""
-        switch Self.forkPoint(args.at.map { String($0.prefix(4096)) }, in: chat.transcriptView.entries) {
+        switch point {
         case .failure(let refusal): return Self.failed(.refused, refusal.message)
         case .success(let (entry, after)):
             guard let found = after ? await chat.forkStart(after: entry) : await chat.forkStart(entry) else {
@@ -263,29 +359,28 @@ extension HostDaemon {
             start = found
             if !after, entry.kind == .user { draft = entry.text }
         }
-        // Its reach and the limits again, after the wait for the CLI.
-        guard chats.contains(where: { $0 === hc }), tier(hc) >= .own, target === hc || noFreer(target, than: hc) else {
-            return Self.failed(.notOwn, Chat.freerLine(always: false))
+        // All of it again after the waits for the CLI (CX2-1): the caller, its tier and reach, the
+        // chat still open here and in reach, no freer than the caller, room for a new one; and
+        // what the fork starts with, the same as an open's (`OpenTerms`).
+        guard chats.contains(where: { $0 === target }), target.ownedHere else { return Self.failed(.noChat, "That chat closed or moved meanwhile: nothing was forked.") }
+        if target !== hc, let refused = drivable(target, hc) { return refused }
+        var now = target.record
+        now.mode = chat.controls.mode
+        let terms: OpenTerms
+        switch openTerms(now, provider: target.record.provider, folder: target.record.folder, under: hc, need: AgentCommand.fork.tier) {
+        case .failure(let refused): return refused.line ?? Self.failed(refused.agent, refused.message)
+        case .success(let made): terms = made
         }
-        if let refused = roomForNew(hc) { return refused }
         let message = args.text.flatMap { $0.isEmpty ? nil : $0 }
-        guard let made = forked(target, chat, start, draft: message == nil ? draft : "", arsenal: false, fullAccess: false) else {
+        guard let made = forked(target, chat, start, draft: message == nil ? draft : "", terms: terms) else {
             return Self.failed(.noWindow, "That folder isn't on this box.")
         }
         if let launch { made.setModel(launch) }
-        // Its Arsenal off and its mode the source's, capped at Auto: never freer than the caller.
-        let rank = rank(hc)
-        if let lowest = made.provider.modes.filter({ $0.listed || $0.id == CodexModes.readOnly })
-            .filter({ Chat.noFreer($0.id, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed) && LinkPolicy.cappedMode($0.id, provider: made.record.provider) == $0.id })
-            .max(by: { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) })
-        {
-            lower(made, to: lowest.id, under: hc)
-        }
         spentNew(made, by: hc)
         var said = "Forked it."
         if let message {
             if let fork = live(made) {
-                switch fork.arsenalSend(made.isHelper(of: hc.id) ? HelperRule.applied(message) : message, from: callerName(hc)) {
+                switch fork.arsenalSend(made.isHelper(of: hc.id) ? HelperRule.applied(message) : message, from: callerName(hc), sender: callerSender(hc), reportTo: args.report == false ? nil : hc.chat?.id) {
                 case .success: said += " Sent."
                 case .failure(let refusal): said += " " + refusal.message
                 }
@@ -335,27 +430,32 @@ extension HostDaemon {
         let folder = hc.record.folder
         let windowId = Self.windowID(folder)
         let wanted = ref.trimmingCharacters(in: .whitespaces).lowercased()
-        var listed = await history(windowId: windowId, query: nil, archived: !on)
-        var found = ShortID.matches(wanted, in: listed.map(\.id))
-        // Not in the list it would be in: the other one says why (archived already, or not).
-        if found.isEmpty {
-            listed = await history(windowId: windowId, query: nil, archived: on)
-            found = ShortID.matches(wanted, in: listed.map(\.id))
-        }
-        let rows = found.compactMap { id in listed.first { $0.id == id } }
+        // Both lists: a short id is judged among every chat of the folder's History, archived or
+        // not, before either is taken (CX2-7).
+        let listed = await history(windowId: windowId, query: nil, archived: false) + history(windowId: windowId, query: nil, archived: true)
+        let rows = ShortID.matches(wanted, in: listed.map(\.id)).compactMap { id in listed.first { $0.id == id } }
         let ids = listed.map(\.id)
         guard let session = rows.first(where: { $0.id.lowercased() == wanted }) ?? (rows.count == 1 ? rows.first : nil) else {
             let named = rows.map { "\(AgentRefs.short($0.id, among: ids)) \u{201C}\(Self.title($0.title))\u{201D}" }.joined(separator: ", ")
             let name = URL(fileURLWithPath: folder).lastPathComponent
-            return Self.failed(.noChat, rows.isEmpty ? "No chat in \(name) has the id \u{201C}\(ref.prefix(80))\u{201D}." : "Several past chats match that id: \(named). Name one by its id.")
+            return rows.isEmpty
+                ? Self.failed(.noChat, "No chat in \(name) has the id \u{201C}\(ref.prefix(80))\u{201D}.")
+                : Self.failed(.ambiguous, "Several past chats match that id: \(named). Name one by its id.")
         }
+        // Judged now, after the lists, by what the box holds now (CX2-1): the caller and its tier,
+        // and the chat open, archived, moved or whose helper it is as it is now.
+        let need = on ? AgentCommand.archive.tier : AgentCommand.unarchive.tier
+        guard chats.contains(where: { $0 === hc }), tier(hc) >= need else { return Self.failed(.tier, "This chat's Arsenal tier changed meanwhile: nothing was changed.") }
+        let box = boxChat(session.id)
+        if let box, !box.ownedHere { return Self.failed(.refused, "That chat runs on another device now.") }
+        let archived = pastArchived(session.id)
         if on {
-            guard !session.archived else { return Self.failed(.refused, "It's archived already.") }
-            if session.open { return Self.failed(.refused, "It's open: name it by its tab's id (kore_list_chats).") }
+            if box.map({ open in chats.contains { $0 === open } }) == true { return Self.failed(.refused, "It's open: name it by its tab's id (kore_list_chats).") }
+            guard !archived else { return Self.failed(.refused, "It's archived already.") }
         } else {
-            guard session.archived else { return Self.failed(.refused, "It isn't archived.") }
+            guard archived else { return Self.failed(.refused, "It isn't archived.") }
             // Put back only a chat this one opened: whose it is otherwise, the box can't tell yet.
-            guard closedChats.first(where: { $0.id == session.id })?.isHelper(of: hc.id) == true else {
+            guard box?.isHelper(of: hc.id) == true else {
                 return Self.failed(.notOwn, "Only you put back a chat this one didn't open (History's Unarchive).")
             }
         }
@@ -395,8 +495,16 @@ extension HostDaemon {
             hold.lastTab = false
             if let refusal = hold.refusal { return Self.failed(.refused, "\u{201C}\(Self.title(chat.title))\u{201D} in it: " + refusal) }
         }
-        closing.forEach(close)
-        setClosed(folder, true)
+        // A command running in one of its terminals holds it too (the Mac's close does).
+        if terminals.busy(in: folder) { return Self.failed(.refused, "A terminal in it is running a command: it stays open.") }
+        // The chats checked, closed together; History's keeping after, once, so the close can't
+        // push out what it closes (CX2-6).
+        for chat in closing { close(chat, prune: false) }
+        let saved = setClosed(folder, true)
+        pruneClosed()
+        guard saved else {
+            return Self.failed(.refused, "Its chats are closed (in History), but \(Self.boxName) couldn't save the window as closed: it may show again after a restart.")
+        }
         return Self.ok(AgentDone(chat: hc.id, message: "Closed the \(window.name) window."))
     }
 
@@ -406,14 +514,6 @@ extension HostDaemon {
         let named = historyFolder(ref, of: hc)
         return windows.compactMap { window in folder(windowId: window.id).map { (window, $0) } }.filter { window, folder in
             window.name == ref || window.path == ref || Self.shownFolder(folder) == ref || named.map { Self.standard($0) == Self.standard(folder) } == true
-        }
-    }
-
-    /// `tab.show` with no device showing the box: nothing to bring to the front, said so once the
-    /// chat is one it reaches.
-    func showTab(_ hc: HostChat, _ args: AgentArgs) -> Data {
-        changeable(args.chat, hc) { target in
-            Self.failed(.noWindow, "No device is showing \(Self.boxName) right now: \u{201C}\(Self.title(target.title))\u{201D} is open here.")
         }
     }
 }

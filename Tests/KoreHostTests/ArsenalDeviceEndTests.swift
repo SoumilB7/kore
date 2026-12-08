@@ -99,12 +99,13 @@ struct ArsenalDeviceEndTests {
         defer { client.close() }
         #expect(try await client.call(hc.id, .setArsenal("device")).ok)
         #expect(hc.arsenal == "own" && rig.host.tier(hc) == .own && clock.timers.isEmpty)
+        // That Window is the box's own word: a raise names the version it saw (S1).
         let until = Self.ms(clock.now.addingTimeInterval(Self.day))
-        #expect(try await client.call(hc.id, .setArsenal("drive", until: until)).ok)
+        #expect(try await client.call(hc.id, .setArsenal("drive", until: until, rev: hc.record.arsenalRev)).ok)
         #expect(hc.arsenal == "drive" && hc.record.arsenalUntil == nil)
-        #expect(try await client.call(hc.id, .setArsenal("device", until: until)).ok)
+        #expect(try await client.call(hc.id, .setArsenal("device", until: until, rev: hc.record.arsenalRev)).ok)
         let later = until + 1000
-        #expect(try await client.call(hc.id, .setArsenal("device", until: later)).ok)
+        #expect(try await client.call(hc.id, .setArsenal("device", until: later, rev: hc.record.arsenalRev)).ok)
         #expect(hc.arsenal == "device" && hc.record.arsenalUntil == later)
     }
 
@@ -113,13 +114,13 @@ struct ArsenalDeviceEndTests {
         let call = ChatCall(id: "c1", chatId: "x", command: .setArsenal("device", until: 5), arsenal: "device", arsenalUntil: 7)
         let back = try JSONDecoder().decode(ChatCall.self, from: StreamWire.encode(call))
         #expect(back.arsenal == "device" && back.arsenalUntil == 7)
-        guard case .setArsenal(let tier, let until) = back.command else { return #expect(Bool(false), "\(back.command)") }
+        guard case .setArsenal(let tier, let until, _) = back.command else { return #expect(Bool(false), "\(back.command)") }
         #expect(tier == "device" && until == 5)
         let follow = try JSONDecoder().decode(ChatFollow.self, from: StreamWire.encode(ChatFollow(chatId: "x", after: nil, log: nil, arsenal: "device", arsenalUntil: 9)))
         #expect(follow.arsenalUntil == 9)
         // From an older Mac: no end.
         let old = try JSONDecoder().decode(ChatCall.self, from: Data(#"{"t":"chat.call","id":"c2","chatId":"x","command":{"type":"setArsenal","tier":"own"}}"#.utf8))
-        guard case .setArsenal(let tier, let until) = old.command else { return #expect(Bool(false), "\(old.command)") }
+        guard case .setArsenal(let tier, let until, _) = old.command else { return #expect(Bool(false), "\(old.command)") }
         #expect(tier == "own" && until == nil && old.arsenalUntil == nil)
     }
 }

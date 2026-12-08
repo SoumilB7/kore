@@ -19,6 +19,17 @@ package enum HostServiceCommands {
         return result.ok ? .success(result.text) : .failure(.init(result.text, code: 1))
     }
 
+    /// Whether this process may change the box's devices (T5): never from a Kore chat (its
+    /// variable, or the running box's word on its process); with no box running, nothing runs a
+    /// chat. The refusal's words, or nil.
+    package static func adminRefusal(_ what: String, paths: HostPaths, inChat: Bool) -> String? {
+        if inChat { return HostDaemon.adminInChatLine }
+        guard HostLock.held(paths.lock), let data = HostToolServer.exchange(BoxTools.encode(BoxAdminAsk(what)), at: paths.agentSocket.path, wait: 10),
+            let result = try? JSONDecoder().decode(BoxToolResult.self, from: data)
+        else { return nil }
+        return result.ok ? nil : result.text
+    }
+
     /// `grants`' service lines, each saying the owner device that allowed it, or that it's ignored.
     package static func lines(paths: HostPaths) -> [String] {
         let book = DeviceBook(folder: paths.devices)

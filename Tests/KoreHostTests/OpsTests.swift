@@ -383,7 +383,7 @@ struct OpsTests {
     }
 
     @Test func theCLIsAreToldWhatKindOfMachineThisIs() {
-        #expect(HostServices.instructions(host: "mini", machine: "a Mac").hasPrefix("This chat runs on mini, a Mac, through kore-host."))
+        #expect(HostServices.instructions(host: "mini", machine: "a Mac").hasPrefix("This chat runs on mini, a Mac, through kore-host, whether"))
         #if os(macOS)
         #expect(HostServices.machine == "a Mac")
         #else

@@ -99,6 +99,17 @@ package struct BoxServiceAllow: Codable, Sendable, Equatable {
     package init(_ request: ServiceRequest) { self.request = request }
 }
 
+/// `kore-host devices allow|remove|rekey|forget-approval` asks the running box first: a chat's
+/// process (its CLI and what it runs) never changes the devices (T5, F28). Answered with a
+/// `BoxToolResult`.
+package struct BoxAdminAsk: Codable, Sendable, Equatable {
+    package static let type = "admin.ask"
+    package var t = BoxAdminAsk.type
+    package var what: String
+
+    package init(_ what: String) { self.what = what }
+}
+
 /// How long a call waits for the Mac is `AgentTools.answerWait` and the link's margin, as kore-host
 /// reckons it (`HostToolServer.wait`): the Mac's own callers wait as long, less the link.
 package enum BoxTools {

@@ -297,7 +297,7 @@ package enum LinkPolicy {
             return at.map { (1...100).contains($0) } ?? true ? .allow : .deny(.invalid, "A percentage from 1 to 100, or off.")
         case .setDraft(let text):
             return text.utf8.count <= maxText ? .allow : .deny(.invalid, "Too long.")
-        case .setArsenal(let tier, _):
+        case .setArsenal(let tier, _, _):
             // The tier the client holds: it answers the agent's calls at it (1.6).
             return check(.chatSetArsenal, ControlArgs(tier: tier ?? "off"), chat, control: control)
         case .setOpener(let opener):

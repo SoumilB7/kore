@@ -20,6 +20,9 @@ struct HostToolCall {
     let given: AgentTools.Object
     let socket: HostSocket
     let timer: DispatchWorkItem
+    /// The request's id and the caller's tier as it was asked, for its one journal line.
+    var req = ""
+    var tier = ""
 }
 
 extension HostDaemon {
@@ -59,15 +62,37 @@ extension HostDaemon {
         }
     }
 
-    /// The chat's tier on the Mac, said with a message, a follow or a change there: kept in its
-    /// record, for its meta, its notes and the calls the box answers itself while the Mac is away.
+    /// The chat's tier, set by the box itself (Stop all, an open's Arsenal off): kept in its
+    /// record, for its meta, its notes and the calls the box answers itself. The box is the
+    /// tier's one writer (S1): a client proposes (`tierSaid`); a message or a follow never sets it.
     /// Its CLI has the server whatever the tier (`server(for:)`), so nothing starts again.
     /// With Device, `until` is when it ends (`HostChat.arsenalEnded`).
     func arsenalSaid(_ tier: String?, until: Int64? = nil, _ hc: HostChat) {
         let next = tier.flatMap { BoxTools.tiers.contains($0) ? $0 : nil }
         let before = hc.arsenal
-        hc.setArsenal(next, until: until)
+        hc.setArsenal(next, until: until, byBox: true)
         if hc.arsenal != before { hc.stamp() }
+    }
+
+    /// A client's tier for a chat (`chat.setArsenal`), the box its one writer (S1): a lower tier
+    /// (or the same) always goes; a higher one, or Device for longer, only from a client that
+    /// saw the tier as it is now (`rev`), or, from an older Kore that names no version, only when
+    /// the box didn't set it or lower it since. A Mac's old memory of a tier never comes back
+    /// over the box's (RV1-1). The refusal's words, or nil once it's kept.
+    func tierSaid(_ tier: String?, until: Int64?, rev: Int?, _ hc: HostChat) -> String? {
+        let next = tier.flatMap { BoxTools.tiers.contains($0) ? $0 : nil }
+        let now = AgentTier(rawValue: hc.arsenal ?? "off") ?? .off
+        let wanted = AgentTier(rawValue: next ?? "off") ?? .off
+        let held = hc.record.arsenal == "device" && !hc.arsenalEnded ? hc.record.arsenalUntil ?? 0 : 0
+        let raises = wanted > now || (wanted == .device && (until ?? 0) > held)
+        if raises {
+            let fresh = rev.map { $0 == (hc.record.arsenalRev ?? 0) } ?? (hc.record.arsenalByBox != true)
+            guard fresh else { return "Its Arsenal tier changed on \(Self.boxName) since this was set: look again." }
+        }
+        let before = hc.arsenal
+        hc.setArsenal(next, until: until, byBox: !raises)
+        if hc.arsenal != before { hc.stamp() }
+        return nil
     }
 
     // MARK: agent.sock
@@ -99,6 +124,7 @@ extension HostDaemon {
                 for (id, call) in self.toolCalls where ObjectIdentifier(call.socket) == key {
                     call.timer.cancel()
                     self.toolCalls[id] = nil
+                    self.journalTool(call.chatId, call.tool, by: "mac", result: "caller_gone", req: call.req, tier: call.tier, device: call.client?.rowMark)
                 }
             })
     }
@@ -115,23 +141,52 @@ extension HostDaemon {
         if let allow = try? JSONDecoder().decode(BoxServiceAllow.self, from: data), allow.t == BoxServiceAllow.type {
             return serviceAllow(allow, peer: socket.peerPid, socket: socket)
         }
+        if let admin = try? JSONDecoder().decode(BoxAdminAsk.self, from: data), admin.t == BoxAdminAsk.type {
+            let refused = adminRefusal(admin.what, peer: socket.peerPid)
+            _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: refused == nil, code: refused == nil ? nil : AgentCode.denied.rawValue, text: refused ?? "")))
+            return
+        }
         guard let ask = try? JSONDecoder().decode(BoxToolAsk.self, from: data), ask.t == BoxToolAsk.type else { return reply("Not a tool call.") }
         guard let hc = chat(ask.chatId), let live = hc.chat, callerChat(socket.peerPid, ask) == live.id.uuidString else {
             HostJournal.note("tool refused", ["reason": "caller", "pid": "\(socket.peerPid)"])
             return reply("This process isn't one of kore-host's chats.")
         }
+        // One id per request, from here to its one journal line (CX2-9).
+        toolSerial += 1
+        let req = "r\(toolSerial)"
+        let tier = tier(hc).rawValue
         // As many at once as a chat on the Mac holds (`AgentTools.callsAtOnce`), here and at the Mac.
         let held = (boxArsenal.inFlight[hc.id] ?? 0) + toolCalls.values.filter { $0.chatId == hc.id }.count
         guard held < AgentTools.callsAtOnce else {
-            journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue)
+            journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue, req: req, tier: tier)
             socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.rateLimited.rawValue, text: AgentTools.tooManyLine)))
             return
         }
         let given = (try? ask.args?.encoded()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? AgentTools.Object ?? [:]
         let client = toolClient(hc)
-        if answersHere(hc, ask.tool, given, mac: client != nil) { return answerHere(hc, ask.tool, given, socket) }
+        if answersHere(hc, ask.tool, given, mac: client != nil) { return answerHere(hc, ask.tool, given, socket, req: req) }
         guard let client else {
-            journalTool(hc.id, ask.tool, by: "none", result: "not_connected")
+            // Counted as the Mac counts every call a chat makes (`ArsenalRules.perMinute`), the
+            // ones only a Mac could answer too.
+            guard boxArsenal.commands[hc.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take() else {
+                journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue, req: req, tier: tier)
+                _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.rateLimited.rawValue, text: ArsenalRules.message(.rateLimited))))
+                return
+            }
+            // A chat it names that no box chat is: no such chat here, and the Mac wasn't there to
+            // look (T17); anything else is the Mac's.
+            if let ref = given["chat"] as? String, !ref.isEmpty, !resolvesHere(hc, ref) {
+                journalTool(hc.id, ask.tool, by: "none", result: AgentCode.noChat.rawValue, req: req, tier: tier)
+                let text = "No chat on \(Self.boxName) matches \u{201C}\(ref.prefix(80))\u{201D}, and Kore on the Mac isn't connected to look there."
+                _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.noChat.rawValue, text: text)))
+                return
+            }
+            journalTool(hc.id, ask.tool, by: "none", result: "not_connected", req: req, tier: tier)
+            // A reminder is kept by Kore on the Mac for now (T6): said plainly.
+            let command = AgentTools.tool(ask.tool, box: true)?.command
+            if command == AgentCommand.remind.name || command == AgentCommand.reminders.name || command == AgentCommand.unremind.name {
+                return reply(Self.remindLine)
+            }
             return reply(Self.notConnected)
         }
         toolSerial += 1
@@ -139,21 +194,55 @@ extension HostDaemon {
         let timer = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.answer(id, BoxToolResult(id: "", ok: false, text: AgentTools.noAnswerLine)) }
         }
-        toolCalls[id] = HostToolCall(client: client, chatId: hc.id, tool: ask.tool, given: given, socket: socket, timer: timer)
+        toolCalls[id] = HostToolCall(client: client, chatId: hc.id, tool: ask.tool, given: given, socket: socket, timer: timer, req: req, tier: tier)
         client.sendRaw(BoxTools.encode(BoxToolCall(id: id, chatId: hc.id, tool: ask.tool, args: ask.args)))
         DispatchQueue.main.asyncAfter(deadline: .now() + HostToolServer.wait(ask.tool, ask.args), execute: timer)
     }
 
     /// One call the box answers itself (`HostArsenal`), on the asker's socket.
-    private func answerHere(_ hc: HostChat, _ tool: String, _ given: AgentTools.Object, _ socket: HostSocket) {
+    private func answerHere(_ hc: HostChat, _ tool: String, _ given: AgentTools.Object, _ socket: HostSocket, req: String) {
         boxArsenal.inFlight[hc.id, default: 0] += 1
         Task { [weak self] in
             guard let self else { return }
-            let line = await self.arsenalCall(hc, tool, given)
+            let line = await self.arsenalCall(hc, tool, given, req: req)
             self.boxArsenal.inFlight[hc.id, default: 1] -= 1
-            socket.send(BoxTools.encode(ArsenalRules.result(line, id: "")))
+            socket.send(BoxTools.encode(ArsenalRules.result(self.carryingReports(line, for: hc), id: "")))
         }
     }
+
+    /// A result to a box chat's agent carries the reports waiting for that chat
+    /// (`Chat.arsenalTakeReports`): given once, then chips in its transcript (F6).
+    func carryingReports(_ line: Data, for hc: HostChat) -> Data {
+        guard let chat = hc.chat, !chat.pendingReports.isEmpty,
+            var object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+        else { return line }
+        let taken = chat.arsenalTakeReports()
+        guard !taken.isEmpty else { return line }
+        object["reports"] = taken.map { report -> [String: Any] in
+            var row: [String: Any] = ["name": report.name, "short": report.short, "outcome": report.outcome?.rawValue ?? "", "line": report.item ?? ""]
+            if let last = report.last { row["last"] = last }
+            return row
+        }
+        return (try? JSONSerialization.data(withJSONObject: object, options: [.withoutEscapingSlashes])) ?? line
+    }
+
+    /// A box chat's reminders while no Mac is linked.
+    package static let remindLine = "Reminders for a chat on this box are kept by Kore on your Mac for now, and it isn't connected: set it once it is."
+
+    /// Why a chat's shell can't change this box's devices.
+    nonisolated package static let adminInChatLine = "Devices are allowed and removed from your own shell on this box (SSH or its console), never from a Kore chat's."
+
+    /// A device change asked by the process `peer` (`kore-host devices …`): never from under a
+    /// Kore chat's CLI (T5, F28), journaled. The refusal's words, or nil.
+    func adminRefusal(_ what: String, peer: Int32) -> String? {
+        guard case .chat(let id)? = GuardRoots.shared.lineage(under: peer, process: GuardHere.process).owner else { return nil }
+        HostJournal.audit("device admin refused", ["what": String(what.prefix(32)), "chat": id])
+        return Self.adminInChatLine
+    }
+
+    /// Commands whose chat may be in the box's History, looked for there once the Mac has none by
+    /// that name.
+    static let historyCommands: Set<String> = [AgentCommand.send.name, AgentCommand.archive.name, AgentCommand.unarchive.name, AgentCommand.open.name]
 
     /// The Mac's refusal when it has no tab of the chat (its window there is closed): a call the
     /// box can answer is answered here instead.
@@ -168,13 +257,16 @@ extension HostDaemon {
     /// The Mac's answer: only from the connection the call went to.
     func toolAnswered(_ data: Data, from client: LinkClient) {
         guard let result = try? JSONDecoder().decode(BoxToolResult.self, from: data), let call = toolCalls[result.id], call.client === client else { return }
-        if !result.ok, result.code == AgentCode.noChat.rawValue, result.text == Self.noTabLine, let hc = chat(call.chatId),
-            answersHere(hc, call.tool, call.given, mac: false)
-        {
+        // The Mac has no tab of the chat, or no chat by that name: one the box can answer is
+        // answered here, from the box's own (its History too), so a name is looked for on both
+        // before it's refused (CX2-7). One routing line, then the request's one outcome.
+        let fallsBack = result.code == AgentCode.noChat.rawValue
+            && (result.text == Self.noTabLine || Self.historyCommands.contains(AgentTools.tool(call.tool, box: true)?.command ?? ""))
+        if !result.ok, fallsBack, let hc = chat(call.chatId), answersHere(hc, call.tool, call.given, mac: false) {
             toolCalls[result.id] = nil
             call.timer.cancel()
-            journalTool(call.chatId, call.tool, by: "mac", result: "no_tab")
-            return answerHere(hc, call.tool, call.given, call.socket)
+            HostJournal.note("tool route", ["req": call.req, "from": "mac", "to": "box", "why": result.text == Self.noTabLine ? "no_tab" : "no_chat"])
+            return answerHere(hc, call.tool, call.given, call.socket, req: call.req)
         }
         answer(result.id, BoxToolResult(id: "", ok: result.ok, code: result.code, text: result.text))
     }
@@ -190,8 +282,14 @@ extension HostDaemon {
         guard let call = toolCalls.removeValue(forKey: id) else { return }
         call.timer.cancel()
         let ended = result.ok ? "ok" : result.code ?? (result.text == AgentTools.noAnswerLine ? "no_answer" : result.text == Self.notConnected ? "not_connected" : "refused")
-        journalTool(call.chatId, call.tool, by: "mac", result: ended)
-        call.socket.send(BoxTools.encode(result))
+        journalTool(call.chatId, call.tool, by: "mac", result: ended, req: call.req, tier: call.tier, device: call.client?.rowMark)
+        // Reports for the box chat go with the Mac's answer too.
+        guard let live = chat(call.chatId)?.chat, !live.pendingReports.isEmpty else {
+            _ = call.socket.send(BoxTools.encode(result))
+            return
+        }
+        let lines = live.arsenalTakeReports().compactMap(\.item).filter { !$0.isEmpty }
+        call.socket.send(BoxTools.encode(BoxToolResult(id: result.id, ok: result.ok, code: result.code, text: AgentTools.withReports(result.text, lines))))
     }
 
     /// The chat whose CLI `pid` runs under, by its ancestry (`GuardRoots`).

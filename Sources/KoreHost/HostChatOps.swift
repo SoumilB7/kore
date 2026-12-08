@@ -14,7 +14,9 @@ extension HostDaemon {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         let done = LinkMessage.Result(id: id, ok: true)
         if kind == .arsenalStopAll {
-            let on = chats.filter { $0.arsenal != nil }
+            // One given before a chat's tier was set again (a Stop all owed to a box away, and a
+            // phone turned it back on meanwhile) leaves that chat on (T2).
+            let on = chats.filter { hc in hc.arsenal != nil && !(args.since.map { (hc.record.arsenalAt ?? 0) > $0 } ?? false) }
             for hc in on { arsenalSaid(nil, hc) }
             broadcast(chats: on)
             return done
@@ -34,7 +36,7 @@ extension HostDaemon {
         case .chatSetDraft:
             hc.setDraft(args.text ?? "")
         case .chatSetArsenal:
-            arsenalSaid(args.tier == "off" ? nil : args.tier, hc)
+            if let refused = tierSaid(args.tier == "off" ? nil : args.tier, until: nil, rev: args.rev, hc) { return fail(.conflict, refused) }
         case .chatCancelContinue:
             hc.chat?.cancelContinue()
         case .chatRetry:
@@ -138,6 +140,25 @@ extension HostDaemon {
             let made = newChat(
                 folder: hc.record.folder, provider: hc.record.provider, modelId: chat.controls.modelId ?? chat.launchModel, fork: from,
                 title: "\(chat.title) (fork)", mode: mode, effort: chat.controls.effort ?? chat.launchEffort, settings: settings)
+        else { return nil }
+        if !draft.isEmpty {
+            made.setDraft(draft)
+            broadcast(chats: [made])
+        }
+        return made
+    }
+
+    /// A box chat agent's fork (`forkChat`): the chat's settings, but what it starts with (its
+    /// mode, ceiling, Arsenal and opener) in its first write (`OpenTerms`, RB1-16).
+    func forked(_ hc: HostChat, _ chat: Chat, _ start: ForkStart, draft: String, terms: OpenTerms) -> HostChat? {
+        let from: (from: String, at: String)? = if case .pending(let point) = start { (point.from, point.at) } else { nil }
+        var settings = Self.said(hc)
+        (settings.arsenal, settings.opener, settings.modeCeiling, settings.mode) = (nil, nil, nil, nil)
+        if terms.planAllowOff { settings.planAllow = false }
+        guard
+            let made = newChat(
+                folder: hc.record.folder, provider: hc.record.provider, modelId: chat.controls.modelId ?? chat.launchModel, fork: from,
+                title: "\(chat.title) (fork)", mode: terms.mode, effort: chat.controls.effort ?? chat.launchEffort, settings: settings, shape: terms.apply)
         else { return nil }
         if !draft.isEmpty {
             made.setDraft(draft)

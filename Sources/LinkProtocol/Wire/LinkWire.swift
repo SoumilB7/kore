@@ -536,6 +536,9 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     /// full control).
     package var arsenal: String?
     package var arsenalUnavailable: String?
+    /// 0.3.13 (a box): the tier's version, moved by every change; a client's raise names it
+    /// (`ChatCommand.setArsenal`'s `rev`). The box is the tier's one writer: a client shows this.
+    package var arsenalRev: Int?
     /// The chat an Arsenal chat opened it from, as the box keeps it (`ChatCommand.setOpener`):
     /// its deletes ask the owner first. Absent: the owner's own, or taken over.
     package var opener: ArsenalOpener?

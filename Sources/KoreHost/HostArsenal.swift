@@ -20,6 +20,13 @@ struct Refused: Error {
     init(_ line: Data) { self.line = line }
 }
 
+/// One answer to a send, whichever comes first: taken, refused, or still starting.
+@MainActor
+final class SendAnswer {
+    var answered = false
+    var patience: Task<Void, Never>?
+}
+
 @MainActor
 final class HostArsenal {
     var commands: [String: RateLimiter] = [:]
@@ -43,6 +50,8 @@ final class HostArsenal {
     var opening: [String: Opening] = [:]
     /// Refusals journaled, by chat, command and why, so a loop of them writes one line a minute.
     var refusalsNoted: [String: Date] = [:]
+    /// Each box chat by the `Chat` its CLI ran in, so a report finds its chat after a rest.
+    var chatIds: [UUID: String] = [:]
 
     struct Wait {
         let token = UUID()
@@ -98,8 +107,10 @@ extension HostDaemon {
         case AgentCommand.new.name:
             // Another folder (Device): one this box serves here; any other the Mac's, as its
             // windows open folders. Placed on the Mac: the Mac's.
+            // Placed on the Mac by name first, whatever folder it names (CX2-7).
+            if args["place"] as? String == "mac" { return !mac }
             if let folder = args["folder"] as? String { return tier < .device || historyFolder(folder, of: hc) != nil || !mac }
-            return (args["place"] as? String).map { $0 != "mac" } ?? true || !mac
+            return true
         // A past chat of a box folder's History: the box's.
         case AgentCommand.open.name:
             return (args["folder"] as? String).map { historyFolder($0, of: hc) != nil } ?? true || tier < .device || !mac
@@ -108,8 +119,9 @@ extension HostDaemon {
         // One of the box's windows: the box's; a Mac's (Device), the Mac's.
         case AgentCommand.closeWindow.name:
             return (args["window"] as? String).map { windowHere($0, of: hc) } ?? true || tier < .device || !mac
-        // A tab to the front is a screen's: the Mac's while it's linked, else refused here.
-        case AgentCommand.showTab.name: return !mac
+        // A tab to the front is a screen's: the Mac's; with none linked, "isn't connected", as
+        // the Mac's own answer would be missing (the parity table).
+        case AgentCommand.showTab.name: return false
         // Asks and their replies, files, tabs and their groups: the Mac's.
         default: return false
         }
@@ -118,9 +130,10 @@ extension HostDaemon {
     /// `ref` names a closed chat of the box's (in the caller's reach), so the call is the box's.
     private func closedHere(_ hc: HostChat, _ ref: String?) -> Bool {
         guard let ref = ref?.trimmingCharacters(in: .whitespaces).lowercased(), !ref.isEmpty, ref != "." else { return false }
+        // By its id or its session only: a title routes nothing (RV1-6); names resolve where the
+        // call is answered.
         return closedChats.contains { closed in
-            closed.id.lowercased() == ref || ShortID.names(ref, closed.id) || closed.record.session.map { ShortID.names(ref, $0) } == true
-                || (inReach(closed, of: hc) && closed.title.lowercased().contains(ref))
+            inReach(closed, of: hc) && (ShortID.names(ref, closed.id) || closed.record.session.map { ShortID.names(ref, $0) } == true)
         }
     }
 
@@ -144,17 +157,21 @@ extension HostDaemon {
 
     /// One call answered here, as the agent channel answers a box chat's: a channel line, its
     /// command's result or refusal.
-    func arsenalCall(_ hc: HostChat, _ name: String, _ given: AgentTools.Object) async -> Data {
+    func arsenalCall(_ hc: HostChat, _ name: String, _ given: AgentTools.Object, req: String? = nil) async -> Data {
+        let tier = tier(hc).rawValue
         let line = await arsenalLine(hc, name, given)
-        journalTool(hc.id, name, by: "box", result: Self.code(line) ?? "ok")
+        journalTool(hc.id, name, by: "box", result: Self.code(line) ?? "ok", req: req, tier: tier)
         return line
     }
 
-    /// Every call a box chat makes, once, wherever it was answered (`by`: box, mac, or none when
-    /// no Mac was there to ask): its chat, its command and how it ended, never what it said. A
-    /// refusal a chat repeats is written once a minute.
-    func journalTool(_ chatId: String, _ tool: String, by: String, result: String) {
+    /// Every request a box chat makes, one line as it ends, wherever it was answered (`by`: box,
+    /// mac, or none when no Mac was there to ask; `device`: which Mac): its id, its chat, its
+    /// command, the tier it was judged by, and how it ended, never what it said (CX2-9, F38). A
+    /// refusal a chat repeats is written once a minute; a code no box knows is "refused".
+    func journalTool(_ chatId: String, _ tool: String, by: String, result: String, req: String? = nil, tier: String? = nil, device: String? = nil) {
         let command = AgentTools.tool(tool, box: true)?.command ?? "unknown"
+        let known: Set<String> = ["ok", "no_tab", "no_answer", "not_connected", "caller_gone", "refused"]
+        let result = known.contains(result) || AgentCode(rawValue: result) != nil ? result : "refused"
         if result != "ok" {
             let key = [chatId, command, by, result].joined(separator: " ")
             let now = Date()
@@ -162,7 +179,7 @@ extension HostDaemon {
             boxArsenal.refusalsNoted = boxArsenal.refusalsNoted.filter { now.timeIntervalSince($0.value) < 60 }
             boxArsenal.refusalsNoted[key] = now
         }
-        HostJournal.note("tool", ["chat": chatId, "cmd": command, "by": by, "result": String(result.prefix(32))])
+        HostJournal.note("tool", ["req": req, "chat": chatId, "cmd": command, "by": by, "device": device.map { String($0.prefix(64)) }, "tier": tier, "result": result])
     }
 
     private func arsenalLine(_ hc: HostChat, _ name: String, _ given: AgentTools.Object) async -> Data {
@@ -236,8 +253,6 @@ extension HostDaemon {
             return await archivePast(hc, ref, on: false)
         case AgentCommand.closeWindow.name:
             return closeWindow(hc, args)
-        case AgentCommand.showTab.name:
-            return showTab(hc, args)
         case AgentCommand.stop.name:
             return other(args.chat, hc, takesAway: true) { target in
                 let running = target.running
@@ -273,9 +288,10 @@ extension HostDaemon {
     // MARK: Chats
 
     /// The box's open chats a caller may read, as the Mac's rule: those in its own folder, and those
-    /// whose own Arsenal is on.
+    /// whose own Arsenal is on; at Device, every one (the owner, 2026-12-06: Device sees all; T9).
     func readable(_ hc: HostChat) -> [HostChat] {
-        chats.filter { $0.record.folder == hc.record.folder || $0.arsenal != nil }
+        guard tier(hc) < .device else { return chats }
+        return chats.filter { $0.record.folder == hc.record.folder || $0.arsenal != nil }
     }
 
     /// `readable`, and with `folder` only that folder's (`chat.send --folder`).
@@ -388,13 +404,22 @@ extension HostDaemon {
     }
 
     /// What a mode lets a chat do on its own, without starting its CLI to ask: the live chat's, else
-    /// its record's mode.
+    /// as its record keeps it for its next start (T4): its mode, planning with "Allow commands in
+    /// Plan" (as Auto), and an Always allow its CLI keeps.
     func rank(_ hc: HostChat) -> (id: String, unreviewed: Bool, always: Bool) {
         if let chat = hc.chat {
             let rank = chat.arsenalRank
             return (rank.id, rank.unreviewed, chat.alwaysAllowed)
         }
-        return (HostMeta.modeID(hc), false, false)
+        return Self.keptRank(hc.record, provider: hc.provider)
+    }
+
+    /// A record's rank (`rank`), for a chat that isn't running.
+    static func keptRank(_ record: ChatRecord, provider: ProviderDescriptor) -> (id: String, unreviewed: Bool, always: Bool) {
+        let mode = record.mode ?? provider.modes[0].id
+        let planning = provider.planToggle != nil ? record.planMode == true : mode == "plan"
+        let allow = record.planAllow ?? record.controls?.planAllow ?? false
+        return (mode, planning && allow, record.alwaysAllowed == true)
     }
 
     /// `chat` can do on its own no more than `other` (`Chat.noFreer(than:)`).
@@ -533,11 +558,15 @@ extension HostDaemon {
             return Data()
         }
         guard let target = picked else { return line }
-        return sendOpen(target, hc, args.text, when: args.when)
+        return await sendOpen(target, hc, args.text, when: args.when, report: args.report)
     }
 
     /// A message to an open chat it drives (`chat.send`'s rules), as the composer sends it.
-    func sendOpen(_ target: HostChat, _ hc: HostChat, _ text: String?, when: String?) -> Data {
+    /// A message to an open chat, from the caller: its sender and, unless it asked for none, its
+    /// report-to (the caller hears once that chat's work on it ends, `arsenalReportDone`; F6), and
+    /// answered once the chat took it (its CLI up), or why it didn't go, or at `wakePatience` that
+    /// its CLI is still starting (`AgentChannel.delivered`'s words).
+    func sendOpen(_ target: HostChat, _ hc: HostChat, _ text: String?, when: String?, report: Bool? = nil) async -> Data {
         guard target !== hc else { return Self.failed(.refused, "Not this chat: it's the one asking.") }
         if let refused = drivable(target, hc) { return refused }
         if let held = Self.held(target) { return Self.failed(.refused, held.message) }
@@ -548,12 +577,55 @@ extension HostDaemon {
             return Self.failed(.limit, "\(ArsenalRules.sendsPerMinute) messages a minute at most: " + ArsenalRules.freesUp(free))
         }
         guard let chat = live(target) else { return Self.failed(.refused, "Too many CLIs are running on this box.") }
+        let how = SendWhen.of(when, else: .queue)
+        let queued = chat.status.isRunning
+        let holds = how == .queue && !chat.queueGoesNow
+        let short = AgentRefs.short(target.id)
         // A chat this one opened reads the helper's ground rule first (`HelperRule`).
-        let outcome = chat.arsenalSend(target.isHelper(of: hc.id) ? HelperRule.applied(text) : text, from: callerName(hc), when: SendWhen.of(when, else: .queue))
-        if case .success = outcome { _ = boxArsenal.sends[hc.id, default: RateLimiter(limit: ArsenalRules.sendsPerMinute, per: 60)].take() }
-        armIdle(target)
-        broadcast(chats: [target])
-        return Self.done(outcome, target)
+        let said = target.isHelper(of: hc.id) ? HelperRule.applied(text) : text
+        return await withCheckedContinuation { (done: CheckedContinuation<Data, Never>) in
+            let once = SendAnswer()
+            let answer: @MainActor (Data) -> Void = { line in
+                guard !once.answered else { return }
+                once.answered = true
+                once.patience?.cancel()
+                done.resume(returning: line)
+            }
+            let outcome = chat.arsenalSend(said, from: callerName(hc), sender: callerSender(hc), reportTo: report == false ? nil : hc.chat?.id, when: how) { taken in
+                switch taken {
+                case .success:
+                    let message = holds ? Chat.heldLine : queued ? "Sent into its running turn: its CLI takes it as that turn allows." : "Sent."
+                    answer(Self.ok(AgentDone(chat: target.id, message: message)))
+                case .failure(let error):
+                    answer(Self.failed(.refused, "Not sent: \(chat.provider.name) couldn't take it (\(Chat.reason(error)))."))
+                }
+            }
+            switch outcome {
+            case .failure(let refusal):
+                answer(Self.failed(.refused, refusal.message))
+            case .success:
+                _ = boxArsenal.sends[hc.id, default: RateLimiter(limit: ArsenalRules.sendsPerMinute, per: 60)].take()
+                armIdle(target)
+                broadcast(chats: [target])
+                guard !once.answered else { return }
+                once.patience = Task { @MainActor in
+                    try? await Task.sleep(for: Self.wakePatience)
+                    guard !Task.isCancelled else { return }
+                    answer(Self.ok(AgentDone(chat: target.id, message: "Its CLI is still starting: the message goes once it has (kore log \(short) shows it).")))
+                }
+            }
+        }
+    }
+
+    /// How long a send waits for the chat's CLI to start before saying it goes once it has.
+    package static var wakePatience: Duration = .seconds(40)
+
+    /// The caller as a message's sender (`AgentChannel.callerSender`): the receiving chat's tag
+    /// and its record of who sent what.
+    func callerSender(_ hc: HostChat) -> MessageSender? {
+        guard var sender = hc.chat?.asSender else { return nil }
+        sender.name = Chat.senderName(Self.title(hc.title))
+        return sender
     }
 
     /// Room for a chat it opens (`AgentChannel.roomForNew`).
@@ -633,7 +705,17 @@ extension HostDaemon {
         }
         let usual = provider.modes.first?.id ?? ""
         if wanted == nil, !cap(usual) { wanted = capped.max { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) } }
-        guard let made = newChat(folder: folder, provider: provider.id, modelId: launch, mode: wanted?.id) else {
+        // Its opener, origins and the box's word on its tier in its first write (RB1-16).
+        let opener = ArsenalOpener(by: hc.id, turn: hc.chat?.arsenalTurn)
+        let origins = [hc.id] + hc.arsenalOrigins.filter { $0 != hc.id }
+        let most = capped.max { Chat.modeLevel($0.id) < Chat.modeLevel($1.id) }?.id
+        let shape: (inout ChatRecord) -> Void = { record in
+            record.opener = opener
+            record.origins = Array(origins.prefix(HostChat.originsKept))
+            record.modeMost = most
+            record.arsenalByBox = true
+        }
+        guard let made = newChat(folder: folder, provider: provider.id, modelId: launch, mode: wanted?.id, shape: shape) else {
             return Self.failed(.refused, "Kore couldn't open a chat.")
         }
         _ = boxArsenal.news[hc.id, default: RateLimiter(limit: ArsenalRules.newPerHour, per: 3600)].take()
@@ -648,7 +730,10 @@ extension HostDaemon {
                 if plan { chat.setPlanMode(true) }
                 if let text = args.text, !text.isEmpty {
                     // Its helper record, just kept: the ground rule first (`HelperRule`).
-                    switch chat.arsenalSend(made.isHelper(of: hc.id) ? HelperRule.applied(text) : text, from: callerName(hc)) {
+                    switch chat.arsenalSend(
+                        made.isHelper(of: hc.id) ? HelperRule.applied(text) : text, from: callerName(hc), sender: callerSender(hc),
+                        reportTo: args.report == false ? nil : hc.chat?.id)
+                    {
                     case .success: message += " Sent."
                     case .failure(let refusal): message += " " + refusal.message
                     }
@@ -717,6 +802,7 @@ extension HostDaemon {
         if target !== hc, !opened, !noFreer(target, than: hc) { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }
         if target === hc {
             boxArsenal.archiveAtEnd.insert(hc.id)
+            hc.keepArchiveAtEnd(true)
             return Self.ok(AgentDone(chat: hc.id, message: Chat.archiveAtEndLine, short: AgentRefs.short(hc.id)))
         }
         if let refusal = archiveHold(target) { return Self.failed(.refused, refusal) }
@@ -737,6 +823,7 @@ extension HostDaemon {
     /// unless something in it would be lost.
     func archiveAtTurnEnd(_ hc: HostChat, _ event: ChatEvent) {
         guard case .turnFinished = event, !ChatEngine.isReplay(event), (hc.chat?.queuedCount ?? 0) == 0, boxArsenal.archiveAtEnd.remove(hc.id) != nil else { return }
+        hc.keepArchiveAtEnd(false)
         Task { @MainActor [weak self, weak hc] in
             guard let self, let hc, self.chats.contains(where: { $0 === hc }) else { return }
             if let refusal = self.archiveHold(hc) {
