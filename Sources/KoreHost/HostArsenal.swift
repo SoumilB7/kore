@@ -32,6 +32,8 @@ final class HostArsenal {
     var commands: [String: RateLimiter] = [:]
     var sends: [String: RateLimiter] = [:]
     var news: [String: RateLimiter] = [:]
+    /// `file.fetch`es of the box's own files, by chat (F16).
+    var fetches: [String: RateLimiter] = [:]
     /// Services' attempts, opens and refusals (`serviceSent`).
     var serviceLimits = ServiceLimits()
     /// Services waiting for the owner's Allow (`serviceAllow`), by the ask's id.
@@ -119,6 +121,8 @@ extension HostDaemon {
         // One of the box's windows: the box's; a Mac's (Device), the Mac's.
         case AgentCommand.closeWindow.name:
             return (args["window"] as? String).map { windowHere($0, of: hc) } ?? true || tier < .device || !mac
+        // A file of this box's: here (F16); another device's, the Mac's (Device there).
+        case AgentCommand.fetch.name: return fetchesHere(args["path"] as? String)
         // A tab to the front is a screen's: the Mac's; with none linked, "isn't connected", as
         // the Mac's own answer would be missing (the parity table).
         case AgentCommand.showTab.name: return false
@@ -213,9 +217,11 @@ extension HostDaemon {
             return Self.ok(AgentWhoami(caller: callerInfo(hc), tier: tier(hc)))
         case AgentCommand.caps.name:
             return Self.ok(AgentCaps(tier: tier(hc), commands: AgentCommand.allowed(tier(hc)).map(\.name)))
+        case AgentCommand.fetch.name:
+            return fetch(hc, args)
         case AgentCommand.chats.name:
-            // Windows and their tab groups are the Mac's: with no Mac, none.
-            return Self.ok(AgentChats(chats: readable(hc).map { agentChat($0, own: hc.id) }, windows: []))
+            // As the Mac lists its own (F21): who opened each, and the box's windows.
+            return Self.ok(AgentChats(chats: readable(hc).map { agentChat($0, own: hc.id) }, windows: agentWindows(hc)))
         case AgentCommand.cards.name:
             let shown: [HostChat]
             if args.chat != nil {
@@ -323,7 +329,23 @@ extension HostDaemon {
             id: hc.id, short: AgentRefs.short(hc.id), title: Self.title(hc.title), provider: hc.provider.id, folder: Self.shownFolder(hc.record.folder),
             window: URL(fileURLWithPath: hc.record.folder).lastPathComponent, state: Self.state(meta), mode: mode,
             modeLabel: hc.provider.modes.first { $0.id == mode }?.label, planOn: meta.mode.planOn, model: meta.model, queued: meta.queued,
-            cards: meta.cards.count, own: hc.id == own ? true : nil, alwaysAllowed: hc.chat?.alwaysAllowed == true ? true : nil)
+            cards: meta.cards.count, own: hc.id == own ? true : nil, alwaysAllowed: hc.chat?.alwaysAllowed == true ? true : nil,
+            openedBy: hc.record.opener.flatMap { opener in chats.first { $0.id == opener.by }.map { AgentRefs.short($0.id) } },
+            mine: own.map { hc.isHelper(of: $0) } == true ? true : nil)
+    }
+
+    /// The box's open windows as `chats.list` gives a Mac's (F21): every one, as they're all on the
+    /// caller's device, with its folder; the caller's own whole, another only the chats it may
+    /// read. No groups, boards or selection here yet (each viewer's own, D1).
+    func agentWindows(_ hc: HostChat) -> [AgentWindow] {
+        let shown = Set(readable(hc).map(\.id))
+        return windows.map { window in
+            let here = window.tabs.contains { $0.chatId == hc.id }
+            let tabs = window.tabs.compactMap(\.chatId).filter { here || shown.contains($0) }.map(AgentRefs.short)
+            return AgentWindow(
+                name: Self.boxName + " · " + window.path, folder: Self.boxName + ":" + window.path, selected: nil, tabs: tabs, groups: nil, other: nil,
+                here: here ? true : nil)
+        }
     }
 
     private func detail(_ hc: HostChat, own: String?) -> AgentChatDetail {

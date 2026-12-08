@@ -239,7 +239,15 @@ extension AgentChannelTests {
             let macWindows = fromMac.data?["windows"] as? [[String: Any]] ?? []
             let mine = try #require(macWindows.first { $0["name"] as? String == "Olmicro" }, "\(fromMac.text)")
             #expect(mine["minimised"] as? Bool == true && mine["folder"] as? String == rig.root + "/Olmicro" && (mine["tabs"] as? [String])?.isEmpty == true)
+            // F21: that Mac chat (its Arsenal on), listed to the box chat below Device: its row
+            // names no Mac folder; at Device it does.
+            AgentGrants.set(.drive, chat: rig.boxChat.id.uuidString)
+            let rows = rig.json(await rig.call("kore_list_chats"))["chats"] as? [[String: Any]] ?? []
+            let row = try #require(rows.first { $0["short"] as? String == AgentReads.short(macChat.id.uuidString) }, "\(rows)")
+            #expect(row["folder"] == nil && row["window"] as? String == "Home", "\(row)")
             AgentGrants.set(.device, chat: rig.boxChat.id.uuidString)
+            let all = rig.json(await rig.call("kore_list_chats"))["chats"] as? [[String: Any]] ?? []
+            #expect(all.first { $0["short"] as? String == AgentReads.short(macChat.id.uuidString) }?["folder"] as? String == rig.root + "/Home")
 
             // One it opened there: listed, stopped, sent to and closed, the window minimised all along.
             let made = await rig.call("kore_new_chat", ["place": .string("mac"), "folder": .string("Olmicro"), "silent": .bool(true)])

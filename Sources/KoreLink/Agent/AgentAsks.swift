@@ -16,7 +16,7 @@ package final class ArsenalAsks {
     package static let shared = ArsenalAsks()
     package static let lifetime: TimeInterval = 30 * 60
     package static let asksPerHour = 20
-    package static let fetchesPerHour = 50
+    package static let fetchesPerHour = FetchRules.fetchesPerHour
 
     /// The clock: tests move it.
     package var now: () -> Date = Date.init

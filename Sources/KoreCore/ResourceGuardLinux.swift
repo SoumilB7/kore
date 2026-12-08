@@ -112,6 +112,20 @@ public struct GuardLinux: Sendable {
         return hz > 0 ? Double(hz) : 100
     }()
 
+    /// What a chat's CLI gets as its `oom_score_adj` (F15): above kore-host's 0, so when the box
+    /// runs out of memory the kernel (or earlyoom, which reads the same badness) takes a CLI
+    /// before kore-host. Raising it needs no privilege; lowering it would.
+    public static let cliOOMScore = 500
+
+    /// Makes `pid` the OOM killer's first pick over kore-host: whether it was written.
+    @discardableResult
+    public func preferKilled(_ pid: Int32, score: Int = GuardLinux.cliOOMScore) -> Bool {
+        // Written in place: /proc takes no temporary file and rename.
+        guard let handle = FileHandle(forWritingAtPath: path("proc/\(pid)/oom_score_adj")) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.write(contentsOf: Data("\(score)\n".utf8))) != nil
+    }
+
     public func start(_ pid: Int32) -> Double? {
         guard let s = text("proc/\(pid)/stat").flatMap(Self.stat), s.state != "Z" else { return nil }
         return bootTime + s.ticks / Self.ticksPerSecond

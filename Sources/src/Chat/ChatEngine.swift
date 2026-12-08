@@ -85,6 +85,9 @@ package protocol ChatServices: AnyObject {
     /// `chat` kept an Always rule where other chats read it too (`Chat.sharesAlwaysRules`): they're
     /// marked Always allowed as well (Edge Cases FC1-2, 2026-12-08).
     func alwaysKept(_ chat: Chat)
+    /// A box's own chat (S2, F25): the line its next message carries when its tier changed since
+    /// its agent was last told, the box writing it (a Mac's chat writes its own, `agentTools`).
+    func tierNote(_ chat: Chat) -> String?
 }
 
 extension ChatServices {
@@ -95,6 +98,7 @@ extension ChatServices {
     package var restsIdleCLI: Bool { false }
     package func agentServer(_ chat: Chat) -> KoreReach.Server? { nil }
     package func alwaysKept(_ chat: Chat) {}
+    package func tierNote(_ chat: Chat) -> String? { nil }
 }
 
 /// What a chat asks of its transcript beyond the log: the rows' side of sending, drawing,

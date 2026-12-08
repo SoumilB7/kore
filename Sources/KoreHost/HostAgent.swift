@@ -23,6 +23,11 @@ struct HostToolCall {
     /// The request's id and the caller's tier as it was asked, for its one journal line.
     var req = ""
     var tier = ""
+    /// The budget its command spends here once the Mac says it went (F39): `chat.send`'s or a new
+    /// chat's.
+    var spends: Spend?
+
+    enum Spend { case send, new }
 }
 
 extension HostDaemon {
@@ -178,14 +183,23 @@ extension HostDaemon {
         let given = (try? ask.args?.encoded()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? AgentTools.Object ?? [:]
         let client = toolClient(hc)
         if answersHere(hc, ask.tool, given, mac: client != nil) { return answerHere(hc, ask.tool, given, socket, req: req) }
+        // Every call the chat makes counts here, the box's (F39): those only a Mac answers too.
+        guard boxArsenal.commands[hc.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take() else {
+            journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue, req: req, tier: tier)
+            _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.rateLimited.rawValue, text: ArsenalRules.message(.rateLimited))))
+            return
+        }
+        // A send or a new chat the Mac makes for it: within this chat's budget here, spent once
+        // the Mac says it went.
+        let command = AgentTools.tool(ask.tool, box: true)?.command
+        let spends: HostToolCall.Spend? =
+            command == AgentCommand.send.name ? .send : [AgentCommand.new.name, AgentCommand.fork.name].contains(command) ? .new : nil
+        if let refusal = budgetRefusal(hc, spends) {
+            journalTool(hc.id, ask.tool, by: "box", result: AgentCode.limit.rawValue, req: req, tier: tier)
+            _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.limit.rawValue, text: refusal)))
+            return
+        }
         guard let client else {
-            // Counted as the Mac counts every call a chat makes (`ArsenalRules.perMinute`), the
-            // ones only a Mac could answer too.
-            guard boxArsenal.commands[hc.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take() else {
-                journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue, req: req, tier: tier)
-                _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.rateLimited.rawValue, text: ArsenalRules.message(.rateLimited))))
-                return
-            }
             // A chat it names that no box chat is: no such chat here, and the Mac wasn't there to
             // look (T17); anything else is the Mac's.
             if let ref = given["chat"] as? String, !ref.isEmpty, !resolvesHere(hc, ref) {
@@ -196,7 +210,6 @@ extension HostDaemon {
             }
             journalTool(hc.id, ask.tool, by: "none", result: "not_connected", req: req, tier: tier)
             // A reminder is kept by Kore on the Mac for now (T6): said plainly.
-            let command = AgentTools.tool(ask.tool, box: true)?.command
             if command == AgentCommand.remind.name || command == AgentCommand.reminders.name || command == AgentCommand.unremind.name {
                 return reply(Self.remindLine)
             }
@@ -207,7 +220,7 @@ extension HostDaemon {
         let timer = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.answer(id, BoxToolResult(id: "", ok: false, text: AgentTools.noAnswerLine)) }
         }
-        toolCalls[id] = HostToolCall(client: client, chatId: hc.id, tool: ask.tool, given: given, socket: socket, timer: timer, req: req, tier: tier)
+        toolCalls[id] = HostToolCall(client: client, chatId: hc.id, tool: ask.tool, given: given, socket: socket, timer: timer, req: req, tier: tier, spends: spends)
         client.sendRaw(BoxTools.encode(BoxToolCall(id: id, chatId: hc.id, tool: ask.tool, args: ask.args)))
         DispatchQueue.main.asyncAfter(deadline: .now() + HostToolServer.wait(ask.tool, ask.args), execute: timer)
     }
@@ -320,6 +333,7 @@ extension HostDaemon {
     private func answer(_ id: String, _ result: BoxToolResult) {
         guard let call = toolCalls.removeValue(forKey: id) else { return }
         call.timer.cancel()
+        if result.ok { spend(call.chatId, call.spends) }
         let ended = result.ok ? "ok" : result.code ?? (result.text == AgentTools.noAnswerLine ? "no_answer" : result.text == Self.notConnected ? "not_connected" : "refused")
         journalTool(call.chatId, call.tool, by: "mac", result: ended, req: call.req, tier: call.tier, device: call.client?.rowMark)
         // Reports for the box chat go with the Mac's answer too.
@@ -344,5 +358,30 @@ extension HostDaemon {
         let (x, y) = (Array(a.utf8), Array(b.utf8))
         guard x.count == y.count, !x.isEmpty else { return false }
         return zip(x, y).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+}
+
+extension HostDaemon {
+    /// Why a send or a new chat a box chat asks the Mac for is past its budget here (F39), or nil.
+    func budgetRefusal(_ hc: HostChat, _ spends: HostToolCall.Spend?) -> String? {
+        switch spends {
+        case .send:
+            guard let free = boxArsenal.sends[hc.id, default: RateLimiter(limit: ArsenalRules.sendsPerMinute, per: 60)].nextFree() else { return nil }
+            return "\(ArsenalRules.sendsPerMinute) messages a minute at most: " + ArsenalRules.freesUp(free)
+        case .new:
+            guard let free = boxArsenal.news[hc.id, default: RateLimiter(limit: ArsenalRules.newPerHour, per: 3600)].nextFree() else { return nil }
+            return "\(ArsenalRules.newPerHour) new chats an hour at most: " + ArsenalRules.freesUp(free)
+        case nil:
+            return nil
+        }
+    }
+
+    /// What the Mac did for a box chat, spent from its budget here.
+    func spend(_ chatId: String, _ spends: HostToolCall.Spend?) {
+        switch spends {
+        case .send: _ = boxArsenal.sends[chatId, default: RateLimiter(limit: ArsenalRules.sendsPerMinute, per: 60)].take()
+        case .new: _ = boxArsenal.news[chatId, default: RateLimiter(limit: ArsenalRules.newPerHour, per: 3600)].take()
+        case nil: break
+        }
     }
 }

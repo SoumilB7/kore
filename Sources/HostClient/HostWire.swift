@@ -72,7 +72,10 @@ package enum HostWire {
     package static func hello(build: String, clisHash: String? = nil, commandLists: [String]? = nil) -> Data {
         encode(
             .hello(
-                proto: proto, client: .init(name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists, caps: [LinkMessage.Client.boxOpeners]),
+                proto: proto,
+                client: .init(
+                    name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists,
+                    caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.boxRuns, LinkMessage.Client.deviceIds]),
                 proof: "", commands: nil))
     }
 

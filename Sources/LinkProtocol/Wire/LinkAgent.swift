@@ -126,6 +126,9 @@ package enum BoxTools {
     /// keeps only the tiers it knows, so it's told `drive`: the Mac decides every call, and a
     /// fetch from another device is the Mac's to refuse.
     package static let deviceCap = "arsenalDevice"
+    /// 0.3.14 (S2, F39): the box counts every call its chats make against their budgets, those it
+    /// hands the Mac included; a Mac counts none of them again.
+    package static let budgetsCap = "box-budgets"
 
     /// The tier as said to a box, by its welcome's caps.
     package static func said(_ tier: String?, caps: [String]) -> String? {

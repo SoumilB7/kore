@@ -41,6 +41,14 @@ package enum LinkMessage: Sendable, Equatable {
         /// 0.3.14 (S1): the box keeps a chat's opener, and this client says only a change made on
         /// it, never one it remembers: a client without it has its `setOpener` ignored.
         package static let boxOpeners = "box-openers"
+        /// 0.3.14 (S2, F19): the box runs a chat's own "Continue" and compaction itself, whoever
+        /// follows it, and this client's chat leaves both to it (said by both ends). A full client
+        /// without it still does both while it drives the chat, and the box doesn't then.
+        package static let boxRuns = "box-runs"
+        /// 0.3.14 (S2): a box's own state is the box's, by its device: its folders' trust (F40)
+        /// and its chats' tier notes (F25) are decided there; a client without it may not write
+        /// a folder's trust (refused, saying why).
+        package static let deviceIds = "device-ids"
     }
 
     /// A command the companion offers in Kore's "/" menu while it's allowed (at most 6).

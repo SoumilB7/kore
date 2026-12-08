@@ -111,6 +111,28 @@ package struct ChatAuthority: Codable, Equatable, Sendable {
     /// How many times the owner took the chat over (S1's rest): an opener said before the last
     /// take-over isn't taken.
     package var openerGen: Int?
+    /// Device's own clock (F25): how much of it this box has counted.
+    package var deviceClock: DeviceClock?
+}
+
+/// Device on a box by a clock no one sets (S2, F25; INV-12): what it was given, and how much of
+/// it the box's monotonic clock has counted, kept across restarts (a reboot's downtime isn't
+/// counted; the wall clock still bounds it). Device ends at the earlier of the two, so a wall
+/// clock set back doesn't lengthen it.
+package struct DeviceClock: Codable, Equatable, Sendable {
+    /// The boot the mark was taken in (`/proc/sys/kernel/random/boot_id`).
+    package var boot: String
+    /// The monotonic clock at the last mark, ms.
+    package var mark: Int64
+    /// Counted before the mark, ms.
+    package var spent: Int64
+    /// What Device was given for, ms.
+    package var length: Int64
+
+    /// Counted by `now` (a mark from another boot counts nothing more since).
+    package func spent(at now: (boot: String, ms: Int64)) -> Int64 {
+        spent + (now.boot == boot && now.ms >= mark ? now.ms - mark : 0)
+    }
 }
 
 /// A chat frozen for a move (`chat.release` prepare): which move, the grant it goes to, and since
@@ -197,7 +219,11 @@ package final class HostChat {
     /// whether or not a Mac is linked, and after a restart.
     var arsenalEnded: Bool {
         guard record.arsenal == "device" else { return false }
-        return record.arsenalUntil.map { Int64(Self.now().timeIntervalSince1970 * 1000) >= $0 } ?? true
+        guard let until = record.arsenalUntil else { return true }
+        if Int64(Self.now().timeIntervalSince1970 * 1000) >= until { return true }
+        // The earlier clock (F25): the box's own count of it.
+        if let clock = deviceClock { return clock.spent(at: Self.mono()) >= clock.length }
+        return false
     }
 
     /// The tier and, with Device, its end: kept (a change only is written, its version moved), and
@@ -222,6 +248,13 @@ package final class HostChat {
         record.arsenalUntil = until
         record.arsenalRev = (record.arsenalRev ?? 0) + 1
         record.arsenalByBox = byBox ? true : nil
+        // Device given (again): counted from now on the box's own clock too.
+        if let until {
+            let now = Self.mono()
+            deviceClock = DeviceClock(boot: now.boot, mark: now.ms, spent: 0, length: max(0, until - Int64(Self.now().timeIntervalSince1970 * 1000)))
+        } else {
+            deviceClock = nil
+        }
         if saveTier() {
             endArsenalOnTime()
             return true
@@ -254,6 +287,12 @@ package final class HostChat {
     package private(set) var lowerHeld: Date?
     /// The take-over generation (`ChatAuthority.openerGen`), kept in `authority.json`.
     package private(set) var openerGen: Int?
+    /// Device's own clock (`DeviceClock`), while it's Device.
+    package private(set) var deviceClock: DeviceClock?
+    /// The box's monotonic clock and its boot: tests move their own.
+    package static var mono: @MainActor () -> (boot: String, ms: Int64) = { HostClock.mono() }
+    /// The tier its agent was last told (a note with a message, F25): nil before any.
+    var arsenalTold: String??
     /// A held lower came or was saved: its line shows, or goes, on every client.
     package var heldChanged: ((HostChat) -> Void)?
     /// The authority as last written (nil: not yet, this run).
@@ -267,7 +306,7 @@ package final class HostChat {
     var authority: ChatAuthority {
         ChatAuthority(
             arsenal: record.arsenal, arsenalUntil: record.arsenalUntil, rev: record.arsenalRev ?? 0, byBox: record.arsenalByBox,
-            versioned: versioned, openerGen: openerGen)
+            versioned: versioned, openerGen: openerGen, deviceClock: deviceClock)
     }
 
     private func saveTier() -> Bool {
@@ -328,7 +367,14 @@ package final class HostChat {
     func endArsenalOnTime() {
         guard record.arsenal == "device" else { return }
         guard !arsenalEnded, let until = record.arsenalUntil else { return endArsenalIfDue() }
-        Self.at(Date(timeIntervalSince1970: Double(until) / 1000)) { [weak self] in self?.endArsenalIfDue() }
+        // At its end by the wall clock, or by the box's own count of it when that's well before
+        // (a wall clock set back); every read of the tier checks both anyway (`arsenalEnded`).
+        var end = Date(timeIntervalSince1970: Double(until) / 1000)
+        if let clock = deviceClock {
+            let counted = Self.now().addingTimeInterval(max(Double(clock.length - clock.spent(at: Self.mono())) / 1000, 0))
+            if counted < end.addingTimeInterval(-60) { end = counted }
+        }
+        Self.at(end) { [weak self] in self?.endArsenalIfDue() }
     }
 
     func endArsenalIfDue() {
@@ -337,6 +383,7 @@ package final class HostChat {
         record.arsenalUntil = nil
         record.arsenalRev = (record.arsenalRev ?? 0) + 1
         record.arsenalByBox = true
+        deviceClock = nil
         stamp()
         try? saveRecord()
         HostJournal.note("arsenal device ended", ["chat": id])
@@ -429,6 +476,13 @@ package final class HostChat {
         let chat = HostChat(record: record, dir: dir)
         chat.versioned = versioned
         chat.openerGen = kept?.openerGen
+        // Device's clock goes on from what it had counted (a reboot's downtime isn't counted).
+        if chat.record.arsenal == "device", var clock = kept?.deviceClock {
+            let now = Self.mono()
+            clock.spent = clock.spent(at: now)
+            (clock.boot, clock.mark) = (now.boot, now.ms)
+            chat.deviceClock = clock
+        }
         if kept != chat.authority { try? chat.saveRecord() } else { chat.authoritySaved = kept }
         return chat
     }
@@ -441,6 +495,13 @@ package final class HostChat {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try Self.write(encoder.encode(record), dir.appendingPathComponent("meta.json"))
+        // Device's count kept with every save, so a reboot loses at most what came since (F25).
+        if record.arsenal == "device", var clock = deviceClock {
+            let mono = Self.mono()
+            clock.spent = clock.spent(at: mono)
+            (clock.boot, clock.mark) = (mono.boot, mono.ms)
+            deviceClock = clock
+        }
         let now = authority
         guard now != authoritySaved else { return }
         try Self.write(encoder.encode(now), dir.appendingPathComponent(Self.authorityFile))

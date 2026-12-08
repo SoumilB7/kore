@@ -383,8 +383,9 @@ package struct AgentChat: Encodable, Sendable, Equatable {
     package var short: String
     package var title: String
     package var provider: String
-    /// The window's folder, home-relative.
-    package var folder: String
+    /// The window's folder, home-relative; absent for a chat on another device than the caller's,
+    /// below Device (F21, as `AgentWindow.folder`).
+    package var folder: String?
     package var window: String
     /// `working`, `idle`, `needs-you`, `failed` or `stuck`.
     package var state: String
@@ -404,7 +405,7 @@ package struct AgentChat: Encodable, Sendable, Equatable {
     package var mine: Bool?
 
     package init(
-        id: String, short: String, title: String, provider: String, folder: String, window: String, state: String, mode: String, modeLabel: String? = nil, planOn: Bool? = nil,
+        id: String, short: String, title: String, provider: String, folder: String?, window: String, state: String, mode: String, modeLabel: String? = nil, planOn: Bool? = nil,
         model: String? = nil, queued: Int, cards: Int, own: Bool? = nil, alwaysAllowed: Bool? = nil, openedBy: String? = nil, mine: Bool? = nil
     ) {
         self.id = id

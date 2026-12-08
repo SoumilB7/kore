@@ -80,24 +80,6 @@ package enum CarryRoute: String, Sendable, Equatable, CaseIterable {
     package var renames: Bool { self == .macRename || self == .boxRename }
 }
 
-/// Names Finder gives: a copy in its own folder is "name copy.ext", then "name copy 2.ext"…; a
-/// name taken elsewhere is kept as "name 2.ext", "name 3.ext"….
-package enum CopyNames {
-    package static func free(_ name: String, duplicate: Bool, taken: (String) -> Bool) -> String {
-        if !duplicate, !taken(name) { return name }
-        let ext = (name as NSString).pathExtension
-        let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
-        let suffix = ext.isEmpty || stem.isEmpty ? "" : "." + ext
-        let base = stem.isEmpty ? name : stem
-        var n = duplicate ? 1 : 2
-        while true {
-            let candidate = base + (duplicate ? (n == 1 ? " copy" : " copy \(n)") : " \(n)") + suffix
-            if !taken(candidate) { return candidate }
-            n += 1
-        }
-    }
-}
-
 /// What's under an entry: files (a file or a link counts one; folders none), their bytes, and
 /// whether the entry itself is a folder. Both ends of a copy across devices must say the same.
 package struct CarryCount: Equatable, Sendable, Codable {

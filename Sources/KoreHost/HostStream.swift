@@ -523,7 +523,9 @@ extension HostDaemon {
         // it with `chat.setArsenal` (S1).
         hc.stream.identify()
         client.catchUpStarts(hc.id, log: hc.stream.id)
-        hc.chat?.automatic = false
+        // A follow never turns the box's own Continue and compaction off (F19), unless an older
+        // Mac's chat runs them.
+        if !client.caps.contains(LinkMessage.Client.boxRuns) { hc.chat?.automatic = false }
         Task { [weak self, weak client] in
             let (items, reset) = await hc.stream.since(request.after, log: request.log)
             client?.catchUpRead(hc, items, reset: reset)
@@ -546,7 +548,11 @@ extension HostDaemon {
         hc.chat?.automatic = !drivenByFull(hc)
     }
 
-    func drivenByFull(_ hc: HostChat) -> Bool { fullClients.contains { $0.streams(hc.id) } }
+    /// Whether a full client that runs the chat's Continue and compaction itself (one from before
+    /// `box-runs`, F19) drives it now: while one does, the box doesn't, so each happens once.
+    func drivenByFull(_ hc: HostChat) -> Bool {
+        fullClients.contains { $0.streams(hc.id) && !$0.caps.contains(LinkMessage.Client.boxRuns) }
+    }
 
     /// New items of a chat's log go to every full grant following it.
     func streamed(_ hc: HostChat, _ items: [StreamItem], reset: Bool) {
@@ -609,10 +615,8 @@ extension HostDaemon {
         let by = client.rowMark
         // A message carries any note the agent is owed. The tier it carries (1.6) isn't taken: the
         // box is the tier's one writer, so a Mac's memory of it can't undo a lowering (S1, T1).
-        var note: String?
-        if case .send = call.command {
-            note = call.note.flatMap { KoreReach.isNote($0) && $0.count <= 400 ? $0 : nil }
-        }
+        // A client's tier note isn't taken: the box writes its own (`tierNote`, F25).
+        let note: String? = nil
         func finish(_ done: ChatCallResult) {
             var result = done
             result.id = call.id
@@ -728,7 +732,7 @@ extension HostDaemon {
         default: break
         }
         guard let chat = live(hc) else { return fail("Too many CLIs are running on this box.", .busy) }
-        chat.automatic = false
+        chat.automatic = !drivenByFull(hc)
         let backend = chat.connect()
         do {
             switch command {

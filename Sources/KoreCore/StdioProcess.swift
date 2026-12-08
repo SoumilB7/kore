@@ -135,8 +135,10 @@ package final class StdioProcess: @unchecked Sendable {
         // A chat's CLI (`GuardOwner.chatVariable`): the resource guard's root for what it starts.
         GuardRoots.shared.started(process.processIdentifier, environment: environment, start: GuardDarwin.start(process.processIdentifier))
         #else
-        // kore-host's chats: its own guard's roots (`GuardLinux`).
+        // kore-host's chats: its own guard's roots (`GuardLinux`), and the OOM killer's first pick
+        // before kore-host itself (F15).
         GuardRoots.shared.started(process.processIdentifier, environment: environment, start: GuardLinux().start(process.processIdentifier))
+        GuardLinux().preferKilled(process.processIdentifier)
         #endif
 
         Task {

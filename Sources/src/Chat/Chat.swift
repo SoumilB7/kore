@@ -1477,6 +1477,8 @@ package final class Chat: Identifiable {
                 if services.agentTools, arsenal != arsenalTold {
                     arsenalTold = arsenal
                     notes.insert(KoreReach.note(tier: arsenal?.title, chat: self.shortID), at: 0)
+                } else if let line = services.tierNote(self) {
+                    notes.insert(line, at: 0)
                 }
                 if !notes.isEmpty { backend.noteNextTurn(notes.joined(separator: "\n")) }
                 let turn = try await backend.send(text, files: Attachments.files(sent), queued: queued, id: id)

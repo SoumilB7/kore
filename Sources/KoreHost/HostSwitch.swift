@@ -1,6 +1,7 @@
 import Foundation
 import KoreCore
 import LinkProtocol
+import src
 
 /// The box's own "Let chats use Arsenal" (S1's rest, F9), kept in `arsenal.json` beside `chats/`,
 /// which an older kore-host never touches. Absent, it's on (as before there was one).
@@ -87,5 +88,19 @@ extension HostDaemon {
         guard args.rev == arsenalSwitch.rev else { return fail(.conflict, "Arsenal's switch changed on \(Self.boxName) since: look again.") }
         guard setSwitch(true, by: by, reason: "switch") else { return fail(.busy, "Kore couldn't save that on \(Self.boxName).") }
         return .init(id: id, ok: true)
+    }
+}
+
+extension HostDaemon {
+    /// The line a box chat's next message carries when its tier changed since its agent was last
+    /// told (S2, F25): the box writes it, whoever sends (a Mac, a phone, a service, another box
+    /// chat), and a client's own note isn't taken. None before a tier was ever on.
+    func tierNote(_ chat: Chat) -> String? {
+        guard let hc = chats.first(where: { $0.chat === chat }) else { return nil }
+        let now = hc.arsenalEnded ? "own" : hc.arsenal
+        let told = hc.arsenalTold ?? nil
+        guard now != told, hc.arsenalTold != nil || now != nil else { return nil }
+        hc.arsenalTold = .some(now)
+        return KoreReach.note(tier: now.flatMap(ArsenalTier.init(rawValue:))?.title, chat: AgentRefs.short(hc.id))
     }
 }

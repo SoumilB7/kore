@@ -573,6 +573,11 @@ final class LinkClient {
             logins(kind, args, id: id)
         case .cmd(let id, .control(let kind, let args)) where kind.onFiles:
             files(kind, args, id: id)
+        case .cmd(let id, .control(.folderTrust, _)) where !caps.contains(LinkMessage.Client.deviceIds):
+            // A Mac from before 0.3.14 says its own copy as a window opens: the box decides its
+            // folders' trust now (F40), so it's refused, saying why.
+            HostJournal.note("folder trust refused", ["grant": grant?.name, "reason": "no device-ids"])
+            send(.result(.init(id: id, ok: false, code: .conflict, message: HostDaemon.trustOwnedLine)))
         case .cmd(let id, let command):
             guard let control = current() else { return }
             // A device's files are its own uploads, not yet sent and not expired (as on a Mac).

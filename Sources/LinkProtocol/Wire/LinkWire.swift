@@ -303,9 +303,13 @@ package struct LinkWindow: Codable, Sendable, Equatable {
     /// Its tab groups, and whether a closed tab can come back (1.2, with full control).
     package var groups: [LinkGroup]?
     package var canReopenTab: Bool?
+    /// 0.3.14 (a box, F40): its folder's trust as the box keeps it, `trusted` or `restricted`;
+    /// absent while undecided.
+    package var trust: String?
 
     package init(
-        id: String, name: String, path: String, tabs: [LinkTab], activeTabId: String?, groups: [LinkGroup]? = nil, canReopenTab: Bool? = nil
+        id: String, name: String, path: String, tabs: [LinkTab], activeTabId: String?, groups: [LinkGroup]? = nil, canReopenTab: Bool? = nil,
+        trust: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -314,6 +318,7 @@ package struct LinkWindow: Codable, Sendable, Equatable {
         self.activeTabId = activeTabId
         self.groups = groups
         self.canReopenTab = canReopenTab
+        self.trust = trust
     }
 }
 

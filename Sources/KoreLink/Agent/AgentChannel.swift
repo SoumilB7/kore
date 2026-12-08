@@ -124,7 +124,13 @@ package final class AgentChannel {
             if let connection { connection.finish(after: last) } else { answer?(last) }
         }
 
-        var key: String { service.map { "service:" + $0 } ?? chat.map { "chat:" + $0 } ?? "external" }
+        /// A box chat's call its box counts (F39): its budgets here are this call's alone.
+        var uncounted = false
+
+        var key: String {
+            if uncounted { return "box-call:" + token.uuidString }
+            return service.map { "service:" + $0 } ?? chat.map { "chat:" + $0 } ?? "external"
+        }
         var callerClass: String { service != nil ? "service" : chat == nil ? "external" : "chat" }
     }
 
@@ -715,10 +721,18 @@ package final class AgentChannel {
 
     // MARK: A chat on a box
 
+    /// A caller's budgets, let go (one box call's, once answered).
+    func forgetBudgets(_ key: String) {
+        limits[key] = nil
+        strikesLeft[key] = nil
+        sendBudgets[key] = nil
+        newBudgets[key] = nil
+    }
+
     /// One tool call from a box chat's agent (link 1.6, `AgentBoxCalls`): run as a caller in that
     /// chat would run it, against the chat's tier and its limits, and answered with the line its
     /// command's result (or refusal) would be. Its lines go nowhere else.
-    func boxCall(chat: String, _ name: String, _ args: [String: Any]) async -> Data {
+    func boxCall(chat: String, _ name: String, _ args: [String: Any], counted: Bool = true) async -> Data {
         await withCheckedContinuation { (done: CheckedContinuation<Data, Never>) in
             // As many at once as a chat on the Mac holds connections (`AgentSlots.perProcess`).
             guard clients.values.filter({ $0.connection == nil && $0.chat == chat }).count < AgentSlots.perProcess else {
@@ -730,8 +744,11 @@ package final class AgentChannel {
                 guard !answered else { return }
                 answered = true
                 self?.clients[token] = nil
+                // An uncounted call's own budgets go with it.
+                if !counted { self?.forgetBudgets("box-call:" + token.uuidString) }
                 done.resume(returning: line)
             }
+            client.uncounted = !counted
             clients[token] = client
             // A chat whose access went off since the call was made: only its own reminder goes on.
             guard tier(client) != .off || AgentCommand.atOff.contains(where: { $0.name == name }) else { return refuse(client, .denied, Self.offLine) }

@@ -68,12 +68,16 @@ enum AgentReads {
     static func chat(_ chat: Chat, in workspace: Workspace?, own: String?, openers: Openers? = nil) -> AgentChat {
         let id = chat.id.uuidString
         let openers = openers ?? Openers(own: own)
+        // Another device's chat, below Device: no folder (F21), as its window shows none.
+        let caller = own.flatMap { chatsByID()[$0] }
+        let device = (own.map { AgentGrants.tier(chat: $0) } ?? AgentGrants.external) >= .device
+        let seen = device || AgentChannel.sameDevice(chat.device, caller?.device)
         let opener = chat.opener?.by
         let mode = chat.provider.modes.first { $0.id == chat.controls.mode }
         let folder = workspace?.folder ?? chat.folder
         return AgentChat(
             id: id, short: short(id), title: title(chat.title), provider: chat.provider.id,
-            folder: workspace?.boxFolder ?? LinkSnapshot.homeRelative(folder.path),
+            folder: seen ? workspace?.boxFolder ?? LinkSnapshot.homeRelative(folder.path) : nil,
             window: workspace?.windowName ?? folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
             queued: chat.queuedCount + chat.heldCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,

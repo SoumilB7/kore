@@ -8,9 +8,9 @@ import LinkProtocol
 /// like a secret. A file on another device than the asker's (box to Mac, Mac to box, box to box)
 /// needs Device (the owner, 2026-11-20): `acrossDevices`.
 package enum ArsenalFetch {
-    package static let cap: Int64 = 50 * 1024 * 1024
+    package static let cap = FetchRules.cap
     /// Inside the asker's folder.
-    package static let inbox = ".kore/inbox"
+    package static let inbox = FetchRules.inbox
 
     package enum Refusal: Error, Equatable, Sendable {
         case secret(String)
@@ -37,45 +37,11 @@ package enum ArsenalFetch {
         }
     }
 
-    /// Looks like a secret: any part of the path is a `.env*` file, a key (`*.pem`, `*.key`,
-    /// `id_*`), `credentials*`, `.netrc`, a keychain, or inside `.ssh/`, `.aws/`, `.gnupg/` or a
-    /// Keychains folder; or a CLI's sign-in or token file (LS3-9): Claude's `.credentials.json`
-    /// and `.claude.json`, Codex's `auth.json`, gh's `hosts.yml`, git's, npm's, PyPI's, Docker's,
-    /// kube's and gcloud's, the box's Claude accounts, and Kore's and kore-host's own stores.
-    package static func secret(_ path: String) -> Bool {
-        let parts = path.split(separator: "/").map { $0.lowercased() }
-        for part in parts {
-            if part.hasPrefix(".env") || part.hasPrefix("credentials") || part.hasPrefix("id_") || part == ".netrc" { return true }
-            if part.hasSuffix(".pem") || part.hasSuffix(".key") || part.hasSuffix(".keychain") || part.hasSuffix(".keychain-db") { return true }
-            if [".ssh", ".aws", ".gnupg", "keychains", ".azure"].contains(part) { return true }
-            if part.hasPrefix(".credentials") || part.hasPrefix(".claude.json") || part.hasPrefix(".git-credentials") { return true }
-            if [".npmrc", ".pypirc", ".pgpass"].contains(part) { return true }
-        }
-        let joined = "/" + parts.joined(separator: "/") + "/"
-        return secretPlaces.contains { joined.contains("/" + $0 + "/") }
-    }
+    /// Looks like a secret (`FetchRules.secret`, shared with the box).
+    package static func secret(_ path: String) -> Bool { FetchRules.secret(path) }
 
-    /// Token files and stores known by where they are (`secret`), lowercased.
-    static let secretPlaces = [
-        ".codex/auth.json", ".config/gh/hosts.yml", ".config/claude-accounts", ".docker/config.json", ".kube/config", ".config/gcloud",
-        ".local/state/kore-host", ".config/kore-host", "application support/kore-host", "application support/kore",
-    ]
-
-    /// A path with `.` and `..` worked out, as text: a box's (its own checks keep a copy inside
-    /// the folders it serves).
-    package static func normalized(_ path: String) -> String {
-        var parts: [Substring] = []
-        for part in path.split(separator: "/", omittingEmptySubsequences: true) {
-            if part == "." { continue }
-            if part == ".." {
-                if !parts.isEmpty, parts.last != "~" { parts.removeLast() }
-                continue
-            }
-            parts.append(part)
-        }
-        let joined = parts.joined(separator: "/")
-        return path.hasPrefix("/") ? "/" + joined : joined
-    }
+    /// A path with `.` and `..` worked out (`FetchRules.normalized`).
+    package static func normalized(_ path: String) -> String { FetchRules.normalized(path) }
 
     /// This Mac's path with its links followed (`realpath`).
     package static func real(_ path: String) -> String {

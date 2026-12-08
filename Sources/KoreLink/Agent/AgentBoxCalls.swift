@@ -33,7 +33,9 @@ package enum AgentBoxCalls {
             return refused(code, text)
         }
         guard let channel, let tool = AgentTools.tool(call.tool, box: true) else { return refused(.denied, AgentTools.offLine(box: true)) }
-        let line = await channel.boxCall(chat: chat.id.uuidString, tool.command, AgentTools.arguments(tool, given))
+        // A box that counts its chats' calls itself (F39): this Mac counts none of them again.
+        let line = await channel.boxCall(
+            chat: chat.id.uuidString, tool.command, AgentTools.arguments(tool, given), counted: !connection.caps.contains(BoxTools.budgetsCap))
         return result(line, id: call.id)
     }
 

@@ -235,6 +235,7 @@ package final class HostDaemon {
         services.folderTrust = Self.folderTrust(paths, config)
         services.onEvent = { [weak self] chat, event in self?.noted(chat, event) }
         services.onAlwaysKept = { [weak self] chat in self?.alwaysKept(chat) }
+        services.onTierNote = { [weak self] chat in self?.tierNote(chat) }
         services.onModels = { [weak self] cli, models in self?.listed(cli, models) }
         services.onPlanWindows = { [weak self] cli, snapshot in
             guard let self else { return }
@@ -995,7 +996,7 @@ package final class HostDaemon {
                 name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
@@ -1027,7 +1028,7 @@ package final class HostDaemon {
             let tabs = chats.filter { $0.record.folder == folder }.map { LinkTab(id: "t_" + $0.id, kind: .chat, title: $0.title, chatId: $0.id) }
             return LinkWindow(
                 id: Self.windowID(folder), name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder, home: home),
-                tabs: tabs, activeTabId: tabs.last?.id)
+                tabs: tabs, activeTabId: tabs.last?.id, trust: services.folderTrust?.state(URL(fileURLWithPath: folder))?.rawValue)
         }
     }
 
@@ -1340,10 +1341,16 @@ package final class HostDaemon {
             guard let path = args.path, let added = addFolder(path) else { return fail(.goneFolder, "An absolute path to a folder on the box.") }
             return .init(id: id, ok: true, windowId: Self.windowID(added), folders: folders)
         case .folderTrust:
-            // The Mac's decision for this folder: its chats' next launches read it.
+            // The owner's decision for this folder, kept here (F40): its chats' next launches read
+            // it, and every client shows it.
             guard control == .full else { return fail(.deniedControl, "Only a Mac with full control decides a folder's trust.") }
             guard let path = args.path, let on = args.on else { return fail(.invalid, "Name the folder and on or off.") }
-            services.folderTrust?.set(URL(fileURLWithPath: path), on ? .trusted : .restricted)
+            let state: FolderTrust.State = on ? .trusted : .restricted
+            if services.folderTrust?.state(URL(fileURLWithPath: path)) != state {
+                services.folderTrust?.set(URL(fileURLWithPath: path), state)
+                HostJournal.note("folder trust", ["path": path, "state": state.rawValue])
+                broadcast(windows: true, chats: [])
+            }
             return .init(id: id, ok: true)
         case .authGh:
             guard control == .full else { return fail(.deniedControl, "GitHub's sign-in needs a grant with full control.") }

@@ -557,6 +557,10 @@ final class BoxChatServices: ChatServices {
             guard let chat = self?.chat else { return }
             Arsenal.shared.restore(chat, kept: true)
         }
+        backend.onBoxRuns = { [weak self] runs in
+            guard let chat = self?.chat, chat.automatic == runs else { return }
+            chat.automatic = !runs
+        }
         backend.onOpener = { [weak self] opener in
             guard let chat = self?.chat, chat.opener != opener else { return }
             chat.opener = opener

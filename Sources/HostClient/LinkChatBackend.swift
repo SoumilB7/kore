@@ -104,6 +104,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     /// An older box's chat (no `arsenalRev`) on its first state: this Mac's kept tier comes back
     /// on the chat (said to the box as before, by `sayArsenal`).
     package var keptArsenal: () -> Void = {}
+    /// Whether the box runs the chat's own Continue and compaction (`box-runs`), on each state.
+    package var onBoxRuns: ((Bool) -> Void)?
     package var onOpener: ((ArsenalOpener?) -> Void)?
     /// The box's values as last seen (nil: none seen on this link yet), and this Mac's calls
     /// setting them still under way.
@@ -463,6 +465,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     package func meta(_ meta: ChatMeta?) {
         guard let meta, !closed else { return }
+        // A box that runs the chat's Continue and compaction itself (F19): this Mac's chat doesn't.
+        onBoxRuns?(connection.caps.contains(LinkMessage.Client.boxRuns))
         kept(meta)
         guard !meta.title.isEmpty, meta.title != titleSaid else { return }
         titleSaid = meta.title
