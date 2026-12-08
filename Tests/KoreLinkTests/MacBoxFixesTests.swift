@@ -88,6 +88,7 @@ extension AgentChannelTests {
             var answers: [Bool]
             var asked = 0
             var spare: [[String]] = []
+            var boxDevice: UUID?
             init(_ answers: [Bool]) { self.answers = answers }
             func stopArsenal(spare: [String]) async -> Bool {
                 asked += 1

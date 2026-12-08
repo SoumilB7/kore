@@ -20,7 +20,11 @@ package final class BoxStops {
     /// set their own.
     package var linked: @MainActor (String) -> BoxStopLink? = { key in HostConnection.existing(key).flatMap { $0.isOnline ? $0 : nil } }
 
-    static let owedKey = "arsenalStopOwed"
+    nonisolated static let owedKey = "arsenalStopOwed"
+
+    /// A forgotten box's owed Stop all, kept by its device id (FC2-1): added again under any key,
+    /// it's still owed.
+    nonisolated static func deviceKey(_ device: UUID) -> String { "device:" + device.uuidString.lowercased() }
 
     /// The box chats turned on again here after a Stop all their box is owed, by box: it leaves
     /// them on (T2). Kept as long as the raise itself waits (`LinkChatBackend`'s, not across a
@@ -55,6 +59,10 @@ package final class BoxStops {
 
     /// A box's link came up (its snapshot is in): what it's owed goes now.
     package func linkedUp(_ key: String, _ link: BoxStopLink) {
+        // Owed since before it was forgotten here and added again: this key's now.
+        if let device = link.boxDevice.map(Self.deviceKey), owed.contains(device) {
+            owed = owed.subtracting([device]).union([key])
+        }
         guard owed.contains(key) else { return }
         send(key, link)
     }
@@ -80,6 +88,8 @@ package final class BoxStops {
 /// What a Stop all needs of a box's link.
 @MainActor
 package protocol BoxStopLink: AnyObject {
+    /// The box's device id, when this Mac knows it (its KoreNet record).
+    var boxDevice: UUID? { get }
     /// Sends `arsenal.stopAll`, leaving on the chats in `spare`: whether the box answered it.
     func stopArsenal(spare: [String]) async -> Bool
 }

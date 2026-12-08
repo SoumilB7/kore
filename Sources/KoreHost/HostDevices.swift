@@ -156,8 +156,9 @@ extension HostDaemon {
         }
     }
 
-    /// `kore-host devices remove` changed the book (it signals SIGUSR1): links of devices gone
-    /// end now, not at their next command (live follows never send one).
+    /// `kore-host devices remove` changed the book, or `kore-host revoke` a grant (each signals
+    /// SIGUSR1): links of devices gone end now, not at their next command (live follows never send
+    /// one), and their shells with them.
     package func devicesChanged() {
         endRevoked()
         dropRevokedBuild()
@@ -171,9 +172,10 @@ extension HostDaemon {
         let book = devices.read()
         let live = Dictionary((book ?? []).map { ($0.id, $0.isPaused) }, uniquingKeysWith: { a, _ in a })
         pipes.stop { live[$0] ?? true }
-        // Its shells too (FC2-4), but only on a book read: one it can't read ends nobody's
-        // processes.
-        if book != nil { terminals.end { live[$0] ?? true } }
+        // Its shells too (FC2-4), and those of a grant revoked (`kore-host revoke`), but only on a
+        // read: a book or grants folder it can't read ends nobody's processes.
+        let grants = GrantStore(paths.grants).names()
+        terminals.end(heldBy: { book == nil ? false : live[$0] ?? true }, grantGone: { name in grants.map { !$0.contains(name) } ?? false })
     }
 
     /// The pending list to one owner Mac (on its connect, when there's any).

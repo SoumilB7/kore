@@ -112,6 +112,7 @@ struct BoxForgetTests {
         kore.defaults.set(["box:\(id):c1": 1.0, "box:\(other.id.raw):c3": 2.0], forKey: "arsenalDeviceUntil")
         kore.defaults.set(["\(id)/c1": true, "forgetbox/c2": false, "\(other.id.raw)/c3": true], forKey: "syncChats")
         kore.pairs([id, other.id.raw])
+        kore.defaults.set([id, other.id.raw], forKey: "arsenalStopOwed")
         NetPauses.shared.set(id, paused: true)
         defer { NetPauses.shared.drop([id]) }
         let copy = HostCache(alias: id, root: kore.hosts).folder
@@ -142,6 +143,8 @@ struct BoxForgetTests {
         #expect(kore.defaults.array(forKey: "arsenalTiers") as? [[String]] == [["box:\(other.id.raw):c3", "own"], ["claude:s1", "watch"]])
         #expect(kore.defaults.dictionary(forKey: "arsenalDeviceUntil") as? [String: Double] == ["box:\(other.id.raw):c3": 2.0])
         #expect(kore.defaults.dictionary(forKey: "syncChats") as? [String: Bool] == ["\(other.id.raw)/c3": true])
+        // Its owed Stop all stays, by its device id (FC2-1).
+        #expect(kore.defaults.stringArray(forKey: "arsenalStopOwed") == [other.id.raw, "device:" + box.device.uuidString.lowercased()].sorted())
         #expect(!FileManager.default.fileExists(atPath: copy.path))
         #expect(!FileManager.default.fileExists(atPath: kore.support.appendingPathComponent("nodes/migrations/forgetbox.json").path))
         #expect(link.forgotten && HostConnection.live(id) == nil && HostConnection.existing(id) == nil)
@@ -152,6 +155,52 @@ struct BoxForgetTests {
         // The same again: nothing left to do.
         list.remove(id)
         #expect(Array(kore.directory.all.keys) == [other.id.raw] && told == [false])
+    }
+
+    /// A box's link as a Stop all sees it.
+    @MainActor final class StopLink: BoxStopLink {
+        let boxDevice: UUID?
+        var asked = 0
+        init(_ device: UUID?) { boxDevice = device }
+        func stopArsenal(spare: [String]) async -> Bool {
+            asked += 1
+            return true
+        }
+    }
+
+    /// FC2-1: a Stop all owed to a box removed here is still owed once it's added again, under a
+    /// new key: kept by its device id and sent when a link to that device comes up (once); a box
+    /// known by SSH alone keeps it by its alias.
+    @Test func anOwedStopAllOutlivesForgetAndReAdd() async throws {
+        let kore = Kore()
+        defer { kore.end() }
+        let box = kore.onKoreNet("stopbox")
+        kore.defaults.set([box.id.raw, "sshbox", "otherbox"], forKey: "arsenalStopOwed")
+        let forget = BoxForget(defaults: kore.defaults, directory: kore.directory, hosts: kore.hosts, net: nil)
+        forget.forget(box.id.raw, listed: [box.id.raw, "sshbox"])
+        forget.forget("sshbox", listed: ["sshbox"])
+        let device = "device:" + box.device.uuidString.lowercased()
+        #expect(kore.defaults.stringArray(forKey: "arsenalStopOwed") == [device, "otherbox", "sshbox"].sorted())
+        let stops = BoxStops()
+        stops.defaults = kore.defaults
+        // Another box, and the same one before its record is known: nothing.
+        let stranger = StopLink(UUID()), unknown = StopLink(nil)
+        stops.linkedUp("nodekey:new", stranger)
+        stops.linkedUp("nodekey:new", unknown)
+        // Added again under a new key: its link knows the device.
+        let again = StopLink(box.device)
+        stops.linkedUp("nodekey:new", again)
+        for _ in 0..<200 where again.asked == 0 || stops.owed.contains("nodekey:new") { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(stranger.asked == 0 && unknown.asked == 0 && again.asked == 1)
+        #expect(stops.owed == ["otherbox", "sshbox"])
+        stops.linkedUp("nodekey:new", again)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(again.asked == 1)
+        // By SSH alone, re-added by the same alias.
+        let ssh = StopLink(nil)
+        stops.linkedUp("sshbox", ssh)
+        for _ in 0..<200 where stops.owed.contains("sshbox") { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(ssh.asked == 1 && stops.owed == ["otherbox"])
     }
 
     // MARK: Re-add and Set up

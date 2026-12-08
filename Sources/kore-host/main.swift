@@ -195,7 +195,14 @@ case "revoke":
     // A link grant or a service's: a name is only ever one of them.
     // The daemon reads the grant again on each command (a service's, each send): a live
     // connection ends at its next one.
-    exit(ServiceCommands.revoke(arguments[1], ServiceGrantStore(grants: paths.grants), inChat: inChat, other: { grants.revoke($0) }))
+    let revoked = ServiceCommands.revoke(arguments[1], ServiceGrantStore(grants: paths.grants), inChat: inChat, other: { grants.revoke($0) })
+    // The running daemon hears it: the grant's shells end now, not after a day (FC2-4).
+    if revoked == 0, HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
+        let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    {
+        kill(pid, SIGUSR1)
+    }
+    exit(revoked)
 case "grants":
     for grant in grants.all() { print("\(grant.name)\t\(grant.control.rawValue)") }
     for line in HostServiceCommands.lines(paths: paths) { print(line) }

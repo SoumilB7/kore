@@ -136,11 +136,16 @@ final class HostTerminals {
     }
 
     /// Shells held by a device that's gone from the book, or paused, end now, shown or left: a
-    /// removed device's processes don't wait out the day a dropped link's do (FC2-4). A grant's
-    /// own shells (held by its name, not a device) stay.
-    func end(heldBy gone: (UUID) -> Bool) {
+    /// removed device's processes don't wait out the day a dropped link's do (FC2-4). So do those
+    /// a grant holds by its name (one never upgraded to a device) once `grantGone` says it was
+    /// revoked.
+    func end(heldBy gone: (UUID) -> Bool, grantGone: (String) -> Bool = { _ in false }) {
         for pty in Array(ptys.values) {
-            guard let device = UUID(uuidString: pty.grant), gone(device) else { continue }
+            if let device = UUID(uuidString: pty.grant) {
+                guard gone(device) else { continue }
+            } else {
+                guard grantGone(pty.grant) else { continue }
+            }
             close(pty.id)
         }
     }

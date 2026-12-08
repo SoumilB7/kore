@@ -187,6 +187,29 @@ struct TerminalTests {
         rig.rig.host.terminals.stopAll()
     }
 
+    /// FC2-4: `kore-host revoke` of a grant never upgraded to a device (its shells held by its
+    /// name) ends them when the daemon hears it, shown or left; another grant's stay.
+    @Test func aRevokedGrantsShellsEndAtOnce() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect("legacy")
+        let shown = try await rig.open("o1")
+        let first = rig.client!
+        try await rig.connect("kept")
+        let kept = try await rig.open("o2")
+        // One of the legacy grant's left by a link that went.
+        try await rig.connect("legacy")
+        let left = try await rig.open("o3")
+        rig.client.socket.close()
+        try await until { rig.rig.host.terminals.left(grant: "legacy").count == 1 }
+        #expect(rig.store.revoke("legacy"))
+        rig.rig.host.devicesChanged()
+        let ids = rig.rig.host.terminals.ids
+        #expect(!ids.contains(shown) && !ids.contains(left) && ids.contains(kept))
+        _ = first
+        rig.rig.host.terminals.stopAll()
+    }
+
     @Test func aGrantHoldsEightAndAShellNoClientShowsGivesWay() async throws {
         let rig = try Rig()
         defer { rig.finish() }
