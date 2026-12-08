@@ -136,4 +136,49 @@ struct ReconnectBackoffTests {
         #expect(clock.asked.filter { $0 == .milliseconds(30) || $0 == .seconds(5) } == [.milliseconds(30), .milliseconds(30)])
         connection.release()
     }
+
+    /// 2026-12-08 (the owner: "even after the wi-fi is back it takes … five to ten minutes"): the
+    /// Mac woke on Wi-Fi with IPv6 only, each change of it dialled and failed, and when IPv4 came
+    /// back its change bought one dial, before the tailnet node was up, then 120 s parked
+    /// (`giveUpDials` used up by the flapping). A network change starts the trying afresh: the
+    /// node up a moment later is reached on the backoff's first step.
+    @Test func aNetworkChangeStartsAfreshSoANodeUpLaterIsReachedInSeconds() async throws {
+        final class Node { var up = false }
+        let dials = Dials()
+        let node = Node()
+        let clock = VirtualClock()
+        let connection = HostConnection(alias: "netback", cache: HostCache(alias: "netback", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            if !node.up { host.close() }
+            return client
+        }
+        connection.backoff = [.seconds(1), .seconds(2), .seconds(5)]
+        connection.parkedRetry = .seconds(120)
+        connection.sleep = clock.sleep
+        connection.retain(.window)
+        // The network flapping: each change dials at once (the backoff's first wait cut short),
+        // and fails.
+        for n in 1..<HostConnection.giveUpDials {
+            #expect(await clock.pending(.seconds(1)), "dial \(n) failed with no wait after it")
+            #expect(dials.hosts.count == n)
+            if n < HostConnection.giveUpDials - 1 { connection.networkChanged() }
+        }
+        // IPv4 back: its change's dial fails too (the tailnet node isn't up yet), and then the
+        // first step, not a parked 120 s.
+        let before = clock.asked.count
+        connection.networkChanged()
+        #expect(await until(5) { dials.hosts.count == HostConnection.giveUpDials })
+        #expect(await until(5) { clock.asked.dropFirst(before).contains { $0 == .seconds(1) || $0 == connection.parkedRetry } })
+        #expect(!clock.asked.dropFirst(before).contains(connection.parkedRetry), "parked after one dial on the network back")
+        #expect(!connection.parked)
+        // The node comes up: the next step's dial reaches it.
+        node.up = true
+        clock.advance(.seconds(1))
+        #expect(await until(5) { dials.hosts.count == HostConnection.giveUpDials + 1 })
+        guard dials.hosts.count == HostConnection.giveUpDials + 1 else { return connection.release(.window) }
+        _ = await dials.hosts.last!.handshake(windows: [], chats: [])
+        #expect(await until(5) { connection.isOnline })
+        connection.release(.window)
+    }
 }

@@ -186,6 +186,11 @@ package final class HostConnection {
     /// start the backoff again can't keep it trying for ever). Only an event or Try again dials.
     package private(set) var gaveUp = false
     package static let giveUpDials = 16
+    /// After a network change: this many dials, `quickWait` apart at most (about a minute), before
+    /// the backoff's longer waits and parking.
+    package static let quickTriesAfterNetwork = 12
+    package static let quickWait: Duration = .seconds(5)
+    @ObservationIgnored private var quickTries = 0
     @ObservationIgnored private var failedDials = 0
     @ObservationIgnored private var wantsNet = false
     @ObservationIgnored private var switching = false
@@ -220,6 +225,12 @@ package final class HostConnection {
     @ObservationIgnored package var bulkAlive: Duration = .seconds(20)
     /// How many times an unanswered probe is asked again while bytes move, each wait twice the last.
     package static let bulkAsksMax = 3
+    /// Probes that ask again (`patientAsksMax` more times, each wait twice the last) before the
+    /// link counts as dead: a network change's (a roam or a dip). The on-screen beat, a wake, a
+    /// command or the app coming forward ends a dead link on its first wait (a cut tailnet on
+    /// screen falls back to SSH within 20 s).
+    package static let patientProbes: Set<String> = ["network"]
+    package static let patientAsksMax = 2
 
     /// A copy with the box moved bytes (its meter): the box is alive. On a slow uplink a copy's
     /// bytes queue ahead of the link's own frames, and a probe's answer comes late; that's no
@@ -978,7 +989,8 @@ package final class HostConnection {
         if netFailed, netFailures >= 1 || dead {
             netHeldOff = true
             netRetry?.cancel()
-            let sleep = sleep, after = netRetryAfter
+            // Longer for each KoreNet failure since it last stayed up: 30, 30, 60, 120, 240 s.
+            let sleep = sleep, after = netRetryAfter * (1 << min(max(netFailures - 1, 0), 3))
             netRetry = Task { [weak self] in
                 await sleep(after)
                 guard !Task.isCancelled, let self else { return }
@@ -1043,6 +1055,20 @@ package final class HostConnection {
             return
         }
         if now, failedDials < Self.giveUpDials { return dial() }
+        // Just after a network change (Wi-Fi back, its tailnet node still coming up): tried every
+        // few seconds for about a minute, never parked meanwhile.
+        if quickTries > 0 {
+            quickTries -= 1
+            let wait = min(backoff[min(attempts, backoff.count - 1)], Self.quickWait)
+            attempts += 1
+            let sleep = sleep
+            redial = Task { [weak self] in
+                await sleep(wait)
+                guard !Task.isCancelled else { return }
+                self?.dial()
+            }
+            return
+        }
         // Tried at the longest wait a few times: a wake, a network change or the box coming online
         // on the tailnet (`probe`, `peerOnline`) dials it again at once; with none, one dial every
         // `parkedRetry` while something holds the link.
@@ -1296,6 +1322,7 @@ package final class HostConnection {
         guard !ready else { return }
         ready = true
         failedDials = 0
+        quickTries = 0
         restartWaits = []
         everyNode = false
         if trying != nil { trying = nil }
@@ -1304,7 +1331,12 @@ package final class HostConnection {
         (linkId, linkUp) = (LogTurns.make(), Date())
         activeRouter?.ready(self)
         if route == .net {
+            // The hold goes; its count stays until the link has stayed up (`stableAfter`): a
+            // KoreNet link that goes quiet at once holds SSH longer each time, not 30 s on repeat
+            // (2026-12-08: SSH → KoreNet → no answer → SSH, 3–4 times after each network change).
+            let failures = netFailures
             clearNetHold()
+            netFailures = failures
             Self.netUps += 1
             netUpAt = Self.netUps
         }
@@ -1347,6 +1379,9 @@ package final class HostConnection {
             await sleep(stable)
             guard let self, !Task.isCancelled, self.ready else { return }
             self.attempts = 0
+            self.quickTries = 0
+            // Up on KoreNet a while: the route works, its failures before count for nothing.
+            if self.route == .net { self.netFailures = 0 }
         }
         if boxMinor >= 12, control == .full { pullUsage() }
         if caps.contains(DevicesWire.mergeCap) { Self.devicesCatchUp?(self) }
@@ -1489,6 +1524,7 @@ package final class HostConnection {
             redial?.cancel()
             redial = nil
             attempts = 0
+            failedDials = 0
             dial()
         } else if case .ssh? = route, ready {
             preferNet()
@@ -1509,7 +1545,7 @@ package final class HostConnection {
     /// comes back within `probeWait`.
     package func probe(_ why: String) { probe(why, wait: probeWait) }
 
-    private func probe(_ why: String, wait: Duration) {
+    private func probe(_ why: String, wait: Duration, asked: Int = 0) {
         guard users > 0 else { return }
         guard let transport else {
             if redial != nil || parked {
@@ -1537,6 +1573,13 @@ package final class HostConnection {
                 self.bulkAsks += 1
                 HostLog.note(self.alias, "probe late", "bytes moving · asked again")
                 return self.probe(why, wait: wait * 2)
+            }
+            // A network change: a Wi-Fi roam or a dip in bandwidth holds an
+            // answer up for seconds while the session lives (2026-12-08: links dropped on
+            // `reason=network` the box never cut). Asked again, each wait twice the last.
+            if Self.patientProbes.contains(why), asked < Self.patientAsksMax {
+                HostLog.note(self.alias, "probe late", "\(why) · asked again")
+                return self.probe(why, wait: wait * 2, asked: asked + 1)
             }
             HostLog.note(self.alias, "probe unanswered", why)
             // Quiet on the tailnet (cut, or the node it's on gone while its control server still
@@ -1584,13 +1627,22 @@ package final class HostConnection {
         for connection in open.values { connection.probe(why) }
     }
 
-    /// The Mac's network changed (`NWPathMonitor`): links waiting to dial again dial now; links
-    /// up are checked.
+    /// The Mac's network changed (`NWPathMonitor`): links waiting to dial again dial now, their
+    /// trying from the start (failures on the network before count for nothing: Wi-Fi back after
+    /// a flapping IPv6-only spell bought one dial, then 120 s parked, 2026-12-08); links up are
+    /// checked.
     package static func networkChanged() {
-        for connection in open.values {
-            if connection.transport == nil { connection.attempts = 0 }
-            connection.probe("network")
+        for connection in open.values { connection.networkChanged() }
+    }
+
+    /// This link's part of a network change (`networkChanged()`).
+    package func networkChanged() {
+        if transport == nil {
+            attempts = 0
+            failedDials = 0
         }
+        quickTries = Self.quickTriesAfterNetwork
+        probe("network")
     }
 
     /// While commands wait for answers: one that waited `unansweredAfter` probes the link. No
