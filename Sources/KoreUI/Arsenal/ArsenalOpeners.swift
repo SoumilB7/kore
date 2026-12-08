@@ -125,13 +125,25 @@ enum BoxOpeners {
         guard Workspace.persists(URL(fileURLWithPath: "/")), let services = chat.services as? BoxChatServices, !services.mirror,
             let id = services.chatId
         else { return }
-        keep(chat.opener, id: id, alias: services.connection.alias)
+        let connection = services.connection
+        // Before the box's state is in, which chats are open isn't known: none goes.
+        let chats = connection.isOnline ? Set(connection.chats.keys) : nil
+        keep(chat.opener, id: id, alias: connection.alias, open: { chats?.contains($0) ?? true })
     }
 
-    static func keep(_ opener: ArsenalOpener?, id: String, alias: String, defaults: UserDefaults = .standard) {
+    /// Past the most, the oldest of chats no longer `open` on the box (closed, archived, gone) go;
+    /// an open chat's never does (FC2-3), or a helper would lose its file guard and tidy rights.
+    static func keep(_ opener: ArsenalOpener?, id: String, alias: String, open: (String) -> Bool = { _ in false }, defaults: UserDefaults = .standard) {
         var kept = all(alias, defaults: defaults).filter { $0.id != id }
         if let opener { kept.append(Kept(id: id, opener: opener)) }
-        if kept.count > most { kept.removeFirst(kept.count - most) }
+        var over = kept.count - most
+        if over > 0 {
+            kept.removeAll { item in
+                guard over > 0, item.id != id, !open(item.id) else { return false }
+                over -= 1
+                return true
+            }
+        }
         if kept.isEmpty {
             defaults.removeObject(forKey: key(alias))
         } else {

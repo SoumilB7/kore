@@ -487,7 +487,9 @@ How output goes:
 - A client's `bye` (its last box window closed, or Kore quit) leaves the ptys it shows as a drop
   does: they run on, wait for a client (`pty.list`, `pty.attach`), and end after 24 hours with
   none. A box from before `ptyList` ended them. A Mac closes the shells it means to end one by one
-  (`pty.close`): a tab or a window closed; Kore quitting keeps them.
+  (`pty.close`): a tab or a window closed; Kore quitting keeps them. A device removed from the
+  box's book, or paused, has its ptys closed at once, shown or not; a book the box can't read
+  closes none.
 - A grant holds 8 live ptys. Opening a ninth closes the one no client has shown longest, else it
   is `busy`. A pty no client has shown for 24 hours is closed (one timer, armed only while it
   is detached).

@@ -135,6 +135,16 @@ final class HostTerminals {
         for id in Array(ptys.keys) { close(id) }
     }
 
+    /// Shells held by a device that's gone from the book, or paused, end now, shown or left: a
+    /// removed device's processes don't wait out the day a dropped link's do (FC2-4). A grant's
+    /// own shells (held by its name, not a device) stay.
+    func end(heldBy gone: (UUID) -> Bool) {
+        for pty in Array(ptys.values) {
+            guard let device = UUID(uuidString: pty.grant), gone(device) else { continue }
+            close(pty.id)
+        }
+    }
+
     /// Kept while no client shows it, so its end is shown on the next attach; dropped then.
     private func exited(_ pty: HostPty) {
         GuardRoots.shared.ended(pty.pid)

@@ -375,6 +375,8 @@ package enum BoxChatStores {
     static let deviceKey = "arsenalDeviceUntil"
     /// `[<key>/<chat>: Bool]`.
     static let syncChatsKey = "syncChats"
+    /// The boxes owed a Stop all (`BoxStops.owedKey`): `[key]`.
+    static let stopOwedKey = "arsenalStopOwed"
 
     static func chatPrefix(_ key: String) -> String { "box:" + key + ":" }
 
@@ -385,6 +387,7 @@ package enum BoxChatStores {
         if defaults.dictionaryRepresentation().keys.contains(where: { $0.hasPrefix(groups) }) { return true }
         if tiers(defaults).contains(where: { $0[0].hasPrefix(chatPrefix(key)) }) { return true }
         if (defaults.dictionary(forKey: deviceKey) ?? [:]).keys.contains(where: { $0.hasPrefix(chatPrefix(key)) }) { return true }
+        if (defaults.stringArray(forKey: stopOwedKey) ?? []).contains(key) { return true }
         return (defaults.dictionary(forKey: syncChatsKey) ?? [:]).keys.contains { $0.hasPrefix(key + "/") }
     }
 
@@ -438,6 +441,12 @@ package enum BoxChatStores {
                 if let new, chats[new + "/" + key.dropFirst(old.count + 1)] == nil { chats[new + "/" + key.dropFirst(old.count + 1)] = value }
             }
             defaults.set(chats, forKey: syncChatsKey)
+        }
+        // An owed Stop all goes with the box (FC2-1): lost, its chats would keep Arsenal on.
+        if var owed = defaults.stringArray(forKey: stopOwedKey), owed.contains(old) {
+            owed.removeAll { $0 == old }
+            if let new, !owed.contains(new) { owed.append(new) }
+            if owed.isEmpty { defaults.removeObject(forKey: stopOwedKey) } else { defaults.set(owed.sorted(), forKey: stopOwedKey) }
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import KoreTrust
 import Testing
 
 @testable import KoreHost
@@ -160,6 +161,30 @@ struct TerminalTests {
         #expect(rig.client.raws.first { StreamWire.id($0) == "l2" }.flatMap { try? JSONDecoder().decode(PtyListed.self, from: $0) }?.ptys == [])
         rig.send(PtyClose(ptyId: pty))
         try await until { rig.rig.host.terminals.count == 0 }
+    }
+
+    /// FC2-4: a device removed from the box (or paused) has its shells ended at once, not after a
+    /// dropped link's day; a device still allowed, and a grant's own, keep theirs.
+    @Test func aRemovedDevicesShellsEndAtOnce() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        let gone = UUID(), live = UUID()
+        try await rig.connect("gone")
+        let first = try await rig.open("o1")
+        rig.rig.host.terminals.rehome("gone", to: gone.uuidString.lowercased())
+        try await rig.connect("live")
+        let second = try await rig.open("o2")
+        rig.rig.host.terminals.rehome("live", to: live.uuidString.lowercased())
+        try await rig.connect("plain")
+        let third = try await rig.open("o3")
+        let record = DeviceRecord(
+            id: live, name: "mac", kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: SoftwareIdentity().publicKey,
+            nodeKeys: ["nodekey:m"], userId: 7, fqdn: "m.", added: Date())
+        try DeviceStore(paths: rig.rig.paths).book.update { $0 = [record] }
+        rig.rig.host.devicesChanged()
+        #expect(rig.rig.host.terminals.count == 2)
+        #expect(!rig.rig.host.terminals.ids.contains(first) && rig.rig.host.terminals.ids.contains(second) && rig.rig.host.terminals.ids.contains(third))
+        rig.rig.host.terminals.stopAll()
     }
 
     @Test func aGrantHoldsEightAndAShellNoClientShowsGivesWay() async throws {

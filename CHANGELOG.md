@@ -26,12 +26,13 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions and a
   command removing a home folder or a system path stay yours.
 - Arsenal's Stop all, and its switch turned off, reach every box: a box chat with no tab on this
-  Mac is turned off too, and a box not linked hears it once it links: then every chat there
-  stops but one you turned on again on this Mac since.
+  Mac is turned off too, and a box not linked hears it once it links (even after it moved to
+  KoreNet): then every chat there stops but one you turned on again on this Mac since.
 - A box chat closed or archived on the box (or from a phone, or another Mac) closes its tab on
   this Mac too.
 - A box's shells run on when Kore quits; opening the terminal in that box window again brings
-  them back with their output.
+  them back with their output. A device removed from the box (or paused) has its shells ended
+  there at once.
 - Boards are for Mac windows for now: a box window's + menu says so.
 - A box removed and added again starts clean: its chats' reminders, openers, groups, Arsenal
   tiers and sync toggles go with it, and move with it when it moves to KoreNet.

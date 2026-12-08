@@ -135,7 +135,10 @@ package struct DeviceStore: Sendable {
         pendingFile = folder.appendingPathComponent("pending.json")
     }
 
-    package func all() -> [DeviceRecord] { (try? book.read().devices) ?? [] }
+    package func all() -> [DeviceRecord] { read() ?? [] }
+
+    /// The book's devices; nil when it can't be read (nothing is known gone then).
+    package func read() -> [DeviceRecord]? { try? book.read().devices }
 
     package var rev: Int { (try? book.read().rev) ?? 0 }
 

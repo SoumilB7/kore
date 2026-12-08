@@ -52,4 +52,26 @@ struct BoxWindowFixesTests {
         defaults.set(try JSONEncoder().encode(["z": opener, "y": opener]), forKey: "boxOpeners.older")
         #expect(BoxOpeners.all("older", defaults: defaults).map(\.id) == ["y", "z"])
     }
+
+    /// FC2-3: past the most, an open chat's opener is never let go (its helper keeps its file
+    /// guard): the oldest of the closed ones goes; all open, all stay.
+    @Test func anOpenChatsOpenerStaysPastTheMost() throws {
+        let suite = "kore-openers-\(UUID().uuidString.prefix(6))"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let most = BoxOpeners.most
+        BoxOpeners.most = 3
+        defer { BoxOpeners.most = most }
+        func keep(_ id: String, open: Set<String>) {
+            BoxOpeners.keep(ArsenalOpener(by: "lead", turn: "t"), id: id, alias: "box", open: { open.contains($0) }, defaults: defaults)
+        }
+        func kept() -> [String] { BoxOpeners.all("box", defaults: defaults).map(\.id) }
+        for id in ["p", "q", "r"] { keep(id, open: []) }
+        keep("s", open: ["p", "q"])
+        #expect(kept() == ["p", "q", "s"])
+        keep("t", open: ["p", "q", "s"])
+        #expect(kept() == ["p", "q", "s", "t"])
+        keep("u", open: ["p"])
+        #expect(kept() == ["p", "t", "u"])
+    }
 }
