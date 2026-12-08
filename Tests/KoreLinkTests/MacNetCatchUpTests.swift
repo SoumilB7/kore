@@ -234,6 +234,24 @@ struct MacNetCatchUpTests {
         #expect(link.posted.map { $0.records.map(\.id) } == [[pixel.id]])
     }
 
+    /// S5: the owner's name for a box goes with every push to it, and a rename here pushes again
+    /// at once (`boxRenamed` → `catchUpBoxes`), so the box tells its phones while this Mac is away.
+    @Test func aBoxHearsTheNameTheOwnerGaveItHere() throws {
+        let (rig, box) = try rig()
+        defer { rig.finish() }
+        let link = FakeBoxLink(box: box, rev: 2)
+        rig.net.boxLinks = { [link] }
+        rig.net.catchUp(link)
+        #expect(link.posted.map(\.name) == ["mybox"])
+        ok(link, rev: 2, rig)
+        // Renamed in Devices: the book's record moves (as `KoreNetSwitch.boxChanged` does).
+        try rig.host.book.update { devices in for i in devices.indices where devices[i].id == box.id { devices[i].name = "build box" } }
+        rig.net.catchUpBoxes()
+        #expect(link.posted.map(\.name) == ["mybox", "build box"])
+        // Wire: an older box reads past `name`; a push without one (an older Mac) has none.
+        #expect(DevicesWire.decode(DevicesWire.Set.self, DevicesWire.encode(DevicesWire.Set(id: "x", rev: 0, records: [])))?.name == nil)
+    }
+
     @Test func whatABoxOwesTruthTable() {
         let me = UUID()
         let took = NodeDirectory.Pushed(by: me, bookRev: 5, boxRev: 3)

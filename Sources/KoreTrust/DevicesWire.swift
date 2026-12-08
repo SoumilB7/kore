@@ -17,13 +17,17 @@ package enum DevicesWire {
         /// 0.3.12 (merge, to `devices.vouch` boxes): devices this Mac removed, of any kind or
         /// issuer (a second Mac too), each gone from the box unless allowed again after `at`.
         package var removed: [Removed]?
+        /// 0.3.14 (S5): the owner's name for the box this push goes to (`BoxName`); the box keeps
+        /// it and tells its links. An older box reads past it; an older Mac sends none.
+        package var name: String?
 
-        package init(id: String, rev: Int, records: [DeviceRecord], merge: Bool? = nil, removed: [Removed]? = nil) {
+        package init(id: String, rev: Int, records: [DeviceRecord], merge: Bool? = nil, removed: [Removed]? = nil, name: String? = nil) {
             self.id = id
             self.rev = rev
             self.records = records
             self.merge = merge
             self.removed = removed
+            self.name = name
         }
     }
 

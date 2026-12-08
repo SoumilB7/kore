@@ -18,6 +18,9 @@ package final class HostDaemon {
     /// The name this box says on KoreNet (`net.node`): its host name's first label. Tests that run
     /// several boxes in one process name each.
     package var deviceName = String(ProcessInfo.processInfo.hostName.split(separator: ".").first ?? "box")
+    /// The owner's name for this box (S5, `BoxName`): what its welcome and its own lines say once
+    /// an owner Mac sent one; nil until then (the host name, as before).
+    package var ownerName: String?
     package private(set) var chats: [HostChat] = []
     /// Chats whose tabs were closed, oldest first: hidden from every client's state, kept to reopen.
     package private(set) var closedChats: [HostChat] = []
@@ -33,7 +36,7 @@ package final class HostDaemon {
     private var listener: HostListener?
     /// Held from `start` to `stop`: one daemon per runtime folder.
     private var lock: HostLock?
-    private var connections: [LinkClient] = []
+    private(set) var connections: [LinkClient] = []
     /// The key changes (`HostRekeys`) told to the linked owner devices, by device and time: those
     /// from before launch were said by `facts` and the box line already.
     var keyChangesTold: Set<String> = []
@@ -232,6 +235,8 @@ package final class HostDaemon {
         Chat.heldLetIn = { chat, by, messages in HostJournal.note("arsenal held let in", ["chat": chat, "by": by, "messages": "\(messages)"]) }
         keyChangesTold = Set(HostRekeys.read(paths).map(HostRekeys.told))
         devices = DeviceStore(paths: paths)
+        ownerName = Self.keptName(paths)
+        if let ownerName { deviceName = ownerName }
         config = HostConfig.load(paths.config)
         services.folderTrust = Self.folderTrust(paths, config)
         services.onEvent = { [weak self] chat, event in self?.noted(chat, event) }
@@ -1018,8 +1023,8 @@ package final class HostDaemon {
         return LinkMessage.Welcome(
             proto: LinkVersion(major: LinkProto.major, minor: LinkProto.boxMinor), epoch: epoch,
             host: .init(
-                name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
-                unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
+                name: ownerName ?? ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
+                unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
             caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))

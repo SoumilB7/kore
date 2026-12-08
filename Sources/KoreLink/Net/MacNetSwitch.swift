@@ -71,6 +71,7 @@ package enum MacNetSwitch {
     ) -> MacNet {
         let mac = MacNet(host: net, feed: feed, asks: asks, clock: clock)
         net.directoryChanged = { [weak mac] in mac?.pushDirectory() }
+        net.boxRenamed = { [weak mac] in mac?.catchUpBoxes() }
         net.issuedChanged = { [weak mac] in mac?.phonesChanged() }
         net.phonesLook = { [weak mac] in mac?.refresh() }
         net.willMove = { [weak mac] in mac?.moving() }

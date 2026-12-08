@@ -1395,8 +1395,10 @@ package final class MacNet {
         // took was before it could take `removed`.
         let due = vouch && (last?.vouch != true || vouched[box].map { clock().timeIntervalSince($0) >= Self.vouchEvery } ?? true)
         guard Self.owes(last, by: me, bookRev: rev, boxRev: peer.devicesRev) || due else { return }
+        // The owner's name for this box (S5): the box keeps it and tells its phones.
+        let name = ((try? host.book.read().devices) ?? []).first { $0.id == box && $0.kind == .box }?.name
         let set = DevicesWire.Set(
-            id: UUID().uuidString, rev: vouch ? rev : 0, records: records, merge: true, removed: vouch ? removals().map(\.wire) : nil)
+            id: UUID().uuidString, rev: vouch ? rev : 0, records: records, merge: true, removed: vouch ? removals().map(\.wire) : nil, name: name)
         guard link.post(DevicesWire.encode(set)) else { return }
         if sent.count >= 64 { sent = [:] }
         sent[set.id] = Sent(

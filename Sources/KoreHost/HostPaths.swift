@@ -104,6 +104,8 @@ package struct HostPaths: Sendable {
     /// The box's own identity: its P-256 key (0600) and its device id.
     package var identityKey: URL { state.appendingPathComponent("identity.key") }
     package var deviceId: URL { state.appendingPathComponent("device-id") }
+    /// The owner's name for this box, as an owner Mac sent it (S5, `BoxName`).
+    package var boxName: URL { state.appendingPathComponent("name.json") }
     /// When `kore-host join` last ran: the claim window's start.
     package var netJoined: URL { state.appendingPathComponent("net-joined") }
     /// `kore-host join`'s claim code and the wrong tries at it (0.3.12).

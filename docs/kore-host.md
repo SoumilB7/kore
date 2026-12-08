@@ -482,6 +482,10 @@ the chat's record on the box, with the same rules and limits as on the Mac.
 - An allowed phone keeps what it was allowed however long its Mac is away: the box no longer
   lets phones only read when no Mac has vouched for its list lately. A removal takes effect
   when the Mac (it pushes removals as soon as it reaches the box) or the box's console does it.
+- The box's name is the one you gave it on the Mac (Devices ⋯ Rename): the Mac sends it with its
+  pushes, the box keeps it (`name.json`) and says it in its welcome (`host.named`) and, when it
+  changes, as `box.named` to every link, so phones show it while the Mac is away. Until a Mac
+  sends one the box says its host name, as before; it never names itself.
 
 ## Services
 

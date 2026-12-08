@@ -243,6 +243,8 @@ package final class KoreNetSwitch: NetRouter {
     /// What phones are told of the boxes changed (a box enrolled, gained a tailnet node key, was
     /// renamed, taken offline or removed): the phones' listener sends them the directory.
     @ObservationIgnored package var directoryChanged: (@MainActor () -> Void)?
+    /// A box was renamed here (S5): each box link up hears its push again, with the new name.
+    @ObservationIgnored package var boxRenamed: (@MainActor () -> Void)?
     /// Work off the main actor, told as it begins (true) and ends (false): the KoreNet system
     /// tests' world doesn't move its clock on while any is under way (a sidecar's start, a status
     /// read). Kore: nothing listens.
@@ -1322,10 +1324,11 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     /// A box changed in Devices: renamed (`name`), taken offline or brought online (`paused`), or
-    /// removed. Its record in this Mac's book follows, and the phones hear the directory.
+    /// removed. Its record in this Mac's book follows, the phones hear the directory, and a
+    /// rename goes to the box itself (S5): it keeps it and tells its phones.
     package func boxChanged(_ key: String, name: String? = nil, paused: Bool? = nil, removed: Bool = false) {
         guard let entry = directory.entry(forKey: key) else { return }
-        var changed = false
+        var changed = false, renamed = false
         _ = try? book.update { devices in
             guard let i = devices.firstIndex(where: { $0.id == entry.device && $0.kind == .box }) else { return }
             let before = devices[i]
@@ -1336,8 +1339,10 @@ package final class KoreNetSwitch: NetRouter {
                 if let paused { devices[i].paused = paused ? true : nil }
             }
             changed = removed || devices[i] != before
+            renamed = !removed && devices[i].name != before.name
         }
         if changed { directoryChanged?() }
+        if renamed { boxRenamed?() }
     }
 
     /// A box forgotten on this Mac, by every key it went by: an enroll under way for it is

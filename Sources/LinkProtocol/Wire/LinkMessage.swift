@@ -71,12 +71,16 @@ package enum LinkMessage: Sendable, Equatable {
         /// 0.3.12 (a box, additive): the device whose unsigned build of kore-host runs there
         /// (`host.update.push`); absent for a signed release.
         package var unsignedBy: String?
-        package init(name: String, koreVersion: String, kind: String? = nil, ghSignedIn: Bool? = nil, unsignedBy: String? = nil) {
+        /// 0.3.14 (a box, additive): the name the owner gave it on a Mac (`BoxName`), which
+        /// `name` says too; absent until a Mac sent one, and from an older box.
+        package var named: String?
+        package init(name: String, koreVersion: String, kind: String? = nil, ghSignedIn: Bool? = nil, unsignedBy: String? = nil, named: String? = nil) {
             self.name = name
             self.koreVersion = koreVersion
             self.kind = kind
             self.ghSignedIn = ghSignedIn
             self.unsignedBy = unsignedBy
+            self.named = named
         }
     }
 

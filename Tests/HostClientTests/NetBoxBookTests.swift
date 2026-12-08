@@ -85,8 +85,10 @@ struct NetBoxBookTests {
         net.set(true)
         _ = await settled.next { $0 == "chose" }
         defer { net.set(false) }
-        var told = 0
+        var told = 0, renamed = 0
         net.directoryChanged = { told += 1 }
+        // S5: only a rename goes to the box itself.
+        net.boxRenamed = { renamed += 1 }
         let box = entry()
         directory.upsert(box)
         let record = DeviceRecord(
@@ -102,7 +104,7 @@ struct NetBoxBookTests {
         net.boxChanged(box.id.raw, paused: false)
         #expect(try net.book.record(box.device)?.paused == nil && told == 3)
         net.boxChanged("mybox", removed: true)
-        #expect(try net.book.record(box.device) == nil && told == 4)
+        #expect(try net.book.record(box.device) == nil && told == 4 && renamed == 1)
     }
 
     /// Another device behind a known alias (the box was wiped): the dead box's pin leaves this

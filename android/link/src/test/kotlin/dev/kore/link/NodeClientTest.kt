@@ -44,6 +44,7 @@ class NodeClientTest {
         logs: (() -> String)? = null, onLogsAsked: () -> Unit = {}, onRevoked: () -> Unit = {},
         records: (() -> List<dev.kore.link.trust.Device>)? = null,
         onKeyChanged: (java.util.UUID, Long) -> Unit = { _, _ -> },
+        onRecord: (dev.kore.link.trust.Device) -> Unit = {},
     ) {
         val clock = { scope.testScheduler.currentTime }
         val links = mutableListOf<FakeLink>()
@@ -64,7 +65,8 @@ class NodeClientTest {
         }, clock = clock, raiseSigner = signer, machineRandom = object : kotlin.random.Random() {
             override fun nextBits(bitCount: Int) = 0
             override fun nextDouble() = 0.5
-        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, records = records, onKeyChanged = onKeyChanged, onResumed = { ms, how -> heard += ms to how })
+        }, logs = logs, onLogsAsked = onLogsAsked, onRevoked = onRevoked, records = records, onKeyChanged = onKeyChanged, onResumed = { ms, how -> heard += ms to how },
+            onRecord = onRecord)
     }
 
     private fun TestScope.link() = FakeLink(mac(), { testScheduler.currentTime })
@@ -804,6 +806,44 @@ class NodeClientTest {
         first.push(buildJsonObject { put("t", "device.keyChanged"); put("device", mac.toString().uppercase()); put("name", "MacBook"); put("at", "2027-01-15T08:00:00Z") })
         runCurrent()
         assertEquals(listOf(mac to 1_800_000_000_000L), heard)
+    }
+
+    /**
+     * S5 (`box-named.json`, the frames Swift reads too): the owner's name for a box, as its Mac
+     * told the box, is kept in the box's record from its welcome or its word, so the phone shows it
+     * while the Mac is away. An older box's welcome, a blank or control-character name, or a Mac's
+     * link saying it changes nothing.
+     */
+    @Test fun aBoxSaysTheNameTheOwnerGaveItAndThePhoneKeepsIt() = runTest {
+        val fixture = Fixtures.json("box-named.json")
+        val kept = mutableListOf<String>()
+        val boxed = box()
+        val first = FakeLink(boxed, { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ first }), device = boxed, onRecord = { kept += it.name })
+        rig.client.start()
+        runCurrent()
+        first.push(fixture["older"] as JsonObject)
+        runCurrent()
+        assertEquals("mybox", rig.client.name)
+        assertEquals(emptyList<String>(), kept)
+        first.push(fixture["welcome"] as JsonObject)
+        runCurrent()
+        assertEquals("build box", rig.client.name)
+        first.push(fixture["told"] as JsonObject)
+        (fixture["refused"] as kotlinx.serialization.json.JsonArray).forEach { first.push(it as JsonObject) }
+        runCurrent()
+        assertEquals("lab box", rig.client.name)
+        assertEquals("lab box", rig.client.device.value.name)
+        assertEquals(listOf("build box", "lab box"), kept)
+        // A Mac's link saying it: not a box, nothing kept.
+        val macLink = link()
+        val onMac = Rig(this, listOf({ macLink }), onRecord = { kept += it.name })
+        onMac.client.start()
+        runCurrent()
+        macLink.push(fixture["told"] as JsonObject)
+        runCurrent()
+        assertEquals("MacBook", onMac.client.device.value.name)
+        assertEquals(2, kept.size)
     }
 
     /** A service's ask for [machine], as a box or Mac sends it. */

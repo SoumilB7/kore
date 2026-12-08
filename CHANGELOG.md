@@ -27,6 +27,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   --delete`, `mv`, `dd` or a redirect onto a disk, `truncate`, `shred` and `git clean` reaching the
   working folder or above, a home folder or a system path, and an interpreter's one-line removal
   (`python3 -c`, `perl -e`, `node -e`, …).
+- A box you rename on the Mac goes by that name on your phone too, even while the Mac is away:
+  the box keeps the name the Mac sent it.
 
 ## [0.3.13] - 2026-12-08
 

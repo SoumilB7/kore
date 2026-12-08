@@ -782,6 +782,21 @@ class NodeClient(
      * as `logs.chunk {id, offset, total, text}`. The first piece reads the log and says so on screen.
      */
     /**
+     * The owner's name for this box, as its Mac told the box (S5: a welcome's `host.named`, or
+     * `box.named`): kept in its record, so it shows while the Mac is away. A Mac's link, a blank
+     * or overlong name, or an older box that says none: the record's name stays.
+     */
+    private fun ownerNamed(name: String?) {
+        val node = deviceFlow.value
+        if (node.kind != dev.kore.link.trust.NodeKind.BOX) return
+        val clean = name?.trim()?.takeIf { it.isNotEmpty() && it.length <= 64 && it.none(Char::isISOControl) } ?: return
+        if (clean == node.name) return
+        val next = node.copy(name = clean)
+        deviceFlow.value = next
+        onRecord(next)
+    }
+
+    /**
      * A pinned Mac moving to a new identity key (RC1, `device.rekey`): taken only from that Mac,
      * over this session it proved with the key this phone pinned, both keys signing; the record
      * keeps the new key and the answer goes; the Mac, once it has kept that, ends the link with
@@ -865,7 +880,12 @@ class NodeClient(
     private fun route(message: JsonObject) {
         messageFlow.tryEmit(message)
         when (message.str("t")) {
-            "welcome" -> welcomeFlow.value = message
+            "welcome" -> {
+                welcomeFlow.value = message
+                ownerNamed((message["host"] as? JsonObject)?.str("named"))
+            }
+            // The owner renamed this box on a Mac, which told the box (S5).
+            "box.named" -> ownerNamed(message.str("name"))
             "policy" -> welcomeFlow.value?.let { w ->
                 val policy = (w["policy"] as? JsonObject).orEmpty() + message.filterKeys { it != "t" && it != "seq" }
                 welcomeFlow.value = JsonObject(w + ("policy" to JsonObject(policy)))

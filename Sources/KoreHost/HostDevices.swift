@@ -35,6 +35,7 @@ extension HostDaemon {
             let out = held.filter { gone in set.records.contains { gone.blocks($0) } }.map(\.wire)
             for gone in out { HostJournal.audit("kept out", ["device": gone.id.uuidString.lowercased(), "by": peer.device.uuidString.lowercased()]) }
             client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: set.id, ok: true, rev: next.rev, revoked: out.isEmpty ? nil : out)))
+            named(set.name, by: peer.device)
             endRevoked()
             dropRevokedBuild()
             // A device waiting here that the set allowed leaves the list: the owner Macs hear.
