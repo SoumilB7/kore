@@ -31,15 +31,17 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   Claude chat there.
 - Arsenal's Stop all, and its switch turned off, reach every box: a box chat with no tab on this
   Mac is turned off too, and a box not linked hears it once it links (even after it moved to
-  KoreNet): then every chat there stops but one you turned on again on this Mac since.
+  KoreNet): then every chat there stops but one you turned on again on this Mac since, if Kore
+  stayed open in between.
 - A box chat closed or archived on the box (or from a phone, or another Mac) closes its tab on
   this Mac too.
 - A box's shells run on when Kore quits; opening the terminal in that box window again brings
   them back with their output. A device removed from the box (or paused) has its shells ended
   there at once.
 - Boards are for Mac windows for now: a box window's + menu says so.
-- A box removed and added again starts clean: its chats' reminders, openers, groups, Arsenal
-  tiers and sync toggles go with it, and move with it when it moves to KoreNet.
+- A box removed and added again starts clean on this Mac: what this Mac kept for its chats
+  (reminders, openers, groups, Arsenal tiers, sync toggles) goes with it, and moves with it when
+  it moves to KoreNet. The box keeps its own chats' tiers.
 - A box chat's Arsenal opens, wakes, forks, archives and puts back the box's own chats, and
   closes the box's windows (Device), on the box itself, with or without a Mac linked: "Kore isn't
   connected" no longer stops a box chat reopening one from its History. Each call is judged by
@@ -94,9 +96,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ### Fixed
 - A phone's reopen of a box chat last run at Full access starts it at Auto, and a phone's close
   never loses a draft, a card or waiting messages, forced or not.
-- `kore-host devices allow` and the other device changes are refused from a Kore chat's own
-  commands on the box, and whenever kore-host can't tell or doesn't answer. It isn't a wall: a
-  chat with Full access can still reach your files another way.
+- While kore-host runs, `kore-host devices allow` and the other device changes are refused from
+  a Kore chat's own commands on the box, and whenever kore-host can't tell or doesn't answer.
+  It isn't a wall: with kore-host stopped they go through, and a chat with Full access can
+  still reach your files another way.
 - A device removed on the box itself (`kore-host devices remove`, say a lost phone while the Mac
   is away) stays removed when your Mac links again, until you allow it again on the Mac; Devices
   on the Mac says "removed on <box>".
