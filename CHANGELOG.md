@@ -25,11 +25,11 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 - A chat at any Arsenal Act tier (Window, Workspace, Device) answers any card in a chat it
   reaches, as you would: Allow a command or a file change once, Always allow, approve a plan,
   answer a question, or deny, in a chat it opened too and from any mode. The chat's line says
-  who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions, a
-  command removing the working folder, a home folder or a system path (on any card), a removal
-  whose target Kore can't read (`$(…)`, an unset variable, `xargs`), and an Always rule wider
-  than the one line stay yours. An Always rule kept in a folder marks every
-  Claude chat there.
+  who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions, an
+  `rm` or `find` removal of the working folder, a home folder or a system path (on any card), a
+  removal whose target Kore can't read (`$(…)`, an unset variable, `xargs`), and an Always rule
+  wider than the one line stay yours. An Always rule kept in a folder marks every Claude chat
+  there.
 - Arsenal's Stop all, and its switch turned off, reach every box: a box chat with no tab on this
   Mac is turned off too, and a box not linked hears it once it links (even after it moved to
   KoreNet): then every chat there stops but one you turned on again on this Mac since, if Kore
@@ -40,9 +40,9 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   them back with their output. A device removed from the box (or paused) has its shells ended
   there at once.
 - Boards are for Mac windows for now: a box window's + menu says so.
-- A box removed and added again starts clean on this Mac: what this Mac kept for its chats
-  (reminders, openers, groups, Arsenal tiers, sync toggles) goes with it, and moves with it when
-  it moves to KoreNet. The box keeps its own chats' tiers.
+- A box removed and added again starts clean on this Mac, except a Stop all it's owed: what
+  this Mac kept for its chats (reminders, openers, groups, Arsenal tiers, sync toggles) goes with
+  it, and moves with it when it moves to KoreNet. The box keeps its own chats' tiers.
 - A box chat's Arsenal opens, wakes, forks, archives and puts back the box's own chats, and
   closes the box's windows (Device), on the box itself, with or without a Mac linked: "Kore isn't
   connected" no longer stops a box chat reopening one from its History. Each call is judged by
