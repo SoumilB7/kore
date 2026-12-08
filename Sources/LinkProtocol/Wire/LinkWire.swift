@@ -993,3 +993,14 @@ package enum ResultCode: String, LenientEnum {
     case staleGen = "stale.gen"
     case unknown
 }
+
+extension LinkExtras {
+    /// The CLIs' state as a short hash (SHA-256 of their sorted-keys JSON, 16 bytes in hex): the
+    /// same CLIs, models and usage hash the same on any build that sends the same fields.
+    package static func hash(_ clis: [CLIState]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let bytes = (try? encoder.encode(clis)) ?? Data()
+        return SHA256.hash(data: bytes).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+}

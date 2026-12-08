@@ -1075,6 +1075,8 @@ final class NetLinkWire: LinkWire {
     private let cue = DrainCue()
     /// The session's `bye` when this side ends it (the link's own reason).
     var reason = "quit"
+    /// 0.3.13: the CLIs' hash the client's hello said it holds.
+    var clisHash: String? { session.hello?.clisHash }
 
     init(_ session: NetSession) { self.session = session }
 

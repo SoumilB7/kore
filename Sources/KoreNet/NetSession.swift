@@ -129,6 +129,8 @@ package final class NetSession {
         /// This device's own Tailscale user (its Status): a server pinned over SSH takes its first
         /// node key only from a WhoIs of this user, after its proof.
         package var ownUser: Int64?
+        /// 0.3.13, a link: the box's CLIs' hash this side holds, said in the hello (`NetControl.Hello`).
+        package var clisHash: String?
         /// A box's claim, first contact: the server isn't in the book yet, so its challenge's
         /// device and identity key are only learned (`learned`); the hello goes with `enroll`, and
         /// the box answers `bye claim` (or `unknown`). Never a welcome: nothing is trusted here.
@@ -646,7 +648,7 @@ package final class NetSession {
         serverRecord = record
         control(.hello(.init(
             service: client.service, device: client.local.device, nonce: nonceC, sig: sig, credit: client.credit, ticket: client.resume?.ticket,
-            enroll: client.enroll)))
+            enroll: client.enroll, clisHash: client.clisHash)))
         // The welcome and the service's first messages may come in one read: past the challenge
         // the client reads whole frames (the server it dialled is the one its book pins, and the
         // welcome's proof decides within `clientWindow`). A learning client trusts nothing: it

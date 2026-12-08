@@ -55,6 +55,8 @@ final class LinkClient {
     /// once it's back. A client that never says is on screen.
     private(set) var onScreen = true
     private(set) var lookingAt: String?
+    /// 0.3.13: the hash of the CLIs the client said in its hello it holds (`Client.clisHash`).
+    private var clisHeld: String?
     private var missed = false
     /// Phase 18: a phone's raises on this session (over its binding B), made at its first ask.
     private var raises: LinkRaiseGate?
@@ -143,6 +145,7 @@ final class LinkClient {
         }
         if let device {
             proven = true
+            clisHeld = (socket as? NetLinkWire)?.clisHash
             host.replace(self)
             HostJournal.audit("connect", ["device": device.id.uuidString.lowercased(), "name": device.name, "route": route.rawValue, "control": control?.rawValue])
             if let wire = socket as? NetLinkWire, wire.resumed, wire.awaitingCursors {
@@ -590,7 +593,7 @@ final class LinkClient {
     }
 
     private func hello(_ message: LinkMessage) {
-        guard case .hello(let proto, _, let proof, _, let name) = message else { return end(.invalid) }
+        guard case .hello(let proto, let client, let proof, _, let name) = message else { return end(.invalid) }
         guard proto.major == LinkProto.major else {
             HostJournal.note("refused", ["grant": name, "reason": "link \(proto.major).\(proto.minor)"])
             return end(.version)
@@ -602,6 +605,7 @@ final class LinkClient {
             return end(.auth)
         }
         self.grant = grant
+        clisHeld = client.clisHash
         // An upgraded grant's device must still be allowed.
         guard current() != nil else { return }
         // The newest proven connection of a device (or grant) wins: the older one (a link that
@@ -637,7 +641,12 @@ final class LinkClient {
         // they carry no account.
         let carried = host.linkClis
         let clis = control >= .act && !carried.isEmpty ? carried : nil
-        send(.snapshot(rev: rev, windows: host.windows, chats: host.chats.map { HostMeta.meta($0, raise: full) }, extras: LinkExtras(clis: clis, ghSignedIn: host.ghSignedIn)))
+        // The CLIs the client already holds (its hello said their hash) aren't sent again on a
+        // reconnect (a flaky network has many). An older client, or a phone, gets them all.
+        let hash = clis.map(LinkExtras.hash)
+        let held = hash != nil && hash == clisHeld
+        send(.snapshot(rev: rev, windows: host.windows, chats: host.chats.map { HostMeta.meta($0, raise: full) },
+                       extras: LinkExtras(clis: held ? nil : clis, ghSignedIn: host.ghSignedIn, clisHash: hash)))
         send(host.attention.ledger.state(after: attentionAfter()))
         if control == .full, let node = host.netNode(enrolled: deviceId) { sendRaw(StreamWire.encode(node)) }
     }

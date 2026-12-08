@@ -657,10 +657,14 @@ package struct LinkExtras: Sendable, Equatable {
     package var clis: [CLIState]?
     /// 1.4 (a box): whether `gh` is signed in to github.com there.
     package var ghSignedIn: Bool?
-    package init(mac: MacState? = nil, clis: [CLIState]? = nil, ghSignedIn: Bool? = nil) {
+    /// 0.3.13 (a box): `hash(clis)` of the CLIs it has now, with them or, in a hello's snapshot, in
+    /// their place when the client said it holds the same (`Client.clisHash`): it keeps its own.
+    package var clisHash: String?
+    package init(mac: MacState? = nil, clis: [CLIState]? = nil, ghSignedIn: Bool? = nil, clisHash: String? = nil) {
         self.mac = mac
         self.clis = clis
         self.ghSignedIn = ghSignedIn
+        self.clisHash = clisHash
     }
 }
 

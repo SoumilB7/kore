@@ -218,6 +218,13 @@ struct SyncRsyncTimeoutTests {
         #expect(argv.contains("--rsync-path=rsync --timeout=120"))
     }
 
+    /// 0.3.13: a round is compressed. openrsync asks the box for `rsync --server … -z …`, which
+    /// its pipe has taken since 0.3.10 (`PipeArgvTests`).
+    @Test func aRoundIsCompressed() {
+        #expect(HostSync.rsyncArguments(box, low: false).contains("-z"))
+        #expect(HostSync.rsyncArguments(box, low: true).contains("-z"))
+    }
+
     @Test func otherRsyncsKeepTheirOptions() {
         #expect(!box.rsyncOptions(false).contains { $0.hasPrefix("--rsync-path") })
         #expect(!box.rsyncOptions(true).contains { $0.hasPrefix("--rsync-path") })

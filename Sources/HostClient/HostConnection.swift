@@ -95,6 +95,9 @@ package final class HostConnection {
     @ObservationIgnored package private(set) lazy var accounts = BoxAccounts(connection: self)
     @ObservationIgnored package private(set) var chats: [String: ChatMeta] = [:]
     @ObservationIgnored package private(set) var clis: [CLIState] = []
+    /// 0.3.13: the box's hash of `clis` (`LinkExtras.clisHash`), said at each dial so an unchanged
+    /// list isn't sent again; nil (from an older box, or none yet) and the box sends it whole.
+    @ObservationIgnored package private(set) var clisHash: String?
     @ObservationIgnored package private(set) var providers: [ProviderInfo] = []
     /// The welcome's: what the box offers this grant (1.5's "stream" with full control), and the
     /// grant's control.
@@ -1103,7 +1106,7 @@ package final class HostConnection {
     private func handle(_ message: LinkMessage, raw: Data) {
         switch message {
         case .challenge:
-            transport?.send(HostWire.hello(build: HostLog.build))
+            transport?.send(HostWire.hello(build: HostLog.build, clisHash: clisHash))
         case .welcome(let welcome):
             hostOlder = HostWire.older(welcome)
             hostVersion = welcome.host.koreVersion
@@ -1156,7 +1159,11 @@ package final class HostConnection {
             self.windows = windows
             let old = self.chats
             self.chats = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
-            if let clis = extras?.clis { self.clis = clis }
+            // CLIs left out with the hash this side holds are the ones it has (`clisHash`).
+            if let clis = extras?.clis {
+                self.clis = clis
+                clisHash = extras?.clisHash
+            }
             becameReady()
             // Keep boxes updated: the box hears the setting, and is asked when it's behind and idle.
             if let box = BoxUpdates.Box(self) { BoxUpdates.shared.linkedUp(box) }
@@ -1171,6 +1178,7 @@ package final class HostConnection {
             saveSoon()
         case .delta(_, let windows, let chats, let removed, let extras):
             if let windows { self.windows = windows }
+            if extras?.clis != nil { clisHash = extras?.clisHash }
             if let clis = extras?.clis, clis != self.clis {
                 self.clis = clis
                 // The box's model lists changed: open chats' pickers take them.

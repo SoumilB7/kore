@@ -1162,9 +1162,11 @@ package final class HostSync {
     }
 
     /// A round's rsync options: a stalled link ends on both sides (`--timeout` here, and on the
-    /// box through `--rsync-path`) rather than hanging the sync for good.
+    /// box through `--rsync-path`) rather than hanging the sync for good. Compressed (`-z`, 0.3.13:
+    /// a flaky, slow network): macOS's openrsync deflates what it sends and reads (a JSON file went
+    /// over as 1/125 of its size), and the box's pipe has always allowed `-z`.
     package static func rsyncArguments(_ box: SyncBox, low: Bool) -> [String] {
-        ["-a", "--timeout=\(rsyncTimeout)"] + box.rsyncOptions(low, remoteTimeout: boxRsyncTimeout)
+        ["-a", "-z", "--timeout=\(rsyncTimeout)"] + box.rsyncOptions(low, remoteTimeout: boxRsyncTimeout)
     }
 
     /// Seconds without I/O before the Mac's rsync gives up, and the box's.

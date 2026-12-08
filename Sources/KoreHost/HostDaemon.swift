@@ -660,8 +660,9 @@ package final class HostDaemon {
     /// them in its snapshot when it's back.
     private func pushClis() {
         let carried = linkClis
+        let hash = LinkExtras.hash(carried)
         for connection in connections where connection.proven && (connection.control ?? .watch) >= .act && connection.takesPushes() {
-            connection.send(.delta(rev: connection.nextRev(), windows: nil, chats: nil, removed: nil, extras: LinkExtras(clis: carried)))
+            connection.send(.delta(rev: connection.nextRev(), windows: nil, chats: nil, removed: nil, extras: LinkExtras(clis: carried, clisHash: hash)))
         }
     }
 

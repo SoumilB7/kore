@@ -67,8 +67,9 @@ package enum HostWire {
 
     // MARK: Out
 
-    package static func hello(build: String) -> Data {
-        encode(.hello(proto: proto, client: .init(name: "Kore", build: build), proof: "", commands: nil))
+    /// `clisHash`: the box's CLIs this Mac holds (0.3.13), so an unchanged list isn't sent again.
+    package static func hello(build: String, clisHash: String? = nil) -> Data {
+        encode(.hello(proto: proto, client: .init(name: "Kore", build: build, clisHash: clisHash), proof: "", commands: nil))
     }
 
     package static func command(id: String, _ command: LinkCommand) -> Data { encode(.cmd(id: id, command)) }

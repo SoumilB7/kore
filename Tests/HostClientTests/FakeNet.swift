@@ -155,6 +155,15 @@ final class FakeNetBox: @unchecked Sendable {
     /// 0.3.12: the code `kore-host join` printed; a claim takes only with it (nil: an older box,
     /// which ignores it).
     var joinCode: String?
+    /// 0.3.13: the CLIs its snapshot carries (nil: none), left out as kore-host leaves them when
+    /// the Mac's hello holds their hash. `hashesClis` false: a box from before, which sends them
+    /// whole every time with no hash.
+    var clis: [CLIState]?
+    var hashesClis = true
+    private var snapshots: [(bytes: Int, heard: String?)] = []
+    /// Each session's snapshot frame size, and the CLIs' hash its hello said it held.
+    var snapshotBytes: [Int] { lock.withLock { snapshots.map(\.bytes) } }
+    var heardClisHashes: [String?] { lock.withLock { snapshots.map(\.heard) } }
 
     final class Session {
         let session: NetSession
@@ -248,7 +257,13 @@ final class FakeNetBox: @unchecked Sendable {
                 "t": "welcome", "proto": ["major": 1, "minor": minor], "epoch": "e1", "host": ["name": "box-1", "koreVersion": "1", "kind": "box"],
                 "providers": [], "policy": ["sendMaxLevel": 4, "control": "full"], "caps": caps,
             ])
-            send(index, LinkMessage.snapshot(rev: 1, windows: [], chats: [], extras: nil))
+            let hash = hashesClis ? clis.map(LinkExtras.hash) : nil
+            let heard = s.session.hello?.clisHash
+            let held = hash != nil && heard == hash
+            let extras = clis.map { LinkExtras(clis: held ? nil : $0, clisHash: hash) }
+            let snapshot = (try? LinkMessage.snapshot(rev: 1, windows: [], chats: [], extras: extras).encoded()) ?? Data()
+            lock.withLock { snapshots.append((snapshot.count, heard)) }
+            send(index, data: snapshot)
         }
         if case .closed = s.session.state {
             s.source?.cancel()
