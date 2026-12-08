@@ -18,7 +18,9 @@ struct ResourceGuardAppTests {
 
     /// Ticks every 2 s of made-up time until `until` or `stop`. A stop's end runs off the main
     /// actor (`Task.detached`), long done by a real tick 2 s later; made-up ticks come at once, so
-    /// each waits for the stop before it to land (a pool thread late under load made a second).
+    /// each waits for the stop before it to land (a pool thread late under load made a second):
+    /// for as long as it takes, the cap only against a stop that never lands (it took over 10 s
+    /// at load 92).
     @discardableResult
     func run(_ app: ResourceGuardApp, _ system: MadeUpGuardSystem, seconds: Double = 240) -> [GuardAction] {
         var actions: [GuardAction] = []
@@ -27,7 +29,7 @@ struct ResourceGuardAppTests {
             let now = app.decide(system.reading(at: at), processes: system.processes())
             actions += now
             guard !app.reportOnly, now.contains(where: { if case .stop = $0 { true } else { false } }) else { continue }
-            let deadline = Date().addingTimeInterval(10)
+            let deadline = Date().addingTimeInterval(120)
             while system.ended.count == ended, Date() < deadline { usleep(1000) }
         }
         return actions

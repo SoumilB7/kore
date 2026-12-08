@@ -136,13 +136,16 @@ struct ChildShutdownTests {
 
     /// Its grace is the clock's, however long each pass takes (it counted passes once: 50 of them,
     /// each a `ps` per child, ran far past 5 s with many chats open). A `ps` made slow stands in
-    /// for many children: a 1 s grace counted in passes is 10 of them, about 10 s.
+    /// for many children: a 1 s grace counted in passes is 10 of them, 33 `ps` calls; by the
+    /// clock it's a pass or two (each pass is 0.9 s at least). Counted in `ps` calls, not seconds:
+    /// a loaded Mac only makes each pass slower, so fewer, never more.
     @Test func theGraceIsTimeNotPasses() async throws {
         let tools = FileManager.default.temporaryDirectory.appendingPathComponent("slow-ps-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tools) }
         let ps = tools.appendingPathComponent("ps")
-        try "#!/bin/sh\n/bin/sleep 0.3\nexec /bin/ps \"$@\"\n".write(to: ps, atomically: true, encoding: .utf8)
+        let calls = tools.appendingPathComponent("calls")
+        try "#!/bin/sh\necho . >> '\(calls.path)'\n/bin/sleep 0.3\nexec /bin/ps \"$@\"\n".write(to: ps, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ps.path)
         let children = try (0..<3).map { _ in try spawn(Self.stubborn) }
         defer { for (child, tool) in children { kill(child.processIdentifier, SIGKILL); kill(tool, SIGKILL) } }
@@ -162,7 +165,10 @@ struct ChildShutdownTests {
             #expect(await gone(tool, within: .seconds(20)))
         }
         let took = ContinuousClock.now - began
-        #expect(took < .seconds(7), "took \(took)")
+        // Told of three (3 calls), then a look at each per pass: the first pass, and at most two
+        // more inside a 1 s grace (passes counted would be 10).
+        let looked = (try? String(contentsOf: calls, encoding: .utf8))?.count { $0 == "." } ?? 0
+        #expect(looked >= 6 && looked <= 12, "ps called \(looked) times")
         #expect(took > .seconds(1), "took \(took): ended before its grace")
     }
 

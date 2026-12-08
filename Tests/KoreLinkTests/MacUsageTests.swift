@@ -75,7 +75,9 @@ struct MacUsageTests {
 
     /// A week's ledger as big as a busy Mac's (226k lines, 61 MB on 2026-12-03, when appending to it
     /// stalled main for minutes): main only queues each request, every append is one line in place,
-    /// and a page costs a search and one page, however far into the week it starts.
+    /// and a page costs a search and one page, however far into the week it starts. Measured as
+    /// the work itself (main's own CPU, the file as it grows, the lines a page looks at), never the
+    /// wall clock, which other suites' work stretches.
     @Test func aLargeLedgerNeverHoldsMainAndStaysBounded() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mac-usage-big-\(UUID().uuidString.prefix(8))", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -92,24 +94,28 @@ struct MacUsageTests {
         let ledger = ledger(dir)
 
         // Main queues: a thousand requests while the file is still being read cost main next to nothing.
-        let clock = ContinuousClock()
-        let queued = clock.measure {
-            for i in 0..<1000 { ledger.request(session: "s1", provider: "claude", request("new\(i)", account: acct)) }
-        }
-        #expect(queued < .milliseconds(200), "queueing took \(queued)")
+        let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        for i in 0..<1000 { ledger.request(session: "s1", provider: "claude", request("new\(i)", account: acct)) }
+        let queued = Duration.nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started))
+        #expect(queued < .milliseconds(200), "queueing took \(queued) of main's CPU")
         await ledger.settle()
 
-        // In place: a thousand more appends to the loaded week take well under a second (copying
-        // the week each time, as before, took minutes).
-        let appended = await clock.measure {
-            for i in 1000..<2000 { ledger.request(session: "s1", provider: "claude", request("new\(i)", account: acct)) }
-            await ledger.settle()
-        }
-        #expect(appended < .seconds(1), "appending took \(appended)")
+        // In place: a thousand more appends each add their own line to the same file, what was
+        // there untouched (copying the week each time, as before, wrote it anew and took minutes).
+        let before = try Data(contentsOf: file)
+        let inode = try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int
+        for i in 1000..<2000 { ledger.request(session: "s1", provider: "claude", request("new\(i)", account: acct)) }
+        await ledger.settle()
+        let after = try Data(contentsOf: file)
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? Int == inode)
+        #expect(after.prefix(before.count) == before)
+        let added = after.dropFirst(before.count).split(separator: 0x0A)
+        #expect(added.count == 1000 && added.allSatisfy { String(decoding: $0, as: UTF8.self).contains(#""id":"new1"#) })
 
-        // A page near the end of the week is found, not walked to; the first and last pages agree.
-        let late = await clock.measure { _ = await ledger.since(count + 1500, id: "late", plan: false) }
-        #expect(late < .milliseconds(50), "a late page took \(late)")
+        // A page near the end of the week is found, not walked to: a search and one page of lines
+        // (walking the week would look at all 122k); the first and last pages agree.
+        _ = await ledger.since(count + 1500, id: "late", plan: false)
+        #expect(ledger.lastPageSteps <= 40 + MacUsageLedger.pageMax, "a late page looked at \(ledger.lastPageSteps) lines")
         let tail = await ledger.since(count + 1500, id: "tail", plan: false)
         #expect(tail.lines.map(\.id) == (1500..<2000).map { "new\($0)" } && !tail.more && tail.cursor == count + 2000)
         let first = await ledger.since(nil, id: "first", plan: false)

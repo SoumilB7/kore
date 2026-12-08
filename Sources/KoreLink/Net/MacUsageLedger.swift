@@ -50,6 +50,11 @@ package final class MacUsageLedger: @unchecked Sendable {
     private var loaded = false
     private var ids: Set<String> = []
     private var knownCache: (at: Date, value: KoreSessions.Known)?
+    private var _lastPageSteps = 0
+
+    /// What the last page looked at: its search's steps and the lines it walked. A page is found,
+    /// not walked to (tests count it, as a loaded Mac's clock can't say).
+    package var lastPageSteps: Int { queue.sync { _lastPageSteps } }
 
     package init(url: URL) {
         self.url = url
@@ -109,7 +114,10 @@ package final class MacUsageLedger: @unchecked Sendable {
         let from = cursor ?? 0
         var low = 0
         var high = lines.count
+        var steps = 0
+        defer { _lastPageSteps = steps }
         while low < high {
+            steps += 1
             let mid = (low + high) / 2
             if lines[mid].n > from { high = mid } else { low = mid + 1 }
         }
@@ -122,6 +130,7 @@ package final class MacUsageLedger: @unchecked Sendable {
         while index < lines.endIndex {
             let line = lines[index]
             index += 1
+            steps += 1
             guard !old(line, at: time) else { continue }
             guard plan || !line.isPlan else {
                 last = line.n
