@@ -254,15 +254,21 @@ extension Chat {
 
     /// Why an agent can't allow a card's command, once or always (Edge Cases FC1-1, 2026-12-08):
     /// it removes the working folder or one above it, a home folder or a system path
-    /// (`KoreAlwaysRule.critical`), or the card doesn't say its command (an older box's) so Kore
-    /// can't check it. On every card, an Auto ask or a plain one, here and on a box alike.
+    /// (`KoreAlwaysRule.critical`), it removes something Kore can't tell (`unseenRemoval`: a
+    /// command's output, backticks, an unknown variable, a glob above the folder; N1), or the card
+    /// doesn't say its command (an older box's) so Kore can't check it. On every card, an Auto ask or a plain one, here and on a box alike.
     static func commandRefusal(_ card: Approval, folder: String) -> ArsenalRefusal? {
         guard isCommand(card) else { return nil }
         guard let command = card.command, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .init("Only you allow this: the card doesn't say its command, so Kore can't check it.")
         }
-        guard KoreAlwaysRule.critical(command, cwd: card.cwd ?? folder) else { return nil }
-        return .init("Only you allow this: it removes the working folder or one above it, a home folder or a system path.")
+        let cwd = card.cwd ?? folder
+        if KoreAlwaysRule.critical(command, cwd: cwd) {
+            return .init("Only you allow this: it removes the working folder or one above it, a home folder or a system path.")
+        }
+        // Kore can't tell what it removes, so it can't rule out the above (Edge Cases N1).
+        guard KoreAlwaysRule.unseenRemoval(command, cwd: cwd) else { return nil }
+        return .init("Only you allow this: Kore can't tell what it removes.")
     }
 
     /// The rule an agent's Always allow keeps on a command card, when it is the one line and no

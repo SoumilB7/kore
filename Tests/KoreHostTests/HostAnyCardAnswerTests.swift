@@ -107,6 +107,14 @@ extension HostArsenalTests {
             (card("k3", "sudo rm -rf /usr", auto: true), true, "removes the working folder"),
             (card("k4", nil), true, "doesn't say its command"),
             (card("k5", "git push origin main", rule: "git push *"), false, "wider than this one line"),
+            // What it removes Kore can't tell (Edge Cases N1).
+            (card("u1", "rm -rf $(echo ~)"), true, "Only you allow this"),
+            (card("u2", "rm -rf `pwd`/.."), true, "can't tell what it removes"),
+            (card("u3", "rm -rf $X", rule: "rm -rf $X"), false, "can't tell what it removes"),
+            (card("u4", "rm -rf \"${UNSET_THING}\"/build"), true, "can't tell what it removes"),
+            (card("u5", "rm -f ~/Documents/old/*", auto: true), true, "can't tell what it removes"),
+            (card("u6", "ls | xargs rm -rf"), true, "can't tell what it removes"),
+            (card("u7", "find $(pwd)/.. -delete"), true, "can't tell what it removes"),
         ]
         for kind in cards { theirs.approvals.apply(.approvalRequested(kind.card)) }
         rig.host.arsenalSaid("device", until: Int64((Date().timeIntervalSince1970 + 3600) * 1000), hc)
@@ -121,6 +129,12 @@ extension HostArsenalTests {
             #expect(!said.ok && said.text.contains(kind.said), "\(cli) \(kind.card.id): \(said.text)")
         }
         #expect(theirs.approvals.pending.count == cards.count && target.record.alwaysAllowed != true)
+        // Removals Kore can tell, inside the folder: the agent's.
+        theirs.approvals.apply(.approvalRequested(card("ok1", "rm -rf build/*")))
+        theirs.approvals.apply(.approvalRequested(card("ok2", "X=build; rm -rf $X")))
+        let ok1 = await ask("kore_answer", me, socket: socket, ["chat": short, "card": "ok1", "allow": true])
+        let ok2 = await ask("kore_answer", me, socket: socket, ["chat": short, "card": "ok2", "allow": true])
+        #expect(ok1.ok && ok2.ok, "\(cli): \(ok1.text) \(ok2.text)")
     }
 
     /// An agent's Always allow on a box Claude chat marks every Claude chat in its folder there,

@@ -114,6 +114,10 @@ package enum KoreAskList {
         let segment: String
         let why: String?
         let critical: Bool
+        /// A removal whose targets Kore can't tell (`unseen`): a command's output, backticks, a
+        /// variable it can't read, a glob outside the working folder or a temp folder, or what
+        /// `xargs` feeds it. Kore can't say it isn't critical.
+        var unseen = false
     }
 
     /// Each simple command of `command` judged in order, with the variables and `cd`s before it.
@@ -136,28 +140,32 @@ package enum KoreAskList {
                 let target = simple.arguments.first { !$0.hasPrefix("-") } ?? "~"
                 here = target == "-" ? nil : resolve(target, known: known, here: here).flatMap { $0.hasPrefix("/") ? $0 : nil }
             }
-            let (why, critical) = judge(simple, known: known, here: here, cwd: cwd, depth: depth)
-            out.append(Judged(segment: part.text, why: why, critical: critical))
+            let (why, critical, unseen) = judge(simple, known: known, here: here, cwd: cwd, depth: depth)
+            out.append(Judged(segment: part.text, why: why, critical: critical, unseen: unseen))
         }
         return out
     }
 
-    /// Why one simple command asks, and whether it is critical.
-    static func judge(_ c: Simple?, known: [String: String], here: String?, cwd: String?, depth: Int) -> (String?, Bool) {
-        guard let c else { return (nil, false) }
+    /// Why one simple command asks, whether it is critical, and whether it removes what Kore can't
+    /// tell (`Judged.unseen`).
+    static func judge(_ c: Simple?, known: [String: String], here: String?, cwd: String?, depth: Int) -> (String?, Bool, Bool) {
+        guard let c else { return (nil, false, false) }
         var why: String? = c.sudo ? "sudo" : nil
         var critical = false
+        var unseen = false
         switch c.program {
         case "rm", "rmdir", "unlink":
             let (flags, targets) = removalArguments(c.arguments)
             let isForced = forced(flags)
             why = why ?? removal(targets, forced: isForced, known: known, here: here)
+            unseen = c.fed || targets.isEmpty || self.unseen(targets, known: known, here: here)
             if isForced { critical = targets.contains { criticalTarget($0, known: known, here: here, cwd: cwd) } }
         case "find":
             let found = findRemoval(c.arguments)
             if found.sudo { why = why ?? "sudo" }
             if found.removes {
                 why = why ?? removal(found.paths, forced: true, known: known, here: here)
+                unseen = c.fed || self.unseen(found.paths, known: known, here: here)
                 // What a test picks inside the folder goes, not the folder.
                 if !found.filtered { critical = found.paths.contains { criticalTarget($0, known: known, here: here, cwd: cwd) } }
             }
@@ -172,8 +180,9 @@ package enum KoreAskList {
             let found = judged(script, cwd: cwd, here: here, known: &inner, depth: depth + 1)
             why = why ?? (pipesDownloadToShell(script) ? downloadReason : found.lazy.compactMap(\.why).first)
             critical = found.contains { $0.critical }
+            unseen = found.contains { $0.unseen }
         }
-        return (why, critical)
+        return (why, critical, unseen)
     }
 
     /// The script `sh -c '…'`, `su -c '…'` or `eval …` runs.
@@ -207,6 +216,8 @@ package enum KoreAskList {
         let program: String
         let arguments: [String]
         let sudo: Bool
+        /// Run by `xargs`: arguments it reads too, which the line doesn't show.
+        var fed = false
     }
 
     static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "mksh", "ash"]
@@ -220,6 +231,7 @@ package enum KoreAskList {
     static func simple(_ segment: String) -> Simple? {
         var w = words(segment)[...]
         var sudo = false
+        var fed = false
         while let first = w.first {
             if isAssignment(first) || keywords.contains(first) { w = w.dropFirst(); continue }
             let base = basename(first)
@@ -266,6 +278,7 @@ package enum KoreAskList {
                     if base == "exec" && flag == "-a" { w = w.dropFirst() }
                 }
             case "xargs":
+                fed = true
                 w = w.dropFirst()
                 while let flag = w.first, flag.hasPrefix("-") {
                     w = w.dropFirst()
@@ -273,7 +286,7 @@ package enum KoreAskList {
                     if ["-I", "-L", "-n", "-P", "-s", "-E", "-d", "-a", "-R", "-S", "-J"].contains(flag) { w = w.dropFirst() }
                 }
             default:
-                return Simple(path: first, program: base, arguments: withoutRedirects(Array(w.dropFirst())), sudo: sudo)
+                return Simple(path: first, program: base, arguments: withoutRedirects(Array(w.dropFirst())), sudo: sudo, fed: fed)
             }
         }
         return nil
@@ -861,6 +874,15 @@ package enum KoreAskList {
             if isGlob(path), !insideHereOrTemp(path, here: here, known: known) { return unseenReason }
         }
         return nil
+    }
+
+    /// Removal targets Kore can't tell: one it can't resolve (a command's output, backticks, a
+    /// variable it can't read), or a glob outside the working folder or a temp folder.
+    static func unseen(_ targets: [String], known: [String: String], here: String?) -> Bool {
+        targets.contains { written in
+            guard let path = resolve(written, known: known, here: here) else { return true }
+            return isGlob(path) && !insideHereOrTemp(path, here: here, known: known)
+        }
     }
 
     static func isGlob(_ path: String) -> Bool { path.contains { "*?[".contains($0) } }

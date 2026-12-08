@@ -161,6 +161,15 @@ package enum KoreAlwaysRule {
         KoreAskList.judged(command, cwd: cwd, environment: environment).contains { $0.critical }
     }
 
+    /// A removal whose targets Kore can't tell (`rm -rf $(…)`, backticks, `$X` it can't read, a
+    /// glob outside the working folder, what `xargs` feeds it): `critical` can't rule it out, so
+    /// an agent never allows it (Edge Cases N1, 2026-12-08); the person can.
+    package static func unseenRemoval(
+        _ command: String, cwd: String?, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        KoreAskList.judged(command, cwd: cwd, environment: environment).contains { $0.unseen }
+    }
+
     // MARK: Rules
 
     /// A `Bash(…)` rule's content covers one command: `*` matches anything, a trailing ` *` (or the

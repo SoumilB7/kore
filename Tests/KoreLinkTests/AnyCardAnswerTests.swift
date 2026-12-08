@@ -137,6 +137,14 @@ extension AgentChannelTests {
                 (card("k4", "rm -rf /etc", rule: "rm -rf /etc", auto: true), false, "removes the working folder"),
                 (card("k5", nil), true, "doesn't say its command"),
                 (card("k6", "git push origin main", rule: "git push *"), false, "wider than this one line"),
+                // What it removes Kore can't tell, so it can't rule a critical removal out (Edge Cases N1).
+                (card("u1", "rm -rf $(echo ~)"), true, "Only you allow this"),
+                (card("u2", "rm -rf `pwd`/.."), true, "can't tell what it removes"),
+                (card("u3", "rm -rf $X", rule: "rm -rf $X"), false, "can't tell what it removes"),
+                (card("u4", "rm -rf \"${UNSET_THING}\"/build"), true, "can't tell what it removes"),
+                (card("u5", "rm -f ~/Documents/old/*", auto: true), true, "can't tell what it removes"),
+                (card("u6", "ls | xargs rm -rf"), true, "can't tell what it removes"),
+                (card("u7", "find $(pwd)/.. -delete"), true, "can't tell what it removes"),
             ]
             for place in Place.allCases {
                 let rig = try Rig(cli)
@@ -167,6 +175,12 @@ extension AgentChannelTests {
                 #expect(target.approvals.pending.count == cards.count && !target.alwaysAllowed, "\(cli) \(place.rawValue)")
                 // Deny stays anyone's.
                 #expect(await rig.said(caller, "kore_answer", ["chat": short, "card": "k1", "deny": true]).ok)
+                // Removals Kore can tell, inside the folder: the agent's.
+                for (id, line) in [("ok1", "rm -rf build/*"), ("ok2", "X=build; rm -rf $X"), ("ok3", "rm -rf \"$HOME/project/build\"")] {
+                    target.approvals.apply(.approvalRequested(card(id, line)))
+                    let said = await rig.said(caller, "kore_answer", ["chat": short, "card": id, "allow": true])
+                    #expect(said.ok, "\(cli) \(place.rawValue) \(line): \(said.text)")
+                }
             }
         }
 
