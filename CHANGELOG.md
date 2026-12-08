@@ -26,7 +26,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions and a
   command removing a home folder or a system path stay yours.
 - Arsenal's Stop all, and its switch turned off, reach every box: a box chat with no tab on this
-  Mac is turned off too, and a box not linked hears it once it links.
+  Mac is turned off too, and a box not linked hears it once it links: then every chat there
+  stops but one you turned on again on this Mac since.
 - A box chat closed or archived on the box (or from a phone, or another Mac) closes its tab on
   this Mac too.
 - A box's shells run on when Kore quits; opening the terminal in that box window again brings
@@ -88,8 +89,12 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ### Fixed
 - A phone's reopen of a box chat last run at Full access starts it at Auto, and a phone's close
   never loses a draft, a card or waiting messages, forced or not.
-- `kore-host devices allow` and the other device changes are refused from inside a Kore chat's
-  shell on the box: only your own SSH or console changes devices.
+- `kore-host devices allow` and the other device changes are refused from a Kore chat's own
+  commands on the box, and whenever kore-host can't tell or doesn't answer. It isn't a wall: a
+  chat with Full access can still reach your files another way.
+- A device removed on the box itself (`kore-host devices remove`, say a lost phone while the Mac
+  is away) stays removed when your Mac links again, until you allow it again on the Mac; Devices
+  on the Mac says "removed on <box>".
 - A box chat opened again keeps its place among the open tabs after kore-host restarts.
 - Add device stops searching once the phone has joined, and closes by itself.
 - kore-host no longer keeps every byte it passes during a copy: a 7.5 GB copy grew it to 1.5 GB

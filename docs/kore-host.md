@@ -461,9 +461,17 @@ the chat's record on the box, with the same rules and limits as on the Mac.
   one naming a chat nothing on the box matches says no chat matches; a reminder says it needs Kore
   on the Mac for now.
 - At Device a box chat sees every chat on the box.
-- `kore-host devices allow|remove|rekey|forget-approval` are refused from inside a Kore chat's
-  process (its `KORE_CHAT`, or the running box's word on its ancestry), and journaled: devices
-  change only from your own shell or the console.
+- `kore-host devices allow|remove|rekey|forget-approval` are refused from a Kore chat's own
+  commands (its `KORE_CHAT`, the running box's word on its ancestry, or a process still in
+  kore-host's systemd service, detached or not), from a process the box can't trace, and when
+  the running box doesn't answer; each is journaled. It stops a chat's CLI from running them, not
+  a chat set on getting round it (moved out with `systemd-run`, `ssh localhost`, or the files
+  edited directly): a chat with Full access acts as you.
+- A device removed on the box (`kore-host devices remove`, or a phone's removal of a lost Mac) is
+  kept out (`devices/revoked.json`): an owner Mac that still holds it doesn't bring it back with
+  its next push; the box names it in its answer, and Devices on the Mac says "removed on <box> ·
+  remove it here too". An Allow on that Mac after the removal brings it back; once the Mac
+  removed it too, the box forgets it.
 
 ## Services
 

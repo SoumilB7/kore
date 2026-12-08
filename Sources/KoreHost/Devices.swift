@@ -308,7 +308,7 @@ package struct DeviceStore: Sendable {
     package func revokeMac(_ mac: UUID, by phone: DeviceRecord) throws -> DeviceRecord {
         guard phone.kind == .phone, !phone.isPaused, phone.raiseKey != nil else { throw StoreError.noSuch("a phone") }
         guard let record = try book.record(mac), record.kind == .mac else { throw StoreError.noSuch(mac.uuidString.lowercased()) }
-        try book.update { devices in devices.removeAll { $0.id == mac || ($0.issuedBy == mac && $0.id != phone.id) } }
+        try book.remove(mac, keeping: phone.id)
         return record
     }
 

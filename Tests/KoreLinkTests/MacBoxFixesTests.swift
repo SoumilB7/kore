@@ -84,11 +84,11 @@ struct MacBoxFixesTests {
     @MainActor final class FakeStop: BoxStopLink {
         var answers: [Bool]
         var asked = 0
-        var since: [Int64?] = []
+        var spare: [[String]] = []
         init(_ answers: [Bool]) { self.answers = answers }
-        func stopArsenal(since: Int64?) async -> Bool {
+        func stopArsenal(spare: [String]) async -> Bool {
             asked += 1
-            self.since.append(since)
+            self.spare.append(spare)
             return answers.isEmpty ? true : answers.removeFirst()
         }
     }
@@ -110,6 +110,12 @@ struct MacBoxFixesTests {
         let again = BoxStops()
         again.defaults = defaults
         #expect(again.owed == ["lost", "away"])
+        // Turned on here while away (after the Stop all): spared; one turned off again isn't, nor
+        // one at a box owed nothing (FC2-2: no clocks).
+        again.raised("away", chat: "c1", on: true)
+        again.raised("away", chat: "c2", on: true)
+        again.raised("away", chat: "c2", on: false)
+        again.raised("here", chat: "c3", on: true)
         let away = FakeStop([true])
         again.linkedUp("away", away)
         again.linkedUp("lost", lost)
@@ -117,8 +123,14 @@ struct MacBoxFixesTests {
         again.linkedUp("here", here)
         try await Task.sleep(for: .milliseconds(50))
         #expect(here.asked == 1 && away.asked == 1 && lost.asked == 2)
-        // Each carries when it was given, the same Stop all (T2), and none is owed after.
-        #expect(away.since.count == 1 && away.since[0] != nil && away.since == [lost.since.last ?? nil] && again.owedAt.isEmpty)
+        #expect(away.spare == [["c1"]] && lost.spare.last == [] && again.raisedAway.isEmpty)
+        // A raise before a Stop all is stopped by it.
+        again.owed = ["away"]
+        again.raised("away", chat: "c4", on: true)
+        again.linked = { _ in nil }
+        again.boxes = { ["away"] }
+        again.stopAll()
+        #expect(again.raisedAway["away"] == nil)
     }
 
     /// T2: the Mac's Stop all, and its switch turned off, turn off Arsenal on a box chat this Mac

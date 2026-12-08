@@ -96,9 +96,6 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// 0.3.13: when it was opened again from History (seconds since 1970): its place among the
     /// open chats after a restart (T14).
     package var openedAt: Double?
-    /// 0.3.13: when its tier last changed (ms since 1970): a Stop all given before that leaves it
-    /// on (T2).
-    package var arsenalAt: Int64?
 }
 
 /// A chat frozen for a move (`chat.release` prepare): which move, the grant it goes to, and since
@@ -198,7 +195,6 @@ package final class HostChat {
         record.arsenalUntil = until
         record.arsenalRev = (record.arsenalRev ?? 0) + 1
         record.arsenalByBox = byBox ? true : nil
-        record.arsenalAt = Int64(Self.now().timeIntervalSince1970 * 1000)
         try? saveRecord()
         endArsenalOnTime()
     }

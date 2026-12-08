@@ -30,7 +30,11 @@ extension HostDaemon {
             for added in next.devices where !before.contains(where: { $0.id == added.id }) {
                 HostJournal.audit("allow", ["device": added.id.uuidString.lowercased(), "kind": added.kind.rawValue, "by": peer.device.uuidString.lowercased()])
             }
-            client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: set.id, ok: true, rev: next.rev)))
+            // What it still holds that was removed here (H1): kept out, and the Mac says so.
+            let held = (try? devices.book.revoked()) ?? []
+            let out = held.filter { gone in set.records.contains { gone.blocks($0) } }.map(\.wire)
+            for gone in out { HostJournal.audit("kept out", ["device": gone.id.uuidString.lowercased(), "by": peer.device.uuidString.lowercased()]) }
+            client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: set.id, ok: true, rev: next.rev, revoked: out.isEmpty ? nil : out)))
             endRevoked()
             dropRevokedBuild()
             // A device waiting here that the set allowed leaves the list: the owner Macs hear.

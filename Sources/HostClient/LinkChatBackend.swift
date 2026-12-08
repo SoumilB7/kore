@@ -817,6 +817,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 if let meta = connection.chats[chatId] { self.meta(meta) }
             } else if !connection.isOnline {
                 unsaid = .some(tier)
+                // A Stop all owed to that box (given before this) leaves it on.
+                BoxStops.shared.raised(connection.alias, chat: chatId, on: tier != nil)
             }
         }
     }

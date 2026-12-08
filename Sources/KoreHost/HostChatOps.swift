@@ -14,9 +14,10 @@ extension HostDaemon {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         let done = LinkMessage.Result(id: id, ok: true)
         if kind == .arsenalStopAll {
-            // One given before a chat's tier was set again (a Stop all owed to a box away, and a
-            // phone turned it back on meanwhile) leaves that chat on (T2).
-            let on = chats.filter { hc in hc.arsenal != nil && !(args.since.map { (hc.record.arsenalAt ?? 0) > $0 } ?? false) }
+            // One owed to a box away leaves on only the chats the Mac turned on again after it
+            // (T2); any other, turned on here meanwhile or not, stops (FC2-2: no clocks compared).
+            let spare = Set((args.spare ?? []).compactMap { chat($0)?.id })
+            let on = chats.filter { hc in hc.arsenal != nil && !spare.contains(hc.id) }
             for hc in on { arsenalSaid(nil, hc) }
             broadcast(chats: on)
             return done

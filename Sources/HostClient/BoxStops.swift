@@ -21,15 +21,17 @@ package final class BoxStops {
     package var linked: @MainActor (String) -> BoxStopLink? = { key in HostConnection.existing(key).flatMap { $0.isOnline ? $0 : nil } }
 
     static let owedKey = "arsenalStopOwed"
-    static let owedAtKey = "arsenalStopOwedAt"
 
-    /// When each owed Stop all was given (ms since 1970): the box leaves on a chat given its tier
-    /// since (T2).
-    package var owedAt: [String: Double] {
-        get { defaults?.dictionary(forKey: Self.owedAtKey) as? [String: Double] ?? [:] }
-        set {
-            if newValue.isEmpty { defaults?.removeObject(forKey: Self.owedAtKey) } else { defaults?.set(newValue, forKey: Self.owedAtKey) }
-        }
+    /// The box chats turned on again here after a Stop all their box is owed, by box: it leaves
+    /// them on (T2). Kept as long as the raise itself waits (`LinkChatBackend`'s, not across a
+    /// quit); no clock is compared (FC2-2).
+    package private(set) var raisedAway: [String: Set<String>] = [:]
+
+    /// A box chat's tier said here while its box is away: on, it's spared by the Stop all owed
+    /// there (made after it); off, it isn't.
+    package func raised(_ key: String, chat: String, on: Bool) {
+        guard owed.contains(key) else { return }
+        if on { raisedAway[key, default: []].insert(chat) } else { raisedAway[key]?.remove(chat) }
     }
 
     /// The boxes owed a Stop all.
@@ -45,10 +47,8 @@ package final class BoxStops {
         let all = boxes()
         guard !all.isEmpty else { return }
         owed.formUnion(all)
-        let now = (Date().timeIntervalSince1970 * 1000).rounded()
-        var at = owedAt
-        for key in all { at[key] = now }
-        owedAt = at
+        // Turned on before this Stop all: stopped by it too.
+        for key in all { raisedAway[key] = nil }
         HostLog.note("arsenal", "stop all", "\(all.count) boxes")
         for key in all { if let link = linked(key) { send(key, link) } }
     }
@@ -63,14 +63,14 @@ package final class BoxStops {
 
     private func send(_ key: String, _ link: BoxStopLink) {
         guard sending.insert(key).inserted else { return }
-        let since = owedAt[key].map { Int64($0) }
+        let spare = (raisedAway[key] ?? []).sorted()
         Task { @MainActor in
-            let done = await link.stopArsenal(since: since)
+            let done = await link.stopArsenal(spare: spare)
             sending.remove(key)
             // Answered (stopped, or a box that has nothing to stop): no longer owed.
             if done {
                 owed.remove(key)
-                owedAt[key] = nil
+                raisedAway[key] = nil
             }
             HostLog.note(key, "arsenal stop all", done ? "sent" : "owed")
         }
@@ -80,14 +80,14 @@ package final class BoxStops {
 /// What a Stop all needs of a box's link.
 @MainActor
 package protocol BoxStopLink: AnyObject {
-    /// Sends `arsenal.stopAll`, given at `since`: whether the box answered it.
-    func stopArsenal(since: Int64?) async -> Bool
+    /// Sends `arsenal.stopAll`, leaving on the chats in `spare`: whether the box answered it.
+    func stopArsenal(spare: [String]) async -> Bool
 }
 
 extension HostConnection: BoxStopLink {
-    package func stopArsenal(since: Int64?) async -> Bool {
+    package func stopArsenal(spare: [String]) async -> Bool {
         var args = ControlArgs()
-        args.since = since
+        args.spare = spare.isEmpty ? nil : spare
         let result = await command { HostWire.command(id: $0, .control(.arsenalStopAll, args)) }
         // Answered, either way: a box's refusal (an old one) won't change by sending it again. A
         // link lost before it answered (`.unknown`) owes it still.

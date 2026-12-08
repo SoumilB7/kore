@@ -193,6 +193,8 @@ package final class MacNet {
     /// When each `devices.vouch` box last took a push from here: one goes again after
     /// `vouchEvery`, so the box never goes stale (`DeviceBook.vouchFor`) while this Mac reaches it.
     private var vouched: [UUID: Date] = [:]
+    /// Devices each box said were removed there and keeps out (H1), as of its last answer.
+    private var removedOn: [UUID: [UUID]] = [:]
     package static var vouchEvery: TimeInterval = 6 * 3600
     /// The hourly look that keeps linked boxes vouched for; armed by the first catch-up.
     private var vouchTimer: (() -> Void)?
@@ -1298,7 +1300,9 @@ package final class MacNet {
     package func untold() -> [String] {
         guard let me = device else { return [] }
         let boxes = host.directory.all.values.filter { $0.enrolled }.sorted { $0.name < $1.name }
-        return removals().compactMap { removal in
+        let held = Dictionary(((try? host.book.read().devices) ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let there = boxes.flatMap { box in (removedOn[box.device] ?? []).compactMap { id in held[id].map { "\($0) removed on \(box.name) · remove it here too" } } }
+        return there + removals().compactMap { removal in
             let behind = boxes.filter { !Self.told($0, removal, by: me) }
             guard !behind.isEmpty else { return nil }
             let old = behind.filter { removal.kind == .mac && $0.pushed?.by == me && $0.pushed?.vouch != true && ($0.pushed?.bookRev ?? 0) >= removal.rev }
@@ -1346,6 +1350,7 @@ package final class MacNet {
             host.directory.notePushed(nil, device: entry.box)
             return
         }
+        removedOn[entry.box] = result.revoked?.map(\.id)
         var pushed = entry.pushed
         pushed.boxRev = result.rev
         if pushed.vouch == true { vouched[entry.box] = clock() }

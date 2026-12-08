@@ -927,7 +927,8 @@ package final class HostNet {
                 do {
                     try grants.save(used)
                 } catch {
-                    _ = try? host.devices.book.remove(record.id)
+                    // Its enroll undone, not a removal: nothing is kept out.
+                    _ = try? host.devices.book.update { devices in devices.removeAll { $0.id == record.id } }
                     return false
                 }
                 host.rehome(grant: legacy.name, to: record.id)

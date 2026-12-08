@@ -174,8 +174,11 @@ enum LinkControlActions {
             return await LinkCopyVia.run(ask, phone: phone)
         default: break
         }
-        guard let workspace = LinkSnapshot.workspaces().first(where: { LinkSnapshot.windowID($0) == args.windowId }) else {
-            return .failed(.goneWindow, "That window isn't open in Kore any more.")
+        // Only this Mac's own windows, the ones it lists (`ownWorkspaces`): a box's window open
+        // here is the box's, changed through its link.
+        guard let workspace = LinkSnapshot.ownWorkspaces().first(where: { LinkSnapshot.windowID($0) == args.windowId }) else {
+            let boxs = LinkSnapshot.workspaces().contains { LinkSnapshot.windowID($0) == args.windowId }
+            return .failed(.goneWindow, boxs ? "That window is a box's: it's listed, and changed, under that box." : "That window isn't open in Kore any more.")
         }
         let tabs = Dictionary(workspace.tabs.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
         switch kind {

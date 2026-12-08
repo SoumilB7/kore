@@ -232,12 +232,38 @@ extension HostDaemon {
     /// Why a chat's shell can't change this box's devices.
     nonisolated package static let adminInChatLine = "Devices are allowed and removed from your own shell on this box (SSH or its console), never from a Kore chat's."
 
+    /// Why a shell kore-host can't place is refused device changes (FC3-1: closed, not open).
+    nonisolated package static let adminUnknownLine = "kore-host couldn't tell this shell isn't a Kore chat's, so it changes no devices: use your own SSH or console shell."
+
     /// A device change asked by the process `peer` (`kore-host devices …`): never from under a
-    /// Kore chat's CLI (T5, F28), journaled. The refusal's words, or nil.
-    func adminRefusal(_ what: String, peer: Int32) -> String? {
-        guard case .chat(let id)? = GuardRoots.shared.lineage(under: peer, process: GuardHere.process).owner else { return nil }
-        HostJournal.audit("device admin refused", ["what": String(what.prefix(32)), "chat": id])
-        return Self.adminInChatLine
+    /// Kore chat's CLI (T5, F28), nor from a process kore-host can't trace, nor from one still in
+    /// kore-host's own service (a chat's command detached from it, FC3-1); journaled. The
+    /// refusal's words, or nil. What it can't see: a process the chat moved out of the service
+    /// (`systemd-run`, `ssh localhost`), or the book's files edited directly.
+    func adminRefusal(
+        _ what: String, peer: Int32, process: (Int32) -> (parent: Int32, start: Double)? = GuardHere.process,
+        cgroup: (Int32) -> String? = { ServiceCaller.here.cgroup($0) }
+    ) -> String? {
+        let lineage = GuardRoots.shared.lineage(under: peer, process: process)
+        let line: String, why: String
+        if case .chat(let id)? = lineage.owner {
+            (line, why) = (Self.adminInChatLine, "chat " + id)
+        } else if !lineage.known {
+            (line, why) = (Self.adminUnknownLine, "untraced")
+        } else if Self.inService(cgroup(peer), mine: cgroup(getpid())) {
+            (line, why) = (Self.adminInChatLine, "service")
+        } else {
+            return nil
+        }
+        HostJournal.audit("device admin refused", ["what": String(what.prefix(32)), "why": why])
+        return line
+    }
+
+    /// Whether a process's cgroup is in this kore-host's own systemd service (where every chat's
+    /// command runs, detached or not); never when kore-host runs outside one (a shell, a Mac).
+    nonisolated static func inService(_ peer: String?, mine: String?) -> Bool {
+        guard let mine, let peer, mine.hasSuffix(".service"), !mine.hasSuffix("/user@\(getuid()).service") else { return false }
+        return peer == mine || peer.hasPrefix(mine + "/")
     }
 
     /// Commands whose chat may be in the box's History, looked for there once the Mac has none by

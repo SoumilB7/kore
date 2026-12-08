@@ -21,14 +21,18 @@ package enum HostServiceCommands {
 
     /// Whether this process may change the box's devices (T5): never from a Kore chat (its
     /// variable, or the running box's word on its process); with no box running, nothing runs a
-    /// chat. The refusal's words, or nil.
-    package static func adminRefusal(_ what: String, paths: HostPaths, inChat: Bool) -> String? {
+    /// chat. A running box that doesn't answer refuses (FC3-1). The refusal's words, or nil.
+    package static func adminRefusal(_ what: String, paths: HostPaths, inChat: Bool, wait: Double = 10) -> String? {
         if inChat { return HostDaemon.adminInChatLine }
-        guard HostLock.held(paths.lock), let data = HostToolServer.exchange(BoxTools.encode(BoxAdminAsk(what)), at: paths.agentSocket.path, wait: 10),
+        guard HostLock.held(paths.lock) else { return nil }
+        guard let data = HostToolServer.exchange(BoxTools.encode(BoxAdminAsk(what)), at: paths.agentSocket.path, wait: wait),
             let result = try? JSONDecoder().decode(BoxToolResult.self, from: data)
-        else { return nil }
+        else { return noAnswerLine }
         return result.ok ? nil : result.text
     }
+
+    /// A running box that didn't say whether this shell is a chat's.
+    package static let noAnswerLine = "kore-host is running but didn't answer whether this shell is a Kore chat's, so no devices changed: try again."
 
     /// `grants`' service lines, each saying the owner device that allowed it, or that it's ignored.
     package static func lines(paths: HostPaths) -> [String] {

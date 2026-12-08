@@ -358,22 +358,19 @@ struct HostArsenalCommitTests {
         #expect(!(try await client.call(target.id, .setArsenal("own")).ok) && target.arsenal == nil)
     }
 
-    /// T2: a Stop all owed to the box while it was away leaves on a chat given its tier after it
-    /// (a phone turned it back on meanwhile); one given later stops it.
-    @Test func anOwedStopAllSparesATierGivenSince() async throws {
+    /// T2, FC2-2: a Stop all owed to the box while it was away leaves on only the chats the Mac
+    /// turned on again after it; one turned on here meanwhile stops too (no clocks compared).
+    @Test func anOwedStopAllSparesOnlyWhatTheMacTurnedOnAfter() async throws {
         let made = Made()
         let (rig, hc, target) = try kit.rig(made)
         defer { rig.finish() }
-        let before = Int64(Date().timeIntervalSince1970 * 1000) - 60_000
         rig.host.arsenalSaid("drive", hc)
         rig.host.arsenalSaid("own", target)
-        target.reshape { $0.arsenalAt = before - 1 }
         var stop = ControlArgs()
-        stop.since = before
+        stop.spare = [hc.id, "no-such-chat"]
         _ = rig.host.apply(.control(.arsenalStopAll, stop), id: "s1", control: .full) { _ in }
         #expect(hc.arsenal == "drive" && target.arsenal == nil)
-        stop.since = Int64(Date().timeIntervalSince1970 * 1000) + 1000
-        _ = rig.host.apply(.control(.arsenalStopAll, stop), id: "s2", control: .full) { _ in }
+        _ = rig.host.apply(.control(.arsenalStopAll, ControlArgs()), id: "s2", control: .full) { _ in }
         #expect(hc.arsenal == nil)
     }
 
@@ -496,6 +493,33 @@ struct HostArsenalCommitTests {
         defer { GuardRoots.shared.ended(pid) }
         #expect(rig.host.adminRefusal("allow", peer: pid) == HostDaemon.adminInChatLine)
         #expect(HostServiceCommands.adminRefusal("allow", paths: rig.paths, inChat: true) == HostDaemon.adminInChatLine)
+    }
+
+    /// FC3-1: closed, not open. A shell kore-host can't trace is refused; so is one still in
+    /// kore-host's own service (a chat's command detached from it), never one outside it; and a
+    /// running box that doesn't answer refuses at the command.
+    @Test func deviceChangesFailClosed() async throws {
+        let made = Made()
+        let (rig, _, _) = try kit.rig(made)
+        defer { rig.finish() }
+        let me = getpid()
+        #expect(rig.host.adminRefusal("allow", peer: me, process: { _ in nil }, cgroup: { _ in nil }) == HostDaemon.adminUnknownLine)
+        let service = "/user.slice/user-1000.slice/user@1000.service/app.slice/kore-host.service"
+        let detached = rig.host.adminRefusal("allow", peer: me, cgroup: { _ in service })
+        #expect(detached == HostDaemon.adminInChatLine)
+        #expect(rig.host.adminRefusal("allow", peer: me, cgroup: { _ in nil }) == nil)
+        #expect(HostDaemon.inService(service + "/chat", mine: service))
+        #expect(!HostDaemon.inService("/user.slice/user-1000.slice/session-4.scope", mine: service))
+        #expect(!HostDaemon.inService(service, mine: "/user.slice/user-1000.slice/session-4.scope"))
+        #expect(!HostDaemon.inService(service, mine: nil))
+        // A box holds its lock but its socket doesn't answer; with none running, nothing refuses.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("quiet-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let quiet = HostPaths(environment: ["HOME": root.path, "XDG_STATE_HOME": root.path, "XDG_RUNTIME_DIR": root.path])
+        #expect(HostServiceCommands.adminRefusal("allow", paths: quiet, inChat: false, wait: 0.2) == nil)
+        let lock = try HostLock(quiet.lock)
+        defer { lock.release() }
+        #expect(HostServiceCommands.adminRefusal("allow", paths: quiet, inChat: false, wait: 0.2) == HostServiceCommands.noAnswerLine)
     }
 
     /// T6, T17: with no Mac, a reminder says why plainly, and a chat no box chat is says so.
