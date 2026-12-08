@@ -162,6 +162,8 @@ extension AgentChannelTests {
         }
 
         /// A box's window: Device's only (whoever opened its tabs), as another device's chats are.
+        /// Device's closes it on the box, by the box's rules (D2): a box out of reach refuses, with
+        /// why, and the window stays (`BoxWindowShownTests` closes one on a box that answers).
         @Test func aBoxsWindowNeedsDevice() async throws {
             for tier in [AgentTier.own, .drive, .device] {
                 let (rig, done) = try rig("claude", tier: tier)
@@ -176,8 +178,8 @@ extension AgentChannelTests {
                 let name = try #require(workspace.boxFolder)
                 let said = try await call(rig, "window.close", ["window": name])
                 if tier == .device {
-                    let gone = await until { workspace.isClosed }
-                    #expect(said.ok && gone, "\(said)")
+                    #expect(!said.ok && said.code == "refused" && said.message == "\(NodeNames.name(box.alias)) can't be reached now.", "\(said)")
+                    #expect(!workspace.isClosed)
                 } else {
                     // Another device's window: the one device line, whatever it holds.
                     #expect(!said.ok && said.code == "tier" && said.message == AgentTools.otherDeviceLine(has: tier.rawValue), "\(tier): \(said)")

@@ -87,8 +87,10 @@ struct PlanLeavingTests {
         #expect(box(.chatSetAutoCompact, ControlArgs(chatId: "x", at: 150), .full) != .allow)
         #expect(box(.chatFork, ControlArgs(chatId: "x"), .full) != .allow)
         #expect(box(.historyOpen, ControlArgs(), .full) != .allow)
-        for layout: ControlKind in [.tabMove, .groupSet, .boardNew, .windowOpen, .chatSelect, .accountSwitch] {
+        for layout: ControlKind in [.tabMove, .groupSet, .boardNew, .windowOpen, .accountSwitch] {
             #expect(LinkPolicy.checkBox(layout, ControlArgs(chatId: "x"), facts, control: .full) != .allow, "\(layout)")
         }
+        // D1: a box window's tab is selected as a Mac window's is (the box brings it forward on the Mac showing it).
+        #expect(LinkPolicy.checkBox(.chatSelect, ControlArgs(chatId: "x"), facts, control: .standard) == .allow)
     }
 }
