@@ -194,6 +194,14 @@ package final class HostConnection {
     package static let quickTriesAfterNetwork = 12
     package static let quickWait: Duration = .seconds(5)
     @ObservationIgnored private var quickTries = 0
+    /// The pace (backoff step, quick tries) starts afresh on an event (a network change, the box's
+    /// node online) at most this often: flapping Wi-Fi never keeps a box that's down dialled every 5 s.
+    package static let freshAtMostEvery: Duration = .seconds(120)
+    /// Quick dials (a network change's own, and its quick tries) at most this many per `quickSpan`.
+    package static let quickDialsMax = 24
+    package static let quickSpan: Duration = .seconds(600)
+    @ObservationIgnored private var freshAt: ContinuousClock.Instant?
+    @ObservationIgnored private var quickDials: [ContinuousClock.Instant] = []
     @ObservationIgnored private var failedDials = 0
     @ObservationIgnored private var wantsNet = false
     @ObservationIgnored private var switching = false
@@ -228,12 +236,15 @@ package final class HostConnection {
     @ObservationIgnored package var bulkAlive: Duration = .seconds(20)
     /// How many times an unanswered probe is asked again while bytes move, each wait twice the last.
     package static let bulkAsksMax = 3
-    /// Probes that ask again (`patientAsksMax` more times, each wait twice the last) before the
-    /// link counts as dead: a network change's (a roam or a dip). The on-screen beat, a wake, a
-    /// command or the app coming forward ends a dead link on its first wait (a cut tailnet on
-    /// screen falls back to SSH within 20 s).
+    /// Probes that ask again before the link counts as dead, each wait twice the last: a network
+    /// change's (a roam or a dip). With no window showing the box, `patientAsksMax` more times
+    /// (5 + 10 + 20 s); with one, `patientAsksShown` (5 + 10 s), so a dead link on screen falls
+    /// back to SSH within 20 s even after a network change (the on-screen beat waits while a
+    /// probe is out). The beat itself, a wake, a command or the app coming forward end a dead link
+    /// on their first wait.
     package static let patientProbes: Set<String> = ["network"]
     package static let patientAsksMax = 2
+    package static let patientAsksShown = 1
 
     /// A copy with the box moved bytes (its meter): the box is alive. On a slow uplink a copy's
     /// bytes queue ahead of the link's own frames, and a probe's answer comes late; that's no
@@ -1061,7 +1072,7 @@ package final class HostConnection {
         if now, failedDials < Self.giveUpDials { return dial() }
         // Just after a network change (Wi-Fi back, its tailnet node still coming up): tried every
         // few seconds for about a minute, never parked meanwhile.
-        if quickTries > 0 {
+        if quickTries > 0, takeQuickDial() {
             quickTries -= 1
             let wait = min(backoff[min(attempts, backoff.count - 1)], Self.quickWait)
             attempts += 1
@@ -1549,9 +1560,12 @@ package final class HostConnection {
         if transport == nil {
             // Held by keepers only, it waits for a window or a need, not the tailnet.
             guard wanted else { return }
+            // Within the quick dials' cap: a node that keeps coming and going never dials it every
+            // few seconds; past it, the backoff and parking go on.
+            guard takeQuickDial() else { return }
             redial?.cancel()
             redial = nil
-            attempts = 0
+            if startAfresh() { attempts = 0 }
             failedDials = 0
             dial()
         } else if case .ssh? = route, ready {
@@ -1605,7 +1619,7 @@ package final class HostConnection {
             // A network change: a Wi-Fi roam or a dip in bandwidth holds an
             // answer up for seconds while the session lives (2026-12-08: links dropped on
             // `reason=network` the box never cut). Asked again, each wait twice the last.
-            if Self.patientProbes.contains(why), asked < Self.patientAsksMax {
+            if Self.patientProbes.contains(why), asked < (self.shownBy.isEmpty ? Self.patientAsksMax : Self.patientAsksShown) {
                 HostLog.note(self.alias, "probe late", "\(why) · asked again")
                 return self.probe(why, wait: wait * 2, asked: asked + 1)
             }
@@ -1663,14 +1677,37 @@ package final class HostConnection {
         for connection in open.values { connection.networkChanged() }
     }
 
-    /// This link's part of a network change (`networkChanged()`).
+    /// This link's part of a network change (`networkChanged()`). Its pace (the backoff's step, the
+    /// quick tries) starts afresh at most once per `freshAtMostEvery`, and a link that's down dials
+    /// at once only within the quick dials' cap: past it, the backoff and parking go on (Edge
+    /// Cases 0.3.13b). Its failed dials count afresh at each change: dials that failed while the
+    /// network was changing never park the dial that comes when it settles.
     package func networkChanged() {
+        let fresh = startAfresh()
         if transport == nil {
-            attempts = 0
             failedDials = 0
+            if fresh { attempts = 0 }
         }
-        quickTries = Self.quickTriesAfterNetwork
+        if fresh { quickTries = Self.quickTriesAfterNetwork }
+        if transport == nil, users > 0, redial != nil || parked, !takeQuickDial() { return }
         probe("network")
+    }
+
+    /// Whether an event may start the counters afresh now (and, if so, it does from now).
+    private func startAfresh() -> Bool {
+        let now = ContinuousClock.now
+        if let freshAt, now - freshAt < Self.freshAtMostEvery { return false }
+        freshAt = now
+        return true
+    }
+
+    /// Takes one of the quick dials, when the cap allows.
+    private func takeQuickDial() -> Bool {
+        let now = ContinuousClock.now
+        quickDials.removeAll { now - $0 >= Self.quickSpan }
+        guard quickDials.count < Self.quickDialsMax else { return false }
+        quickDials.append(now)
+        return true
     }
 
     /// While commands wait for answers: one that waited `unansweredAfter` probes the link. No

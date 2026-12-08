@@ -72,4 +72,33 @@ struct BulkLivenessTests {
         clock.advance(.seconds(20))
         #expect(await until { !connection.isOnline })
     }
+
+    /// Edge Cases 0.3.13b (2): with a window showing the box, a network change's dead link falls
+    /// back within 20 s: one re-ask (5 + 10 s), not the 35 s that blocked the on-screen check.
+    @Test func onScreenANetworkChangesDeadLinkDropsWithin20s() async throws {
+        let clock = VirtualClock()
+        var hosts: [FakeHost] = []
+        let connection = HostConnection(alias: "shown-box", cache: HostCache(alias: "shown-box", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            hosts.append(host)
+            return client
+        }
+        connection.sleep = clock.sleep
+        connection.probeWait = .seconds(5)
+        connection.retain(.window)
+        defer { connection.release(.window) }
+        // Shown before it's up: no probe of its own, the beat starts with the link.
+        connection.onScreen("window", true)
+        #expect(await until { hosts.count == 1 })
+        _ = await hosts[0].handshake(windows: [], chats: [])
+        #expect(await until { connection.isOnline })
+        connection.probe("network")
+        #expect(await clock.pending(.seconds(5)))
+        clock.advance(.seconds(5))
+        #expect(await until(5) { connection.probes == 2 || !connection.isOnline })
+        #expect(await clock.pending(.seconds(10)))
+        clock.advance(.seconds(10))
+        #expect(await until(5) { !connection.isOnline }, "still linked 15 s into a dead link on screen")
+        connection.onScreen("window", false)
+    }
 }
