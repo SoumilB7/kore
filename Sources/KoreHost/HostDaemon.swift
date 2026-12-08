@@ -44,6 +44,8 @@ package final class HostDaemon {
     private var signIns: [String: SignInHandle] = [:]
     /// Whether `gh` is signed in, as last read: on a connect and after `auth.gh`.
     package private(set) var ghSignedIn = false
+    /// The box's own Arsenal switch (`HostSwitch`, F9).
+    var arsenalSwitch = HostSwitch()
     private var ghRead: Date?
     /// Which CLIs are installed on the box, as last looked for (at start and on each connect).
     package private(set) var installed: [String: Bool] = [:]
@@ -262,6 +264,7 @@ package final class HostDaemon {
             return [:]
         }
         if let data = try? Data(contentsOf: paths.models), let kept = try? JSONDecoder().decode([CLIState].self, from: data) { clis = kept }
+        arsenalSwitch = HostSwitch.load(paths)
         let note = paths.state.appendingPathComponent("instructions.md")
         try? HostPaths.privateFile(Data(HostServices.instructions(host: ProcessInfo.processInfo.hostName).utf8), to: note)
         services.instructions = note
@@ -992,7 +995,7 @@ package final class HostDaemon {
                 name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
@@ -1357,6 +1360,8 @@ package final class HostDaemon {
         case .chatRename, .chatFork, .chatRollback, .chatCompact, .chatSetAutoCompact, .chatRetry, .chatContinue, .chatSendAtReset,
             .chatCancelContinue, .chatSetDraft, .chatSetArsenal, .arsenalStopAll:
             return chatOp(kind, args, id: id, control: control, phone: phone, reply: reply)
+        case .arsenalSwitch:
+            return switchSaid(args, id: id, control: control, by: phone ? "phone" : "client")
         case .historyOpen, .historyRename, .historyArchive:
             return historyOp(kind, args, id: id, phone: phone, full: control == .full, reply: reply)
         default:

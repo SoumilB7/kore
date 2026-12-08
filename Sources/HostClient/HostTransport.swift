@@ -17,6 +17,9 @@ package protocol HostTransport: AnyObject, Sendable {
     func start() throws
     /// Sends one message's payload; framing is the transport's.
     func send(_ payload: Data)
+    /// `urgent`: a Stop or a lower (INV-16's priority path), which needn't wait behind what was
+    /// sent before it (a file's upload). Only the tier's versions order it against a raise.
+    func send(_ payload: Data, urgent: Bool)
     /// Ends it. `events` ends with `.closed`.
     func close()
     /// Waits, at most `timeout`, until what was sent is written (Kore quitting).
@@ -25,6 +28,8 @@ package protocol HostTransport: AnyObject, Sendable {
 
 extension HostTransport {
     package func drain(timeout: TimeInterval) {}
+    /// A byte stream has one lane: in order.
+    package func send(_ payload: Data, urgent: Bool) { send(payload) }
 }
 
 /// A route that isn't there: it ends as it starts, with why.

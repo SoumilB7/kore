@@ -48,8 +48,8 @@ struct HostFileGuardTests {
         #expect(try await client.call(hc.id, .setOpener(nil)).ok)
         try await until { backend.calls.contains("guard false") }
         #expect(hc.record.opener == nil && HostMeta.meta(hc, raise: true).opener == nil)
-        // A helper again (a rollback's opener put back would be the same): on again.
-        #expect(try await client.call(hc.id, .setOpener(Self.opener)).ok)
+        // A helper again (a rollback's opener put back, naming the take-over it undoes): on again.
+        #expect(try await client.call(hc.id, .setOpener(Self.opener, saw: hc.openerGen)).ok)
         try await until { backend.calls.contains("guard true") }
 
         // Refused: an opener that isn't a plain id, or a turn of many lines.

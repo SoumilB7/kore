@@ -101,6 +101,9 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     package var opener: () -> ArsenalOpener? = { nil }
     /// This Mac's copy of the opener (`BoxOpeners`): told only to an older box that keeps none.
     package var keptOpener: () -> ArsenalOpener? = { nil }
+    /// An older box's chat (no `arsenalRev`) on its first state: this Mac's kept tier comes back
+    /// on the chat (said to the box as before, by `sayArsenal`).
+    package var keptArsenal: () -> Void = {}
     package var onOpener: ((ArsenalOpener?) -> Void)?
     /// The box's values as last seen (nil: none seen on this link yet), and this Mac's calls
     /// setting them still under way.
@@ -503,8 +506,12 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 // An older box: this Mac's tier is said to it again, as before.
                 if !first {
                     onArsenal?(tier)
-                } else if tier != boxTier(arsenal()) {
-                    sayArsenal(arsenal())
+                } else {
+                    // Its kept tier back here first (said to the box as it comes on), then
+                    // whatever this Mac has, if that wasn't said yet.
+                    keptArsenal()
+                    let mine = boxTier(arsenal())
+                    if tier != mine, seen.arsenal != .some(mine) { sayArsenal(arsenal()) }
                 }
             } else if first, let owed = unsaid {
                 // Changed here while the box was away, or a lower the box didn't save (M3): said
@@ -518,6 +525,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         }
         // The box keeps the opener: an older box is told this Mac's when it has none (a chat made
         // before it kept them); else this chat takes the box's.
+        openerGen = meta.openerGen
         if setting.opener == 0, seen.opener != .some(meta.opener) {
             let first = seen.opener == nil
             seen.opener = .some(meta.opener)
@@ -811,10 +819,13 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         guard offers("setArsenal"), let chatId else { return }
         let tier = boxTier(tier)
         let saw = rev ?? arsenalRev
+        // A lower goes ahead of what was sent before it (INV-16); the versions order the rest.
+        let before: String? = seen.arsenal ?? nil
+        let lowers = (AgentTier(rawValue: tier ?? "off") ?? .off) < (AgentTier(rawValue: before ?? "off") ?? .off)
         seen.arsenal = .some(tier)
         setting.arsenal += 1
         Task {
-            let result = await connection.call(chatId, .setArsenal(tier, until: until(tier), rev: saw), arsenal: nil, arsenalUntil: nil, note: nil)
+            let result = await connection.call(chatId, .setArsenal(tier, until: until(tier), rev: saw), arsenal: nil, arsenalUntil: nil, note: nil, urgent: lowers)
             setting.arsenal -= 1
             if result.ok {
                 unsaid = nil
@@ -836,6 +847,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
 
     /// The tier's version as the box last showed it (`ChatMeta.arsenalRev`; nil: an older box).
     private var arsenalRev: Int?
+    /// The take-over generation as the box last showed it (`ChatMeta.openerGen`).
+    private var openerGen: Int?
     /// A tier changed here while the box was away (or lowered there and not saved yet): said when
     /// it's back, on the version it was changed on.
     private var unsaid: (tier: String?, rev: Int?)?
@@ -854,9 +867,13 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         seen.opener = .some(opener)
         setting.opener += 1
         Task {
-            // Not kept: the box's word comes with its next meta.
-            if (try? await call(.setOpener(opener))) == nil { seen.opener = nil }
+            // Not kept (the owner took it over there, S1's rest): the box's word, as it last said.
+            let kept = (try? await call(.setOpener(opener, saw: openerGen))) != nil
             setting.opener -= 1
+            if !kept {
+                seen.opener = nil
+                if let chatId, let meta = connection.chats[chatId] { self.meta(meta) }
+            }
         }
     }
 

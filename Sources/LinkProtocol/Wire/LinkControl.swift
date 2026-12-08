@@ -67,6 +67,10 @@ package enum ControlKind: String, Sendable, CaseIterable {
     /// A box chat's "Allow commands in Plan" (`on`), kept by the box with the chat.
     case chatSetPlanAllow = "chat.setPlanAllow"
     case arsenalStopAll = "arsenal.stopAll"
+    /// 0.3.14 (S1, F9; a box with cap `arsenal-switch`): the box's own "Let chats use Arsenal"
+    /// back on (`on` true), named by the switch version the client saw (`rev`). Off rides
+    /// `arsenal.stopAll` with `on` false, which an older box takes as a plain Stop all.
+    case arsenalSwitch = "arsenal.switch"
     // 1.4: a box's folders (its windows).
     case foldersList = "folders.list"
     case folderAdd = "folder.add"
@@ -660,11 +664,19 @@ package struct LinkExtras: Sendable, Equatable {
     /// 0.3.13 (a box): `hash(clis)` of the CLIs it has now, with them or, in a hello's snapshot, in
     /// their place when the client said it holds the same (`Client.clisHash`): it keeps its own.
     package var clisHash: String?
-    package init(mac: MacState? = nil, clis: [CLIState]? = nil, ghSignedIn: Bool? = nil, clisHash: String? = nil) {
+    /// 0.3.14 (a box, F9): its own Arsenal switch, off; absent while on.
+    package var arsenalOff: Bool?
+    /// 0.3.14 (a box): the switch's version, which `arsenal.switch` names.
+    package var arsenalSwitchRev: Int?
+    package init(
+        mac: MacState? = nil, clis: [CLIState]? = nil, ghSignedIn: Bool? = nil, clisHash: String? = nil, arsenalOff: Bool? = nil, arsenalSwitchRev: Int? = nil
+    ) {
         self.mac = mac
         self.clis = clis
         self.ghSignedIn = ghSignedIn
         self.clisHash = clisHash
+        self.arsenalOff = arsenalOff
+        self.arsenalSwitchRev = arsenalSwitchRev
     }
 }
 

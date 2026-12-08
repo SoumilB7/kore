@@ -89,6 +89,8 @@ extension HostDaemon {
             grant = found
         }
         if let refusal = serviceCaller(peer) { return failed(refusal) }
+        // The box's switch off (F9): nothing sends, and it isn't counted as a failed try.
+        guard arsenalSwitch.on else { return said(Self.failed(.denied, Self.switchOffLine)) }
         if let from = grant.from, !ServiceCaller.here.runs(from, pid: peer) { return failed(Self.serviceFromLine(from)) }
         key = name
         if let free = boxArsenal.serviceLimits.attempt(name, at: at) {

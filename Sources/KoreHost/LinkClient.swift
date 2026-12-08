@@ -656,8 +656,9 @@ final class LinkClient {
         // reconnect (a flaky network has many). An older client, or a phone, gets them all.
         let hash = clis.map(LinkExtras.hash)
         let held = hash != nil && hash == clisHeld
-        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }),
-                       extras: LinkExtras(clis: held ? nil : clis, ghSignedIn: host.ghSignedIn, clisHash: hash)))
+        var extras = host.snapshotExtras(clis: held ? nil : clis)
+        extras.clisHash = hash
+        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: extras))
         send(host.attention.ledger.state(after: attentionAfter()))
         if control == .full, let node = host.netNode(enrolled: deviceId) { sendRaw(StreamWire.encode(node)) }
     }
@@ -755,7 +756,7 @@ final class LinkClient {
         // they carry no account.
         let carried = host.linkClis
         let clis = control >= .act && !carried.isEmpty ? carried : nil
-        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: LinkExtras(clis: clis, ghSignedIn: host.ghSignedIn)))
+        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: host.snapshotExtras(clis: clis)))
         for chatId in following.keys.sorted() { if let hc = host.chat(chatId) { page(hc, last: nil) } }
     }
 

@@ -11,6 +11,10 @@ import Tailnet
 /// read, a WhoIs, the identity file), so a dial never blocks navigation.
 package final class NetTransport: HostTransport, @unchecked Sendable {
     package static let stream: UInt32 = 1
+    /// A Stop or a lower (INV-16): a lane of its own on the interactive queue, which takes turns
+    /// a fragment at a time with stream 1, so it overtakes an upload sent before it. A box reads
+    /// every lane of a session as its link (any kore-host: `NetLinkWire` reads all streams).
+    package static let urgentStream: UInt32 = 3
 
     /// What `open` hands back: a connected socket, the session's setup, and anything to end
     /// with it (an `ssh` process carrying `attach --proto 2`).
@@ -88,12 +92,14 @@ package final class NetTransport: HostTransport, @unchecked Sendable {
         }
     }
 
-    package func send(_ payload: Data) {
+    package func send(_ payload: Data) { send(payload, urgent: false) }
+
+    package func send(_ payload: Data, urgent: Bool) {
         queue.async { [self] in
             guard !ended else { return }
             guard up, let session else { return waiting.append(payload) }
             do {
-                try session.send(payload, queue: .interactive, stream: Self.stream)
+                try session.send(payload, queue: .interactive, stream: urgent ? Self.urgentStream : Self.stream)
             } catch {
                 return end("the connection broke")
             }

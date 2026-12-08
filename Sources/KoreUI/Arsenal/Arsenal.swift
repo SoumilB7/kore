@@ -41,13 +41,13 @@ package final class Arsenal {
     /// The switch as saved, at launch: no chat has it yet, so nothing opens.
     package func adopt(allowed: Bool) { self.allowed = allowed }
 
-    package func setAllowed(_ allowed: Bool) {
+    /// `tellBoxes`: the owner's own act, which every box's switch follows (F9); not a tier this
+    /// Mac took from a box's state, which says nothing back.
+    package func setAllowed(_ allowed: Bool, tellBoxes: Bool = true) {
         guard allowed != self.allowed else { return }
         self.allowed = allowed
-        if !allowed {
-            clearChats()
-            stopBoxes()
-        }
+        if !allowed { clearChats() }
+        if tellBoxes { switchBoxes(allowed) }
         AgentTaps.setAllowed?(allowed)
         UILog.event("arsenal-switch", ["on": allowed ? "yes" : "no"])
     }
@@ -64,8 +64,15 @@ package final class Arsenal {
     /// (`reachBoxes`): a test or a storyline never reaches the owner's boxes.
     @ObservationIgnored package var stopBoxes: @MainActor () -> Void = {}
 
-    /// Kore's own launch: Stop all and the switch turned off reach every box.
-    package func reachBoxes() { stopBoxes = { BoxStops.shared.stopAll() } }
+    /// The switch turned off or on here, to every box (`BoxStops.switched`); the same reach as
+    /// `stopBoxes`.
+    @ObservationIgnored package var switchBoxes: @MainActor (Bool) -> Void = { _ in }
+
+    /// Kore's own launch: Stop all and the switch reach every box.
+    package func reachBoxes() {
+        stopBoxes = { BoxStops.shared.stopAll() }
+        switchBoxes = { BoxStops.shared.switched($0) }
+    }
 
     private func clearChats() {
         ArsenalMemory.clear()
@@ -142,7 +149,9 @@ package final class Arsenal {
     /// A tier from the link, with full control (`z-docs/link-protocol.md`, 1.3): the tiers popup's
     /// path, nil being its Off. The first use turns the switch on and the chat says so, as the
     /// right-click does. False: a tier not built, or a chat that can't have it now.
-    package func linkSet(_ tier: ArsenalTier?, _ chat: Chat) -> Bool {
+    /// `fromBox`: the tier a box's state says its chat has, taken here; it turns this Mac's
+    /// switch on without telling the boxes (only the owner's own act does, F9).
+    package func linkSet(_ tier: ArsenalTier?, _ chat: Chat, fromBox: Bool = false) -> Bool {
         guard let tier else {
             turnOff(chat)
             return true
@@ -155,7 +164,7 @@ package final class Arsenal {
             return false
         }
         if !allowed {
-            setAllowed(true)
+            setAllowed(true, tellBoxes: !fromBox)
             chat.note("Chats can use Arsenal now")
         }
         choose(tier, chat)
@@ -179,8 +188,11 @@ package final class Arsenal {
 
     /// A chat back in a window (its tab reopened, Kore restarted): on at the tier it had, when the
     /// switch is on and it can have it now. A Codex chat whose mode isn't Full access yet waits for it.
-    package func restore(_ chat: Chat) {
+    /// A box's chat takes its tier from the box's state only (S1's rest): its memory here is a
+    /// cache, read only for an older box that keeps no version (`kept`, on its first state).
+    package func restore(_ chat: Chat, kept: Bool = false) {
         chat.arsenalWaiting = false
+        if chat.services.onBox, !kept { return }
         guard !chat.arsenalByAgent, chat.arsenal == nil, let tier = ArsenalMemory.tier(chat), tier.built, allowed else { return }
         chat.arsenalKept = ArsenalMemory.key(chat)
         guard Self.unavailable(chat) == nil else {

@@ -92,6 +92,12 @@ extension HostDaemon {
             if hc.lowerHeld != nil { return (HostChat.heldLine, .conflict) }
             let fresh = rev.map { $0 == (hc.record.arsenalRev ?? 0) } ?? (hc.record.arsenalByBox != true && hc.versioned != true)
             guard fresh else { return ("Its Arsenal tier changed on \(Self.boxName) since this was set: look again.", .conflict) }
+            // The box's switch off (F9): an owner's raise on the version seen turns it on, as a
+            // Mac's first raise turns its own on; a remembered one (no version) doesn't.
+            if !arsenalSwitch.on {
+                guard rev != nil else { return ("Arsenal is off on \(Self.boxName).", .conflict) }
+                guard setSwitch(true, by: hc.id, reason: "raise") else { return ("Kore couldn't save that on \(Self.boxName); it stays as it was.", .conflict) }
+            }
         }
         let before = hc.arsenal
         let saved = hc.setArsenal(next, until: until, byBox: !raises, versioned: rev != nil)

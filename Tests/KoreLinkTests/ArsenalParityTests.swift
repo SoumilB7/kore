@@ -361,9 +361,13 @@ extension AgentChannelTests {
             Arsenal.shared.setAllowed(true)
             Arsenal.shared.choose(.drive, rig.boxCaller)
             #expect(ArsenalMemory.tier(key: key) == .drive)
-            // As after a restart: the tab's chat has none until it's restored.
+            // As after a restart: the tab's chat has none until it's restored. A box chat's tier is
+            // the box's state (S1's rest): this Mac's memory comes back only for an older box's
+            // chat, on its first state.
             rig.boxCaller.arsenal = nil
             Arsenal.shared.restore(rig.boxCaller)
+            #expect(rig.boxCaller.arsenal == nil)
+            Arsenal.shared.restore(rig.boxCaller, kept: true)
             #expect(rig.boxCaller.arsenal == .drive)
             // Off is kept off.
             Arsenal.shared.turnOff(rig.boxCaller)

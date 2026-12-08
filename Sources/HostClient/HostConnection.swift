@@ -105,6 +105,10 @@ package final class HostConnection {
     /// The welcome's: what the box offers this grant (1.5's "stream" with full control), and the
     /// grant's control.
     @ObservationIgnored package private(set) var caps: [String] = []
+    /// The box's own Arsenal switch (F9, cap `arsenal-switch`), as its state last said: off, and
+    /// its version (nil: a box without one).
+    @ObservationIgnored package private(set) var arsenalOff = false
+    @ObservationIgnored package private(set) var arsenalSwitchRev: Int?
     /// 1.10: the last move command's bytes on the link, both ways (a move's cost).
     @ObservationIgnored package var lastMoveBytes = 0
     @ObservationIgnored package private(set) var control: LinkControlLevel?
@@ -659,16 +663,21 @@ package final class HostConnection {
 
     /// Sends a command (`payload` gets its id) and waits for its result: at once while linked,
     /// else when the link is back.
-    package func command(_ payload: (String) -> Data) async -> LinkMessage.Result {
-        await command(payload, resending: false)
+    package func command(_ payload: (String) -> Data, urgent: Bool = false) async -> LinkMessage.Result {
+        await command(payload, resending: false, urgent: urgent)
     }
+
+    /// Commands that go ahead of what was sent before them (`HostTransport.send(_:urgent:)`).
+    private var urgentIds: Set<String> = []
 
     /// `resending`: a link that drops before the answer sends it again once it's back (a forwarded
     /// call, which the box runs once per id).
-    private func command(_ payload: (String) -> Data, resending: Bool, keeping chatId: String? = nil) async -> LinkMessage.Result {
+    private func command(_ payload: (String) -> Data, resending: Bool, keeping chatId: String? = nil, urgent: Bool = false) async -> LinkMessage.Result {
         serial += 1
         let id = "c\(serial).\(tag)"
         let data = payload(id)
+        if urgent { urgentIds.insert(id) }
+        defer { urgentIds.remove(id) }
         if case .refused(let why) = phase { return LinkMessage.Result(id: id, ok: false, code: .unknown, message: why.line(name)) }
         if resending {
             resend[id] = data
@@ -680,7 +689,7 @@ package final class HostConnection {
             waiting[id] = continuation
             if ready, let transport {
                 inFlight.insert(id)
-                transport.send(data)
+                transport.send(data, urgent: urgent)
                 armWatchdog()
             } else {
                 outbox.append((id, data))
@@ -707,13 +716,13 @@ package final class HostConnection {
 
     /// One forwarded backend call on a chat (1.5 `chat.call`): its answer, typed, sent again after
     /// a drop. A message carries the chat's Arsenal tier and any note owed (1.6).
-    package func call(_ chatId: String, _ command: ChatCommand, arsenal: String? = nil, arsenalUntil: Int64? = nil, note: String? = nil) async -> ChatCallResult {
+    package func call(_ chatId: String, _ command: ChatCommand, arsenal: String? = nil, arsenalUntil: Int64? = nil, note: String? = nil, urgent: Bool = false) async -> ChatCallResult {
         var asked = ""
         let result = await self.command({ id in
             asked = id
             calls.insert(id)
             return StreamWire.encode(ChatCall(id: id, chatId: chatId, command: command, arsenal: arsenal, arsenalUntil: arsenalUntil, note: note))
-        }, resending: true, keeping: Self.keeps(command) ? chatId : nil)
+        }, resending: true, keeping: Self.keeps(command) ? chatId : nil, urgent: urgent)
         calls.remove(asked)
         return answers.removeValue(forKey: result.id) ?? ChatCallResult(id: result.id, ok: result.ok, code: result.code, message: result.message)
     }
@@ -1242,6 +1251,8 @@ package final class HostConnection {
                 self.clis = clis
                 clisHash = extras?.clisHash
             }
+            arsenalOff = extras?.arsenalOff == true
+            arsenalSwitchRev = extras?.arsenalSwitchRev
             becameReady()
             // Keep boxes updated: the box hears the setting, and is asked when it's behind and idle.
             if let box = BoxUpdates.Box(self) { BoxUpdates.shared.linkedUp(box) }
@@ -1257,6 +1268,10 @@ package final class HostConnection {
         case .delta(_, let windows, let chats, let removed, let extras):
             if let windows { self.windows = windows }
             if extras?.clis != nil { clisHash = extras?.clisHash }
+            if let rev = extras?.arsenalSwitchRev {
+                arsenalSwitchRev = rev
+                arsenalOff = extras?.arsenalOff == true
+            }
             if let clis = extras?.clis, clis != self.clis {
                 self.clis = clis
                 // The box's model lists changed: open chats' pickers take them.
@@ -1417,11 +1432,12 @@ package final class HostConnection {
                 for watcher in self?.fileWatchers.values.map({ $0 }) ?? [] { watcher.changed?(BoxChange(folders: watcher.folders)) }
             }
         }
-        let queued = outbox
+        // Stops and lowers first (INV-16), then the rest in order.
+        let queued = outbox.filter { urgentIds.contains($0.0) } + outbox.filter { !urgentIds.contains($0.0) }
         outbox = []
         for (id, payload) in queued {
             inFlight.insert(id)
-            transport?.send(payload)
+            transport?.send(payload, urgent: urgentIds.contains(id))
         }
         armWatchdog()
         look()

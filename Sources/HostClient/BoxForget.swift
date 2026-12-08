@@ -71,6 +71,7 @@ package struct BoxForget {
         drop(names: names, entries: entries)
         defaults?.set(listed.filter { !names.contains($0) }, forKey: Self.listedKey)
         let owed = Set(defaults?.stringArray(forKey: BoxStops.owedKey) ?? []).intersection(names)
+        let switchOwed = (defaults?.dictionary(forKey: BoxStops.switchKey) ?? [:]).filter { names.contains($0.key) }
         for name in names {
             for prefix in Self.prefixes { defaults?.removeObject(forKey: prefix + name) }
             // What its chats left here: reminders, openers, kept groups, tiers, Device ends, sync toggles.
@@ -82,6 +83,13 @@ package struct BoxForget {
         if !owed.isEmpty, let defaults {
             let kept = entries.isEmpty ? owed : Set(entries.map { BoxStops.deviceKey($0.device) })
             defaults.set(Set(defaults.stringArray(forKey: BoxStops.owedKey) ?? []).union(kept).sorted(), forKey: BoxStops.owedKey)
+        }
+        // And the switch it's owed (F9), the same way: its last value here.
+        if let on = switchOwed.values.first, let defaults {
+            var owing = defaults.dictionary(forKey: BoxStops.switchKey) ?? [:]
+            for name in switchOwed.keys { owing[name] = nil }
+            for key in entries.isEmpty ? Set(switchOwed.keys) : Set(entries.map { BoxStops.deviceKey($0.device) }) { owing[key] = on }
+            defaults.set(owing, forKey: BoxStops.switchKey)
         }
         let files = FileManager.default
         // Its syncs stop and their pairs go with what they agreed on; files stay on both sides.

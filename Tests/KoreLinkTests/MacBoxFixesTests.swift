@@ -90,11 +90,12 @@ extension AgentChannelTests {
             var spare: [[String]] = []
             var boxDevice: UUID?
             init(_ answers: [Bool]) { self.answers = answers }
-            func stopArsenal(spare: [String]) async -> Bool {
+            func stopArsenal(spare: [String], switchOff: Bool) async -> Bool {
                 asked += 1
                 self.spare.append(spare)
                 return answers.isEmpty ? true : answers.removeFirst()
             }
+            func switchArsenalOn(rev: Int?) async -> Bool { true }
         }
 
         /// T2: Stop all goes to every box; one not linked (or lost before it answered) is owed it, kept

@@ -162,10 +162,11 @@ struct BoxForgetTests {
         let boxDevice: UUID?
         var asked = 0
         init(_ device: UUID?) { boxDevice = device }
-        func stopArsenal(spare: [String]) async -> Bool {
+        func stopArsenal(spare: [String], switchOff: Bool) async -> Bool {
             asked += 1
             return true
         }
+        func switchArsenalOn(rev: Int?) async -> Bool { true }
     }
 
     /// FC2-1: a Stop all owed to a box removed here is still owed once it's added again, under a

@@ -108,6 +108,9 @@ package struct ChatAuthority: Codable, Equatable, Sendable {
     package var rev: Int
     package var byBox: Bool?
     package var versioned: Bool?
+    /// How many times the owner took the chat over (S1's rest): an opener said before the last
+    /// take-over isn't taken.
+    package var openerGen: Int?
 }
 
 /// A chat frozen for a move (`chat.release` prepare): which move, the grant it goes to, and since
@@ -249,6 +252,8 @@ package final class HostChat {
     /// A lower that isn't saved yet (M3): since when. Every raise of the chat is refused until it
     /// is; it's tried again, and journaled, and its line shows where the tier does.
     package private(set) var lowerHeld: Date?
+    /// The take-over generation (`ChatAuthority.openerGen`), kept in `authority.json`.
+    package private(set) var openerGen: Int?
     /// A held lower came or was saved: its line shows, or goes, on every client.
     package var heldChanged: ((HostChat) -> Void)?
     /// The authority as last written (nil: not yet, this run).
@@ -262,7 +267,7 @@ package final class HostChat {
     var authority: ChatAuthority {
         ChatAuthority(
             arsenal: record.arsenal, arsenalUntil: record.arsenalUntil, rev: record.arsenalRev ?? 0, byBox: record.arsenalByBox,
-            versioned: versioned)
+            versioned: versioned, openerGen: openerGen)
     }
 
     private func saveTier() -> Bool {
@@ -423,6 +428,7 @@ package final class HostChat {
         let versioned = Self.reconcile(&record, kept)
         let chat = HostChat(record: record, dir: dir)
         chat.versioned = versioned
+        chat.openerGen = kept?.openerGen
         if kept != chat.authority { try? chat.saveRecord() } else { chat.authoritySaved = kept }
         return chat
     }
@@ -1101,11 +1107,26 @@ package final class HostChat {
 
     /// The chat an Arsenal chat opened it from, kept (nil: the owner took it over): its helper
     /// record (`ArsenalHelpers`). The live chat's guard follows at once, its running CLI's too.
+    /// The box's own (its agent opened it): kept. A take-over (nil, the chat a helper until
+    /// then) moves the take-over generation.
     func setOpener(_ opener: ArsenalOpener?) {
         guard opener != record.opener else { return }
+        if opener == nil, record.opener != nil { openerGen = (openerGen ?? 0) + 1 }
         record.opener = opener
         try? saveRecord()
         chat?.opener = opener
+    }
+
+    /// A client's (S1's rest): an opener said on a take-over generation older than the box's (a
+    /// Mac's memory, a call sent before the owner took it over) isn't taken, and is journaled:
+    /// false. A take-over always is; a put-back names the generation it undoes.
+    func setOpener(_ opener: ArsenalOpener?, saw: Int?) -> Bool {
+        if opener != nil, (saw ?? 0) < (openerGen ?? 0) {
+            HostJournal.note("opener ignored", ["chat": id, "by": opener?.by, "reason": "taken over", "gen": "\(openerGen ?? 0)", "saw": "\(saw ?? 0)"])
+            return false
+        }
+        setOpener(opener)
+        return true
     }
 
     /// A helper (`ArsenalHelpers`), by its kept record, its CLI running or not.

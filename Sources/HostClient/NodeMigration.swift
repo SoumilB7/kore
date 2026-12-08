@@ -377,6 +377,8 @@ package enum BoxChatStores {
     static let syncChatsKey = "syncChats"
     /// The boxes owed a Stop all (`BoxStops.owedKey`): `[key]`.
     static let stopOwedKey = "arsenalStopOwed"
+    /// The switch turned off or on here, owed to boxes (`BoxStops.switchKey`): `[key: Bool]`.
+    static let switchOwedKey = "arsenalSwitchOwed"
 
     static func chatPrefix(_ key: String) -> String { "box:" + key + ":" }
 
@@ -388,6 +390,7 @@ package enum BoxChatStores {
         if tiers(defaults).contains(where: { $0[0].hasPrefix(chatPrefix(key)) }) { return true }
         if (defaults.dictionary(forKey: deviceKey) ?? [:]).keys.contains(where: { $0.hasPrefix(chatPrefix(key)) }) { return true }
         if (defaults.stringArray(forKey: stopOwedKey) ?? []).contains(key) { return true }
+        if (defaults.dictionary(forKey: switchOwedKey) ?? [:])[key] != nil { return true }
         return (defaults.dictionary(forKey: syncChatsKey) ?? [:]).keys.contains { $0.hasPrefix(key + "/") }
     }
 
@@ -447,6 +450,11 @@ package enum BoxChatStores {
             owed.removeAll { $0 == old }
             if let new, !owed.contains(new) { owed.append(new) }
             if owed.isEmpty { defaults.removeObject(forKey: stopOwedKey) } else { defaults.set(owed.sorted(), forKey: stopOwedKey) }
+        }
+        // So does the switch owed to it (F9).
+        if var owing = defaults.dictionary(forKey: switchOwedKey), let on = owing.removeValue(forKey: old) {
+            if let new, owing[new] == nil { owing[new] = on }
+            if owing.isEmpty { defaults.removeObject(forKey: switchOwedKey) } else { defaults.set(owing, forKey: switchOwedKey) }
         }
     }
 }

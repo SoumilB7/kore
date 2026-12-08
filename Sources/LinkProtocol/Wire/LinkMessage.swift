@@ -316,8 +316,8 @@ extension LinkMessage: Codable {
         case t, nonce, proto, client, proof, commands, epoch, host, providers, policy, caps, reason, rev, windows, chats, removed, chatId, last,
             count, txRev, entries, turns, hasEarlier, upserts, order, id, entryId, field, offset, text, total, cardId, cmd, ok, code,
             message, windowId, aid, open, recent, op, item, key, turn, uploadId, name, mime, size, sha256, index, data, ref, variant, blobId,
-            mac, clis, clisHash, control, query, archived, sessions, more, turnId, path, hunks, tabId, grant, folders, ghSignedIn, url, authCode, signedIn, account, onScreen, part,
-            accounts, login, folderLogin, reading
+            mac, clis, clisHash, control, query, archived, sessions, more, turnId, path, hunks, tabId, grant, folders, ghSignedIn, url, authCode, signedIn, account, onScreen,
+            part, accounts, login, folderLogin, reading, arsenalOff, arsenalSwitchRev
     }
 
     package init(from decoder: any Decoder) throws {
@@ -330,7 +330,10 @@ extension LinkMessage: Codable {
             let clis: [CLIState]? = try o(.clis)
             let gh: Bool? = try o(.ghSignedIn)
             let hash: String? = try o(.clisHash)
-            return mac == nil && clis == nil && gh == nil && hash == nil ? nil : LinkExtras(mac: mac, clis: clis, ghSignedIn: gh, clisHash: hash)
+            let off: Bool? = try o(.arsenalOff)
+            let switchRev: Int? = try o(.arsenalSwitchRev)
+            return mac == nil && clis == nil && gh == nil && hash == nil && off == nil && switchRev == nil
+                ? nil : LinkExtras(mac: mac, clis: clis, ghSignedIn: gh, clisHash: hash, arsenalOff: off, arsenalSwitchRev: switchRev)
         }
         switch t {
         case "challenge": self = .challenge(nonce: try d(.nonce))
@@ -422,6 +425,8 @@ extension LinkMessage: Codable {
             try c.encodeIfPresent(extras?.clis, forKey: .clis)
             try c.encodeIfPresent(extras?.clisHash, forKey: .clisHash)
             try c.encodeIfPresent(extras?.ghSignedIn, forKey: .ghSignedIn)
+            try c.encodeIfPresent(extras?.arsenalOff, forKey: .arsenalOff)
+            try c.encodeIfPresent(extras?.arsenalSwitchRev, forKey: .arsenalSwitchRev)
         case .delta(let rev, let windows, let chats, let removed, let extras):
             try c.encode(rev, forKey: .rev)
             try c.encodeIfPresent(windows, forKey: .windows)
@@ -431,6 +436,8 @@ extension LinkMessage: Codable {
             try c.encodeIfPresent(extras?.clis, forKey: .clis)
             try c.encodeIfPresent(extras?.clisHash, forKey: .clisHash)
             try c.encodeIfPresent(extras?.ghSignedIn, forKey: .ghSignedIn)
+            try c.encodeIfPresent(extras?.arsenalOff, forKey: .arsenalOff)
+            try c.encodeIfPresent(extras?.arsenalSwitchRev, forKey: .arsenalSwitchRev)
         case .policy(let control): try c.encode(control, forKey: .control)
         case .txEarlier(let chatId): try c.encode(chatId, forKey: .chatId)
         case .historyList(let id, let windowId, let query, let archived, let offset):

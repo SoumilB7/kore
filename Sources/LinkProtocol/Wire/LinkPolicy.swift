@@ -300,7 +300,7 @@ package enum LinkPolicy {
         case .setArsenal(let tier, _, _):
             // The tier the client holds: it answers the agent's calls at it (1.6).
             return check(.chatSetArsenal, ControlArgs(tier: tier ?? "off"), chat, control: control)
-        case .setOpener(let opener):
+        case .setOpener(let opener, _):
             // Kept, or let go (the owner took the chat over): only a full grant calls at all.
             return opener.map(plainOpener) ?? true ? .allow : .deny(.invalid, "Name the chat that opened it.")
         case .interrupt, .setModel, .setEffort, .setFastMode, .stopAgent, .stopCommand, .backgroundCommand, .commandOutput, .watchCommands,
@@ -473,6 +473,9 @@ package enum LinkPolicy {
             return check(kind, args, chat, control: .full)
         case .chatRetry, .chatCancelContinue, .arsenalStopAll:
             return .allow
+        case .arsenalSwitch:
+            // The box's switch back on: the owner's Mac, on the version it saw (F9).
+            return full()
         case .chatRollback:
             // Destructive: the client confirms first; the box refuses while a turn runs.
             return args.entryId != nil ? .allow : .deny(.invalid, "Name the message to go back to.")

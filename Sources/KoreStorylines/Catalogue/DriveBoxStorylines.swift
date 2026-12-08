@@ -807,7 +807,7 @@ final class ScriptedDriveBox: StoryFinishing {
             talk.model = model
             answer()
             snapshot()
-        case .setOpener(let opener) where calls.contains("setOpener"):
+        case .setOpener(let opener, _) where calls.contains("setOpener"):
             asked.append("chat.opener \(talk.id) \(opener?.by ?? "-")")
             talk.opener = opener
             answer()

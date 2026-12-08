@@ -152,6 +152,7 @@ enum HostMeta {
         // A lower not saved yet (M3): why it can't be raised, where the tier shows.
         if hc.lowerHeld != nil { made.arsenalUnavailable = HostChat.heldLine }
         made.opener = hc.record.opener
+        made.openerGen = hc.openerGen
         return made
     }
 

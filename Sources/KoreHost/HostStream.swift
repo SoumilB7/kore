@@ -613,8 +613,8 @@ extension HostDaemon {
         if case .send = call.command {
             note = call.note.flatMap { KoreReach.isNote($0) && $0.count <= 400 ? $0 : nil }
         }
-        Task {
-            var result = await perform(call.command, hc, by: by, note: note, boxOpeners: client.caps.contains(LinkMessage.Client.boxOpeners))
+        func finish(_ done: ChatCallResult) {
+            var result = done
             result.id = call.id
             // An answer stays under one frame: its long text or its oldest events give way.
             let bytes = StreamWire.encode(Self.fitted(result))
@@ -624,6 +624,13 @@ extension HostDaemon {
             armIdle(hc)
             broadcast(chats: [hc])
         }
+        // A tier said (a lower above all) applies as it's read, before any work queued here
+        // (INV-8, INV-16's priority path): no task waits between.
+        if case .setArsenal(let tier, let until, let rev) = call.command {
+            let refused = tierSaid(tier, until: until, rev: rev, hc)
+            return finish(ChatCallResult(id: "", ok: refused == nil, code: refused?.code, message: refused?.line))
+        }
+        Task { finish(await perform(call.command, hc, by: by, note: note, boxOpeners: client.caps.contains(LinkMessage.Client.boxOpeners))) }
     }
 
     /// The most an answer's frame carries (a client drops a frame over 1 MiB).
@@ -701,14 +708,15 @@ extension HostDaemon {
         case .setPlanAllow(let on):
             hc.setPlanAllow(on)
             return ok()
-        case .setOpener(let opener):
+        case .setOpener(let opener, let saw):
             // The box keeps openers (S1): a Mac from before 0.3.14 says the one it remembers, which
             // may be one the box let go; it's not taken, and journaled.
             guard boxOpeners else {
                 HostJournal.note("opener ignored", ["chat": hc.id, "by": grant, "reason": "no box-openers"])
                 return ok()
             }
-            hc.setOpener(opener)
+            // The one the owner took it from, said again: not taken, and the Mac takes the box's.
+            guard hc.setOpener(opener, saw: saw) else { return fail("The owner took that chat over since.", .conflict) }
             return ok()
         default: break
         }

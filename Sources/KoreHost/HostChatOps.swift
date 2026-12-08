@@ -21,6 +21,8 @@ extension HostDaemon {
             // Each stops at once; one not saved yet is held, and the Mac keeps owing the Stop all (M3).
             for hc in on { arsenalSaid(nil, hc) }
             broadcast(chats: on)
+            // A Mac's switch turned off (F9): the box's goes off with it, kept as a lower is.
+            if args.on == false { setSwitch(false, by: phone ? "phone" : "client", reason: "stop all") }
             return on.contains { $0.lowerHeld != nil } ? fail(.busy, HostChat.heldLine) : done
         }
         guard let hc = args.chatId.flatMap(chat) else { return fail(.goneChat, "No such chat on this box.") }

@@ -535,7 +535,7 @@ final class BoxChatServices: ChatServices {
         }
         backend.onArsenal = { [weak self] tier in
             guard let chat = self?.chat, chat.arsenal?.rawValue != tier else { return }
-            _ = Arsenal.shared.linkSet(tier.flatMap(ArsenalTier.init(rawValue:)), chat)
+            _ = Arsenal.shared.linkSet(tier.flatMap(ArsenalTier.init(rawValue:)), chat, fromBox: true)
         }
         self.backend = backend
         // A turn's changed files under the folder, named as this window's file tabs name them.
@@ -551,6 +551,11 @@ final class BoxChatServices: ChatServices {
         backend.keptOpener = { [weak self, weak backend] in
             guard let alias = self?.connection.alias, let id = backend?.chatId else { return nil }
             return BoxOpeners.kept(alias: alias, id: id)
+        }
+        // An older box (no version): this Mac's kept tier, on its first state, as before.
+        backend.keptArsenal = { [weak self] in
+            guard let chat = self?.chat else { return }
+            Arsenal.shared.restore(chat, kept: true)
         }
         backend.onOpener = { [weak self] opener in
             guard let chat = self?.chat, chat.opener != opener else { return }
@@ -593,11 +598,8 @@ final class BoxChatServices: ChatServices {
         chat.controls.levelCapNote = LinkPolicy.boxCapLine
         chat.controls.levelCapLifted = { [connection] in connection.takesFullAccess }
         chat.controls.arsenalCap = LinkPolicy.raiseCap.rawValue
-        // Its tier from before (Kore or the box restarted), once it's in its window: said to the box
-        // with its first look, so the box doesn't take the Mac's nothing for off.
-        Task { @MainActor [weak chat] in
-            if let chat { Arsenal.shared.restore(chat) }
-        }
+        // Its tier is the box's (S1's rest): it comes with the chat's first state (`onArsenal`),
+        // or for an older box, this Mac's kept one then (`keptArsenal`).
     }
     func closed(_ chat: Chat) { app.closed(chat) }
     func planWindows(_ cli: String, _ snapshot: PlanSnapshot?) {}

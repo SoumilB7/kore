@@ -66,7 +66,9 @@ package enum ChatCommand: Sendable {
     case setPlanAllow(Bool)
     /// The chat an Arsenal chat opened it from (nil: the owner took it over), kept by the box with
     /// it: while it has one, what deletes or replaces files asks the owner first (`HelperFileGuard`).
-    case setOpener(ArsenalOpener?)
+    /// `saw`: the take-over generation the client saw (`ChatMeta.openerGen`; 0.3.14). One said
+    /// before a later take-over isn't taken; a take-over (nil) always is.
+    case setOpener(ArsenalOpener?, saw: Int? = nil)
     /// A tag this side doesn't know.
     case unknown(String)
 

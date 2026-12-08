@@ -174,7 +174,8 @@ extension AgentChannelTests {
                 box.arsenal = nil
                 Arsenal.shared.deviceUntil = [:]
                 owner.timers = []
-                Arsenal.shared.restore(box)
+                // An older box's chat (S1's rest): its tier as this Mac kept it.
+                Arsenal.shared.restore(box, kept: true)
             }
             owner.now += 60 * 60
             restart()
