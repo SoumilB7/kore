@@ -69,18 +69,23 @@ extension HostArsenalTests {
         }
         #expect(theirs.transcriptView.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Allowed by \u{201C}") && $0.text.hasSuffix(" · sudo reboot") })
 
-        // An Auto-asks card's Always keeps the card's rule (after which that chat, told Always
-        // allow, is freer than this one and out of its reach: its other cards stay the owner's).
+        // An Auto-asks card's Always keeps the card's rule when it is the one line; a wildcard is
+        // the owner's (Edge Cases FC1-1).
         theirs.approvals.apply(.approvalRequested(Approval(id: "r-plain", title: "Allow Bash?", detail: nil, body: "ls", canAlwaysAllow: true, questions: [])))
-        theirs.approvals.apply(.approvalRequested(autoAsk("r-apt", "sudo apt install cowsay", rule: "sudo apt install *", folder: folder)))
+        theirs.approvals.apply(.approvalRequested(autoAsk("r-wide", "sudo apt install cowsay", rule: "sudo apt install *", folder: folder)))
+        let wide = await answer("r-wide", "always")
+        #expect(!wide.ok && wide.text.contains("wider than this one line") && pending().contains("r-wide"), "\(wide.text)")
+        theirs.approvals.apply(.approvalRequested(autoAsk("r-apt", "sudo bash setup.sh", rule: "sudo bash setup.sh", folder: folder)))
         let always = await answer("r-apt", "always")
-        #expect(always.ok && said(always) == "Always allowed `sudo apt install …`.", "\(always.text)")
+        #expect(always.ok && said(always) == "Always allowed `sudo bash setup.sh`.", "\(always.text)")
         #expect(theirs.alwaysAllowed && !pending().contains("r-apt"))
         #expect(theirs.transcriptView.entries.contains { $0.kind == .notice && $0.text.hasPrefix("Always allowed by \u{201C}") })
         #expect(pending().contains("r-plain") && pending().contains("r-rm"))
-        // Out of reach for that reason, said as it is (not as a mode), and the list shows it.
+        // The rule is in the folder both read (Claude's settings.local.json): the caller is marked
+        // too (Edge Cases FC1-2), so that chat isn't freer and stays in reach; the list shows it.
+        #expect(hc.record.alwaysAllowed == true)
         let after = await answer("r-plain")
-        #expect(!after.ok && after.text.contains("That chat was told Always allow and this one wasn't: only you drive it."), "\(after.text)")
+        #expect(after.ok, "\(after.text)")
         let list = Self.data(await ask("kore_list_chats", me, socket: socket, [:]).text)
         let row = (list["chats"] as? [[String: Any]])?.first { $0["short"] as? String == short }
         #expect(row?["alwaysAllowed"] as? Bool == true, "\(list)")

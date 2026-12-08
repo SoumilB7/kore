@@ -150,6 +150,7 @@ extension AgentChannelTests {
         static func permission(_ id: String) -> Approval {
             var card = Approval(id: id, title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
             card.tool = "Bash"
+            card.command = "ls"
             return card
         }
 

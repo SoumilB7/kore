@@ -80,6 +80,9 @@ package final class HostServices: ChatServices {
     package func refreshAccount(_ cli: String) {}
     package func modelsListed(_ cli: String, _ models: [ModelOption]) { onModels?(cli, models) }
     package func arsenalFollowMode(_ chat: Chat) {}
+    /// Set by the daemon: marks its chats that read the rule `chat` kept.
+    package var onAlwaysKept: ((Chat) -> Void)?
+    package func alwaysKept(_ chat: Chat) { onAlwaysKept?(chat) }
     package func tap(_ chat: Chat, _ event: ChatEvent) { onEvent?(chat, event) }
     package func transcriptReplaced(_ chat: Chat) { onTranscript?(chat) }
     /// A rollback cut a chat's history, asked by any client: the box starts its log again.

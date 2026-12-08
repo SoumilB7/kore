@@ -608,6 +608,7 @@ final class BoxChatServices: ChatServices {
     var watchesStall: Bool { false }
     var onBox: Bool { true }
     func arsenalFollowMode(_ chat: Chat) { app.arsenalFollowMode(chat) }
+    func alwaysKept(_ chat: Chat) { Workspace.alwaysKept(chat) }
     func tap(_ chat: Chat, _ event: ChatEvent) {
         app.tap(chat, event)
         // A turn may have changed files on a box that can't watch its copy, and in its explorer.

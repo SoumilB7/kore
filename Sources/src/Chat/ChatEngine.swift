@@ -80,6 +80,11 @@ package protocol ChatServices: AnyObject {
     /// A sent message's files, to attach again: those still on disk, and pictures known only as
     /// they were sent, saved again (off the main actor).
     func reattach(_ sent: [Attachment]) async -> [Attachment]
+
+    // MARK: Arsenal
+    /// `chat` kept an Always rule where other chats read it too (`Chat.sharesAlwaysRules`): they're
+    /// marked Always allowed as well (Edge Cases FC1-2, 2026-12-08).
+    func alwaysKept(_ chat: Chat)
 }
 
 extension ChatServices {
@@ -89,6 +94,7 @@ extension ChatServices {
     package var onBox: Bool { false }
     package var restsIdleCLI: Bool { false }
     package func agentServer(_ chat: Chat) -> KoreReach.Server? { nil }
+    package func alwaysKept(_ chat: Chat) {}
 }
 
 /// What a chat asks of its transcript beyond the log: the rows' side of sending, drawing,

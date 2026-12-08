@@ -2537,7 +2537,10 @@ package final class Chat: Identifiable {
         if approval.held != nil { return answerHeld(approval, allow: !Self.denies(decision), by: nil) }
         // Allow dim with a reason (a call Auto never runs): nothing, and the card stays.
         if approval.allowNote != nil, !Self.denies(decision) { return }
-        if case .allowAlways = decision { alwaysAllowed = true }
+        if case .allowAlways = decision {
+            alwaysAllowed = true
+            services.alwaysKept(self)
+        }
         // The owner's (a phone's is refused before here): it raises as a pick does.
         if case .approvePlan(autoAcceptEdits: true) = decision { _ = raiseCeiling(to: "acceptEdits") }
         approvals.remove(approval.id)

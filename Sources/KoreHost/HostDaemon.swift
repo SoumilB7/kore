@@ -232,6 +232,7 @@ package final class HostDaemon {
         config = HostConfig.load(paths.config)
         services.folderTrust = Self.folderTrust(paths, config)
         services.onEvent = { [weak self] chat, event in self?.noted(chat, event) }
+        services.onAlwaysKept = { [weak self] chat in self?.alwaysKept(chat) }
         services.onModels = { [weak self] cli, models in self?.listed(cli, models) }
         services.onPlanWindows = { [weak self] cli, snapshot in
             guard let self else { return }
@@ -537,6 +538,17 @@ package final class HostDaemon {
     }
 
     /// The chat's live `Chat`, its CLI let in under the cap: an idle one stops to make room.
+    /// `chat` kept an Always rule in its folder: every chat here that reads it is marked, running
+    /// or not, kept across a restart (Edge Cases FC1-2).
+    func alwaysKept(_ chat: Chat) {
+        for hc in chats where hc.record.alwaysAllowed != true && hc.record.provider == "claude" && hc.chat !== chat {
+            guard URL(fileURLWithPath: hc.record.folder).standardizedFileURL.path == chat.folder.standardizedFileURL.path,
+                chat.providerID == "claude"
+            else { continue }
+            hc.markAlwaysAllowed()
+        }
+    }
+
     package func live(_ hc: HostChat) -> Chat? {
         if let chat = hc.chat { return chat }
         // 1.10: a replica or a chat being moved runs no CLI here.

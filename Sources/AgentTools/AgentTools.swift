@@ -226,11 +226,11 @@ package enum AgentTools {
             ], required: []),
         Tool(
             name: "kore_answer", command: "cards.answer",
-            description: "Answer another chat's card (kore_pending lists them) as the user would: allow a command or file change once, Always allow it, approve a plan, answer a question card (one answer per question), or deny any card. An Auto asks card is run once with allow or kept with always, never a removal of the working folder or above, a home folder or a system path. A peer-hold card's messages are let in with allow, never by a chat whose own message is held. Sign-ins and secret questions stay the user's. The chat's line says this chat answered (Window: in this window; Workspace: any; Device: any device).",
+            description: "Answer another chat's card (kore_pending lists them) as the user would: allow a command or file change once, Always allow it, approve a plan, answer a question card (one answer per question), or deny any card. An Auto asks card is run once with allow or kept with always. Never a command that removes the working folder or above, a home folder or a system path, on any card, and always keeps only a rule for the one line, never a wider one (allow it once instead). A peer-hold card's messages are let in with allow, never by a chat whose own message is held. Sign-ins and secret questions stay the user's. The chat's line says this chat answered (Window: in this window; Workspace: any; Device: any device).",
             args: [
                 chatArg, ("card", "string", "The card's id."), ("answers", "array", "One option label (or typed text) per question, in order."),
                 ("deny", "boolean", "Deny the card instead."), ("allow", "boolean", "Allow the card once (a command, a file change), approve its plan, or let a peer-hold card's messages in."),
-                ("always", "boolean", "Always allow the card's kind of command, where it offers that."),
+                ("always", "boolean", "Always allow it, where the card offers that and its rule is the one line (no wildcard)."),
             ], required: ["chat", "card"]),
     ]
 

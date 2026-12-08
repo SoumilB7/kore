@@ -21,7 +21,8 @@ extension HostArsenalTests {
             var always = Approval(id: "c-always", title: "Run make test", detail: nil, body: "make test", canAlwaysAllow: true, questions: [])
             always.tool = "Bash"
             always.command = "make test"
-            always.alwaysRule = "make *"
+            // The one line: an agent keeps no wider rule (Edge Cases FC1-1).
+            always.alwaysRule = "make test"
             var edit = Approval(id: "c-edit", title: "Replace notes.md", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
             edit.tool = "Write"
             edit.fileGuard = true
@@ -75,5 +76,78 @@ extension HostArsenalTests {
                 }
             }
         }
+    }
+
+    /// On the box too: a critical removal on any card, plain or Auto's, Allow or Always, a command
+    /// card that doesn't say its command, and an Always rule wider than the line stay the owner's,
+    /// at Device (Edge Cases FC1-1, 2026-12-08). The Mac's calls reach the same check.
+    @Test(arguments: ["claude", "codex"])
+    func aBoxChatNeverAllowsACriticalRemovalOrAWideRule(cli: String) async throws {
+        let tool = cli == "claude" ? "Bash" : "commandExecution"
+        func card(_ id: String, _ command: String?, rule: String? = nil, auto: Bool = false) -> Approval {
+            var card = Approval(id: id, title: "Run \(command ?? "…")", detail: nil, body: command, canAlwaysAllow: true, questions: [])
+            card.tool = tool
+            card.command = command
+            card.alwaysRule = rule
+            card.autoStop = auto
+            return card
+        }
+        let rig = try HostRig()
+        defer { rig.finish() }
+        rig.host.sessionEnv["HOME"] = rig.root.path
+        try rig.host.start()
+        rig.host.services.backend = { _, _ in BusyStandIn() }
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: nil))
+        let target = try #require(rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: nil))
+        let me = try caller(rig, hc)
+        let theirs = try #require(rig.host.live(target))
+        let cards: [(card: Approval, allow: Bool, said: String)] = [
+            (card("k1", "rm -rf ~"), true, "removes the working folder"),
+            (card("k2", "rm -rf \(rig.folder.path)", rule: "rm -rf \(rig.folder.path)"), false, "removes the working folder"),
+            (card("k3", "sudo rm -rf /usr", auto: true), true, "removes the working folder"),
+            (card("k4", nil), true, "doesn't say its command"),
+            (card("k5", "git push origin main", rule: "git push *"), false, "wider than this one line"),
+        ]
+        for kind in cards { theirs.approvals.apply(.approvalRequested(kind.card)) }
+        rig.host.arsenalSaid("device", until: Int64((Date().timeIntervalSince1970 + 3600) * 1000), hc)
+        let (short, socket) = (AgentRefs.short(target.id), rig.paths.agentSocket.path)
+        for kind in cards {
+            let said: (ok: Bool, text: String)
+            if kind.allow {
+                said = await ask("kore_answer", me, socket: socket, ["chat": short, "card": kind.card.id, "allow": true])
+            } else {
+                said = await ask("kore_answer", me, socket: socket, ["chat": short, "card": kind.card.id, "always": true])
+            }
+            #expect(!said.ok && said.text.contains(kind.said), "\(cli) \(kind.card.id): \(said.text)")
+        }
+        #expect(theirs.approvals.pending.count == cards.count && target.record.alwaysAllowed != true)
+    }
+
+    /// An agent's Always allow on a box Claude chat marks every Claude chat in its folder there,
+    /// running or not, kept in its record; not Codex's (Edge Cases FC1-2; another folder's: the Mac's test).
+    @Test func anAlwaysRuleMarksTheBoxsClaudeChatsInItsFolder() async throws {
+        let rig = try HostRig()
+        defer { rig.finish() }
+        rig.host.sessionEnv["HOME"] = rig.root.path
+        try rig.host.start()
+        rig.host.services.backend = { _, _ in BusyStandIn() }
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        let target = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        let sibling = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
+        let codex = try #require(rig.host.newChat(folder: rig.folder.path, provider: "codex", modelId: nil))
+        let me = try caller(rig, hc)
+        let theirs = try #require(rig.host.live(target))
+        var card = Approval(id: "a1", title: "Run make test", detail: nil, body: "make test", canAlwaysAllow: true, questions: [])
+        card.tool = "Bash"
+        card.command = "make test"
+        card.alwaysRule = "make test"
+        theirs.approvals.apply(.approvalRequested(card))
+        rig.host.arsenalSaid("own", hc)
+        let said = await ask("kore_answer", me, socket: rig.paths.agentSocket.path, ["chat": AgentRefs.short(target.id), "card": "a1", "always": true])
+        #expect(said.ok, "\(said.text)")
+        #expect(theirs.alwaysAllowed && sibling.record.alwaysAllowed == true && hc.record.alwaysAllowed == true)
+        #expect(codex.record.alwaysAllowed != true)
+        // Kept: a chat started after reads it from its record.
+        #expect(rig.host.live(sibling)?.alwaysAllowed == true)
     }
 }

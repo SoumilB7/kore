@@ -389,17 +389,24 @@ struct AutoStopTests {
         #expect(rig.messages.last == ClaudeAutoStops.continueMessage("sudo apt install ffmpeg") && rig.ran == ["sudo apt install ffmpeg"])
     }
 
-    @Test func arsenalAlwaysAllowsAnotherChatsCard() async throws {
+    /// Its kind is `sudo apt install *`: wider than the line, so the agent's Always is refused and
+    /// nothing is kept; its Run once still runs it (Edge Cases FC1-1).
+    @Test func arsenalNeverKeepsAWildcardForAnotherChat() async throws {
         let rig = try rig([Self.refusedApt, Self.refusedApt])
         defer { rig.finish() }
         let chat = try await rig.start()
         let card = try stopCard(rig, "sudo apt install ffmpeg")
         let caller = Chat(provider: .claude, folder: rig.folder)
         caller.setMode("auto", remember: false)
+        guard case .failure(let refused) = chat.arsenalAnswer(card.id, [], deny: false, always: true, by: caller, tier: .drive) else {
+            Issue.record("kept a wildcard")
+            return
+        }
+        #expect(refused.message == Chat.wideAlwaysLine && chat.approvals.pending.map(\.id) == [card.id])
         let before = rig.results
-        #expect((try? chat.arsenalAnswer(card.id, [], deny: false, always: true, by: caller, tier: .drive).get()) == "Always allowed `sudo apt install …`.")
+        #expect((try? chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .drive).get()) == "Ran once.")
         try await rig.turnEnds(after: before)
-        #expect(KoreAlwaysRule.bashRules(in: rig.folder.appendingPathComponent(".claude/settings.local.json").path) == ["sudo apt install *"])
+        #expect(KoreAlwaysRule.bashRules(in: rig.folder.appendingPathComponent(".claude/settings.local.json").path).isEmpty)
         #expect(rig.messages.last == ClaudeAutoStops.continueMessage("sudo apt install ffmpeg") && rig.ran == ["sudo apt install ffmpeg"])
     }
 

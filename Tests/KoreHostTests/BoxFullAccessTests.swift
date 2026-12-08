@@ -197,6 +197,7 @@ struct BoxFullAccessTests {
             let chat = target.live(services: rig.host.services)
             var card = Approval(id: "p-\(target.id)", title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
             card.tool = "Bash"
+            card.command = "ls"
             chat.approvals.apply(.approvalRequested(card))
             let said = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: agent, tier: .drive)
             #expect((try? said.get()) == "Allowed once." && chat.approvals.pending.isEmpty)

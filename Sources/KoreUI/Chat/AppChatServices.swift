@@ -56,6 +56,8 @@ final class AppChatServices: ChatServices {
 
     func modelsListed(_ cli: String, _ models: [ModelOption]) { ArsenalModels.record(cli, models) }
 
+    func alwaysKept(_ chat: Chat) { Workspace.alwaysKept(chat) }
+
     func arsenalFollowMode(_ chat: Chat) {
         if chat.arsenal == nil {
             if chat.arsenalWaiting { Arsenal.shared.restore(chat) }

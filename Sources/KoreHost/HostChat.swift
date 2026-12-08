@@ -826,6 +826,13 @@ package final class HostChat {
     }
 
     /// The chat's own auto-compact point (nil: off).
+    /// Another chat kept an Always rule this one reads (`HostDaemon.alwaysKept`).
+    func markAlwaysAllowed() {
+        record.alwaysAllowed = true
+        chat?.alwaysAllowed = true
+        try? saveRecord()
+    }
+
     func setAutoCompact(_ point: Int?) {
         record.autoCompact = point ?? 0
         stamp()
