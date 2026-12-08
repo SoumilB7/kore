@@ -16,12 +16,19 @@ struct ResourceGuardAppTests {
         Chat(provider: try #require(Registry.provider(provider)), folder: URL(fileURLWithPath: "/tmp/resource-guard-tests"))
     }
 
-    /// Ticks every 2 s of made-up time until `until` or `stop`.
+    /// Ticks every 2 s of made-up time until `until` or `stop`. A stop's end runs off the main
+    /// actor (`Task.detached`), long done by a real tick 2 s later; made-up ticks come at once, so
+    /// each waits for the stop before it to land (a pool thread late under load made a second).
     @discardableResult
     func run(_ app: ResourceGuardApp, _ system: MadeUpGuardSystem, seconds: Double = 240) -> [GuardAction] {
         var actions: [GuardAction] = []
         for at in stride(from: 0.0, through: seconds, by: 2) {
-            actions += app.decide(system.reading(at: at), processes: system.processes())
+            let ended = system.ended.count
+            let now = app.decide(system.reading(at: at), processes: system.processes())
+            actions += now
+            guard !app.reportOnly, now.contains(where: { if case .stop = $0 { true } else { false } }) else { continue }
+            let deadline = Date().addingTimeInterval(10)
+            while system.ended.count == ended, Date() < deadline { usleep(1000) }
         }
         return actions
     }
