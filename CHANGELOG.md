@@ -95,6 +95,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   has open shows under the box, never under the Mac.
 
 ### Fixed
+- Right after signing in to a box's Claude account (by the code or the browser), its row no
+  longer shows "Signed out" for a second under "Still the same account.".
 - A phone's reopen of a box chat last run at Full access starts it at Auto, and a phone's close
   never loses a draft, a card or waiting messages, forced or not.
 - While kore-host runs, `kore-host devices allow` and the other device changes are refused from
