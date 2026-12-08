@@ -67,31 +67,38 @@ extension HostDaemon {
     /// tier's one writer (S1): a client proposes (`tierSaid`); a message or a follow never sets it.
     /// Its CLI has the server whatever the tier (`server(for:)`), so nothing starts again.
     /// With Device, `until` is when it ends (`HostChat.arsenalEnded`).
-    func arsenalSaid(_ tier: String?, until: Int64? = nil, _ hc: HostChat) {
+    /// Whether it's saved (M3; a lower not saved is held and tried again).
+    @discardableResult
+    func arsenalSaid(_ tier: String?, until: Int64? = nil, _ hc: HostChat) -> Bool {
         let next = tier.flatMap { BoxTools.tiers.contains($0) ? $0 : nil }
         let before = hc.arsenal
-        hc.setArsenal(next, until: until, byBox: true)
+        let saved = hc.setArsenal(next, until: until, byBox: true)
         if hc.arsenal != before { hc.stamp() }
+        return saved
     }
 
     /// A client's tier for a chat (`chat.setArsenal`), the box its one writer (S1): a lower tier
     /// (or the same) always goes; a higher one, or Device for longer, only from a client that
     /// saw the tier as it is now (`rev`), or, from an older Kore that names no version, only when
-    /// the box didn't set it or lower it since. A Mac's old memory of a tier never comes back
-    /// over the box's (RV1-1). The refusal's words, or nil once it's kept.
-    func tierSaid(_ tier: String?, until: Int64?, rev: Int?, _ hc: HostChat) -> String? {
+    /// the box didn't set it or lower it since and no client has named a version for it (M2).
+    /// None while a lower isn't saved (M3). A Mac's old memory of a tier never comes back over the
+    /// box's (RV1-1). The refusal, or nil once it's kept; a lower kept here but not yet saved is
+    /// `.busy`, so the client keeps owing it.
+    func tierSaid(_ tier: String?, until: Int64?, rev: Int?, _ hc: HostChat) -> (line: String, code: ResultCode)? {
         let next = tier.flatMap { BoxTools.tiers.contains($0) ? $0 : nil }
-        let now = AgentTier(rawValue: hc.arsenal ?? "off") ?? .off
-        let wanted = AgentTier(rawValue: next ?? "off") ?? .off
-        let held = hc.record.arsenal == "device" && !hc.arsenalEnded ? hc.record.arsenalUntil ?? 0 : 0
-        let raises = wanted > now || (wanted == .device && (until ?? 0) > held)
+        let held = hc.record.arsenal == "device" && !hc.arsenalEnded ? hc.record.arsenalUntil : nil
+        let raises = HostChat.raises(from: (hc.arsenal, held), to: (next, next == "device" ? until : nil))
         if raises {
-            let fresh = rev.map { $0 == (hc.record.arsenalRev ?? 0) } ?? (hc.record.arsenalByBox != true)
-            guard fresh else { return "Its Arsenal tier changed on \(Self.boxName) since this was set: look again." }
+            if hc.lowerHeld != nil { return (HostChat.heldLine, .conflict) }
+            let fresh = rev.map { $0 == (hc.record.arsenalRev ?? 0) } ?? (hc.record.arsenalByBox != true && hc.versioned != true)
+            guard fresh else { return ("Its Arsenal tier changed on \(Self.boxName) since this was set: look again.", .conflict) }
         }
         let before = hc.arsenal
-        hc.setArsenal(next, until: until, byBox: !raises)
+        let saved = hc.setArsenal(next, until: until, byBox: !raises, versioned: rev != nil)
         if hc.arsenal != before { hc.stamp() }
+        guard saved else {
+            return raises ? ("Kore couldn't save that tier on \(Self.boxName); it stays as it was.", .conflict) : (HostChat.heldLine, .busy)
+        }
         return nil
     }
 

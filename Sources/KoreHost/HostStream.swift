@@ -614,7 +614,7 @@ extension HostDaemon {
             note = call.note.flatMap { KoreReach.isNote($0) && $0.count <= 400 ? $0 : nil }
         }
         Task {
-            var result = await perform(call.command, hc, by: by, note: note)
+            var result = await perform(call.command, hc, by: by, note: note, boxOpeners: client.caps.contains(LinkMessage.Client.boxOpeners))
             result.id = call.id
             // An answer stays under one frame: its long text or its oldest events give way.
             let bytes = StreamWire.encode(Self.fitted(result))
@@ -657,7 +657,7 @@ extension HostDaemon {
 
     /// Runs a call on the chat's own backend, or on the chat where the box's chat keeps state of
     /// it too (a message, an answer, a mode, a rollback).
-    private func perform(_ command: ChatCommand, _ hc: HostChat, by grant: String?, note: String? = nil) async -> ChatCallResult {
+    private func perform(_ command: ChatCommand, _ hc: HostChat, by grant: String?, note: String? = nil, boxOpeners: Bool = true) async -> ChatCallResult {
         func fail(_ message: String, _ code: ResultCode? = nil) -> ChatCallResult { ChatCallResult(id: "", ok: false, code: code, message: message) }
         func ok(_ value: CallValue? = nil) -> ChatCallResult { ChatCallResult(id: "", ok: true, value: value) }
         if case .close = command {
@@ -696,12 +696,18 @@ extension HostDaemon {
             value.text = hc.record.draft ?? ""
             return ok(value)
         case .setArsenal(let tier, let until, let rev):
-            if let refused = tierSaid(tier, until: until, rev: rev, hc) { return fail(refused, .conflict) }
+            if let refused = tierSaid(tier, until: until, rev: rev, hc) { return fail(refused.line, refused.code) }
             return ok()
         case .setPlanAllow(let on):
             hc.setPlanAllow(on)
             return ok()
         case .setOpener(let opener):
+            // The box keeps openers (S1): a Mac from before 0.3.14 says the one it remembers, which
+            // may be one the box let go; it's not taken, and journaled.
+            guard boxOpeners else {
+                HostJournal.note("opener ignored", ["chat": hc.id, "by": grant, "reason": "no box-openers"])
+                return ok()
+            }
             hc.setOpener(opener)
             return ok()
         default: break

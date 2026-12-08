@@ -70,7 +70,10 @@ package enum HostWire {
     /// `clisHash`, `commandLists`: the box's CLIs and "/" lists this Mac holds (0.3.13), so what
     /// didn't change isn't sent again. `commandLists` nil says nothing (every list comes).
     package static func hello(build: String, clisHash: String? = nil, commandLists: [String]? = nil) -> Data {
-        encode(.hello(proto: proto, client: .init(name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists), proof: "", commands: nil))
+        encode(
+            .hello(
+                proto: proto, client: .init(name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists, caps: [LinkMessage.Client.boxOpeners]),
+                proof: "", commands: nil))
     }
 
     package static func command(id: String, _ command: LinkCommand) -> Data { encode(.cmd(id: id, command)) }

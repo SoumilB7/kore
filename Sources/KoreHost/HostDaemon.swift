@@ -535,6 +535,7 @@ package final class HostDaemon {
             self.streamed(chat, items, reset: reset)
         }
         chat.stream.senderOf = { [weak chat] id in MainActor.assumeIsolated { chat?.chat?.arsenalRecord.sender(for: id) } }
+        chat.heldChanged = { [weak self] hc in self?.broadcast(chats: [hc]) }
     }
 
     /// The chat's live `Chat`, its CLI let in under the cap: an idle one stops to make room.

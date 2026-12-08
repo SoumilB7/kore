@@ -97,7 +97,8 @@ final class StreamClient {
     var frames: [Data] = []
     var nonce: String?
 
-    init(_ rig: HostRig, grant: Grant) async throws {
+    /// `caps`: the client's own (a current Mac's by default; nil: one from before 0.3.14).
+    init(_ rig: HostRig, grant: Grant, caps: [String]? = [LinkMessage.Client.boxOpeners]) async throws {
         socket = try HostListener.connect(to: rig.paths.socket.path)
         socket.start(
             max: LinkFrame.outboundMax,
@@ -108,7 +109,7 @@ final class StreamClient {
             }, ended: {})
         try await until { self.nonce != nil }
         let key = Data(base64Encoded: grant.secret) ?? Data()
-        socket.send(.hello(proto: LinkProto.version, client: .init(name: "test", build: "1"), proof: LinkProof.proof(secret: key, nonce: nonce ?? ""), grant: grant.name))
+        socket.send(.hello(proto: LinkProto.version, client: .init(name: "test", build: "1", caps: caps), proof: LinkProof.proof(secret: key, nonce: nonce ?? ""), grant: grant.name))
         try await until { self.frames.contains { StreamWire.type($0) == "snapshot" } }
     }
 

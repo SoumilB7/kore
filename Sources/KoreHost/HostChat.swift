@@ -98,6 +98,18 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     package var openedAt: Double?
 }
 
+/// 0.3.14 (M1): a chat's tier as the box holds it, in `authority.json` beside its meta, which an
+/// older kore-host never reads or rewrites. `meta.json` keeps a copy of the tier for an older
+/// box; one that differs on load was changed by an older box meanwhile, and is taken as the box's
+/// own (`HostChat.reconcile`). `versioned`: a client has written it naming a version (M2).
+package struct ChatAuthority: Codable, Equatable, Sendable {
+    package var arsenal: String?
+    package var arsenalUntil: Int64?
+    package var rev: Int
+    package var byBox: Bool?
+    package var versioned: Bool?
+}
+
 /// A chat frozen for a move (`chat.release` prepare): which move, the grant it goes to, and since
 /// when (seconds since 1970).
 package struct MoveHold: Codable, Sendable, Equatable {
@@ -187,16 +199,124 @@ package final class HostChat {
 
     /// The tier and, with Device, its end: kept (a change only is written, its version moved), and
     /// its end timed. `byBox`: the box's own change or a lowering, which a client naming no
-    /// version can't raise back (`HostDaemon.tierSaid`).
-    func setArsenal(_ tier: String?, until: Int64?, byBox: Bool = false) {
+    /// version can't raise back (`HostDaemon.tierSaid`). `versioned`: said naming a version (M2).
+    /// Whether it's saved (M3): a lower not saved stays here, held (`lowerHeld`) and tried again;
+    /// a raise not saved doesn't stay: the tier goes back, held the same way.
+    @discardableResult
+    func setArsenal(_ tier: String?, until: Int64?, byBox: Bool = false, versioned: Bool = false) -> Bool {
         let until = tier == "device" ? until : nil
-        guard tier != record.arsenal || until != record.arsenalUntil else { return }
+        if versioned, self.versioned != true {
+            self.versioned = true
+            // Kept with the chat's next save if this one fails: nothing was lowered.
+            if tier == record.arsenal && until == record.arsenalUntil {
+                try? saveRecord()
+                return lowerHeld == nil
+            }
+        }
+        guard tier != record.arsenal || until != record.arsenalUntil else { return lowerHeld == nil }
+        let before = (tier: record.arsenal, until: record.arsenalUntil)
         record.arsenal = tier
         record.arsenalUntil = until
         record.arsenalRev = (record.arsenalRev ?? 0) + 1
         record.arsenalByBox = byBox ? true : nil
-        try? saveRecord()
+        if saveTier() {
+            endArsenalOnTime()
+            return true
+        }
+        if Self.raises(from: before, to: (tier, until)) {
+            // Not kept, so not raised: back as it was, which is a lower, held like one.
+            record.arsenal = before.tier
+            record.arsenalUntil = before.until
+            record.arsenalRev = (record.arsenalRev ?? 0) + 1
+            record.arsenalByBox = true
+        }
+        holdLower()
         endArsenalOnTime()
+        return false
+    }
+
+    /// Whether `to` is a higher tier than `from`, or Device for longer.
+    nonisolated static func raises(from: (tier: String?, until: Int64?), to: (tier: String?, until: Int64?)) -> Bool {
+        let was = AgentTier(rawValue: from.tier ?? "off") ?? .off
+        let now = AgentTier(rawValue: to.tier ?? "off") ?? .off
+        return now > was || (now == .device && was == .device && (to.until ?? 0) > (from.until ?? 0))
+    }
+
+    // MARK: The tier's authority (M1–M3)
+
+    /// A client wrote the tier naming a version: from then on, one naming none only lowers (M2).
+    package private(set) var versioned: Bool?
+    /// A lower that isn't saved yet (M3): since when. Every raise of the chat is refused until it
+    /// is; it's tried again, and journaled, and its line shows where the tier does.
+    package private(set) var lowerHeld: Date?
+    /// A held lower came or was saved: its line shows, or goes, on every client.
+    package var heldChanged: ((HostChat) -> Void)?
+    /// The authority as last written (nil: not yet, this run).
+    private var authoritySaved: ChatAuthority?
+    /// Writes a chat's file: the seam a test fails a save by.
+    package static var write: @MainActor (Data, URL) throws -> Void = { data, url in try HostPaths.privateFile(data, to: url) }
+    /// How long a held lower waits before it's saved again.
+    nonisolated static let heldRetry: TimeInterval = 5
+    nonisolated static let heldLine = "Its Arsenal tier was lowered on the box and isn't saved yet: it can't be raised until it is."
+
+    var authority: ChatAuthority {
+        ChatAuthority(
+            arsenal: record.arsenal, arsenalUntil: record.arsenalUntil, rev: record.arsenalRev ?? 0, byBox: record.arsenalByBox,
+            versioned: versioned)
+    }
+
+    private func saveTier() -> Bool {
+        do {
+            try saveRecord()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func holdLower() {
+        let first = lowerHeld == nil
+        lowerHeld = lowerHeld ?? Self.now()
+        guard first else { return }
+        HostJournal.note("arsenal lower not saved", ["chat": id, "tier": record.arsenal ?? "off"])
+        stamp()
+        heldChanged?(self)
+        retryHeldSoon()
+    }
+
+    private func retryHeldSoon() {
+        Self.at(Self.now().addingTimeInterval(Self.heldRetry)) { [weak self] in self?.retryHeld() }
+    }
+
+    /// A held lower, saved again: kept, or tried again later.
+    package func retryHeld() {
+        guard lowerHeld != nil else { return }
+        if saveTier() { return }
+        retryHeldSoon()
+    }
+
+    /// The tier as a load finds it (M1): `authority.json`'s when meta's copy agrees; else meta's,
+    /// changed by an older box (or from before 0.3.14), as the box's own, so no versionless
+    /// raise brings back what it was. A tier with no version at all gets 1.
+    nonisolated static func reconcile(_ record: inout ChatRecord, _ kept: ChatAuthority?) -> Bool? {
+        if let kept {
+            let same = kept.arsenal == record.arsenal && kept.arsenalUntil == record.arsenalUntil && (record.arsenalRev ?? kept.rev) == kept.rev
+            if same {
+                record.arsenalRev = kept.rev
+                record.arsenalByBox = kept.byBox
+            } else {
+                record.arsenalRev = max(kept.rev, record.arsenalRev ?? 0) + 1
+                record.arsenalByBox = true
+            }
+            return kept.versioned
+        }
+        // From before 0.3.14: a 0.3.13 box's version stands, and its Macs all named one.
+        if let rev = record.arsenalRev { return rev > 0 ? true : nil }
+        if record.arsenal != nil || record.arsenalUntil != nil {
+            record.arsenalRev = 1
+            record.arsenalByBox = true
+        }
+        return nil
     }
 
     /// Device's end, timed: at it, Window, written and said to the clients (the meta moves).
@@ -296,15 +416,34 @@ package final class HostChat {
 
     static func load(_ dir: URL) -> HostChat? {
         guard let data = try? Data(contentsOf: dir.appendingPathComponent("meta.json")),
-            let record = try? JSONDecoder().decode(ChatRecord.self, from: data)
+            var record = try? JSONDecoder().decode(ChatRecord.self, from: data)
         else { return nil }
-        return HostChat(record: record, dir: dir)
+        // Unreadable authority counts as none: meta's tier, as the box's own (fails toward lower).
+        let kept = (try? Data(contentsOf: dir.appendingPathComponent(Self.authorityFile))).flatMap { try? JSONDecoder().decode(ChatAuthority.self, from: $0) }
+        let versioned = Self.reconcile(&record, kept)
+        let chat = HostChat(record: record, dir: dir)
+        chat.versioned = versioned
+        if kept != chat.authority { try? chat.saveRecord() } else { chat.authoritySaved = kept }
+        return chat
     }
 
+    nonisolated static let authorityFile = "authority.json"
+
+    /// meta.json, then the tier's authority when it changed (M1): a crash between leaves meta's
+    /// newer copy, which the next load takes as the box's own.
     func saveRecord() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        try HostPaths.privateFile(encoder.encode(record), to: dir.appendingPathComponent("meta.json"))
+        try Self.write(encoder.encode(record), dir.appendingPathComponent("meta.json"))
+        let now = authority
+        guard now != authoritySaved else { return }
+        try Self.write(encoder.encode(now), dir.appendingPathComponent(Self.authorityFile))
+        authoritySaved = now
+        if lowerHeld != nil {
+            lowerHeld = nil
+            HostJournal.note("arsenal lower saved", ["chat": id, "tier": record.arsenal ?? "off"])
+            heldChanged?(self)
+        }
     }
 
     private var logURL: URL { dir.appendingPathComponent("log.jsonl") }

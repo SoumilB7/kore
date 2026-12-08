@@ -28,12 +28,19 @@ package enum LinkMessage: Sendable, Equatable {
         /// sends each list once and names it after. Absent (an older client): every meta carries
         /// its list, as before.
         package var commandLists: [String]?
-        package init(name: String, build: String, clisHash: String? = nil, commandLists: [String]? = nil) {
+        /// 0.3.14: what this client does that a box decides by (an older one sends none).
+        package var caps: [String]?
+        package init(name: String, build: String, clisHash: String? = nil, commandLists: [String]? = nil, caps: [String]? = nil) {
             self.name = name
             self.build = build
             self.clisHash = clisHash
             self.commandLists = commandLists
+            self.caps = caps
         }
+
+        /// 0.3.14 (S1): the box keeps a chat's opener, and this client says only a change made on
+        /// it, never one it remembers: a client without it has its `setOpener` ignored.
+        package static let boxOpeners = "box-openers"
     }
 
     /// A command the companion offers in Kore's "/" menu while it's allowed (at most 6).

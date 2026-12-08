@@ -100,7 +100,8 @@ extension HostConnection: BoxStopLink {
         args.spare = spare.isEmpty ? nil : spare
         let result = await command { HostWire.command(id: $0, .control(.arsenalStopAll, args)) }
         // Answered, either way: a box's refusal (an old one) won't change by sending it again. A
-        // link lost before it answered (`.unknown`) owes it still.
-        return result.ok || result.code != .unknown
+        // link lost before it answered (`.unknown`), or a box that stopped them but hasn't saved
+        // it yet (`.busy`, M3), owes it still.
+        return result.ok || (result.code != .unknown && result.code != .busy)
     }
 }

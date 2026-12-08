@@ -149,6 +149,8 @@ enum HostMeta {
         // 1.9: the tier the driving client last said (1.6), or a client set (`chat.setArsenal`).
         made.arsenal = hc.arsenal ?? "off"
         made.arsenalRev = hc.record.arsenalRev ?? 0
+        // A lower not saved yet (M3): why it can't be raised, where the tier shows.
+        if hc.lowerHeld != nil { made.arsenalUnavailable = HostChat.heldLine }
         made.opener = hc.record.opener
         return made
     }

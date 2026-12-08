@@ -319,10 +319,9 @@ final class BoxBinding {
             provider: provider, folder: folderURL, forkedFrom: forkedFrom, modeMemory: ModeMemory(defaults: nil),
             compactMemory: AutoCompactMemory(defaults: nil), services: services)
         if let title, !title.isEmpty { chat.adoptName(title) }
-        if let id {
-            chat.restoreReminder(BoxReminders.kept(alias: alias, id: id))
-            chat.opener = BoxOpeners.kept(alias: alias, id: id)
-        }
+        // Its opener isn't seeded from this Mac's copy: the box's comes with its first meta (L1),
+        // and an older box that keeps none is told this Mac's then (`keptOpener`).
+        if let id { chat.restoreReminder(BoxReminders.kept(alias: alias, id: id)) }
         return chat
     }
 
@@ -549,6 +548,10 @@ final class BoxChatServices: ChatServices {
         backend.arsenalUntil = { [weak self] in self?.chat.flatMap(Arsenal.shared.deviceEnds) }
         // A helper's opener: the box keeps it and guards its deletes; the box's, taken here.
         backend.opener = { [weak self] in self?.chat?.opener }
+        backend.keptOpener = { [weak self, weak backend] in
+            guard let alias = self?.connection.alias, let id = backend?.chatId else { return nil }
+            return BoxOpeners.kept(alias: alias, id: id)
+        }
         backend.onOpener = { [weak self] opener in
             guard let chat = self?.chat, chat.opener != opener else { return }
             chat.opener = opener

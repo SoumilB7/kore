@@ -135,7 +135,14 @@ package final class LinkRaiseGate: Sendable {
 
     /// A nonce for `raise.chal`, as its reply.
     package func challenge(_ ask: LinkRaiseWire.Challenge) -> Data {
-        LinkRaiseWire.encode(LinkRaiseWire.ChallengeReply(id: ask.id, nonce: check.challenge()))
+        challenged(ask).reply
+    }
+
+    /// The same, with the nonce it hands out: what the node binds to it (an Arsenal raise's
+    /// version on a box, M2).
+    package func challenged(_ ask: LinkRaiseWire.Challenge) -> (reply: Data, nonce: Data) {
+        let nonce = check.challenge()
+        return (LinkRaiseWire.encode(LinkRaiseWire.ChallengeReply(id: ask.id, nonce: nonce)), nonce)
     }
 
     /// Spends the nonce and checks the signature by `raiseKey` (nil: the phone has none here, or

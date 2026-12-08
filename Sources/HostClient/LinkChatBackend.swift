@@ -99,6 +99,8 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     /// box keeps it (`setOpener`) and guards its deletes. `onOpener`: the box's changed from
     /// another client, or a box chat's own Arsenal opened it.
     package var opener: () -> ArsenalOpener? = { nil }
+    /// This Mac's copy of the opener (`BoxOpeners`): told only to an older box that keeps none.
+    package var keptOpener: () -> ArsenalOpener? = { nil }
     package var onOpener: ((ArsenalOpener?) -> Void)?
     /// The box's values as last seen (nil: none seen on this link yet), and this Mac's calls
     /// setting them still under way.
@@ -505,10 +507,11 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                     sayArsenal(arsenal())
                 }
             } else if first, let owed = unsaid {
-                // Changed here while the box was away: said now, on the version this Mac last saw,
-                // so a change on the box meanwhile stands.
+                // Changed here while the box was away, or a lower the box didn't save (M3): said
+                // now, on the version this Mac saw when it changed, so a change on the box
+                // meanwhile stands (a raise is refused; a lower always goes).
                 unsaid = nil
-                if owed != tier { sayArsenal(owed) }
+                sayArsenal(owed.tier, on: owed.rev)
             } else if tier != boxTier(arsenal()) {
                 onArsenal?(tier)
             }
@@ -518,8 +521,9 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         if setting.opener == 0, seen.opener != .some(meta.opener) {
             let first = seen.opener == nil
             seen.opener = .some(meta.opener)
-            if first, !writer, meta.opener == nil, let mine = opener() {
+            if first, !writer, meta.opener == nil, let mine = opener() ?? keptOpener() {
                 sayOpener(mine)
+                if opener() != mine { onOpener?(mine) }
             } else if meta.opener != opener() {
                 onOpener?(meta.opener)
             }
@@ -800,10 +804,13 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     /// 0.3.13: on the version this Mac last saw (`ChatMeta.arsenalRev`): a raise over a change made
     /// elsewhere since is refused, and this chat takes the box's again; one the box didn't get
     /// (away) is said once it's back (`unsaid`).
-    package func sayArsenal(_ tier: String?) {
+    package func sayArsenal(_ tier: String?) { sayArsenal(tier, on: nil) }
+
+    /// `rev`: the version it was changed on, when that's older than the one seen now (owed).
+    private func sayArsenal(_ tier: String?, on rev: Int??) {
         guard offers("setArsenal"), let chatId else { return }
         let tier = boxTier(tier)
-        let saw = arsenalRev
+        let saw = rev ?? arsenalRev
         seen.arsenal = .some(tier)
         setting.arsenal += 1
         Task {
@@ -816,17 +823,22 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 seen.arsenal = nil
                 if let meta = connection.chats[chatId] { self.meta(meta) }
             } else if !connection.isOnline {
-                unsaid = .some(tier)
+                unsaid = (tier, saw)
                 // A Stop all owed to that box (given before this) leaves it on.
                 BoxStops.shared.raised(connection.alias, chat: chatId, on: tier != nil)
+            } else if result.code == .busy {
+                // Lowered there but not saved yet (M3): owed until it is, and said again when the
+                // link comes back (the box may have restarted without it).
+                unsaid = (tier, saw)
             }
         }
     }
 
     /// The tier's version as the box last showed it (`ChatMeta.arsenalRev`; nil: an older box).
     private var arsenalRev: Int?
-    /// A tier changed here while the box was away: said when it's back.
-    private var unsaid: String??
+    /// A tier changed here while the box was away (or lowered there and not saved yet): said when
+    /// it's back, on the version it was changed on.
+    private var unsaid: (tier: String?, rev: Int?)?
 
     /// The chat became a helper here, or the owner took it over: the box keeps it, so its CLI's
     /// deletes and replaces ask the owner first (`HelperFileGuard`). Not made there yet: `chat.new` takes it.

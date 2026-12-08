@@ -18,9 +18,10 @@ extension HostDaemon {
             // (T2); any other, turned on here meanwhile or not, stops (FC2-2: no clocks compared).
             let spare = Set((args.spare ?? []).compactMap { chat($0)?.id })
             let on = chats.filter { hc in hc.arsenal != nil && !spare.contains(hc.id) }
+            // Each stops at once; one not saved yet is held, and the Mac keeps owing the Stop all (M3).
             for hc in on { arsenalSaid(nil, hc) }
             broadcast(chats: on)
-            return done
+            return on.contains { $0.lowerHeld != nil } ? fail(.busy, HostChat.heldLine) : done
         }
         guard let hc = args.chatId.flatMap(chat) else { return fail(.goneChat, "No such chat on this box.") }
         // A chat being moved, or held by a Mac, changes only there (`apply` says so first too).
@@ -37,7 +38,7 @@ extension HostDaemon {
         case .chatSetDraft:
             hc.setDraft(args.text ?? "")
         case .chatSetArsenal:
-            if let refused = tierSaid(args.tier == "off" ? nil : args.tier, until: nil, rev: args.rev, hc) { return fail(.conflict, refused) }
+            if let refused = tierSaid(args.tier == "off" ? nil : args.tier, until: nil, rev: args.rev, hc) { return fail(refused.code, refused.line) }
         case .chatCancelContinue:
             hc.chat?.cancelContinue()
         case .chatRetry:

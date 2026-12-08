@@ -63,6 +63,11 @@ final class LinkClient {
     private var missed = false
     /// Phase 18: a phone's raises on this session (over its binding B), made at its first ask.
     private var raises: LinkRaiseGate?
+    /// 0.3.14: the client's own capabilities, from its hello (`LinkMessage.Client.caps`).
+    private(set) var caps: Set<String> = []
+    /// A phone's Arsenal raise: the tier's version when its challenge went, by the challenge's
+    /// nonce, so the raise names the version it was signed over (M2). Spent with the nonce.
+    private var raiseRevs: [Data: (chatId: String, rev: Int)] = [:]
 
     /// A phone at a box no owner Mac has vouched for lately (`HostDevices.stale`): it only reads,
     /// and its one raise is removing a lost Mac (N3-1). Set at the welcome; a change ends the link
@@ -611,6 +616,7 @@ final class LinkClient {
         self.grant = grant
         clisHeld = client.clisHash
         listsHeld = client.commandLists.map(Set.init)
+        caps = Set(client.caps ?? [])
         // An upgraded grant's device must still be allowed.
         guard current() != nil else { return }
         // The newest proven connection of a device (or grant) wins: the older one (a link that
@@ -681,8 +687,16 @@ final class LinkClient {
         switch incoming {
         case .challenge(let ask):
             guard let gate = gate() else { return send(.result(.init(id: "raise.chal:" + ask.id, ok: false, code: .raiseMode))) }
-            sendRaw(gate.challenge(ask))
+            let (reply, nonce) = gate.challenged(ask)
+            // An Arsenal raise is bound to the tier's version now: the phone names none on the
+            // wire, so a change on the box before its fingerprint lands refuses it (M2).
+            if LinkRaiseGate.arsenalTier(ask.modeId) != nil, let hc = host.chat(ask.chatId) {
+                if raiseRevs.count >= Self.raiseRevsMost { raiseRevs.removeAll() }
+                raiseRevs[nonce] = (hc.id, hc.record.arsenalRev ?? 0)
+            }
+            sendRaw(reply)
         case .raise(let id, let signed):
+            let bound = raiseRevs.removeValue(forKey: signed.nonce)
             guard let gate = gate() else { return send(.result(.init(id: id, ok: false, code: .raiseMode))) }
             if case .refused(let code, let message) = gate.verify(signed, raiseKey: device?.raiseKey) {
                 HostJournal.audit("raise", ["device": who, "mode": signed.modeId, "ok": "0"])
@@ -695,7 +709,7 @@ final class LinkClient {
             if stale == true { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: Self.staleLine))) }
             let command: LinkCommand =
                 if let tier = LinkRaiseGate.arsenalTier(signed.modeId) {
-                    .control(.chatSetArsenal, ControlArgs(chatId: signed.chatId, tier: tier))
+                    .control(.chatSetArsenal, Self.phoneTier(signed.chatId, tier, rev: bound.flatMap { host.chat(signed.chatId)?.id == $0.chatId ? $0.rev : nil }))
                 } else {
                     .setMode(chatId: signed.chatId, modeId: signed.modeId)
                 }
@@ -707,6 +721,17 @@ final class LinkClient {
         case .malformed(let id, let type):
             send(.result(.init(id: type == LinkRaiseWire.raise ? id : "\(type):\(id)", ok: false, code: .invalid)))
         }
+    }
+
+    /// Challenges bound to a tier's version kept at once, past which they're all let go (each
+    /// lives 60 s; one let go refuses its raise as changed).
+    static let raiseRevsMost = 32
+
+    /// A phone's signed tier, on the version its challenge was bound to (nil: none bound).
+    static func phoneTier(_ chatId: String, _ tier: String, rev: Int?) -> ControlArgs {
+        var args = ControlArgs(chatId: chatId, tier: tier)
+        args.rev = rev
+        return args
     }
 
     // MARK: Presence (1.12)
