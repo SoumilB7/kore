@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import KoreNet
@@ -236,6 +237,8 @@ package final class HostDaemon {
         services.onEvent = { [weak self] chat, event in self?.noted(chat, event) }
         services.onAlwaysKept = { [weak self] chat in self?.alwaysKept(chat) }
         services.onTierNote = { [weak self] chat in self?.tierNote(chat) }
+        services.agentRulesHome = paths.state
+        services.onAgentRulesChanged = { [weak self] chat in self?.agentRulesChanged(chat) }
         services.onModels = { [weak self] cli, models in self?.listed(cli, models) }
         services.onPlanWindows = { [weak self] cli, snapshot in
             guard let self else { return }
@@ -540,11 +543,20 @@ package final class HostDaemon {
         }
         chat.stream.senderOf = { [weak chat] id in MainActor.assumeIsolated { chat?.chat?.arsenalRecord.sender(for: id) } }
         chat.heldChanged = { [weak self] hc in self?.broadcast(chats: [hc]) }
+        chat.tierChanged = { [weak self] hc in
+            // Its agent's rules lapsed: the chats that follow them say so.
+            guard let self, AgentRules.lapse(byChat: hc.id, tier: hc.record.arsenal, home: paths.state) else { return }
+            broadcast(chats: chats)
+        }
+        chat.agentRulesHome = paths.state
+        chat.rulesChanged = { [weak self] hc in
+            if let live = hc.chat { self?.agentRulesChanged(live) }
+            self?.broadcast(chats: self?.chats ?? [])
+        }
     }
 
-    /// The chat's live `Chat`, its CLI let in under the cap: an idle one stops to make room.
     /// `chat` kept an Always rule in its folder: every chat here that reads it is marked, running
-    /// or not, kept across a restart (Edge Cases FC1-2).
+    /// or not, kept across a restart (Edge Cases FC1-2); their hooks follow its agents' rules.
     func alwaysKept(_ chat: Chat) {
         for hc in chats where hc.record.alwaysAllowed != true && hc.record.provider == "claude" && hc.chat !== chat {
             guard URL(fileURLWithPath: hc.record.folder).standardizedFileURL.path == chat.folder.standardizedFileURL.path,
@@ -554,6 +566,16 @@ package final class HostDaemon {
         }
     }
 
+    /// An agent's Always rule kept or taken back in `chat`'s folder: the running Claude chats
+    /// there turn Kore's hook on (or off) for it.
+    func agentRulesChanged(_ chat: Chat) {
+        let folder = chat.folder.standardizedFileURL.path
+        for hc in chats where hc.record.provider == "claude" && URL(fileURLWithPath: hc.record.folder).standardizedFileURL.path == folder {
+            hc.chat?.agentRulesChanged()
+        }
+    }
+
+    /// The chat's live `Chat`, its CLI let in under the cap: an idle one stops to make room.
     package func live(_ hc: HostChat) -> Chat? {
         if let chat = hc.chat { return chat }
         // 1.10: a replica or a chat being moved runs no CLI here.

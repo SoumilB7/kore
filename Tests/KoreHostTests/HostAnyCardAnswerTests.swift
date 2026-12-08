@@ -164,4 +164,56 @@ extension HostArsenalTests {
         // Kept: a chat started after reads it from its record.
         #expect(rig.host.live(sibling)?.alwaysAllowed == true)
     }
+
+    /// A box agent's Always rule (0.3.14, Edge Cases FC1-3): recorded on the box with who, at what
+    /// tier and when (Claude's beside the folder's settings, Codex's in kore-host's state), listed
+    /// in the chat's meta for its Arsenal popup, taken back by a full client's Revoke, and lapsed
+    /// once the agent's tier drops.
+    @Test(arguments: ["claude", "codex"])
+    func aBoxAgentsAlwaysRuleIsRecordedListedRevokedAndLapses(cli: String) async throws {
+        func card(_ id: String, _ command: String) -> Approval {
+            var card = Approval(id: id, title: "Run \(command)", detail: nil, body: command, canAlwaysAllow: true, questions: [])
+            card.tool = cli == "claude" ? "Bash" : "commandExecution"
+            card.command = command
+            if cli == "claude" { card.alwaysRule = command }
+            return card
+        }
+        let rig = try HostRig()
+        defer { rig.finish() }
+        rig.host.sessionEnv["HOME"] = rig.root.path
+        try rig.host.start()
+        rig.host.services.backend = { _, _ in BusyStandIn() }
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: nil))
+        let target = try #require(rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: nil))
+        let me = try caller(rig, hc)
+        let theirs = try #require(rig.host.live(target))
+        let (short, socket) = (AgentRefs.short(target.id), rig.paths.agentSocket.path)
+        func kept(_ chat: HostChat? = nil) -> [AgentRules.Rule] {
+            cli == "claude" ? AgentRules.claude(folder: rig.folder.path) : AgentRules.codex(chat: (chat ?? target).id, home: rig.paths.state)
+        }
+        rig.host.arsenalSaid("drive", hc)
+        theirs.approvals.apply(.approvalRequested(card("a1", "make test")))
+        let said = await ask("kore_answer", me, socket: socket, ["chat": short, "card": "a1", "always": true])
+        #expect(said.ok, "\(cli): \(said.text)")
+        let rule = try #require(kept().first)
+        #expect(rule.rule == "make test" && rule.byChat == hc.id && rule.tier == "drive" && rule.by.hasPrefix("\u{201C}"))
+        #expect(HostMeta.meta(target, raise: true).agentRules?.map(\.rule) == ["make test"])
+
+        // A full client (the Mac) takes it back.
+        let grant = try GrantStore(rig.paths.grants).allow("laptop", control: .full, socket: rig.paths.socket)
+        let client = try await StreamClient(rig, grant: grant)
+        defer { client.close() }
+        #expect(try await client.call(target.id, .revokeAgentRule("make test")).ok)
+        #expect(kept().first?.revoked == true && HostMeta.meta(target, raise: true).agentRules == nil)
+
+        // Another kept at Workspace (in a chat not told Always allow yet: Codex's isn't shared), then
+        // the agent lowered to Window: it lapses.
+        let other = try #require(rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: nil))
+        try #require(rig.host.live(other)).approvals.apply(.approvalRequested(card("a2", "make lint")))
+        let second = await ask("kore_answer", me, socket: socket, ["chat": AgentRefs.short(other.id), "card": "a2", "always": true])
+        #expect(second.ok, "\(cli): \(second.text)")
+        rig.host.arsenalSaid("own", hc)
+        #expect(kept(other).first { $0.rule == "make lint" }?.lapsed == true)
+        #expect(HostMeta.meta(other, raise: true).agentRules?.first { $0.rule == "make lint" }?.lapsed == true)
+    }
 }

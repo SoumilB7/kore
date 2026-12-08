@@ -66,12 +66,17 @@ package enum KoreAskList {
     /// for anything else. Only in Auto. `guardFiles` (a chat an Arsenal chat opened,
     /// `HelperFileGuard`): a command that deletes or replaces files asks too, in any mode, saying what.
     package static func answer(
-        _ input: [String: Any], passes: [Pass], guardFiles: Bool = false, now: Date = Date(),
+        _ input: [String: Any], passes: [Pass], guardFiles: Bool = false, agentRules: String? = nil, now: Date = Date(),
+        environment: [String: String] = ProcessInfo.processInfo.environment,
         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> [String: Any]? {
         guard input["tool_name"] as? String == "Bash", let command = (input["tool_input"] as? [String: Any])?["command"] as? String else { return nil }
         if input["permission_mode"] as? String == "auto", passes.contains(where: { $0.covers(command, at: now) }) { return ask(passReason) }
         if guardFiles, let reason = HelperFileGuard.hookReason(input, exists: exists) { return ask(reason) }
+        // An agent's Always rule matched: checked again on every call (`AgentRules`).
+        if let folder = agentRules, let reason = AgentRules.hookReason(command, folder: folder, cwd: input["cwd"] as? String, environment: environment) {
+            return ask(reason)
+        }
         return nil
     }
 
@@ -84,14 +89,21 @@ package enum KoreAskList {
     /// CLI goes on as without it.
     package static func runHook(_ arguments: [String] = []) -> Int32 {
         let (passes, guardFiles) = hookArguments(arguments)
+        let agentRules = agentRulesArgument(arguments)
         // Read whole even without a pass: the CLI writes the call either way.
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        guard !passes.isEmpty || guardFiles, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-            let answer = answer(input, passes: passes, guardFiles: guardFiles),
+        guard !passes.isEmpty || guardFiles || agentRules != nil, let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+            let answer = answer(input, passes: passes, guardFiles: guardFiles, agentRules: agentRules),
             let out = try? JSONSerialization.data(withJSONObject: answer)
         else { return 0 }
         FileHandle.standardOutput.write(out)
         return 0
+    }
+
+    /// The folder whose agents' Always rules the hook checks (`--agent-rules <base64>`).
+    package static func agentRulesArgument(_ arguments: [String]) -> String? {
+        guard let at = arguments.firstIndex(of: AgentRules.flag), at + 1 < arguments.count else { return nil }
+        return AgentRules.folder(argument: arguments[at + 1])
     }
 
     /// The hook line's passes, and whether the helper file guard is on (its flag, or the old one).
@@ -118,6 +130,10 @@ package enum KoreAskList {
         /// variable it can't read, a glob outside the working folder or a temp folder, or what
         /// `xargs` feeds it. Kore can't say it isn't critical.
         var unseen = false
+        /// Writes or removes at a critical path by other means than `rm` and `find`
+        /// (`KoreAskList.harm`): `rsync --delete`, `mv`, `dd`, `truncate`, `shred`, `git clean`, a
+        /// disk device. What an agent never allows; the person still can.
+        var harms = false
     }
 
     /// Each simple command of `command` judged in order, with the variables and `cd`s before it.
@@ -141,7 +157,8 @@ package enum KoreAskList {
                 here = target == "-" ? nil : resolve(target, known: known, here: here).flatMap { $0.hasPrefix("/") ? $0 : nil }
             }
             let (why, critical, unseen) = judge(simple, known: known, here: here, cwd: cwd, depth: depth)
-            out.append(Judged(segment: part.text, why: why, critical: critical, unseen: unseen))
+            let harm = harm(simple, text: part.text, known: known, here: here, cwd: cwd, depth: depth)
+            out.append(Judged(segment: part.text, why: why, critical: critical, unseen: unseen || harm.unseen, harms: harm.harms))
         }
         return out
     }

@@ -57,6 +57,8 @@ final class AppChatServices: ChatServices {
     func modelsListed(_ cli: String, _ models: [ModelOption]) { ArsenalModels.record(cli, models) }
 
     func alwaysKept(_ chat: Chat) { Workspace.alwaysKept(chat) }
+    var agentRulesHome: URL? { KoreFolders.support }
+    func agentRulesChanged(_ chat: Chat) { Workspace.agentRulesChanged(chat) }
 
     func arsenalFollowMode(_ chat: Chat) {
         if chat.arsenal == nil {

@@ -170,6 +170,15 @@ package enum KoreAlwaysRule {
         KoreAskList.judged(command, cwd: cwd, environment: environment).contains { $0.unseen }
     }
 
+    /// Writes or removes at a critical path by other means than `rm` and `find` (`rsync --delete`,
+    /// `mv`, `dd` onto a disk, `truncate`, `shred`, `git clean` above the folder): an agent never
+    /// allows it (`KoreAskList.harm`); the person can.
+    package static func harms(
+        _ command: String, cwd: String?, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        KoreAskList.judged(command, cwd: cwd, environment: environment).contains { $0.harms }
+    }
+
     // MARK: Rules
 
     /// A `Bash(…)` rule's content covers one command: `*` matches anything, a trailing ` *` (or the

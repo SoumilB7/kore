@@ -370,6 +370,22 @@ starts again. All of it is additive, and a client sends it only to a box that li
 - `ChatMeta.opener`: the box's. A Mac takes it for its tab (another client's change, a box chat's
   own helper); a Mac whose tab has one the box doesn't (a chat from before) says its own.
 
+### Agents' Always rules (0.3.14)
+
+An Always allow a box chat's agent gives in another box chat's card is recorded on the box: who
+kept it, at what Arsenal tier, when (`AgentRules`). Claude's record is beside the folder's
+`.claude/settings.local.json`, in `.claude/kore-agent-rules.json`; Codex's is in kore-host's state,
+for that chat, and the box answers that chat's later cards for the line itself. Every later match
+is checked again (Claude's by `kore-host hook pretool --agent-rules <folder>`): a critical
+removal, a write or removal at a critical path, a target Kore can't read, a rule taken back, or one
+whose agent's tier dropped since, asks the owner again. An agent's Always is kept only for a chat
+on its own device. Additive; a client sends the call only to a box that lists `revokeAgentRule`.
+
+- `ChatMeta.agentRules`: `[{rule, by, tier, at, lapsed?}]`, the rules the chat follows, none taken
+  back; absent: none. The Mac's Arsenal popup lists them.
+- `chat.call` `revokeAgentRule {rule}`, a full grant's: takes it back. Claude's settings lose the
+  rule's `Bash(…)` entry when the agent's Always put it there; the record keeps it as taken back.
+
 ## Link 1.7: a box's files
 
 The Mac's box window shows the box folder's files, and its Welcome browses the box for a folder

@@ -152,6 +152,9 @@ package protocol ChatBackend: AnyObject {
     /// there, and the chat there answers each permission, never this one.
     var keepsPlanAllow: Bool { get }
     func keepPlanAllow(_ on: Bool)
+    /// An agent's Always rule kept or taken back in its folder (`AgentRules`): Claude's hook
+    /// follows it.
+    func agentRulesChanged() async
     /// The chat's name goes to the CLI when the CLI starts with another (`ChatEvent.titleAnnounced`);
     /// a box's chat does it there.
     var tellsAnnouncedName: Bool { get }
@@ -361,6 +364,7 @@ extension ChatBackend {
     package func setFileGuard(_ on: Bool) async {}
 
     package var keepsPlanAllow: Bool { false }
+    package func agentRulesChanged() async {}
     package var tellsAnnouncedName: Bool { true }
     package func keepPlanAllow(_ on: Bool) {}
 

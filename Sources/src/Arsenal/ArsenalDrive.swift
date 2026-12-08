@@ -220,7 +220,19 @@ extension Chat {
             guard card.isPermission, card.canAlwaysAllow else {
                 return .failure(.init(card.alwaysAllowNote ?? "This card has no Always allow: allow it once."))
             }
-            answer(card, .allowAlways)
+            if Self.isCommand(card), let rule = Self.agentAlwaysRule(card) {
+                if let refusal = keepAgentRule(rule, by: caller, tier: tier) { return .failure(refusal) }
+                if providerID == "codex" {
+                    // Kore keeps Codex's (`AgentRules`): this card once, the chat's later ones for the line after the checks.
+                    answer(card, .allow)
+                    alwaysAllowed = true
+                } else {
+                    answer(card, .allowAlways)
+                }
+                services.agentRulesChanged(self)
+            } else {
+                answer(card, .allowAlways)
+            }
             return answered(card, "Always allowed", by, Self.agentAlwaysRule(card).map(KoreAlwaysRule.shown) ?? card.title, "Always allowed.")
         }
         if allow {
@@ -266,6 +278,8 @@ extension Chat {
         if KoreAlwaysRule.critical(command, cwd: cwd) {
             return .init("Only you allow this: it removes the working folder or one above it, a home folder or a system path.")
         }
+        // `rsync --delete`, `mv`, `dd`, `truncate`, `shred`, `git clean` there, or onto a disk (0.3.14).
+        if KoreAlwaysRule.harms(command, cwd: cwd) { return .init(Self.harmsLine) }
         // Kore can't tell what it removes, so it can't rule out the above (Edge Cases N1).
         guard KoreAlwaysRule.unseenRemoval(command, cwd: cwd) else { return nil }
         return .init("Only you allow this: Kore can't tell what it removes.")
@@ -286,6 +300,44 @@ extension Chat {
         if let refusal = commandRefusal(card, folder: folder) { return refusal }
         guard always, card.canAlwaysAllow, isCommand(card), agentAlwaysRule(card) == nil else { return nil }
         return .init(wideAlwaysLine)
+    }
+
+    /// An agent's Always rule, recorded before it's kept (`AgentRules`): who, at what tier, when.
+    /// Only from a chat on this chat's device: the record, its lapse with the agent's tier and its
+    /// Revoke all live where both are; across devices, Allow once.
+    func keepAgentRule(_ rule: String, by caller: Chat?, tier: ArsenalTier?) -> ArsenalRefusal? {
+        guard let caller else { return .init("Only a chat in Kore keeps an Always rule: allow it once.") }
+        guard caller.services.onBox == services.onBox, Self.boxAlias(caller) == Self.boxAlias(self) else {
+            return .init(Self.acrossDevicesLine)
+        }
+        let codex = providerID == "codex"
+        let kept = AgentRules.Rule(
+            rule: rule, provider: providerID, chat: codex ? arsenalKey : nil, by: Self.answeredBy(caller, in: self), byChat: caller.arsenalKey,
+            tier: (tier ?? .own).rawValue, at: Int64((Date().timeIntervalSince1970 * 1000).rounded()),
+            existed: codex ? nil : AgentRules.settingHas(rule, folder: folder.path))
+        do {
+            try AgentRules.keep(kept, folder: folder.path, home: services.agentRulesHome)
+        } catch {
+            return .init("Kore couldn't record the rule (\(error.localizedDescription)): allow it once.")
+        }
+        return nil
+    }
+
+    static let harmsLine = "Only you allow this: it removes or overwrites the working folder or one above it, a home folder, a system path or a disk."
+
+    static let acrossDevicesLine = "An Always rule from a chat on another device stays yours: allow it once."
+
+    /// A Codex card an agent's Always rule for this chat allows (`AgentRules`): answered at once,
+    /// with a line saying by which rule, after the checks every match gets. Matched but no longer
+    /// allowed (taken back, the agent's tier dropped, a critical or unseen removal): the card
+    /// stays, its line saying why. Nil: no rule of an agent's matches.
+    package func agentRuleAnswer(_ ask: Approval) -> (allow: Bool, line: String)? {
+        guard providerID == "codex", !answeredThere, ask.isPermission, !ask.autoStop, ask.plan == nil,
+            ask.tool?.hasPrefix("commandExecution") == true, let command = ask.command,
+            let rule = AgentRules.match(command, in: AgentRules.codex(chat: arsenalKey, home: services.agentRulesHome)), rule.rule == command
+        else { return nil }
+        if let why = AgentRules.recheck(command, rule: rule, cwd: ask.cwd ?? folder.path) { return (false, why) }
+        return (true, "Allowed by the Always rule \(rule.by) kept · \(KoreAlwaysRule.shown(rule.rule))")
     }
 
     static let wideAlwaysLine = "Only you keep a rule wider than this one line: allow it once."
@@ -344,7 +396,9 @@ extension Chat {
             guard card.canAlwaysAllow, let rule = card.alwaysRule else {
                 return .failure(.init(card.alwaysAllowNote ?? "This card has no Always allow: run it once."))
             }
+            if let refusal = keepAgentRule(rule, by: caller, tier: tier) { return .failure(refusal) }
             answer(card, .allowAlways)
+            services.agentRulesChanged(self)
             return answered(card, "Always allowed", by, KoreAlwaysRule.shown(rule), "Always allowed `\(KoreAlwaysRule.shown(rule))`.")
         }
         answer(card, .allow)

@@ -300,6 +300,9 @@ package enum LinkPolicy {
         case .setArsenal(let tier, _, _):
             // The tier the client holds: it answers the agent's calls at it (1.6).
             return check(.chatSetArsenal, ControlArgs(tier: tier ?? "off"), chat, control: control)
+        case .revokeAgentRule(let rule):
+            // Takes power away: a full grant's, as any call.
+            return rule.utf8.count <= maxText ? .allow : .deny(.invalid, "Too long.")
         case .setOpener(let opener, _):
             // Kept, or let go (the owner took the chat over): only a full grant calls at all.
             return opener.map(plainOpener) ?? true ? .allow : .deny(.invalid, "Name the chat that opened it.")

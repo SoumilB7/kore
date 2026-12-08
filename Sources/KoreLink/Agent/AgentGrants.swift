@@ -1,4 +1,6 @@
+import AgentTools
 import Foundation
+import KoreCore
 import LinkProtocol
 import KoreUI
 
@@ -57,6 +59,8 @@ package enum AgentGrants {
 
     package static func set(_ tier: AgentTier, chat id: String) {
         tiers[id] = tier == .off ? nil : tier
+        // Its agent's Always rules kept at a higher tier lapse (`AgentRules`).
+        AgentRules.lapse(byChat: id, tier: tier.rawValue, home: rulesHome)
         AgentChannel.sync()
         if tier == .off { AgentChannel.current?.revoked(chat: id) }
     }
@@ -71,6 +75,7 @@ package enum AgentGrants {
     package static func setEnabled(_ on: Bool) {
         defaults.set(on, forKey: switchKey)
         if !on {
+            lapseAll()
             tiers = [:]
             external = .off
         }
@@ -79,6 +84,7 @@ package enum AgentGrants {
 
     /// "Stop agent control": every grant revoked and the socket closed, at once.
     package static func stopAll() {
+        lapseAll()
         tiers = [:]
         external = .off
         AgentChannel.current?.close(.stopped)
@@ -89,7 +95,16 @@ package enum AgentGrants {
 
     /// Grants of chats no window holds any more are dropped.
     static func prune(open ids: Set<String>) {
+        for id in tiers.keys where !ids.contains(id) { AgentRules.lapse(byChat: id, tier: nil, home: rulesHome) }
         tiers = tiers.filter { ids.contains($0.key) }
+    }
+
+    /// Where this Mac keeps its agents' rule records (`AgentRules`).
+    static var rulesHome: URL { KoreFolders.support }
+
+    /// Every chat with a tier now has none: the rules their agents kept lapse.
+    static func lapseAll() {
+        for id in tiers.keys { AgentRules.lapse(byChat: id, tier: nil, home: rulesHome) }
     }
 
     /// Some grant is live, and the switch is on: the socket should exist. Or this Mac has a

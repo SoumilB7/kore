@@ -482,6 +482,21 @@ package struct ChatBackground: Codable, Sendable, Equatable {
     }
 }
 
+/// An Always rule another chat's agent kept (`AgentRules.Rule`), as a box tells its clients.
+package struct LinkAgentRule: Codable, Sendable, Equatable {
+    package var rule: String
+    package var by: String
+    package var tier: String
+    /// When, ms since 1970.
+    package var at: Int64
+    /// Its agent's tier dropped since: every later match is asked about.
+    package var lapsed: Bool?
+
+    package init(rule: String, by: String, tier: String, at: Int64, lapsed: Bool? = nil) {
+        (self.rule, self.by, self.tier, self.at, self.lapsed) = (rule, by, tier, at, lapsed)
+    }
+}
+
 package struct ChatMeta: Codable, Sendable, Equatable {
     package enum State: String, LenientEnum { case needsYou, failed, stuck, working, idle, unknown }
 
@@ -558,6 +573,10 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     /// 0.3.14 (a box): how many times the owner took the chat over (`ChatCommand.setOpener`'s
     /// `saw`); absent: never.
     package var openerGen: Int?
+    /// 0.3.14 (a box): the Always rules agents kept that this chat follows (`AgentRules`), and
+    /// none taken back; absent: none. Its Arsenal popup lists them, each with Revoke
+    /// (`ChatCommand.revokeAgentRule`).
+    package var agentRules: [LinkAgentRule]?
     /// 1.10 (a box): where the chat lives when it isn't the box (a replica here, read-only), and
     /// that it's being moved now (it refuses sends).
     package var owner: ChatOwner?

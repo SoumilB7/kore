@@ -4,12 +4,29 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 
 ## [Unreleased]
 
+### Added
+- Arsenal's popup lists the Always rules other chats' agents kept that a chat follows: the line,
+  who kept it, at what tier and when, with Revoke. Kore keeps that record beside Claude's
+  `.claude/settings.local.json` (in `.claude/kore-agent-rules.json`) without changing the settings;
+  Revoke takes the rule out of them when the agent's Always put it there. A box chat's are the
+  box's, revoked on the box.
+
 ### Changed
 - A box keeps its own list of devices. A phone you allowed keeps working there however long your
   Mac is away; it no longer drops to read-only after three days without the Mac. A device
   removed on the box stays out until you allow it again: Devices on the Mac says "removed on
   <box> · Allow again" (Touch ID), or run `kore-host devices allow <code>` on the box. An older
   Mac's push no longer undoes what the box learned about a device, such as a Mac's new key.
+- Every later use of an agent's Always rule is checked again: a command it matches that removes or
+  overwrites the working folder, a home folder, a system path or a disk, or whose target Kore
+  can't read, is asked about again, as is one whose agent's Arsenal tier has dropped since or that
+  you took back. Codex's are Kore's: it allows that chat's later card for the line only after the
+  same checks.
+- An agent's Always allow is kept only for a chat on its own device; across devices it allows once.
+- What an agent never allows in another chat's card now covers destruction without `rm`: `rsync
+  --delete`, `mv`, `dd` or a redirect onto a disk, `truncate`, `shred` and `git clean` reaching the
+  working folder or above, a home folder or a system path, and an interpreter's one-line removal
+  (`python3 -c`, `perl -e`, `node -e`, …).
 
 ## [0.3.13] - 2026-12-08
 

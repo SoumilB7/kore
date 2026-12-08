@@ -510,6 +510,8 @@ final class BoxChatServices: ChatServices {
     let making: LinkChatBackend.Making?
     /// Its backend, for what the box keeps with the chat (1.9), and the draft the box last had.
     private weak var backend: LinkChatBackend?
+    /// Its link to the box's chat (the agents' rules it follows there: `ArsenalAgentRules`).
+    var link: LinkChatBackend? { backend }
     /// Being made on the box: its id isn't known here yet.
     var creating: Bool { backend?.creating ?? false }
     private var boxDraft = ""

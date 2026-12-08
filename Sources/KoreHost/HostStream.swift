@@ -712,6 +712,9 @@ extension HostDaemon {
         case .setPlanAllow(let on):
             hc.setPlanAllow(on)
             return ok()
+        case .revokeAgentRule(let rule):
+            hc.revokeAgentRule(rule)
+            return ok()
         case .setOpener(let opener, let saw):
             // The box keeps openers (S1): a Mac from before 0.3.14 says the one it remembers, which
             // may be one the box let go; it's not taken, and journaled.
@@ -880,7 +883,7 @@ extension HostDaemon {
                 return fail("Remote control of a box's chat is turned on on the box.", .command)
             case .relaunch(let reason):
                 await backend.relaunch(reason: reason)
-            case .close, .keepRow, .setAutoCompact, .setDraft, .draft, .setArsenal, .setPlanAllow, .setOpener:
+            case .close, .keepRow, .setAutoCompact, .setDraft, .draft, .setArsenal, .setPlanAllow, .setOpener, .revokeAgentRule:
                 break
             case .listModels:
                 var value = CallValue()

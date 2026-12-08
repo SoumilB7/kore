@@ -53,6 +53,13 @@ extension Workspace {
         }
     }
 
+    /// An agent's Always rule kept or taken back in `chat`'s folder: it and every open chat there
+    /// (this Mac's) turn Kore's hook on or off for it.
+    package static func agentRulesChanged(_ chat: Chat) {
+        let others = openWindows().flatMap { $0.tabs.compactMap { $0.agent == nil ? $0.chat : nil } }.filter { chat.sharesAlwaysRules(with: $0) }
+        for one in [chat] + others { one.agentRulesChanged() }
+    }
+
     /// The folder windows open now, once each, in the order they opened: what the link, Arsenal's
     /// reads and its opens all take as Kore's windows. A closed window's workspace can outlive it,
     /// its NSWindow kept (0.3.10: the phone showed a folder's window twice once it was opened

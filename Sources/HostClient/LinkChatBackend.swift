@@ -530,6 +530,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         // The box keeps the opener: an older box is told this Mac's when it has none (a chat made
         // before it kept them); else this chat takes the box's.
         openerGen = meta.openerGen
+        agentRules = meta.agentRules ?? []
         if setting.opener == 0, seen.opener != .some(meta.opener) {
             let first = seen.opener == nil
             seen.opener = .some(meta.opener)
@@ -853,6 +854,20 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     private var arsenalRev: Int?
     /// The take-over generation as the box last showed it (`ChatMeta.openerGen`).
     private var openerGen: Int?
+    /// The Always rules agents kept on the box that this chat follows (`ChatMeta.agentRules`).
+    package private(set) var agentRules: [LinkAgentRule] = []
+
+    /// The owner's Revoke of one, on the box. Refused: the chat says so.
+    package func revokeAgentRule(_ rule: String) {
+        Task {
+            do {
+                try await call(.revokeAgentRule(rule))
+                agentRules.removeAll { $0.rule == rule }
+            } catch {
+                emit([.notice("Couldn't take back that rule: \(error)", isError: true)])
+            }
+        }
+    }
     /// A tier changed here while the box was away (or lowered there and not saved yet): said when
     /// it's back, on the version it was changed on.
     private var unsaid: (tier: String?, rev: Int?)?

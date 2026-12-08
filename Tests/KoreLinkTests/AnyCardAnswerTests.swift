@@ -101,7 +101,10 @@ extension AgentChannelTests {
                         let reaches = tier >= .own && (place == .sameWindow || tier >= .drive) && (place != .otherDevice || tier >= .device)
                         let row = "\(cli) \(tier) \(place.rawValue) \(kind.rawValue)"
                         let by = kind.line + "\u{201C}\(Chat.senderName(caller.title))\u{201D} (\(caller.shortID))"
-                        if reaches {
+                        if reaches, kind == .always, place == .otherDevice {
+                            // An agent's Always is kept where both chats are (0.3.14): across devices, once.
+                            #expect(!said.ok && said.text.contains("another device") && target.approvals.pending.count == 1, "\(row): \(said.text)")
+                        } else if reaches {
                             #expect(said.ok && target.approvals.pending.isEmpty, "\(row): \(said.code ?? "ok") \(said.text)")
                             #expect(target.transcript.entries.contains { $0.text.hasPrefix(by) }, "\(row): \(target.transcript.entries.map(\.text))")
                         } else {
@@ -302,10 +305,68 @@ extension AgentChannelTests {
             #expect(target.transcript.entries.contains { $0.text.hasPrefix("Always allowed by \u{201C}") && $0.text.hasSuffix(" · ls -la") })
             // The rule covers its line and nothing more.
             #expect(KoreAlwaysRule.covers("ls -la", "ls -la") && !KoreAlwaysRule.covers("ls -la", "ls -la && rm -rf ~") && !KoreAlwaysRule.covers("ls -la", "rm -rf ~"))
+            // Recorded beside the settings: who, at what tier.
+            let rule = try #require(AgentRules.claude(folder: target.folder.path).first { $0.rule == "ls -la" })
+            #expect(rule.byChat == caller.id.uuidString && rule.tier == "own" && rule.lapsed != true)
             AgentGrants.set(.watch, chat: caller.id.uuidString)
+            // Lowered: the rule lapses, and Kore's hook asks on its next match (`AgentRules`).
+            #expect(AgentRules.claude(folder: target.folder.path).first { $0.rule == "ls -la" }?.lapsed == true)
             target.approvals.apply(.approvalRequested(Self.command("r2", "ls -la")))
             let after = await rig.said(caller, "kore_answer", ["chat": short, "card": "r2", "allow": true])
             #expect(!after.ok && after.code == "tier" && target.approvals.pending.map(\.id) == ["r2"], "\(after.text)")
+        }
+
+        /// Destruction without `rm` or `find` (0.3.14, Edge Cases' recheck): `rsync --delete` into the
+        /// home folder, `mv ~`, `dd` onto a disk, `shred`, `git clean` above the folder, an
+        /// interpreter's one-line removal. An agent's Allow and Always are refused in its window
+        /// and on a box, Claude's and Codex's cards alike; the controls stay its.
+        @Test(arguments: ["claude", "codex"])
+        func otherDestructionStaysTheOwners(cli: String) async throws {
+            let tool = cli == "claude" ? "Bash" : "commandExecution"
+            func card(_ id: String, _ command: String) -> Approval {
+                var card = Approval(id: id, title: "Run \(command)", detail: nil, body: command, canAlwaysAllow: true, questions: [])
+                card.tool = tool
+                card.command = command
+                card.alwaysRule = command
+                return card
+            }
+            let refused: [(String, String, String)] = [
+                ("d1", "rsync -a --delete empty/ ~/", "overwrites"), ("d2", "mv ~ /tmp/x", "overwrites"),
+                ("d3", "dd if=/dev/zero of=/dev/disk0", "overwrites"), ("d4", "shred -u ~/.zshrc", "overwrites"),
+                ("d5", "cd .. && git clean -fdx", "overwrites"), ("d6", "cat image.iso > /dev/disk2", "overwrites"),
+                ("d7", "python3 -c \"import shutil; shutil.rmtree('/Users/x')\"", "can't tell"), ("d8", "perl -e 'system(\"rm -rf ~\")'", "can't tell"),
+                ("d9", "node -e \"require('fs').rmSync(process.env.HOME, {recursive: true})\"", "can't tell"),
+            ]
+            for place in [Place.sameWindow, .otherDevice] {
+                let rig = try Rig(cli)
+                defer { rig.finish() }
+                AgentGrants.set(.off, chat: rig.boxChat.id.uuidString)
+                let home = rig.mac("home")
+                let caller = try #require(rig.chats(home).first)
+                let target: Chat
+                if place == .sameWindow {
+                    let tab = ChatTab()
+                    tab.chat = Chat(provider: rig.provider, folder: home.folder)
+                    home.tabs.append(tab)
+                    target = try #require(tab.chat)
+                } else {
+                    target = try rig.boxChat(in: rig.box, "bc2")
+                }
+                AgentGrants.set(.device, chat: caller.id.uuidString)
+                let short = AgentReads.short(target.id.uuidString)
+                for (index, form) in refused.enumerated() {
+                    target.approvals.apply(.approvalRequested(card(form.0, form.1)))
+                    let key = index.isMultiple(of: 2) ? "allow" : "always"
+                    let said = await rig.said(caller, "kore_answer", ["chat": short, "card": form.0, key: true])
+                    #expect(!said.ok && said.text.contains("Only you allow this") && said.text.contains(form.2), "\(cli) \(place.rawValue) \(form.1): \(said.text)")
+                }
+                #expect(target.approvals.pending.count == refused.count, "\(cli) \(place.rawValue)")
+                for (id, line) in [("k1", "rsync -a --delete src/ build/"), ("k2", "mv a.txt b.txt"), ("k3", "git clean -fdx"), ("k4", "python3 -c \"print(1)\"")] {
+                    target.approvals.apply(.approvalRequested(card(id, line)))
+                    let said = await rig.said(caller, "kore_answer", ["chat": short, "card": id, "allow": true])
+                    #expect(said.ok, "\(cli) \(place.rawValue) \(line): \(said.text)")
+                }
+            }
         }
 
         /// What stays the owner's: a sign-in and a secret question; and any card denied.

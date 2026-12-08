@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import LinkProtocol
 import src
@@ -153,6 +154,8 @@ enum HostMeta {
         if hc.lowerHeld != nil { made.arsenalUnavailable = HostChat.heldLine }
         made.opener = hc.record.opener
         made.openerGen = hc.openerGen
+        let rules = hc.agentRules.filter { $0.revoked != true }
+        if !rules.isEmpty { made.agentRules = rules.map { LinkAgentRule(rule: $0.rule, by: $0.by, tier: $0.tier, at: $0.at, lapsed: $0.lapsed) } }
         return made
     }
 

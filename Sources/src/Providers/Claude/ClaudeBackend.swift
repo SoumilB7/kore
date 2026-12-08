@@ -162,7 +162,7 @@ package final class ClaudeBackend: ChatBackend {
         // access in place, whatever mode it starts in; not as root, where the CLI refuses the flag.
         launch.allowBypass = !options.bypassRefusedAsRoot
         // Kore's hook rides only an Auto launch with a Run once pass open, or a helper's (`syncAskHook`).
-        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardFiles: options.guardFiles)
+        launch.askHook = Self.askHook(for: options.mode, pass: stops.openPass, guardFiles: options.guardFiles, agentRules: agentRulesFolder)
         hookOn = launch.askHook
         if let environment = options.environment { launch.environment.merge(try environment()) { $1 } }
         launch.environment.merge(options.guardVariables) { $1 }
@@ -1352,12 +1352,20 @@ package final class ClaudeBackend: ChatBackend {
 
     /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open, or in any mode
     /// for a helper's deletes (`guardFiles`); none otherwise (a hook process runs for each Bash call).
-    package static func askHook(for mode: String, pass: KoreAskList.Pass?, guardFiles: Bool = false) -> String? {
+    /// `agentRules`: a folder with agents' Always rules (`AgentRules`), checked again on each call.
+    package static func askHook(for mode: String, pass: KoreAskList.Pass?, guardFiles: Bool = false, agentRules: String? = nil) -> String? {
         guard let askHook else { return nil }
         let once = mode == "auto" ? pass : nil
-        guard once != nil || guardFiles else { return nil }
+        guard once != nil || guardFiles || agentRules != nil else { return nil }
         return askHook + (guardFiles ? " " + HelperFileGuard.flag : "") + (once.map { " --once " + $0.argument } ?? "")
+            + (agentRules.map { " \(AgentRules.flag) " + AgentRules.argument($0) } ?? "")
     }
+
+    /// The folder's agents' Always rules, when it has any.
+    private var agentRulesFolder: String? { AgentRules.has(folder: options.folder.path) ? options.folder.path : nil }
+
+    /// An agent's Always rule kept or taken back in this folder: the hook on, or off, now.
+    package func agentRulesChanged() async { await syncAskHook(options.mode) }
 
     /// The hook in this process's flag settings.
     private var hookOn: String?
@@ -1365,7 +1373,7 @@ package final class ClaudeBackend: ChatBackend {
     /// Kore's hook as the mode and the pass are: on in Auto while a pass is open, off once it's
     /// spent, expired, or the mode changes (the user's pick, or the CLI's own switch).
     private func syncAskHook(_ mode: String) async {
-        let want = Self.askHook(for: mode, pass: stops.openPass, guardFiles: options.guardFiles)
+        let want = Self.askHook(for: mode, pass: stops.openPass, guardFiles: options.guardFiles, agentRules: agentRulesFolder)
         guard want != hookOn, let session else { return }
         let was = hookOn
         hookOn = want

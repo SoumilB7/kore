@@ -74,6 +74,16 @@ package final class Chat: Identifiable {
     /// while a Mac drives it: that Mac's chat does both, once.
     @ObservationIgnored package var automatic = true
     private var backend: (any ChatBackend)? { engine.backend }
+
+    /// An agent's Always rule kept or taken back in its folder (`AgentRules`): its CLI's side
+    /// follows (Claude's hook).
+    package func agentRulesChanged() {
+        let backend = backend
+        Task { await backend?.agentRulesChanged() }
+    }
+
+    /// Its cards are answered on the other side (a box's chat on this Mac): rules there decide.
+    package var answeredThere: Bool { backend?.followsUpThere == true }
     /// Storylines: the CLI's backend now (the same one while the chat isn't reloaded).
     package var storyBackend: AnyObject? { backend }
     @ObservationIgnored private let resume: SessionSummary?
@@ -529,6 +539,14 @@ package final class Chat: Identifiable {
             } else {
                 autoAllow(ask)
             }
+        } else if case .approvalRequested(let ask) = event, let ruled = agentRuleAnswer(ask) {
+            // An agent's Always rule for this Codex chat (`AgentRules`), checked again.
+            if ruled.allow {
+                autoAllow(ask)
+            } else {
+                approvals.apply(event)
+            }
+            note(ruled.line)
         } else {
             approvals.apply(event)
         }

@@ -251,6 +251,7 @@ package final class Arsenal {
                 choose(tier, chat)
             }
         }
+        items += ArsenalAgentRules.items(chat)
         items += ArsenalServices.items()
         items += [.rule, OptionItem("Stop agent control", destructive: true) { [self] in stopAll() }]
         return items

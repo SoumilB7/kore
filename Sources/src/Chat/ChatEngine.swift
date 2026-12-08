@@ -88,6 +88,12 @@ package protocol ChatServices: AnyObject {
     /// A box's own chat (S2, F25): the line its next message carries when its tier changed since
     /// its agent was last told, the box writing it (a Mac's chat writes its own, `agentTools`).
     func tierNote(_ chat: Chat) -> String?
+    /// Where Kore keeps Codex's agent rules and the list of folders with Claude's (`AgentRules`);
+    /// nil: nowhere (a box chat on this Mac: its box keeps them).
+    var agentRulesHome: URL? { get }
+    /// An agent's Always rule kept or taken back in `chat`'s folder: the chats there that run
+    /// Kore's hook follow it.
+    func agentRulesChanged(_ chat: Chat)
 }
 
 extension ChatServices {
@@ -99,6 +105,8 @@ extension ChatServices {
     package func agentServer(_ chat: Chat) -> KoreReach.Server? { nil }
     package func alwaysKept(_ chat: Chat) {}
     package func tierNote(_ chat: Chat) -> String? { nil }
+    package var agentRulesHome: URL? { nil }
+    package func agentRulesChanged(_ chat: Chat) { chat.agentRulesChanged() }
 }
 
 /// What a chat asks of its transcript beyond the log: the rows' side of sending, drawing,

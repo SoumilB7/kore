@@ -86,6 +86,10 @@ package final class HostServices: ChatServices {
     /// The box's own tier note (`HostDaemon.tierNote`).
     package var onTierNote: ((Chat) -> String?)?
     package func tierNote(_ chat: Chat) -> String? { onTierNote?(chat) }
+    /// Kore-host's state folder: Codex's agent rules and the folders with Claude's (`AgentRules`).
+    package var agentRulesHome: URL?
+    package var onAgentRulesChanged: ((Chat) -> Void)?
+    package func agentRulesChanged(_ chat: Chat) { onAgentRulesChanged?(chat) }
     package func tap(_ chat: Chat, _ event: ChatEvent) { onEvent?(chat, event) }
     package func transcriptReplaced(_ chat: Chat) { onTranscript?(chat) }
     /// A rollback cut a chat's history, asked by any client: the box starts its log again.

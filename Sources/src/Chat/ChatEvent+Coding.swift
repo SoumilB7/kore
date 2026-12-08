@@ -359,6 +359,7 @@ extension ChatCommand: Codable {
             try t.put("until", until)
             try t.put("rev", rev)
         case .setPlanAllow(let on): try t.put("on", on)
+        case .revokeAgentRule(let rule): try t.put("rule", rule)
         case .setOpener(let opener, let saw):
             try t.put("opener", opener)
             try t.put("saw", saw)
@@ -406,6 +407,7 @@ extension ChatCommand: Codable {
         case "draft": self = .draft
         case "setArsenal": self = .setArsenal(try u.opt("tier"), until: try u.opt("until"), rev: try u.opt("rev"))
         case "setPlanAllow": self = .setPlanAllow(try u.get("on"))
+        case "revokeAgentRule": self = .revokeAgentRule(try u.get("rule"))
         case "setOpener": self = .setOpener(try u.opt("opener"), saw: try u.opt("saw"))
         case "restoreFiles": self = .restoreFiles(apply: try u.opt("apply") ?? false)
         default: self = .unknown(u.type)

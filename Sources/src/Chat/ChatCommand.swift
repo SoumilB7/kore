@@ -64,6 +64,8 @@ package enum ChatCommand: Sendable {
     /// "Allow commands in Plan" for the chat, kept by the box with it: its chat answers each
     /// permission while planning, and every client shows the switch.
     case setPlanAllow(Bool)
+    /// 0.3.14: the owner takes back an Always rule an agent kept (`AgentRules.revoke`).
+    case revokeAgentRule(String)
     /// The chat an Arsenal chat opened it from (nil: the owner took it over), kept by the box with
     /// it: while it has one, what deletes or replaces files asks the owner first (`HelperFileGuard`).
     /// `saw`: the take-over generation the client saw (`ChatMeta.openerGen`; 0.3.14). One said
@@ -112,6 +114,7 @@ package enum ChatCommand: Sendable {
         case .draft: "draft"
         case .setArsenal: "setArsenal"
         case .setPlanAllow: "setPlanAllow"
+        case .revokeAgentRule: "revokeAgentRule"
         case .setOpener: "setOpener"
         case .unknown(let tag): tag
         }
@@ -122,7 +125,7 @@ package enum ChatCommand: Sendable {
         "send", "interrupt", "respond", "setMode", "setPlanMode", "setModel", "setEffort", "setFastMode", "rename", "stopAgent", "stopCommand",
         "backgroundCommand", "commandOutput", "watchCommands", "agentHistory", "fork", "forkAtEnd", "rollback", "earlier", "earlierMessages",
         "history", "unloadPoint", "unloaded", "compact", "usage", "useReset", "setRemoteControl", "relaunch", "listModels", "close", "keepRow",
-        "setAutoCompact", "setDraft", "draft", "setArsenal", "setPlanAllow", "setOpener",
+        "setAutoCompact", "setDraft", "draft", "setArsenal", "setPlanAllow", "setOpener", "revokeAgentRule",
     ]
 
     /// Reads a command; one whose tag (or shape) this side doesn't know is `.unknown`, never a

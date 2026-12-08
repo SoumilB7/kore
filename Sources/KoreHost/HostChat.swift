@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 import LinkProtocol
@@ -255,6 +256,7 @@ package final class HostChat {
         } else {
             deviceClock = nil
         }
+        tierChanged?(self)
         if saveTier() {
             endArsenalOnTime()
             return true
@@ -295,6 +297,25 @@ package final class HostChat {
     var arsenalTold: String??
     /// A held lower came or was saved: its line shows, or goes, on every client.
     package var heldChanged: ((HostChat) -> Void)?
+    /// Its tier was set (or its Device ended): its agent's Always rules kept at a higher one lapse.
+    package var tierChanged: ((HostChat) -> Void)?
+    /// Kore-host's state folder, where Codex's agent rules are (`AgentRules`).
+    package var agentRulesHome: URL?
+    /// An agent's rule it follows was taken back: its clients hear, its hook follows.
+    package var rulesChanged: ((HostChat) -> Void)?
+
+    /// The Always rules agents kept that it follows: its folder's (Claude's), or its own (Codex's).
+    package var agentRules: [AgentRules.Rule] {
+        if record.provider == "codex" { return AgentRules.codex(chat: id, home: agentRulesHome) }
+        return AgentRules.has(folder: record.folder) ? AgentRules.claude(folder: record.folder) : []
+    }
+
+    /// The owner's Revoke, from a client (`ChatCommand.revokeAgentRule`).
+    func revokeAgentRule(_ rule: String) {
+        try? AgentRules.revoke(rule, provider: record.provider, folder: record.folder, chat: id, home: agentRulesHome)
+        HostJournal.note("agent rule revoked", ["chat": id, "rule": rule])
+        rulesChanged?(self)
+    }
     /// The authority as last written (nil: not yet, this run).
     private var authoritySaved: ChatAuthority?
     /// Writes a chat's file: the seam a test fails a save by.
@@ -386,6 +407,7 @@ package final class HostChat {
         deviceClock = nil
         stamp()
         try? saveRecord()
+        tierChanged?(self)
         HostJournal.note("arsenal device ended", ["chat": id])
     }
     /// What gave way when it was made with carried settings (a login not here, a tier capped).
