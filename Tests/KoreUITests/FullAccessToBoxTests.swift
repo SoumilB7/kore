@@ -7,6 +7,11 @@ import Testing
 @testable import KoreUI
 @testable import src
 
+/// This clone's own domains (`testDomain`): another clone's test run can't clear them.
+private let koreFaMemoryDomain = testDomain("kore-fa-memory")
+private let koreFaMigrateDomain = testDomain("kore-fa-migrate")
+private let koreFaLandingDomain = testDomain("kore-fa-landing")
+
 /// Full access and boxes: what a move or a copy says to a box is at most Auto, with one line on
 /// why, unless this Mac has full control of a box that takes Full access (owner, 2026-11-22); a
 /// chat brought back here isn't raised by coming; Full access is never the mode new chats start in.
@@ -52,9 +57,9 @@ struct FullAccessToBoxTests {
     }
 
     @Test func fullAccessIsNeverRememberedButAutoIs() throws {
-        let defaults = try #require(UserDefaults(suiteName: "kore-fa-memory"))
-        defaults.removePersistentDomain(forName: "kore-fa-memory")
-        defer { defaults.removePersistentDomain(forName: "kore-fa-memory") }
+        let defaults = try #require(UserDefaults(suiteName: koreFaMemoryDomain))
+        defaults.removePersistentDomain(forName: koreFaMemoryDomain)
+        defer { defaults.removePersistentDomain(forName: koreFaMemoryDomain) }
         let memory = ModeMemory(defaults: defaults)
         for (provider, auto, full) in [(ProviderDescriptor.claude, "auto", ClaudeModes.fullAccess), (.codex, "approveForMe", CodexModes.fullAccess)] {
             memory.remember(auto, for: provider)
@@ -71,9 +76,9 @@ struct FullAccessToBoxTests {
     }
 
     @Test func aFullAccessKeptByAnOlderKoreFallsBackToTheFirstMode() throws {
-        let defaults = try #require(UserDefaults(suiteName: "kore-fa-migrate"))
-        defaults.removePersistentDomain(forName: "kore-fa-migrate")
-        defer { defaults.removePersistentDomain(forName: "kore-fa-migrate") }
+        let defaults = try #require(UserDefaults(suiteName: koreFaMigrateDomain))
+        defaults.removePersistentDomain(forName: koreFaMigrateDomain)
+        defer { defaults.removePersistentDomain(forName: koreFaMigrateDomain) }
         let memory = ModeMemory(defaults: defaults)
         for (provider, full) in [(ProviderDescriptor.claude, ClaudeModes.fullAccess), (.codex, CodexModes.fullAccess)] {
             // As 0.3.7 kept it.
@@ -84,8 +89,8 @@ struct FullAccessToBoxTests {
     }
 
     @Test func aChatBroughtBackIsNeverRaised() throws {
-        let defaults = try #require(UserDefaults(suiteName: "kore-fa-landing"))
-        defaults.removePersistentDomain(forName: "kore-fa-landing")
+        let defaults = try #require(UserDefaults(suiteName: koreFaLandingDomain))
+        defaults.removePersistentDomain(forName: koreFaLandingDomain)
         let memory = ModeMemory(defaults: defaults)
         memory.remember(ClaudeModes.fullAccess, for: .claude)
         memory.remember(CodexModes.fullAccess, for: .codex)

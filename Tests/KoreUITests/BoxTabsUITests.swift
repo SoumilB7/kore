@@ -16,6 +16,8 @@ struct BoxTabsUITests {
     @MainActor final class Script {
         let transport: PipeTransport
         private(set) var got: [[String: Any]] = []
+        /// Frames over the box's link so far, either way: a wait counts its looks from the last.
+        private(set) var traffic = 0
         private var pump: Task<Void, Never>?
 
         init(_ transport: PipeTransport) {
@@ -25,38 +27,65 @@ struct BoxTabsUITests {
                 for await event in transport.events {
                     guard case .frame(let data) = event else { continue }
                     self?.got.append((try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:])
+                    self?.traffic += 1
                 }
             }
         }
 
-        func send(_ message: LinkMessage) { transport.send((try? message.encoded()) ?? Data()) }
-        func send(json: [String: Any]) { transport.send((try? JSONSerialization.data(withJSONObject: json)) ?? Data()) }
+        func send(_ message: LinkMessage) {
+            traffic += 1
+            transport.send((try? message.encoded()) ?? Data())
+        }
+        func send(json: [String: Any]) {
+            traffic += 1
+            transport.send((try? JSONSerialization.data(withJSONObject: json)) ?? Data())
+        }
 
         func next(_ type: String) async -> [String: Any]? {
-            let end = Date().addingTimeInterval(BoxTabsUITests.patience)
-            while Date() < end {
-                if let i = got.firstIndex(where: { $0["t"] as? String == type }) { return got.remove(at: i) }
-                try? await Task.sleep(for: .milliseconds(10))
+            var found: [String: Any]?
+            _ = await BoxTabsUITests.wait(traffic: { self.traffic }) {
+                guard let i = self.got.firstIndex(where: { $0["t"] as? String == type }) else { return false }
+                found = self.got.remove(at: i)
+                return true
             }
-            return nil
+            return found
         }
 
         /// The command of that type the Mac sent, waiting for it.
         func command(_ type: String) async -> [String: Any]? {
-            let end = Date().addingTimeInterval(BoxTabsUITests.patience)
-            while Date() < end {
-                if let i = got.firstIndex(where: { $0["t"] as? String == "cmd" && ($0["cmd"] as? [String: Any])?["type"] as? String == type }) {
-                    return got.remove(at: i)
+            var found: [String: Any]?
+            _ = await BoxTabsUITests.wait(traffic: { self.traffic }) {
+                guard let i = self.got.firstIndex(where: { $0["t"] as? String == "cmd" && ($0["cmd"] as? [String: Any])?["type"] as? String == type }) else {
+                    return false
                 }
-                try? await Task.sleep(for: .milliseconds(10))
+                found = self.got.remove(at: i)
+                return true
             }
-            return nil
+            return found
         }
     }
 
-    /// How long a wait waits: long, so a loaded machine (parallel suites) never fails it; a
-    /// passing run returns as soon as the condition holds.
-    static let patience: TimeInterval = 15
+    /// How many of its own looks on the main actor a wait takes, with the box silent, before it
+    /// gives up: 1,500 looks, 10 ms apart, are 15 s on an idle Mac. Counted in looks, not on the
+    /// wall clock, so a main actor starved by parallel suites only stretches the wait (each look
+    /// comes later); and counted from the box's last frame, so a wait fails only on the box's own
+    /// silence. A passing wait returns at once.
+    static let turns = 1_500
+
+    /// Looks until `condition` holds; gives up after `turns` looks with no new `traffic` (frames
+    /// over the box's link). Whether it held.
+    static func wait(turns: Int = BoxTabsUITests.turns, traffic: () -> Int = { 0 }, _ condition: () -> Bool) async -> Bool {
+        var quiet = 0
+        var seen = traffic()
+        while quiet < turns {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+            let now = traffic()
+            quiet = now == seen ? quiet + 1 : 0
+            seen = now
+        }
+        return condition()
+    }
     static let folder = "/home/me/app"
     static let window = BoxFolder.windowId(folder)
 
@@ -76,13 +105,42 @@ struct BoxTabsUITests {
 
     func ids(_ workspace: Workspace) -> [String] { workspace.tabs.compactMap { ($0.chat?.services as? BoxChatServices)?.chatId } }
 
-    func until(_ condition: () -> Bool) async -> Bool {
-        let end = Date().addingTimeInterval(BoxTabsUITests.patience)
-        while Date() < end {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
+    func until(_ script: Script, _ condition: () -> Bool) async -> Bool { await Self.wait(traffic: { script.traffic }, condition) }
+
+    @MainActor final class Flag { var on = false }
+
+    /// Holds the main thread, as a long main-actor job of another suite does.
+    static func holdMainThread(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }
+
+    /// A main actor held longer than a wait's looks take when idle (parallel suites hold it so),
+    /// with the box's answer handled only after the hold, doesn't fail the wait: it counts its own
+    /// looks, and the answer is there at the next one.
+    @Test func aStarvedMainActorDoesNotFailAWait() async {
+        let answered = Flag()
+        Task { @MainActor in
+            // The main thread held 0.2 s (short: other suites share it): 5 idle looks are 50 ms.
+            Self.holdMainThread(0.2)
+            Task { @MainActor in answered.on = true }
         }
-        return condition()
+        #expect(await Self.wait(turns: 5) { answered.on })
+    }
+
+    /// A box still sending frames keeps a wait going past its looks; a silent one ends it after
+    /// them.
+    @Test func aWaitEndsOnlyOnTheBoxsSilence() async {
+        var frames = 0, looks = 0
+        let talking = await Self.wait(turns: 3, traffic: { frames }) {
+            looks += 1
+            frames += 1
+            return looks > 10
+        }
+        #expect(talking && looks == 11)
+        looks = 0
+        let silent = await Self.wait(turns: 3) {
+            looks += 1
+            return false
+        }
+        #expect(!silent && looks == 4)
     }
 
     /// A linked box window on an empty copy of the box (no folders listed): the script, the window.
@@ -100,7 +158,7 @@ struct BoxTabsUITests {
         script.send(.challenge(nonce: "bm9uY2U="))
         _ = try #require(await script.next("hello"))
         script.send(.snapshot(rev: 1, windows: windows(["c1"]), chats: [meta("c1", "Main-struc")]))
-        #expect(await until { ids(workspace) == ["c1"] })
+        #expect(await until(script) { ids(workspace) == ["c1"] })
         return (script, box, workspace)
     }
 
@@ -109,7 +167,7 @@ struct BoxTabsUITests {
         defer { box.windowClosed() }
         #expect(box.connection.folders.isEmpty)
         script.send(.delta(rev: 2, windows: windows(["c1", "c2"], home: ["h1"]), chats: [meta("c2", "From the phone"), meta("h1", "Home")], removed: nil))
-        #expect(await until { ids(workspace) == ["c1", "c2"] })
+        #expect(await until(script) { ids(workspace) == ["c1", "c2"] })
         #expect(workspace.tabs.last?.chat?.title == "From the phone")
         // A delta of a chat's state alone adds nothing.
         script.send(.delta(rev: 3, windows: nil, chats: [meta("c2", "From the phone")], removed: nil))
@@ -132,7 +190,7 @@ struct BoxTabsUITests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(ids(workspace) == ["c1"])
         script.send(.result(.init(id: try #require(made["id"] as? String), ok: true, chatId: "c9", windowId: Self.window)))
-        #expect(await until { ids(workspace) == ["c1", "c9"] })
+        #expect(await until(script) { ids(workspace) == ["c1", "c9"] })
         try await Task.sleep(for: .milliseconds(100))
         #expect(ids(workspace) == ["c1", "c9"] && workspace.tabs.count == 2)
     }
@@ -159,7 +217,7 @@ struct BoxTabsUITests {
             "t": "welcome", "proto": ["major": 1, "minor": 10], "epoch": "e1", "host": ["name": "box", "koreVersion": "1", "kind": "box"],
             "providers": [], "policy": ["sendMaxLevel": 4, "control": "full"], "caps": ["tx", "control", "stream", "history"],
         ])
-        #expect(await until { box.connection.keepsHistory })
+        #expect(await until(script) { box.connection.keepsHistory })
         let original = try #require(workspace.tabs.first?.chat)
         let folderName = workspace.folder.lastPathComponent
         func shown() -> [Chat] {
@@ -181,7 +239,7 @@ struct BoxTabsUITests {
         let ask = try #require(await script.command("history.open"))
         #expect((ask["cmd"] as? [String: Any])?["sessionId"] as? String == "749491e6")
         script.send(.result(.init(id: try #require(ask["id"] as? String), ok: true, chatId: "c1", windowId: Self.window)))
-        #expect(await until { workspace.activeTab.chat === original })
+        #expect(await until(script) { workspace.activeTab.chat === original })
         #expect(workspace.tabs.count == count && shown().count == 1 && shown().first === original)
         #expect(box.shownChat("c1") === original)
 
@@ -218,7 +276,7 @@ struct BoxTabsUITests {
             "t": "welcome", "proto": ["major": 1, "minor": 10], "epoch": "e1", "host": ["name": "box", "koreVersion": "1", "kind": "box"],
             "providers": [], "policy": ["sendMaxLevel": 4, "control": "full"], "caps": ["tx", "control", "stream", "history"],
         ])
-        #expect(await until { box.connection.keepsHistory })
+        #expect(await until(script) { box.connection.keepsHistory })
         let caller = try #require(workspace.tabs.first?.chat)
         let opening = Task { await workspace.arsenalOpen(session: "5e55f00d", under: caller) }
 
@@ -239,7 +297,7 @@ struct BoxTabsUITests {
         workspace.newTab()
         let again = Task { await workspace.arsenalOpen(session: "5e55f00d-past", under: caller) }
         // Its row left History as it opened: listed again (open now) when History is read again.
-        #expect(await until { script.got.contains { $0["t"] as? String == "history.list" || $0["t"] as? String == "cmd" } })
+        #expect(await until(script) { script.got.contains { $0["t"] as? String == "history.list" || $0["t"] as? String == "cmd" } })
         if script.got.contains(where: { $0["t"] as? String == "history.list" }) {
             let open = HistorySession(id: "5e55f00d-past", provider: "claude", title: "Old plans", updatedAt: 1_700_000_000_000, archived: false, open: true)
             try await answerHistory(script, [open])

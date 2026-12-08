@@ -8,6 +8,9 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
+/// This clone's own domains (`testDomain`): another clone's test run can't clear them.
+private let koreFullAccessReachDomain = testDomain("kore-full-access-reach")
+
 /// What the owner's last pick of Full access may not reach (the review of 0.3.7): a chat the link,
 /// a phone or Arsenal makes starts at most at its cap, never in the remembered mode; and a chat's
 /// agent never allows commands in a chat it made, forked or woke.
@@ -20,8 +23,8 @@ extension AgentChannelTests {
         /// New chats would start in Auto (Codex's Approve for me), were the last pick read: the
         /// highest kept, as Full access never is (owner, 2026-11-22).
         static func rememberFullAccess() {
-            let defaults = UserDefaults(suiteName: "kore-full-access-reach")!
-            defaults.removePersistentDomain(forName: "kore-full-access-reach")
+            let defaults = UserDefaults(suiteName: koreFullAccessReachDomain)!
+            defaults.removePersistentDomain(forName: koreFullAccessReachDomain)
             let memory = ModeMemory(defaults: defaults)
             memory.remember("auto", for: .claude)
             memory.remember("approveForMe", for: .codex)

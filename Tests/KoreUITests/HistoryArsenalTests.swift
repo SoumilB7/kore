@@ -5,13 +5,16 @@ import Testing
 @testable import KoreUI
 @testable import src
 
+/// This clone's own domains (`testDomain`): another clone's test run can't clear them.
+private let historyArsenalTestsDomain = testDomain("history-arsenal-tests")
+
 /// History's rows show a chat's Arsenal as its tab does: an open chat's own tier, a closed one's
 /// kept tier (`ArsenalMemory`, read once per list), none when it's off.
 @MainActor
 @Suite("History: the logo's Arsenal", .serialized)
 struct HistoryArsenalTests {
     private static func fresh() {
-        ArsenalMemory.defaults = UserDefaults(suiteName: "history-arsenal-tests")!
+        ArsenalMemory.defaults = UserDefaults(suiteName: historyArsenalTestsDomain)!
         ArsenalMemory.clear()
     }
 

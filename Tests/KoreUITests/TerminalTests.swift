@@ -285,17 +285,22 @@ struct TerminalTests {
         let before = String(decoding: entry.view.getBufferAsData(kind: .normal), as: UTF8.self)
         let told = Told()
         withObservationTracking { _ = (entry.waiting, entry.truncated, entry.outputAvailable) } onChange: { told.set() }
-        let cpu = { () -> Double in
-            var usage = rusage()
-            getrusage(RUSAGE_SELF, &usage)
-            return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
-        }
-        let start = cpu()
         for _ in 0..<300 { await entry.refreshOutput() }
-        let perTick = (cpu() - start) / 300
-        print("quiet tail (\(stream ? "stream" : "file")): \(String(format: "%.1f", perTick * 1e6)) µs CPU per 1 s tick")
         #expect(entry.resets == 1 && !told.value)
         #expect(String(decoding: entry.view.getBufferAsData(kind: .normal), as: UTF8.self) == before)
+        // What each tick costs: the same step the entry takes (the file's read, or the stream's),
+        // caught up as the entry is, timed on this thread's own CPU clock in a loop nothing else
+        // runs in. Other suites' work, on other threads or between this test's awaits, isn't
+        // counted (the whole process's was, and failed whenever suites ran alongside).
+        var follower = OutputFollower(maxBytes: Layout.Terminal.historyBytes)
+        func step() -> OutputFollower.Step? { stream ? chat.commands.followStream("q", &follower) : follower.read(file) }
+        _ = step()
+        var quiet = true
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        for _ in 0..<300 where step() != OutputFollower.Step.none { quiet = false }
+        let perTick = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9 / 300
+        print("quiet tail (\(stream ? "stream" : "file")): \(String(format: "%.1f", perTick * 1e6)) µs CPU per 1 s tick")
+        #expect(quiet)
         #expect(perTick < 0.001)
     }
 

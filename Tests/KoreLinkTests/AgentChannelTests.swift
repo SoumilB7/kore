@@ -7,6 +7,9 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
+/// This clone's own domains (`testDomain`): another clone's test run can't clear them.
+private let koreAgentTestsDomain = AgentChannelTests.domain()
+
 /// One line from Kore, parsed (read on the client's thread, checked on the main actor).
 struct AgentLine: @unchecked Sendable {
     let object: [String: Any]
@@ -356,14 +359,32 @@ struct AgentChannelTests {
         DeviceCardPanel.refusedInTests = []
         #expect(reached.isEmpty, "a test reached the real device card: \(reached)")
         AgentGrants.stopAll()
-        UserDefaults.standard.removePersistentDomain(forName: "kore-agent-tests")
-        AgentGrants.defaults = UserDefaults(suiteName: "kore-agent-tests")!
+        UserDefaults.standard.removePersistentDomain(forName: koreAgentTestsDomain)
+        AgentGrants.defaults = UserDefaults(suiteName: koreAgentTestsDomain)!
         let directory = URL(fileURLWithPath: "/tmp/kat-\(UUID().uuidString.prefix(8))", isDirectory: true)
         AgentChannel.directory = directory
         return directory
     }
 
     static func socket(_ directory: URL) -> String { directory.appendingPathComponent(AgentChannel.socketName).path }
+
+    /// The defaults domain the switch is kept in by the clone at `root` (this one by default).
+    nonisolated static func domain(root: String = TestDomain.root) -> String { testDomain("kore-agent-tests", root: root) }
+
+    /// Another clone's test run resetting at the same moment (its gate) clears its own
+    /// switch, not this one's: the channel stays open (it closed under the tests here when every
+    /// process shared one domain, "no_channel" under load).
+    @Test func anotherTestRunsResetLeavesThisChannelAlone() throws {
+        _ = Self.reset()
+        defer { AgentGrants.stopAll() }
+        AgentGrants.setEnabled(true)
+        AgentGrants.set(.watch, chat: "chat-1")
+        #expect(AgentChannel.current != nil)
+        // As that process's reset does it (cfprefsd shares named domains between processes).
+        UserDefaults.standard.removePersistentDomain(forName: Self.domain(root: TestDomain.root + "-another-clone"))
+        AgentGrants.set(.own, chat: "chat-2")
+        #expect(AgentGrants.enabled && AgentChannel.current != nil)
+    }
 
     @Test func socketOnlyWhileSwitchedOnWithAGrant() throws {
         let directory = Self.reset()

@@ -4,13 +4,16 @@ import Testing
 import src
 @testable import KoreUI
 
+/// This clone's own domains (`testDomain`): another clone's test run can't clear them.
+private let arsenalMemoryTestsDomain = testDomain("arsenal-memory-tests")
+
 @MainActor
 @Suite("Arsenal tiers kept across restarts", .serialized)
 struct ArsenalMemoryTests {
     /// Set in each test's own body: another suite may swap the shared defaults between a suite's
     /// init and its test, but not within a synchronous main-actor body.
     static func fresh() {
-        ArsenalMemory.defaults = UserDefaults(suiteName: "arsenal-memory-tests")!
+        ArsenalMemory.defaults = UserDefaults(suiteName: arsenalMemoryTestsDomain)!
         ArsenalMemory.clear()
     }
 
@@ -39,7 +42,7 @@ struct ArsenalMemoryTests {
         Self.fresh()
         ArsenalMemory.keep(.own, under: "claude:s2")
         // What a restarted Kore reads: the same domain, read afresh.
-        let reread = UserDefaults(suiteName: "arsenal-memory-tests")!
+        let reread = UserDefaults(suiteName: arsenalMemoryTestsDomain)!
         #expect((reread.array(forKey: ArsenalMemory.defaultsKey) as? [[String]])?.contains(["claude:s2", "own"]) == true)
     }
 
@@ -48,7 +51,7 @@ struct ArsenalMemoryTests {
         Self.fresh()
         ArsenalMemory.keep(.device, under: "codex:s3")
         #expect(ArsenalMemory.tier(key: "codex:s3") == .device)
-        let reread = UserDefaults(suiteName: "arsenal-memory-tests")!
+        let reread = UserDefaults(suiteName: arsenalMemoryTestsDomain)!
         #expect((reread.array(forKey: ArsenalMemory.defaultsKey) as? [[String]])?.contains(["codex:s3", "device"]) == true)
         #expect(ArsenalTier.device.title == "Device" && ArsenalTier.device.built)
         #expect(ArsenalTier.allCases.filter(\.built) == [.watch, .own, .drive, .device])

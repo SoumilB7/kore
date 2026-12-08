@@ -12,6 +12,9 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
+/// This clone's own domains (`testDomain`): another clone's test run can't clear them.
+private let arsenalParityBoxMemoryDomain = testDomain("arsenal-parity-box-memory")
+
 /// A CLI that answers nothing on its own: Mac chats sent a message here start no real CLI.
 @MainActor
 final class ParityStandIn: ChatBackend {
@@ -347,7 +350,7 @@ extension AgentChannelTests {
             let rig = try Rig("claude")
             defer { rig.finish() }
             let kept = ArsenalMemory.defaults
-            ArsenalMemory.defaults = UserDefaults(suiteName: "arsenal-parity-box-memory")!
+            ArsenalMemory.defaults = UserDefaults(suiteName: arsenalParityBoxMemoryDomain)!
             ArsenalMemory.clear()
             let allowed = Arsenal.shared.allowed
             defer {
