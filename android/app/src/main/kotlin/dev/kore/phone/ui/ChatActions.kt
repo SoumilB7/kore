@@ -1093,7 +1093,9 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             item("Auto-compact", glyph = "⤓", detail = at?.let { "at $it%" } ?: "Off", chevron = true) { dismiss(); compactSheet() }
         }
         val box = link()?.device?.value?.kind == dev.kore.link.trust.NodeKind.BOX
-        if (link().hasControl(snapshot) && !box) item("Show on the Mac", glyph = "⇢") { run("select", dev.kore.link.node.Control.select(chatId)); dismiss() }
+        // A box chat: while a Mac shows its window (D1), as a Mac's own chat.
+        val shownOn = snapshot?.objs("windows")?.firstOrNull { w -> w.objs("tabs").any { it.str("chatId") == chatId } }?.str("shownOn")
+        if (link().hasControl(snapshot) && (!box || shownOn != null)) item("Show on the Mac", glyph = "⇢") { run("select", dev.kore.link.node.Control.select(chatId)); dismiss() }
         // As Arsenal's close: refused, with its reason, while closing would lose work (this composer's too).
         if (CloseHold.offered(chat, box)) item("Close tab", glyph = "×", danger = true) {
             dismiss()

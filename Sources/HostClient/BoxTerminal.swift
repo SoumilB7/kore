@@ -7,18 +7,22 @@ import LinkProtocol
 
 /// 1.8's pushes, and the reader each goes to.
 package enum BoxStreams {
-    package static let pushed: Set<String> = [PtyOutput.type, PtyExit.type, PtyState.type, GitChanged.type]
+    package static let pushed: Set<String> = [PtyOutput.type, PtyExit.type, PtyState.type, GitChanged.type, WindowShown.Select.type]
 
-    /// The reader's key: its pty's, or its git root's.
+    /// The reader's key: its pty's, its git root's, or a box window's (D1's `window.select`).
     package static func key(_ type: String, _ data: Data) -> String? {
         struct Peek: Decodable {
             var ptyId: String?
             var root: String?
+            var windowId: String?
         }
         guard let peek = try? JSONDecoder().decode(Peek.self, from: data) else { return nil }
         if type == GitChanged.type { return peek.root.map(git) }
+        if type == WindowShown.Select.type { return peek.windowId.map(select) }
         return peek.ptyId.map(pty)
     }
+
+    package static func select(_ windowId: String) -> String { "select:" + windowId }
 
     package static func pty(_ id: String) -> String { "pty:" + id }
     package static func git(_ root: String) -> String { "git:" + root }

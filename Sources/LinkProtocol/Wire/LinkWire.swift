@@ -306,10 +306,13 @@ package struct LinkWindow: Codable, Sendable, Equatable {
     /// 0.3.14 (a box, F40): its folder's trust as the box keeps it, `trusted` or `restricted`;
     /// absent while undecided.
     package var trust: String?
+    /// 0.3.14 (a box, D1): the Mac showing this window now, by its name; its `activeTabId` is the
+    /// tab shown there, and `chat.select` brings a tab forward there. Absent: no Mac shows it.
+    package var shownOn: String?
 
     package init(
         id: String, name: String, path: String, tabs: [LinkTab], activeTabId: String?, groups: [LinkGroup]? = nil, canReopenTab: Bool? = nil,
-        trust: String? = nil
+        trust: String? = nil, shownOn: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -319,6 +322,7 @@ package struct LinkWindow: Codable, Sendable, Equatable {
         self.groups = groups
         self.canReopenTab = canReopenTab
         self.trust = trust
+        self.shownOn = shownOn
     }
 }
 

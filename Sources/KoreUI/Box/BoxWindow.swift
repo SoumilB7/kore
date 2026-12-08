@@ -139,7 +139,11 @@ final class BoxBinding {
         connection.onTabs(key) { [weak self] in
             self?.dropClosed()
             self?.adoptChats()
+            // A chat made here has the box's id now.
+            if let self, let tab = self.workspace?.activeTab { self.tabShown(tab) }
         }
+        // D1: a phone's "Show on the Mac" in this window, as in a Mac's own window.
+        connection.onSelect(connection.windowId(of: folder)) { [weak self] chatId in self?.show(chatId) }
         // 1.10: where each chat lives (a replica's dimmed tab and pill).
         let alias = alias
         connection.onChatMeta(key) { [weak connection] ids in
@@ -154,6 +158,8 @@ final class BoxBinding {
         BoxFileCache.shared.windowClosed(key)
         connection.onTabs(key, nil)
         connection.onChatMeta(key, nil)
+        connection.onSelect(connection.windowId(of: folder), nil)
+        connection.forgetShown(connection.windowId(of: folder))
         if filesMade { files.stop() }
         stopSync()
         if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
@@ -264,6 +270,42 @@ final class BoxBinding {
         }
         if let anchor { workspace.move(tab, after: anchor) }
         workspace.select(tab)
+    }
+
+    // MARK: Close on the box (D2)
+
+    /// Closing this window closes it here only; "Close on <box>" closes it on the box, by the
+    /// box's rules (its chats close as tabs there, reopenable; a working one asks first unless
+    /// `force`), then here.
+    func closeOnBox(force: Bool) async -> Workspace.BoxClose {
+        guard connection.isOnline else { return .refused("\(NodeNames.name(alias)) can't be reached now.") }
+        let windowId = connection.windowId(of: folder)
+        let result = await connection.command { HostWire.command(id: $0, type: ControlKind.windowClose.rawValue, ["windowId": windowId, "force": force]) }
+        if result.ok {
+            workspace?.window?.performClose(nil)
+            return .closed
+        }
+        if result.code == .confirmClose { return .asks }
+        return .refused(result.message ?? "\(NodeNames.name(alias)) didn't close it.")
+    }
+
+    /// The menu's "Close on <box>": asks before stopping a working chat there.
+    func closeOnBoxAsking() async {
+        let window = workspace?.window
+        var answer = await closeOnBox(force: false)
+        if answer == .asks {
+            guard await KoreAsk.confirm(
+                "Close on \(NodeNames.name(alias))?", detail: "A chat in it is working there; closing stops it.", yes: "Close", danger: true, cancelFirst: true,
+                key: "box.closeOnBox", in: window)
+            else { return }
+            answer = await closeOnBox(force: true)
+        }
+        if case .refused(let line) = answer { await KoreAsk.tell(line, key: "box.closeOnBox.refused", in: window) }
+    }
+
+    /// D1: the tab this window shows, said to the box (none of its chats for any other tab).
+    func tabShown(_ tab: ChatTab) {
+        connection.sayShown(connection.windowId(of: folder), chatId: tab.agent == nil ? (tab.chat?.services as? BoxChatServices)?.chatId : nil)
     }
 
     /// The folder label's hover line: "mybox · ~/Code/app · synced locally to ~/Desktop/app".
@@ -663,4 +705,20 @@ struct BoxWindow: View {
             Color.clear.onAppear { dismiss() }
         }
     }
+}
+
+extension Workspace {
+    /// What "Close on <box>" did (D2).
+    package enum BoxClose: Equatable {
+        case closed
+        /// A chat there is working: closed only when told to stop it.
+        case asks
+        case refused(String)
+    }
+
+    /// A box's window: closed on the box by its rules, then here (D2); nil for a window on this Mac.
+    package func closeOnBox(force: Bool) async -> BoxClose? { await box?.closeOnBox(force: force) }
+
+    /// The box this window's chats live on, by name ("mybox"); nil for a window on this Mac.
+    package var boxName: String? { box.map { NodeNames.name($0.alias) } }
 }

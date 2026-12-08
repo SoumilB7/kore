@@ -41,7 +41,9 @@ class WindowActivity : NodeActivity() {
         lateinit var s: Sheet
         s = Sheet(this).show {
             title(w.str("name") ?: "Window", w.str("path"))
-            if (link?.device?.value?.kind != dev.kore.link.trust.NodeKind.BOX) item("Show on the Mac", glyph = "Show on the Mac", enabled = shown != null) { s.dismiss(); shown?.let { id -> act(Control.select(id)) { Quiet.say(this@WindowActivity, "Shown on $macName") } } }
+            // A box's window: while a Mac shows it (D1), as a Mac's own window.
+            val on = if (isBox) w.str("shownOn") else macName
+            if (on != null) item("Show on the Mac", glyph = "Show on the Mac", enabled = shown != null) { s.dismiss(); shown?.let { id -> act(Control.select(id)) { Quiet.say(this@WindowActivity, "Shown on $on") } } }
             item("Close window", glyph = "Close window", danger = true) {
                 s.dismiss()
                 act(Control.windowClose(windowId), forced = Control.windowClose(windowId, force = true), ask = "A chat in ${w.str("name") ?: "this window"} is working. Closing stops it.")
@@ -209,7 +211,8 @@ class WindowActivity : NodeActivity() {
         val boards = w.objs("tabs").filter { it.str("kind") == "board" }
         val items = ArrayList<PopMenu.Item>()
         items += PopMenu.Item("Rename…", enabled = can?.bool("rename") != false) { renameSheet(chat.str("title").orEmpty()) { act(Control.rename(chatId, it)) } }
-        if (!isBox) items += PopMenu.Item("Show on the Mac") { act(Control.select(chatId)) { Quiet.say(this, "Shown on the Mac") } }
+        // A box's window: while a Mac shows it (D1).
+        if (!isBox || w.str("shownOn") != null) items += PopMenu.Item("Show on the Mac") { act(Control.select(chatId)) { Quiet.say(this, "Shown on ${w.str("shownOn") ?: "the Mac"}") } }
         val offered = Offers.tabItems(caps(), isBox, boards.isNotEmpty(), CloseHold.offered(chat, isBox))
         if ("Group" in offered) items += PopMenu.Item("Group", sub = {
             groups.map { g ->

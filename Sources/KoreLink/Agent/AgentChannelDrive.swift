@@ -126,6 +126,19 @@ extension AgentChannel {
             fail(client, id, refusal.code, refusal.message)
             return target
         }
+        // D2: a box's window closes on the box, by the box's rules (a working chat there keeps it
+        // open), then here.
+        if let box = window.boxName {
+            Task { @MainActor in
+                switch await window.closeOnBox(force: false) {
+                case .closed?: self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: own.id.uuidString, message: "Closed \(target) on \(box).")))
+                case .asks?: self.fail(client, id, .refused, "A chat in that window is working on \(box): it stays open until that's done.")
+                case .refused(let line)?: self.fail(client, id, .refused, line)
+                case nil: self.fail(client, id, .noWindow, "That window closed.")
+                }
+            }
+            return target
+        }
         switch window.arsenalCloseWindow() {
         case .failure(let refusal): fail(client, id, .refused, refusal.message)
         case .success(let said): send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: own.id.uuidString, message: said)))

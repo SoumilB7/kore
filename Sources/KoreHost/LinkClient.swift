@@ -60,6 +60,10 @@ final class LinkClient {
     /// 0.3.13: the "/" lists the client holds by hash: those its hello named, and each sent since.
     /// Nil: a client that named none (an older one), sent every meta with its list as before.
     private var listsHeld: Set<String>?
+    /// 0.3.14 (D1, `window.shown`): the chat this Mac shows in each box window, by window id, and
+    /// when it last said one (the box's count): the latest Mac to say is the one a window is on.
+    private(set) var shownTabs: [String: String] = [:]
+    private(set) var shownAt = 0
     private var missed = false
     /// Phase 18: a phone's raises on this session (over its binding B), made at its first ask.
     private var raises: LinkRaiseGate?
@@ -573,6 +577,8 @@ final class LinkClient {
             logins(kind, args, id: id)
         case .cmd(let id, .control(let kind, let args)) where kind.onFiles:
             files(kind, args, id: id)
+        case .cmd(let id, .control(.windowShown, let args)):
+            send(.result(shown(args, id: id)))
         case .cmd(let id, .control(.folderTrust, _)) where !caps.contains(LinkMessage.Client.deviceIds):
             // A Mac from before 0.3.14 says its own copy as a window opens: the box decides its
             // folders' trust now (F40), so it's refused, saying why.
@@ -764,6 +770,35 @@ final class LinkClient {
         send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: host.snapshotExtras(clis: clis)))
         for chatId in following.keys.sorted() { if let hc = host.chat(chatId) { page(hc, last: nil) } }
     }
+
+    // MARK: Windows shown (D1)
+
+    /// `window.shown`: a Mac with full control says the tab it shows in a box window; no chat,
+    /// it shows none of the box's there. Every client's windows say it.
+    private func shown(_ args: ControlArgs, id: String) -> LinkMessage.Result {
+        guard let control = current() else { return .init(id: id, ok: false, code: .deniedControl, message: LinkPolicy.watchOnly) }
+        if case .deny(let code, let message) = LinkPolicy.checkBox(.windowShown, args, nil, control: control == .full ? .full : .standard) {
+            if code == .deniedControl { denied(ControlKind.windowShown.rawValue) }
+            return .init(id: id, ok: false, code: code, message: message)
+        }
+        guard let windowId = args.windowId else { return .init(id: id, ok: false, code: .invalid, message: "Name the window.") }
+        let chatId = args.chatId.flatMap { host.chat($0) }.flatMap { HostDaemon.windowID($0.record.folder) == windowId ? $0.id : nil }
+        guard shownTabs[windowId] != chatId else { return .init(id: id, ok: true) }
+        if let chatId {
+            shownTabs[windowId] = chatId
+            shownAt = host.nextShown()
+        } else {
+            shownTabs[windowId] = nil
+        }
+        host.shownChanged()
+        return .init(id: id, ok: true)
+    }
+
+    /// Who the box names as showing a window: the device's name, else its grant's.
+    var shownName: String { device?.name ?? grant?.name ?? "the Mac" }
+
+    /// `window.select` to this Mac: the tab of `chatId` comes forward in its window.
+    func select(windowId: String, chatId: String) { sendRaw(StreamWire.encode(WindowShown.Select(windowId: windowId, chatId: chatId))) }
 
     // MARK: Files (1.7)
 

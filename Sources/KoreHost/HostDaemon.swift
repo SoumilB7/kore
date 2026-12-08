@@ -967,6 +967,8 @@ package final class HostDaemon {
         updateEnded(connection)
         if connections.contains(where: { $0 === connection }), connection.proven { HostJournal.note("disconnect", connection.said) }
         connections.removeAll { $0 === connection }
+        // A Mac showing a window went: its windows say another Mac's tab, or none.
+        if !connection.shownTabs.isEmpty { broadcastWindows() }
         toolCallsEnded(connection)
         HostMemory.releaseSoon()
     }
@@ -996,7 +998,7 @@ package final class HostDaemon {
                 name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
@@ -1021,15 +1023,48 @@ package final class HostDaemon {
     }
 
     /// The box's windows: one per served folder, but a closed one only while a chat is in it. A
-    /// folder under the box user's home is named from it ("~/app").
+    /// folder under the box user's home is named from it ("~/app"). Shown on a Mac (D1), its
+    /// active tab is the one shown there; else its last.
     var windows: [LinkWindow] {
         let home = HostPaths.home(sessionEnv).path
         return config.folders.filter { folder in !isClosed(folder) || chats.contains { $0.record.folder == folder } }.map { folder in
+            let id = Self.windowID(folder)
             let tabs = chats.filter { $0.record.folder == folder }.map { LinkTab(id: "t_" + $0.id, kind: .chat, title: $0.title, chatId: $0.id) }
+            let mac = shower(of: id)
+            let shown = mac?.shownTabs[id].flatMap { chatId in tabs.first { $0.chatId == chatId } }
             return LinkWindow(
-                id: Self.windowID(folder), name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder, home: home),
-                tabs: tabs, activeTabId: tabs.last?.id, trust: services.folderTrust?.state(URL(fileURLWithPath: folder))?.rawValue)
+                id: id, name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder, home: home),
+                tabs: tabs, activeTabId: (shown ?? tabs.last)?.id, trust: services.folderTrust?.state(URL(fileURLWithPath: folder))?.rawValue,
+                shownOn: shown != nil ? mac?.shownName : nil)
         }
+    }
+
+    // MARK: Windows shown on a Mac (D1)
+
+    private var shownCount = 0
+
+    /// The next count for a Mac's `window.shown`: the latest to say a window is the one it's on.
+    func nextShown() -> Int {
+        shownCount += 1
+        return shownCount
+    }
+
+    /// A Mac showed another tab, or none: every client's windows say it.
+    func shownChanged() { broadcastWindows() }
+
+    /// The Mac a window is shown on now: of those linked that say a tab of it, the latest.
+    func shower(of windowId: String) -> LinkClient? {
+        connections.filter { $0.proven && $0.shownTabs[windowId] != nil }.max { $0.shownAt < $1.shownAt }
+    }
+
+    /// `chat.select` (D1): the chat's tab comes forward on the Mac its window is shown on, as a
+    /// phone's does in a Mac's own window. With no Mac showing it, refused, saying so.
+    private func select(_ hc: HostChat, id: String) -> LinkMessage.Result {
+        let windowId = Self.windowID(hc.record.folder)
+        guard let mac = shower(of: windowId) else { return .init(id: id, ok: false, code: .busy, message: WindowShown.noMac) }
+        mac.select(windowId: windowId, chatId: hc.id)
+        HostJournal.note("tab shown", ["chat": hc.id, "on": mac.shownName])
+        return .init(id: id, ok: true)
     }
 
     private func broadcastWindows() { broadcast(windows: true, chats: []) }
@@ -1369,6 +1404,9 @@ package final class HostDaemon {
             return chatOp(kind, args, id: id, control: control, phone: phone, reply: reply)
         case .arsenalSwitch:
             return switchSaid(args, id: id, control: control, by: phone ? "phone" : "client")
+        case .chatSelect:
+            guard let hc = args.chatId.flatMap(chat) else { return fail(.goneChat, "No such chat on this box.") }
+            return select(hc, id: id)
         case .historyOpen, .historyRename, .historyArchive:
             return historyOp(kind, args, id: id, phone: phone, full: control == .full, reply: reply)
         default:

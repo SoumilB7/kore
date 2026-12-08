@@ -458,6 +458,13 @@ package enum LinkPolicy {
         case .windowOpen:
             // 1.13: a closed folder's window back, by its `windowId` (a Mac's recents aren't a box's).
             return args.windowId != nil ? .allow : .deny(.invalid, "Name the window.")
+        case .chatSelect:
+            // D1: brought forward on the Mac showing its window (the box pushes it there).
+            return .allow
+        case .windowShown:
+            // D1: the tab a Mac shows in a box window; a Mac's grant only.
+            if case .deny(let code, let message) = full() { return .deny(code, message) }
+            return args.windowId != nil ? .allow : .deny(.invalid, "Name the window.")
         // 1.9: a chat's own operations, as a Mac window offers them. An act grant does the
         // ordinary ones; a full grant also what raises (an Arsenal tier on) or acts at a plan's
         // limit (Continue, a message at the reset). Always allow, `!` lines and keys stay refused.

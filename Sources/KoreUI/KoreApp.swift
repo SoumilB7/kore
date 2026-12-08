@@ -295,6 +295,10 @@ private struct FileCommands: View {
         .disabled(workspace?.canReopenClosedTab != true && !app.canReopenClosedWindow)
         Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
             .keyboardShortcut("w", modifiers: [.command, .shift])
+        // D2: a box's window closes here only; this closes it on the box too.
+        if let box = workspace?.box {
+            Button("Close on \(NodeNames.name(box.alias))") { Task { await box.closeOnBoxAsking() } }
+        }
         Divider()
         Button("Show Next Tab") { workspace?.perform(.nextTab) }
             .keyboardShortcut(.tab, modifiers: .control)

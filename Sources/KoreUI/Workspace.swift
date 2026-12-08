@@ -189,6 +189,7 @@ package final class Workspace {
         // linking up and picking a chat change observed state, so they wait for the next turn.
         DispatchQueue.main.async {
             box.windowOpened()
+            box.tabShown(workspace.activeTab)
             // Opened from a chat's row on the Welcome: that chat in front.
             if let chat = BoxBinding.pendingChat.removeValue(forKey: box.key) { box.select(chat) }
         }
@@ -235,6 +236,7 @@ package final class Workspace {
             }
             if !selection.isEmpty { selection = [] }
             markShown()
+            box?.tabShown(activeTab)
         }
     }
 

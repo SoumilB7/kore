@@ -283,6 +283,7 @@ package final class LinkHost {
         case .windowOpen: "Opened a folder"
         case .windowReopen: "Reopened a window"
         case .windowClose: "Closed a window"
+        case .windowShown: "Showed a tab"
         case .historyOpen: "Opened a past chat"
         case .historyRename: "Renamed a past chat"
         case .historyArchive: "Archived a past chat"

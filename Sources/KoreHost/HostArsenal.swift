@@ -336,15 +336,17 @@ extension HostDaemon {
 
     /// The box's open windows as `chats.list` gives a Mac's (F21): every one, as they're all on the
     /// caller's device, with its folder; the caller's own whole, another only the chats it may
-    /// read. No groups, boards or selection here yet (each viewer's own, D1).
+    /// read. No groups or boards here yet; its selection is the tab a Mac shows in it (D1).
     func agentWindows(_ hc: HostChat) -> [AgentWindow] {
         let shown = Set(readable(hc).map(\.id))
         return windows.map { window in
             let here = window.tabs.contains { $0.chatId == hc.id }
             let tabs = window.tabs.compactMap(\.chatId).filter { here || shown.contains($0) }.map(AgentRefs.short)
+            // D1: the tab a Mac shows in it, when it's one the caller may read.
+            let shownTab = window.shownOn == nil ? nil : window.tabs.first { $0.id == window.activeTabId }?.chatId.map(AgentRefs.short)
             return AgentWindow(
-                name: Self.boxName + " · " + window.path, folder: Self.boxName + ":" + window.path, selected: nil, tabs: tabs, groups: nil, other: nil,
-                here: here ? true : nil)
+                name: Self.boxName + " · " + window.path, folder: Self.boxName + ":" + window.path, selected: shownTab.flatMap { tabs.contains($0) ? $0 : nil },
+                tabs: tabs, groups: nil, other: nil, here: here ? true : nil)
         }
     }
 

@@ -44,6 +44,10 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case windowOpen = "window.open"
     case windowReopen = "window.reopen"
     case windowClose = "window.close"
+    /// 0.3.14 (D1, a box with cap `window-shown`): the tab a Mac shows in a box folder's window
+    /// (`windowId`; `chatId`, none for a tab that isn't a box chat). The box's window says it as
+    /// its active tab, and a `chat.select` there goes to that Mac (`WindowShown.Select`).
+    case windowShown = "window.shown"
     case historyOpen = "history.open"
     case historyRename = "history.rename"
     case historyArchive = "history.archive"

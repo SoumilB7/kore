@@ -340,6 +340,9 @@ package final class HostConnection {
     @ObservationIgnored private var syncReaders: [String: @MainActor (Data) -> Void] = [:]
     /// 1.8's pushes' readers (`BoxStreams.key`): a terminal's, a git root's.
     @ObservationIgnored var boxReaders: [String: @MainActor (Data) -> Void] = [:]
+    /// D1: the box chat this Mac shows in each of the box's windows, by window id ("" for a tab
+    /// that isn't one), said to the box (`window.shown`) as it changes and again at each link.
+    @ObservationIgnored private var shownTabs: [String: String] = [:]
 
     private struct Weak {
         weak var follower: (any HostFollower)?
@@ -1419,6 +1422,7 @@ package final class HostConnection {
         phase = .online
         lastHeard = nil
         lateHello = false
+        for (windowId, chatId) in shownTabs.sorted(by: { $0.key < $1.key }) { sendShown(windowId, chatId.isEmpty ? nil : chatId) }
         for watcher in Array(linkWatchers.values) { watcher(true) }
         for follower in liveFollowers {
             askEvents(follower)
@@ -1701,6 +1705,43 @@ package final class HostConnection {
                 guard !Task.isCancelled, let self, self.transport === transport, self.ready, !self.shownBy.isEmpty else { return }
                 self.probe("on screen", wait: self.onScreenWait)
             }
+        }
+    }
+
+    // MARK: Box windows shown here (D1)
+
+    /// The tab this Mac shows in a box window now: a box chat's id, or none. Said to a box that
+    /// takes it (`WindowShown.cap`); a box's window then lists it as its active tab, and a phone's
+    /// "Show on the Mac" there comes back as `window.select` (`onSelect`).
+    package func sayShown(_ windowId: String, chatId: String?) {
+        guard shownTabs[windowId] != chatId ?? "" else { return }
+        shownTabs[windowId] = chatId ?? ""
+        sendShown(windowId, chatId)
+    }
+
+    /// The window closed here: the box hears it shows nothing of it.
+    package func forgetShown(_ windowId: String) {
+        guard let was = shownTabs.removeValue(forKey: windowId), !was.isEmpty else { return }
+        sendShown(windowId, nil)
+    }
+
+    private func sendShown(_ windowId: String, _ chatId: String?) {
+        guard ready, let transport, caps.contains(WindowShown.cap) else { return }
+        serial += 1
+        var fields: [String: Any] = ["windowId": windowId]
+        if let chatId { fields["chatId"] = chatId }
+        transport.send(HostWire.command(id: "shown\(serial).\(tag)", type: ControlKind.windowShown.rawValue, fields))
+    }
+
+    /// A box window's `window.select` (D1): the chat whose tab comes forward.
+    package func onSelect(_ windowId: String, _ read: (@MainActor (String) -> Void)?) {
+        let key = BoxStreams.select(windowId)
+        guard let read else {
+            boxReaders[key] = nil
+            return
+        }
+        boxReaders[key] = { data in
+            if let select = try? JSONDecoder().decode(WindowShown.Select.self, from: data) { read(select.chatId) }
         }
     }
 
