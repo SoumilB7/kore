@@ -261,7 +261,7 @@ final class MacNode {
         switcher.schedule = macNet.schedule
         wake = LinkWake(center: wakeCenter, name: Self.woke)
         let paths = PathChanges(wait: .seconds(1))
-        paths.sleep = clock.sleep
+        paths.sleep = clock.announcedSleep
         paths.observe(.init(satisfied: true, interfaces: ["en0"]))
         self.paths = paths
         HostLog.tap = { [weak self] line in
@@ -341,6 +341,8 @@ final class MacNode {
     /// Its network path changes (Wi-Fi to another Wi-Fi).
     func networkChanged() {
         interfaces += 1
+        // Its debounce sleeps on the world's clock once its task runs: busy until then.
+        if paths != nil { pulse.began() }
         paths?.observe(.init(satisfied: true, interfaces: ["en\(interfaces)"]))
     }
 

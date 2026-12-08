@@ -120,8 +120,12 @@ final class VirtualClock: Sendable {
     var waiting: Int { held.withLock { $0.sleepers.count } }
 
     var sleep: @Sendable (Duration) async -> Void { { [self] d in await self.wait(d) } }
+    /// A sleep its caller announced with `pulse.began()` before the task that sleeps ran: the
+    /// world counts as busy until it's on the clock, so time can't move past it first (a path
+    /// change's debounce, registered after time had jumped to the phone's next try, 846 s).
+    var announcedSleep: @Sendable (Duration) async -> Void { { [self] d in await self.wait(d, announced: true) } }
 
-    func wait(_ duration: Duration) async {
+    func wait(_ duration: Duration, announced: Bool = false) async {
         let id = held.withLock { h -> Int in
             h.next += 1
             return h.next
@@ -133,6 +137,7 @@ final class VirtualClock: Sendable {
                     h.sleepers.append(Sleeper(id: id, end: h.now + duration, wake: wake))
                     return false
                 }
+                if announced { pulse.ended() }
                 if now { wake.resume() }
             }
         } onCancel: {
