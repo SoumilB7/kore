@@ -1,4 +1,5 @@
 import Foundation
+import HostClient
 import KoreCore
 import KoreUI
 import LinkProtocol
@@ -81,8 +82,14 @@ enum AgentReads {
             window: workspace?.windowName ?? folder.lastPathComponent, state: state(chat), mode: chat.controls.mode, modeLabel: mode?.label,
             planOn: chat.provider.planToggle != nil ? chat.controls.planMode : nil, model: chat.controls.currentModel?.name,
             queued: chat.queuedCount + chat.heldCount, cards: LinkSnapshot.cards(chat).count, own: id == own ? true : nil,
-            alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[$0] },
-            mine: openers.caller.map(chat.isHelper(of:)) == true ? true : nil)
+            alwaysAllowed: chat.alwaysAllowed ? true : nil, openedBy: opener.flatMap { openers.shorts[ArsenalKeys.current($0)] },
+            mine: openers.caller.map(chat.isHelper(of:)) == true ? true : nil, device: deviceId(chat.device))
+    }
+
+    /// A device by Kore's id (F13): a box's link's, or this Mac's (nil) own; nil while unknown.
+    static func deviceId(_ device: HostConnection?) -> String? {
+        guard let device else { return MacNet.shared?.device?.uuidString.lowercased() }
+        return device.boxDevice?.uuidString.lowercased()
     }
 
     /// Who opened what, for `chats.list`: each open chat's short id by its opener key, and the
@@ -92,7 +99,7 @@ enum AgentReads {
         var caller: String?
 
         @MainActor init(own: String?) {
-            for chat in AgentReads.chatsByID().values { shorts[Workspace.openerKey(chat)] = AgentReads.short(chat.id.uuidString) }
+            for chat in AgentReads.chatsByID().values { shorts[ArsenalKeys.current(Workspace.openerKey(chat))] = AgentReads.short(chat.id.uuidString) }
             caller = own.flatMap { AgentReads.chatsByID()[$0] }.map(Workspace.openerKey)
         }
     }
@@ -128,7 +135,7 @@ enum AgentReads {
             return AgentWindow(
                 name: view.name, folder: seen ? window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path) : nil, minimised: window.isMinimised ? true : nil,
                 selected: view.selected, tabs: view.tabs, groups: groups.isEmpty ? nil : groups,
-                other: view.other.isEmpty ? nil : view.other, here: here ? true : nil)
+                other: view.other.isEmpty ? nil : view.other, here: here ? true : nil, device: deviceId(window.device))
         }
     }
 

@@ -72,6 +72,13 @@ extension Workspace {
         return "t" + String(tab.id.uuidString.prefix(7)).lowercased()
     }
 
+    /// A group's maker as an agent names it: its chat's short id, the chat found here by its key
+    /// (now or before a session change), else the key's own short form.
+    func makerShort(_ madeBy: String) -> String {
+        let chat = tabs.lazy.compactMap(\.chat).first { Self.made(madeBy, by: $0) }
+        return chat?.shortID ?? ShortID.of(madeBy)
+    }
+
     /// A group's name for an agent: its own, or `@` and its first tab's id.
     func arsenalGroupName(_ group: TabGroup) -> String {
         if !group.name.isEmpty { return group.name }
@@ -87,7 +94,7 @@ extension Workspace {
         let groups = tabGroups.groups.compactMap { group -> ArsenalWindowView.Group? in
             let ids = shown.filter { tabGroups.member[$0.id] == group.id }.map(arsenalTabID)
             guard !ids.isEmpty else { return nil }
-            return .init(name: arsenalGroupName(group), by: group.madeBy.map(ShortID.of) ?? "user", folded: group.folded, tabs: ids)
+            return .init(name: arsenalGroupName(group), by: group.madeBy.map(makerShort) ?? "user", folded: group.folded, tabs: ids)
         }
         let front = shown.contains { $0.id == activeID } ? arsenalTabID(activeTab) : nil
         return ArsenalWindowView(name: windowName, selected: front, tabs: shown.map(arsenalTabID), groups: groups, other: other)
@@ -156,7 +163,7 @@ extension Workspace {
             group = existing.id
             add(tab, to: group)
         } else {
-            let made = TabGroup(name: trimmed, color: tabGroups.nextColor(), madeBy: caller.id.uuidString)
+            let made = TabGroup(name: trimmed, color: tabGroups.nextColor(), madeBy: Self.openerKey(caller))
             tabGroups.add(made)
             tabGroups.set(tab.id, to: made.id)
             tabGroups.normalize(order: tabs.map(\.id))
@@ -224,7 +231,7 @@ extension Workspace {
             for tab in moving { removeFromGroup(tab) }
         } else if let groupRef, !groupRef.isEmpty, !moving.isEmpty {
             if subject == nil {
-                let made = TabGroup(name: groupRef, color: tabGroups.nextColor(), madeBy: caller.id.uuidString)
+                let made = TabGroup(name: groupRef, color: tabGroups.nextColor(), madeBy: Self.openerKey(caller))
                 tabGroups.add(made)
                 if tabGroups.member[moving[0].id] != nil { removeFromGroup(moving[0]) }
                 tabGroups.set(moving[0].id, to: made.id)

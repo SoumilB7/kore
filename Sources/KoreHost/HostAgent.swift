@@ -181,8 +181,12 @@ extension HostDaemon {
             return
         }
         let given = (try? ask.args?.encoded()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? AgentTools.Object ?? [:]
-        let client = toolClient(hc)
-        if answersHere(hc, ask.tool, given, mac: client != nil) { return answerHere(hc, ask.tool, given, socket, req: req) }
+        let route = toolRoute(hc)
+        let client: LinkClient? = switch route {
+        case .one(let mac): mac
+        default: nil
+        }
+        if answersHere(hc, ask.tool, given, mac: route.linked) { return answerHere(hc, ask.tool, given, socket, req: req) }
         // Every call the chat makes counts here, the box's (F39): those only a Mac answers too.
         guard boxArsenal.commands[hc.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take() else {
             journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue, req: req, tier: tier)
@@ -198,6 +202,11 @@ extension HostDaemon {
             journalTool(hc.id, ask.tool, by: "box", result: AgentCode.limit.rawValue, req: req, tier: tier)
             _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.limit.rawValue, text: refusal)))
             return
+        }
+        if case .several(let macs) = route {
+            // Never "the last Mac" (INV-5, L5): which of them is meant isn't known, so none is.
+            journalTool(hc.id, ask.tool, by: "none", result: "ambiguous", req: req, tier: tier)
+            return reply(Self.severalMacsLine(macs.map(\.shownName)))
         }
         guard let client else {
             // A chat it names that no box chat is: no such chat here, and the Mac wasn't there to
@@ -300,10 +309,33 @@ extension HostDaemon {
     /// box can answer is answered here instead.
     static let noTabLine = "That chat isn't open in Kore on the Mac."
 
-    /// The Mac that follows the chat, else the last full grant to connect.
-    private func toolClient(_ hc: HostChat) -> LinkClient? {
+    /// Where a call only a Mac answers goes (INV-5): the Mac showing the chat, else the one Mac
+    /// following it, else the one Mac linked. Several and none of them the chat's: `several`,
+    /// refused with their names, never sent to whichever linked last.
+    enum MacRoute {
+        case one(LinkClient)
+        case none
+        case several([LinkClient])
+
+        var linked: Bool { if case .none = self { false } else { true } }
+    }
+
+    func toolRoute(_ hc: HostChat) -> MacRoute {
         let full = fullClients
-        return full.last { $0.streams(hc.id) } ?? full.last
+        let following = full.filter { $0.streams(hc.id) }
+        // D1: of the Macs following it, the one its window is shown on.
+        if following.count > 1, let shower = shower(of: Self.windowID(hc.record.folder)), following.contains(where: { $0 === shower }) { return .one(shower) }
+        let candidates = following.isEmpty ? full : following
+        switch candidates.count {
+        case 0: return .none
+        case 1: return .one(candidates[0])
+        default: return .several(candidates)
+        }
+    }
+
+    /// Why a call that needs a Mac went to none of several (L5).
+    static func severalMacsLine(_ names: [String]) -> String {
+        "\(names.count) Macs are linked (\(names.joined(separator: ", "))) and none of them shows this chat, so it wasn't sent to any. Open this chat on the Mac it's meant for, then try again."
     }
 
     /// The Mac's answer: only from the connection the call went to.

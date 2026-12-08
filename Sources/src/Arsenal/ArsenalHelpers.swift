@@ -22,7 +22,11 @@ package enum ArsenalHelpers {
     package static func isHelper(_ opener: ArsenalOpener?) -> Bool { opener != nil }
 
     /// A helper the chat keyed `key` opened, not taken over.
-    package static func isHelper(_ opener: ArsenalOpener?, of key: String) -> Bool { opener?.by == key }
+    /// Its opener's key then and `key` now name one chat across a session change (`ArsenalKeys`).
+    package static func isHelper(_ opener: ArsenalOpener?, of key: String) -> Bool {
+        guard let by = opener?.by else { return false }
+        return ArsenalKeys.same(by, key)
+    }
 
     /// A helper `key`'s chat opened in one of `turns` (a rollback's cut).
     package static func opened(_ opener: ArsenalOpener?, by key: String, in turns: Set<String>) -> Bool {

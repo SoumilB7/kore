@@ -575,6 +575,7 @@ package final class Chat: Identifiable {
         }
         noteFork(event)
         tellName(event)
+        noteKey(event)
         status.apply(event)
         context.apply(event)
         // Codex says a model's window only in a chat: kept for the next import into one.
@@ -609,6 +610,14 @@ package final class Chat: Identifiable {
         case .turnStarted, .turnFinished, .exited, .agentSpawned, .agentFinished, .agentResumed, .commandStarted, .commandEnded: true
         default: false
         }
+    }
+
+    /// Its opener key (a box chat's id, else its session's, else this run's id) as a new session
+    /// takes it over: what it opened and the groups it made keep the old one (`ArsenalKeys`).
+    /// (A /clear's new session comes as one too: `resetConversation`.)
+    private func noteKey(_ event: ChatEvent) {
+        guard case .sessionIdentified(let id) = event, Self.boxKey(self) == nil else { return }
+        ArsenalKeys.moved(listedId ?? self.id.uuidString, to: id)
     }
 
     /// Kore's record of a fork it lists follows its CLI: the id the CLI names it by. That a

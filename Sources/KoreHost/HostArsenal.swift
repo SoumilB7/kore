@@ -307,7 +307,7 @@ extension HostDaemon {
     }
 
     private func callerInfo(_ hc: HostChat) -> AgentCallerInfo {
-        AgentCallerInfo(class: "chat", chat: hc.id, short: AgentRefs.short(hc.id), title: Self.title(hc.title))
+        AgentCallerInfo(class: "chat", chat: hc.id, short: AgentRefs.short(hc.id), title: Self.title(hc.title), device: deviceId)
     }
 
     static func title(_ text: String) -> String { LinkProjection.capped(text, LinkProjection.inputCap).text }
@@ -331,7 +331,7 @@ extension HostDaemon {
             modeLabel: hc.provider.modes.first { $0.id == mode }?.label, planOn: meta.mode.planOn, model: meta.model, queued: meta.queued,
             cards: meta.cards.count, own: hc.id == own ? true : nil, alwaysAllowed: hc.chat?.alwaysAllowed == true ? true : nil,
             openedBy: hc.record.opener.flatMap { opener in chats.first { $0.id == opener.by }.map { AgentRefs.short($0.id) } },
-            mine: own.map { hc.isHelper(of: $0) } == true ? true : nil)
+            mine: own.map { hc.isHelper(of: $0) } == true ? true : nil, device: deviceId)
     }
 
     /// The box's open windows as `chats.list` gives a Mac's (F21): every one, as they're all on the
@@ -346,7 +346,7 @@ extension HostDaemon {
             let shownTab = window.shownOn == nil ? nil : window.tabs.first { $0.id == window.activeTabId }?.chatId.map(AgentRefs.short)
             return AgentWindow(
                 name: Self.boxName + " · " + window.path, folder: Self.boxName + ":" + window.path, selected: shownTab.flatMap { tabs.contains($0) ? $0 : nil },
-                tabs: tabs, groups: nil, other: nil, here: here ? true : nil)
+                tabs: tabs, groups: nil, other: nil, here: here ? true : nil, device: deviceId)
         }
     }
 

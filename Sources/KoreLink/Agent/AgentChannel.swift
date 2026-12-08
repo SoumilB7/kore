@@ -145,7 +145,7 @@ package final class AgentChannel {
             sender.arsenalQueueReport(report)
         }
         // A report's sender after a relaunch: the open chat its key names.
-        Chat.arsenalChat = { key in AgentReads.chatsByID().values.first { $0.arsenalSenderKey == key } }
+        Chat.arsenalChat = { key in AgentReads.chatsByID().values.first { ArsenalKeys.same($0.arsenalSenderKey, key) } }
         // A rollback cut turns of a chat (`Chat.afterRollback`): the tabs it opened in them stop
         // reporting to it and are no longer its; its asks from them end. Those still working go
         // back, for Stop them · Keep.
@@ -442,7 +442,8 @@ package final class AgentChannel {
     private func callerInfo(_ client: Client) -> AgentCallerInfo {
         let chat = client.chat.flatMap { AgentReads.chatsByID()[$0] }
         return AgentCallerInfo(
-            class: client.callerClass, chat: client.chat, short: client.chat.map(AgentReads.short), title: chat.map { AgentReads.title($0.title) })
+            class: client.callerClass, chat: client.chat, short: client.chat.map(AgentReads.short), title: chat.map { AgentReads.title($0.title) },
+            device: chat.flatMap { AgentReads.deviceId($0.device) })
     }
 
     // MARK: Commands

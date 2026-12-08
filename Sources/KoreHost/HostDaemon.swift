@@ -37,6 +37,9 @@ package final class HostDaemon {
     /// Held from `start` to `stop`: one daemon per runtime folder.
     private var lock: HostLock?
     private(set) var connections: [LinkClient] = []
+    /// This box's device id (`BoxIdentity`), lowercase, read once: what its chats and windows are
+    /// named by (F13). Nil when it can't be read.
+    package private(set) lazy var deviceId: String? = (try? BoxIdentity.loadOrCreate(paths))?.device.uuidString.lowercased()
     /// The key changes (`HostRekeys`) told to the linked owner devices, by device and time: those
     /// from before launch were said by `facts` and the box line already.
     var keyChangesTold: Set<String> = []

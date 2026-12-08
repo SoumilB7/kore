@@ -57,6 +57,48 @@ struct ArsenalTabsTests {
         #expect(w.tabGroups.group(group.id)?.folded == false && w.members(of: group.id).count == 3)
     }
 
+    /// F26: a caller's key follows its session (named at its first turn, again at a /clear); the
+    /// groups it made and the tabs it opened stay its own and name it by its short id, and what
+    /// was kept reads back after a restart.
+    @Test func aCallersGroupsAndHelpersStayItsOwnAsItsSessionChanges() throws {
+        let (w, c) = window(4)
+        // Opened before its CLI named its session (keyed by this run's id), the group made after.
+        c[3].opener = ArsenalOpener(by: Workspace.openerKey(c[0]), turn: nil)
+        let named = { (chat: Chat) in
+            let session = "f26-" + UUID().uuidString
+            chat.dispatch(.sessionIdentified(session))
+            #expect(Workspace.openerKey(chat) == session)
+        }
+        named(c[0])
+        #expect(ok(w.arsenalJoin(c[2], group: "Workers", by: c[0], front: false)) != nil)
+        let made = try #require(w.tabGroups.group(of: w.tabs[2].id)?.madeBy)
+        #expect(made == Workspace.openerKey(c[0]))
+        // A /clear: a new session again.
+        named(c[0])
+        #expect(Workspace.made(made, by: c[0]) && !Workspace.made(made, by: c[1]))
+        #expect(c[3].isHelper(of: Workspace.openerKey(c[0])) && !c[3].isHelper(of: Workspace.openerKey(c[1])))
+        #expect(w.arsenalView().groups.first?.by == c[0].shortID)
+        // A group made after the change is its own too.
+        #expect(ok(w.arsenalJoin(c[1], group: "More", by: c[0], front: false)) != nil)
+        #expect(w.tabGroups.group(of: w.tabs[1].id)?.madeBy == Workspace.openerKey(c[0]))
+
+        // Kept in a file: read back as a restart reads it.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("f26-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file); ArsenalKeys.file = nil }
+        let (old, new) = ("f26-" + UUID().uuidString, "f26-" + UUID().uuidString)
+        try JSONEncoder().encode([[old, new]]).write(to: file)
+        #expect(!ArsenalKeys.same(old, new))
+        ArsenalKeys.file = file
+        #expect(ArsenalKeys.same(old, new) && ArsenalKeys.current(old) == new)
+        let later = "f26-" + UUID().uuidString
+        ArsenalKeys.moved(new, to: later)
+        let saved = try JSONDecoder().decode([[String]].self, from: Data(contentsOf: file))
+        #expect(saved.contains([new, later]) && ArsenalKeys.current(old) == later)
+        // Never a loop.
+        ArsenalKeys.moved(later, to: old)
+        #expect(ArsenalKeys.current(old) == later)
+    }
+
     @Test func aGroupLeftEmptyGoesAndTheAnswerIsTheNewOrder() {
         let (w, c) = window(3)
         _ = ok(w.arsenalArrange(.init(tabs: [id(c[1]), id(c[2])], group: "Scan"), by: c[0]))

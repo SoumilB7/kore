@@ -294,12 +294,16 @@ package struct AgentCallerInfo: Codable, Sendable, Equatable {
     package var chat: String?
     package var short: String?
     package var title: String?
+    /// The device the caller's chat runs on, by Kore's id (lowercase): this Mac's or a box's
+    /// (F13); absent while it isn't known.
+    package var device: String?
 
-    package init(`class`: String, chat: String? = nil, short: String? = nil, title: String? = nil) {
+    package init(`class`: String, chat: String? = nil, short: String? = nil, title: String? = nil, device: String? = nil) {
         self.`class` = `class`
         self.chat = chat
         self.short = short
         self.title = title
+        self.device = device
     }
 }
 
@@ -403,10 +407,13 @@ package struct AgentChat: Encodable, Sendable, Equatable {
     package var openedBy: String?
     /// The caller opened it: its own to keep tidy.
     package var mine: Bool?
+    /// The device it runs on, by Kore's id (lowercase): a chat is named by it and its id, never by
+    /// a box's alias or host name (F13); absent while it isn't known.
+    package var device: String?
 
     package init(
         id: String, short: String, title: String, provider: String, folder: String?, window: String, state: String, mode: String, modeLabel: String? = nil, planOn: Bool? = nil,
-        model: String? = nil, queued: Int, cards: Int, own: Bool? = nil, alwaysAllowed: Bool? = nil, openedBy: String? = nil, mine: Bool? = nil
+        model: String? = nil, queued: Int, cards: Int, own: Bool? = nil, alwaysAllowed: Bool? = nil, openedBy: String? = nil, mine: Bool? = nil, device: String? = nil
     ) {
         self.id = id
         self.short = short
@@ -425,6 +432,7 @@ package struct AgentChat: Encodable, Sendable, Equatable {
         self.alwaysAllowed = alwaysAllowed
         self.openedBy = openedBy
         self.mine = mine
+        self.device = device
     }
 }
 
@@ -597,10 +605,12 @@ package struct AgentWindow: Encodable, Sendable, Equatable {
     package var groups: [Group]?
     package var other: [String: String]?
     package var here: Bool?
+    /// The device it's on, by Kore's id (lowercase): this Mac's or a box's (F13).
+    package var device: String?
 
     package init(
         name: String, folder: String? = nil, minimised: Bool? = nil, selected: String?, tabs: [String], groups: [Group]?, other: [String: String]?,
-        here: Bool?
+        here: Bool?, device: String? = nil
     ) {
         self.name = name
         self.folder = folder
@@ -610,6 +620,7 @@ package struct AgentWindow: Encodable, Sendable, Equatable {
         self.groups = groups
         self.other = other
         self.here = here
+        self.device = device
     }
 }
 
