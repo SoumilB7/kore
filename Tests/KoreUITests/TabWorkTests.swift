@@ -94,6 +94,23 @@ struct TabWorkTests {
         #expect(!TabWork.running(other))
     }
 
+    /// The title row's ">_ N" and the tab's ">_" read one count (owner, 2026-12-09: ">_ 1" over a
+    /// tab with its plain logo): a running command shows in both, an armed job in neither.
+    @Test(arguments: ["claude", "codex"])
+    func theTitleCountAndTheTabMarkAgree(_ provider: String) throws {
+        let chat = try makeChat(provider)
+        defer { chat.close() }
+        chat.commands.apply(.commandStarted(command("later", kind: .scheduled)))
+        #expect(chat.commands.summary.total == 1 && chat.commands.summary.running == 0)
+        #expect(!TabWork.running(chat) && TabWork.kind(chat) == .idle)
+        chat.commands.apply(.commandStarted(command("watch", kind: .monitor)))
+        #expect(chat.commands.summary.running == 1)
+        #expect(TabWork.running(chat) && TabWork.kind(chat) == .background)
+        chat.commands.apply(.commandEnded(id: "watch", .completed, at: .now))
+        #expect(chat.commands.summary.running == 0 && chat.commands.summary.total == 1)
+        #expect(TabWork.kind(chat) == .idle)
+    }
+
     @Test(arguments: ["claude", "codex"])
     func armedSchedulesDoNotSpinAndClosingClearsAllMarks(_ provider: String) throws {
         let chat = try makeChat(provider)

@@ -211,5 +211,10 @@ struct TabGroupTests {
         #expect(narrow.chipWidths == [Size.TabGroup.dotChip])
         let folded = TabStrip(count: 3, width: 260, chips: [TabStrip.Chip(id: UUID(), before: 1, named: 80, folded: true)])
         #expect(folded.chipWidths == [80])
+        // Many tabs, scrolling at letters (owner, 2026-12-09: an open group showed a bare dot):
+        // the open group keeps its name while tabs still fit beside it.
+        let many = TabStrip(count: 30, width: 1000, chips: [chip])
+        #expect(many.label == .letters && many.overflows)
+        #expect(many.chipNames && many.chipWidths == [80])
     }
 }

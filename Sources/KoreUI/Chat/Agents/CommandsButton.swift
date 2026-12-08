@@ -1,9 +1,10 @@
 import src
 import SwiftUI
 
-/// The title row's ">_ 2" (agents-commands-cue.html, B): the chat's live background commands
-/// (running shells, monitors, long foreground commands, armed jobs), beside the Agents button
-/// or alone when there are no agents. Opens the map at them: the commands that outlived their
+/// The title row's ">_ 2" (agents-commands-cue.html, B): the chat's running background commands
+/// (shells, monitors, long foreground commands), beside the Agents button or alone when there
+/// are no agents. An armed job waits, so it isn't counted, as the tab's ">_" leaves it out
+/// (`TabWork`); the map lists it. Opens the map at them: the commands that outlived their
 /// agent first, else the chat's own, else the first agent running some.
 struct CommandsButton: View {
     let chat: Chat
@@ -12,9 +13,9 @@ struct CommandsButton: View {
 
     var body: some View {
         let summary = chat.commands.summary
-        if summary.total > 0 {
+        if summary.running > 0 {
             Button(action: open) {
-                CommandCue(count: summary.total, dot: false)
+                CommandCue(count: summary.running, dot: false)
                     .padding(.horizontal, Space.md)
                     .frame(height: height)
                     .hoverFill(hovered.value, Theme.tabHover, radius: Radius.control)
@@ -22,9 +23,9 @@ struct CommandsButton: View {
             }
             .buttonStyle(.plain)
             .onHover { hovered.value = $0 }
-            .tip(summary.total == 1 ? "1 command in background" : "\(summary.total) commands in background")
+            .tip(summary.running == 1 ? "1 command in background" : "\(summary.running) commands in background")
             .accessibilityLabel(Text("Background commands"))
-            .accessibilityValue(Text("\(summary.total)"))
+            .accessibilityValue(Text("\(summary.running)"))
             .storyID(StoryID.Titlebar.commands, press: open)
         }
     }

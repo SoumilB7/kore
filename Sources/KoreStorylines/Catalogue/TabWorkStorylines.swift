@@ -100,3 +100,41 @@ final class TabBackgroundPromptStates: ChatStoryline {
         ]
     }
 }
+
+/// The title row's ">_ N" and the chat's tab mark say the same (owner, 2026-12-09: ">_ 1" in the
+/// title row over a tab with its plain logo, no turn running). Idle with a background command
+/// running: ">_" on both. Left with only an armed job, which waits rather than runs: neither.
+final class TabMarkAgreesWithCount: ChatStoryline {
+    override class var tags: Set<Tag> { [.chat, .gate] }
+
+    override class var script: CLIScript {
+        let watch = ActiveCommand(id: "watch", kind: .monitor, title: "Watch the build", startedAt: .now, owner: .main)
+        let later = ActiveCommand(id: "later", kind: .scheduled, title: "Check the build later", startedAt: .now, owner: .main)
+        return CLIScript(turns: [[
+            .startTurn, .event(.commandStarted(watch)), .finishTurn(.completed),
+            .wait(.release), .event(.commandEnded(id: "watch", .completed, at: .now)), .event(.commandStarted(later)),
+        ]])
+    }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Send("Watch the build"), TurnFinished(1), WaitIdle(),
+            // Idle, one command running: the tab's ">_" and the title row's ">_ 1".
+            ExpectElement(.tab(1).action(.background)),
+            ExpectElement(.id(StoryID.Titlebar.commands)),
+            Expect("the title row counts one", found: { story in "\((try? story.activeChat())?.storyLiveCommands ?? -1) live" }) { story in
+                let live = try story.activeChat().storyLiveCommands
+                return StoryElement(StoryID.Titlebar.commands) != nil && live == 1
+            },
+            Snapshot("count-and-mark-running"),
+            Do("The command ends; an armed job stays") { _ in ScriptedWorld.shared.backends.last?.release() },
+            Expect("the armed job in the chat") { story in
+                story.events.contains { if case .commandStarted(let command) = $0.event { command.id == "later" } else { false } }
+            },
+            // Nothing runs: the plain logo, and no count over it.
+            ExpectElement(.tab(1).action(.background), .absent),
+            ExpectElement(.id(StoryID.Titlebar.commands), .absent),
+            Snapshot("count-and-mark-armed-only"),
+        ]
+    }
+}

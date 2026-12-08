@@ -616,7 +616,7 @@ struct TabBar: View {
         let moving = groupDrag.value?.id == chip.id
         return GroupChip(
             group: group, members: workspace.members(of: chip.id), width: strip.chipWidths[k],
-            dotOnly: open && strip.label != .name, height: tabHeight,
+            dotOnly: open && !strip.chipNames, height: tabHeight,
             fold: { withAnimation(reduceMotion ? nil : Motion.fade) { workspace.toggleFold(chip.id) } },
             edit: { workspace.editGroup(chip.id) }
         )
@@ -713,8 +713,9 @@ extension TabBar {
 /// each, then show their names' first letters, the active tab's name before them, down to
 /// `Size.tabLetters`; past that the strip scrolls, `»N` after it counting the tabs out of view,
 /// as many whole tabs in view as fit. A strip too narrow for one such tab shows marks alone.
-/// Tab groups' chips take their own width first (an open group's is its dot alone once tabs
-/// show letters). Arithmetic, so a switch, a new tab or a scroll measures nothing.
+/// Tab groups' chips take their own width first, with their names while a tab still fits beside
+/// them at letters (an open group's is its dot alone only once tabs show marks). Arithmetic, so a
+/// switch, a new tab or a scroll measures nothing.
 struct TabStrip: Equatable {
     /// What a tab shows beside its mark.
     enum Label { case name, letters, mark }
@@ -741,6 +742,8 @@ struct TabStrip: Equatable {
     /// The scrolling part's width.
     let visible: CGFloat
     let chips: [Chip]
+    /// The open chips show their names (else their dots; a folded one always has its name).
+    let chipNames: Bool
     /// Each chip's width as laid out.
     let chipWidths: [CGFloat]
     /// Where each tab and each chip starts.
@@ -767,16 +770,30 @@ struct TabStrip: Equatable {
             return (room - gaps) / n
         }
         let named = width >= required(Size.tabNamed) + chipRoom(named: true)
-        var room = width - chipRoom(named: named)
         let title = min(Size.tabNameMax, width / 4)
-        name = !named && title >= Size.tabMinWidth ? title : 0
-        if name > 0 { room -= name + gap }
-        overflows = room < required(Size.tabLetters)
-        if overflows { room -= Size.tabOverflow + gap }
+        let name = !named && title >= Size.tabMinWidth ? title : 0
+        func fit(_ chipNames: Bool) -> (room: CGFloat, overflows: Bool) {
+            var room = width - chipRoom(named: chipNames)
+            if name > 0 { room -= name + gap }
+            let overflows = room < required(Size.tabLetters)
+            if overflows { room -= Size.tabOverflow + gap }
+            return (room, overflows)
+        }
+        // Open groups keep their names (owner, 2026-12-09: the open Workers group showed a bare
+        // dot) while one tab still fits beside them at letters; past that, their dots.
+        var chipNames = true
+        var (room, overflows) = fit(true)
+        if !named, room < Size.tabLetters {
+            chipNames = false
+            (room, overflows) = fit(false)
+        }
+        self.name = name
+        self.overflows = overflows
+        self.chipNames = chipNames
         self.count = count
         self.asking = asking
         self.chips = chips
-        chipWidths = chips.map { named || $0.folded ? $0.named : Size.TabGroup.dotChip }
+        chipWidths = chips.map { chipNames || $0.folded ? $0.named : Size.TabGroup.dotChip }
         let tab: CGFloat
         if !overflows {
             label = named ? .name : .letters
@@ -791,7 +808,7 @@ struct TabStrip: Equatable {
             tab = Size.tabMinWidth
         }
         self.tab = tab
-        visible = max(0, room + chipRoom(named: named))
+        visible = max(0, room + chipRoom(named: chipNames))
         // Walked once: the chips before each tab, then the tab.
         var tabX: [CGFloat] = []
         var chipX: [CGFloat] = []
@@ -1550,14 +1567,15 @@ enum TabWork {
         guard chat.hasWork else { return .idle }
         return kind(
             working: chat.isWorking, waitingForNetwork: chat.isWaitingForNetwork,
-            approvalWaiting: !chat.approvals.pending.isEmpty, commands: !chat.commands.stoppable.isEmpty)
+            approvalWaiting: !chat.approvals.pending.isEmpty, commands: chat.commands.summary.running > 0)
     }
 
     static func running(_ chat: Chat, agent: String? = nil) -> Bool {
         guard chat.hasWork else { return false }
         guard let agent else {
-            // Armed scheduled jobs are waiting, rather than executing work.
-            return chat.isWorking || chat.isWaitingForNetwork || !chat.commands.stoppable.isEmpty
+            // Armed scheduled jobs are waiting, rather than executing work (`Summary.running`, the
+            // title row's count too).
+            return chat.isWorking || chat.isWaitingForNetwork || chat.commands.summary.running > 0
         }
         // agent(_:) is a lookup; observe the version that changes when its status changes.
         _ = chat.transcript.agentsVersion
