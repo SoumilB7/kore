@@ -20,9 +20,19 @@ package enum LinkMessage: Sendable, Equatable {
     package struct Client: Codable, Sendable, Equatable {
         package var name: String
         package var build: String
-        package init(name: String, build: String) {
+        /// 0.3.13: the `LinkExtras.clisHash` of the CLIs this client holds from the box. A box whose
+        /// CLIs still hash the same leaves them out of the hello's snapshot (they're the bulk of it).
+        /// Absent from an older client, or one holding none: it's sent them all, as before.
+        package var clisHash: String?
+        /// 0.3.13: the "/" lists (`ChatMeta.commandsHash`) it holds; present (even empty), the box
+        /// sends each list once and names it after. Absent (an older client): every meta carries
+        /// its list, as before.
+        package var commandLists: [String]?
+        package init(name: String, build: String, clisHash: String? = nil, commandLists: [String]? = nil) {
             self.name = name
             self.build = build
+            self.clisHash = clisHash
+            self.commandLists = commandLists
         }
     }
 
@@ -299,7 +309,7 @@ extension LinkMessage: Codable {
         case t, nonce, proto, client, proof, commands, epoch, host, providers, policy, caps, reason, rev, windows, chats, removed, chatId, last,
             count, txRev, entries, turns, hasEarlier, upserts, order, id, entryId, field, offset, text, total, cardId, cmd, ok, code,
             message, windowId, aid, open, recent, op, item, key, turn, uploadId, name, mime, size, sha256, index, data, ref, variant, blobId,
-            mac, clis, control, query, archived, sessions, more, turnId, path, hunks, tabId, grant, folders, ghSignedIn, url, authCode, signedIn, account, onScreen, part,
+            mac, clis, clisHash, control, query, archived, sessions, more, turnId, path, hunks, tabId, grant, folders, ghSignedIn, url, authCode, signedIn, account, onScreen, part,
             accounts, login, folderLogin, reading
     }
 
@@ -312,7 +322,8 @@ extension LinkMessage: Codable {
             let mac: MacState? = try o(.mac)
             let clis: [CLIState]? = try o(.clis)
             let gh: Bool? = try o(.ghSignedIn)
-            return mac == nil && clis == nil && gh == nil ? nil : LinkExtras(mac: mac, clis: clis, ghSignedIn: gh)
+            let hash: String? = try o(.clisHash)
+            return mac == nil && clis == nil && gh == nil && hash == nil ? nil : LinkExtras(mac: mac, clis: clis, ghSignedIn: gh, clisHash: hash)
         }
         switch t {
         case "challenge": self = .challenge(nonce: try d(.nonce))
@@ -402,6 +413,7 @@ extension LinkMessage: Codable {
             try c.encode(chats, forKey: .chats)
             try c.encodeIfPresent(extras?.mac, forKey: .mac)
             try c.encodeIfPresent(extras?.clis, forKey: .clis)
+            try c.encodeIfPresent(extras?.clisHash, forKey: .clisHash)
             try c.encodeIfPresent(extras?.ghSignedIn, forKey: .ghSignedIn)
         case .delta(let rev, let windows, let chats, let removed, let extras):
             try c.encode(rev, forKey: .rev)
@@ -410,6 +422,7 @@ extension LinkMessage: Codable {
             try c.encodeIfPresent(removed, forKey: .removed)
             try c.encodeIfPresent(extras?.mac, forKey: .mac)
             try c.encodeIfPresent(extras?.clis, forKey: .clis)
+            try c.encodeIfPresent(extras?.clisHash, forKey: .clisHash)
             try c.encodeIfPresent(extras?.ghSignedIn, forKey: .ghSignedIn)
         case .policy(let control): try c.encode(control, forKey: .control)
         case .txEarlier(let chatId): try c.encode(chatId, forKey: .chatId)

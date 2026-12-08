@@ -17,6 +17,9 @@ package final class CommandsStore {
         package var outlived = 0
         /// Live rows of every owner.
         package var total = 0
+        /// Live rows that run (Stop applies): an armed job waits, so it isn't one. The title row's
+        /// ">_ N" and the tab's ">_" both read this, so they always agree.
+        package var running = 0
 
         package func live(_ owner: AgentID) -> Int { live[owner] ?? 0 }
     }
@@ -182,6 +185,7 @@ package final class CommandsStore {
         for command in commands.values where command.isLive {
             summary.live[command.owner, default: 0] += 1
             summary.total += 1
+            if command.canStop { summary.running += 1 }
             if isEnded(command.owner) { summary.outlived += 1 }
         }
         // Stored first, then announced (as `TranscriptStore.publish`).

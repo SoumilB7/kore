@@ -57,10 +57,15 @@ package enum NetControl: Equatable, Sendable {
         /// The SSH route's upgrade (`kore-host attach --proto 2` fills it in from the grant file,
         /// as `attach` fills in today's proof): the old grant, honoured once.
         package var legacyGrant: LegacyGrant?
+        /// 0.3.13, a Mac's `link`: the hash of the box's CLIs it holds (`LinkExtras.clisHash`), so a
+        /// box whose CLIs hash the same leaves them out of its snapshot. An older box ignores it.
+        package var clisHash: String?
+        /// 0.3.13: the "/" lists it holds by hash (`Client.commandLists`); absent from an older one.
+        package var commandLists: [String]?
 
         package init(
             service: String, device: UUID, nonce: Data, sig: Data, credit: Int, ticket: Data? = nil, enroll: Enroll? = nil,
-            legacyGrant: LegacyGrant? = nil
+            legacyGrant: LegacyGrant? = nil, clisHash: String? = nil, commandLists: [String]? = nil
         ) {
             v = NetControl.version
             self.service = service
@@ -71,6 +76,8 @@ package enum NetControl: Equatable, Sendable {
             self.ticket = ticket
             self.enroll = enroll
             self.legacyGrant = legacyGrant
+            self.clisHash = clisHash
+            self.commandLists = commandLists
         }
     }
 

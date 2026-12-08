@@ -155,6 +155,21 @@ final class FakeNetBox: @unchecked Sendable {
     /// 0.3.12: the code `kore-host join` printed; a claim takes only with it (nil: an older box,
     /// which ignores it).
     var joinCode: String?
+    /// 0.3.13: the CLIs its snapshot carries (nil: none), left out as kore-host leaves them when
+    /// the Mac's hello holds their hash. `hashesClis` false: a box from before, which sends them
+    /// whole every time with no hash.
+    var clis: [CLIState]?
+    var hashesClis = true
+    /// 0.3.13: the chats its snapshot carries (none by default), each "/" list once per link and
+    /// named by hash after, as kore-host does for a Mac that says which it holds. `namesLists`
+    /// false: a box from before, every meta whole.
+    var chats: [ChatMeta] = []
+    var namesLists = true
+    private var snapshots: [(bytes: Int, heard: String?, lists: [String]?)] = []
+    /// Each session's snapshot frame size, and the CLIs' hash and the lists its hello said it held.
+    var snapshotBytes: [Int] { lock.withLock { snapshots.map(\.bytes) } }
+    var heardClisHashes: [String?] { lock.withLock { snapshots.map(\.heard) } }
+    var heardLists: [[String]?] { lock.withLock { snapshots.map(\.lists) } }
 
     final class Session {
         let session: NetSession
@@ -248,11 +263,33 @@ final class FakeNetBox: @unchecked Sendable {
                 "t": "welcome", "proto": ["major": 1, "minor": minor], "epoch": "e1", "host": ["name": "box-1", "koreVersion": "1", "kind": "box"],
                 "providers": [], "policy": ["sendMaxLevel": 4, "control": "full"], "caps": caps,
             ])
-            send(index, LinkMessage.snapshot(rev: 1, windows: [], chats: [], extras: nil))
+            let hash = hashesClis ? clis.map(LinkExtras.hash) : nil
+            let heard = s.session.hello?.clisHash
+            let held = hash != nil && heard == hash
+            let extras = clis.map { LinkExtras(clis: held ? nil : $0, clisHash: hash) }
+            let lists = s.session.hello?.commandLists
+            var metas = chats
+            if namesLists, let lists {
+                var holds = Set(lists)
+                metas = metas.map { meta in
+                    guard let commands = meta.commands else { return meta }
+                    var meta = meta
+                    meta.commandsHash = LinkHash.of(commands)
+                    if !holds.insert(meta.commandsHash!).inserted { meta.commands = nil }
+                    return meta
+                }
+            }
+            let snapshot = (try? LinkMessage.snapshot(rev: 1, windows: [], chats: metas, extras: extras).encoded()) ?? Data()
+            lock.withLock { snapshots.append((snapshot.count, heard, lists)) }
+            send(index, data: snapshot)
         }
         if case .closed = s.session.state {
             s.source?.cancel()
             s.source = nil
+            s.writer?.cancel()
+            s.writer = nil
+        } else {
+            drain(index)
         }
     }
 
@@ -283,6 +320,26 @@ final class FakeNetBox: @unchecked Sendable {
         try? s.session.send(data, queue: .interactive, stream: 1)
         // Socketpairs take small writes at once; what's left goes on the next pump.
         _ = s.session.pump()
+        drain(index)
+    }
+
+    /// A frame the socket didn't take whole (a snapshot with chats) goes on as the socket says
+    /// it's writable, as kore-host's writer does; one waiting for credit goes on the next read.
+    private func drain(_ index: Int) {
+        let s = sessions[index]
+        guard s.session.canWrite, s.writer == nil else { return }
+        let watched = dup(s.session.descriptor)
+        let writer = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: queue)
+        writer.setCancelHandler { Sockets.closeFD(watched) }
+        writer.setEventHandler {
+            _ = s.session.pump(reading: false)
+            if !s.session.canWrite {
+                s.writer?.cancel()
+                s.writer = nil
+            }
+        }
+        s.writer = writer
+        writer.resume()
     }
 
     /// Ends a session as the network would (no `bye`).

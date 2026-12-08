@@ -36,6 +36,8 @@ class NetClientSession(
     private val enroll: NetControl.Enroll? = null,
     private val credit: Long = INITIAL_CREDIT,
     private val random: (Int) -> ByteArray = ::secureRandom,
+    /** 0.3.13: the "/" lists this phone holds, said in the hello ([NetControl.Hello.commandLists]). */
+    private val commandLists: List<String>? = null,
 ) {
     sealed class State {
         data object Handshaking : State()
@@ -155,7 +157,7 @@ class NetClientSession(
         val b = runCatching { Binding(route, c.nonce, nonceC, local.device, c.device, local.nodeKey, peer.nodeKey) }.getOrElse { return fail(NetControl.Companion.Reason.PROOF) }
         val sig = runCatching { IdentityProof.sign(b, local.signer) }.getOrElse { return fail(NetControl.Companion.Reason.PROOF) }
         binding = b
-        queueControl(NetControl.Hello(service, local.device, nonceC, sig, credit, ticket, enroll))
+        queueControl(NetControl.Hello(service, local.device, nonceC, sig, credit, ticket, enroll, commandLists = commandLists))
         // The welcome and the service's first messages may come in one read.
         decoder.preAuth = false
         state = State.HelloSent

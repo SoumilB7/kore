@@ -55,6 +55,11 @@ final class LinkClient {
     /// once it's back. A client that never says is on screen.
     private(set) var onScreen = true
     private(set) var lookingAt: String?
+    /// 0.3.13: the hash of the CLIs the client said in its hello it holds (`Client.clisHash`).
+    private var clisHeld: String?
+    /// 0.3.13: the "/" lists the client holds by hash: those its hello named, and each sent since.
+    /// Nil: a client that named none (an older one), sent every meta with its list as before.
+    private var listsHeld: Set<String>?
     private var missed = false
     /// Phase 18: a phone's raises on this session (over its binding B), made at its first ask.
     private var raises: LinkRaiseGate?
@@ -143,6 +148,8 @@ final class LinkClient {
         }
         if let device {
             proven = true
+            clisHeld = (socket as? NetLinkWire)?.clisHash
+            listsHeld = (socket as? NetLinkWire)?.commandLists.map(Set.init)
             host.replace(self)
             HostJournal.audit("connect", ["device": device.id.uuidString.lowercased(), "name": device.name, "route": route.rawValue, "control": control?.rawValue])
             if let wire = socket as? NetLinkWire, wire.resumed, wire.awaitingCursors {
@@ -590,7 +597,7 @@ final class LinkClient {
     }
 
     private func hello(_ message: LinkMessage) {
-        guard case .hello(let proto, _, let proof, _, let name) = message else { return end(.invalid) }
+        guard case .hello(let proto, let client, let proof, _, let name) = message else { return end(.invalid) }
         guard proto.major == LinkProto.major else {
             HostJournal.note("refused", ["grant": name, "reason": "link \(proto.major).\(proto.minor)"])
             return end(.version)
@@ -602,6 +609,8 @@ final class LinkClient {
             return end(.auth)
         }
         self.grant = grant
+        clisHeld = client.clisHash
+        listsHeld = client.commandLists.map(Set.init)
         // An upgraded grant's device must still be allowed.
         guard current() != nil else { return }
         // The newest proven connection of a device (or grant) wins: the older one (a link that
@@ -637,7 +646,12 @@ final class LinkClient {
         // they carry no account.
         let carried = host.linkClis
         let clis = control >= .act && !carried.isEmpty ? carried : nil
-        send(.snapshot(rev: rev, windows: host.windows, chats: host.chats.map { HostMeta.meta($0, raise: full) }, extras: LinkExtras(clis: clis, ghSignedIn: host.ghSignedIn)))
+        // The CLIs the client already holds (its hello said their hash) aren't sent again on a
+        // reconnect (a flaky network has many). An older client, or a phone, gets them all.
+        let hash = clis.map(LinkExtras.hash)
+        let held = hash != nil && hash == clisHeld
+        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }),
+                       extras: LinkExtras(clis: held ? nil : clis, ghSignedIn: host.ghSignedIn, clisHash: hash)))
         send(host.attention.ledger.state(after: attentionAfter()))
         if control == .full, let node = host.netNode(enrolled: deviceId) { sendRaw(StreamWire.encode(node)) }
     }
@@ -716,7 +730,7 @@ final class LinkClient {
         // they carry no account.
         let carried = host.linkClis
         let clis = control >= .act && !carried.isEmpty ? carried : nil
-        send(.snapshot(rev: rev, windows: host.windows, chats: host.chats.map { HostMeta.meta($0, raise: full) }, extras: LinkExtras(clis: clis, ghSignedIn: host.ghSignedIn)))
+        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: LinkExtras(clis: clis, ghSignedIn: host.ghSignedIn)))
         for chatId in following.keys.sorted() { if let hc = host.chat(chatId) { page(hc, last: nil) } }
     }
 
@@ -1027,7 +1041,27 @@ final class LinkClient {
     func delta(windows: [LinkWindow]?, chats: [ChatMeta]) {
         guard takesPushes() else { return }
         rev += 1
+        // A delta held for the welcome is dropped (`hold`): no list is counted as sent with it.
+        let chats = held == nil ? named(chats) : chats
         send(.delta(rev: rev, windows: windows, chats: chats.isEmpty ? nil : chats, removed: nil))
+    }
+
+    /// 0.3.13: each meta's "/" list by its hash, the list itself only the first time this link
+    /// carries it (or never, when the client's hello said it holds it). A box has a handful of
+    /// distinct lists (a CLI's, by folder) under many chats: they were most of a snapshot (mybox,
+    /// 2026-12-09: 118 KB of 137). A client that named no lists gets every one, as before.
+    private func named(_ metas: [ChatMeta]) -> [ChatMeta] {
+        guard var lists = listsHeld else { return metas }
+        let out = metas.map { meta -> ChatMeta in
+            guard let commands = meta.commands else { return meta }
+            var meta = meta
+            let hash = LinkHash.of(commands)
+            meta.commandsHash = hash
+            if !lists.insert(hash).inserted { meta.commands = nil }
+            return meta
+        }
+        listsHeld = lists
+        return out
     }
 
     /// The followed window of a chat: its last entries, and their turns.

@@ -95,6 +95,18 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   has open shows under the box, never under the Mac.
 
 ### Fixed
+- A box window rides out a short Wi-Fi dip: after a network change the Mac asks the box again
+  (5, then 10, then 20 s; once while the window is on screen) before dropping the link, instead of
+  dropping it after 5 s.
+- Reconnecting after the Wi-Fi comes back takes seconds, not minutes: a network change retries
+  every few seconds for about a minute instead of one try and a 120 s wait. On Wi-Fi that keeps
+  dropping, retries are capped, and a failed move to KoreNet waits longer before the next one
+  instead of flipping every 30 s.
+- A reconnect sends a few KB instead of about 140 KB: the box sends its CLIs' details and each
+  slash-command list once per link, and a returning Mac or phone says which it already holds.
+  Sync rounds are compressed.
+- The title row's command count and a tab's ">_" mark now agree: a scheduled job no longer counts
+  as running. An open tab group keeps its name while there's room.
 - Right after signing in to a box's Claude account (by the code or the browser), its row no
   longer shows "Signed out" for a second under "Still the same account.".
 - A phone's reopen of a box chat last run at Full access starts it at Auto, and a phone's close

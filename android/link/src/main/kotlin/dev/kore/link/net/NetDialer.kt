@@ -113,6 +113,7 @@ class NetDialer(
             ticket = resume?.ticket,
             cursors = resume?.cursors,
             enroll = enroll,
+            commandLists = resume?.commandLists,
         )
         return NetConnection(conn, session, scope, clock, io).handshake(windowMs) { if (enroll != null) enrolling() }
     }

@@ -136,4 +136,79 @@ struct ReconnectBackoffTests {
         #expect(clock.asked.filter { $0 == .milliseconds(30) || $0 == .seconds(5) } == [.milliseconds(30), .milliseconds(30)])
         connection.release()
     }
+
+    /// 2026-12-08 (the owner: "even after the wi-fi is back it takes … five to ten minutes"): the
+    /// Mac woke on Wi-Fi with IPv6 only, each change of it dialled and failed, and when IPv4 came
+    /// back its change bought one dial, before the tailnet node was up, then 120 s parked
+    /// (`giveUpDials` used up by the flapping). A network change starts the trying afresh: the
+    /// node up a moment later is reached on the backoff's first step.
+    @Test func aNetworkChangeStartsAfreshSoANodeUpLaterIsReachedInSeconds() async throws {
+        final class Node { var up = false }
+        let dials = Dials()
+        let node = Node()
+        let clock = VirtualClock()
+        let connection = HostConnection(alias: "netback", cache: HostCache(alias: "netback", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            if !node.up { host.close() }
+            return client
+        }
+        connection.backoff = [.seconds(1), .seconds(2), .seconds(5)]
+        connection.parkedRetry = .seconds(120)
+        connection.sleep = clock.sleep
+        connection.retain(.window)
+        // The network flapping (a burst, as 12:15–12:17 that day): each change dials at once (the
+        // backoff's first wait cut short), and fails; the failures before never park the next.
+        let burst = 8
+        for n in 1...burst {
+            #expect(await until(5) { dials.hosts.count == n && clock.waiting > 0 && !connection.dialing }, "dial \(n) failed with no wait after it")
+            if n < burst { connection.networkChanged() }
+        }
+        // IPv4 back: its change's dial fails too (the tailnet node isn't up yet), and then a quick
+        // try (at most `quickWait`), not a parked 120 s.
+        let before = clock.asked.count
+        connection.networkChanged()
+        #expect(await until(5) { dials.hosts.count == burst + 1 })
+        #expect(await until(5) { clock.asked.dropFirst(before).contains { $0 <= HostConnection.quickWait || $0 == connection.parkedRetry } })
+        #expect(!clock.asked.dropFirst(before).contains(connection.parkedRetry), "parked after one dial on the network back")
+        #expect(!connection.parked)
+        // The node comes up: the next quick try reaches it, within seconds.
+        node.up = true
+        clock.advance(HostConnection.quickWait)
+        #expect(await until(5) { dials.hosts.count == burst + 2 })
+        guard dials.hosts.count == burst + 2 else { return connection.release(.window) }
+        _ = await dials.hosts.last!.handshake(windows: [], chats: [])
+        #expect(await until(5) { connection.isOnline })
+        connection.release(.window)
+    }
+
+    /// Edge Cases 0.3.13b (1): Wi-Fi flapping for ten minutes, the box really down. Every change
+    /// reset the counters and started a minute of quick dials, so it was dialled every few seconds
+    /// for as long as the flapping lasted. Now counters reset at most once per 2 min and quick dials
+    /// are capped at 24 per 10 min: the normal backoff and parking take over.
+    @Test func aFlappingNetworkWithTheBoxDownDialsABoundedNumberOfTimes() async throws {
+        let dials = Dials()
+        let clock = VirtualClock()
+        let connection = HostConnection(alias: "flapbox", cache: HostCache(alias: "flapbox", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            host.close()
+            return client
+        }
+        connection.backoff = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30), .seconds(60)]
+        connection.parkedRetry = .seconds(120)
+        connection.sleep = clock.sleep
+        connection.retain(.window)
+        #expect(await until(5) { dials.hosts.count == 1 && clock.waiting > 0 })
+        // A change every 10 s for 10 min; time moves a second at a time, each dial's failure in.
+        for _ in 0..<60 {
+            connection.networkChanged()
+            for _ in 0..<10 {
+                clock.advance(.seconds(1))
+                _ = await until(2) { clock.waiting > 0 && !connection.dialing }
+            }
+        }
+        #expect(dials.hosts.count <= 45, "\(dials.hosts.count) dials in 10 min of flapping")
+        connection.release(.window)
+    }
 }

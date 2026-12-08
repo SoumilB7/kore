@@ -529,6 +529,10 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     /// The "/" commands the chat offers that the link may send (1.1). Kore's own entries are left
     /// out: they open Kore's popups and send the CLI nothing.
     package var commands: [LinkSlash]?
+    /// 0.3.13 (a box, to a client that says which lists it holds): `LinkHash.of(commands)`. The
+    /// list goes once per link; after that, or when the client's hello said it holds it, only this
+    /// comes and `commands` is absent: the client fills it in from the list it keeps by hash.
+    package var commandsHash: String?
     /// The composer's controls, and what the chat offers to get going again (1.2, with full control).
     package var controls: ChatControls?
     package var rescue: ChatRescue?
@@ -992,4 +996,21 @@ package enum ResultCode: String, LenientEnum {
     case elsewhere
     case staleGen = "stale.gen"
     case unknown
+}
+
+extension LinkExtras {
+    /// The CLIs' state as a short hash: the same CLIs, models and usage hash the same.
+    package static func hash(_ clis: [CLIState]) -> String { LinkHash.of(clis) }
+}
+
+/// What a box sends once per link and names by hash after (0.3.13: the CLIs, a chat's "/" list).
+/// Only the box makes them; a client keeps what came under the hash it came with.
+package enum LinkHash {
+    /// SHA-256 of `value`'s sorted-keys JSON, its first 16 bytes in hex.
+    package static func of(_ value: some Encodable) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let bytes = (try? encoder.encode(value)) ?? Data()
+        return SHA256.hash(data: bytes).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
 }

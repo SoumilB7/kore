@@ -8,7 +8,8 @@ struct GroupChip: View {
     let group: TabGroup
     let members: [ChatTab]
     let width: CGFloat
-    /// An open group's chip while the tabs show letters: the dot alone.
+    /// An open group's chip once its name would leave no tab room at letters (`TabStrip.chipNames`):
+    /// the dot alone.
     let dotOnly: Bool
     let height: CGFloat
     let fold: () -> Void

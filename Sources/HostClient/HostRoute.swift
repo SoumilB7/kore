@@ -166,7 +166,7 @@ package final class PathChanges {
     /// Times it fired (tests).
     package private(set) var fired = 0
 
-    package init(wait: Duration = .seconds(1), fire: @escaping @MainActor () -> Void = {
+    package init(wait: Duration = .seconds(3), fire: @escaping @MainActor () -> Void = {
         HostConnection.networkChanged()
         KoreNetSwitch.shared?.phonesLook?()
         KoreNetSwitch.shared?.upgrades?.retryFailed()

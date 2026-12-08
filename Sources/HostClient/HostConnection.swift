@@ -95,6 +95,12 @@ package final class HostConnection {
     @ObservationIgnored package private(set) lazy var accounts = BoxAccounts(connection: self)
     @ObservationIgnored package private(set) var chats: [String: ChatMeta] = [:]
     @ObservationIgnored package private(set) var clis: [CLIState] = []
+    /// 0.3.13: the box's hash of `clis` (`LinkExtras.clisHash`), said at each dial so an unchanged
+    /// list isn't sent again; nil (from an older box, or none yet) and the box sends it whole.
+    @ObservationIgnored package private(set) var clisHash: String?
+    /// 0.3.13: the box's "/" lists by their hash (`ChatMeta.commandsHash`): each comes once per
+    /// link, and a meta naming one gets it from here.
+    @ObservationIgnored package private(set) var commandLists: [String: [LinkSlash]] = [:]
     @ObservationIgnored package private(set) var providers: [ProviderInfo] = []
     /// The welcome's: what the box offers this grant (1.5's "stream" with full control), and the
     /// grant's control.
@@ -183,6 +189,19 @@ package final class HostConnection {
     /// start the backoff again can't keep it trying for ever). Only an event or Try again dials.
     package private(set) var gaveUp = false
     package static let giveUpDials = 16
+    /// After a network change: this many dials, `quickWait` apart at most (about a minute), before
+    /// the backoff's longer waits and parking.
+    package static let quickTriesAfterNetwork = 12
+    package static let quickWait: Duration = .seconds(5)
+    @ObservationIgnored private var quickTries = 0
+    /// The pace (backoff step, quick tries) starts afresh on an event (a network change, the box's
+    /// node online) at most this often: flapping Wi-Fi never keeps a box that's down dialled every 5 s.
+    package static let freshAtMostEvery: Duration = .seconds(120)
+    /// Quick dials (a network change's own, and its quick tries) at most this many per `quickSpan`.
+    package static let quickDialsMax = 24
+    package static let quickSpan: Duration = .seconds(600)
+    @ObservationIgnored private var freshAt: ContinuousClock.Instant?
+    @ObservationIgnored private var quickDials: [ContinuousClock.Instant] = []
     @ObservationIgnored private var failedDials = 0
     @ObservationIgnored private var wantsNet = false
     @ObservationIgnored private var switching = false
@@ -217,6 +236,15 @@ package final class HostConnection {
     @ObservationIgnored package var bulkAlive: Duration = .seconds(20)
     /// How many times an unanswered probe is asked again while bytes move, each wait twice the last.
     package static let bulkAsksMax = 3
+    /// Probes that ask again before the link counts as dead, each wait twice the last: a network
+    /// change's (a roam or a dip). With no window showing the box, `patientAsksMax` more times
+    /// (5 + 10 + 20 s); with one, `patientAsksShown` (5 + 10 s), so a dead link on screen falls
+    /// back to SSH within 20 s even after a network change (the on-screen beat waits while a
+    /// probe is out). The beat itself, a wake, a command or the app coming forward end a dead link
+    /// on their first wait.
+    package static let patientProbes: Set<String> = ["network"]
+    package static let patientAsksMax = 2
+    package static let patientAsksShown = 1
 
     /// A copy with the box moved bytes (its meter): the box is alive. On a slow uplink a copy's
     /// bytes queue ahead of the link's own frames, and a probe's answer comes late; that's no
@@ -325,6 +353,7 @@ package final class HostConnection {
         if let state = self.cache.state() {
             windows = state.windows
             chats = Dictionary(state.chats.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
+            for meta in state.chats { if let hash = meta.commandsHash, let commands = meta.commands { commandLists[hash] = commands } }
             clis = state.clis
             providers = state.providers
             folders = state.folders
@@ -975,7 +1004,8 @@ package final class HostConnection {
         if netFailed, netFailures >= 1 || dead {
             netHeldOff = true
             netRetry?.cancel()
-            let sleep = sleep, after = netRetryAfter
+            // Longer for each KoreNet failure since it last stayed up: 30, 30, 60, 120, 240 s.
+            let sleep = sleep, after = netRetryAfter * (1 << min(max(netFailures - 1, 0), 3))
             netRetry = Task { [weak self] in
                 await sleep(after)
                 guard !Task.isCancelled, let self else { return }
@@ -1040,6 +1070,20 @@ package final class HostConnection {
             return
         }
         if now, failedDials < Self.giveUpDials { return dial() }
+        // Just after a network change (Wi-Fi back, its tailnet node still coming up): tried every
+        // few seconds for about a minute, never parked meanwhile.
+        if quickTries > 0, takeQuickDial() {
+            quickTries -= 1
+            let wait = min(backoff[min(attempts, backoff.count - 1)], Self.quickWait)
+            attempts += 1
+            let sleep = sleep
+            redial = Task { [weak self] in
+                await sleep(wait)
+                guard !Task.isCancelled else { return }
+                self?.dial()
+            }
+            return
+        }
         // Tried at the longest wait a few times: a wake, a network change or the box coming online
         // on the tailnet (`probe`, `peerOnline`) dials it again at once; with none, one dial every
         // `parkedRetry` while something holds the link.
@@ -1100,10 +1144,33 @@ package final class HostConnection {
         }
     }
 
+    /// 0.3.13: the "/" lists a new link starts with, said in its hello: those the chats here
+    /// name (the rest are let go first, so a box never names one this side dropped mid-link).
+    package func listsForHello() -> [String] {
+        let named = Set(chats.values.compactMap(\.commandsHash))
+        commandLists = commandLists.filter { named.contains($0.key) }
+        return commandLists.keys.sorted()
+    }
+
+    /// A meta with its "/" list: the one it brought (kept by its hash), or the one kept here under
+    /// the hash it names.
+    private func resolved(_ meta: ChatMeta) -> ChatMeta {
+        guard let hash = meta.commandsHash else { return meta }
+        var meta = meta
+        if let commands = meta.commands {
+            commandLists[hash] = commands
+        } else if let kept = commandLists[hash] {
+            meta.commands = kept
+        } else {
+            HostLog.note(alias, "link", "a chat's / list isn't here (\(hash))")
+        }
+        return meta
+    }
+
     private func handle(_ message: LinkMessage, raw: Data) {
         switch message {
         case .challenge:
-            transport?.send(HostWire.hello(build: HostLog.build))
+            transport?.send(HostWire.hello(build: HostLog.build, clisHash: clisHash, commandLists: listsForHello()))
         case .welcome(let welcome):
             hostOlder = HostWire.older(welcome)
             hostVersion = welcome.host.koreVersion
@@ -1155,8 +1222,12 @@ package final class HostConnection {
         case .snapshot(_, let windows, let chats, let extras):
             self.windows = windows
             let old = self.chats
-            self.chats = Dictionary(chats.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
-            if let clis = extras?.clis { self.clis = clis }
+            self.chats = Dictionary(chats.map { ($0.id, resolved($0)) }, uniquingKeysWith: { _, b in b })
+            // CLIs left out with the hash this side holds are the ones it has (`clisHash`).
+            if let clis = extras?.clis {
+                self.clis = clis
+                clisHash = extras?.clisHash
+            }
             becameReady()
             // Keep boxes updated: the box hears the setting, and is asked when it's behind and idle.
             if let box = BoxUpdates.Box(self) { BoxUpdates.shared.linkedUp(box) }
@@ -1171,6 +1242,7 @@ package final class HostConnection {
             saveSoon()
         case .delta(_, let windows, let chats, let removed, let extras):
             if let windows { self.windows = windows }
+            if extras?.clis != nil { clisHash = extras?.clisHash }
             if let clis = extras?.clis, clis != self.clis {
                 self.clis = clis
                 // The box's model lists changed: open chats' pickers take them.
@@ -1179,6 +1251,7 @@ package final class HostConnection {
                 }
             }
             for chat in chats ?? [] {
+                let chat = resolved(chat)
                 self.chats[chat.id] = chat
                 followers[chat.id]?.follower?.meta(chat)
             }
@@ -1288,6 +1361,7 @@ package final class HostConnection {
         guard !ready else { return }
         ready = true
         failedDials = 0
+        quickTries = 0
         restartWaits = []
         everyNode = false
         if trying != nil { trying = nil }
@@ -1296,7 +1370,12 @@ package final class HostConnection {
         (linkId, linkUp) = (LogTurns.make(), Date())
         activeRouter?.ready(self)
         if route == .net {
+            // The hold goes; its count stays until the link has stayed up (`stableAfter`): a
+            // KoreNet link that goes quiet at once holds SSH longer each time, not 30 s on repeat
+            // (2026-12-08: SSH → KoreNet → no answer → SSH, 3–4 times after each network change).
+            let failures = netFailures
             clearNetHold()
+            netFailures = failures
             Self.netUps += 1
             netUpAt = Self.netUps
         }
@@ -1339,6 +1418,9 @@ package final class HostConnection {
             await sleep(stable)
             guard let self, !Task.isCancelled, self.ready else { return }
             self.attempts = 0
+            self.quickTries = 0
+            // Up on KoreNet a while: the route works, its failures before count for nothing.
+            if self.route == .net { self.netFailures = 0 }
         }
         if boxMinor >= 12, control == .full { pullUsage() }
         if caps.contains(DevicesWire.mergeCap) { Self.devicesCatchUp?(self) }
@@ -1478,9 +1560,13 @@ package final class HostConnection {
         if transport == nil {
             // Held by keepers only, it waits for a window or a need, not the tailnet.
             guard wanted else { return }
+            // Within the quick dials' cap: a node that keeps coming and going never dials it every
+            // few seconds; past it, the backoff and parking go on.
+            guard takeQuickDial() else { return }
             redial?.cancel()
             redial = nil
-            attempts = 0
+            if startAfresh() { attempts = 0 }
+            failedDials = 0
             dial()
         } else if case .ssh? = route, ready {
             preferNet()
@@ -1501,7 +1587,7 @@ package final class HostConnection {
     /// comes back within `probeWait`.
     package func probe(_ why: String) { probe(why, wait: probeWait) }
 
-    private func probe(_ why: String, wait: Duration) {
+    private func probe(_ why: String, wait: Duration, asked: Int = 0) {
         guard users > 0 else { return }
         guard let transport else {
             if redial != nil || parked {
@@ -1529,6 +1615,13 @@ package final class HostConnection {
                 self.bulkAsks += 1
                 HostLog.note(self.alias, "probe late", "bytes moving · asked again")
                 return self.probe(why, wait: wait * 2)
+            }
+            // A network change: a Wi-Fi roam or a dip in bandwidth holds an
+            // answer up for seconds while the session lives (2026-12-08: links dropped on
+            // `reason=network` the box never cut). Asked again, each wait twice the last.
+            if Self.patientProbes.contains(why), asked < (self.shownBy.isEmpty ? Self.patientAsksMax : Self.patientAsksShown) {
+                HostLog.note(self.alias, "probe late", "\(why) · asked again")
+                return self.probe(why, wait: wait * 2, asked: asked + 1)
             }
             HostLog.note(self.alias, "probe unanswered", why)
             // Quiet on the tailnet (cut, or the node it's on gone while its control server still
@@ -1576,13 +1669,45 @@ package final class HostConnection {
         for connection in open.values { connection.probe(why) }
     }
 
-    /// The Mac's network changed (`NWPathMonitor`): links waiting to dial again dial now; links
-    /// up are checked.
+    /// The Mac's network changed (`NWPathMonitor`): links waiting to dial again dial now, their
+    /// trying from the start (failures on the network before count for nothing: Wi-Fi back after
+    /// a flapping IPv6-only spell bought one dial, then 120 s parked, 2026-12-08); links up are
+    /// checked.
     package static func networkChanged() {
-        for connection in open.values {
-            if connection.transport == nil { connection.attempts = 0 }
-            connection.probe("network")
+        for connection in open.values { connection.networkChanged() }
+    }
+
+    /// This link's part of a network change (`networkChanged()`). Its pace (the backoff's step, the
+    /// quick tries) starts afresh at most once per `freshAtMostEvery`, and a link that's down dials
+    /// at once only within the quick dials' cap: past it, the backoff and parking go on (Edge
+    /// Cases 0.3.13b). Its failed dials count afresh at each change: dials that failed while the
+    /// network was changing never park the dial that comes when it settles.
+    package func networkChanged() {
+        let fresh = startAfresh()
+        if transport == nil {
+            failedDials = 0
+            if fresh { attempts = 0 }
         }
+        if fresh { quickTries = Self.quickTriesAfterNetwork }
+        if transport == nil, users > 0, redial != nil || parked, !takeQuickDial() { return }
+        probe("network")
+    }
+
+    /// Whether an event may start the counters afresh now (and, if so, it does from now).
+    private func startAfresh() -> Bool {
+        let now = ContinuousClock.now
+        if let freshAt, now - freshAt < Self.freshAtMostEvery { return false }
+        freshAt = now
+        return true
+    }
+
+    /// Takes one of the quick dials, when the cap allows.
+    private func takeQuickDial() -> Bool {
+        let now = ContinuousClock.now
+        quickDials.removeAll { now - $0 >= Self.quickSpan }
+        guard quickDials.count < Self.quickDialsMax else { return false }
+        quickDials.append(now)
+        return true
     }
 
     /// While commands wait for answers: one that waited `unansweredAfter` probes the link. No

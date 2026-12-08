@@ -29,6 +29,8 @@ sealed class NetControl {
         val ticket: ByteArray? = null,
         val enroll: Enroll? = null,
         val v: Int = VERSION,
+        /** 0.3.13: the "/" lists this phone holds by hash (a box sends each once, then names it). Null: says nothing. */
+        val commandLists: List<String>? = null,
     ) : NetControl()
 
     /** Who this phone is, for a server without its record (the Mac's Add device window). */
@@ -74,6 +76,7 @@ sealed class NetControl {
                         e.model?.let { put("model", p(it)) }; e.kind?.let { put("kind", p(it)) }; e.raiseKey?.let { put("raiseKey", p(b64(it))) }
                     }))
                 }
+                commandLists?.let { put("commandLists", JsonArray(it.map(::JsonPrimitive))) }
             }
             is Welcome -> buildMap {
                 put("t", p("welcome")); put("v", p(v)); put("sig", p(b64(sig))); put("credit", p(credit)); put("ticket", p(b64(ticket)))
@@ -132,6 +135,7 @@ sealed class NetControl {
                             es("raiseKey")?.let { Base64.getDecoder().decode(it) })
                     },
                     i("v"),
+                    (o["commandLists"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                 )
                 "welcome" -> Welcome(
                     sig = bytes("sig"), credit = l("credit"), ticket = bytes("ticket"),

@@ -67,12 +67,12 @@ final class Client {
             ended: { [weak self] in self?.ended = true })
     }
 
-    func hello(grant: Grant?, secret: String? = nil) {
+    func hello(grant: Grant?, secret: String? = nil, clisHash: String? = nil, commandLists: [String]? = nil) {
         guard case .challenge(let nonce)? = got.first else { return }
         let key = Data(base64Encoded: secret ?? grant?.secret ?? "") ?? Data()
         socket.send(
             .hello(
-                proto: LinkProto.version, client: .init(name: "test", build: "1"), proof: LinkProof.proof(secret: key, nonce: nonce),
+                proto: LinkProto.version, client: .init(name: "test", build: "1", clisHash: clisHash, commandLists: commandLists), proof: LinkProof.proof(secret: key, nonce: nonce),
                 grant: grant?.name))
     }
 }
