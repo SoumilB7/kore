@@ -150,6 +150,13 @@ package final class Chat: Identifiable {
     /// The user said Always allow in this chat since Kore opened it: the CLI keeps a rule Arsenal
     /// can't see, so a chat without one doesn't drive it (`noFreer(than:)`).
     @ObservationIgnored package var alwaysAllowed = false
+    /// Where this chat's reports go and how its senders are found again, when not Kore's agent
+    /// channel's (`arsenalReportSend`, `arsenalChat`): a box sets them on its own chats, so its
+    /// chats' helpers report to them there.
+    @ObservationIgnored package var reportHandoff: ((_ to: UUID, _ from: Chat, _ report: MessageSender) -> Void)?
+    @ObservationIgnored package var senderLookup: ((_ key: String) -> Chat?)?
+    /// A sender by its key: the box's own lookup, else the channel's.
+    func senderChat(_ key: String) -> Chat? { senderLookup.map { $0(key) } ?? Self.arsenalChat?(key) }
     /// The chat whose message this one took last, told once its work on it ends (`arsenalReportDone`):
     /// nil after a message from the owner, or from a chat that asked for no report.
     /// Its key is kept in the chat's record (`ArsenalRecord.reportTo`) too, for after a relaunch.
@@ -527,7 +534,7 @@ package final class Chat: Identifiable {
         }
         controls.apply(event)
         // Whatever its history ended in: the owner's to raise.
-        if case .replayed = event { controls.mode = provider.held(controls.mode, under: modeCeiling) }
+        if case .replayed = event { controls.mode = provider.held(controls.mode, under: modeCeiling, most: modeMost) }
         arsenalFollowMode()
         noteAgentModeChange(event)
         dropUnofferedMode(event)
@@ -729,6 +736,7 @@ package final class Chat: Identifiable {
                 folder: folder, resume: resume, mode: controls.mode, planMode: controls.planMode,
                 model: launchModel, effort: launchEffort, fork: fork, forkTitle: fork == nil ? nil : status.name)
             options.modeCeiling = modeCeiling
+            options.modeMost = modeMost
             options.guardFiles = isHelper
             options.fastMode = launchFastMode
             options.environment = launchEnvironment
@@ -2312,6 +2320,15 @@ package final class Chat: Identifiable {
         backend?.setModeCeiling(level)
     }
 
+    /// The freest mode it carries on in without its owner, exactly (`BackendOptions.modeMost`);
+    /// nil: only its ceiling. A box sets it on a chat another chat's agent opened.
+    @ObservationIgnored package private(set) var modeMost: String?
+
+    package func setModeMost(_ id: String?) {
+        modeMost = id
+        backend?.setModeMost(id)
+    }
+
     /// The owner picked `id` (here, or a phone's fingerprint): a ceiling below it comes up to it.
     /// The ceiling before, to put back if the CLI doesn't take it.
     package func raiseCeiling(to id: String) -> Int? {
@@ -2322,8 +2339,10 @@ package final class Chat: Identifiable {
 
     /// `raises`: the owner's own pick, which lifts a ceiling below it; any other stays under it.
     package func setMode(_ picked: String, remember: Bool = true, raises: Bool = true) {
-        let id = raises ? picked : provider.held(picked, under: modeCeiling)
+        let id = raises ? picked : provider.held(picked, under: modeCeiling, most: modeMost)
         let ceiling = raises ? raiseCeiling(to: id) : modeCeiling
+        // The owner's own pick: what an opener allowed is theirs to lift.
+        if raises, let most = modeMost, provider.held(id, under: nil, most: most) != id { setModeMost(nil) }
         controls.changedBy = nil
         settingsChangedAt = Date()
         if modeInEffect == nil { modeInEffect = controls.mode }
@@ -2518,7 +2537,10 @@ package final class Chat: Identifiable {
         if approval.held != nil { return answerHeld(approval, allow: !Self.denies(decision), by: nil) }
         // Allow dim with a reason (a call Auto never runs): nothing, and the card stays.
         if approval.allowNote != nil, !Self.denies(decision) { return }
-        if case .allowAlways = decision { alwaysAllowed = true }
+        if case .allowAlways = decision {
+            alwaysAllowed = true
+            services.alwaysKept(self)
+        }
         // The owner's (a phone's is refused before here): it raises as a pick does.
         if case .approvePlan(autoAcceptEdits: true) = decision { _ = raiseCeiling(to: "acceptEdits") }
         approvals.remove(approval.id)

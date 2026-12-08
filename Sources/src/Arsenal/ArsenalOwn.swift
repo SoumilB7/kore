@@ -41,7 +41,7 @@ extension Chat {
     /// read outside the folder), the start Arsenal gives a Codex chat it opens; Codex's Ask for
     /// approval, which runs commands in the workspace without asking; approving by itself;
     /// everything. Codex's modes sit on rungs of their own, so none is a step down to a freer one.
-    package static func modeLevel(_ id: String) -> Int {
+    nonisolated package static func modeLevel(_ id: String) -> Int {
         switch id {
         case "plan": 0
         case "default", "dontAsk": 1
@@ -54,7 +54,7 @@ extension Chat {
     }
 
     /// Full access (Claude's bypassPermissions, Codex's fullAccess), and any mode Kore doesn't know.
-    package static let top = 6
+    nonisolated package static let top = 6
 
     /// The mode that says what the CLI may do on its own. Codex's Plan switch changes how it works
     /// but restricts nothing (its sandbox and approvals stay the permissions'), so a Codex chat
@@ -106,7 +106,7 @@ extension Chat {
     /// unreviewed Plan ranking as Auto (its permissions allowed on Auto's rails, `PlanAllowRails`),
     /// and Edit automatically not under Auto (it accepts edits Auto would review). Ids as
     /// `arsenalRank` gives them.
-    package static func noFreer(_ id: String, unreviewed: Bool, than other: String, unreviewed otherUnreviewed: Bool) -> Bool {
+    nonisolated package static func noFreer(_ id: String, unreviewed: Bool, than other: String, unreviewed otherUnreviewed: Bool) -> Bool {
         let (id, other) = (ranked(id, unreviewed: unreviewed), ranked(other, unreviewed: otherUnreviewed))
         if modeLevel(other) >= top { return true }
         if id == "acceptEdits", other == "auto" { return false }
@@ -115,7 +115,7 @@ extension Chat {
 
     /// The rung a mode takes: an unreviewed Plan (or a Codex chat's permissions with its Plan
     /// switch and Allow commands in Plan on) is at least Auto's.
-    static func ranked(_ id: String, unreviewed: Bool) -> String {
+    nonisolated static func ranked(_ id: String, unreviewed: Bool) -> String {
         unreviewed && modeLevel(id) < modeLevel("auto") ? "auto" : id
     }
 

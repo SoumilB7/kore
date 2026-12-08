@@ -56,8 +56,11 @@ package enum ChatCommand: Sendable {
     /// 1.9: the draft the box keeps for the chat (its value's `text`).
     case draft
     /// 1.9: the chat's Arsenal tier on the client (`watch`, `own`, `drive`; nil for off), said
-    /// when it changes, so the box's state and other clients show it.
-    case setArsenal(String?)
+    /// when it changes, so the box's state and other clients show it. `until`, with `device`: when
+    /// it ends (ms since 1970; 0.3.13), the box ending it then itself. `rev` (0.3.13): the tier's
+    /// version the client last saw (`ChatMeta.arsenalRev`): a raise from an older one is refused,
+    /// as the box is the tier's one writer; a lowering always goes.
+    case setArsenal(String?, until: Int64? = nil, rev: Int? = nil)
     /// "Allow commands in Plan" for the chat, kept by the box with it: its chat answers each
     /// permission while planning, and every client shows the switch.
     case setPlanAllow(Bool)

@@ -77,15 +77,20 @@ struct Shown: Equatable, CustomStringConvertible {
     var macRows: [MacRow]
     var icon: String
     var sheet: String?
+    /// The Add device window as the Devices popup shows it ("adding", "Pixel 9 joined"): its own
+    /// line there, even when the icon's line says something that ranks above it (a phone waiting
+    /// at a box).
+    var adding: String?
     var phones: [String: (step: String, rows: [String])]
 
     static func == (a: Shown, b: Shown) -> Bool {
-        a.macRows == b.macRows && a.icon == b.icon && a.sheet == b.sheet && a.phones.mapValues { "\($0.step)|\($0.rows)" } == b.phones.mapValues { "\($0.step)|\($0.rows)" }
+        a.macRows == b.macRows && a.icon == b.icon && a.sheet == b.sheet && a.adding == b.adding && a.phones.mapValues { "\($0.step)|\($0.rows)" } == b.phones.mapValues { "\($0.step)|\($0.rows)" }
     }
 
     var description: String {
         var out = ["Mac icon: \(icon)"] + macRows.map { "  Mac row \($0)" }
         if let sheet { out.append("  join sheet: \(sheet)") }
+        if let adding { out.append("  add device: \(adding)") }
         for (name, phone) in phones.sorted(by: { $0.key < $1.key }) {
             out.append("  \(name): \(phone.step)")
             out += phone.rows.map { "    \($0)" }
@@ -312,7 +317,9 @@ final class World {
         var phonesShown: [String: (step: String, rows: [String])] = [:]
         for p in phones { phonesShown[p.label] = (p.step.description, p.rows.map(\.description)) }
         let sheet = Devices.shared.joining.map { "\($0.ending) \($0.rows.map(\.title))" }
-        return Shown(macRows: macRows(), icon: icon, sheet: sheet, phones: phonesShown)
+        let picture = Devices.shared.picture()
+        let adding = picture.addUntil.flatMap { now < $0 ? (picture.joined.map(DevicesWords.joined) ?? "adding") : nil }
+        return Shown(macRows: macRows(), icon: icon, sheet: sheet, adding: adding, phones: phonesShown)
     }
 
     // MARK: Invariants

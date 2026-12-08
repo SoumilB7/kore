@@ -82,7 +82,7 @@ final class PairedBox {
     func hold() {
         guard held == nil else { return }
         let connection = BoxBinding.connection(alias)
-        connection.retain()
+        connection.retain(.window)
         held = connection
         refresh()
     }
@@ -90,7 +90,7 @@ final class PairedBox {
     func letGo() {
         guard let connection = held else { return }
         held = nil
-        connection.release()
+        connection.release(.window)
         refresh()
     }
 

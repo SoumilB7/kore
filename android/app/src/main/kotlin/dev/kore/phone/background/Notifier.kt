@@ -137,10 +137,44 @@ class Notifier(private val context: Context, private val node: String = "", priv
         runCatching { manager.notify(id(chatId), note) }
     }
 
+    /** Service cards notified, by ask id. */
+    private val services = mutableSetOf<String>()
+
+    /**
+     * A service on this device asks for the owner's Allow: off screen, one notification per ask
+     * (the card itself shows when Kore opens); each goes once it's answered or over.
+     */
+    @Synchronized fun services(asks: List<dev.kore.link.trust.ServiceWire.Ask>, onScreen: Boolean) {
+        val ids = asks.map { it.id }.toSet()
+        (services - ids).forEach { manager.cancel(serviceId(it)) }
+        services.retainAll(ids)
+        if (onScreen) return
+        for (ask in asks) {
+            if (!services.add(ask.id)) continue
+            val card = dev.kore.link.trust.ServiceWire.card(ask)
+            val tap = PendingIntent.getActivity(context, serviceId(ask.id), Intent(context, HomeActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val note = Notification.Builder(context, NEEDS)
+                .setSmallIcon(R.drawable.ic_notify).setColor(ACCENT)
+                .setContentTitle(card.title)
+                .setContentText("On ${ask.machineName.ifBlank { nodeName() ?: "your device" }} · open Kore to Allow or Deny")
+                .setContentIntent(tap)
+                .setAutoCancel(true)
+                .setLocalOnly(true)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(Notification.Builder(context, NEEDS).setSmallIcon(R.drawable.ic_notify).setColor(ACCENT).setContentTitle("Kore").setContentText(SERVICE_PUBLIC).build())
+                .build()
+            runCatching { manager.notify(serviceId(ask.id), note) }
+        }
+    }
+
+    private fun serviceId(id: String) = 1000 + ("$node/service/$id".hashCode() and 0x7fffff)
+
     /** Everything this link raised: the link ended. */
     @Synchronized fun clearAll() {
         open.values.map { it.chatId }.toSet().forEach { manager.cancel(id(it)) }
         open.clear()
+        services.forEach { manager.cancel(serviceId(it)) }
+        services.clear()
     }
 
     private fun id(chatId: String) = 1000 + ("$node/$chatId".hashCode() and 0x7fffff)
@@ -161,6 +195,8 @@ class Notifier(private val context: Context, private val node: String = "", priv
         /** The fold's title. */
         fun folded(n: Int) = "$n chats need you"
 
+        /** A service's notification on the lock screen: nothing of what it asks. */
+        const val SERVICE_PUBLIC = "A service asks to be allowed"
         private const val GROUP = "kore"
         const val NEEDS = "needs-you"
         const val FAILED = "failed"

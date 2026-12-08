@@ -126,7 +126,8 @@ struct HostArsenalTests {
         let sent = await ask("kore_send", me, socket: socket, ["chat": short, "text": "hello"])
         #expect(sent.ok && Self.data(sent.text)["message"] as? String == "Sent.", "\(sent.text)")
         try await until { target.running }
-        #expect(target.chat?.transcriptView.entries.contains { $0.kind == .notice && $0.text.contains("Arsenal · sent by “Box lead” · \(AgentRefs.short(hc.id))") } == true)
+        // Its sender, kept by the chat that took it (the tag its row shows), and its report-to (F6).
+        #expect(target.chat?.arsenalRecord.messages.last?.sender.name == "Box lead" && target.chat?.arsenalRecord.reportTo == hc.chat?.arsenalSenderKey)
         // A wait holds until the turn ends, and answers with it.
         let backend = try #require(made.all.last)
         async let waited = ask("kore_wait", me, socket: socket, ["chat": short])
@@ -135,8 +136,11 @@ struct HostArsenalTests {
         let done = Self.data(await waited.text)
         #expect(done["state"] as? String == "idle" && done["answer"] as? String == "done hello" && done["timedOut"] as? Bool == false, "\(done)")
 
-        let opened = Self.data(await ask("kore_new_chat", me, socket: socket, ["text": "start"]).text)
-        let newId = try #require(opened["chat"] as? String)
+        let openedText = await ask("kore_new_chat", me, socket: socket, ["text": "start"]).text
+        // The answer, then the report of the message sent before (F6: a box chat hears its work end).
+        let opened = Self.data(String(openedText.components(separatedBy: AgentTools.reportsBreak).first ?? ""))
+        #expect(openedText.contains("Reports: \u{201C}hello\u{201D}"), "\(openedText)")
+        let newId = try #require(opened["chat"] as? String, "\(openedText)")
         #expect(opened["message"] as? String == "Opened a Claude chat. Sent." && rig.host.chat(newId)?.record.folder == rig.folder.path)
         #expect(rig.host.chat(newId)?.arsenal == nil)
         // Its turn would hold the close (the stand-in never ends one): its CLI ends first.
@@ -149,20 +153,32 @@ struct HostArsenalTests {
         let itself = await ask("kore_close", me, socket: socket, ["chat": "."])
         #expect(!itself.ok && itself.text == "A chat never closes itself.")
 
+        // The box's own History and tabs: answered here (`HostArsenalWindowsTests`).
+        // A tab to the front is a screen's: the Mac's, not connected.
+        let noScreen = await ask("kore_show_tab", me, socket: socket, ["chat": short])
+        #expect(!noScreen.ok && noScreen.text == HostDaemon.notConnected, "\(noScreen.text)")
+        let notYet = await ask("kore_fork", me, socket: socket, ["chat": "."])
+        #expect(!notYet.ok && notYet.text == "Nothing to fork yet: it hasn't answered.", "\(notYet.text)")
+        let noPast = await ask("kore_open_chat", me, socket: socket, ["session": "abc123"])
+        #expect(!noPast.ok && noPast.text == "No past chat in \(rig.folder.lastPathComponent) has that id.", "\(noPast.text)")
+
         // What only the Mac has: said cleanly, nothing else tried.
         for (tool, args) in [
-            ("kore_new_chat", ["place": "mac"]), ("kore_show_tab", ["chat": short]), ("kore_fork", ["chat": "."]), ("kore_open_chat", ["session": "abc123"]),
+            ("kore_new_chat", ["place": "mac"]),
             ("kore_ask", ["chat": short, "text": "q"]), ("kore_reply", ["ask": "a1", "text": "x"]), ("kore_fetch", ["path": "mac:/tmp/x"]),
-            ("kore_wait", ["ask": "a1"]), ("kore_read_chat", ["chat": "deadbeef"]),
+            ("kore_wait", ["ask": "a1"]),
         ] as [(String, [String: String])] {
             let said = await ask(tool, me, socket: socket, args)
             #expect(!said.ok && said.text == HostDaemon.notConnected, "\(tool): \(said.text)")
         }
+        // A chat no box chat is: no such chat here, and the Mac wasn't there to look (T17).
+        let unknown = await ask("kore_read_chat", me, socket: socket, ["chat": "deadbeef"])
+        #expect(!unknown.ok && unknown.text.hasPrefix("No chat on \(HostDaemon.boxName) matches"), "\(unknown.text)")
     }
 
     /// With no Mac connected, the box archives its own open chats by the same rules: Window
     /// archives any chat in its box window (the user's too, and itself once its turn ends) and none
-    /// in another, which is Workspace's. A past chat's archive, and putting one back, are the Mac's.
+    /// in another, which is Workspace's. A past chat's, and putting one back: its History's here too.
     @Test func archiveWithTheLinkDownFollowsTheTiers() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
@@ -185,7 +201,7 @@ struct HostArsenalTests {
         let theirs = await ask("kore_archive", me, socket: socket, ["chat": AgentRefs.short(target.id)])
         #expect(theirs.ok && target.record.archived == true, "\(theirs.text)")
         let past = await ask("kore_unarchive", me, socket: socket, ["chat": "abc12345"])
-        #expect(!past.ok && past.text == HostDaemon.notConnected, "\(past.text)")
+        #expect(!past.ok && past.text == "No chat in \(rig.folder.lastPathComponent) has the id \u{201C}abc12345\u{201D}.", "\(past.text)")
 
         // Two helpers it opens (Workspace), then archived at Window.
         rig.host.arsenalSaid("drive", hc)

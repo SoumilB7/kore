@@ -113,13 +113,15 @@ package struct MoveCost: Sendable, Equatable {
 
 extension HostConnection {
     /// A 1.10 command and its `MoveResult`.
-    package func move(_ kind: ControlKind, _ args: ControlArgs) async -> MoveResult {
+    /// `resend`: a drop before the answer sends it again on the next link (the box answers a
+    /// repeat as it answered the first: an adopt's commit).
+    package func move(_ kind: ControlKind, _ args: ControlArgs, resend: Bool = false) async -> MoveResult {
         var size = 0
-        let (result, raw) = await commandRaw { id in
+        let (result, raw) = await commandRaw({ id in
             let data = HostWire.command(id: id, .control(kind, args))
             size = data.count
             return data
-        }
+        }, resend: resend)
         lastMoveBytes = size + (raw?.count ?? 0)
         if let raw, let decoded = try? JSONDecoder().decode(MoveResult.self, from: raw) { return decoded }
         return MoveResult(id: result.id, ok: result.ok, code: result.code, message: result.message)
@@ -147,6 +149,8 @@ package struct ChatMoves {
     package var progress: (@MainActor (_ bytes: Int64, _ total: Int64?) -> Void)?
     /// Stops a running rsync (the bar's Cancel): the move fails before its commit, nothing changes.
     package var stopper: Spawn?
+    /// What a copy waits on, for its row ("Waiting · 2 copies ahead"); nil once it goes.
+    package var noted: (@MainActor (String?) -> Void)?
     /// How often a pull's staged bytes are measured while rsync runs, beside its progress lines.
     package var pollEvery: Duration = .seconds(2)
     /// This Mac's rollback points (a Claude cut its session file doesn't say yet): read for a
@@ -356,7 +360,8 @@ package struct ChatMoves {
         commit.settings = said
         commit.seq = mirrored
         commit.rollbackAt = rollbackPoint(moved.provider, session: moved.session)
-        let adopted = await connection.move(.chatAdopt, commit)
+        // Its files are on the box: a drop now is waited out, the commit sent again once linked.
+        let adopted = await connection.move(.chatAdopt, commit, resend: true)
         cost.linkBytes += connection.lastMoveBytes
         guard adopted.ok, let chatId = adopted.chatId else { return .failure(MoveFailure(adopted.message ?? "\(NodeNames.name(connection.alias)) didn't take it", adopted.code)) }
         store.forget(session: moved.session)
@@ -402,7 +407,20 @@ package struct ChatMoves {
     /// `files` (paths from `from`) to `to`, compressed, with rsync's own delta against what's
     /// there already; what it put on the wire, from `--stats`.
     /// `landing`: measures the bytes at `to` while it runs (a pull's stage on this Mac).
+    /// Over the box's pipes it takes a slot first (`PipeSlots`): a copy past the box's two waits
+    /// its turn, said on its row, and starts by itself.
     func rsync(files: [String], from: String, to: String, landing: (@MainActor () async -> Int64?)? = nil) async -> Copied {
+        guard box.overPipe else { return await rsyncNow(files: files, from: from, to: to, landing: landing) }
+        let (alias, noted) = (box.alias, noted)
+        let waiter = Task { @MainActor in await PipeSlots.shared.take(alias) { noted?(PipeSlots.waitingLine($0)) } }
+        stopper?.whenStopped { waiter.cancel() }
+        guard await waiter.value else { return Copied(ok: false, said: "Cancelled") }
+        defer { PipeSlots.shared.give(alias) }
+        noted?(nil)
+        return await rsyncNow(files: files, from: from, to: to, landing: landing)
+    }
+
+    private func rsyncNow(files: [String], from: String, to: String, landing: (@MainActor () async -> Int64?)? = nil) async -> Copied {
         let list = staging.appendingPathComponent("list-\(UUID().uuidString).txt")
         try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: list.path, contents: Data(files.map { $0 + "\n" }.joined().utf8))
@@ -414,6 +432,7 @@ package struct ChatMoves {
             // Metered (and stoppable): its `--progress` lines read as they come, the bytes told every 250 ms.
             let (spawn, reader, meter, tail) = (stopper ?? Spawn(), RsyncReader(), CarryMeter(), OutputTail())
             let progress = progress
+            let connection = connection
             let ticker = Task { @MainActor in
                 var last: Int64 = -1
                 while !Task.isCancelled {
@@ -422,6 +441,8 @@ package struct ChatMoves {
                     if now != last, !Task.isCancelled {
                         last = now
                         progress?(now, nil)
+                        // Bytes moving: the box is alive, whatever a probe waits for.
+                        connection.bulkMoved()
                     }
                 }
             }

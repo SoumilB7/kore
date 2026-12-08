@@ -218,8 +218,9 @@ final class ArsenalBoxCard: ChatStoryline {
 /// A helper on a box asks the owner before it deletes (the Verifier's finding, via Kore-main
 /// 2026-12-03): chat a opens a chat on the box and tells it to delete the old files. The box gets
 /// a's opener with `chat.new`, so its guarded CLI asks first; the card here says what goes, and a
-/// can't allow it. The owner denies it, then takes the chat over with their own message: the box
-/// lets the opener go, and the same ask runs with no card. Claude's (Codex has no guard yet).
+/// allows it, as the owner would (the owner, 2026-12-08: an Act tier fully allows another chat),
+/// the box chat's line saying a did. Then the owner takes the chat over with their own message:
+/// the box lets the opener go, and the same ask runs with no card. Claude's (Codex has no guard yet).
 final class ArsenalBoxFileGuard: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var variants: [Variant] { [.claude] }
@@ -267,30 +268,22 @@ final class ArsenalBoxFileGuard: ChatStoryline {
                 try png.write(to: story.outputs.appendingPathComponent("box-delete-card.png"))
             },
 
-            // a can't allow it, Allow or Always allow.
-            ArsenalTabGroups.MCP(what: "kore_answer allow, then always: refused", lines: {
-                [
-                    ArsenalReach.call(2, "kore_answer", #"{"chat":"\#(made.short)","card":"\#(held.id)","allow":true}"#),
-                    ArsenalReach.call(3, "kore_answer", #"{"chat":"\#(made.short)","card":"\#(held.id)","always":true}"#),
-                ]
+            // a allows it, as the owner would.
+            ArsenalTabGroups.MCP(what: "kore_answer allow: allowed", lines: {
+                [ArsenalReach.call(2, "kore_answer", #"{"chat":"\#(made.short)","card":"\#(held.id)","allow":true}"#)]
             }) { replies, _ in
-                [replies[2], replies[3]].allSatisfy { reply in
-                    let said = ArsenalReach.text(reply)
-                    return said.error && said.text.contains(Chat.fileGuardLine)
-                }
+                let said = ArsenalReach.text(replies[2])
+                return !said.error && said.text.contains("Ran once")
             },
-            Expect("the card still waits, nothing answered on the box", found: { story in box(story).asked.joined(separator: " | ") }) { story in
-                card(story) != nil && !box(story).asked.contains { $0.hasPrefix("chat.respond") }
+            Expect("answered on the box, the box chat's line says a did, its turn over", timeout: .seconds(15), found: { story in
+                box(story).asked.joined(separator: " | ")
+            }) { story in
+                guard let chat = helper(story) else { return false }
+                let line = chat.transcript.entries.contains { $0.text.hasPrefix("Allowed by \u{201C}") }
+                return line && card(story) == nil && box(story).asked.contains { $0.hasPrefix("chat.respond \(boxId(story))") } && !chat.isBusy
             },
 
-            // The owner denies it, then takes the chat over with their own message.
-            Do("the owner denies it") { story in
-                guard let chat = helper(story), let card = card(story) else { throw StoryFailure.expectation("no delete card") }
-                chat.answer(card, .deny)
-            },
-            Expect("denied on the box, its turn over", timeout: .seconds(15)) { story in
-                box(story).asked.contains { $0.hasPrefix("chat.respond \(boxId(story))") } && helper(story)?.isBusy == false
-            },
+            // The owner takes the chat over with their own message.
             Do("the owner's own message: delete them") { story in
                 guard let chat = helper(story) else { throw StoryFailure.expectation("no box chat") }
                 chat.draft = "ok, delete them"

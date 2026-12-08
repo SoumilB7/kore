@@ -137,7 +137,10 @@ package enum ChatCopyAsk {
         copies.asked = true
         copies.phone = phone
         copies.stopper = stopper
-        if let transfer { copies.progress = { bytes, total in TransferProgress.shared.update(transfer, bytes: bytes, total: total) } }
+        if let transfer {
+            copies.progress = { bytes, total in TransferProgress.shared.update(transfer, bytes: bytes, total: total) }
+            copies.noted = { TransferProgress.shared.note(transfer, $0) }
+        }
         let newTitle = duplicate ? "\(title) (copy)" : title
         let mark = "Copied from “\(title)” · \(source.shown)"
         let made: ChatCopy

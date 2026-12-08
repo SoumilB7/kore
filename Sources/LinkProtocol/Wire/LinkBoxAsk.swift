@@ -8,6 +8,7 @@ package enum BoxAsk: Sendable, Equatable {
     case ptyInput(PtyInput)
     case ptyResize(PtyResize)
     case ptyClose(PtyClose)
+    case ptyList(PtyList)
     case gitStatus(GitStatusAsk)
     case gitUnwatch(GitUnwatch)
     case gitDiff(GitDiffAsk)
@@ -15,7 +16,7 @@ package enum BoxAsk: Sendable, Equatable {
 
     /// The types it reads.
     package static let types: Set<String> = [
-        PtyOpen.type, PtyAttach.type, PtyInput.type, PtyResize.type, PtyClose.type, GitStatusAsk.type, GitUnwatch.type, GitDiffAsk.type,
+        PtyOpen.type, PtyAttach.type, PtyInput.type, PtyResize.type, PtyClose.type, PtyList.type, GitStatusAsk.type, GitUnwatch.type, GitDiffAsk.type,
         GitLineChangesAsk.type,
     ]
 
@@ -28,6 +29,7 @@ package enum BoxAsk: Sendable, Equatable {
         case PtyInput.type: return (try? decoder.decode(PtyInput.self, from: data)).map(BoxAsk.ptyInput)
         case PtyResize.type: return (try? decoder.decode(PtyResize.self, from: data)).map(BoxAsk.ptyResize)
         case PtyClose.type: return (try? decoder.decode(PtyClose.self, from: data)).map(BoxAsk.ptyClose)
+        case PtyList.type: return (try? decoder.decode(PtyList.self, from: data)).map(BoxAsk.ptyList)
         case GitStatusAsk.type: return (try? decoder.decode(GitStatusAsk.self, from: data)).map(BoxAsk.gitStatus)
         case GitUnwatch.type: return (try? decoder.decode(GitUnwatch.self, from: data)).map(BoxAsk.gitUnwatch)
         case GitDiffAsk.type: return (try? decoder.decode(GitDiffAsk.self, from: data)).map(BoxAsk.gitDiff)
@@ -39,7 +41,7 @@ package enum BoxAsk: Sendable, Equatable {
     /// A terminal's (`pty.*`): a shell on the box.
     package var isPty: Bool {
         switch self {
-        case .ptyOpen, .ptyAttach, .ptyInput, .ptyResize, .ptyClose: true
+        case .ptyOpen, .ptyAttach, .ptyInput, .ptyResize, .ptyClose, .ptyList: true
         case .gitStatus, .gitDiff, .gitLineChanges, .gitUnwatch: false
         }
     }
@@ -49,6 +51,7 @@ package enum BoxAsk: Sendable, Equatable {
         switch self {
         case .ptyOpen(let ask): ask.id
         case .ptyAttach(let ask): ask.id
+        case .ptyList(let ask): ask.id
         case .gitStatus(let ask): ask.id
         case .gitDiff(let ask): ask.id
         case .gitLineChanges(let ask): ask.id
@@ -90,6 +93,8 @@ extension LinkPolicy {
             return .allow
         case .ptyClose(let close):
             return plainID(close.ptyId) ? .allow : .deny(.invalid, "Name the terminal.")
+        case .ptyList:
+            return .allow
         case .gitStatus(let ask):
             return LinkFiles.plainPath(ask.root) ? .allow : .deny(.invalid, "An absolute folder.")
         case .gitUnwatch(let ask):

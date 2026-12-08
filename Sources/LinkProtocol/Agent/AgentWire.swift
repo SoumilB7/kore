@@ -151,6 +151,10 @@ package struct AgentIn: Decodable, Sendable {
     package var proto: Int?
     package var client: String?
     package var pass: String?
+    /// A service's hello (`kore send --as`): its grant's name, its pass in `pass`.
+    package var service: String?
+    /// `kore allow <name> --service …`: the request, answered once the owner has on the card.
+    package var allow: ServiceRequest?
     package var id: String?
     package var cmd: String?
     package var args: AgentArgs?
@@ -185,9 +189,9 @@ package struct AgentArgs: Codable, Sendable, Equatable {
     package var card: String?
     package var answers: [String]?
     package var deny: Bool?
-    /// `cards.answer`: a permission card allowed once (a caller at Auto or above).
+    /// `cards.answer`: a card allowed once, or its plan approved (any Act tier, in reach).
     package var allow: Bool?
-    /// `cards.answer`: Always allow on an Auto-asks card (a caller at Auto or above, Workspace).
+    /// `cards.answer`: Always allow, where the card offers it (any Act tier, in reach).
     package var always: Bool?
     /// `chat.fork`: the user message to fork from (its row id, or its text or a part only it
     /// has); none forks at the end. `chat.wait`: seconds to wait, 300 at most.
@@ -583,14 +587,23 @@ package struct AgentWindow: Encodable, Sendable, Equatable {
     }
 
     package var name: String
+    /// Its folder ("~/Code/OnFinance"; a box window's "mybox:~/app").
+    package var folder: String?
+    /// Minimised to the Dock: still open, its chats too.
+    package var minimised: Bool?
     package var selected: String?
     package var tabs: [String]
     package var groups: [Group]?
     package var other: [String: String]?
     package var here: Bool?
 
-    package init(name: String, selected: String?, tabs: [String], groups: [Group]?, other: [String: String]?, here: Bool?) {
+    package init(
+        name: String, folder: String? = nil, minimised: Bool? = nil, selected: String?, tabs: [String], groups: [Group]?, other: [String: String]?,
+        here: Bool?
+    ) {
         self.name = name
+        self.folder = folder
+        self.minimised = minimised
         self.selected = selected
         self.tabs = tabs
         self.groups = groups

@@ -139,14 +139,15 @@ class HomeActivity : Activity() {
         // Only a device that's up (or just reconnecting) still has chats waiting; a removed or denied
         // Mac's last snapshot says nothing about now.
         val waiting = nodes.filter { (_, s, _) -> s == NodeMachine.State.Up || s == NodeMachine.State.Connecting }
-            .flatMap { (n, _, snap) -> snap?.objs("chats").orEmpty().filter { it.str("state") == "needsYou" }.map { n to it } }
+            .flatMap { (n, _, snap) -> snap?.let(DeviceList::own)?.objs("chats").orEmpty().filter { it.str("state") == "needsYou" }.map { n to it } }
         val cue = waiting.firstOrNull()?.let { (n, chat) -> Cue(waiting.size, chat.str("title") ?: "a chat", n.id.toString(), n.name, chat.str("id")) }
         // Devices holding a login also held on another device, as each Mac says (link 1.14).
         val doubled = nodes.flatMap { (_, _, snap) -> snap?.obj("mac")?.strs("alsoOn").orEmpty() }.map { it.lowercase() }.toSet()
         val devices = nodes.map { (n, state, snap) ->
             val s = shownState(state, kore.mesh.networkOn)
             val up = s == NodeMachine.State.Up
-            val chats = snap?.objs("chats").orEmpty()
+            // Its own: a box's chats a Mac sent are counted under the box.
+            val chats = snap?.let(DeviceList::own)?.objs("chats").orEmpty()
             val running = chats.count { it.str("state") == "working" }
             val mac = kore.mesh.macFor(n)
             val trouble = troubleWords(s, n.device.value.kind == NodeKind.MAC, n.name, mac)

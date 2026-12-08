@@ -270,7 +270,7 @@ final class PeerLink: @unchecked Sendable {
         while caps == nil, Date() < until {
             guard case .established = opened.state else { return nil }
             for message in opened.pump() { take(message.payload) }
-            if caps == nil { _ = Sockets.wait(opened.descriptor, write: opened.wantsWrite, timeoutMs: 100) }
+            if caps == nil { _ = Sockets.wait(opened.descriptor, write: opened.canWrite, timeoutMs: 100) }
         }
         session = opened
         return opened
@@ -291,7 +291,7 @@ final class PeerLink: @unchecked Sendable {
                 }
             }
             guard case .established = session.state else { return drop() }
-            _ = Sockets.wait(session.descriptor, write: session.wantsWrite, timeoutMs: 250)
+            _ = Sockets.wait(session.descriptor, write: session.canWrite, timeoutMs: 250)
         }
         return drop()
     }
@@ -343,7 +343,7 @@ final class PeerLink: @unchecked Sendable {
         while true {
             early += session.pump().map(\.payload)
             guard case .handshaking = session.state else { return session.state }
-            _ = Sockets.wait(session.descriptor, write: session.wantsWrite, timeoutMs: 250)
+            _ = Sockets.wait(session.descriptor, write: session.canWrite, timeoutMs: 250)
         }
     }
 }

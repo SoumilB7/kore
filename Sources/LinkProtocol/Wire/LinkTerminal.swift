@@ -88,6 +88,41 @@ package struct PtyClose: Codable, Sendable, Equatable {
     package init(ptyId: String) { self.ptyId = ptyId }
 }
 
+/// Client to box (cap `ptyList`): this grant's shells no link shows now (left by a Mac that quit
+/// or started again), to attach to again. Answered with a `PtyListed`.
+package struct PtyList: Codable, Sendable, Equatable {
+    package static let type = "pty.list"
+    package var t = PtyList.type
+    package var id: String
+
+    package init(id: String) { self.id = id }
+}
+
+/// Box to client: `pty.list`'s answer, oldest first.
+package struct PtyListed: Codable, Sendable, Equatable {
+    package struct Entry: Codable, Sendable, Equatable {
+        package var ptyId: String
+        package var cwd: String
+        package var shell: String
+        /// Since when no link shows it, milliseconds since 1970.
+        package var left: Int64
+
+        package init(ptyId: String, cwd: String, shell: String, left: Int64) {
+            (self.ptyId, self.cwd, self.shell, self.left) = (ptyId, cwd, shell, left)
+        }
+    }
+
+    package var t = "result"
+    package var id: String
+    package var ok = true
+    package var ptys: [Entry]
+
+    package init(id: String, ptys: [Entry]) {
+        self.id = id
+        self.ptys = ptys
+    }
+}
+
 /// Box to client: `pty.open`'s or `pty.attach`'s answer. `shell`: its name ("bash"); `exited`:
 /// the shell already ended with this code (attach); `gone`: the box has no such pty.
 package struct PtyResult: Codable, Sendable, Equatable {
@@ -181,6 +216,9 @@ package enum PtyWire {
     package static let inputMax = 64 * 1024
     /// A shell with no client this long is hung up.
     package static let detachedLife: TimeInterval = 24 * 60 * 60
+    /// The box lists its shells no link shows (`pty.list`), and keeps them when a client says
+    /// goodbye (Kore quitting): they wait for the next.
+    package static let listCap = "ptyList"
     /// The largest window either way.
     package static let sizeMax = 4000
 

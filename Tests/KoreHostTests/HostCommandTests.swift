@@ -79,7 +79,9 @@ extension HostToolTests {
         client.send(BoxToolResult(id: call.id, ok: true, text: #"{"chat":"c2","message":"Opened a Codex chat. Sent.","short":"c2"}"#))
         #expect(await opened == 0)
 
-        // Above the tier: refused, exit 5 as on the Mac.
+        // Above the tier: refused, exit 5 as on the Mac. (A name no box chat has is the Mac's
+        // only for a Device caller: below it, the box's History answers.)
+        rig.host.arsenalSaid("device", until: Int64((Date().timeIntervalSince1970 + 3600) * 1000), hc)
         async let refused = kore(["send", "c2", "go"], env)
         try await until { calls(client).count == 2 }
         #expect(calls(client)[1].tool == "kore_send")

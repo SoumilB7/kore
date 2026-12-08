@@ -99,10 +99,10 @@ extension AgentChannelTests.ArsenalParityTests {
         #expect(chat(three)?.opener == nil && chat(four)?.opener == nil)
     }
 
-    /// A caller in a group: its tabs open after the group, not inside it; from a box chat, in the
-    /// box's window beside it.
+    /// A caller in a group: its tabs open after the group, not inside it. (A box chat's own new
+    /// chat is the box's, never this Mac's to place: `MacBoxFixesTests`, T20.)
     @Test(arguments: clis)
-    func aCallerInAGroupOpensAfterItAndABoxChatBesideItself(_ cli: String) async throws {
+    func aCallerInAGroupOpensAfterIt(_ cli: String) async throws {
         let rig = try remindRig(cli)
         defer { finishRemind(rig) }
         rig.open(.drive)
@@ -111,12 +111,6 @@ extension AgentChannelTests.ArsenalParityTests {
         turn(rig.macCaller, "t1")
         let one = opened(await call(rig, mac: true, "kore_new_chat", ["silent": true]))
         #expect(strip(rig.mac) == "[\(rig.mac.arsenalGroupName(rig.mac.tabGroups.group(group)!)): \(a) \(t)] \(one)")
-
-        turn(rig.boxCaller, "b1")
-        let said = await call(rig, mac: false, "kore_new_chat", ["silent": true])
-        let boxed = opened(said)
-        #expect(strip(rig.box) == "\(short(rig.boxCaller)) \(boxed) \(short(rig.boxTarget))", "\(said)")
-        #expect(chat(boxed)?.opener == ArsenalOpener(by: "bc1", turn: "b1"))
     }
 
     /// A rollback past the turn that opened them: those tabs stop reporting back and are no longer

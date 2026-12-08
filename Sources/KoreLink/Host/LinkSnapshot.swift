@@ -37,6 +37,21 @@ enum LinkSnapshot {
     /// The folder windows open now, once each, in the order they opened (`Workspace.openWindows`).
     static func workspaces() -> [Workspace] { Workspace.openWindows() }
 
+    /// This Mac's own windows, the ones a phone lists under it. A box's folder window open here is
+    /// the box's: the phone lists it under that box, from the box's own link, never again under
+    /// this Mac (owner, 2026-12-06: mybox's ~/Onfinance showed as a Mac window, its chats in the
+    /// Mac's "All").
+    static func ownWorkspaces() -> [Workspace] { workspaces().filter { $0.boxFolder == nil } }
+
+    /// The chats of this Mac's own windows by their wire id.
+    static func ownChatsByID() -> [String: Chat] {
+        var out: [String: Chat] = [:]
+        for workspace in ownWorkspaces() {
+            for chat in chats(workspace) { out[chat.id.uuidString] = chat }
+        }
+        return out
+    }
+
     static func windowID(_ workspace: Workspace) -> String { StableID.of(workspace.folder.path, prefix: "w_") }
 
     static func window(_ workspace: Workspace) -> LinkWindow { window(workspace, full: false) }

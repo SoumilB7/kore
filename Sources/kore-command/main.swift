@@ -17,6 +17,9 @@ let usage = """
            kore logs [--since 10m] [--chat X] [--turn T] [--level warn] [-f] [--json] [log…]
                                  Kore's own logs, read from their files (Kore needn't run);
                                  the last hour unless --since says (--all: everything)
+           kore send --as <service> <chat id> "message" [--now] [--folder F]
+                                 a service's message (kore allow <service> --service)
+           \(ServiceCommands.usage("kore").replacingOccurrences(of: "\n", with: "\n           "))
            kore mcp              the same reads as an MCP server, on stdio
            kore help             show this
 
@@ -36,6 +39,21 @@ case "hook" where arguments.dropFirst().first == "pretool":
     exit(KoreAskList.runHook(Array(arguments.dropFirst(2))))
 case "mcp":
     exit(MCPServer.run())
+case "allow" where arguments.contains("--service"):
+    // A service on this Mac: a program that sends messages into chats, with its own pass, once
+    // you Allow it on Kore's card.
+    exit(ServiceCommands.allow(Array(arguments.dropFirst()), inChat: AgentClient.inChat, sendWith: "kore", ask: AgentClient.allowService))
+case "revoke" where arguments.count == 2:
+    exit(ServiceCommands.revoke(arguments[1], AgentClient.services, inChat: AgentClient.inChat))
+case "grants":
+    for line in ServiceCommands.lines(AgentClient.services) { print(line) }
+case "send" where arguments.contains("--as"):
+    // A service's message: its pass, no chat (`kore allow <name> --service`).
+    guard let at = arguments.firstIndex(of: "--as"), at + 1 < arguments.count else { exit(Reads.fail("--as names the service", code: 2)) }
+    let name = arguments[at + 1]
+    var rest = Array(arguments.dropFirst())
+    rest.removeSubrange((at - 1)...at)
+    exit(Reads.run("send", rest, unreachable: AgentClient.serviceUnreachableLine) { () throws(AgentFailure) in try AgentClient(service: name) })
 case "pipe":
     // rsync's remote shell for a copy to or from a box over KoreNet: Kore hands it the pipe.
     exit(PipeClient.run(Array(arguments.dropFirst())))

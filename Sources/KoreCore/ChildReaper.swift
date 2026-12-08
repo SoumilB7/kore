@@ -53,8 +53,10 @@ package final class ChildReaper: @unchecked Sendable {
     private func start() {
         let process = Process()
         let pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", Self.script(milliseconds: Int(grace / .milliseconds(1)))]
+        // Through the trampoline: its signals at their defaults, so a stop ends it.
+        let started = Disclaim.wrap("/bin/sh", ["-c", Self.script(milliseconds: Int(grace / .milliseconds(1)))])
+        process.executableURL = URL(fileURLWithPath: started.executable)
+        process.arguments = started.arguments
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         process.standardInput = pipe
         process.standardOutput = FileHandle.nullDevice

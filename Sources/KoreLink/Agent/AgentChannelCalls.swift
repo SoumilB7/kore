@@ -53,6 +53,10 @@ extension AgentChannel {
             fail(client, id, .invalid, "Say the question, \(Self.textMax / 1024) KiB at most.")
             return nil
         }
+        if MessageSender.serviceLed(question) {
+            fail(client, id, .refused, Chat.serviceLedRefusal.message)
+            return nil
+        }
         let target: Chat
         switch byID(args.chat, client) {
         case .failure(let why):
@@ -71,6 +75,7 @@ extension AgentChannel {
             fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return targetId
         }
+        guard onDevice(target, of: asker, client, id) else { return targetId }
         guard target.noFreer(than: asker) else {
             let always = target.alwaysAllowed && !asker.alwaysAllowed
             refuseLine(asker, client, id, "asked", always ? "\(name) was told Always allow and this chat wasn't" : "\(name)'s mode lets it do more on its own than this chat's")
@@ -119,7 +124,6 @@ extension AgentChannel {
         guard let path = args.path, !path.isEmpty else {
             if let done = shared.answer(askId, text: text, file: nil) {
                 shared.answered(done)
-                AgentReads.chatsByID()[ask.asker]?.arsenalReportTo = replier.id
             }
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: ask.asker, message: "Answered “\(ask.askerName)”.")))
             return ask.asker
@@ -128,6 +132,9 @@ extension AgentChannel {
             refuseLine(replier, client, id, "answered", "\(ask.askerName) is closed")
             return ask.asker
         }
+        // The answer's text goes back whatever the device (the asker had Device to ask); a file
+        // to another device needs the replier at Device too.
+        guard onDevice(asker, of: replier, client, id) else { return ask.asker }
         if let why = shared.fetchRefusal(replier.id.uuidString) {
             refuseLine(replier, client, id, "answered", why)
             return ask.asker
@@ -157,7 +164,6 @@ extension AgentChannel {
                     return self.refuseLine(replier, client, id, "answered", shared.replyRefusal(askId, from: replier.id.uuidString) ?? "that ask ended")
                 }
                 shared.answered(done, file: .init(name: landed.name, where: ArsenalFetch.inbox + "/" + landed.name))
-                AgentReads.chatsByID()[ask.asker]?.arsenalReportTo = replier.id
                 self.send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: ask.asker, message: "Answered “\(ask.askerName)”, with \(landed.name).")))
             }
         }
@@ -231,6 +237,7 @@ extension AgentChannel {
             case .expired: "expired"
             case .gone: "gone"
             case .cancelled: "cancelled"
+            case .withdrawn: "withdrawn"
             case nil: "waiting"
             }
             self.send(client, AgentResult(id: id, ok: true, data: AgentAskWaited(ask: ask.id, state: state, answer: ask.answer, file: ask.file, timedOut: timedOut)))

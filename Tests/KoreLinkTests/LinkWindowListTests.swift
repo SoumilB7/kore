@@ -65,6 +65,35 @@ struct LinkWindowListTests {
         }
     }
 
+    /// A device's page on the phone lists that device's own windows and chats (owner,
+    /// 2026-12-06): mybox's ~/Onfinance, open here as a box window, showed under the Mac beside
+    /// the Mac's own OnFinance, its chats in the Mac's "All". It's listed under mybox, from the
+    /// box's own link; the Mac sends neither the window nor its chats.
+    @Test func aBoxWindowHereIsNeverSentAsTheMacs() async throws {
+        let folders = Folders()
+        let mac = folders.open("OnFinance")
+        let binding = BoxBinding(alias: "lwl-box", folder: "~/\(folders.token)/Onfinance")
+        let box = Workspace(folder: binding.folderURL, restore: false, box: binding)
+        let tab = ChatTab()
+        tab.chat = binding.newChat(.claude)
+        box.tabs = [tab]
+        folders.show(box)
+        #expect(box.boxFolder != nil && !box.isClosed)
+        // Both are open here; only the Mac's own goes to a phone.
+        #expect(LinkSnapshot.workspaces().filter(folders.mine).count == 2)
+        let source = LinkSnapshotSource()
+        let sent = source.windows(view: .full).filter { $0.path.contains(folders.token) }
+        #expect(sent.map(\.name) == ["OnFinance"] && sent.map(\.id) == [LinkSnapshot.windowID(mac)])
+        #expect(LinkWindowStory.shown.contains(LinkSnapshot.windowID(mac)) && !LinkWindowStory.shown.contains(LinkSnapshot.windowID(box)))
+        // Nor its chats: "All" counts the Mac's own only.
+        let chats = source.chats()
+        #expect(!LinkSnapshot.chats(box).isEmpty)
+        #expect(LinkSnapshot.chats(box).allSatisfy { chats[$0.id.uuidString] == nil })
+        #expect(LinkSnapshot.chats(mac).allSatisfy { chats[$0.id.uuidString] != nil })
+        for chat in LinkSnapshot.chats(box) { chat.close() }
+        await folders.finish()
+    }
+
     @Test func aFolderOpenedAgainIsOneWindow() async throws {
         let folders = Folders()
         let first = folders.open("OnFinance")

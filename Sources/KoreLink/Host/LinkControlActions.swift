@@ -93,7 +93,10 @@ enum LinkControlActions {
     static func setArsenal(_ id: String?, _ chat: Chat) -> Outcome {
         let tier = ArsenalTier(rawValue: id ?? "")
         guard id == "off" || tier?.built == true else { return .failed(.invalid, "Arsenal has no such tier.") }
-        guard Arsenal.shared.linkSet(tier, chat) else { return .failed(.busy, Arsenal.unavailable(chat) ?? "Arsenal can't be on here now.") }
+        guard Arsenal.shared.linkSet(tier, chat) else {
+            let why = tier.map { Arsenal.shared.needsPresence($0, chat) } == true ? Arsenal.deviceHereLine : Arsenal.unavailable(chat)
+            return .failed(.busy, why ?? "Arsenal can't be on here now.")
+        }
         return .done
     }
 
@@ -171,8 +174,11 @@ enum LinkControlActions {
             return await LinkCopyVia.run(ask, phone: phone)
         default: break
         }
-        guard let workspace = LinkSnapshot.workspaces().first(where: { LinkSnapshot.windowID($0) == args.windowId }) else {
-            return .failed(.goneWindow, "That window isn't open in Kore any more.")
+        // Only this Mac's own windows, the ones it lists (`ownWorkspaces`): a box's window open
+        // here is the box's, changed through its link.
+        guard let workspace = LinkSnapshot.ownWorkspaces().first(where: { LinkSnapshot.windowID($0) == args.windowId }) else {
+            let boxs = LinkSnapshot.workspaces().contains { LinkSnapshot.windowID($0) == args.windowId }
+            return .failed(.goneWindow, boxs ? "That window is a box's: it's listed, and changed, under that box." : "That window isn't open in Kore any more.")
         }
         let tabs = Dictionary(workspace.tabs.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
         switch kind {
@@ -241,6 +247,7 @@ enum LinkControlActions {
             }
             workspace.closeGroup(group)
         case .boardNew:
+            guard workspace.boxAlias == nil else { return .failed(.invalid, Workspace.boxBoardLine) }
             guard let tab = workspace.linkNewBoard() else { return .failed(.busy, "Kore couldn't make a board.") }
             return Outcome(ok: true, newWindowId: LinkSnapshot.windowID(workspace), newTabId: tab.id.uuidString)
         case .boardAttach:

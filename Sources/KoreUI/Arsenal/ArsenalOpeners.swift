@@ -28,6 +28,8 @@ extension Workspace {
     /// window: found by its key, else (a report Kore kept no record of) by its short id or name.
     @discardableResult
     package static func showSender(_ sender: MessageSender) -> Bool {
+        // A service has no tab.
+        guard !sender.isService else { return false }
         let windows = openWindows()
         let chats = windows.flatMap { window in window.tabs.compactMap { $0.agent == nil ? $0.chat : nil }.map { (window, $0) } }
                 guard let (window, chat) = chats.first(where: { $0.1.arsenalSenderKey == sender.key || $0.1.id.uuidString == sender.key })
@@ -96,34 +98,61 @@ extension Workspace {
 }
 
 /// A box's chats' openers, kept on this Mac by the box's chat id (a box window's tabs come from
-/// the box, not from this Mac's saved tabs), as `BoxReminders` keeps their reminders.
+/// the box, not from this Mac's saved tabs), as `BoxReminders` keeps their reminders. Oldest
+/// first: past `most`, the oldest kept goes (T16), never an arbitrary live one.
 @MainActor
 enum BoxOpeners {
     private static func key(_ alias: String) -> String { "boxOpeners." + alias }
 
-    private static func all(_ alias: String) -> [String: ArsenalOpener] {
-        UserDefaults.standard.data(forKey: key(alias)).flatMap { try? JSONDecoder().decode([String: ArsenalOpener].self, from: $0) } ?? [:]
+    /// The most kept for one box (chats an agent opened there).
+    static var most = 500
+
+    struct Kept: Codable, Equatable {
+        var id: String
+        var opener: ArsenalOpener
     }
 
-    /// The chat's opener now, kept (or let go).
+    /// Oldest first. An older Kore's keyed list reads in its ids' order.
+    static func all(_ alias: String, defaults: UserDefaults = .standard) -> [Kept] {
+        guard let data = defaults.data(forKey: key(alias)) else { return [] }
+        if let kept = try? JSONDecoder().decode([Kept].self, from: data) { return kept }
+        let keyed = (try? JSONDecoder().decode([String: ArsenalOpener].self, from: data)) ?? [:]
+        return keyed.keys.sorted().compactMap { id in keyed[id].map { Kept(id: id, opener: $0) } }
+    }
+
+    /// The chat's opener now, kept newest (or let go).
     static func keep(_ chat: Chat) {
         guard Workspace.persists(URL(fileURLWithPath: "/")), let services = chat.services as? BoxChatServices, !services.mirror,
             let id = services.chatId
         else { return }
-        let alias = services.connection.alias
-        var kept = all(alias)
-        kept[id] = chat.opener
-        // Bounded: past 500 (chats an agent opened on that box), some let go.
-        if kept.count > 500 { kept = Dictionary(uniqueKeysWithValues: kept.prefix(500).map { ($0.key, $0.value) }) }
+        let connection = services.connection
+        // Before the box's state is in, which chats are open isn't known: none goes.
+        let chats = connection.isOnline ? Set(connection.chats.keys) : nil
+        keep(chat.opener, id: id, alias: connection.alias, open: { chats?.contains($0) ?? true })
+    }
+
+    /// Past the most, the oldest of chats no longer `open` on the box (closed, archived, gone) go;
+    /// an open chat's never does (FC2-3), or a helper would lose its file guard and tidy rights.
+    static func keep(_ opener: ArsenalOpener?, id: String, alias: String, open: (String) -> Bool = { _ in false }, defaults: UserDefaults = .standard) {
+        var kept = all(alias, defaults: defaults).filter { $0.id != id }
+        if let opener { kept.append(Kept(id: id, opener: opener)) }
+        var over = kept.count - most
+        if over > 0 {
+            kept.removeAll { item in
+                guard over > 0, item.id != id, !open(item.id) else { return false }
+                over -= 1
+                return true
+            }
+        }
         if kept.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key(alias))
+            defaults.removeObject(forKey: key(alias))
         } else {
-            UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: key(alias))
+            defaults.set(try? JSONEncoder().encode(kept), forKey: key(alias))
         }
     }
 
     static func kept(alias: String, id: String) -> ArsenalOpener? {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return nil }
-        return all(alias)[id]
+        return all(alias).last { $0.id == id }?.opener
     }
 }

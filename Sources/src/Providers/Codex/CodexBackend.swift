@@ -103,7 +103,7 @@ package final class CodexBackend: ChatBackend {
     private func launch() async throws {
         try Task.checkCancellation()
         launches += 1
-        options.mode = ProviderDescriptor.codex.held(options.mode, under: options.modeCeiling)
+        options.mode = ProviderDescriptor.codex.held(options.mode, under: options.modeCeiling, most: options.modeMost)
         // A relaunch may be on another login (a switch): unknown until it says.
         planAccount = nil
         // A thread with no rollout can't be resumed: a fresh one takes its place.
@@ -197,7 +197,7 @@ package final class CodexBackend: ChatBackend {
             // Under the chat's ceiling (`ModeCeilings`), and the replay's last word says so.
             var held: [ChatEvent] = []
             // Above it: the mode it launched in, which is under it (`launch()`).
-            if let ended = replayed.carried.mode, ProviderDescriptor.codex.held(ended, under: options.modeCeiling) != ended, case let mode = options.mode {
+            if let ended = replayed.carried.mode, ProviderDescriptor.codex.held(ended, under: options.modeCeiling, most: options.modeMost) != ended, case let mode = options.mode {
                 replayed.carried.mode = mode
                 held = [.modeChanged(ModeChange(mode: mode, previous: ended, source: .session, at: .now))]
             }
@@ -904,6 +904,7 @@ package final class CodexBackend: ChatBackend {
     }
 
     package func setModeCeiling(_ level: Int?) { options.modeCeiling = level }
+    package func setModeMost(_ id: String?) { options.modeMost = id }
 
     package func setMode(_ id: String) async throws {
         options.mode = id

@@ -137,8 +137,11 @@ struct ChatOpsTests {
         #expect(try await apply(rig, .chatSetArsenal, ControlArgs(chatId: hc.id, tier: "drive"), .act).code == .deniedControl)
         #expect(try await apply(rig, .chatSetArsenal, ControlArgs(chatId: hc.id, tier: "drive"), .full).ok)
         #expect(hc.arsenal == "drive")
-        // Device: this box takes it and says so; an older one is told Workspace.
+        // Device from a client with no end (a phone): Window here; only the Mac gives Device, with
+        // Touch ID and its end (0.3.13). An older box is told Workspace.
         #expect(try await apply(rig, .chatSetArsenal, ControlArgs(chatId: hc.id, tier: "device"), .full).ok)
+        #expect(hc.arsenal == "own" && HostMeta.meta(hc).arsenal == "own")
+        rig.host.arsenalSaid("device", until: Int64((Date().timeIntervalSince1970 + 3600) * 1000), hc)
         #expect(hc.arsenal == "device" && HostMeta.meta(hc).arsenal == "device")
         #expect(rig.host.welcome(control: .full).caps.contains(BoxTools.deviceCap))
         #expect(BoxTools.said("device", caps: []) == "drive" && BoxTools.said("device", caps: [BoxTools.deviceCap]) == "device")

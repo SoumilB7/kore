@@ -87,8 +87,10 @@ struct ChatSettingsCarryTests {
         let source = CopySource(end: .mac(folder), id: Self.session, provider: "claude", title: "Repos", settings: settings)
         let copied = try await m.copies.copy(source, to: b.end).get()
         let made = try #require(b.rig.host.chat(copied.chatId ?? ""))
-        // Off is a point of its own; Device is this box's (it says so in its welcome).
-        #expect(made.record.autoCompact == 0 && made.record.fast == true && made.record.planAllow == true && made.arsenal == "device")
+        // Off is a point of its own. Device isn't carried to a box (the owner, 2026-12-07, FG2-1):
+        // a box chat's Device is given at the Mac with Touch ID, so with no end it comes as Window.
+        #expect(made.record.autoCompact == 0 && made.record.fast == true && made.record.planAllow == true)
+        #expect(made.arsenal == "own" && made.record.arsenalUntil == nil)
         #expect(made.record.modelId == "haiku" && made.record.effort == "high" && made.record.mode == "acceptEdits")
         #expect(made.record.draft == nil && made.record.account == nil && copied.notes.isEmpty)
     }

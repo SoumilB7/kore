@@ -351,6 +351,10 @@ struct AgentConnectionTests {
 struct AgentChannelTests {
     /// A fresh switch (in a defaults domain of its own), no grants, a socket folder of its own.
     static func reset() -> URL {
+        // No test before this one reached the real device card (each is denied at once, in a test).
+        let reached = DeviceCardPanel.refusedInTests
+        DeviceCardPanel.refusedInTests = []
+        #expect(reached.isEmpty, "a test reached the real device card: \(reached)")
         AgentGrants.stopAll()
         UserDefaults.standard.removePersistentDomain(forName: "kore-agent-tests")
         AgentGrants.defaults = UserDefaults(suiteName: "kore-agent-tests")!

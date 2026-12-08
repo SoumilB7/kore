@@ -113,6 +113,9 @@ package final class PipeTransport: HostTransport, @unchecked Sendable {
 
     package func close() { end(nil) }
 
+    /// Ends it with why (what feeds it never started).
+    package func fail(_ reason: String) { end(reason) }
+
     package func drain(timeout: TimeInterval) {
         let done = DispatchSemaphore(value: 0)
         writes.async { done.signal() }
@@ -154,6 +157,8 @@ package final class SSHTransport: HostTransport, @unchecked Sendable {
     private let stderr = Pipe()
     private let lock = NSLock()
     private var said = Data()
+    /// Closed before or while ssh started: it's ended as soon as it runs.
+    private var closed = false
 
     package var events: AsyncStream<TransportEvent> { pipe.events }
 
@@ -228,8 +233,18 @@ package final class SSHTransport: HostTransport, @unchecked Sendable {
                 if self.said.count > 4096 { self.said = self.said.suffix(2048) }
             }
         }
-        try process.run()
         try pipe.start()
+        // ssh starts off the main thread (owner 2026-12-05: opening a box's window never waits on
+        // a dial; the window says Connecting… at once). A failed start ends the link with why.
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            guard !lock.withLock({ closed }) else { return }
+            do {
+                try process.run()
+            } catch {
+                return pipe.fail("couldn't start ssh: \(error.localizedDescription)")
+            }
+            if lock.withLock({ closed }) { process.terminate() }
+        }
     }
 
     package func send(_ payload: Data) { pipe.send(payload) }
@@ -237,6 +252,7 @@ package final class SSHTransport: HostTransport, @unchecked Sendable {
     package func drain(timeout: TimeInterval) { pipe.drain(timeout: timeout) }
 
     package func close() {
+        lock.withLock { closed = true }
         pipe.close()
         if process.isRunning { process.terminate() }
     }

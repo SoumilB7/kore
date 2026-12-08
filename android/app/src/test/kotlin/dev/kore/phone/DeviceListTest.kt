@@ -47,6 +47,35 @@ class DeviceListTest {
         assertEquals(listOf("w_k", "w_on"), DeviceList.chips(merged).map { it.windowId })
     }
 
+    /**
+     * A device's page lists its own windows and chats (owner, 2026-12-06): a Mac before 0.3.13
+     * sent mybox's ~/Onfinance, open on it as a box window, beside its own OnFinance, and "All"
+     * counted that window's chats. They're mybox's: never under the Mac, nor counted there. An
+     * empty window and the Mac's own stay; the box's page is untouched.
+     */
+    @Test fun aBoxWindowAMacSentIsNotTheMacs() {
+        val mine = """{"id":"w_of","name":"OnFinance","path":"~/Code/OnFinance","tabs":[{"kind":"chat","chatId":"a"}]}"""
+        val empty = """{"id":"w_k","name":"kore","path":"~/Code/Projects/kore","tabs":[{"kind":"empty"}]}"""
+        val box = """{"id":"w_box","name":"Onfinance","path":"/mybox/home/Onfinance","tabs":[{"kind":"chat","chatId":"b1"},{"kind":"board","board":{"sections":[{"chatIds":["b2"]}]}}]}"""
+        val chats = """[{"id":"a","title":"A","provider":"claude","state":"idle","lastAt":$now},
+            {"id":"b1","title":"B1","provider":"claude","state":"needsYou","device":"mybox","lastAt":$now},
+            {"id":"b2","title":"B2","provider":"codex","state":"working","device":"mybox","lastAt":$now}]"""
+        val sent = o("""{"windows":[$mine,$empty,$box],"chats":$chats}""")
+        val own = DeviceList.own(sent)
+        assertEquals(listOf("w_of", "w_k"), DeviceList.chips(own).map { it.windowId })
+        // "All": the Mac's own chats only.
+        assertEquals(1, DeviceList.chips(own).sumOf { it.chats })
+        assertEquals(listOf("A"), DeviceList.rows(own, null, now, none).map { it.title })
+        assertEquals(listOf("a"), own.objs("chats").map { it["id"].toString().trim('"') })
+        // A Mac from 0.3.13 sends its own only: nothing to take away.
+        val current = o("""{"windows":[$mine,$empty],"chats":[{"id":"a","title":"A","provider":"claude","state":"idle","lastAt":$now}]}""")
+        assertTrue(DeviceList.own(current) === current)
+        // The box's own page: its chats carry no `device`, all of it stays.
+        val boxPage = o("""{"windows":[{"id":"w_1","name":"Onfinance","path":"~/Onfinance","tabs":[{"kind":"chat","chatId":"x"}]}],
+            "chats":[{"id":"x","title":"X","provider":"claude","state":"idle","lastAt":$now}]}""")
+        assertTrue(DeviceList.own(boxPage) === boxPage)
+    }
+
     @Test fun needsYouThenWorkingThenTheMostRecent() {
         val rows = DeviceList.rows(mac, null, now, none)
         assertEquals(listOf("Kore-3", "Kore-main", "Kore-notes", "Kore-2"), rows.map { it.title })

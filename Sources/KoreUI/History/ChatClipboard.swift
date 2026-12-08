@@ -353,6 +353,7 @@ enum ChatPasting {
         copies.arsenalAllowed = Arsenal.shared.allowed
         copies.stopper = stopper
         copies.progress = { bytes, total in TransferProgress.shared.update(transfer, bytes: bytes, total: total) }
+        copies.noted = { TransferProgress.shared.note(transfer, $0) }
         switch plan {
         case .copy, .duplicate:
             let title = plan == .duplicate ? "\(clip.title) (copy)" : clip.title
@@ -462,7 +463,10 @@ enum ChatPasting {
             guard var moves = ChatMoving.engine(link) else { return .failure(MoveFailure("\(NodeNames.name(alias)) isn't an SSH alias Kore can use")) }
             // 1.10's moves (bring, send back, adopt) on the same bar.
             moves.stopper = stopper
-            if let transfer { moves.progress = { bytes, total in TransferProgress.shared.update(transfer, bytes: bytes, total: total) } }
+            if let transfer {
+                moves.progress = { bytes, total in TransferProgress.shared.update(transfer, bytes: bytes, total: total) }
+                moves.noted = { TransferProgress.shared.note(transfer, $0) }
+            }
             return .success(.box(moves, folder: folder))
         }
     }

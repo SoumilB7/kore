@@ -150,6 +150,67 @@ struct SyncBatchTests {
         #expect(agreed == ["keep.txt", "p1.txt", "p2.txt", "p3.txt", "p4.txt", "p5.txt"])
     }
 
+    // MARK: Over the box's pipes
+
+    /// A box reached over KoreNet: its rsyncs go through `kore pipe`.
+    static func overPipe() -> SyncBox {
+        var box = SyncBox.via("/usr/bin/false", alias: "testbox", base: nil)
+        box.pipe = SyncBox.PipeLink(usable: { true }, eCommand: { "kore pipe testbox" })
+        return box
+    }
+
+    /// Over the box's pipes a round takes a slot of this Mac's (`PipeSlots`): with two copies
+    /// running it waits, says so, and goes when one ends, its slot given back after.
+    @Test func overAPipeARoundWaitsForASlotThenGoes() async throws {
+        let rig = try SyncRig(box: Self.overPipe())
+        defer { rig.end() }
+        let slots = PipeSlots(perBox: 2)
+        rig.sync.slots = slots
+        let first = await slots.take("testbox"), second = await slots.take("testbox")
+        #expect(first && second)
+        let seen = Seen()
+        rig.sync.runRsync = { argv, _ in
+            seen.add(argv: argv)
+            return SyncProcess.Output(status: 0, out: "", err: "")
+        }
+        let round = Task { await rig.sync.whole(try rig.boxList()) }
+        #expect(await until(5) { rig.sync.notice == "Sync waiting · 2 copies ahead" })
+        #expect(seen.commands.isEmpty && slots.waiting("testbox") == 1)
+        // A copy ends: the round goes, and gives its slot back after.
+        slots.give("testbox")
+        try await round.value
+        #expect(seen.lines.flatMap { $0 } == ["p1.txt", "p2.txt", "p3.txt", "p4.txt", "p5.txt"])
+        #expect(rig.sync.notice == nil && rig.sync.carried == 5)
+        #expect(slots.running("testbox") == 1 && slots.waiting("testbox") == 0)
+    }
+
+    /// A sync stopped while its round waits for a slot: the round ends there, nothing copied, no
+    /// slot kept.
+    @Test func overAPipeAStopEndsARoundsWait() async throws {
+        let rig = try SyncRig(box: Self.overPipe())
+        defer { rig.end() }
+        let slots = PipeSlots(perBox: 2)
+        rig.sync.slots = slots
+        let first = await slots.take("testbox"), second = await slots.take("testbox")
+        #expect(first && second)
+        let seen = Seen()
+        rig.sync.runRsync = { argv, _ in
+            seen.add(argv: argv)
+            return SyncProcess.Output(status: 0, out: "", err: "")
+        }
+        let before = try Data(contentsOf: rig.manifest)
+        let round = Task { await rig.sync.whole(try rig.boxList()) }
+        #expect(await until(5) { slots.waiting("testbox") == 1 })
+        rig.sync.stop()
+        try await round.value
+        #expect(seen.commands.isEmpty && slots.waiting("testbox") == 0 && slots.running("testbox") == 2)
+        #expect(try Data(contentsOf: rig.manifest) == before)
+        // The copies end: nothing was left holding a slot.
+        slots.give("testbox")
+        slots.give("testbox")
+        #expect(slots.running("testbox") == 0)
+    }
+
     // MARK: Landings
 
     @Test func landingNames() {
@@ -244,14 +305,14 @@ struct SyncBatchTests {
         let defaults: UserDefaults
         private let suite = "kore-sync-batch-\(UUID().uuidString)"
 
-        init() throws {
+        init(box: SyncBox = SyncBox.via("/usr/bin/false", alias: "testbox", base: nil)) throws {
             mac = root.appendingPathComponent("mac")
             try write(mac, "keep.txt", "k")
             defaults = UserDefaults(suiteName: suite)!
             let pair = SyncPair(mac: mac.path, alias: "testbox", box: boxPath)
             let cache = root.appendingPathComponent("cache")
             let connection = HostConnection(alias: "testbox", cache: HostCache(alias: "testbox", root: cache)) { Offline() }
-            sync = try #require(HostSync(pair: pair, connection: connection, box: SyncBox.via("/usr/bin/false", alias: "testbox", base: nil), root: cache, defaults: defaults))
+            sync = try #require(HostSync(pair: pair, connection: connection, box: box, root: cache, defaults: defaults))
             let files = HostSync.files(pair, root: cache)
             manifest = files.manifest
             scratch = files.scratch

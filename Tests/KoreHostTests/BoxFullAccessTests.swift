@@ -180,7 +180,7 @@ struct BoxFullAccessTests {
         #expect(HostDaemon.rootRefusal("codex", CodexModes.fullAccess) == nil && HostDaemon.rootRefusal("claude", "auto") == nil)
     }
 
-    @Test func aBoxChatNeverAllowsCommandsInOneItMade() throws {
+    @Test func aBoxChatAllowsCommandsInOneItMadeToo() throws {
         let rig = try HostRig()
         defer { rig.finish() }
         rig.host.sessionEnv = ["HOME": rig.root.path, "CLAUDE_CONFIG_DIR": rig.root.appendingPathComponent("claude").path, "CODEX_HOME": rig.root.appendingPathComponent("codex").path]
@@ -192,19 +192,15 @@ struct BoxFullAccessTests {
         made.arsenalOrigins = [caller.id] + caller.arsenalOrigins
         let agent = caller.live(services: rig.host.services)
         #expect(agent.arsenalKey == caller.id)
-        for (target, refused) in [(made, true), (other, false)] {
+        // One it made is its to allow too (the owner, 2026-12-08), as any other.
+        for target in [made, other] {
             let chat = target.live(services: rig.host.services)
             var card = Approval(id: "p-\(target.id)", title: "Run ls", detail: nil, body: nil, canAlwaysAllow: false, questions: [])
             card.tool = "Bash"
+            card.command = "ls"
             chat.approvals.apply(.approvalRequested(card))
             let said = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: agent, tier: .drive)
-            if refused {
-                guard case .failure(let refusal) = said else { Issue.record("allowed in a chat it made"); continue }
-                #expect(refusal.message == "Only you allow commands in a chat this one started.")
-                #expect(chat.approvals.pending.map(\.id) == [card.id])
-            } else {
-                #expect((try? said.get()) == "Allowed once.")
-            }
+            #expect((try? said.get()) == "Allowed once." && chat.approvals.pending.isEmpty)
         }
     }
 }

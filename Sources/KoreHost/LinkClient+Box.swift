@@ -35,6 +35,8 @@ extension LinkClient {
             host.terminals.resize(resize, grant: holder)
         case .ptyClose(let close):
             host.terminals.close(close, grant: holder)
+        case .ptyList(let list):
+            sendRaw(StreamWire.encode(PtyListed(id: list.id, ptys: host.terminals.left(grant: holder))))
         case .gitStatus(let status):
             Task { [weak self] in
                 guard let self else { return }

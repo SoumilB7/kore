@@ -452,12 +452,23 @@ struct DevicesPopup: View {
         }
         if picture.addOpen(at: now) {
             NetRule()
-            NetLine { NetSpinner(); Text("On the phone or box, choose Join KoreNet") }
-            ForEach(picture.refusals, id: \.name) { refusal in
-                NetLine { Text(refusal.line) }.tip(refusal.help)
+            if let joined = picture.joined {
+                // Let in and up: said once, and the window closes itself in a moment (Done: now).
+                NetLine {
+                    Text(DevicesWords.joined(joined)).lineLimit(1).truncationMode(.middle)
+                    Text("·")
+                    Button("Done") { devices.closeAddWindow() }.buttonStyle(.plain).foregroundStyle(Theme.accent).netHit()
+                        .storyID(StoryID.Net.joinedDone, press: { devices.closeAddWindow() })
+                }
+                .storyID(StoryID.Net.joined)
+            } else {
+                NetLine { NetSpinner(); Text("On the phone or box, choose Join KoreNet") }.storyID(StoryID.Net.searching)
+                ForEach(picture.refusals, id: \.name) { refusal in
+                    NetLine { Text(refusal.line) }.tip(refusal.help)
+                }
+                NetAction(title: "Get the phone app", glyph: .external, trailing: false) { devices.getPhoneApp() }
+                    .storyID(StoryID.Net.phoneApp, press: { devices.getPhoneApp() })
             }
-            NetAction(title: "Get the phone app", glyph: .external, trailing: false) { devices.getPhoneApp() }
-                .storyID(StoryID.Net.phoneApp, press: { devices.getPhoneApp() })
         } else if picture.lockedOut {
             NetRule()
             NetLine { Text("This Mac waits for a Tailnet Lock signature") }

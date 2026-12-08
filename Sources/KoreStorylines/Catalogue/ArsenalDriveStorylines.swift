@@ -7,13 +7,14 @@ import src
 /// first message, as a person opens one, at a mode no freer than the caller's; another chat is
 /// sent to, brought to the front, changed, stopped, its question answered and its approval denied.
 /// Nothing freer than the caller, nothing of its own chat's from inside its turn, no mode raised,
-/// approving stays the user's, and Drive's limits hold. All of it at Window, in a's own window.
+/// a command allowed as the user would (the owner, 2026-12-08) but never a critical removal (Edge
+/// Cases FC1-1), and Drive's limits hold. All of it at Window, in a's own window.
 /// Off, none of it.
 final class ArsenalDrive: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
         let efforts = ["low", "medium", "high"]
-        let card = AgentChannelAll.card
+        let card = Self.listing
         return CLIScript(
             start: [.event(.controlsLoaded(ChatControls(
                 models: [
@@ -24,10 +25,27 @@ final class ArsenalDrive: ChatStoryline {
                 CLIScript.reply("Ready."), CLIScript.reply("Ready."),
                 [.startTurn, .approval(AgentChannelAll.question, allow: Beat.answer("Got it."), deny: []), .finishTurn(.completed)],
                 [.startTurn, .approval(card, allow: Beat.answer("Listed."), deny: []), .finishTurn(.completed)],
+                [.startTurn, .approval(Self.removal, allow: Beat.answer("Removed."), deny: []), .finishTurn(.completed)],
                 [.startTurn, .approval(card, allow: Beat.answer("Listed."), deny: []), .finishTurn(.completed)],
                 CLIScript.reply("OK."),
             ])
     }
+
+    /// b's command card: `ls -la`, a shell call as its CLI asks it.
+    static let listing: Approval = {
+        var card = AgentChannelAll.card
+        card.tool = "Bash"
+        card.command = "ls -la"
+        return card
+    }()
+
+    /// b's critical one: removing the home folder.
+    static let removal: Approval = {
+        var card = Approval(id: "rm1", title: "Run rm -rf ~", detail: "Clean up", body: "rm -rf ~", canAlwaysAllow: false, questions: [])
+        card.tool = "Bash"
+        card.command = "rm -rf ~"
+        return card
+    }()
 
     /// Picks the row titled `title` in `role`'s tiers popup.
     private struct PickTier: Step {
@@ -137,14 +155,23 @@ final class ArsenalDrive: ChatStoryline {
             role("b", "b's card gone") { $0.pendingApprovals.isEmpty },
             TurnsDone("b", 3),
 
-            // An approval card: never allowed, denied as any card can be.
+            // A command card: allowed as the user would (the owner, 2026-12-08), the line saying by whom.
             KoreAs(["send", "{b}", "list it"], a, "b wants to run something", expect: ["Sent."]),
             role("b", "b's approval") { $0.pendingApprovals.contains { $0.id == "ls1" } },
-            KoreAs(["answer", "{b}", "ls1", "Allow"], a, "allowing is the user's", status: 1, says: "Only you approve this"),
-            role("b", "still waiting on the user") { $0.pendingApprovals.contains { $0.id == "ls1" } },
-            KoreAs(["answer", "{b}", "ls1", "--deny"], a, "denied", expect: ["Denied."]),
-            role("b", "b's approval gone") { $0.pendingApprovals.isEmpty },
+            KoreAs(["answer", "{b}", "ls1", "--allow"], a, "allowed", expect: ["Allowed once."]),
+            role("b", "b's approval gone, said who") { b in
+                b.pendingApprovals.isEmpty && b.transcript.entries.contains { $0.text.hasPrefix("Allowed by \u{201C}") }
+            },
             TurnsDone("b", 4),
+
+            // A critical removal: the user's alone; denied as any card can be.
+            KoreAs(["send", "{b}", "clean up"], a, "b wants to remove the home folder", expect: ["Sent."]),
+            role("b", "b's removal card") { $0.pendingApprovals.contains { $0.id == "rm1" } },
+            KoreAs(["answer", "{b}", "rm1", "--allow"], a, "a critical removal is the user's", status: 1, says: "Only you allow this"),
+            role("b", "still waiting on the user") { $0.pendingApprovals.contains { $0.id == "rm1" } },
+            KoreAs(["answer", "{b}", "rm1", "--deny"], a, "denied", expect: ["Denied."]),
+            role("b", "b's removal card gone") { $0.pendingApprovals.isEmpty },
+            TurnsDone("b", 5),
 
             // A turn waiting on the user: stopped.
             KoreAs(["send", "{b}", "list it again"], a, "b waits again", expect: ["Sent."]),

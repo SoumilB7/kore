@@ -1,3 +1,4 @@
+import AgentTools
 import Foundation
 import KoreCore
 
@@ -61,6 +62,52 @@ package struct BoxToolAsk: Codable, Sendable, Equatable {
         self.tool = tool
         self.args = args
     }
+}
+
+/// On the box, a service (no chat: a watcher, a cron job) to the daemon (`agent.sock`): one
+/// message into a chat, with the name of its service grant and that grant's secret
+/// (`kore-host allow <name> --service`). Only this socket takes it, never the link: the box
+/// answers it itself, with a `BoxToolResult` (its `id` empty), and closes.
+package struct BoxServiceSend: Codable, Sendable, Equatable {
+    package static let type = "service.send"
+    package var t = BoxServiceSend.type
+    package var service: String
+    package var pass: String
+    /// The chat, by its id (full or short), never a title.
+    package var chat: String
+    package var text: String
+    /// "now" or "queue" (`SendWhen`); the queue when absent.
+    package var when: String?
+
+    package init(service: String, pass: String, chat: String, text: String, when: String? = nil) {
+        self.service = service
+        self.pass = pass
+        self.chat = chat
+        self.text = text
+        self.when = when
+    }
+}
+
+/// `kore-host allow <name> --service …` on `agent.sock`: the box resolves `--to`, asks its owner
+/// devices for the Allow card, and keeps the pass once one allows it. Answered with a
+/// `BoxToolResult` (its `id` empty) once the owner has, or not.
+package struct BoxServiceAllow: Codable, Sendable, Equatable {
+    package static let type = "service.allow"
+    package var t = BoxServiceAllow.type
+    package var request: ServiceRequest
+
+    package init(_ request: ServiceRequest) { self.request = request }
+}
+
+/// `kore-host devices allow|remove|rekey|forget-approval` asks the running box first: a chat's
+/// process (its CLI and what it runs) never changes the devices (T5, F28). Answered with a
+/// `BoxToolResult`.
+package struct BoxAdminAsk: Codable, Sendable, Equatable {
+    package static let type = "admin.ask"
+    package var t = BoxAdminAsk.type
+    package var what: String
+
+    package init(_ what: String) { self.what = what }
 }
 
 /// How long a call waits for the Mac is `AgentTools.answerWait` and the link's margin, as kore-host

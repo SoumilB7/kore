@@ -33,10 +33,12 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
     /// Each box's shell name as last opened, so a new tab is named before its shell answers.
     private static var names: [String: String] = [:]
 
-    init(connection: HostConnection, cwd: String, draft: String? = nil, history: String? = nil) {
+    /// `left`: a shell the box kept after Kore quit (`pty.list`), attached to as it starts.
+    init(connection: HostConnection, cwd: String, draft: String? = nil, history: String? = nil, left: PtyListed.Entry? = nil) {
         // The view starts at the terminal's own size (no frame yet); laid out, it says its real one.
         let start = TerminalOptions(scrollback: 5_000)
-        pty = BoxPty(connection: connection, cwd: cwd, cols: start.cols, rows: start.rows)
+        pty = left.map { BoxPty(connection: connection, left: $0, cols: start.cols, rows: start.rows) }
+            ?? BoxPty(connection: connection, cwd: cwd, cols: start.cols, rows: start.rows)
         self.history = history
         // Typed into the fresh prompt, never run: one line only (a newline would run it).
         self.draft = draft.flatMap { $0.contains(where: \.isNewline) ? nil : $0 }
@@ -89,6 +91,16 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
         closed = true
         UILog.event("terminal-stop", ["id": id.uuidString, "box": "true"])
         pty.close()
+        draft = nil
+        typeAhead?.cancel()
+    }
+
+    /// Kore is quitting: the shell runs on on the box, for the next Kore to attach to (T18).
+    func leave() {
+        guard !closed else { return }
+        closed = true
+        UILog.event("terminal-leave", ["id": id.uuidString, "box": "true"])
+        pty.leave()
         draft = nil
         typeAhead?.cancel()
     }
@@ -191,6 +203,14 @@ extension BoxBinding {
     /// stands in for.
     func terminal(_ folder: URL?, draft: String?, history: String?) -> any TerminalSession {
         BoxTerminalShell(connection: connection, cwd: folder.map(boxPath) ?? self.folder, draft: draft, history: history)
+    }
+
+    /// The shells this Mac left in this folder on the box (Kore quit, or started again): each a
+    /// terminal attached to it again (T18).
+    func leftShells() async -> [any TerminalSession] {
+        let folder = folder
+        return await connection.leftShells().filter { $0.cwd == folder || $0.cwd.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/") }
+            .map { BoxTerminalShell(connection: connection, cwd: $0.cwd, left: $0) }
     }
 
     /// The box path a stand-in under `folderURL` names (`standIn`'s inverse); the box folder for

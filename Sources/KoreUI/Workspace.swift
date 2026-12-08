@@ -184,6 +184,7 @@ package final class Workspace {
         box.workspace = workspace
         // Its terminals run on the box, in its folder.
         workspace.terminals.remote = { box.terminal($0, draft: $1, history: $2) }
+        workspace.terminals.left = { await box.leftShells() }
         // This runs while SwiftUI makes the window (a StateObject's init, inside a view update):
         // linking up and picking a chat change observed state, so they wait for the next turn.
         DispatchQueue.main.async {
@@ -809,6 +810,16 @@ package final class Workspace {
             if box == nil, !tab.isMirror, let session = chat.sessionId { FileHistory.drop(session) }
         }
         remove(tab, at: tabs.firstIndex(where: { $0.id == tab.id }) ?? index)
+        save()
+    }
+
+    /// A box chat's tab whose chat the box no longer has open (closed or archived elsewhere): it
+    /// leaves with its agents' tabs, nothing said to the box and nothing kept to reopen here.
+    func dropGone(_ tab: ChatTab) {
+        guard let chat = tab.chat, tabs.contains(where: { $0.id == tab.id }) else { return }
+        for agentTab in tabs where agentTab.chat === chat && agentTab.agent != nil { remove(agentTab) }
+        remove(tab)
+        UILog.event("box-tab-gone", ["chat": (chat.services as? BoxChatServices)?.chatId])
         save()
     }
 
@@ -1969,8 +1980,14 @@ package final class Workspace {
 // MARK: - Boards
 
 extension Workspace {
-    /// A new board after the tabs: one empty section, its name field up and its picker below.
+    /// Why a box window has no boards yet (T15): a box window's tabs come from the box, and a board
+    /// there would be gone after a relaunch.
+    package static let boxBoardLine = "Boards are for Mac windows for now: a box window's board wouldn't be kept."
+
+    /// A new board after the tabs: one empty section, its name field up and its picker below. None
+    /// in a box window (`boxBoardLine`).
     func newBoard() {
+        guard box == nil else { return UILog.event("board-refused", ["box": "true"]) }
         let tab = ChatTab()
         tab.board = BoardModel()
         bindBoard(tab)

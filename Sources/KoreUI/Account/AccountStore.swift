@@ -402,6 +402,33 @@ package final class AccountStore {
         bump(provider)
     }
 
+    /// A sign-in on the box landed on the account this chat runs on: its row says so with the
+    /// outcome, never the "Signed out" of the box's last listing under "Still the same account."
+    /// (the owner, 0.3.13). The box is listed again, which confirms it. A row naming someone else
+    /// isn't touched.
+    private func signedInOnBox(_ provider: String, _ reading: AccountReading) {
+        guard onBox, case .signedIn(let identity) = reading else { return }
+        boxRowSignedIn(provider, identity)
+        if let box, provider == "claude" {
+            Task {
+                guard let rows = await box.list(provider), boxLogins[provider] != rows else { return }
+                boxLogins[provider] = rows
+                loginsVersion += 1
+            }
+        }
+    }
+
+    private func boxRowSignedIn(_ provider: String, _ identity: AccountIdentity) {
+        guard var rows = boxLogins[provider], let i = rows.firstIndex(where: \.active), rows[i].signedOut else { return }
+        if let listed = rows[i].email?.lowercased(), let now = identity.email?.lowercased(), listed != now { return }
+        rows[i].signedOut = false
+        if rows[i].email == nil, let email = identity.email {
+            rows[i] = Login(id: rows[i].id, email: email, active: true, workspace: rows[i].workspace, onBox: rows[i].onBox, from: rows[i].from)
+        }
+        boxLogins[provider] = rows
+        loginsVersion += 1
+    }
+
     /// The account (or how the CLI reaches it) changed: every chat of the CLI starts again at its
     /// next turn boundary.
     private func bump(_ provider: String) {
@@ -507,6 +534,7 @@ package final class AccountStore {
                 }
                 if step == .switched { stopWork(provider) }
                 note(provider, reading)
+                signedInOnBox(provider, reading)
                 flows[provider]?.step = step
             } catch {
                 guard serials[provider] == serial else { return }
@@ -606,6 +634,7 @@ package final class AccountStore {
                 }
                 if let before, case .signedIn(let now) = reading, !now.isSameAccount(as: before) { stopWork(provider) }
                 note(provider, reading)
+                signedInOnBox(provider, reading)
                 bumpIfSame(provider, before, reading)
                 flows[provider]?.step = before == nil ? .signedIn : .switched
                 done(true)

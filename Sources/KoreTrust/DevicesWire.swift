@@ -45,12 +45,16 @@ package enum DevicesWire {
         package var ok: Bool
         package var rev: Int
         package var message: String?
+        /// 0.3.13 (H1): devices the push still holds that were removed on the box itself, and
+        /// when (the box's clock): kept out there until allowed again.
+        package var revoked: [Removed]?
 
-        package init(id: String, ok: Bool, rev: Int, message: String? = nil) {
+        package init(id: String, ok: Bool, rev: Int, message: String? = nil, revoked: [Removed]? = nil) {
             self.id = id
             self.ok = ok
             self.rev = rev
             self.message = message
+            self.revoked = revoked
         }
     }
 

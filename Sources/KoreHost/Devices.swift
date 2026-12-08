@@ -135,7 +135,10 @@ package struct DeviceStore: Sendable {
         pendingFile = folder.appendingPathComponent("pending.json")
     }
 
-    package func all() -> [DeviceRecord] { (try? book.read().devices) ?? [] }
+    package func all() -> [DeviceRecord] { read() ?? [] }
+
+    /// The book's devices; nil when it can't be read (nothing is known gone then).
+    package func read() -> [DeviceRecord]? { try? book.read().devices }
 
     package var rev: Int { (try? book.read().rev) ?? 0 }
 
@@ -308,7 +311,7 @@ package struct DeviceStore: Sendable {
     package func revokeMac(_ mac: UUID, by phone: DeviceRecord) throws -> DeviceRecord {
         guard phone.kind == .phone, !phone.isPaused, phone.raiseKey != nil else { throw StoreError.noSuch("a phone") }
         guard let record = try book.record(mac), record.kind == .mac else { throw StoreError.noSuch(mac.uuidString.lowercased()) }
-        try book.update { devices in devices.removeAll { $0.id == mac || ($0.issuedBy == mac && $0.id != phone.id) } }
+        try book.remove(mac, keeping: phone.id)
         return record
     }
 
@@ -337,6 +340,27 @@ package struct DeviceStore: Sendable {
         guard waiting.count == 1 else { throw StoreError.ambiguous(which, waiting.map { Self.line($0.device, $0.name) }) }
         dropPending(device: entry.device, nodeKey: entry.nodeKey)
         return .pending(entry)
+    }
+
+    /// `devices forget-approval <code|name>`: the box forgets an owner Mac's service-approval key,
+    /// so its next Allow teaches it the new one (a Mac set up again). Its services allowed with
+    /// the old key stop.
+    package func forgetApproval(_ which: String) throws -> DeviceRecord {
+        let digits = DeviceRecord.codePrefix(which)
+        let id = UUID(uuidString: which)
+        let records = all().filter { r in
+            guard r.kind == .mac else { return false }
+            if let id { return r.id == id }
+            if let digits, r.id.uuidString.lowercased().hasPrefix(digits) { return true }
+            return r.name == which
+        }
+        if records.count > 1 { throw StoreError.ambiguous(which, records.map { Self.line($0.id, $0.name) }) }
+        guard let record = records.first else { throw StoreError.noSuch(which) }
+        _ = try book.update { devices in
+            guard let at = devices.firstIndex(where: { $0.id == record.id }) else { throw TrustError.unknownDevice }
+            devices[at].approvalKey = nil
+        }
+        return record
     }
 
     /// `devices.set{rev, records}` from a proven owner Mac: the book becomes the set (records whose

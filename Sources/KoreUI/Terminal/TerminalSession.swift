@@ -17,4 +17,11 @@ protocol TerminalSession: AnyObject {
     /// Starts once its view is laid out.
     func start()
     func close(immediately: Bool)
+    /// Kore is quitting: a shell that can run on without Kore (a box's) lets go of it; any other
+    /// ends.
+    func leave()
+}
+
+extension TerminalSession {
+    func leave() { close(immediately: true) }
 }

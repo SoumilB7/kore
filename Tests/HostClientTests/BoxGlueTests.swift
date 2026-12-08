@@ -8,7 +8,7 @@ import Testing
 @testable import src
 
 /// How a box window's parts meet: a box file attached by its path, a file written over the link
-/// moving git, a shell's foreground job, and a goodbye ending the shells.
+/// moving git, a shell's foreground job, and a goodbye leaving the shells running.
 @Suite("box glue", .serialized)
 @MainActor
 struct BoxGlueTests {
@@ -82,12 +82,16 @@ struct BoxGlueTests {
         pty.input(Data([4]))
         #expect(await until { !pty.busy })
 
-        // A goodbye (Kore quitting, the last window closing) ends the box's shells.
+        // A goodbye (Kore quitting) leaves the box's shells running, for the next Kore to list and
+        // attach to (T18); they end when the box closes them.
         let other = BoxPty(connection: connection, cwd: folder.path)
         other.open()
         #expect(await until { other.ptyId != nil && rig.host.terminals.count == 2 })
         HostConnection.adopt(connection)
         HostConnection.quitAll()
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(rig.host.terminals.count == 2)
+        rig.host.terminals.stopAll()
         #expect(await until { rig.host.terminals.count == 0 })
         git.visible = false
         connection.release()

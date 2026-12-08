@@ -101,6 +101,8 @@ package final class MacNet {
     nonisolated package static let port = NetListener.macPort
     /// The Add device window's length.
     package static var addWindowLength: TimeInterval = 600
+    /// How long "<Phone> joined" shows before the Add device window closes itself.
+    package static var joinedFor: TimeInterval = 4
     /// How long a held stranger waits (a little past its card).
     package static var holdFor: TimeInterval { DeviceAsks.wait + 10 }
     /// Handshakes under way at once; more are closed.
@@ -114,7 +116,7 @@ package final class MacNet {
     package let feed: LinkFeed
     package let asks: DeviceAsks
     package let clock: @Sendable () -> Date
-    private let limiter: PreAuthLimiter
+    package var limiter: PreAuthLimiter
     private let tickets = ResumeTickets()
     /// What the connection queues read of this Mac's state.
     private let shared = SharedState()
@@ -138,6 +140,12 @@ package final class MacNet {
 
     package private(set) var addUntil: Date?
     private var addCancel: (() -> Void)?
+    /// The device the owner just Allowed in the Add device window, once its link came up: the
+    /// window says so ("Pixel 9 joined") and closes itself after `joinedFor`. Never left searching.
+    package private(set) var joined: String?
+    /// Links admitted by Allow: each phone's join link, which it ends itself (`bye quit`) once
+    /// welcomed and dials again from its own client.
+    private var joinLinks: Set<ObjectIdentifier> = []
     /// The listening sockets, and the addresses they're on.
     package private(set) var bound: [String] = []
     private var sockets: [TailnetListenSocket] = []
@@ -156,7 +164,8 @@ package final class MacNet {
     /// While the Add device window is open: knocks at the owner's other Macs, to pair.
     package lazy var pairing = MacPairing(net: self)
     /// What changed, for tests awaiting it: `listening`, `closed`, `kept` (a rebind failed, the
-    /// working listener stayed), `up <id>`, `gone <id>`, `kept <id>`.
+    /// working listener stayed), `up <id>`, `gone <id>`, `kept <id>`, `join done <id>` (a phone
+    /// ended its join link once welcomed: hosts.log says "phone join link done", not "phone gone").
     package var changed: (@MainActor (String) -> Void)?
     /// Handshakes held for an Allow, by connection.
     private var held: [ObjectIdentifier: (connection: PhoneConnection, ask: DeviceAsks.Ask)] = [:]
@@ -166,6 +175,8 @@ package final class MacNet {
     private var shaking: [ObjectIdentifier: PhoneConnection] = [:]
     /// WhoIs lookups under way (counted against `maxHandshakes` with the handshakes).
     package private(set) var whoising = 0
+    /// Those lookups by source address (`limiter.atOnce` with its handshakes).
+    private var whoisingFrom: [String: Int] = [:]
     /// Times `stop` ran: a lookup from before the last one isn't counted down twice.
     private var stops = 0
     private var kept: [UUID: (projector: LinkProjector, at: Date)] = [:]
@@ -182,6 +193,8 @@ package final class MacNet {
     /// When each `devices.vouch` box last took a push from here: one goes again after
     /// `vouchEvery`, so the box never goes stale (`DeviceBook.vouchFor`) while this Mac reaches it.
     private var vouched: [UUID: Date] = [:]
+    /// Devices each box said were removed there and keeps out (H1), as of its last answer.
+    private var removedOn: [UUID: [UUID]] = [:]
     package static var vouchEvery: TimeInterval = 6 * 3600
     /// The hourly look that keeps linked boxes vouched for; armed by the first catch-up.
     private var vouchTimer: (() -> Void)?
@@ -273,6 +286,7 @@ package final class MacNet {
     package func openAddWindow() {
         let until = clock().addingTimeInterval(Self.addWindowLength)
         addUntil = until
+        joined = nil
         shared.withLock { $0.addUntil = until }
         addCancel?()
         addCancel = schedule(Self.addWindowLength) { [weak self] in self?.closeAddWindow() }
@@ -285,12 +299,22 @@ package final class MacNet {
     package func closeAddWindow() {
         guard addUntil != nil else { return }
         addUntil = nil
+        joined = nil
         shared.withLock { $0.addUntil = nil }
         addCancel?()
         addCancel = nil
         refusals = []
         pairing.stop()
         refresh()
+        Devices.shared.changed()
+    }
+
+    /// A device Allowed in the window is up: "<name> joined", and the window closes itself soon.
+    private func joinedUp(_ name: String) {
+        guard addUntil != nil else { return }
+        joined = name
+        addCancel?()
+        addCancel = schedule(Self.joinedFor) { [weak self] in self?.closeAddWindow() }
         Devices.shared.changed()
     }
 
@@ -636,6 +660,7 @@ package final class MacNet {
         held = [:]
         shaking = [:]
         whoising = 0
+        whoisingFrom = [:]
         stops += 1
         // Their `closed` events find nothing left to count down: the count starts again here.
         shared.withLock { $0.handshakes = 0 }
@@ -723,14 +748,22 @@ package final class MacNet {
         guard let tailnet = host.tailnet else { return Sockets.closeFD(fd) }
         // WhoIs lookups under way count too: each holds a LocalAPI round trip off the main actor.
         guard shared.withLock({ $0.handshakes }) + whoising < Self.maxHandshakes else { return Sockets.closeFD(fd) }
+        // One source has at most `limiter.atOnce` under way: no device, even one the book
+        // holds, takes the room every other device needs.
+        guard underway(from: remote) + whoisingFrom[remote, default: 0] < limiter.atOnce else { return Sockets.closeFD(fd) }
         whoising += 1
+        whoisingFrom[remote, default: 0] += 1
         let mine = stops
         let foreground = foreground
         background { [weak self] in
             let who = try? tailnet.whois(remote)
             _ = self
             foreground { [weak self] in
-                if let self, self.stops == mine { self.whoising = max(0, self.whoising - 1) }
+                if let self, self.stops == mine {
+                    self.whoising = max(0, self.whoising - 1)
+                    let left = self.whoisingFrom[remote, default: 1] - 1
+                    self.whoisingFrom[remote] = left > 0 ? left : nil
+                }
                 guard let self, let who else {
                     HostLog.note("korenet", "refused", "whois")
                     return Sockets.closeFD(fd)
@@ -749,6 +782,10 @@ package final class MacNet {
     /// A connected socket's session, server side (tests hand theirs here as an accepted
     /// connection would come).
     package func greet(_ fd: Int32, remote: String, whois: TailnetWhoIs) {
+        // A node has two addresses (IPv4 and IPv6): its node key is held to the same few.
+        let node = whois.node.key
+        guard underway(from: remote) < limiter.atOnce, shaking.values.filter({ $0.whois.node.key == node }).count < limiter.atOnce
+        else { return Sockets.closeFD(fd) }
         let state = shared.withLock { $0 }
         if addOpen, let tag = whois.node.tags.first, AppCap.abilities(capMap: whois.capMap, tagged: true) == nil {
             let name = Self.shortName(whois.node.name)
@@ -932,6 +969,11 @@ package final class MacNet {
         case .established(let peer, let binding):
             shaking[key] = nil
             shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) }
+            // Proven as a device the book holds: not the pre-auth traffic the limit is for (a
+            // phone on mobile data reconnects at every network change). Bounded a minute, and
+            // never for a paused one (parked here, not refused).
+            if !peer.record.isPaused { limiter.refund(connection.remote, .proven) }
+            defer { if joinLinks.contains(key) { joinedUp(peer.record.name) } }
             if peer.record.kind == .mac { return macUp(peer, connection: connection) }
             phoneUp(peer, connection: connection, binding: binding)
         case .messages(let incoming, let record, let settled, let cursors):
@@ -940,11 +982,22 @@ package final class MacNet {
             }
             for mac in macs.values where mac.connection === connection { mac.take(incoming, record: record) }
         case .closed(let reason):
-            if shaking.removeValue(forKey: key) != nil { shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) } }
+            if shaking.removeValue(forKey: key) != nil {
+                shared.withLock { $0.handshakes = max(0, $0.handshakes - 1) }
+                // A device's own node that ran out of time on a slow path costs none either: once a
+                // minute at most, and never a paused one.
+                if reason == NetControl.Reason.timeout, let record = try? host.book.record(nodeKey: connection.whois.node.key), !record.isPaused {
+                    limiter.refund(connection.remote, .slow)
+                }
+            }
             heldDevices[key] = nil
+            let joinLink = joinLinks.remove(key) != nil
             if let entry = held.removeValue(forKey: key) { asks.cancel(entry.ask) }
             if let phone = phones.values.first(where: { $0.connection === connection }) {
-                if !phone.ended { HostLog.note("korenet", "phone gone", reason) }
+                // A join link the phone ended once welcomed: its own client dials next (not a drop).
+                let done = joinLink && reason == "bye " + NetControl.Reason.quit
+                if !phone.ended { HostLog.note("korenet", done ? "phone join link done" : "phone gone", reason) }
+                if done { changed?("join done \(phone.id.uuidString)") }
                 phone.gone()
             }
             macs.values.first { $0.connection === connection }?.gone()
@@ -986,6 +1039,7 @@ package final class MacNet {
             }
             for old in retire { NetAudit.line("retire", ["device": old.uuidString.lowercased(), "by": id]) }
             NetAudit.line("allow", ["device": id, "kind": record.kind.rawValue])
+            joinLinks.insert(ObjectIdentifier(connection))
             connection.admit(record)
             phonesChanged()
         case .deny:
@@ -999,8 +1053,12 @@ package final class MacNet {
         }
     }
 
+    /// A phone linked or the phones changed (Arsenal's services ask about vouching for a phone).
+    static var servicePhonesChanged: (@MainActor () -> Void)?
+
     /// The phones changed: the boxes hear (merging, only what this Mac issued), the port follows.
     package func phonesChanged() {
+        Self.servicePhonesChanged?()
         if let pushDevices {
             pushDevices(issued()?.records ?? [])
         } else {
@@ -1058,6 +1116,7 @@ package final class MacNet {
         StayAwakePhones.connected(awakePhones)
         changed?("up \(peer.record.id.uuidString)")
         Devices.shared.changed()
+        Self.servicePhonesChanged?()
         if phone.waitsForCursors {
             // Its cursors come first; a phone with none sends something else, or a second goes by.
             _ = schedule(1) { [weak phone] in phone?.beginIfWaiting() }
@@ -1241,7 +1300,9 @@ package final class MacNet {
     package func untold() -> [String] {
         guard let me = device else { return [] }
         let boxes = host.directory.all.values.filter { $0.enrolled }.sorted { $0.name < $1.name }
-        return removals().compactMap { removal in
+        let held = Dictionary(((try? host.book.read().devices) ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let there = boxes.flatMap { box in (removedOn[box.device] ?? []).compactMap { id in held[id].map { "\($0) removed on \(box.name) · remove it here too" } } }
+        return there + removals().compactMap { removal in
             let behind = boxes.filter { !Self.told($0, removal, by: me) }
             guard !behind.isEmpty else { return nil }
             let old = behind.filter { removal.kind == .mac && $0.pushed?.by == me && $0.pushed?.vouch != true && ($0.pushed?.bookRev ?? 0) >= removal.rev }
@@ -1289,6 +1350,7 @@ package final class MacNet {
             host.directory.notePushed(nil, device: entry.box)
             return
         }
+        removedOn[entry.box] = result.revoked?.map(\.id)
         var pushed = entry.pushed
         pushed.boxRev = result.rev
         if pushed.vouch == true { vouched[entry.box] = clock() }
@@ -1370,6 +1432,9 @@ package final class MacNet {
 
     /// Handshakes under way.
     package var handshaking: Int { shaking.count }
+
+    /// Handshakes under way from `remote`.
+    private func underway(from remote: String) -> Int { shaking.values.filter { $0.remote == remote }.count }
 
     /// Handshakes under way that aren't waiting on the owner's card: work still running (a WhoIs,
     /// the proofs), each inside its pre-auth window.

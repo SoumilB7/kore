@@ -23,7 +23,7 @@ package final class ArsenalAsks {
     /// How often a held ask looks again for its chat to be idle.
     package var deliverEvery: Duration = .milliseconds(300)
 
-    package enum End: Equatable, Sendable { case answered, expired, gone, cancelled }
+    package enum End: Equatable, Sendable { case answered, expired, gone, cancelled, withdrawn }
 
     package struct Ask: Equatable, Sendable {
         package let id: String
@@ -98,6 +98,7 @@ package final class ArsenalAsks {
         case .expired: return "that ask expired (\(Int(Self.lifetime / 60)) min)"
         case .gone: return "\(ask.askerName) is closed"
         case .cancelled: return "\(ask.askerName) rolled back past that ask: it was cancelled"
+        case .withdrawn: return "\(ask.askerName)'s Arsenal tier was lowered before that ask reached this chat"
         case nil: return nil
         }
     }
@@ -152,6 +153,23 @@ package final class ArsenalAsks {
         }
         for ask in ended { tell(ask) }
         return ended
+    }
+
+    /// What an ask needs of its asker's tier: `chat.ask`'s; another window's chat, Workspace;
+    /// another device's, Device (`AgentChannel.askChat`).
+    static func mayAsk(_ asker: Chat, _ target: Chat) -> Bool {
+        let tier = AgentGrants.tier(chat: asker.id.uuidString)
+        let sameWindow = AgentReads.workspace(of: asker) === AgentReads.workspace(of: target)
+        let needs: AgentTier = !AgentChannel.sameDevice(asker.device, target.device) ? .device : sameWindow ? AgentCommand.ask.tier : .drive
+        return tier >= max(needs, AgentCommand.ask.tier)
+    }
+
+    /// Its asker's tier was lowered before it went: it ends unsent.
+    private func withdraw(_ id: String) {
+        guard var ask = asks[id], ask.open else { return }
+        ask.ended = .withdrawn
+        asks[id] = ask
+        tell(ask)
     }
 
     /// The chat it was for closed before it got there.
@@ -247,6 +265,13 @@ package final class ArsenalAsks {
             guard let target = chats[ask.target] else {
                 gone(ask.id)
                 chats[ask.asker]?.note("⊘ No answer: \(ask.targetName) closed before the ask reached it")
+                continue
+            }
+            // The asker's tier as it is now, not as it was asked: lowered meanwhile below what
+            // the ask needed, it never goes.
+            if let asker = chats[ask.asker], !Self.mayAsk(asker, target) {
+                withdraw(ask.id)
+                asker.note("⊘ Not asked: this chat's Arsenal tier was lowered before the ask reached \(ask.targetName)")
                 continue
             }
             // Once its work has really ended, after what Kore holds for it (`Chat.workEnded`);

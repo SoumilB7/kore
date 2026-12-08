@@ -51,6 +51,9 @@ final class TransferProgress {
         var pausable = false
         /// A failure it can go on from (Retry resumes; Cancel removes the partial copy).
         var resumable = false
+        /// What it waits on now, said in place of its stall: "Waiting · 2 copies ahead", "Reading
+        /// 23,699 files…", "mybox restarting". Gone once its bytes move.
+        var note: String?
 
         var fraction: Double? { total > 0 ? min(1, Double(bytes) / Double(total)) : nil }
         var running: Bool { state == .running }
@@ -59,11 +62,13 @@ final class TransferProgress {
 
         static func == (a: Item, b: Item) -> Bool {
             a.id == b.id && a.title == b.title && a.bytes == b.bytes && a.total == b.total && a.state == b.state && a.shown == b.shown
-                && a.rate == b.rate && a.stalled == b.stalled && a.resuming == b.resuming && a.resumable == b.resumable
+                && a.rate == b.rate && a.stalled == b.stalled && a.resuming == b.resuming && a.resumable == b.resumable && a.note == b.note
         }
     }
 
     private(set) var items: [Item] = []
+    /// Storylines: every bar shows its rows, as under the pointer (a storyline's pointer can't hover).
+    package var storyExpanded = false
     @ObservationIgnored private var cancels: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var retries: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var pauses: [UUID: @MainActor () -> Void] = [:]
@@ -125,6 +130,7 @@ final class TransferProgress {
             if bytes > item.bytes {
                 item.moved = time
                 item.stalled = false
+                item.note = nil
                 // New bytes past where its checkpoint left it: no longer "resuming".
                 if item.bytes > 0 { item.resuming = false }
             }
@@ -132,10 +138,17 @@ final class TransferProgress {
         }
     }
 
-    /// Going again (resumed, or back after a wait): its rate measured afresh.
+    /// What it waits on now (nil: nothing more than its stall says).
+    func note(_ id: UUID, _ text: String?) {
+        edit(id) { if $0.note != text { $0.note = text } }
+    }
+
+    /// Going again (resumed, or back after a wait): its rate measured afresh, and "Resuming…"
+    /// until new bytes move, never a frozen number.
     func running(_ id: UUID) {
         let time = now()
         edit(id) {
+            if $0.state != .running, $0.bytes > 0 { $0.resuming = true }
             $0.state = .running
             $0.rate = 0
             $0.sampled = time
@@ -197,7 +210,51 @@ final class TransferProgress {
 
     func pause(_ id: UUID) { pauses[id]?() }
 
+    /// Goes on: paused, from where it stopped; waiting to reconnect, at once ("try now", not
+    /// after the rest of its wait).
     func resume(_ id: UUID) { resumes[id]?() }
+
+    /// It can go on by Resume (a carry): while paused, or waiting to reconnect.
+    func canResume(_ id: UUID) -> Bool { resumes[id] != nil }
+
+    // MARK: Cancel's choice
+
+    /// The row whose Cancel asks now: "Keep partial" or "Remove partial", on the row itself.
+    private(set) var asking: UUID?
+    @ObservationIgnored private var askedAt = Date.distantPast
+    /// "Remove partial" acts only once the choice has shown this long: a double click on Cancel
+    /// never removes anything.
+    @ObservationIgnored var armAfter: TimeInterval = 0.5
+
+    /// Cancel: one that keeps what it has copied (a carry, going, waiting, paused or stopped) asks on
+    /// its row whether to keep that or remove it; any other stops at once.
+    func askCancel(_ id: UUID) {
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        guard item.pausable || item.resumable else {
+            asking = nil
+            return cancel(id)
+        }
+        asking = id
+        askedAt = now()
+    }
+
+    /// Keep partial: it stops, and what it has copied stays where it was going, to go on from
+    /// later (Resume; Retry once it has stopped for good). One already stopped stays as it is.
+    func keepPartial(_ id: UUID) {
+        if asking == id { asking = nil }
+        guard let item = items.first(where: { $0.id == id }) else { return }
+        if item.state == .running || item.state == .waiting { pause(id) }
+    }
+
+    /// Remove partial: it stops and what it has copied so far is deleted. Not before the choice
+    /// has shown `armAfter`: false then, and nothing happens.
+    @discardableResult
+    func removePartial(_ id: UUID) -> Bool {
+        guard asking == id, now().timeIntervalSince(askedAt) >= armAfter else { return false }
+        asking = nil
+        cancel(id)
+        return true
+    }
 
     /// Running ones that said nothing for `stallAfter` marked so (their line says what they wait on).
     func checkStalls() {
@@ -238,11 +295,12 @@ final class TransferProgress {
     }
 
     func remove(_ id: UUID) {
+        if asking == id { asking = nil }
         cancels[id] = nil
         retries[id] = nil
         pauses[id] = nil
         resumes[id] = nil
-        withAnimation(Motion.fade) { items.removeAll { $0.id == id } }
+        items.removeAll { $0.id == id }
     }
 
     private func edit(_ id: UUID, _ change: (inout Item) -> Void) {
@@ -324,8 +382,9 @@ final class TransferProgress {
         case .done: return []
         case .failed(let why): return [why]
         case .paused: return [[amount, "Paused"].compactMap { $0 }.joined(separator: " · ")]
-        case .waiting: return [[amount, "Paused · " + waitingFor].compactMap { $0 }.joined(separator: " · ")]
+        case .waiting: return [[amount, "Paused · " + (item.note ?? waitingFor)].compactMap { $0 }.joined(separator: " · ")]
         case .running:
+            if let note = item.note { return [[amount, note].compactMap { $0 }.joined(separator: " · ")] }
             guard let amount else { return item.stalled ? [waitingFor] : [] }
             if item.stalled { return [amount + " · " + waitingFor, amount] }
             guard item.rate > 0, item.bytes > 0, item.bytes < item.total, !item.resuming else { return [amount] }
@@ -369,16 +428,18 @@ struct TransferBar: View {
     var body: some View {
         let items = TransferProgress.shared.shown(under: root, window: window)
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                if items.count == 1 {
-                    row(items[0])
+            // Open under the pointer, and while a row's Cancel asks (its choice stays in view).
+            let progress = TransferProgress.shared
+            let open = items.count == 1 || hovered.value || progress.storyExpanded || items.contains { $0.id == progress.asking }
+            VStack(alignment: .leading, spacing: Space.sm) {
+                if open {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in row(item, index).storyID(StoryID.Explorer.transferRow(index)) }
                 } else {
-                    if hovered.value {
-                        ForEach(items) { row($0) }
-                    } else {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
                         bar(TransferProgress.fraction(items), failed: false)
                         Text(TransferProgress.stacked(items)).font(Chrome.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                     }
+                    .storyID(StoryID.Explorer.transferSummary)
                 }
             }
             .padding(.horizontal, Layout.Explorer.headerInset)
@@ -387,16 +448,22 @@ struct TransferBar: View {
             .background(alignment: .top) { Rectangle().fill(Theme.Tree.guide).frame(height: Stroke.hairline) }
             .contentShape(Rectangle())
             .onHover { hovered.value = $0 }
-            .animation(Motion.fade, value: hovered.value)
-            .transition(.opacity)
+            .storyID(StoryID.Explorer.transferBar)
+            // A row turns in place, never in a fade: going → failed or lost, one more or one less,
+            // the stack opening under the pointer. Faded, what it was and what it is drew over each
+            // other ("Lost mybox·10% before it answered"), and the list above slid under it. Only a
+            // bar's fill still glides.
+            .transaction { $0.animation = nil }
         }
     }
 
     /// Its bar, then two lines: what goes where (cut in the middle when narrow) with its
-    /// actions, and its numbers, the longest that fits (`details`) so no number is ever cut. A
-    /// failure's words wrap whole, all of it on hover too.
-    @ViewBuilder private func row(_ item: TransferProgress.Item) -> some View {
+    /// buttons, and its numbers, the longest that fits (`details`) so no number is ever cut. A
+    /// failure's words wrap whole, all of it on hover too. While its Cancel asks, the second line
+    /// is the choice instead: Remove partial at the start, Keep partial at the end, where Cancel was.
+    @ViewBuilder private func row(_ item: TransferProgress.Item, _ index: Int) -> some View {
         let failed: Bool = if case .failed = item.state { true } else { false }
+        let asking = TransferProgress.shared.asking == item.id
         let details = TransferProgress.details(item)
         VStack(alignment: .leading, spacing: Space.xxs) {
             if !failed { bar(item.state == .done ? 1 : item.fraction, failed: false) }
@@ -404,9 +471,11 @@ struct TransferBar: View {
                 Text(TransferProgress.head(item))
                     .font(Chrome.caption).foregroundStyle(failed ? Theme.text : Theme.secondary).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                actions(item, failed: failed)
+                if !asking { actions(item, index) }
             }
-            if failed, let why = details.first {
+            if asking {
+                choice(item, index)
+            } else if failed, let why = details.first {
                 Text(why).font(Chrome.caption).foregroundStyle(Theme.secondary).lineLimit(4).fixedSize(horizontal: false, vertical: true).tip(why)
             } else if !details.isEmpty {
                 ViewThatFits(in: .horizontal) {
@@ -415,26 +484,28 @@ struct TransferBar: View {
                 .font(Chrome.caption).monospacedDigit().foregroundStyle(Theme.tertiary)
             }
         }
-        .tip(failed ? "" : TransferProgress.line(item))
+        .tip(failed || asking ? "" : TransferProgress.line(item))
     }
 
-    /// Cancel while it goes (a carry's: Pause or remove its partial copy, asked in a popup);
-    /// Resume when paused; Retry after a failure.
-    @ViewBuilder private func actions(_ item: TransferProgress.Item, failed: Bool) -> some View {
+    /// Its buttons: Pause (a carry) and Cancel while it goes; Resume ("try now" while it waits to
+    /// reconnect) and Cancel when stopped; Retry after a failure, with Cancel (its partial copy
+    /// kept) or a close.
+    @ViewBuilder private func actions(_ item: TransferProgress.Item, _ index: Int) -> some View {
         let progress = TransferProgress.shared
         switch item.state {
-        case .running, .waiting:
-            action("Cancel") {
-                guard item.pausable else { return progress.cancel(item.id) }
-                Self.ask(item.id, pause: true)
-            }
+        case .running:
+            if item.pausable { action("Pause", index) { progress.pause(item.id) } }
+            action("Cancel", index) { progress.askCancel(item.id) }
+        case .waiting:
+            if progress.canResume(item.id) { action("Resume", index, tip: "Try now") { progress.resume(item.id) } }
+            action("Cancel", index) { progress.askCancel(item.id) }
         case .paused:
-            action("Resume") { progress.resume(item.id) }
-            action("Cancel") { Self.ask(item.id, pause: false) }
+            if progress.canResume(item.id) { action("Resume", index) { progress.resume(item.id) } }
+            action("Cancel", index) { progress.askCancel(item.id) }
         case .failed:
-            action("Retry") { progress.retry(item.id) }
+            action("Retry", index) { progress.retry(item.id) }
             if item.resumable {
-                action("Cancel") { Self.ask(item.id, pause: false) }
+                action("Cancel", index) { progress.askCancel(item.id) }
             } else {
                 Button { progress.dismiss(item.id) } label: { Image(systemName: "xmark").font(Chrome.caption) }
                     .buttonStyle(.plain).foregroundStyle(Theme.tertiary).tip("Dismiss").storyID(StoryID.Explorer.transferDismiss)
@@ -444,21 +515,20 @@ struct TransferBar: View {
         }
     }
 
-    /// A carry's Cancel: Pause (kept) or remove the partial copy, in a Kore popup where the
-    /// pointer is.
-    static func ask(_ id: UUID, pause: Bool) {
+    /// Cancel's choice, on the row: Remove partial (it stops, what's copied so far is deleted) at
+    /// the start, Keep partial (it stops, what's copied stays to go on from) at the end.
+    private func choice(_ item: TransferProgress.Item, _ index: Int) -> some View {
         let progress = TransferProgress.shared
-        if let confirm = StorylineSeams.confirm { return confirm("remove partial") ? progress.cancel(id) : progress.pause(id) }
-        guard let window = KoreAsk.front() else { return }
-        var entries: [OptionItem] = []
-        if pause { entries.append(OptionItem("Pause") { progress.pause(id) }) }
-        entries.append(OptionItem("Cancel and remove the partial copy", destructive: true) { progress.cancel(id) })
-        OptionsMenu.shared.show(entries, at: window.mouseLocationOutsideOfEventStream, in: window, source: "transfer")
+        return HStack(spacing: Space.sm) {
+            action("Remove partial", index, danger: true, tip: "Stop and delete what's copied so far") { progress.removePartial(item.id) }
+            Spacer(minLength: 0)
+            action("Keep partial", index, tip: "Stop and keep what's copied, to resume later") { progress.keepPartial(item.id) }
+        }
     }
 
-    private func action(_ title: String, _ run: @escaping () -> Void) -> some View {
-        Button(title, action: run).buttonStyle(.plain).font(Chrome.caption).foregroundStyle(Theme.tertiary)
-            .storyID(StoryID.Explorer.transfer(title))
+    private func action(_ title: String, _ index: Int, danger: Bool = false, tip: String? = nil, _ run: @escaping () -> Void) -> some View {
+        Button(title, action: run).smallButton(danger: danger).tip(tip ?? "")
+            .storyID(StoryID.Explorer.transfer(title, row: index))
     }
 
     /// Determinate when the total is known, else a quiet sweep.
@@ -485,9 +555,51 @@ extension Workspace {
     }
 
     /// A carry going into this folder that can pause: its Cancel asks Pause or remove.
-    package func storyRunningTransfer(_ title: String, pause: @escaping @MainActor () -> Void, cancel: @escaping @MainActor () -> Void) -> UUID {
-        TransferProgress.shared.begin(title, done: title, place: .mac(folder.path), total: 1_000_000, shown: true, cancel: cancel, pause: pause)
+    package func storyRunningTransfer(
+        _ title: String, pause: @escaping @MainActor () -> Void, resume: (@MainActor () -> Void)? = nil, cancel: @escaping @MainActor () -> Void
+    ) -> UUID {
+        TransferProgress.shared.begin(title, done: title, place: .mac(folder.path), total: 1_000_000, shown: true, cancel: cancel, pause: pause, resume: resume)
     }
 
+    /// Storylines: how long Remove partial waits after Cancel asks before it acts.
+    package func storyTransferArm(_ seconds: TimeInterval) { TransferProgress.shared.armAfter = seconds }
+
     package func storyForgetTransfer(_ id: UUID) { TransferProgress.shared.finish(id, cancelled: true) }
+
+    /// Storylines: a transfer into this folder partway: `bytes` of `total`, and how it ends.
+    package func storyTransfer(_ title: String, bytes: Int64, total: Int64, pausable: Bool = false) -> UUID {
+        let progress = TransferProgress.shared
+        var pause: (@MainActor () -> Void)?, resume: (@MainActor () -> Void)?
+        if pausable { pause = {}; resume = {} }
+        let id = progress.begin(title, done: title, place: .mac(folder.path), total: total, shown: true, cancel: {}, retry: {}, pause: pause, resume: resume)
+        if total > 0 { progress.update(id, bytes: bytes) }
+        return id
+    }
+
+    /// Storylines: a transfer's turn, as the app makes it: stopped by its peer (`waiting`), paused,
+    /// failed (`resumable`: Retry and Cancel, else Retry and ✕), or gone, in a fade as a removal is.
+    package func storyTransferTurns(_ id: UUID, to turn: String, why: String = "", resumable: Bool = false) {
+        let progress = TransferProgress.shared
+        withAnimation(Motion.fade) {
+            switch turn {
+            case "waiting": progress.waiting(id)
+            case "paused": progress.paused(id)
+            case "failed": progress.finish(id, failure: why, resumable: resumable)
+            default: progress.remove(id)
+            }
+        }
+    }
+
+    /// Storylines: what a transfer waits on, its bytes, its end, as the engines tell them.
+    package func storyTransferNote(_ id: UUID, _ text: String?) { TransferProgress.shared.note(id, text) }
+    package func storyTransferBytes(_ id: UUID, _ bytes: Int64) { TransferProgress.shared.update(id, bytes: bytes) }
+    package func storyTransferDone(_ id: UUID) { TransferProgress.shared.finish(id) }
+
+    /// Storylines: the bars show every row, as under the pointer.
+    package func storyExpandTransfers(_ on: Bool) { TransferProgress.shared.storyExpanded = on }
+
+    /// Storylines: the rows the explorer's bar shows, each as one line.
+    package var storyTransferLines: [String] {
+        TransferProgress.shared.shown(under: .mac(folder.path), window: nil).map(TransferProgress.line)
+    }
 }

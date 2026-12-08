@@ -55,6 +55,19 @@ import Testing
         defaults.set("/opt/\(alias)/kore-host", forKey: "boxKoreHost." + alias)
         defaults.set(["~/a", "~/b"], forKey: "boxRecents." + alias)
         SyncPairs.save(SyncPair(mac: "/Users/me/\(alias)", alias: alias, box: "/home/me/p"), defaults)
+        // What its chats leave here (T8).
+        defaults.set(Data("r-\(alias)".utf8), forKey: "boxReminders." + alias)
+        defaults.set(Data("o-\(alias)".utf8), forKey: "boxOpeners." + alias)
+        defaults.set(["~/gone"], forKey: "boxRecentsForgotten." + alias)
+        defaults.set(Data("g-\(alias)".utf8), forKey: "boxTabGroups.box:\(alias):/home/me/p")
+        let tiers = (defaults.array(forKey: "arsenalTiers") as? [[String]]) ?? [["claude:s-mac", "own"]]
+        defaults.set(tiers + [["box:\(alias):c1", "drive"]], forKey: "arsenalTiers")
+        var device = defaults.dictionary(forKey: "arsenalDeviceUntil") ?? [:]
+        device["box:\(alias):c1"] = 1_800_000_000.0
+        defaults.set(device, forKey: "arsenalDeviceUntil")
+        var chats = defaults.dictionary(forKey: "syncChats") ?? [:]
+        chats["\(alias)/c1"] = true
+        defaults.set(chats, forKey: "syncChats")
 
         var moves = (try? JSONDecoder().decode([MovedChat].self, from: Data(contentsOf: root.appendingPathComponent("hosts/moves.json")))) ?? []
         moves.append(MovedChat(alias: alias, boxChat: "chat-" + alias, boxFolder: "/b", macFolder: "/m", provider: "codex", session: "s-" + alias, gen: 2))
@@ -84,6 +97,20 @@ import Testing
         for prefix in ["boxGrant.", "boxKoreHost.", "boxRecents."] { #expect(defaults.object(forKey: prefix + alias) == nil) }
         #expect(SyncPairs.all(defaults).contains { $0.alias == id && $0.mac == "/Users/me/\(alias)" })
         #expect(!SyncPairs.all(defaults).contains { $0.alias == alias })
+        // T8: what its chats left, under the id; nothing under the alias; the Mac's own entries kept.
+        #expect(defaults.data(forKey: "boxReminders." + id) == Data("r-\(alias)".utf8))
+        #expect(defaults.data(forKey: "boxOpeners." + id) == Data("o-\(alias)".utf8))
+        #expect(defaults.stringArray(forKey: "boxRecentsForgotten." + id) == ["~/gone"])
+        #expect(defaults.data(forKey: "boxTabGroups.box:\(id):/home/me/p") == Data("g-\(alias)".utf8))
+        for key in ["boxReminders.", "boxOpeners.", "boxRecentsForgotten."].map({ $0 + alias }) + ["boxTabGroups.box:\(alias):/home/me/p"] {
+            #expect(defaults.object(forKey: key) == nil, "\(key)")
+        }
+        let tiers = defaults.array(forKey: "arsenalTiers") as? [[String]] ?? []
+        #expect(tiers.contains(["box:\(id):c1", "drive"]) && tiers.contains(["claude:s-mac", "own"]) && !tiers.contains { $0[0].hasPrefix("box:\(alias):") })
+        let device = defaults.dictionary(forKey: "arsenalDeviceUntil") as? [String: Double] ?? [:]
+        #expect(device["box:\(id):c1"] == 1_800_000_000 && device["box:\(alias):c1"] == nil)
+        let chats = defaults.dictionary(forKey: "syncChats") as? [String: Bool] ?? [:]
+        #expect(chats["\(id)/c1"] == true && chats["\(alias)/c1"] == nil)
         #expect(try moves().contains { $0.alias == id && $0.boxChat == "chat-" + alias })
         #expect(try !moves().contains { $0.alias == alias })
         #expect(transfers.load(carry)?.items.first?.source == .box(alias: id, path: "/b/f"))

@@ -134,7 +134,7 @@ package final class ClaudeBackend: ChatBackend {
         try Task.checkCancellation()
         translator.launching()
         backstop.launched()
-        options.mode = ProviderDescriptor.claude.held(options.mode, under: options.modeCeiling)
+        options.mode = ProviderDescriptor.claude.held(options.mode, under: options.modeCeiling, most: options.modeMost)
         // A resumed session's past is read while the CLI starts, and shown as soon as it's read
         // (a page takes a fraction of a second, the CLI a second or more).
         let folder = options.folder
@@ -307,13 +307,14 @@ package final class ClaudeBackend: ChatBackend {
     /// replay's last word on it, for every store that follows).
     private func hold(_ mode: inout String?) -> [ChatEvent] {
         // Above it: the mode it launched in, which is under it (`launch()`).
-        guard let ended = mode, ProviderDescriptor.claude.held(ended, under: options.modeCeiling) != ended else { return [] }
+        guard let ended = mode, ProviderDescriptor.claude.held(ended, under: options.modeCeiling, most: options.modeMost) != ended else { return [] }
         let held = options.mode
         mode = held
         return [.modeChanged(ModeChange(mode: held, previous: ended, source: .session, at: .now))]
     }
 
     package func setModeCeiling(_ level: Int?) { options.modeCeiling = level }
+    package func setModeMost(_ id: String?) { options.modeMost = id }
 
     package func setFileGuard(_ on: Bool) async {
         guard options.guardFiles != on else { return }
@@ -630,7 +631,7 @@ package final class ClaudeBackend: ChatBackend {
         case .sessionStarted(let info):
             KoreSessions.shared.record(cli: "claude", session: info.sessionId, folder: options.folder, launch: "started", account: planAccount)
             // A CLI that says it runs above the chat's ceiling is put back under it.
-            if let mode = info.permissionMode, case let held = ProviderDescriptor.claude.held(mode, under: options.modeCeiling), held != mode {
+            if let mode = info.permissionMode, case let held = ProviderDescriptor.claude.held(mode, under: options.modeCeiling, most: options.modeMost), held != mode {
                 Task { try? await setMode(held) }
             }
         case .raw(let json) where json["type"]?.string == "rate_limit_event":

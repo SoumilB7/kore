@@ -220,6 +220,14 @@ struct DeviceBookTests {
         #expect(throws: TrustError.staleRev) { try book.apply(rev: 1, devices: [macRecord], from: macProof) }
         let next = try book.apply(rev: 5, devices: [macRecord], from: macProof)
         #expect(next.rev == 5 && next.devices == [macRecord])
+        // FG1-2: the approval key the box holds is its own: a set never sets, changes or clears it.
+        var pushed = macRecord
+        pushed.approvalKey = SoftwareIdentity().publicKey
+        #expect(try book.apply(rev: 6, devices: [pushed], from: macProof).devices.first?.approvalKey == nil)
+        let held = SoftwareIdentity().publicKey
+        try book.update { $0[0].approvalKey = held }
+        #expect(try book.apply(rev: 8, devices: [pushed], from: macProof).devices.first?.approvalKey == held)
+        #expect(try book.apply(rev: 9, devices: [macRecord], from: macProof).devices.first?.approvalKey == held)
     }
 
     @Test func revokingAMacDropsWhatItIssued() throws {

@@ -152,7 +152,7 @@ final class Driver {
             if closed != nil { return false }
             let left = deadline - now()
             if left <= 0 { return false }
-            var watch = pollfd(fd: session.descriptor, events: Int16(POLLIN | (session.wantsWrite ? POLLOUT : 0)), revents: 0)
+            var watch = pollfd(fd: session.descriptor, events: Int16(POLLIN | (session.canWrite ? POLLOUT : 0)), revents: 0)
             _ = poll(&watch, 1, Int32(min(left, 0.25) * 1000) + 1)
         }
     }

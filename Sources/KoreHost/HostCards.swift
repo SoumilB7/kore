@@ -148,6 +148,7 @@ enum HostMeta {
         made.controls = controls(hc)
         // 1.9: the tier the driving client last said (1.6), or a client set (`chat.setArsenal`).
         made.arsenal = hc.arsenal ?? "off"
+        made.arsenalRev = hc.record.arsenalRev ?? 0
         made.opener = hc.record.opener
         return made
     }

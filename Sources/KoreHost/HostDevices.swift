@@ -30,7 +30,11 @@ extension HostDaemon {
             for added in next.devices where !before.contains(where: { $0.id == added.id }) {
                 HostJournal.audit("allow", ["device": added.id.uuidString.lowercased(), "kind": added.kind.rawValue, "by": peer.device.uuidString.lowercased()])
             }
-            client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: set.id, ok: true, rev: next.rev)))
+            // What it still holds that was removed here (H1): kept out, and the Mac says so.
+            let held = (try? devices.book.revoked()) ?? []
+            let out = held.filter { gone in set.records.contains { gone.blocks($0) } }.map(\.wire)
+            for gone in out { HostJournal.audit("kept out", ["device": gone.id.uuidString.lowercased(), "by": peer.device.uuidString.lowercased()]) }
+            client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: set.id, ok: true, rev: next.rev, revoked: out.isEmpty ? nil : out)))
             endRevoked()
             dropRevokedBuild()
             // A device waiting here that the set allowed leaves the list: the owner Macs hear.
@@ -152,8 +156,9 @@ extension HostDaemon {
         }
     }
 
-    /// `kore-host devices remove` changed the book (it signals SIGUSR1): links of devices gone
-    /// end now, not at their next command (live follows never send one).
+    /// `kore-host devices remove` changed the book, or `kore-host revoke` a grant (each signals
+    /// SIGUSR1): links of devices gone end now, not at their next command (live follows never send
+    /// one), and their shells with them.
     package func devicesChanged() {
         endRevoked()
         dropRevokedBuild()
@@ -164,8 +169,13 @@ extension HostDaemon {
     func endRevoked() {
         for connection in provenClients where connection.deviceId != nil { _ = connection.current() }
         // A revoked or paused device's pipes too, mid-copy: its carry pauses on the Mac.
-        let live = Dictionary(devices.all().map { ($0.id, $0.isPaused) }, uniquingKeysWith: { a, _ in a })
+        let book = devices.read()
+        let live = Dictionary((book ?? []).map { ($0.id, $0.isPaused) }, uniquingKeysWith: { a, _ in a })
         pipes.stop { live[$0] ?? true }
+        // Its shells too (FC2-4), and those of a grant revoked (`kore-host revoke`), but only on a
+        // read: a book or grants folder it can't read ends nobody's processes.
+        let grants = GrantStore(paths.grants).names()
+        terminals.end(heldBy: { book == nil ? false : live[$0] ?? true }, grantGone: { name in grants.map { !$0.contains(name) } ?? false })
     }
 
     /// The pending list to one owner Mac (on its connect, when there's any).

@@ -225,12 +225,14 @@ extension Workspace {
     /// A tier a chat brought: on when the chat can have it here, else off, said once. None, when
     /// the settings came `whole`: off, and a tier kept from before for it isn't restored.
     static func carryArsenal(_ tier: ArsenalTier?, whole: Bool = true, to chat: Chat) {
-        guard let tier else {
+        guard let brought = tier else {
             guard whole else { return }
             Arsenal.shared.turnOff(chat)
             ArsenalMemory.keep(nil, under: ArsenalMemory.key(chat))
             return
         }
+        // Device moved onto a box comes as Window: only Touch ID here gives a box's chat Device.
+        let tier = Arsenal.shared.carried(brought, to: chat)
         guard chat.arsenal != tier else { return }
         if let why = arsenalOff(tier, chat) {
             Arsenal.shared.turnOff(chat)
@@ -238,6 +240,7 @@ extension Workspace {
             return chat.note("Arsenal \(tier.title) is off · \(why)")
         }
         Arsenal.shared.choose(tier, chat)
+        if tier != brought { Arsenal.shared.deviceNotCarried(chat) }
     }
 
     /// Why a chat can't have `tier` here now (nil: it can). `chat` nil: one not open yet.

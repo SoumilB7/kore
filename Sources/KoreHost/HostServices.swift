@@ -42,13 +42,15 @@ package final class HostServices: ChatServices {
     }
 
     nonisolated package static func instructions(host: String, machine: String = machine) -> String {
-        "This chat runs on \(host), \(machine), through kore-host. The user sees it as a tab in Kore on their Mac. "
+        "This chat runs on \(host), \(machine), through kore-host, whether or not Kore on the user's Mac or phone is connected; "
+            + "they see it there as a tab when one is. "
             + "Kore's tools act only while the user has Arsenal on for this chat; otherwise a tool says how to turn it on."
     }
 
     /// Told with the `kore_app` server, after the box's paragraph.
     package static let toolInstructions = """
-        Kore gives you `kore_app` tools (and a `kore` command on PATH) to act on Kore on the user's Mac: kore_new_chat opens a new tab with a claude \
+        Kore gives you `kore_app` tools (and a `kore` command on PATH) to act on Kore: on this machine's chats, and on the user's \
+        Mac's while Kore there is connected. kore_new_chat opens a new tab with a claude \
         or codex chat (on this machine, or with place mac on the Mac), kore_send sends a message to another chat, \
         kore_list_chats and kore_read_chat read chats, kore_set_model changes this chat's model, and more. \
         Ordinary coding needs none of them. Use them when the user asks for something in Kore, such as another tab \
@@ -78,6 +80,9 @@ package final class HostServices: ChatServices {
     package func refreshAccount(_ cli: String) {}
     package func modelsListed(_ cli: String, _ models: [ModelOption]) { onModels?(cli, models) }
     package func arsenalFollowMode(_ chat: Chat) {}
+    /// Set by the daemon: marks its chats that read the rule `chat` kept.
+    package var onAlwaysKept: ((Chat) -> Void)?
+    package func alwaysKept(_ chat: Chat) { onAlwaysKept?(chat) }
     package func tap(_ chat: Chat, _ event: ChatEvent) { onEvent?(chat, event) }
     package func transcriptReplaced(_ chat: Chat) { onTranscript?(chat) }
     /// A rollback cut a chat's history, asked by any client: the box starts its log again.

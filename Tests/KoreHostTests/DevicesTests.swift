@@ -165,6 +165,49 @@ struct DevicesTests {
         #expect(store.rev == 9)
     }
 
+    /// H1: a device removed on the box itself (its console: a stolen phone while the Mac is away)
+    /// stays out though the owner Mac that issued it still pushes it, merging or whole; the box
+    /// names it; an Allow on that Mac later brings it back, and once the Mac removed it too the
+    /// box forgets it. A phone's removal of a lost Mac holds the same way.
+    @Test func aRemovalOnTheBoxOutlastsTheMacsPushes() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let macKey = SoftwareIdentity()
+        let mac = record(.mac, key: macKey, owner: true)
+        try store.book.update { $0.append(mac) }
+        let phone = record(.phone, issuedBy: mac.id), other = record(.phone, issuedBy: mac.id)
+        let peer = try proven(mac, macKey)
+        _ = try store.merge(records: [phone, other], from: peer)
+        guard case .device = try store.remove(phone.id.uuidString) else {
+            Issue.record("not removed")
+            return
+        }
+        var next = try store.merge(records: [phone, other], from: peer)
+        #expect(Set(next.devices.map(\.id)) == [mac.id, other.id])
+        #expect(try store.book.revoked().map(\.id) == [phone.id])
+        #expect(try store.book.revoked().first?.blocks(phone) == true)
+        next = try store.set(rev: next.rev + 1, records: [mac, phone, other], from: peer)
+        #expect(!next.devices.contains { $0.id == phone.id })
+        // Allowed again on the Mac: a record added after the removed one.
+        var again = phone
+        again.added = t0.addingTimeInterval(60)
+        next = try store.merge(records: [again, other], from: peer)
+        #expect(next.devices.contains { $0.id == phone.id })
+        #expect(try store.book.revoked().isEmpty)
+        // Removed here again, then on the Mac too: it no longer sends it, and the box forgets it.
+        _ = try store.remove(phone.id.uuidString)
+        _ = try store.merge(records: [other], from: peer)
+        #expect(try store.book.revoked().isEmpty)
+        // A lost Mac a phone removed: a whole set from the other owner Mac doesn't bring it back.
+        let lostKey = SoftwareIdentity()
+        let lost = record(.mac, key: lostKey, owner: true)
+        var asker = record(.phone, issuedBy: lost.id)
+        asker.raiseKey = SoftwareIdentity().publicKey
+        try store.book.update { $0 += [lost, asker] }
+        _ = try store.revokeMac(lost.id, by: asker)
+        next = try store.set(rev: try store.book.read().rev + 1, records: [mac, lost, other], from: peer)
+        #expect(!next.devices.contains { $0.id == lost.id })
+    }
+
     @Test func aMergeDropsThePendingEntriesItAllowsByIdOrNodeKey() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let macKey = SoftwareIdentity()

@@ -661,6 +661,9 @@ struct KoreNetSystemTests {
             await w.plus()
             let pixel = w.phone("Pixel 9"), galaxy = w.phone("Galaxy")
             await w.joinPhone(pixel)
+            // The Add device window closes itself once a phone joined (owner, 2026-12-05: "still
+            // searching after the phone joined"): "+" again for the next one.
+            await w.plus()
             await w.joinPhone(galaxy)
             await w.expectSettled(boxes: [box], phones: [pixel, galaxy])
         }

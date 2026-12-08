@@ -8,6 +8,31 @@ import Testing
 /// it's done, fades, or stays with a failure.
 @MainActor
 struct TransferProgressTests {
+    /// What a transfer waits on is said, never a frozen number: its turn for a pipe, a long file
+    /// list, a box restarting; back after a wait it's "Resuming…" until bytes move (2026-12-05:
+    /// "735 MB of 7.5 GB" for five minutes, and "waiting for mybox" with nothing moving).
+    @Test func whatItWaitsOnIsSaid() {
+        let progress = TransferProgress()
+        let id = progress.begin("Copying ChangeManagement to mybox", done: "Copied", total: 1000, peer: "mybox", shown: true)
+        func line() -> String { TransferProgress.line(progress.items.first { $0.id == id }!) }
+        progress.note(id, "Reading 23,699 files…")
+        #expect(line().hasPrefix("Copying ChangeManagement to mybox · ") && line().hasSuffix(" · Reading 23,699 files…"))
+        progress.note(id, PipeSlots.waitingLine(2))
+        #expect(line().hasSuffix("· Waiting · 2 copies ahead"))
+        // Bytes move: the note goes.
+        progress.update(id, bytes: 300)
+        #expect(progress.items.first { $0.id == id }?.note == nil)
+        // The box restarting: paused, and why.
+        progress.waiting(id)
+        progress.note(id, "mybox restarting")
+        #expect(line().hasSuffix("· Paused · mybox restarting"))
+        // Back: "Resuming…" until new bytes move, then the bytes again.
+        progress.running(id)
+        #expect(line().hasPrefix("Resuming ChangeManagement to mybox…"))
+        progress.update(id, bytes: 400)
+        #expect(line().hasPrefix("Copying ChangeManagement to mybox · 400 bytes of "))
+    }
+
     @Test func timeLeftIsSaidRoughly() {
         #expect(TransferProgress.left(remaining: 0, rate: 1000) == nil)
         #expect(TransferProgress.left(remaining: 1000, rate: 0) == nil)
@@ -202,6 +227,54 @@ struct TransferProgressTests {
         #expect(item() == nil)
     }
 
+    /// The owner, 2026-12-05: "make those buttons". A carry's Cancel asks on its row: Keep partial
+    /// stops it with what's copied kept (paused, Resume goes on); Remove partial stops it and deletes
+    /// that, only once the choice has shown a moment (a double click never removes). Anything that
+    /// keeps nothing stops at once. Waiting to reconnect, Resume reaches the carry (try now).
+    @Test func cancelAsksKeepOrRemovePartialOnTheRow() {
+        let progress = TransferProgress()
+        var clock = Date(timeIntervalSince1970: 1_000)
+        progress.now = { clock }
+        var said: [String] = []
+        let carry = progress.begin(
+            "Copying NCDEX to mybox", done: "Copied to mybox", total: 100, peer: "mybox", shown: true, cancel: { said.append("cancel") },
+            retry: { said.append("retry") }, pause: { said.append("pause") }, resume: { said.append("resume") })
+        // Waiting to reconnect: Resume is there, and it reaches the carry now.
+        progress.waiting(carry)
+        #expect(progress.canResume(carry))
+        progress.resume(carry)
+        #expect(said == ["resume"])
+        // Cancel asks; Keep partial pauses it (kept), and the ask is gone.
+        progress.running(carry)
+        progress.askCancel(carry)
+        #expect(progress.asking == carry && said == ["resume"], "nothing stopped yet")
+        progress.keepPartial(carry)
+        #expect(progress.asking == nil && said == ["resume", "pause"])
+        // Paused: Keep partial leaves it as it is.
+        progress.paused(carry)
+        progress.askCancel(carry)
+        progress.keepPartial(carry)
+        #expect(said == ["resume", "pause"])
+        // Remove partial: nothing at the same moment as the ask, then it cancels (the partial goes).
+        progress.askCancel(carry)
+        clock = clock.addingTimeInterval(0.2)
+        #expect(!progress.removePartial(carry) && progress.asking == carry && said == ["resume", "pause"])
+        clock = clock.addingTimeInterval(progress.armAfter)
+        #expect(progress.removePartial(carry) && progress.asking == nil && said == ["resume", "pause", "cancel"])
+        #expect(!progress.removePartial(carry), "once")
+        // A stopped carry's Cancel asks too; the row gone, so is its ask.
+        progress.finish(carry, failure: "It stopped.", resumable: true)
+        progress.askCancel(carry)
+        #expect(progress.asking == carry)
+        progress.remove(carry)
+        #expect(progress.asking == nil)
+        // A chat copy keeps nothing: its Cancel stops it at once, no ask.
+        var stopped = false
+        let chat = progress.begin("Copying chat to mybox", done: "Copied", shown: true, cancel: { stopped = true })
+        progress.askCancel(chat)
+        #expect(stopped && progress.asking == nil && !progress.canResume(chat))
+    }
+
     /// What a quit left: a running carry goes on at the next launch ("Resuming…"), a paused one
     /// waits for Resume, and Cancel removes a paused one's partial copy and checkpoint.
     @Test func aRelaunchGoesOnFromTheCheckpoints() async throws {
@@ -233,7 +306,58 @@ struct TransferProgressTests {
         #expect(await waitFor(60) { journals.load(paused.id) == nil })
         #expect(try FileManager.default.contentsOfDirectory(atPath: root + "/into") == ["proj"])
     }
+
+    /// "Try now" (Resume) while a carry waits out its backoff calls the wait off: when its time
+    /// comes it starts nothing, so the carry never runs twice; a later stop's own wait is the one
+    /// that goes on (Kore-3, 2026-12-05). The backoff's clock is the test's.
+    @Test func tryNowCallsOffTheWaitSoTheRetryNeverRunsTwice() async throws {
+        let root = "/tmp/ktp-\(UUID().uuidString.prefix(6))"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try FileManager.default.createDirectory(atPath: root + "/from", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root + "/into", withIntermediateDirectories: true)
+        try Data("notes\n".utf8).write(to: URL(fileURLWithPath: root + "/from/notes.md"))
+        let journals = CarryJournals(directory: URL(fileURLWithPath: root + "/transfers"))
+        let progress = TransferProgress()
+        progress.doneHold = .milliseconds(10)
+        let carries = FileCarries(journals: journals, transfers: progress)
+        let clock = HeldWaits()
+        carries.sleep = { await clock.sleep($0) }
+        let ends = Counter()
+        carries.start([CarryItem(source: .mac(root + "/from/notes.md"))], into: .mac(root + "/into"), move: false) { _ in ends.n += 1 }
+        let id = try #require(progress.items.first?.id)
+        let state = { progress.items.first { $0.id == id }?.state }
+        // Stopped before a byte (as a sleep stops it): it waits out its first step.
+        carries.slept()
+        #expect(await waitFor(30) { clock.count == 1 })
+        #expect(carries.runs == 1 && state() == .waiting)
+        // Try now: a run at once, which stops too and waits out a step of its own.
+        carries.resume(id)
+        #expect(carries.runs == 2 && state() == .running)
+        carries.slept()
+        #expect(await waitFor(30) { clock.count == 2 })
+        #expect(state() == .waiting)
+        // The first wait's time comes: called off, it starts nothing.
+        clock.end(0)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(carries.runs == 2 && state() == .waiting)
+        // The second's: one run, and the copy lands once.
+        clock.end(1)
+        #expect(await waitFor(30) { journals.load(id) == nil })
+        #expect(carries.runs == 3 && ends.n == 1 && carries.active == 0)
+        #expect(FileManager.default.contentsEqual(atPath: root + "/from/notes.md", andPath: root + "/into/notes.md"))
+    }
 }
+
+/// Backoff waits held until the test ends each one, in any order.
+private final class HeldWaits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [CheckedContinuation<Void, Never>] = []
+    var count: Int { lock.withLock { held.count } }
+    func sleep(_: Duration) async { await withCheckedContinuation { c in lock.withLock { held.append(c) } } }
+    func end(_ index: Int) { lock.withLock { held[index] }.resume() }
+}
+
+@MainActor private final class Counter { var n = 0 }
 
 /// Busy test runs run the main actor late: waits for `check`, up to `seconds` (only a copy that
 /// never ends takes that long; 5 s ran out on a busy Mac with the copy on its way).

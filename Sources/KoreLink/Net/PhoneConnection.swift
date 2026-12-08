@@ -29,6 +29,8 @@ package final class PhoneConnection: @unchecked Sendable {
         case usageSince(UsageWire.Since)
         /// Its answer to this Mac's key handover (`device.rekey.result`).
         case rekeyResult(RekeyWire.Result)
+        /// Its owner's answer to a service's Allow card this Mac sent it (`service.answer`).
+        case serviceAnswer(ServiceWire.Answer)
         case invalid
     }
 
@@ -48,6 +50,13 @@ package final class PhoneConnection: @unchecked Sendable {
         guard payload.count <= 1024, payload.range(of: Data(RekeyWire.result.utf8)) != nil,
               let result = DevicesWire.decode(RekeyWire.Result.self, payload), result.t == RekeyWire.result, result.id.count <= 64 else { return nil }
         return result
+    }
+
+    /// A `service.answer`, looked at only when small and naming it.
+    static func serviceAnswer(_ payload: Data) -> ServiceWire.Answer? {
+        guard payload.count <= 1024, payload.range(of: Data(ServiceWire.answer.utf8)) != nil,
+              let answer = DevicesWire.decode(ServiceWire.Answer.self, payload), answer.t == ServiceWire.answer, answer.id.count <= 64 else { return nil }
+        return answer
     }
 
     /// A `leave` message's id; nil for anything else (looked at only when small and naming it).
@@ -102,7 +111,7 @@ package final class PhoneConnection: @unchecked Sendable {
         session = NetSession(fd: fd, role: .server(setup), clock: clock)
     }
 
-    /// The challenge goes; the proof has its 2 s.
+    /// The challenge goes; the proof has its window (`NetSession.preAuthWindow`).
     package func start() {
         queue.async { [self] in
             guard let watched = Self.dup(session.descriptor) else { return close(NetControl.Reason.limit) }
@@ -172,6 +181,8 @@ package final class PhoneConnection: @unchecked Sendable {
                     incoming.append(.usageSince(ask))
                 } else if let result = Self.rekeyResult(message.payload) {
                     incoming.append(.rekeyResult(result))
+                } else if let answer = Self.serviceAnswer(message.payload) {
+                    incoming.append(.serviceAnswer(answer))
                 } else if let decoded = try? LinkMessage.decode(message.payload) {
                     incoming.append(.link(decoded))
                 } else {
@@ -199,7 +210,7 @@ package final class PhoneConnection: @unchecked Sendable {
     /// A write source while frames wait; a timer for the handshake's deadline.
     private func arm() {
         guard !told.closed else { return }
-        if session.wantsWrite {
+        if session.canWrite {
             if writer == nil, let watched = Self.dup(session.descriptor) {
                 let source = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: queue)
                 source.setCancelHandler { Darwin.close(watched) }

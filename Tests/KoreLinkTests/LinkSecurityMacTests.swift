@@ -61,6 +61,23 @@ extension MacNetCatchUpTests {
         #expect(devices.untold.isEmpty)
     }
 
+    /// H1 on the Mac: a box that keeps out a phone this Mac still holds (removed on its console)
+    /// says so, and Devices shows it until this Mac removes it too.
+    @Test func aPhoneRemovedOnTheBoxShowsInDevices() throws {
+        let (rig, box) = try rig()
+        defer { rig.finish() }
+        let pixel = Phone()
+        try rig.allow(pixel)
+        let devices = MacNetDevices { rig.net }
+        let link = FakeBoxLink(box: box, rev: 2)
+        rig.net.catchUp(link)
+        let set = try #require(link.posted.last)
+        rig.net.took(DevicesWire.Result(id: set.id, ok: true, rev: 3, revoked: [.init(id: pixel.id, at: Date())]))
+        #expect(devices.untold == ["Pixel 9 removed on mybox · remove it here too"])
+        devices.remove(pixel.id)
+        #expect(!devices.untold.contains { $0.contains("removed on") })
+    }
+
     @Test func anOlderBoxCantTakeAMacsRemovalAndDevicesSaysSo() throws {
         let (rig, box) = try rig()
         defer { rig.finish() }

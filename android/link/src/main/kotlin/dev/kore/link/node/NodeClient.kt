@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -142,6 +143,14 @@ class NodeClient(
     val queued: StateFlow<Set<String>> = queuedFlow.asStateFlow()
     /** What this phone may do on the node, as its welcome said. */
     val abilities: StateFlow<List<String>> = abilitiesFlow.asStateFlow()
+
+    private val serviceAsksFlow = MutableStateFlow<List<dev.kore.link.trust.ServiceWire.Ask>>(emptyList())
+    /**
+     * Services on this node waiting for the owner's Allow (`service.ask`), oldest first: each
+     * goes when it's answered here, answered elsewhere or over there (`service.answer` without
+     * `by`), or with the link it came on.
+     */
+    val serviceAsks: StateFlow<List<dev.kore.link.trust.ServiceWire.Ask>> = serviceAsksFlow.asStateFlow()
 
     /** When the node was last up (ms). */
     @Volatile var lastSeen: Long? = null
@@ -266,6 +275,8 @@ class NodeClient(
             is Internal.LinkDown -> if (event.link === session) {
                 session = null
                 parked = false
+                // A box hears an answer only on the link it asked on: its cards go with it.
+                serviceAsksFlow.value = emptyList()
                 machine.on(NodeMachine.Event.Ended(event.reason), clock())
                 if (event.reason == "revoked" && deviceFlow.value.kind == dev.kore.link.trust.NodeKind.MAC) onRevoked()
             }
@@ -785,6 +796,44 @@ class NodeClient(
         }
     }
 
+    /**
+     * A service on this node asking the owner (`service.ask`): kept for the card when it's for
+     * this node itself (a node asks only for its own services); anything else is answered no.
+     */
+    private fun takeServiceAsk(message: JsonObject) {
+        val link = session ?: return
+        val ask = dev.kore.link.trust.ServiceWire.Ask.fromJson(message) ?: return
+        if (ask.approval.machine != deviceFlow.value.id) {
+            link.send(dev.kore.link.trust.ServiceWire.answer(ask.id, null, null).bytes())
+            return
+        }
+        serviceAsksFlow.update { asks -> (asks.filter { it.id != ask.id } + ask).takeLast(SERVICE_ASKS) }
+    }
+
+    /**
+     * Allow on the service's card: the approval, `by` this phone ([me]), signed with `kore_raise`
+     * (the fingerprint), answered on the link it came on. Null once sent; else why not: `cancelled`
+     * (no fingerprint, or a prompt showing already), `gone` (answered or over meanwhile), `offline`.
+     */
+    suspend fun allowService(ask: dev.kore.link.trust.ServiceWire.Ask, me: UUID): String? {
+        val signer = raiseSigner ?: return "cancelled"
+        if (serviceAsksFlow.value.none { it.id == ask.id }) return "gone"
+        val link = session ?: return "offline"
+        val sig = signer.sign(ask.signed(me).digest) ?: return "cancelled"
+        // Answered elsewhere, or the link changed, while the fingerprint showed.
+        if (session !== link || serviceAsksFlow.value.none { it.id == ask.id }) return "gone"
+        link.send(dev.kore.link.trust.ServiceWire.answer(ask.id, me, sig).bytes())
+        serviceAsksFlow.update { asks -> asks.filter { it.id != ask.id } }
+        return null
+    }
+
+    /** Deny on the service's card (the default): nothing is kept there. */
+    fun denyService(ask: dev.kore.link.trust.ServiceWire.Ask) {
+        if (serviceAsksFlow.value.none { it.id == ask.id }) return
+        session?.send(dev.kore.link.trust.ServiceWire.answer(ask.id, null, null).bytes())
+        serviceAsksFlow.update { asks -> asks.filter { it.id != ask.id } }
+    }
+
     private fun answerLogs(message: JsonObject) {
         if (deviceFlow.value.kind != dev.kore.link.trust.NodeKind.MAC) return
         val read = logs ?: return
@@ -813,6 +862,11 @@ class NodeClient(
             }
             "logs.get" -> answerLogs(message)
             dev.kore.link.trust.Rekey.ASK -> takeRekey(message)
+            dev.kore.link.trust.ServiceWire.ASK -> takeServiceAsk(message)
+            // Over: answered on another device, timed out, or its `allow` gone.
+            dev.kore.link.trust.ServiceWire.ANSWER -> dev.kore.link.trust.ServiceWire.over(message)?.let { id ->
+                serviceAsksFlow.update { asks -> asks.filter { it.id != id } }
+            }
             // A box (or the Mac) says a Mac's key changed there: that Mac's row says so (R1-N1).
             dev.kore.link.trust.Rekey.CHANGED -> {
                 val device = message.str("device")?.let { runCatching { java.util.UUID.fromString(it) }.getOrNull() }
@@ -855,6 +909,8 @@ class NodeClient(
         const val RESUME_PROBE_MS = 1_000L
         /** The Mac waits up to 100 s for its owner on a new fingerprint key. */
         const val RAISE_KEY_MS = 110_000L
+        /** Service cards kept waiting per node, the newest last. */
+        const val SERVICE_ASKS = 8
         /** Leave waits this long for each Mac's answer before signing out. */
         const val LEAVE_MS = 2_000L
         /** Bytes per upload chunk, before base64. */

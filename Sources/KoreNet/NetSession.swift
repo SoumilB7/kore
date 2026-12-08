@@ -180,8 +180,10 @@ package final class NetSession {
     package static let initialCredit = 512 << 10
     package static let maxCredit = 64 << 20
     package static let notSentLowWater = 16 << 10
-    /// How long a server waits for the hello.
-    package static let preAuthWindow: TimeInterval = 2
+    /// How long a server waits for the hello: the challenge's way out and the hello's way back
+    /// over a relayed mobile path, with the phone's signing between (2 s refused the owner's
+    /// phone on mobile data three times, 2026-12-06).
+    package static let preAuthWindow: TimeInterval = 10
     /// How long a client waits for the welcome (as the SSH route's 20 s handshake).
     package static let clientWindow: TimeInterval = 20
 
@@ -297,10 +299,6 @@ package final class NetSession {
             flush()
             return []
         }
-        if let deadline, clock() >= deadline {
-            fail(NetControl.Reason.timeout)
-            return []
-        }
         var inbox: [NetMessage] = []
         reading: while !isClosed {
             let bytes: [UInt8]
@@ -335,6 +333,12 @@ package final class NetSession {
                 }
             }
         }
+        // The deadline after the read: a hello that came in time is answered however late this
+        // side got to it (a busy main thread).
+        if let deadline, !isClosed, clock() >= deadline {
+            fail(NetControl.Reason.timeout)
+            return []
+        }
         if case .established = state {
             let owed = decoder.takeStreamBytes()
             if owed > 0 { control(.credit(owed)) }
@@ -359,6 +363,12 @@ package final class NetSession {
 
     /// Whether frames are waiting for the socket to take them.
     package var wantsWrite: Bool { !out.isEmpty || !scheduler.isEmpty }
+
+    /// Something can go on the socket now. A write source or a poll for POLLOUT follows this, not
+    /// `wantsWrite`: stream frames waiting for the peer's credit can't go, and a writable socket
+    /// asked about them anyway wakes at once, again and again (2026-12-05: `kore pipe` at 90% CPU
+    /// moving 2.7 MB/s). Credit comes on a read, which looks again.
+    package var canWrite: Bool { !out.isEmpty || scheduler.canSend }
 
     /// Stream-queue bytes the peer will still take from this side.
     package var credit: Int { scheduler.credit }

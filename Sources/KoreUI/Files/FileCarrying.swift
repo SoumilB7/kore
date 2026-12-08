@@ -82,6 +82,10 @@ final class FileCarries {
     @ObservationIgnored var backoff: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(30), .seconds(60), .seconds(120)]
     /// Interruptions in a row with no new bytes before it's said failed (Retry goes on).
     @ObservationIgnored var giveUpAfter = 8
+    /// How it waits out a backoff step (tests: their own clock).
+    @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// Runs started, across every carry (tests).
+    @ObservationIgnored private(set) var runs = 0
     /// Makes the boxes a carry reaches (tests: their own).
     @ObservationIgnored var reach: (String) -> (connection: HostConnection, box: CarryBox) = { alias in
         let connection = BoxBinding.connection(alias)
@@ -206,6 +210,7 @@ final class FileCarries {
         hold(job)
         let carry = FileCarry(journal: job.journal, boxes: job.boxes, journals: journals, resuming: resuming)
         job.carry = carry
+        runs += 1
         transfers.running(id)
         showPending(job)
         let items = job.journal.items.map(\.carry)
@@ -214,6 +219,7 @@ final class FileCarries {
         carry.onProgress = { [weak self, weak carry] in
             guard let self, let carry else { return }
             transfers.update(id, bytes: carry.bytes, total: carry.total)
+            transfers.note(id, carry.note)
             // Once counted: which are folders.
             let kinds = zip(items, carry.counts).filter { $0.1 != nil && pending[folder.child($0.0.name)]?.isFolder != $0.1?.dir }
             if !kinds.isEmpty { setPending { for (item, count) in kinds { pending[folder.child(item.name)] = (id, count?.dir == true) } } }
@@ -241,6 +247,9 @@ final class FileCarries {
             if job.tries <= giveUpAfter {
                 job.waiting = true
                 transfers.waiting(id)
+                // Why it waits, when a box says: "Paused · mybox restarting" (its kore-host
+                // updating or restarting), never a frozen number.
+                transfers.note(id, Self.waitNote(job.held))
                 return later(job)
             }
             job.journal.state = .failed
@@ -267,25 +276,33 @@ final class FileCarries {
         transfers.finish(id, failure: outcome.failure, cancelled: outcome.cancelled)
     }
 
+    /// What a waiting carry waits on: a box restarting says so.
+    static func waitNote(_ held: [HostConnection]) -> String? {
+        guard let box = held.first(where: { !$0.isOnline && ($0.lastReason ?? "").hasSuffix("is restarting") }) else { return nil }
+        return "\(NodeNames.name(box.alias)) restarting"
+    }
+
     /// Goes on after the next wait, if its boxes are linked then; if not, when they link.
     private func later(_ job: Job) {
         job.wait?.cancel()
         let delay = backoff[min(max(0, job.tries - 1), backoff.count - 1)]
+        let sleep = sleep
         job.wait = Task { [weak self, weak job] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self, let job else { return }
+            try? await sleep(delay)
+            // Called off (a resume, a link back, a pause) or a run under way: nothing more.
+            guard !Task.isCancelled, let self, let job, job.carry == nil, job.waiting else { return }
             job.wait = nil
             if job.held.allSatisfy(\.isOnline) { self.run(job, resuming: true) }
         }
     }
 
     /// A box's link came or went: one going stops the runs over it; one back lets waiting ones
-    /// go on (after their wait).
+    /// go on at once, any wait called off (2026-12-05: a carry sat minutes after mybox was back).
     private func linked(_ id: UUID, _ up: Bool) {
         guard let job = jobs[id] else { return }
         if !up {
             job.carry?.interrupt()
-        } else if job.waiting, job.wait == nil, job.held.allSatisfy(\.isOnline) {
+        } else if job.waiting, job.carry == nil, job.held.allSatisfy(\.isOnline) {
             run(job, resuming: true)
         }
     }
@@ -302,8 +319,12 @@ final class FileCarries {
         transfers.paused(id)
     }
 
+    /// Resume, and "try now" while it waits: its pending wait is called off first, so it never
+    /// starts a second run after this one.
     func resume(_ id: UUID) {
         guard let job = jobs[id], job.carry == nil else { return }
+        job.wait?.cancel()
+        job.wait = nil
         job.tries = 0
         run(job, resuming: true)
     }

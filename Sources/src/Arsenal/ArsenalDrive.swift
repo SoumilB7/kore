@@ -8,26 +8,12 @@ import KoreCore
 /// (a new tab as ⌘T and a CLI's pick open it, a message as the composer sends it), so it looks
 /// and runs the same; the receiving chat says who it came from. Approving stays the user's.
 extension Chat {
-    /// The lowest mode a caller allows another chat's permission card from, once (the owner's to
-    /// confirm, 2026-11-15): Auto, whose CLI runs commands without asking first, so what it allows
-    /// another to do it could do itself (Codex: Approve for me and up). Nil: no caller does.
-    package static let approvalFloor: String? = "auto"
-
     /// Held messages let in by another chat's agent (chat, by, messages), for the log: the app's
     /// on the Mac, kore-host's journal on a box.
     package static var heldLetIn: (_ chat: String, _ by: String, _ messages: Int) -> Void = { _, _, _ in }
-
-    /// At or above `approvalFloor`, and not there by "Allow commands in Plan".
-    package static func mayApprove(_ caller: Chat) -> Bool {
-        guard let floor = approvalFloor else { return false }
-        let rank = caller.arsenalRank
-        return !rank.unreviewed && modeLevel(rank.id) >= modeLevel(floor)
-    }
-
-    /// "Auto", for a refusal.
-    package static var approvalFloorLabel: String {
-        approvalFloor.map { floor in ClaudeModes.all.first { $0.id == floor }?.label ?? floor } ?? "any level"
-    }
+    /// A card another chat's agent answered (chat, card, what was done, by whom), for the log: the
+    /// app's on the Mac, kore-host's journal on a box.
+    package static var cardAnswered: (_ chat: String, _ card: String, _ what: String, _ by: String) -> Void = { _, _, _, _ in }
 
     /// What it can do on its own now is no more than `other` can (`noFreer`), and it hasn't been
     /// told Always allow where `other` hasn't: Drive reaches it.
@@ -69,6 +55,8 @@ extension Chat {
     ) -> Result<String, ArsenalRefusal> {
         var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let refusal = Self.arsenalRefusal(text) { return .failure(refusal) }
+        // A service's own lead is its one; anything after it, and anyone else's text, has none.
+        if MessageSender.serviceLed(sender?.isService == true ? MessageSender.shownText(text, sender: sender) : text) { return .failure(Self.serviceLedRefusal) }
         if Self.arsenalLead(text) == "/" {
             text = String(String.UnicodeScalarView(text.unicodeScalars.drop { $0 != "/" }))
             if case .failure(let refusal) = arsenalCommand(text) { return .failure(refusal) }
@@ -76,6 +64,9 @@ extension Chat {
         if when == .queue, !queueGoesNow {
             guard !closed, !accountRestartPending else { return .failure(.init("This chat can't take a message right now.")) }
             if sender == nil { note("Arsenal · queued by \(caller)") }
+            if let sender, sender.kind == .chat, heldSends.count(where: { $0.sender?.key == sender.key }) >= Self.heldPerSender {
+                return .failure(.init(Self.heldFullLine))
+            }
             queueSend(text, sender: sender, reportTo: reportTo == nil ? nil : sender?.key)
             done?(.success(true))
             return .success(Self.heldLine)
@@ -106,6 +97,14 @@ extension Chat {
 
     /// What the sender is told of a message Kore holds.
     package static let heldLine = "Queued: Kore holds it until that chat's work ends (its turn, background work, cards), then sends it."
+
+    /// Another sender's message dressed as a service's.
+    package static let serviceLedRefusal = ArsenalRefusal("Only a service's messages start with \u{201C}From service\u{201D}: say it another way.")
+
+    /// The messages Kore holds for a chat from one sender (a chat or a service) at most: a sender
+    /// that keeps sending into a chat that's stuck is told, not queued without end.
+    package static let heldPerSender = 20
+    package static let heldFullLine = "Kore holds \(heldPerSender) of your messages for that chat already: not sent. They go once its work ends."
 
     /// The first character that counts: invisible format characters (U+200B, U+FEFF, U+2060, …)
     /// before a "/" or "!" don't hide it, as a CLI may drop them.
@@ -159,12 +158,6 @@ extension Chat {
         return .success(())
     }
 
-    /// A question card's answers, an option's label (or typed text, where the card takes it) per
-    /// question in order; `deny`, which any card takes; or `allow`, a permission card allowed once,
-    /// by a caller at Auto or above (one whose own mode lets its CLI run commands without asking
-    /// first), in a chat it reaches (the owner, 2026-11-15); an Auto-asks card run once or Always
-    /// allowed with Window or above too (`arsenalRunAutoAsk`). Never another card's Always
-    /// allow, a plan, a sign-in or a secret question: those stay the user's.
     /// Held cross-session messages let in by another chat's agent at Window or above (the owner,
     /// 2026-11-18: ask here, answer there): never by a chat whose own message is held there, and
     /// never a hold a flag can't lift. The chat's line says who let them in.
@@ -194,36 +187,49 @@ extension Chat {
         }
     }
 
-    /// `always`: Always allow on an Auto-asks card. `tier`: the caller's Arsenal tier, for an
-    /// Auto-asks card (nil: off).
+    /// A card answered by another chat's agent, as a person answers it (the owner, 2026-12-08:
+    /// "it can fully continue or fully allow another chat"): any choice the card offers, Allow
+    /// once, Always allow, a plan's approval, a question's answers, Deny, from a caller at any Act
+    /// tier in a chat it reaches (the channel decides reach and tier; Read and Off never get here).
+    /// Its own commands, its helpers' deletes, a chat it started: all its to allow. The owner's
+    /// still: a sign-in, a secret question, a command that removes the working folder or one
+    /// above it, a home folder or a system path (or one the card doesn't say), on any card, and an
+    /// Always rule wider than the one line (`agentAlwaysRule`). The chat's line says who answered,
+    /// as their sender tag names them, and the log has it.
     package func arsenalAnswer(
         _ cardId: String, _ choices: [String], deny: Bool, allow: Bool = false, always: Bool = false, by caller: Chat? = nil, tier: ArsenalTier? = nil
     ) -> Result<String, ArsenalRefusal> {
         guard let card = approvals.pending.first(where: { $0.id == cardId }) else { return .failure(.init("That card was answered or withdrawn.")) }
         guard !card.signIn else { return .failure(.init("Only you answer a sign-in.")) }
+        let by = Self.answeredBy(caller, in: self)
         if deny {
             answer(card, .deny)
-            note("Arsenal · denied “\(card.title)”")
-            return .success("Denied.")
+            return answered(card, "Denied", by, card.title, "Denied.")
         }
         if allow, let senders = card.held {
             return arsenalLetIn(card, senders: senders, by: caller)
         }
-        if allow || always, card.fileGuard { return .failure(.init(Self.fileGuardLine)) }
-        if allow || always, let refusal = Self.startedRefusal(self, by: caller) { return .failure(refusal) }
         if allow || always, card.autoStop { return arsenalRunAutoAsk(card, always: always, by: caller, tier: tier) }
-        if always { return .failure(.init("Only you choose Always allow here; an agent may Always allow only a card Auto asks about.")) }
-        if allow {
-            guard card.isPermission else { return .failure(.init("Only a permission card is allowed this way; plans stay yours to approve.")) }
-            guard let caller, Self.mayApprove(caller) else {
-                guard Self.approvalFloor != nil else { return .failure(.init("Only you allow a chat's commands.")) }
-                return .failure(.init("Only a chat at \(Self.approvalFloorLabel) or above allows another's commands: this one is \(caller?.controls.activeMode.label ?? "outside Kore")."))
-            }
-            answer(card, .allow)
-            note("Arsenal · allowed “\(card.title)” · by \(caller.shortID)")
-            return .success("Allowed once.")
+        if allow || always, card.plan == nil, let refusal = Self.agentRefusal(card, always: always, folder: folder.path) { return .failure(refusal) }
+        if card.plan != nil, allow || always {
+            // Approved as it stands: the chat's mode stays (Accept edits is the owner's raise).
+            answer(card, .approvePlan(autoAcceptEdits: false))
+            return answered(card, "Plan approved", by, card.title, "Plan approved.")
         }
-        guard !card.questions.isEmpty else { return .failure(.init("Only you approve this. An agent may deny it.")) }
+        if always {
+            guard card.isPermission, card.canAlwaysAllow else {
+                return .failure(.init(card.alwaysAllowNote ?? "This card has no Always allow: allow it once."))
+            }
+            answer(card, .allowAlways)
+            return answered(card, "Always allowed", by, Self.agentAlwaysRule(card).map(KoreAlwaysRule.shown) ?? card.title, "Always allowed.")
+        }
+        if allow {
+            guard card.isPermission else { return .failure(.init("This card asks questions: give an answer for each.")) }
+            if let note = card.allowNote { return .failure(.init(note)) }
+            answer(card, .allow)
+            return answered(card, "Allowed", by, card.title, "Allowed once.")
+        }
+        guard !card.questions.isEmpty else { return .failure(.init("Allow it, Always allow it or deny it: this card asks no questions.")) }
         guard choices.count == card.questions.count else { return .failure(.init("This card asks \(card.questions.count) question(s): give one answer each.")) }
         var answers: [String: [String]] = [:]
         for (question, choice) in zip(card.questions, choices) {
@@ -237,16 +243,79 @@ extension Chat {
             }
         }
         answer(card, .answers(answers))
-        note("Arsenal · answered “\(card.title)”")
-        return .success("Answered.")
+        return answered(card, "Answered", by, card.title, "Answered.")
+    }
+
+    /// A card's shell command: Claude's Bash, Codex's command (with network or not), or any card
+    /// that carries one.
+    static func isCommand(_ card: Approval) -> Bool {
+        card.command != nil || card.tool == "Bash" || card.tool?.hasPrefix("commandExecution") == true
+    }
+
+    /// Why an agent can't allow a card's command, once or always (Edge Cases FC1-1, 2026-12-08):
+    /// it removes the working folder or one above it, a home folder or a system path
+    /// (`KoreAlwaysRule.critical`), it removes something Kore can't tell (`unseenRemoval`: a
+    /// command's output, backticks, an unknown variable, a glob above the folder; N1), or the card
+    /// doesn't say its command (an older box's) so Kore can't check it. On every card, an Auto ask or a plain one, here and on a box alike.
+    static func commandRefusal(_ card: Approval, folder: String) -> ArsenalRefusal? {
+        guard isCommand(card) else { return nil }
+        guard let command = card.command, !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .init("Only you allow this: the card doesn't say its command, so Kore can't check it.")
+        }
+        let cwd = card.cwd ?? folder
+        if KoreAlwaysRule.critical(command, cwd: cwd) {
+            return .init("Only you allow this: it removes the working folder or one above it, a home folder or a system path.")
+        }
+        // Kore can't tell what it removes, so it can't rule out the above (Edge Cases N1).
+        guard KoreAlwaysRule.unseenRemoval(command, cwd: cwd) else { return nil }
+        return .init("Only you allow this: Kore can't tell what it removes.")
+    }
+
+    /// The rule an agent's Always allow keeps on a command card, when it is the one line and no
+    /// wider: the card's rule without a `*`, or Codex's for-this-session approval of the line
+    /// (no proposed prefix). Nil for a wildcard (`git push *`, Codex's prefix) or a rule the card
+    /// doesn't say (Claude's own suggestions): the owner's to keep (Edge Cases FC1-1).
+    static func agentAlwaysRule(_ card: Approval) -> String? {
+        if let rule = card.alwaysRule { return rule.contains("*") ? nil : rule }
+        guard card.tool?.hasPrefix("commandExecution") == true, !card.autoStop else { return nil }
+        return card.command
+    }
+
+    /// `commandRefusal`, and on Always a rule wider than the line (where the card offers one).
+    static func agentRefusal(_ card: Approval, always: Bool, folder: String) -> ArsenalRefusal? {
+        if let refusal = commandRefusal(card, folder: folder) { return refusal }
+        guard always, card.canAlwaysAllow, isCommand(card), agentAlwaysRule(card) == nil else { return nil }
+        return .init(wideAlwaysLine)
+    }
+
+    static let wideAlwaysLine = "Only you keep a rule wider than this one line: allow it once."
+
+    /// The card's result in this chat's transcript ("Allowed by “Kore-main” (10ea5a9b) · mybox ·
+    /// Run ls") and in the log; `said`, the caller's answer.
+    func answered(_ card: Approval, _ what: String, _ by: String, _ subject: String, _ said: String) -> Result<String, ArsenalRefusal> {
+        note("\(what) by \(by) · \(subject)")
+        Self.cardAnswered(shortID, card.title, what, by)
+        return .success(said)
+    }
+
+    /// Who answered, as their sender tag names them: its name, its short id, and its device when
+    /// it isn't this chat's ("Mac", or the box's alias).
+    static func answeredBy(_ caller: Chat?, in chat: Chat) -> String {
+        guard let caller else { return "an agent" }
+        let sender = caller.asSender
+        let device = sender.device == boxAlias(chat) ? "" : " · " + (sender.device ?? "Mac")
+        return "\u{201C}\(sender.name)\u{201D} (\(sender.short))" + device
     }
 }
 
 extension Chat {
-    /// What a chat's agent is told when it would allow a command in a chat it made.
-    package static let startedLine = "Only you allow commands in a chat this one started."
-    /// What a chat's agent is told when it would allow a helper chat's delete or replace.
-    package static let fileGuardLine = "Only you allow deleting or replacing files in a chat an agent opened."
+    /// Claude keeps an Always rule in the folder's `.claude/settings.local.json`, which every
+    /// Claude chat in that folder on that device reads: `other` has the rule this chat kept
+    /// (Edge Cases FC1-2). Codex keeps its for this session alone.
+    package func sharesAlwaysRules(with other: Chat) -> Bool {
+        other !== self && providerID == "claude" && other.providerID == "claude" && services.onBox == other.services.onBox
+            && Self.boxAlias(self) == Self.boxAlias(other) && folder.standardizedFileURL.path == other.folder.standardizedFileURL.path
+    }
 
     /// `caller` made this chat, or made, forked or woke one that did, while this one has been open:
     /// its agent could have the new chat run what it wants and allow that itself.
@@ -255,49 +324,31 @@ extension Chat {
     /// The chat it was made from, and that chat's own origins: what a chat made by `caller` keeps.
     package static func origins(madeBy caller: Chat) -> [String] { [caller.arsenalKey] + caller.arsenalOrigins.filter { $0 != caller.arsenalKey } }
 
-    static func startedRefusal(_ chat: Chat, by caller: Chat?) -> ArsenalRefusal? {
-        guard let caller, chat.arsenalStarted(by: caller) else { return nil }
-        return ArsenalRefusal(startedLine)
-    }
-
     /// The lowest tier that runs a command Auto asks about for another chat (the owner, 2026-11-21;
     /// Window since 2026-12-04, in its window: the channel's reach decides which chats).
     package static let autoAskFloor = ArsenalTier.own
 
     /// An Auto card (Claude's "Claude stopped", Codex's review) run once, or Always allowed, by
-    /// another chat's agent (the owner, 2026-11-21): a caller at Auto or above (`mayApprove`) with
-    /// Window or above, never in a chat it started (`arsenalOrigins`),
-    /// never a forced removal of the working folder or above, a home folder or a system path
+    /// another chat's agent (the owner, 2026-11-21): a caller at Window or above, in any mode, in
+    /// any chat it reaches, its own included (the owner, 2026-12-08), never a forced removal of the working folder or above, a home folder or a system path
     /// (`KoreAlwaysRule.critical`). The same answer as the person's Run once or Always allow.
     func arsenalRunAutoAsk(_ card: Approval, always: Bool, by caller: Chat?, tier: ArsenalTier?) -> Result<String, ArsenalRefusal> {
-        if let refusal = Self.startedRefusal(self, by: caller) { return .failure(refusal) }
         if let note = card.allowNote { return .failure(.init(note)) }
-        guard let caller, Self.mayApprove(caller) else {
-            guard Self.approvalFloor != nil else { return .failure(.init("Only you allow a chat's commands.")) }
-            return .failure(.init("Only a chat at \(Self.approvalFloorLabel) or above runs a command Auto asks about: this one is \(caller?.controls.activeMode.label ?? "outside Kore")."))
-        }
+        guard let caller else { return .failure(.init("Only a chat in Kore runs a command Auto asks about.")) }
         guard let tier, ArsenalTier.allCases.firstIndex(of: tier)! >= ArsenalTier.allCases.firstIndex(of: Self.autoAskFloor)! else {
             return .failure(.init("Running a command Auto asks about needs \(Self.autoAskFloor.title) or above: this chat has \(tier?.title ?? "Arsenal off")."))
         }
-        if let command = card.command, KoreAlwaysRule.critical(command, cwd: card.cwd) {
-            return .failure(.init("Only you run this: it removes the working folder or one above it, a home folder or a system path."))
-        }
-        // A command the card doesn't carry (an older box's) can't be checked.
-        if card.command == nil, ["Bash", "commandExecution"].contains(card.tool ?? "") {
-            return .failure(.init("Only you run this: the card doesn't say its command, so Kore can't check it."))
-        }
-        let short = caller.shortID
+        if let refusal = Self.agentRefusal(card, always: always, folder: folder.path) { return .failure(refusal) }
+        let by = Self.answeredBy(caller, in: self)
         if always {
             guard card.canAlwaysAllow, let rule = card.alwaysRule else {
                 return .failure(.init(card.alwaysAllowNote ?? "This card has no Always allow: run it once."))
             }
             answer(card, .allowAlways)
-            note("Arsenal · always allowed “\(KoreAlwaysRule.shown(rule))” · by \(short)")
-            return .success("Always allowed `\(KoreAlwaysRule.shown(rule))`.")
+            return answered(card, "Always allowed", by, KoreAlwaysRule.shown(rule), "Always allowed `\(KoreAlwaysRule.shown(rule))`.")
         }
         answer(card, .allow)
-        note("Arsenal · ran once “\(card.command ?? card.title)” · by \(short)")
-        return .success("Ran once.")
+        return answered(card, "Allowed", by, card.command ?? card.title, "Ran once.")
     }
 }
 

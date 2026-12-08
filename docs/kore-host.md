@@ -352,8 +352,9 @@ What both sides last agreed on (each file's size and mtime) is kept in
 |---|---|
 | `kore-host status` | Shows the version, whether the daemon runs, the service and linger, updates (`update`, and `updated` after a Mac's), grants, folders (missing ones marked), and where claude and codex were found. Offline: it reads only what's kept. |
 | `kore-host allow <name> [--control watch\|act\|full]` | Grants a client. `allow` again issues a new secret. |
-| `kore-host revoke <name>` | Removes a grant. Its connection ends at its next command. |
-| `kore-host grants` | Lists the grants and their control. |
+| `kore-host allow <name> --service [--to <chat id>] [--from <program>]` | Asks you to allow a service on this box (a watcher, a cron job): messages into its chats, with no chat in the middle, once you Allow it on your Mac or phone. `--to` keeps it to one chat, `--from` to one program. See [Services](#services). |
+| `kore-host revoke <name>` | Removes a grant, a service's too. Its connection ends at its next command; a service's next send is refused. |
+| `kore-host grants` | Lists the grants and their control, and the services: the chat each sends to, its program, and the device that allowed it (or "ignored"). |
 | `kore-host run` | Runs the daemon (what the service runs). A second one exits and leaves the first alone. |
 | `kore-host install-service` | Installs and (re)starts it: the systemd user service, the LaunchAgent, or on demand. |
 | `kore-host start` | Starts the daemon as it was installed. |
@@ -403,13 +404,50 @@ How the box handles its files:
 ## Arsenal
 
 A box chat's agent can use Kore's own tools (new tabs, other chats, this chat's model), as a chat
-on the Mac can, once you turn Arsenal on for it: right-click its tab, or ⌥⌘K. The tier and its
-limits are the Mac's, and only the Mac decides each call.
+on the Mac can, once you turn Arsenal on for it: right-click its tab, or ⌥⌘K. The tier is kept in
+the chat's record on the box, with the same rules and limits as on the Mac.
+- The box is the tier's and the opener's one writer. A Mac or phone shows the box's word, and says
+  a change made on it (`chat.setArsenal`) with the version it last saw (`arsenalRev` in the chat's
+  meta). A lower tier always goes; a higher one, or Device for longer, only on the current
+  version, or from an older Kore that names none, only when the box didn't set or lower it since.
+  The tier a message or a follow carries isn't taken. A Mac takes the box's opener and says one
+  only when it opens or takes over a chat itself.
 - While Arsenal is on, kore-host starts the chat's CLI with `kore-host mcp`, the `kore_app` MCP
   server. Turned on or off, the CLI starts again at its next message.
 - Each tool call goes to the daemon on `agent.sock` with the chat's id and a secret the daemon gave
-  that CLI alone, then on to the Mac over the link. kore-host decides nothing.
-- New chats open on the same box and folder; `place: "mac"` opens one in a window on the Mac.
+  that CLI alone. A call about the box's own chats, History and windows kore-host answers itself,
+  a Mac linked or not, judged by the calling chat's tier and mode (never a link's grant): open a
+  past chat, send to a closed one, fork, close, archive and put back, new chats here, close one
+  of the box's windows (Device). Calls about the Mac's chats, windows and files go to the Mac.
+- Opened, woken or forked by a chat, a chat starts no freer than that chat and never above Auto,
+  with its Arsenal off, counted against that chat's new chats, and recorded as its helper. Its
+  mode is held to the caller's exactly (`modeMost`, through its history's replay too), not only
+  under a level, and all of that is written in the save that opens it. An archived chat is put
+  back first, and only by the chat that opened it (else from History). A window closes only with
+  nothing in it to lose (a command running in one of its terminals included), never forced, and
+  never the caller's own; its chats close together, then History's keeping applies once.
+- Every open of a past chat, a viewer's History, a phone's or an agent's, is one operation done
+  after any wait for the CLI's list, by what the box holds then: the caller's tier, reach and
+  budget, and the chat open, closed, archived or moved. Two at once make one chat; only the one
+  that opened it sets what it starts with. A sleeping chat ranks by its kept mode, "Allow commands
+  in Plan" and Always allow, as it will start. A phone's open, or a grant's without full control,
+  starts no freer than Auto.
+- A message from a box chat carries its sender and report-to: the sender's next tool result (or
+  one wake, idle) says when the work ended. The answer comes once the chat took it.
+- `kore_show_tab` needs a screen: the Mac's; with none linked it isn't connected.
+- Every call is one journal line as it ends: a request id, the chat, the command, the tier it was
+  judged by, who answered it (`box`, `mac` with which Mac, or `none`) and how it ended, never what
+  it said; a refusal repeated is written once a minute. A call the Mac had no chat for that the box
+  answers is one `tool route` line, then its outcome.
+- The tier is a field in the chat's record: code running as the box user can change it, but such
+  code can already act as you with `kore-host attach --as`, so it gains nothing new.
+- A chat's Device comes from the Mac with its end time (Touch ID there, 24 hours): kore-host
+  keeps both in the chat's record and ends it itself at that time, by the box's clock, with or
+  without a Mac linked, and after a restart. Device with no end (a phone's, an older Mac's) is
+  Window here.
+- New chats open on the same box and folder; `place: "mac"` (Device) opens one in a window on the
+  Mac: the one `folder` names, else the synced folder's; else it's refused, listing the Mac's open
+  windows.
 - `folder` (`kore new --folder F`, Device) opens a new chat in another folder: one this box
   serves opens here, as the Mac would; any other goes to the Mac, which opens that folder's window
   if none is open (an existing folder; a box's as `box:path`, only on a box Kore has and is
@@ -418,8 +456,83 @@ limits are the Mac's, and only the Mac decides each call.
   is: the new or opened tab isn't selected, its window isn't brought forward (a new one opens
   behind) and Kore isn't activated. The chat decides from what the user asked.
 - `kore_send` (`kore send`) to a chat that isn't open opens it from the folder's History first,
-  as `kore_open_chat` does, then sends; the Mac opens it, on the box.
-- With no Mac connected, a call says "Kore isn't connected to <box> right now".
+  as `kore_open_chat` does, then sends; every refusal is checked before anything opens.
+- A call that needs the Mac, with no Mac connected, says "Kore isn't connected to <box> right now";
+  one naming a chat nothing on the box matches says no chat matches; a reminder says it needs Kore
+  on the Mac for now.
+- At Device a box chat sees every chat on the box.
+- `kore-host devices allow|remove|rekey|forget-approval` are refused from a Kore chat's own
+  commands (its `KORE_CHAT`, the running box's word on its ancestry, or a process still in
+  kore-host's systemd service, detached or not), from a process the box can't trace, and when
+  the running box doesn't answer; each is journaled. It stops a chat's CLI from running them, not
+  a chat set on getting round it (moved out with `systemd-run`, `ssh localhost`, or the files
+  edited directly): a chat with Full access acts as you.
+- A device removed on the box (`kore-host devices remove`, or a phone's removal of a lost Mac) is
+  kept out (`devices/revoked.json`): an owner Mac that still holds it doesn't bring it back with
+  its next push; the box names it in its answer, and Devices on the Mac says "removed on <box> ·
+  remove it here too". An Allow on that Mac after the removal brings it back; once the Mac
+  removed it too, the box forgets it.
+
+## Services
+
+A process on the box that isn't a chat (an always-on watcher, a cron job) can send messages into
+the box's chats with a pass of its own, so no chat has to stay open to relay them. Only you make
+one, on an owner device.
+- `kore-host allow <name> --service [--to <chat id>] [--from <program>]` asks for it: the box
+  shows an Allow card on each of your Macs (and phones) linked to it over KoreNet, and waits up to
+  100 s. Only Allow makes it, or gives an existing one a new pass; the old pass stops then. With
+  none of your devices connected it says so and makes nothing.
+- What you allowed is signed by the device you allowed it on, with a key that needs you there
+  for each signature: a Mac's service-approval key (a Secure Enclave key that asks for Touch ID
+  or the Mac's password after Allow; Kore refuses a kept key that asks for anything else, such as
+  an app password), a phone's fingerprint key. Never a Mac's identity key. The
+  box learns a Mac's approval key with that Mac's first Allow, vouched for by the Secure Enclave
+  identity key it holds for the Mac (not an older file key: that Mac links again first), and
+  keeps it: the Mac's card says the box will learn it, with the key's print, and the box's answer
+  and journal show the same print. A devices push from the Mac never sets or changes it.
+  `kore-host devices forget-approval <Mac>` forgets it (a Mac set up again; journaled), after
+  which that Mac's earlier approvals stop and its next card says the box learns a key again.
+- A phone allows services once a Mac of yours vouched for it: the Mac asks "Let <phone> allow
+  services?" (once, when you use services) and signs the phone's fingerprint key with its
+  approval key, at Touch ID. A Mac takes a phone's Allow only with its own vouch; a box, once it
+  holds that Mac's approval key, only with that Mac's vouch.
+- The approval is kept with the pass in `grants/services/<name>.json` (0600), apart from the
+  link's grants. At every send the box checks the signature against its device book, and that it
+  was made for this box. A file without a good signature is ignored and journaled once
+  (`audit service ignored`), whoever wrote it. A pass revoked or replaced here is listed by its
+  hash (`grants/services/.revoked`, the newest 1024), and each name keeps when its newest revoked
+  pass was made (`.floors`), so a copy of its file put back, or an older one, sends nothing.
+- `--to` is resolved to one chat when you allow it and matched exactly after. `--from` keeps it
+  to one program: a full path (the process that runs `kore-host kore send` must be that
+  executable; not a shell, an interpreter, a package runner like `npx` or `uv`, or a launcher like
+  `tmux` or `ssh`, which run anything, by its name, its code signature on a Mac, or the same
+  bytes as one installed here), or a systemd unit
+  (`slack-watch.service`: the sender must run in that unit's own cgroup under your user manager).
+  Without `--from`, the card says so: any program running as you can use the pass.
+- The service sends with `kore-host kore send --as <name> <chat id> "message" [--now]`, which
+  reads the pass from that file and asks the daemon on `agent.sock`. Nothing else goes over
+  the network: the box answers it itself, whether or not a Mac is connected.
+- It does one thing: a message into a chat, named by its id (never its title), queued until the
+  chat's work ends unless `--now`. A closed chat is opened first (2 a minute); an archived one
+  isn't. No reads, no modes, no cards, no other commands. A "!" line is refused, as for chats.
+  Kore holds 20 of its messages for one chat at most.
+- The chat's CLI reads it as "From service <name>: …", and Kore shows the service's tag (a gear
+  and its name) from the chat's record of who sent each message, kept on the box and carried to
+  the Mac and the phone; never from the text. Another sender's message that starts "From
+  service" is refused.
+- Each send counts once, sent or refused: 10 a minute per service, 30 for all of them together;
+  32 services at most. A try without a good pass counts against the process that tried (10 a
+  minute), never against a service. A sender whose parent processes can't be read, or one under a chat's CLI,
+  is refused. A Mac's services send only into the Mac's own chats.
+- `kore-host revoke <name>` ends it at its next send, from the box's console; `kore-host grants`
+  lists it, with the device that allowed it or "ignored". Each send is one journal line
+  (`service send`, with the service, the chat, the result and the size); a burst of refusals is
+  one line a minute, with how many more.
+- What this doesn't stop: a program of your user on the box can read a pass and send with it,
+  unless `--from` names the program; and one running that same executable, injecting code into
+  it, or moving itself into the unit's cgroup, still can. A program of your user can also delete
+  the list of revoked passes, or a pass (the Mac's Services list says "removed" when one goes),
+  and edit the box's device book, including the approval key it holds.
 
 ## Uninstalling
 
@@ -441,6 +554,6 @@ Mac, remove the box's row.
   lines, Always allow and API keys stay refused, and only a full grant may raise a chat's mode,
   up to Auto.
 - `revoke` (or `allow` again) ends that grant's live connection at its next command.
-- Arsenal's tool calls go only to a full grant's connection, and each is checked on the Mac against
-  that chat's tier there. `agent.sock` is yours alone, as `link.sock` is, and a call names its chat
+- Arsenal's tool calls that need the Mac go only to a full grant's connection, and each is checked
+  on the Mac against that chat's tier there; the box's own are checked on the box. `agent.sock` is yours alone, as `link.sock` is, and a call names its chat
   by a secret that only that chat's running CLI has; it never leaves the box.

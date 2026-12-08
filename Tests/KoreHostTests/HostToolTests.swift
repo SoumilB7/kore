@@ -68,8 +68,12 @@ struct HostToolTests {
         return (rig, grant, hc)
     }
 
-    /// A message with the chat's tier, and its answer.
+    /// A message, the chat's tier said first as a Mac says a change of it (`chat.setArsenal`, on
+    /// the version it saw: the box is the tier's one writer, and the tier a message carries isn't
+    /// taken, S1), and its answer.
     func send(_ client: StreamClient, _ hc: HostChat, _ text: String, arsenal: String?, note: String? = nil) async throws -> ChatCallResult {
+        let wanted = arsenal.flatMap { BoxTools.tiers.contains($0) ? $0 : nil }
+        if wanted != hc.arsenal { #expect(try await client.call(hc.id, .setArsenal(wanted, rev: hc.record.arsenalRev ?? 0)).ok) }
         let id = UUID().uuidString
         client.send(ChatCall(id: id, chatId: hc.id, command: .send(text: text, files: [], queued: nil, id: "m-\(text)"), arsenal: arsenal, note: note))
         var found: ChatCallResult?
@@ -128,11 +132,11 @@ struct HostToolTests {
         defer { rig.finish() }
         let client = try await StreamClient(rig, grant: grant)
         defer { client.close() }
-        // The first follow starts the CLI, with the tier it carries: its first message doesn't
-        // start it again.
+        // The first follow starts the CLI, with its server; the tier a follow carries is never
+        // taken (T13: the box is the tier's one writer). Its first message doesn't start it again.
         client.send(ChatFollow(chatId: hc.id, after: nil, log: nil, arsenal: "own"))
         try await until { made.backends.count == 1 }
-        #expect(made.backends[0].options.agentServer != nil)
+        #expect(made.backends[0].options.agentServer != nil && hc.arsenal == nil)
         #expect(try await send(client, hc, "one", arsenal: "own").ok)
         #expect(made.backends.count == 1)
         let codex = KoreReach.codexArguments(try #require(made.backends[0].options.agentServer))

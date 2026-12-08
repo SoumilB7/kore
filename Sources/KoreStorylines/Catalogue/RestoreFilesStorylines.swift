@@ -72,6 +72,12 @@ enum RestoreStory {
             Expect("the turns' edits on disk") { story in
                 read(story, "a.txt") == "a2\n" && read(story, "b.txt") == "b1\n" && read(story, "c.txt") == "c1\n"
             },
+            // The turn's record (each file's hash as it left it) comes a moment after its end, as
+            // the backends keep it: an edit or a rollback before it would be read as the turn's.
+            Until("the last turn kept for a restore", timeout: .seconds(10)) { story in
+                guard let session = try story.activeChat().listedId else { return false }
+                return FileHistory.of(session).records.contains { $0.files.contains { $0.path.hasSuffix("/c.txt") } }
+            },
         ]
     }
 

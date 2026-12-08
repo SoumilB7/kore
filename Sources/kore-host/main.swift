@@ -6,11 +6,17 @@ import Glibc
 #elseif canImport(Musl)
 import Musl
 #endif
+import AgentTools
+import KoreCore
 import KoreHost
 import KoreNet
 import KoreTrust
 import LinkProtocol
 import Tailnet
+
+// A child kore-host starts through itself (`Disclaim`): it becomes that program here, its signals
+// at their defaults and none blocked, before anything else runs.
+Disclaim.execIfAsked()
 
 // Small pages only, before anything is allocated (`run` and `attach` alike): a huge page touched
 // once stays resident whole.
@@ -23,9 +29,12 @@ let usage = """
            kore-host upgrade [--want <version>] [--grant <name>] [--relogin]
            kore-host tailnet [--within <seconds>] [--until-in]
            kore-host net on|off
-           kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes]]   (a code: "0009 a0e9", or "0009")
+           kore-host devices [allow [--owner] <id|code> | remove <id|code|name> | rekey [<code>] [--yes] | forget-approval <code|name>]   (a code: "0009 a0e9", or "0009")
            kore-host status
            kore-host attach --as <name> [--proto 2]
+           kore-host allow <name> [--control watch|act|full] | allow <name> --service [--to <chat id>] [--from <program>]
+           kore-host revoke <name>
+           kore-host grants
            kore-host mcp
            kore-host kore <command>     (Kore's chat commands for a box chat: kore help)
            kore-host install-service
@@ -51,6 +60,8 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 if URL(fileURLWithPath: CommandLine.arguments.first ?? "").lastPathComponent == "kore" { exit(HostCommand.run(arguments)) }
 let paths = HostPaths()
 let grants = GrantStore(paths.grants)
+/// Run in a box chat's shell, where its `kore` finds the chat: services and grants are the owner's.
+let inChat = ProcessInfo.processInfo.environment[KoreReach.chatVariable] != nil
 let home = HostPaths.home()
 var keep: [Any] = []
 
@@ -100,7 +111,11 @@ case "run":
     HostMemory.keepPrivate()
     if let problem = paths.runtimeProblem { fail("kore-host: \(problem)") }
     if HostLock.held(paths.lock) { fail("kore-host is already running\(runningPid()); this one stops here") }
+    // Every child (a chat's CLI, rsync, the reaper) starts through this binary, so it can be
+    // stopped: the daemon ignores and blocks the signals it handles itself.
+    Disclaim.trampoline = Bundle.main.executablePath
     HostAskHook.install()
+    HostDaemon.keepSenders(paths)
     let host = HostDaemon(paths: paths)
     // `kore-host net on|off` (and `join`, and a Mac's upgrade) change config.json and signal:
     // KoreNet follows at once. Taken before start: its pid is there from the start's first
@@ -152,8 +167,15 @@ case "run":
     }
     keep.append(host)
     dispatchMain()
+case "allow" where arguments.contains("--service"):
+    // A service on this box (a watcher, a cron job): messages into chats, nothing else, once you
+    // Allow it on the card on your Mac or phone.
+    exit(ServiceCommands.allow(Array(arguments.dropFirst()), inChat: inChat, sendWith: "kore-host kore") { HostServiceCommands.ask($0, paths: paths) })
 case "allow":
     guard arguments.count >= 2 else { fail(usage) }
+    guard ServiceGrantStore(grants: paths.grants).load(arguments[1]) == nil else {
+        fail("A service grant is named \(arguments[1]): pick another name, or kore-host revoke \(arguments[1]) first.")
+    }
     var control = GrantControl.act
     if let at = arguments.firstIndex(of: "--control") {
         guard at + 1 < arguments.count, let picked = GrantControl(rawValue: arguments[at + 1]) else { fail("--control is watch, act or full") }
@@ -170,11 +192,20 @@ case "allow":
     } catch { fail("\(error)") }
 case "revoke":
     guard arguments.count >= 2 else { fail(usage) }
-    guard grants.revoke(arguments[1]) else { fail("no grant named \(arguments[1])") }
-    // The daemon reads the grant again on each command: a live connection ends at its next one.
-    print("revoked \(arguments[1])")
+    // A link grant or a service's: a name is only ever one of them.
+    // The daemon reads the grant again on each command (a service's, each send): a live
+    // connection ends at its next one.
+    let revoked = ServiceCommands.revoke(arguments[1], ServiceGrantStore(grants: paths.grants), inChat: inChat, other: { grants.revoke($0) })
+    // The running daemon hears it: the grant's shells end now, not after a day (FC2-4).
+    if revoked == 0, HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8),
+        let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    {
+        kill(pid, SIGUSR1)
+    }
+    exit(revoked)
 case "grants":
     for grant in grants.all() { print("\(grant.name)\t\(grant.control.rawValue)") }
+    for line in HostServiceCommands.lines(paths: paths) { print(line) }
 case "status":
     for line in HostStatus.lines(paths: paths, home: home.path, tailnet: { HostStatus.tailnet(paths) }) { print(line) }
 case "join":
@@ -264,6 +295,11 @@ case "net":
     }
 case "devices":
     let store = DeviceStore(paths: paths)
+    if let what = arguments.dropFirst().first, ["allow", "remove", "rekey", "forget-approval"].contains(what), !(what == "rekey" && arguments.count < 3),
+        let refused = HostServiceCommands.adminRefusal(what, paths: paths, inChat: inChat)
+    {
+        fail("kore-host: " + refused)
+    }
     switch arguments.dropFirst().first {
     case nil:
         let devices = store.all()
@@ -287,6 +323,17 @@ case "devices":
             // A Mac that isn't an owner reads and asks here, never runs (LS3-10).
             let can = record.kind == .mac && !record.owner ? "read+ask, not an owner" : record.abilities.names.joined(separator: "+") + (record.owner ? ", owner" : "")
             print("allowed \(record.name) (\(record.kind.rawValue), \(can))")
+        } catch { fail("kore-host: \(error)") }
+    case "forget-approval":
+        // An owner Mac's service-approval key, forgotten: its next Allow teaches the new one.
+        guard arguments.count >= 3 else { fail(usage) }
+        do {
+            let record = try store.forgetApproval(arguments[2...].joined(separator: " "))
+            let held = record.approvalKey.map(ServiceApproval.keyPrint)
+            HostJournal.audit("service approval key", ["device": record.id.uuidString.lowercased(), "how": "forgotten", "print": held])
+            print(record.approvalKey == nil
+                ? "\(record.name) had no approval key here"
+                : "forgot \(record.name)'s approval key (print \(held ?? "")): its next Allow sets it again, and its card says so; services it allowed with the old one stop")
         } catch { fail("kore-host: \(error)") }
     case "remove":
         guard arguments.count >= 3 else { fail(usage) }

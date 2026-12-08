@@ -7,7 +7,9 @@ import KoreTrust
 ///
 /// What a box leaves on this Mac, and what forgetting does with each:
 /// - dropped: the list (`boxHosts`), `boxGrant.*` and `boxKoreHost.*` (a re-add uses this Mac's
-///   grant name, as a first add does), `boxRecents.*`, its sync pairs (`syncPairs`, their syncs
+///   grant name, as a first add does), `boxRecents.*`, what its chats left (`BoxChatStores`:
+///   reminders, openers, forgotten Recents, kept groups, tiers, Device ends, sync toggles; an owed
+///   Stop all is kept, by the box's device id), its sync pairs (`syncPairs`, their syncs
 ///   stopped and what they agreed on: files stay on both sides), KoreNet's
 ///   entry (`koreNodes`: enrolled, rekeyed, node key, pushed, pending), the name it was given
 ///   (`koreNodeNames`), its pause (`koreNetPaused`), its record in this Mac's book (phones hear
@@ -68,8 +70,18 @@ package struct BoxForget {
         net?.forgetBox(names)
         drop(names: names, entries: entries)
         defaults?.set(listed.filter { !names.contains($0) }, forKey: Self.listedKey)
+        let owed = Set(defaults?.stringArray(forKey: BoxStops.owedKey) ?? []).intersection(names)
         for name in names {
             for prefix in Self.prefixes { defaults?.removeObject(forKey: prefix + name) }
+            // What its chats left here: reminders, openers, kept groups, tiers, Device ends, sync toggles.
+            if let defaults { BoxChatStores.move(defaults, from: name, to: nil) }
+        }
+        // Except a Stop all it's owed (FC2-1): the box still keeps its chats' tiers, so it's owed
+        // still, by its device id (added again under any key, it's sent once it links); a box
+        // known by SSH alone keeps it by its alias, the one a re-add uses.
+        if !owed.isEmpty, let defaults {
+            let kept = entries.isEmpty ? owed : Set(entries.map { BoxStops.deviceKey($0.device) })
+            defaults.set(Set(defaults.stringArray(forKey: BoxStops.owedKey) ?? []).union(kept).sorted(), forKey: BoxStops.owedKey)
         }
         let files = FileManager.default
         // Its syncs stop and their pairs go with what they agreed on; files stay on both sides.

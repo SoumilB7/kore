@@ -1,4 +1,5 @@
 import Foundation
+import KoreTrust
 import Testing
 
 @testable import KoreHost
@@ -130,6 +131,83 @@ struct TerminalTests {
         // Closed: the shell is hung up, reaped, and gone.
         rig.send(PtyClose(ptyId: pty))
         try await until { rig.rig.host.terminals.count == 0 && rig.rig.host.terminals.reaping == 0 }
+    }
+
+    /// T18: Kore quitting says goodbye and lets its box shells go without closing them: each runs
+    /// on, listed (`pty.list`) for that grant only, and attached to again with its output kept.
+    @Test func aGoodbyeLeavesItsShellsListedToAttachAgain() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect()
+        let pty = try await rig.open("o1")
+        rig.type(pty, "echo fir''st\r")
+        try await until { rig.text(pty).contains("first\r\n") }
+        rig.client.socket.send(.bye(.quit))
+        try await until { rig.client.ended || rig.rig.host.terminals.left(grant: "mac").count == 1 }
+        #expect(rig.rig.host.terminals.count == 1)
+        #expect(rig.rig.host.terminals.left(grant: "other").isEmpty)
+        // The next Kore: listed, then attached, its output from the start.
+        try await rig.connect()
+        rig.send(PtyList(id: "l1"))
+        try await until { rig.client.raws.contains { StreamWire.id($0) == "l1" } }
+        let listed = try #require(rig.client.raws.first { StreamWire.id($0) == "l1" }.flatMap { try? JSONDecoder().decode(PtyListed.self, from: $0) })
+        #expect(listed.ptys.map(\.ptyId) == [pty] && listed.ptys.first?.cwd == rig.rig.folder.path && listed.ptys.first?.shell == "sh")
+        rig.send(PtyAttach(id: "a1", ptyId: pty, after: nil))
+        #expect(try await rig.result("a1").ok)
+        try await until { rig.text(pty).contains("first\r\n") }
+        // Shown again: not listed.
+        rig.send(PtyList(id: "l2"))
+        try await until { rig.client.raws.contains { StreamWire.id($0) == "l2" } }
+        #expect(rig.client.raws.first { StreamWire.id($0) == "l2" }.flatMap { try? JSONDecoder().decode(PtyListed.self, from: $0) }?.ptys == [])
+        rig.send(PtyClose(ptyId: pty))
+        try await until { rig.rig.host.terminals.count == 0 }
+    }
+
+    /// FC2-4: a device removed from the box (or paused) has its shells ended at once, not after a
+    /// dropped link's day; a device still allowed, and a grant's own, keep theirs.
+    @Test func aRemovedDevicesShellsEndAtOnce() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        let gone = UUID(), live = UUID()
+        try await rig.connect("gone")
+        let first = try await rig.open("o1")
+        rig.rig.host.terminals.rehome("gone", to: gone.uuidString.lowercased())
+        try await rig.connect("live")
+        let second = try await rig.open("o2")
+        rig.rig.host.terminals.rehome("live", to: live.uuidString.lowercased())
+        try await rig.connect("plain")
+        let third = try await rig.open("o3")
+        let record = DeviceRecord(
+            id: live, name: "mac", kind: .mac, abilities: [.read, .ask, .run], owner: true, identityKey: SoftwareIdentity().publicKey,
+            nodeKeys: ["nodekey:m"], userId: 7, fqdn: "m.", added: Date())
+        try DeviceStore(paths: rig.rig.paths).book.update { $0 = [record] }
+        rig.rig.host.devicesChanged()
+        #expect(rig.rig.host.terminals.count == 2)
+        #expect(!rig.rig.host.terminals.ids.contains(first) && rig.rig.host.terminals.ids.contains(second) && rig.rig.host.terminals.ids.contains(third))
+        rig.rig.host.terminals.stopAll()
+    }
+
+    /// FC2-4: `kore-host revoke` of a grant never upgraded to a device (its shells held by its
+    /// name) ends them when the daemon hears it, shown or left; another grant's stay.
+    @Test func aRevokedGrantsShellsEndAtOnce() async throws {
+        let rig = try Rig()
+        defer { rig.finish() }
+        try await rig.connect("legacy")
+        let shown = try await rig.open("o1")
+        let first = rig.client!
+        try await rig.connect("kept")
+        let kept = try await rig.open("o2")
+        // One of the legacy grant's left by a link that went.
+        try await rig.connect("legacy")
+        let left = try await rig.open("o3")
+        rig.client.socket.close()
+        try await until { rig.rig.host.terminals.left(grant: "legacy").count == 1 }
+        #expect(rig.store.revoke("legacy"))
+        rig.rig.host.devicesChanged()
+        let ids = rig.rig.host.terminals.ids
+        #expect(!ids.contains(shown) && !ids.contains(left) && ids.contains(kept))
+        _ = first
+        rig.rig.host.terminals.stopAll()
     }
 
     @Test func aGrantHoldsEightAndAShellNoClientShowsGivesWay() async throws {

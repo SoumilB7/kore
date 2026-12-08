@@ -127,7 +127,9 @@ final class PhoneClosesBusyWindow: ChatStoryline {
     }
 }
 
-/// A box's window on this Mac, closed from the phone: done, and it's gone, as a Mac folder's.
+/// A box's window open on this Mac is the box's (owner, 2026-12-06: a device's windows never show
+/// as another device's): the phone lists it under the box, from the box's own link, not under
+/// this Mac, and a close sent to this Mac for it changes nothing here.
 final class PhoneClosesBoxWindow: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -137,10 +139,16 @@ final class PhoneClosesBoxWindow: Storyline {
         let box: @MainActor @Sendable (StoryContext) -> ScriptedDriveBox = { driveBox($0, spec) }
         return [
             BoxStep("Open the box folder's window, linked") { try await box($0).open($0) },
-            PhoneClose.pick("the box's window") { try box($0).workspace() },
+            Do("The phone doesn't see the box's window under this Mac") { story in
+                let picked = try box(story).workspace()
+                let heard = PhoneClose.heard(story)
+                heard.window = picked
+                heard.id = LinkWindowStory.id(picked)
+                guard !LinkWindowStory.shown.contains(LinkWindowStory.id(picked)) else { throw StoryFailure.expectation("this Mac lists the box's window as its own") }
+            },
             PhoneClose.ask("box"),
-            PhoneClose.answered("box", "ok"),
-            PhoneClose.gone(),
+            PhoneClose.answered("box", "gone.window"),
+            PhoneClose.open(),
         ]
     }
 }

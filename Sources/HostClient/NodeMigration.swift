@@ -11,13 +11,18 @@ import KoreCore
 // - UserDefaults: `boxHosts` (the list), `boxGrant.<alias>`, `boxKoreHost.<alias>`,
 //   `boxRecents.<alias>`, `syncPairs` (`SyncPair.alias`). `boxGrantsNamed` is one flag for all
 //   boxes: nothing in it to rekey.
+// - UserDefaults the box's chats leave on this Mac (`BoxChatStores`, T8): `boxReminders.<alias>`,
+//   `boxOpeners.<alias>`, `boxRecentsForgotten.<alias>`, `boxTabGroups.box:<alias>:<folder>`,
+//   and the entries keyed by the box in `arsenalTiers` (`box:<alias>:<chat>`),
+//   `arsenalDeviceUntil` (the same) and `syncChats` (`<alias>/<chat>`).
 // - `Kore/hosts/<alias>/` (state.json, chats/, outbox.json, machine.json, sync/, moves/) →
 //   `Kore/nodes/<node>/`.
 // - `Kore/hosts/moves.json` (`MovedChat.alias`), rewritten where it is.
 // - `Kore/transfers/*.json` (`FilePlace.box(alias:)`), under the transfers' `.lock`.
 // - `Kore/usage/forwarded.json` (`ForwardedRequest.chat` = "<box>/<chat id>").
 // - Scene restoration's `BoxPlace{alias}`: mapped as it's decoded (`NodeRenames`).
-// Only in memory, so nothing here: `Workspace` keys `box:<alias>:<folder>`, `ChatClipboard`'s
+// Only in memory, so nothing here: `Workspace` keys `box:<alias>:<folder>` (but for its kept
+// groups, above), `ChatClipboard`'s
 // `.box(alias:)`, `BoxBinding.pendingChat`, `ChatPlaces`, `KoreUsage.boxLogins`.
 
 package struct NodeMigration {
@@ -183,6 +188,7 @@ package struct NodeMigration {
         if (readForwarded() ?? []).contains(where: { $0.chat.hasPrefix(old + "/") }) { return true }
         if (defaults.stringArray(forKey: Self.listKey) ?? []).contains(old) { return true }
         if Self.prefixes.contains(where: { defaults.object(forKey: $0 + old) != nil }) { return true }
+        if BoxChatStores.holds(defaults, old) { return true }
         return SyncPairs.all(defaults).contains { $0.alias == old }
     }
 
@@ -216,6 +222,7 @@ package struct NodeMigration {
             }.filter { seen.insert($0).inserted }
             defaults.set(try? JSONEncoder().encode(moved), forKey: SyncPairs.key)
         }
+        BoxChatStores.move(defaults, from: old, to: new.raw)
     }
 
     // MARK: The box's folder
@@ -350,5 +357,96 @@ package struct NodeRenames: Sendable {
             hops += 1
         }
         return key
+    }
+}
+
+/// What a box's chats leave in this Mac's UserDefaults, under the box's key (T8): rekeyed with the
+/// box (`NodeMigration`), dropped when it's forgotten (`BoxForget`), so a box added again starts
+/// with none of it. The names are the stores' own (KoreUI's `BoxReminders`, `BoxOpeners`,
+/// `BoxWelcome`, `Workspace`'s kept groups, `ArsenalMemory`, `HostSync`).
+package enum BoxChatStores {
+    /// One value per box: `<prefix><key>`.
+    static let prefixes = ["boxReminders.", "boxOpeners.", "boxRecentsForgotten."]
+    /// A box window's kept groups: `boxTabGroups.box:<key>:<folder>`.
+    static let groupsPrefix = "boxTabGroups."
+    /// `[[key, tier]]`, a box chat's key `box:<key>:<chat>`.
+    static let tiersKey = "arsenalTiers"
+    /// `[key: seconds]`, the same keys.
+    static let deviceKey = "arsenalDeviceUntil"
+    /// `[<key>/<chat>: Bool]`.
+    static let syncChatsKey = "syncChats"
+    /// The boxes owed a Stop all (`BoxStops.owedKey`): `[key]`.
+    static let stopOwedKey = "arsenalStopOwed"
+
+    static func chatPrefix(_ key: String) -> String { "box:" + key + ":" }
+
+    /// Anything kept under `key`.
+    static func holds(_ defaults: UserDefaults, _ key: String) -> Bool {
+        if prefixes.contains(where: { defaults.object(forKey: $0 + key) != nil }) { return true }
+        let groups = groupsPrefix + chatPrefix(key)
+        if defaults.dictionaryRepresentation().keys.contains(where: { $0.hasPrefix(groups) }) { return true }
+        if tiers(defaults).contains(where: { $0[0].hasPrefix(chatPrefix(key)) }) { return true }
+        if (defaults.dictionary(forKey: deviceKey) ?? [:]).keys.contains(where: { $0.hasPrefix(chatPrefix(key)) }) { return true }
+        if (defaults.stringArray(forKey: stopOwedKey) ?? []).contains(key) { return true }
+        return (defaults.dictionary(forKey: syncChatsKey) ?? [:]).keys.contains { $0.hasPrefix(key + "/") }
+    }
+
+    private static func tiers(_ defaults: UserDefaults) -> [[String]] {
+        (defaults.array(forKey: tiersKey) as? [[String]] ?? []).filter { $0.count == 2 }
+    }
+
+    /// `old`'s moved to `new`; nil drops them. What `new` holds already stays: its own value of a
+    /// store wins, and its entries stay newest.
+    static func move(_ defaults: UserDefaults, from old: String, to new: String?) {
+        for prefix in prefixes {
+            guard let value = defaults.object(forKey: prefix + old) else { continue }
+            if let new {
+                if let kept = defaults.stringArray(forKey: prefix + new), let more = value as? [String] {
+                    defaults.set(kept + more.filter { !kept.contains($0) }, forKey: prefix + new)
+                } else if defaults.object(forKey: prefix + new) == nil {
+                    defaults.set(value, forKey: prefix + new)
+                }
+            }
+            defaults.removeObject(forKey: prefix + old)
+        }
+        let groups = groupsPrefix + chatPrefix(old)
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(groups) {
+            if let new {
+                let moved = groupsPrefix + NodeMigration.workspaceKey(String(key.dropFirst(groupsPrefix.count)), from: old, to: NodeID(new))
+                if defaults.object(forKey: moved) == nil { defaults.set(value, forKey: moved) }
+            }
+            defaults.removeObject(forKey: key)
+        }
+        let from = chatPrefix(old)
+        let tiers = tiers(defaults)
+        if tiers.contains(where: { $0[0].hasPrefix(from) }) {
+            // Oldest first, as kept: the old key's entries, then everything else as it was.
+            let renamed: [[String]] = new.map { new in
+                tiers.filter { $0[0].hasPrefix(from) }.map { [chatPrefix(new) + $0[0].dropFirst(from.count), $0[1]] }
+            } ?? []
+            let rest = tiers.filter { !$0[0].hasPrefix(from) }
+            let keys = Set(rest.map { $0[0] })
+            defaults.set(renamed.filter { !keys.contains($0[0]) } + rest, forKey: tiersKey)
+        }
+        if var device = defaults.dictionary(forKey: deviceKey), device.keys.contains(where: { $0.hasPrefix(from) }) {
+            for key in device.keys where key.hasPrefix(from) {
+                let value = device.removeValue(forKey: key)
+                if let new, device[chatPrefix(new) + key.dropFirst(from.count)] == nil { device[chatPrefix(new) + key.dropFirst(from.count)] = value }
+            }
+            defaults.set(device, forKey: deviceKey)
+        }
+        if var chats = defaults.dictionary(forKey: syncChatsKey), chats.keys.contains(where: { $0.hasPrefix(old + "/") }) {
+            for key in chats.keys where key.hasPrefix(old + "/") {
+                let value = chats.removeValue(forKey: key)
+                if let new, chats[new + "/" + key.dropFirst(old.count + 1)] == nil { chats[new + "/" + key.dropFirst(old.count + 1)] = value }
+            }
+            defaults.set(chats, forKey: syncChatsKey)
+        }
+        // An owed Stop all goes with the box (FC2-1): lost, its chats would keep Arsenal on.
+        if var owed = defaults.stringArray(forKey: stopOwedKey), owed.contains(old) {
+            owed.removeAll { $0 == old }
+            if let new, !owed.contains(new) { owed.append(new) }
+            if owed.isEmpty { defaults.removeObject(forKey: stopOwedKey) } else { defaults.set(owed.sorted(), forKey: stopOwedKey) }
+        }
     }
 }

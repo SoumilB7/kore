@@ -102,6 +102,8 @@ struct BoxLoginsTests {
         var switched: [String?] = []
         /// Who the sign-in lands on.
         var lands = "new@example.com"
+        /// The sign-in's code (Codex's device code, a pasted one's page): nil for the browser.
+        var code: String?
 
         func store(_ provider: String) -> AccountStore {
             let methods = (Registry.provider(provider)?.account.methods ?? []).filter { LinkPolicy.boxSignIns.contains($0.id) }
@@ -110,10 +112,12 @@ struct BoxLoginsTests {
                 signIn: { @MainActor [self] _, context in
                     asked.append(context.login)
                     let login = context.login
-                    return SignInHandle(url: URL(string: "https://example.com"), wait: { @MainActor [self] in
+                    return SignInHandle(url: URL(string: "https://example.com"), code: code, wait: { @MainActor [self] in
                         // The box makes the account's folder and lists it once it's signed in.
                         if let login, !accounts.contains(where: { $0.id == login }) {
                             accounts.append(LinkAccount(id: login, email: lands, signedIn: true))
+                        } else if let i = accounts.firstIndex(where: { $0.id == login }), accounts[i].signedIn != true {
+                            accounts[i] = LinkAccount(id: accounts[i].id, email: lands, signedIn: true)
                         }
                         return ["loggedIn": true, "authMethod": "claude.ai", "email": .string(lands)]
                     }, cancel: {})
@@ -190,6 +194,61 @@ struct BoxLoginsTests {
         store.signIn("claude", in: URL(fileURLWithPath: "/tmp"))
         _ = try await outcome(store, "claude")
         #expect(box.asked.last == "work")
+    }
+
+    /// Watches a sign-in to its outcome: whether any look at the card showed the outcome under a
+    /// signed-out row ("Signed out", "Sign in to see usage").
+    private func outcomeNeverUnderASignedOutRow(_ store: AccountStore, _ provider: String, row: (AccountStore.Login) -> Bool) async throws -> (AccountStore.Step?, Bool) {
+        var contradicted = false
+        try await settle {
+            guard let step = store.flow(provider)?.step, !step.live else { return false }
+            if store.logins(provider).first(where: row)?.signedOut != false { contradicted = true }
+            return true
+        }
+        return (store.flow(provider)?.step, contradicted)
+    }
+
+    /// The owner's bug (0.3.13): the box's listing said its account was signed out, the owner
+    /// signed in again (the browser, or the code pasted back) as the same account, and for a
+    /// second the card showed "Default · Signed out" over "✓ Still the same account.". The row
+    /// is signed in when the outcome shows, with no listing in between.
+    @Test(arguments: [nil, "ABCD-1234"]) func aBoxSignInNeverShowsItsOutcomeUnderASignedOutRow(_ code: String?) async throws {
+        let box = FakeBox()
+        box.accounts = [LinkAccount(id: "main", email: "me@example.com", signedIn: false)]
+        box.lands = "me@example.com"
+        box.code = code
+        let store = box.store("claude")
+        await store.refresh("claude")
+        try await settle { store.logins("claude").first?.signedOut == true }
+        #expect(store.logins("claude").first?.signedOut == true)
+        store.signIn("claude", in: URL(fileURLWithPath: "/tmp"))
+        let (step, contradicted) = try await outcomeNeverUnderASignedOutRow(store, "claude") { $0.active }
+        #expect(step == .same && !contradicted)
+        #expect(store.logins("claude").first.map { $0.active && !$0.signedOut && $0.email == "me@example.com" } == true)
+    }
+
+    /// On this Mac, Claude's and Codex's main login read signed out, then signed in: the
+    /// outcome never shows under its signed-out row.
+    @Test(arguments: ["claude", "codex"]) func aMacSignInNeverShowsItsOutcomeUnderASignedOutRow(_ cli: String) async throws {
+        try await scratch { _ in
+            final class Signed: @unchecked Sendable { var value = false }
+            let signed = Signed()
+            let yes: JSONValue = cli == "codex"
+                ? ["account": ["type": "chatgpt", "email": "me@example.com"], "requiresOpenaiAuth": true]
+                : ["loggedIn": true, "authMethod": "claude.ai", "email": "me@example.com"]
+            let no: JSONValue = cli == "codex" ? ["requiresOpenaiAuth": true] : ["loggedIn": false]
+            let calls = AccountCalls(
+                status: { signed.value ? yes : no },
+                signIn: { _, _ in SignInHandle(url: URL(string: "https://example.com"), wait: { signed.value = true; return yes }, cancel: {}) },
+                useKey: { _ in nil }, signOut: {})
+            StorylineSeams.accounts = { $0 == cli ? calls : nil }
+            let store = AccountStore()
+            await store.refresh(cli)
+            #expect(store.logins(cli).first?.signedOut == true)
+            store.signIn(cli, in: URL(fileURLWithPath: "/tmp"))
+            let (step, contradicted) = try await outcomeNeverUnderASignedOutRow(store, cli) { $0.id == nil }
+            #expect(step == .signedIn && !contradicted)
+        }
     }
 
     /// Codex keeps one login on a box: no Add account, and its sign-in names no account.

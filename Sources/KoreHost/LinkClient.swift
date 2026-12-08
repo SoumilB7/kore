@@ -405,6 +405,7 @@ final class LinkClient {
     private func stream(_ type: String, _ data: Data) {
         if type == DevicesWire.set { return host.devicesSet(data, from: self) }
         if type == RekeyWire.ask { return host.deviceRekey(data, from: self) }
+        if type == ServiceWire.answer { return host.serviceAnswered(data, from: self) }
         if type == NetSwitchWire.set { return host.netSet(data, from: self) }
         if type == UsageWire.since { return host.usageSince(data, from: self) }
         if type == UpdateWire.keep { return host.updateKeep(data, from: self) }

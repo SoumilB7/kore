@@ -53,7 +53,10 @@ package enum AgentTools {
     static let toArg = ("to", "string", "Where its tab goes: start, end, before:<tab|group> or after:<tab|group> (default: beside this chat).")
 
     /// A chat on a box opens its new chats on that box, in its folder; `place` opens one on the Mac.
-    static let placeArg = ("place", "string", "box (default: this chat's box and folder) or mac (a Kore window on the Mac).")
+    static let placeArg = (
+        "place", "string",
+        "box (default: this chat's box and folder) or mac: the Mac window of the folder this one syncs with, or with folder, that open Mac window (its path or name). Refused otherwise, with the open Mac windows; Device only."
+    )
 
     /// Every tool, in the order an agent reads them. `box`: as a chat on a box sees them.
     package static func tools(box: Bool = false) -> [Tool] {
@@ -223,11 +226,11 @@ package enum AgentTools {
             ], required: []),
         Tool(
             name: "kore_answer", command: "cards.answer",
-            description: "Answer another chat's question card (kore_pending lists them), one answer per question; deny any card; or allow a permission card once, from a chat at Auto or above. An Auto asks card (sudo, a forced removal, a Keychain read, curl into a shell) is run once with allow, or kept with always, from a chat at Auto or above with Window or above; never a removal of the working folder or above, a home folder or a system path. A peer-hold card (messages from other sessions Claude held) is let in with allow, never by a chat whose own message is held. Plans, other cards' Always allow and sign-ins stay the user's (Window: in this window; Workspace: any).",
+            description: "Answer another chat's card (kore_pending lists them) as the user would: allow a command or file change once, Always allow it, approve a plan, answer a question card (one answer per question), or deny any card. An Auto asks card is run once with allow or kept with always. Never a command that removes the working folder or above, a home folder or a system path, on any card, and always keeps only a rule for the one line, never a wider one (allow it once instead). A peer-hold card's messages are let in with allow, never by a chat whose own message is held. Sign-ins and secret questions stay the user's. The chat's line says this chat answered (Window: in this window; Workspace: any; Device: any device).",
             args: [
                 chatArg, ("card", "string", "The card's id."), ("answers", "array", "One option label (or typed text) per question, in order."),
-                ("deny", "boolean", "Deny the card instead."), ("allow", "boolean", "Allow a permission card once (this chat at Auto or above), or let a peer-hold card's messages in."),
-                ("always", "boolean", "Always allow an Auto asks card's kind of command (this chat at Auto or above)."),
+                ("deny", "boolean", "Deny the card instead."), ("allow", "boolean", "Allow the card once (a command, a file change), approve its plan, or let a peer-hold card's messages in."),
+                ("always", "boolean", "Always allow it, where the card offers that and its rule is the one line (no wildcard)."),
             ], required: ["chat", "card"]),
     ]
 
@@ -337,6 +340,11 @@ package enum AgentTools {
     /// acts only in its own window; on a box, the box window (its folder) the chat is in.
     package static func otherWindowLine(has tier: String) -> String {
         "A chat in another window needs Arsenal's \(tierName("drive")) tier; this chat has \(tierName(tier)). " + howLine
+    }
+
+    /// A chat on another device, or a new one there, below Device (the owner, 2026-12-06).
+    package static func otherDeviceLine(has tier: String) -> String {
+        "A chat on another device needs Arsenal's \(tierName("device")) tier; this chat has \(tierName(tier)). " + howLine
     }
 
     /// `chat.new` with `folder` below Device (the owner, 2026-11-22), on the Mac and on a box.

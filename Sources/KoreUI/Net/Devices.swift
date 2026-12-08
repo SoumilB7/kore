@@ -10,6 +10,8 @@ import Tailnet
 package protocol PhoneDevices: AnyObject {
     var phones: [PhoneFacts] { get }
     var addUntil: Date? { get }
+    /// The device just Allowed in the Add device window, its link up (nil: still looking).
+    var joined: String? { get }
     var refusals: [DeviceRefusal] { get }
     func openAddWindow()
     func closeAddWindow()
@@ -26,6 +28,7 @@ package protocol PhoneDevices: AnyObject {
 
 extension PhoneDevices {
     package var untold: [String] { [] }
+    package var joined: String? { nil }
 }
 
 /// Boxes on the tailnet that run kore-host and aren't this Mac's yet (the Welcome "+" list, New
@@ -182,7 +185,7 @@ package final class Devices {
     /// Nothing shows the devices any more: the links held for them go.
     private func letGoOfBoxes() {
         guard !popupOpen, panes == 0 else { return }
-        for connection in popupLinks { connection.release() }
+        for connection in popupLinks { connection.release(.keep) }
         popupLinks = []
     }
 
@@ -196,7 +199,9 @@ package final class Devices {
             let key = entry.rekeyed ? entry.id.raw : entry.ssh ?? entry.id.raw
             guard !NetPauses.shared.contains(key) else { continue }
             let connection = BoxList.shared.link(key)
-            connection.retain()
+            // Kept while it shows, never redialled for it: a box whose link went says
+            // "offline · reconnects when opened".
+            connection.retain(.keep)
             popupLinks.append(connection)
         }
     }
@@ -212,6 +217,7 @@ package final class Devices {
         var picture = DevicesPicture.make(
             net: facts, macName: macNameOverride ?? macName, boxes: boxes?() ?? boxFacts(), phones: phones?.phones ?? [], addUntil: phones?.addUntil, refusals: phones?.refusals ?? [],
             signingIn: signingIn, nudge: nudge, now: now)
+        if picture.addUntil != nil { picture.joined = phones?.joined }
         if facts.on {
             picture.untold = phones?.untold ?? []
             picture.keyLines = KeyChanges.shared.lines(now: now) + [KoreNetSwitch.shared?.identities.current?.note].compactMap { $0 }
@@ -259,6 +265,7 @@ package final class Devices {
         facts.update = BoxUpdates.shared.work[connection?.alias ?? key]
         facts.unsigned = connection?.hostUnsigned
         facts.keyNote = connection?.keyNote
+        facts.waitsForOpen = connection?.waitsForNeed ?? false
         return facts
     }
 
@@ -652,6 +659,11 @@ extension StoryID {
         /// The Add window's countdown, and "Get the phone app".
         package static let countdown = StoryID(.titlebar, "net.countdown")
         package static let phoneApp = StoryID(.titlebar, "net.phoneapp")
+        /// The Add window's search line ("On the phone or box, choose Join KoreNet"), or once a
+        /// device is let in, "Pixel 9 joined" and its Done.
+        package static let searching = StoryID(.titlebar, "net.searching")
+        package static let joined = StoryID(.titlebar, "net.joined")
+        package static let joinedDone = joined.part(.use)
         /// A device's row by its id (a box's key, a phone's device id), and its ⋯.
         package static func row(_ id: String) -> StoryID { StoryID(.titlebar, "net.device", key: id) }
         package static func more(_ id: String) -> StoryID { row(id).part(.chevron) }

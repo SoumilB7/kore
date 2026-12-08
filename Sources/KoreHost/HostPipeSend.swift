@@ -86,8 +86,10 @@ extension HostDaemon {
 enum HostPipeProcess {
     static func run(_ argv: [String]) async -> (Int32, String) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: argv[0])
-        process.arguments = Array(argv.dropFirst())
+        // Through kore-host itself (`Disclaim`): its signals at their defaults, so a stop ends it.
+        let started = Disclaim.wrap(argv[0], Array(argv.dropFirst()))
+        process.executableURL = URL(fileURLWithPath: started.executable)
+        process.arguments = started.arguments
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         let errors = Pipe()

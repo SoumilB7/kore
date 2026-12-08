@@ -28,6 +28,15 @@ package struct DeviceCardInfo: Equatable, Sendable {
     package var key: Data?
     /// A box's claim: Allow takes the code `kore-host join` printed there, typed here (0.3.12).
     package var asksCode = false
+    /// Facts in place of the node's (a service's card: what it sends to, from what, where).
+    package var facts: [Fact]?
+
+    package struct Fact: Equatable, Sendable {
+        package let name: String
+        package let value: String
+        package let mono: Bool
+        package init(_ name: String, _ value: String, mono: Bool = false) { (self.name, self.value, self.mono) = (name, value, mono) }
+    }
 
     package init(
         title: String, note: String, node: String, address: String, login: String, firstSeen: Date, kind: DeviceRow.Kind = .phone, name: String? = nil,
@@ -132,7 +141,7 @@ struct DeviceCardView: View {
             }
             .padding(.bottom, Space.lg)
             if state.stopped {
-                Text("Nothing was allowed. Join again from \(info.name).").font(Theme.Net.line).foregroundStyle(Theme.secondary)
+                Text(info.facts == nil ? "Nothing was allowed. Join again from \(info.name)." : "Nothing was allowed. Run allow again to ask.").font(Theme.Net.line).foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, Space.xl)
                 HStack {
@@ -195,15 +204,24 @@ struct DeviceCardView: View {
 
     private func facts(_ info: DeviceCardInfo) -> some View {
         Grid(alignment: .leading, horizontalSpacing: Space.lg, verticalSpacing: Space.xxs + 1) {
-            fact("Tailscale", info.node, mono: true)
-            fact("Address", info.address, mono: true)
-            fact("Signed in as", info.login)
-            fact("First seen", DeviceCardInfo.seen(info.firstSeen, now: Date()))
-            if let key = info.key {
-                fact("Key", KeyPrint.groups(key), mono: true, strong: true).tip(info.device?.uuidString.lowercased() ?? "")
-            } else if let code = info.code {
-                fact("Device", code, mono: true, strong: true).tip(info.device?.uuidString.lowercased() ?? "")
+            if let facts = info.facts {
+                ForEach(facts, id: \.name) { one in fact(one.name, one.value, mono: one.mono) }
+            } else {
+                nodeFacts(info)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func nodeFacts(_ info: DeviceCardInfo) -> some View {
+        fact("Tailscale", info.node, mono: true)
+        fact("Address", info.address, mono: true)
+        fact("Signed in as", info.login)
+        fact("First seen", DeviceCardInfo.seen(info.firstSeen, now: Date()))
+        if let key = info.key {
+            fact("Key", KeyPrint.groups(key), mono: true, strong: true).tip(info.device?.uuidString.lowercased() ?? "")
+        } else if let code = info.code {
+            fact("Device", code, mono: true, strong: true).tip(info.device?.uuidString.lowercased() ?? "")
         }
     }
 
@@ -242,6 +260,17 @@ package enum DeviceCardPanel {
     /// How long Allow waits (UX pass: 1 s).
     package static var allowDelay: Duration = Size.Link.deviceAllowDelay
 
+    /// A unit test's process (`swift test`): no card ever goes on the screen there (2026-12-07: a
+    /// test's close card reached the owner's). Storylines draw theirs as before.
+    package static let inUnitTest: Bool = {
+        let process = ProcessInfo.processInfo.processName
+        return process == "xctest" || process.hasPrefix("swiftpm-testing-helper") || Bundle.main.bundlePath.hasSuffix(".xctest")
+            || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }()
+    /// The cards a unit test asked to show, each denied at once: test rigs check it stays empty
+    /// (their cards go to an asker of their own).
+    package internal(set) static var refusedInTests: [String] = []
+
     /// Shows a card, answered once.
     package static func show(_ info: DeviceCardInfo, answer: @escaping (Bool) -> Void) {
         show(info) { allow, _ in answer(allow) }
@@ -249,6 +278,11 @@ package enum DeviceCardPanel {
 
     /// Shows a card, answered once, with the claim code typed on it (empty for other cards).
     package static func show(_ info: DeviceCardInfo, coded answer: @escaping (Bool, String) -> Void) {
+        if inUnitTest {
+            refusedInTests.append(info.title)
+            UILog.event(.warn, "device-card-in-test", ["title": info.title])
+            return answer(false, "")
+        }
         close()
         let state = DeviceCardState(info)
         var answered = false

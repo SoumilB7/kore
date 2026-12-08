@@ -41,7 +41,8 @@ package final class AgentChannel {
     private let slots = AgentSlots()
     var clients: [UUID: Client] = [:]
     /// Each caller's budget (a chat's, or every external caller's together), for this opening.
-    private var limits: [String: RateLimiter] = [:]
+    /// Commands a minute, by caller (tests clear it between table rows).
+    var limits: [String: RateLimiter] = [:]
     private var strikesLeft: [String: RateLimiter] = [:]
     private var logBudgets: [String: RateLimiter] = [:]
     private var throttleLogged: [String: Date] = [:]
@@ -76,6 +77,9 @@ package final class AgentChannel {
         /// Set by its hello: the chat it runs in, or nil for an external caller.
         var named = false
         var chat: String?
+        /// A service's grant (`kore allow <name> --service`): it sends, nothing else.
+        var service: String?
+        var servicePass = ""
         var follows: [String: Follow] = [:]
         /// `chat.wait`s, by the chat waited on.
         var waits: [String: Wait] = [:]
@@ -120,8 +124,8 @@ package final class AgentChannel {
             if let connection { connection.finish(after: last) } else { answer?(last) }
         }
 
-        var key: String { chat.map { "chat:" + $0 } ?? "external" }
-        var callerClass: String { chat == nil ? "external" : "chat" }
+        var key: String { service.map { "service:" + $0 } ?? chat.map { "chat:" + $0 } ?? "external" }
+        var callerClass: String { service != nil ? "service" : chat == nil ? "external" : "chat" }
     }
 
     // MARK: Opening and closing
@@ -334,7 +338,7 @@ package final class AgentChannel {
         if !client.follows.isEmpty || !client.waits.isEmpty { followsChanged() }
     }
 
-    private func refuse(_ client: Client, _ code: AgentCode, _ message: String) {
+    func refuse(_ client: Client, _ code: AgentCode, _ message: String) {
         clients[client.token] = nil
         client.finish(after: Self.encode(AgentBye(code: code, message: message)))
         log("agent-refused", client, ["caller": client.callerClass, "chat": client.chat, "code": code.rawValue])
@@ -396,6 +400,14 @@ package final class AgentChannel {
         guard message.type == "hello" else { return refuse(client, .invalid, "Say hello first.") }
         guard message.proto == AgentProto.version else { return refuse(client, .version, "Kore speaks agent protocol \(AgentProto.version).") }
         let verdict = AgentCaller.verdict(ancestors: client.peer?.ancestors ?? [], pass: message.pass, clis: AgentPasses.shared.pids())
+        if message.service != nil || message.allow != nil {
+            // Its pass is the service's, not a chat's: under no chat's CLI is what counts.
+            let outside = AgentCaller.verdict(ancestors: client.peer?.ancestors ?? [], pass: nil, clis: AgentPasses.shared.pids())
+            if let allow = message.allow { return serviceAllowHello(allow, verdict: outside, client) }
+            return serviceHello(message.service ?? "", pass: message.pass, verdict: outside, client)
+        }
+        // The socket stays open for services while Arsenal's switch is off: no one else is let in.
+        guard AgentGrants.enabled else { return refuse(client, .denied, Self.offLine) }
         switch verdict {
         case .mismatch:
             return refuse(client, .mismatch, "This caller's pass doesn't match the chat it runs in.")
@@ -431,6 +443,7 @@ package final class AgentChannel {
 
     private func command(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) {
         lastResult = "ok"
+        if client.service != nil { return serviceCommand(id, name, args, client) }
         var target: String?
         // A chat at Off: its own reminder only; a reminder's command on another chat is refused as
         // Off, the connection kept; anything else as before the welcome, and the connection closed.
@@ -515,10 +528,12 @@ package final class AgentChannel {
         case AgentCommand.read.name:
             guard let chat = resolve(args.chat, client, id) else { return nil }
             send(client, AgentResult(id: id, ok: true, data: AgentReads.rows(chat, last: args.last, before: args.before)))
+            readFromAfar(chat, client)
             return chat.id.uuidString
         case AgentCommand.follow.name:
             guard let chat = resolve(args.chat, client, id) else { return nil }
             follow(chat, id, args, client)
+            readFromAfar(chat, client)
             return chat.id.uuidString
         case AgentCommand.unfollow.name:
             guard let chat = resolve(args.chat, client, id) else { return nil }
@@ -649,7 +664,10 @@ package final class AgentChannel {
                 fail(client, id, .invalid, "Name the card, and give an answer per question or deny.")
                 return chat.id.uuidString
             }
-            done(chat.arsenalAnswer(card, args.answers ?? [], deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: callerChat(client), tier: ArsenalTier(rawValue: tier(client).rawValue)), chat, client, id)
+            let outcome = chat.arsenalAnswer(
+                card, args.answers ?? [], deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: callerChat(client),
+                tier: ArsenalTier(rawValue: tier(client).rawValue))
+            done(outcome, chat, client, id)
             return chat.id.uuidString
         default:
             fail(client, id, .unknownCommand, Self.message(.unknownCommand))

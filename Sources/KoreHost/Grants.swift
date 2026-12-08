@@ -105,6 +105,12 @@ package struct GrantStore: Sendable {
         try HostPaths.privateFile(encoder.encode(grant), to: file(grant.name))
     }
 
+    /// The names with a grant file; nil when the folder can't be read.
+    package func names() -> Set<String>? {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+        return Set(files.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) })
+    }
+
     package func all() -> [Grant] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) }.sorted().compactMap(load)

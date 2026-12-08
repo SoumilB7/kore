@@ -6,8 +6,8 @@ import src
 
 /// Auto's cards (the owner via Kore-main, 2026-11-19 and 11-22): Claude's "Claude stopped" card
 /// (the last call of a turn refused) and Codex's reviewer denial have Run once; another chat's
-/// agent runs one only from Auto with Workspace or above (`arsenalRunAutoAsk`'s unit tests),
-/// so a's, below Auto, may only dismiss it. Run once asks the idle chat to go on. A critical
+/// agent at an Act tier, in any mode, runs one or dismisses it (`arsenalRunAutoAsk`'s unit tests;
+/// the owner, 2026-12-08): here a dismisses it. Run once asks the idle chat to go on. A critical
 /// removal's card has Dismiss (Claude) or OK (Codex) only. The cards here are the ones
 /// `ClaudeAutoStops` and `CodexAutoStops` make: the CLIs' frames are `AutoStopTests`' and the
 /// unit tests'.
@@ -63,14 +63,10 @@ final class ArsenalAutoAsk: ChatStoryline {
             Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             CastChat("b"), SendTo("b", "hello"), TurnsDone("b", 1),
 
-            // An ask: on screen with Run once; a's agent, below Auto, can't run it, only deny.
+            // An ask: on screen with Run once; a's agent denies it.
             raiseAsk,
             WaitForElement(.id(StoryID.Approval.card(ask).part(.allow))),
             KoreAs(["pending", "{b}"], a, "kore pending lists it") { status, out, _ in status == 0 && out.contains(String(title.prefix(30))) },
-        ] + (codex ? [] : [
-            KoreAs(["answer", "{b}", ask, "--allow"], a, "an agent below Auto can't run it", status: 1, says: "Only a chat at Auto or above"),
-            card(ask, true, "still asking"),
-        ]) + [
             KoreAs(["answer", "{b}", ask, "--deny"], a, "an agent may deny it", expect: ["Denied."]),
             card(ask, false, "denied: gone"),
 

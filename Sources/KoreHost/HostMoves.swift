@@ -106,19 +106,47 @@ extension HostDaemon {
         broadcast(chats: [hc])
     }
 
-    /// A link that ends mid-move aborts it: its chats un-freeze, its staging goes.
+    /// A link that ends mid-move: a chat leaving un-freezes and its staging goes; a chat coming
+    /// (an adopt) keeps its staging `stagingGrace`, its files still on their pipe and its commit to
+    /// come on the Mac's next link, unless that link takes the move up again.
     func movesEnded(_ client: LinkClient) {
         let mine = ObjectIdentifier(client)
         for (moveId, owner) in moveClients where owner == mine {
             moveClients[moveId] = nil
-            if let hc = chats.first(where: { $0.record.moving?.moveId == moveId }) { unfreeze(hc) }
-            try? FileManager.default.removeItem(at: staging.appendingPathComponent(moveId))
+            let dir = staging.appendingPathComponent(moveId)
+            if let hc = chats.first(where: { $0.record.moving?.moveId == moveId }) {
+                unfreeze(hc)
+                try? FileManager.default.removeItem(at: dir)
+                continue
+            }
+            HostJournal.note("move kept", ["move": moveId, "for": "\(Int(stagingGrace))s"])
+            DispatchQueue.main.asyncAfter(deadline: .now() + stagingGrace) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.moveClients[moveId] == nil else { return }
+                    try? FileManager.default.removeItem(at: dir)
+                }
+            }
         }
     }
 
     // MARK: chat.adopt
 
     func adopt(_ args: ControlArgs, id: String, from client: LinkClient) -> MoveResult {
+        let commit = args.phase == MovePhase.commit.rawValue
+        // Sent again after a drop: the answer it had.
+        if commit, let moveId = args.moveId, var done = adoptedMoves.first(where: { $0.moveId == moveId })?.result {
+            done.id = id
+            return done
+        }
+        let result = adoptOnce(args, id: id, from: client)
+        if commit, result.ok, let moveId = args.moveId {
+            adoptedMoves.append((moveId, result))
+            if adoptedMoves.count > 32 { adoptedMoves.removeFirst(adoptedMoves.count - 32) }
+        }
+        return result
+    }
+
+    private func adoptOnce(_ args: ControlArgs, id: String, from client: LinkClient) -> MoveResult {
         func refused(_ code: ResultCode, _ message: String) -> MoveResult { .refused(id, code, message) }
         // Full access comes in as it was from a Mac with full control; else at Auto, said once.
         let (args, capped) = Self.boxCapped(args, fullAccess: client.mayFullAccess)

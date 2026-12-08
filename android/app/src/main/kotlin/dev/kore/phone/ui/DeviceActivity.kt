@@ -95,7 +95,8 @@ class DeviceActivity : NodeActivity() {
     }
 
     override fun render(snapshot: JsonObject?) {
-        last = snapshot
+        // This device's own windows and chats only: a box's, as a Mac before 0.3.13 sent them, are the box's page.
+        last = snapshot?.let(DeviceList::own)
         barTitle.text = macName
         content.removeAllViews()
         stateLine()?.let(content::addView)

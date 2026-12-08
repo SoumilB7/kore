@@ -55,12 +55,39 @@ extension AgentChannel {
             fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return nil
         }
+        guard onDevice(chat, of: own, client, id) else { return nil }
         guard takesAway || chat.noFreer(than: own) else {
             fail(client, id, .notOwn, chat.freerLine(than: own))
             return nil
         }
         return chat
     }
+
+    /// A chat on another device than the caller's (a box's for a Mac's, the Mac's or another
+    /// box's for a box's) is Device's, whatever else reaches it, and whether or not the caller
+    /// opened it (the owner, 2026-12-06: a box chat at Workspace opened, set the mode of, sent to
+    /// and stopped chats on the Mac). Every command that acts on another chat, makes one or opens
+    /// one goes through this; false: refused with why.
+    func onDevice(_ chat: Chat, of own: Chat, _ client: Client, _ id: String) -> Bool {
+        guard tier(client) >= .device || Self.sameDevice(chat.device, own.device) else {
+            fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
+            return false
+        }
+        return true
+    }
+
+    /// The same, for a window a command makes or opens a chat in.
+    func onDevice(_ window: Workspace, from home: Workspace, _ client: Client, _ id: String) -> Bool {
+        guard tier(client) >= .device || Self.sameDevice(window.device, home.device) else {
+            fail(client, id, .tier, AgentTools.otherDeviceLine(has: tier(client).rawValue))
+            return false
+        }
+        return true
+    }
+
+    /// Two places on one device: both on the Mac (no box), or on the same box, by its one link
+    /// (`HostConnection.named` keeps one per box, across a rekey), never by an alias's spelling.
+    static func sameDevice(_ a: HostConnection?, _ b: HostConnection?) -> Bool { a === b }
 
     /// Window reaches `chat`: in the caller's own window; Workspace and up, any window.
     func inReach(_ chat: Chat, of own: Chat, _ client: Client) -> Bool {
@@ -77,12 +104,8 @@ extension AgentChannel {
             fail(client, id, .tier, "Another chat's reminder needs Arsenal's \(AgentTools.tierName("own")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
             return nil
         }
-        guard let chat = drivable(chat, client, id), let own = callerChat(client) else { return nil }
-        guard tier(client) >= .device || chat.boxPlace?.connection === own.boxPlace?.connection else {
-            fail(client, id, .tier, "A chat on another device needs Arsenal's \(AgentTools.tierName("device")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
-            return nil
-        }
-        return chat
+        // `drivable` holds it to the caller's device below Device.
+        return drivable(chat, client, id)
     }
 
     /// The chat a message's sender is, to be told once the work it sent ends; none with `report: false`.
@@ -93,6 +116,7 @@ extension AgentChannel {
     /// The caller as the receiving chat names it: its title in quotes, and its short id, which
     /// no title can be or fake ("sent by you" can't be made).
     func callerName(_ client: Client) -> String {
+        if let service = client.service { return "service \(service)" }
         guard let chat = client.chat, let own = AgentReads.chatsByID()[chat] else { return "an agent" }
         let title = AgentReads.title(own.title).filter { !"“”\"\n\r".contains($0) }.prefix(60)
         return "“\(title)” · \(AgentReads.short(chat))"
@@ -100,6 +124,7 @@ extension AgentChannel {
 
     /// The caller as a message's sender (its tag in the receiving chat); nil outside Kore.
     func callerSender(_ client: Client) -> MessageSender? {
+        if let service = client.service { return .service(service) }
         guard let chat = client.chat, let own = AgentReads.chatsByID()[chat] else { return nil }
         var sender = own.asSender
         sender.name = Chat.senderName(AgentReads.title(own.title))

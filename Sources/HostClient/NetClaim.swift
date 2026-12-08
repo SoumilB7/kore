@@ -211,7 +211,7 @@ package enum NetClaim {
         while true {
             _ = session.pump()
             guard case .handshaking = session.state else { return session.state }
-            _ = Sockets.wait(session.descriptor, write: session.wantsWrite, timeoutMs: 250)
+            _ = Sockets.wait(session.descriptor, write: session.canWrite, timeoutMs: 250)
         }
     }
 }

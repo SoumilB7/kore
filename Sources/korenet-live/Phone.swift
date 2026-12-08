@@ -77,7 +77,7 @@ final class BoxPhone: @unchecked Sendable {
                 continue
             }
             if ran.up, done(ran.messages) { return ran }
-            var poll = pollfd(fd: session.descriptor, events: Int16(POLLIN) | (session.wantsWrite ? Int16(POLLOUT) : 0), revents: 0)
+            var poll = pollfd(fd: session.descriptor, events: Int16(POLLIN) | (session.canWrite ? Int16(POLLOUT) : 0), revents: 0)
             _ = Darwin.poll(&poll, 1, 200)
         }
         return ran

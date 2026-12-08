@@ -78,39 +78,91 @@ package final class ResumeTickets: Sendable {
 }
 
 /// Pre-auth connections per source address: at most `perMinute` in any 60 s, judged on the
-/// injected clock.
+/// injected clock. What it gives back is bounded too, so no device the book holds can spend the
+/// room every other device needs (Edge Cases NG-1, 2026-12-06).
 package final class PreAuthLimiter: Sendable {
     package static let perMinute = 3
     package static let maxSources = 1024
-    private let seen = Mutex<[String: [Date]]>([:])
-    private let clock: @Sendable () -> Date
+    /// Handshakes under way at once from one source address, and from one node key.
+    package static let atOnce = 2
+    /// Proven links given back a minute per source: a Mac following a box between its nodes
+    /// dials it a few times a minute; one churning without end spends its three.
+    package static let provenPerMinute = 30
+    /// Timeouts of a node the book holds given back a minute per source: the owner's phone on
+    /// mobile data ran out of time three times in five minutes.
+    package static let slowPerMinute = 1
 
-    package init(clock: @escaping @Sendable () -> Date = { Date() }) { self.clock = clock }
+    /// Why a connection costs its source nothing.
+    package enum Refund: Sendable {
+        /// Closed without a word (Kore's "is it there?" probe): it held nothing.
+        case probe
+        /// A node the book holds, not paused, that ran out of time.
+        case slow
+        /// Proven as a device the book holds, not paused.
+        case proven
+    }
+
+    private struct Seen {
+        var admitted: [String: [Date]] = [:]
+        var slow: [String: [Date]] = [:]
+        var proven: [String: [Date]] = [:]
+    }
+    private let seen = Mutex(Seen())
+    private let clock: @Sendable () -> Date
+    /// Handshakes under way at once per source and per node here (`atOnce`; tests on loopback,
+    /// where every source is one address, lift it).
+    package let atOnce: Int
+
+    package init(clock: @escaping @Sendable () -> Date = { Date() }, atOnce: Int = PreAuthLimiter.atOnce) {
+        self.clock = clock
+        self.atOnce = atOnce
+    }
 
     package func admit(_ source: String) -> Bool {
         let now = clock()
         return seen.withLock { all in
-            var times = (all[source] ?? []).filter { now.timeIntervalSince($0) < 60 }
+            var times = Self.recent(all.admitted[source], now)
             guard times.count < Self.perMinute else {
-                all[source] = times
+                all.admitted[source] = times
                 return false
             }
             times.append(now)
-            all[source] = times
-            if all.count > Self.maxSources {
-                all = all.filter { $0.value.contains { now.timeIntervalSince($0) < 60 } }
+            all.admitted[source] = times
+            if all.admitted.count > Self.maxSources {
+                all.admitted = all.admitted.filter { !Self.recent($0.value, now).isEmpty }
+                all.slow = all.slow.filter { !Self.recent($0.value, now).isEmpty }
+                all.proven = all.proven.filter { !Self.recent($0.value, now).isEmpty }
             }
             return true
         }
     }
 
-    /// Gives back the last admission of `source`: a connection that closed without sending a
-    /// byte (a reachability probe) costs none of its three a minute.
-    package func refund(_ source: String) {
-        seen.withLock { all in
-            guard var times = all[source], !times.isEmpty else { return }
+    /// Gives back the last admission of `source`, within what `why` allows a minute; whether it
+    /// did.
+    @discardableResult
+    package func refund(_ source: String, _ why: Refund = .probe) -> Bool {
+        let now = clock()
+        return seen.withLock { all in
+            guard var times = all.admitted[source], !times.isEmpty else { return false }
+            switch why {
+            case .probe:
+                break
+            case .slow:
+                let given = Self.recent(all.slow[source], now)
+                guard given.count < Self.slowPerMinute else { return false }
+                all.slow[source] = given + [now]
+            case .proven:
+                let given = Self.recent(all.proven[source], now)
+                guard given.count < Self.provenPerMinute else { return false }
+                all.proven[source] = given + [now]
+            }
             times.removeLast()
-            all[source] = times.isEmpty ? nil : times
+            all.admitted[source] = times.isEmpty ? nil : times
+            return true
         }
+    }
+
+    private static func recent(_ times: [Date]?, _ now: Date) -> [Date] {
+        (times ?? []).filter { now.timeIntervalSince($0) < 60 }
     }
 }

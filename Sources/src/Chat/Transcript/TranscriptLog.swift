@@ -227,7 +227,8 @@ package final class TranscriptLog {
     /// text (`Chat.arsenalRecord`): set on each message as it comes.
     package var senderOf: ((_ id: String?, _ text: String, _ replayed: Bool) -> MessageSender?)?
 
-    /// The sender of a message known by `id`, else the report its text is in Kore's words.
+    /// The sender of a message known by `id`, else the report its text is in Kore's words. A
+    /// service's tag is only ever the record's: a lead in the text proves nothing.
     func sender(_ id: String?, text: String) -> MessageSender? {
         senderOf?(id, text, batching) ?? MessageSender.report(in: text)
     }

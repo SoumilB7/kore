@@ -62,5 +62,24 @@ package enum ArsenalMemory {
     }
 
     /// Every chat off at once (Stop agent control, the switch off).
-    package static func clear() { defaults.removeObject(forKey: defaultsKey) }
+    package static func clear() {
+        defaults.removeObject(forKey: defaultsKey)
+        defaults.removeObject(forKey: deviceKey)
+    }
+
+    // MARK: A box chat's Device
+
+    /// When each box chat's Device ends (`ArsenalDeviceLease`), by its key, as seconds since 1970.
+    static let deviceKey = "arsenalDeviceUntil"
+
+    static func deviceUntil(key: String) -> Date? {
+        (defaults.dictionary(forKey: deviceKey)?[key] as? Double).map(Date.init(timeIntervalSince1970:))
+    }
+
+    /// `until` under `key`; nil drops it. Ones long over go.
+    static func keepDevice(_ until: Date?, under key: String) {
+        var all = (defaults.dictionary(forKey: deviceKey) as? [String: Double] ?? [:]).filter { Date().timeIntervalSince1970 - $0.value < 2 * Arsenal.deviceLease }
+        all[key] = until?.timeIntervalSince1970
+        defaults.set(all, forKey: deviceKey)
+    }
 }

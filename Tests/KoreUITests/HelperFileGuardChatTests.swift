@@ -64,7 +64,7 @@ struct HelperFileGuardChatTests {
         #expect(again.fileGuard && again.title == card.title)
     }
 
-    @Test func onlyTheOwnerAllowsItNoAgentNotEvenTheOneThatOpenedIt() async throws {
+    @Test func theAgentThatOpenedItAllowsItAsTheOwnerWould() async throws {
         let card = try Self.card("rm -rf old/", reason: HelperFileGuard.reason(["old/"]))
         let backend = Backend()
         StorylineSeams.backend = { _, _ in backend }
@@ -76,18 +76,12 @@ struct HelperFileGuardChatTests {
         parent.setMode("auto", remember: false)
         helper.opener = ArsenalOpener(by: parent.arsenalKey, turn: nil)
         helper.approvals.apply(.approvalRequested(card))
-        for (caller, tier) in [(parent, ArsenalTier.device), (Chat(provider: .claude, folder: Self.folder), ArsenalTier.device)] {
-            for always in [false, true] {
-                let said = helper.arsenalAnswer("r-del", [], deny: false, allow: !always, always: always, by: caller, tier: tier)
-                guard case .failure(let refusal) = said else { Issue.record("allowed by an agent"); continue }
-                #expect(refusal.message == Chat.fileGuardLine)
-            }
-        }
-        #expect(helper.approvals.pending.map(\.id) == ["r-del"] && backend.answered.isEmpty)
-        // An agent may still deny it; the owner's Run once is what the CLI gets as allow.
-        helper.answer(card, .allow)
+        // Its opener, at an Act tier, allows it as the owner's Run once would (the owner, 2026-12-08).
+        let said = helper.arsenalAnswer("r-del", [], deny: false, allow: true, by: parent, tier: .own)
+        #expect((try? said.get()) == "Ran once.", "\(said)")
         for _ in 0..<200 where backend.answered.isEmpty { await Task.yield() }
-        #expect(backend.answered == ["r-del allow"])
+        #expect(backend.answered == ["r-del allow"] && helper.approvals.pending.isEmpty)
+        #expect(helper.transcript.entries.contains { $0.text.hasPrefix("Allowed by \u{201C}") })
     }
 
     @Test func theGuardFollowsTheOpenerUntilTheOwnerTakesItOver() async {

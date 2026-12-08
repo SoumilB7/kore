@@ -179,7 +179,8 @@ extension AgentChannelTests {
                     let gone = await until { workspace.isClosed }
                     #expect(said.ok && gone, "\(said)")
                 } else {
-                    #expect(!said.ok && said.code == "tier" && said.message.hasPrefix("A box's window needs Arsenal's Device tier"), "\(tier): \(said)")
+                    // Another device's window: the one device line, whatever it holds.
+                    #expect(!said.ok && said.code == "tier" && said.message == AgentTools.otherDeviceLine(has: tier.rawValue), "\(tier): \(said)")
                 }
             }
         }

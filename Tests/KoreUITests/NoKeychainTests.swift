@@ -206,9 +206,19 @@ struct NoKeychainTests {
         }
         try "let ok = kSecGuestAttributeAudit // code signing\nlet c = URLCredential(user: u, password: p, persistence: .forSession)"
             .write(to: fake.appendingPathComponent("Kore/E.swift"), atomically: true, encoding: .utf8)
+        // The approval key's file: its named calls pass; anything else there is found.
+        try FileManager.default.createDirectory(at: fake.appendingPathComponent("HostClient"), withIntermediateDirectories: true)
+        try [
+            "let a = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.userPresence], &e)",
+            "let q = [kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave, kSecUseAuthenticationContext as String: c]",
+            "let r = SecKeyCopyAttributes(k)?[kSecAttrAccessControl]",
+            "let s = SecItemAdd(q as CFDictionary, nil)",
+            "let q = [kSecAttrTokenID as String: x, kSecAttrAccessGroup as String: g]",
+        ].joined(separator: "\n").write(to: fake.appendingPathComponent("HostClient/ServiceApprovalKey.swift"), atomically: true, encoding: .utf8)
         #expect(
-            Set(try Self.keychainCalls(root: fake.path).map { String($0.prefix(6)) })
-                == ["Kore/A", "Kore/B", "Kore/C", "Kore/D", "Kore/F", "Kore/G", "Kore/H", "Kore/I", "Kore/J"])
+            Set(try Self.keychainCalls(root: fake.path).map { $0.hasPrefix("HostClient/") ? $0 : String($0.prefix(6)) })
+                == ["Kore/A", "Kore/B", "Kore/C", "Kore/D", "Kore/F", "Kore/G", "Kore/H", "Kore/I", "Kore/J",
+                    "HostClient/ServiceApprovalKey.swift:4", "HostClient/ServiceApprovalKey.swift:5"])
     }
 
     /// `path:line` of each Keychain call in the Mac targets' sources under `root` (kore-host,
@@ -220,6 +230,16 @@ struct NoKeychainTests {
             "AgentTools/KoreAskList.swift": ["find-generic-password", "\"security\""],
             "AgentTools/KoreAlwaysRule.swift": ["security find-generic-password"],
             "KoreCore/ClaudeSettings.swift": ["oldKeyHelper = \"security find-generic-password"],
+        ]
+        // Calls, by name, in one file only (the owner, 2026-12-07: "Allow, full check"): the
+        // service-approval key's access rule made in memory (Touch ID or the Mac's password for
+        // each signature), and a kept key's rule read in memory to refuse any other. No Keychain
+        // item, no access group; anything else on those lines is still found.
+        let allowedCalls: [String: [String]] = [
+            "HostClient/ServiceApprovalKey.swift": [
+                "SecAccessControlCreateWithFlags", "kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "SecKeyCreateWithData", "SecKeyCopyAttributes",
+                "kSecAttrTokenIDSecureEnclave", "kSecAttrTokenID", "kSecUseAuthenticationContext", "kSecAttrAccessControl",
+            ]
         ]
         // Also: a `security` verb inside a shell string (`sh -c "security unlock-keychain"`), a
         // keychain verb alone, and a URL credential kept past the session (the Keychain holds it).
@@ -236,6 +256,11 @@ struct NoKeychainTests {
                 let range = NSRange(line.startIndex..., in: line)
                 guard call.firstMatch(in: line, range: range) != nil else { continue }
                 if allowed[path]?.contains(where: line.contains) == true { continue }
+                if let names = allowedCalls[path] {
+                    // Longest first, so a name inside another goes with it.
+                    let rest = names.sorted { $0.count > $1.count }.reduce(line) { $0.replacingOccurrences(of: $1, with: "") }
+                    if call.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) == nil { continue }
+                }
                 found.append("\(path):\(n + 1)")
             }
         }

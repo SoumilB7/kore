@@ -2,6 +2,125 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.13] - 2026-12-08
+
+### Added
+- Services: a program that isn't a chat (a watcher, a cron job) sends messages into chats with a
+  pass of its own, with no chat in the middle: `allow <name> --service [--to <chat id>]
+  [--from <program>]`, then `send --as <name> <chat id> "message"`, the same words with `kore` on
+  the Mac and `kore-host` on a box. Only your Allow makes or replaces one: a card on the Mac (a
+  box's asks your linked Macs and phones), signed with a key that needs you there (Touch ID or the
+  Mac's password after Allow, the phone's fingerprint, once a Mac vouched for that phone at Touch
+  ID) and checked at every send; a revoked pass never comes back. It sends and nothing else, into its own machine's chats, 10 a minute (30 for all),
+  shows the service's tag from Kore's record, and is listed under Services in Arsenal's popup on
+  the Mac, with Revoke.
+- The phone shows a service's Allow card, from a box or from your Mac (so you can allow a Mac's
+  service while away): what it sends into, from what program, where, and whether it replaces one.
+  Deny is the default; Allow takes your fingerprint. The first answer on any of your devices wins
+  and the others' cards close. Off screen, the phone notifies you.
+
+### Changed
+- Update every Mac you use with a box to 0.3.13. A Mac still on 0.3.12 can put back which
+  chat opened a box chat after the box cleared it, which gives that chat its reach over it again.
+- A chat at any Arsenal Act tier (Window, Workspace, Device) answers any card in a chat it
+  reaches, as you would: Allow a command or a file change once, Always allow, approve a plan,
+  answer a question, or deny, in a chat it opened too and from any mode. The chat's line says
+  who answered ("Allowed by “Kore-main” (10ea5a9b) · Run ls"). Sign-ins, secret questions, an
+  `rm` or `find` removal of the working folder, a home folder or a system path (on any card), a
+  removal whose target Kore can't read (`$(…)`, an unset variable, `xargs`), and an Always rule
+  wider than the one line stay yours. An Always rule kept in a folder marks every Claude chat
+  there.
+- Arsenal's Stop all, and its switch turned off, reach every box: a box chat with no tab on this
+  Mac is turned off too, and a box not linked hears it once it links (even after it moved to
+  KoreNet): then every chat there stops but one you turned on again on this Mac since, if Kore
+  stayed open in between.
+- A box chat closed or archived on the box (or from a phone, or another Mac) closes its tab on
+  this Mac too.
+- A box's shells run on when Kore quits; opening the terminal in that box window again brings
+  them back with their output. A device removed from the box (or paused) has its shells ended
+  there at once.
+- Boards are for Mac windows for now: a box window's + menu says so.
+- A box removed and added again starts clean on this Mac, except a Stop all it's owed: what
+  this Mac kept for its chats (reminders, openers, groups, Arsenal tiers, sync toggles) goes with
+  it, and moves with it when it moves to KoreNet. The box keeps its own chats' tiers.
+- A box chat's Arsenal opens, wakes, forks, archives and puts back the box's own chats, and
+  closes the box's windows (Device), on the box itself, with or without a Mac linked: "Kore isn't
+  connected" no longer stops a box chat reopening one from its History. Each call is judged by
+  that chat's own tier and mode: what it opens starts no freer than it, never above Auto, Arsenal
+  off; archived chats are put back first; nothing is closed that would lose work. Every call is
+  one line in the box's journal, saying who answered it. A Mac on an older version shows the
+  chats a box chat opens at the end of the window, ungrouped.
+- Those calls are judged again at the moment they act, not only when asked: a chat lowered,
+  closed or archived while the box lists its History opens nothing, and a viewer's and an
+  agent's open of one chat at once make one chat. What a box chat opens or forks starts in a mode
+  no freer than the caller's exactly (Codex's Read only stays Read only; a sleeping chat planning
+  with "Allow commands in Plan" counts as Auto), with its Arsenal off and its opener written in
+  the same save, so a restart in between can't bring back its old tier. A send that can't go
+  closes again what it opened. A window's close waits for a command running in one of its
+  terminals.
+- A box chat's tier and opener are kept by the box alone: a Mac shows the box's and says only a
+  change made on it, on the version it saw. A message, a reopened tab or an old Mac's memory no
+  longer brings back a tier the box lowered (Device's end, Stop all, a phone's, a chat it opened
+  with Arsenal off).
+- A box chat's message to another box chat carries its sender tag, and the sender hears once the
+  work ends, as on the Mac. Its answer comes once the chat took the message.
+- A box chat at Device lists every chat on the box. With no Mac linked, a chat name nothing on
+  the box matches says so, and a reminder says it needs Kore on the Mac for now. Box chats are
+  no longer told they run "on the user's Mac".
+- The box's journal line for each call has a request id, the tier it was judged by and which Mac
+  answered.
+- Arsenal's Device tier sees every chat Kore holds, whatever its folder or Arsenal switch: it
+  lists, reads and acts on them all. Below Device, a chat acts only on chats on its own device,
+  whether it opened them or not, and another device's windows are listed without their folders.
+- A box chat's new chat on the Mac (Device) opens in the Mac window its `folder` names or the
+  one its folder syncs with, and the answer says which; otherwise it's refused with the Mac's
+  open windows, never put in the front window. Minimised windows are listed, marked so, and
+  their chats reached like any.
+- A box chat gets Arsenal's Device tier only on the Mac, with Touch ID, and for 24 hours; then
+  it's back at Window, its tab and Arsenal's popup saying "Device ended · give again". The box
+  ends it at that time itself, by its own clock and across restarts, with or without a Mac
+  linked. A phone or a move never gives it. Mac chats' Device is as before.
+- A chat whose Arsenal is off says so when another device's chat reads it (at most hourly), and
+  closing or archiving it from another device asks you on a card first.
+- An open box window is what keeps its link dialling: opening the window (its Welcome, History
+  or logins too) or anything that needs the box (a copy, a move, an Arsenal call, a phone's ask)
+  dials at once, and a box nothing needs waits quietly, "offline · reconnects when opened" in
+  Devices. Opening a window also restarts Kore's network helper if it had stopped.
+- The transfer row has its own buttons: Pause, Resume ("try now" while it waits to reconnect)
+  and Cancel, which offers Keep partial or Remove partial on the row itself, no popup.
+- Copies wait their turn instead of failing: two at a time per box, the rest "Waiting · N copies
+  ahead" and starting as slots free, sync rounds and box-to-box sends included. A box restarting
+  mid-copy shows "Paused · mybox restarting", then "Resuming", and picks up where it was.
+- A device's page on the phone lists only that device's windows and chats: a box window the Mac
+  has open shows under the box, never under the Mac.
+
+### Fixed
+- Right after signing in to a box's Claude account (by the code or the browser), its row no
+  longer shows "Signed out" for a second under "Still the same account.".
+- A phone's reopen of a box chat last run at Full access starts it at Auto, and a phone's close
+  never loses a draft, a card or waiting messages, forced or not.
+- While kore-host runs, `kore-host devices allow` and the other device changes are refused from
+  a Kore chat's own commands on the box, and whenever kore-host can't tell or doesn't answer.
+  It isn't a wall: with kore-host stopped they go through, and a chat with Full access can
+  still reach your files another way.
+- A device removed on the box itself (`kore-host devices remove`, say a lost phone while the Mac
+  is away) stays removed when your Mac links again, until you allow it again on the Mac; Devices
+  on the Mac says "removed on <box>".
+- A box chat opened again keeps its place among the open tabs after kore-host restarts.
+- Add device stops searching once the phone has joined, and closes by itself.
+- kore-host no longer keeps every byte it passes during a copy: a 7.5 GB copy grew it to 1.5 GB
+  and the box's memory guard killed it mid-copy. Its children stop when asked, and the service
+  stops within 15 s instead of 90.
+- `kore pipe` no longer spins a CPU core while a copy waits for room to send.
+- A copy's staging on the box outlives a dropped link long enough to be resumed, a resend after
+  a drop is answered once, and "Try now" never retries twice.
+- Heavy copies no longer make the Mac think the box has gone.
+- Transfer rows never draw over each other.
+- A phone on a slow mobile link is let in: the box waits 10 s for its hello, and a known device
+  reconnecting doesn't use up its tries. One device can hold at most 2 handshakes at once, so it
+  can't lock the others out.
+- A copy over KoreNet that loses its link says so, never "over SSH".
+
 ## [0.3.12] - 2026-12-04
 
 ### Added

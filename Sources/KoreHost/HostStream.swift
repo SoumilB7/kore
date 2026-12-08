@@ -44,6 +44,9 @@ package final class StreamLog {
     private var messageIds: Set<String> = []
     /// New items to send, or a log started again (`reset`).
     package var flushed: ((_ items: [StreamItem], _ reset: Bool) -> Void)?
+    /// The sender the chat's record keeps for a message id (`ArsenalRecord`): written with the
+    /// message's item, so the Mac tags it from the record, never from its text.
+    package var senderOf: ((String) -> MessageSender?)?
     /// The chat's session as the box keeps it: every log says it, for a client's wheel and
     /// compaction (a resumed Claude session's CLI never says its id again).
     package var session: @MainActor () -> String? = { nil }
@@ -210,6 +213,17 @@ package final class StreamLog {
         return messageIds.contains(id)
     }
 
+    /// Each message's item with its sender, when the record has one.
+    private func tagged(_ items: [StreamItem]) -> [StreamItem] {
+        guard let senderOf else { return items }
+        return items.map { item in
+            guard case .userMessage(_, _, let id?)? = item.e, let sender = senderOf(id) else { return item }
+            var item = item
+            item.from = sender
+            return item
+        }
+    }
+
     private func noteMessages(_ items: [StreamItem]) {
         for item in items {
             switch item.e {
@@ -335,6 +349,7 @@ package final class StreamLog {
         pending = []
         var items: [StreamItem] = []
         for one in waiting { items += StreamItem.items(one.gathered, seq: &seq, by: one.by) }
+        items = tagged(items)
         items += identified(items)
         write(items)
         flushed?(items, false)
@@ -404,6 +419,7 @@ package final class StreamLog {
             if let usage = context(), usage.window != nil { items += StreamItem.items(.contextUsage(usage), seq: &seq) }
             items += identified(items)
         }
+        items = tagged(items)
         noteMessages(items)
         var data = StreamWire.encode(Header(log: id)) + Data([0x0A])
         for item in items { data += StreamWire.encode(item) + Data([0x0A]) }
@@ -472,7 +488,7 @@ package final class StreamLog {
         return (items, true)
     }
 
-    private func read() -> [StreamItem] { Self.read(url, from: 0, first: first) }
+    func read() -> [StreamItem] { Self.read(url, from: 0, first: first) }
 
     private nonisolated static func read(_ url: URL, from offset: Int, first: Int) -> [StreamItem] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
@@ -503,8 +519,8 @@ extension HostDaemon {
         }
         let fresh = hc.stream.isEmpty && hc.ownedHere
         followersChanged(hc)
-        // Its CLI starts with the tier the Mac has for it (1.6), not again at its first message.
-        if fresh, !hc.cliRunning { arsenalSaid(request.arsenal, hc) }
+        // A follow never sets its tier (T13): the box is the tier's one writer, a client proposes
+        // it with `chat.setArsenal` (S1).
         hc.stream.identify()
         client.catchUpStarts(hc.id, log: hc.stream.id)
         hc.chat?.automatic = false
@@ -591,10 +607,10 @@ extension HostDaemon {
         }
         hc.calling[key] = [client]
         let by = client.rowMark
-        // 1.6: a message says the chat's Arsenal tier on the Mac, and any note the agent is owed.
+        // A message carries any note the agent is owed. The tier it carries (1.6) isn't taken: the
+        // box is the tier's one writer, so a Mac's memory of it can't undo a lowering (S1, T1).
         var note: String?
         if case .send = call.command {
-            arsenalSaid(call.arsenal, hc)
             note = call.note.flatMap { KoreReach.isNote($0) && $0.count <= 400 ? $0 : nil }
         }
         Task {
@@ -679,8 +695,8 @@ extension HostDaemon {
             var value = CallValue()
             value.text = hc.record.draft ?? ""
             return ok(value)
-        case .setArsenal(let tier):
-            arsenalSaid(tier, hc)
+        case .setArsenal(let tier, let until, let rev):
+            if let refused = tierSaid(tier, until: until, rev: rev, hc) { return fail(refused, .conflict) }
             return ok()
         case .setPlanAllow(let on):
             hc.setPlanAllow(on)

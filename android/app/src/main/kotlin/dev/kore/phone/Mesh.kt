@@ -105,6 +105,9 @@ class Mesh(private val app: KoreApp) {
     private val peerWatch by lazy { dev.kore.link.node.PeerWatch(tailnet, app.scope, { nodesFlow.value }) }
     @Volatile private var peerFollow: kotlinx.coroutines.Job? = null
 
+    /** Services' Allow cards from every device, one at a time (the owner's Allow, on the phone). */
+    val services = dev.kore.phone.ui.ServiceCards(app.scope, { app.frontActivity }, { deviceId })
+
     private val nodesFlow = MutableStateFlow<List<NodeClient>>(emptyList())
     /** One client per known device, Macs first. */
     val nodes: StateFlow<List<NodeClient>> = nodesFlow.asStateFlow()
@@ -266,7 +269,14 @@ class Mesh(private val app: KoreApp) {
                 }
                 if (keeper.running) client.start()
                 val notifier = Notifier(app, d.id.toString()) { if (many) client.name else null }
-                notifiers[d.id] = notifier to app.scope.launch { client.attention.collect { notifier.handle(it, client.chatOnScreen) } }
+                notifiers[d.id] = notifier to app.scope.launch {
+                    launch { client.attention.collect { notifier.handle(it, client.chatOnScreen) } }
+                    // A service asking here: its card when Kore is in front, else a notification.
+                    client.serviceAsks.collect { asks ->
+                        notifier.services(asks, onScreen)
+                        services.changed(client, asks)
+                    }
+                }
             }
         }
         (have.keys - next.map { it.id }.toSet()).forEach { id ->

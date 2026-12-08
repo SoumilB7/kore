@@ -13,7 +13,8 @@ extension MessageSender {
     /// Its glyph, seen from a chat on `viewer` (a box's alias; nil: this Mac): a chat bubble on
     /// the same device, else that device's (the Mac, or a box).
     func glyph(seenFrom viewer: String?) -> String {
-        switch place(seenFrom: viewer) {
+        if isService { return "gearshape" }
+        return switch place(seenFrom: viewer) {
         case .same: "bubble.left"
         case .mac: "laptopcomputer"
         case .box: "server.rack"

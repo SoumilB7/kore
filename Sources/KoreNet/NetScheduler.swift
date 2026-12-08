@@ -26,6 +26,9 @@ package struct NetScheduler: Sendable {
 
     package var isEmpty: Bool { lanes.values.allSatisfy(\.isEmpty) }
 
+    /// Whether `next` has a frame now: interactive ones always go; stream ones only on credit.
+    package var canSend: Bool { !lanes[.interactive]!.isEmpty || (credit > 0 && !lanes[.stream]!.isEmpty) }
+
     /// Whether `stream` has messages waiting on the other queue (a stream lives on one queue at a
     /// time: the peer reassembles by stream id).
     package func busy(_ stream: UInt32, otherThan queue: NetFrame.Queue) -> Bool {

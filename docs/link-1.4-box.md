@@ -300,8 +300,10 @@ and never sees the new messages.
 ### Calls
 
 - `kore-host mcp` lists the same tools and schemas as the Mac's `kore mcp`, and `kore_new_chat`
-  takes `place`: `box` (the default: the same box and folder) or `mac` (the Mac window of the
-  folder this one syncs with, else the Mac's front window). With `folder` (Device) the box
+  takes `place`: `box` (the default: the same box and folder) or `mac` (Device only: the open Mac
+  window `folder` names, else the one of the Mac folder this one syncs with, else refused with
+  the Mac's open windows; never the front window, a path in the message or a look-alike folder
+  name). Without `place`, with `folder` (Device) the box
   answers itself for a folder it serves, and passes any other to the Mac; `silent` leaves the tab
   in front where it is.
 - Its environment holds `KORE_AGENT_CHAT` (the box chat's id), `KORE_AGENT_PASS` (a secret made
@@ -457,6 +459,7 @@ Everything rides the one link: no other connection, process or timer on the Mac.
 | `pty.input` | `ptyId, data` | Keys and pastes, base64, at most 64 KiB a frame. No answer. |
 | `pty.resize` | `ptyId, cols, rows` | The view's new size (`TIOCSWINSZ`). No answer. |
 | `pty.close` | `ptyId` | The tab closed: SIGHUP to the shell's group, SIGKILL 3 s later if it's still there. No answer. |
+| `pty.list` | `id` | Cap `ptyList`. This grant's live ptys no link shows (left by a Kore that quit or started again), oldest left first. Result: `ptys: [{ptyId, cwd, shell, left}]` (`left`: since when, ms). Attach to one with `pty.attach`. |
 
 Box to client:
 
@@ -481,8 +484,12 @@ How output goes:
   position sends what it missed; with no `after`, or one older than what was kept, it sends the
   scrollback with `reset`. A shell that ended while no client showed it is kept until one
   attaches, which gets its last output and `pty.exit`.
-- A client's `bye` (its last box window closed, or Kore quit) ends the ptys it shows, as a Mac's
-  shells end with it; a link that only dropped never says `bye`, so its shells wait for it.
+- A client's `bye` (its last box window closed, or Kore quit) leaves the ptys it shows as a drop
+  does: they run on, wait for a client (`pty.list`, `pty.attach`), and end after 24 hours with
+  none. A box from before `ptyList` ended them. A Mac closes the shells it means to end one by one
+  (`pty.close`): a tab or a window closed; Kore quitting keeps them. A device removed from the
+  box's book, or paused, has its ptys closed at once, shown or not; a book the box can't read
+  closes none.
 - A grant holds 8 live ptys. Opening a ninth closes the one no client has shown longest, else it
   is `busy`. A pty no client has shown for 24 hours is closed (one timer, armed only while it
   is detached).

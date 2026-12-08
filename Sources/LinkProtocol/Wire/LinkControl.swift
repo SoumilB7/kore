@@ -218,6 +218,8 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var turnId: String?
     package var text: String?
     package var blobs: [String]?
+    /// Its own version where a command takes one; `chat.setArsenal` (0.3.13, a box): the tier's
+    /// version the client saw (`ChatMeta.arsenalRev`).
     package var rev: Int?
     package var sourceId: String?
     package var provider: String?
@@ -247,6 +249,10 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var input: String?
     /// `chat.setArsenal` (1.3): a built tier's id, or "off".
     package var tier: String?
+    /// `arsenal.stopAll` (0.3.13): the box chats the Mac sending it turned on again after it was
+    /// given, while the box was away (T2): they stay on, every other chat stops. No clock is
+    /// compared (FC2-2): one turned on at the box meanwhile stops too.
+    package var spare: [String]?
     /// 1.4 (a box): `chat.new`'s folder in place of `windowId`; `folder.add`'s absolute path.
     package var folder: String?
     package var path: String?

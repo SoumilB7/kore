@@ -38,8 +38,11 @@ enum AgentReads {
     /// caller's own chat, those it opened (or its chats did) in another folder's window, a box's
     /// too (`kore new --folder`: its Arsenal is off, but it's the caller's to follow; they were
     /// in no list, 2026-11-29), and those whose own access is above Off. A caller outside Kore's
-    /// chats has no folder and opened none, so only the last.
+    /// chats has no folder and opened none, so only the last. A chat at Device reads every chat
+    /// Kore holds, whatever its folder or switch (the owner, 2026-12-06: "Device sees all"); what
+    /// it may do to one on another device is still `AgentChannel.onDevice`'s.
     static func readable(own: String?) -> [Chat] {
+        if let own, AgentGrants.tier(chat: own) >= .device { return workspaces().flatMap(LinkSnapshot.chats) }
         let caller = own.flatMap { chatsByID()[$0] }
         let home = caller.flatMap(workspace(of:))?.folder.standardizedFileURL.path
         return workspaces().flatMap { w -> [Chat] in
@@ -101,18 +104,26 @@ enum AgentReads {
     }
 
     /// Each window's strip as `chats.list` gives it: the caller's own whole, another only the
-    /// tabs of the chats it may read (no files, boards or sub-agents' tabs). `scope`: one window.
+    /// tabs of the chats it may read (no files, boards or sub-agents' tabs). Every open window on
+    /// the caller's device is listed, with its folder, a minimised one marked (one left out hid
+    /// the chats a box chat had opened there, 2026-12-06); another device's, below Device, only
+    /// with a chat it may read and without its folder (Edge Cases, 2026-12-06: a box chat at Read
+    /// learnt every Mac project open). `scope`: one window.
     static func windows(own: String?, scope: String? = nil) -> [AgentWindow] {
         let shown = Set(readable(own: own).map(ObjectIdentifier.init))
-        let home = own.flatMap { chatsByID()[$0] }.flatMap(workspace(of:))
+        let caller = own.flatMap { chatsByID()[$0] }
+        let home = caller.flatMap(workspace(of:))
+        let device = (own.map { AgentGrants.tier(chat: $0) } ?? AgentGrants.external) >= .device
         return workspaces().compactMap { window in
             guard named(window, scope) else { return nil }
             let here = window === home
             let view = window.arsenalView(whole: here) { shown.contains(ObjectIdentifier($0)) }
-            guard here || !view.tabs.isEmpty else { return nil }
+            let seen = device || AgentChannel.sameDevice(window.device, caller?.device)
+            guard seen || !view.tabs.isEmpty else { return nil }
             let groups = view.groups.map { AgentWindow.Group(name: $0.name, by: $0.by, folded: $0.folded ? true : nil, tabs: $0.tabs) }
             return AgentWindow(
-                name: view.name, selected: view.selected, tabs: view.tabs, groups: groups.isEmpty ? nil : groups,
+                name: view.name, folder: seen ? window.boxFolder ?? LinkSnapshot.homeRelative(window.folder.path) : nil, minimised: window.isMinimised ? true : nil,
+                selected: view.selected, tabs: view.tabs, groups: groups.isEmpty ? nil : groups,
                 other: view.other.isEmpty ? nil : view.other, here: here ? true : nil)
         }
     }

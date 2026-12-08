@@ -45,6 +45,14 @@ extension Workspace {
         return place
     }
 
+    /// Every open chat that reads the Always rule `chat` just kept is marked as having it (Edge
+    /// Cases FC1-2): driven, then, only by a chat told the same.
+    package static func alwaysKept(_ chat: Chat) {
+        for other in openWindows().flatMap({ $0.tabs.compactMap { $0.agent == nil ? $0.chat : nil } }) where chat.sharesAlwaysRules(with: other) {
+            other.alwaysAllowed = true
+        }
+    }
+
     /// The folder windows open now, once each, in the order they opened: what the link, Arsenal's
     /// reads and its opens all take as Kore's windows. A closed window's workspace can outlive it,
     /// its NSWindow kept (0.3.10: the phone showed a folder's window twice once it was opened

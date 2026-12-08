@@ -421,7 +421,7 @@ struct TabBar: View {
             }
             NewTabButton(size: tabHeight) { workspace.newTab() }
                 .koreContextMenu("newtab") {
-                    [OptionItem("New Tab") { workspace.newTab() }, OptionItem("New Board") { workspace.newBoard() }] + ChatPasting.menuItems(workspace)
+                    [OptionItem("New Tab") { workspace.newTab() }, workspace.newBoardItem] + ChatPasting.menuItems(workspace)
                 }
                 .storyID(StoryID.Titlebar.newtab)
             // The strip's empty end: what the + menu has, a held chat pasted at the end. Its
@@ -431,7 +431,7 @@ struct TabBar: View {
                 .overlay {
                     Color.clear.frame(height: tabHeight)
                         .koreContextMenu("strip") {
-                            [OptionItem("New Tab") { workspace.newTab() }, OptionItem("New Board") { workspace.newBoard() }]
+                            [OptionItem("New Tab") { workspace.newTab() }, workspace.newBoardItem]
                                 + ChatPasting.menuItems(workspace, after: workspace.tabs.last)
                         }
                 }
@@ -2051,5 +2051,13 @@ enum TabMenu {
         if chat.interruptedForResources { return GuardLines.tabTip(on: chat.resourcesOn) }
         if chat.interruptedByAccount { return "Stopped by an account change" }
         return nil
+    }
+}
+
+extension Workspace {
+    /// The + menu's New Board: in a box window, greyed with why (`boxBoardLine`).
+    var newBoardItem: OptionItem {
+        guard box != nil else { return OptionItem("New Board") { self.newBoard() } }
+        return OptionItem("New Board", enabled: false, key: "Mac windows only")
     }
 }

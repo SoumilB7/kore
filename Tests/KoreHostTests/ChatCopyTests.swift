@@ -215,6 +215,35 @@ struct ChatCopyTests {
         #expect(FileManager.default.fileExists(atPath: placed.path) && rig.host.host.chat(made.id) != nil)
     }
 
+    /// The link a copy started on ends while its files cross on their own pipe (2026-12-05: the
+    /// link moved from SSH to KoreNet mid-copy, the box removed the staging, and rsync failed
+    /// "mkstemp … No such file or directory"): the staging is kept, and the commit on the next
+    /// link makes the chat. A repeat of that commit gets the same answer.
+    @Test func aCopysStagingOutlivesItsLinkAndTheNextLinkCommitsIt() async throws {
+        let rig = try MoveTests.Rig()
+        defer { rig.host.finish() }
+        let first = try await StreamClient(rig.host, grant: rig.grant)
+        let moveId = UUID().uuidString.lowercased()
+        var args = ControlArgs(
+            title: "Repos", sourceId: rig.session, provider: "claude", sessionId: "9e0f1a2b-0000-4000-8000-00000000c0dd", folder: rig.host.folder.path,
+            folders: ["/Users/dev/app"], phase: "prepare", moveId: moveId)
+        let staged = try #require(try await command(first, .chatAdoptCopy, args).move)
+        // The link ends; the files are still arriving.
+        first.socket.close()
+        try await until { rig.host.host.moveClients[moveId] == nil }
+        // Still there for the files on their way (looked at before they're written: writing
+        // would make the folder again).
+        #expect(FileManager.default.fileExists(atPath: staged.root))
+        try write(MoveTests.claudeRows("/Users/dev/app", session: rig.session), URL(fileURLWithPath: staged.root).appendingPathComponent("\(rig.session).jsonl"))
+        // The next link commits it.
+        let second = try await StreamClient(rig.host, grant: rig.grant)
+        args.phase = "commit"
+        let made = try await command(second, .chatAdoptCopy, args)
+        #expect(made.ok && made.chatId != nil)
+        let again = try await command(second, .chatAdoptCopy, args)
+        #expect(again.ok && again.chatId == made.chatId)
+    }
+
     /// A copy a Mac makes for a phone: the box's own devices decide, at every step. Allowed goes
     /// through; one it doesn't know, paused, only watching, or that isn't a phone is refused, and
     /// nothing is named, staged or made.

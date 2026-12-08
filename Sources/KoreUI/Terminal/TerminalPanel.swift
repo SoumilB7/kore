@@ -154,6 +154,9 @@ final class TerminalPanel {
     /// Where this window's shells run when not on this Mac (a box window's): a session for a
     /// folder (nil: the window's), a command to prepare, and what to show first.
     @ObservationIgnored var remote: (@MainActor (_ folder: URL?, _ draft: String?, _ history: String?) -> any TerminalSession)?
+    /// A box window's shells its box kept after Kore quit (T18): opening the panel with none shown
+    /// attaches to those, else starts one.
+    @ObservationIgnored var left: (@MainActor () async -> [any TerminalSession])?
     private(set) var focusSerial = 0
     @ObservationIgnored private(set) var focusPending = false
 
@@ -171,7 +174,7 @@ final class TerminalPanel {
     var workingCount: Int { entries.filter { $0.session?.hasWork == true }.count }
 
     func toggle() {
-        if isOpen { hide() } else if entries.isEmpty { newShell() } else {
+        if isOpen { hide() } else if entries.isEmpty { openFirst() } else {
             rememberFocus()
             focusPending = true
             isOpen = true
@@ -187,6 +190,29 @@ final class TerminalPanel {
         restoreFocus(force: wasRenaming)
         isOpen = false
         UILog.event("terminal-hide", ["count": "\(entries.count)"])
+    }
+
+    /// The panel's first shells: those its box kept (`left`), else a new one.
+    private func openFirst() {
+        guard let left else {
+            newShell()
+            return
+        }
+        Task { @MainActor [weak self] in
+            let kept = await left()
+            guard let self, self.entries.isEmpty else { return kept.forEach { $0.close(immediately: false) } }
+            guard !kept.isEmpty else {
+                self.newShell()
+                return
+            }
+            for session in kept {
+                let entry = TerminalEntry(shell: session)
+                entry.view.suspendsRenderingWhenNotVisible = self.suspendsRenderingWhenNotVisible
+                self.entries.append(entry)
+            }
+            self.select(self.entries[0])
+            UILog.event("terminal-left", ["count": "\(kept.count)"])
+        }
     }
 
     /// A new shell, in the window's folder or in `in` (the explorer's Open in Terminal).
@@ -297,10 +323,11 @@ final class TerminalPanel {
         for entry in entries where entry.chat === chat { entry.detach() }
     }
 
-    func shutdown(immediately: Bool = false) {
+    /// `leaving`: Kore is quitting, and a box's shells run on there (`leave`).
+    func shutdown(immediately: Bool = false, leaving: Bool = false) {
         finishRename(commit: false, restoreFocus: false)
         for entry in entries {
-            entry.session?.close(immediately: immediately)
+            if leaving { entry.session?.leave() } else { entry.session?.close(immediately: immediately) }
             entry.output?.updateUiClosed()
         }
         entries = []

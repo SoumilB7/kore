@@ -224,7 +224,13 @@ package struct SyncBox: Sendable {
     /// SSH" with the box linked); anything else as `BoxCopyWords` says it.
     @MainActor package func stopped(status: Int32, said: String) -> String {
         if let needs = pipe?.needs() { return needs }
-        return BoxCopyWords.line(BoxCopyWords.why(status: status, said: said), box: NodeNames.name(alias))
+        return BoxCopyWords.line(why(status: status, said: said), box: NodeNames.name(alias))
+    }
+
+    /// Why it stopped, as this route says: over a pipe (KoreNet) SSH had no part in it, so rsync's
+    /// "unexpected end of file" is the pipe's end, never "can't be reached over SSH" (2026-12-05).
+    @MainActor package func why(status: Int32, said: String) -> BoxCopyWords.Why {
+        BoxCopyWords.why(status: status, said: said, overPipe: overPipe)
     }
 
     /// Whether this spawn would go over a pipe: no SSH master, shell or alias is needed then.
@@ -646,6 +652,10 @@ package final class HostSync {
     /// Paused on a box SSH can't reach: the next route change, link up or `routeRetry` tries again.
     @ObservationIgnored package private(set) var waitingRoute = false
     @ObservationIgnored private var routeRetryTask: Task<Void, Never>?
+    /// A round waiting for a slot on the box's pipes (`PipeSlots`): a stop ends the wait.
+    @ObservationIgnored private var slotWait: Task<Bool, Never>?
+    /// Its slots (tests: their own).
+    @ObservationIgnored package var slots: PipeSlots = .shared
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
     /// While it waits, it tries again this often anyway (a box that answers again by itself).
     package static var routeRetry: Duration = .seconds(60)
@@ -740,6 +750,8 @@ package final class HostSync {
         channel = nil
         routeRetryTask?.cancel()
         routeRetryTask = nil
+        slotWait?.cancel()
+        slotWait = nil
         waitingRoute = false
         if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
         routeObserver = nil
@@ -868,6 +880,9 @@ package final class HostSync {
     /// One round at a time: the whole lists when they're due, else what changed. Box changes that
     /// came while a whole round waited stay for the round after it.
     private func kick() {
+        // A change to carry with the link down and nothing dialling it (a kept sync, no window):
+        // the sync is the need that dials it.
+        if started, !connection.isOnline { connection.need() }
         guard started, !running, listing == nil, connection.isOnline else { return }
         if let file = listed {
             listed = nil
@@ -1001,6 +1016,25 @@ package final class HostSync {
         // Each rsync and shell of the round through the box's held connection.
         var box = self.box
         if let channel, !box.overPipe { box = await channel.box() }
+        // Over the box's pipes its rsyncs go one at a time in a slot of this Mac's (`PipeSlots`):
+        // past the box's two the round waits its turn, said in the row, rather than the box
+        // refusing it; a stop ends the wait and the round with it.
+        let slot = box.overPipe && (!plan.both.isEmpty || plan.pulls + plan.pushes > 0) ? box.alias : nil
+        if let slot {
+            let slots = slots
+            let wait = Task { @MainActor [weak self] in
+                await slots.take(slot) { ahead in self?.notice = "Sync waiting · " + PipeSlots.ahead(ahead) }
+            }
+            slotWait = wait
+            let got = await wait.value
+            if slotWait == wait { slotWait = nil }
+            if notice?.hasPrefix("Sync waiting") == true { notice = nil }
+            guard got, started else {
+                if got { slots.give(slot) }
+                return false
+            }
+        }
+        defer { if let slot { slots.give(slot) } }
         let mac = tree.root.path + "/", remote = box.spec(pair.box + "/")
         let rsync = Self.rsyncArguments(box, low: low)
         // rename(2): a case-only rename on a volume that ignores case.
@@ -1612,14 +1646,16 @@ package final class SyncPairList {
         for (mac, held) in kept where !(wanted[mac]?.sameFolders(held.pair) ?? false) || !held.sync.isRunning {
             kept[mac] = nil
             relinquish(held.sync)
-            held.connection.release()
+            held.connection.release(.keep)
         }
         for (mac, pair) in wanted where kept[mac] == nil {
             let connection = link(pair.alias)
             guard !connection.forgotten else { continue }
-            connection.retain()
+            // Kept with no window: its link isn't redialled on a timer; a run that needs the box
+            // dials it (`need`).
+            connection.retain(.keep)
             guard let sync = acquire(pair, connection: connection) else {
-                connection.release()
+                connection.release(.keep)
                 continue
             }
             kept[mac] = (pair, sync, connection)

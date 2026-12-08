@@ -23,6 +23,12 @@ final class HostTerminals {
     /// The environment shells start from: the daemon's own unless a test sets another.
     var base: [String: String]?
 
+    /// Whether a shell started in `folder` (or under it) runs a command now: what a window's close
+    /// from an agent holds on (`closeWindow`, CX2-6).
+    func busy(in folder: String) -> Bool {
+        ptys.values.contains { $0.busy && ($0.cwd == folder || $0.cwd.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")) }
+    }
+
     /// The upgrade: a grant's shells are its device's from now on.
     func rehome(_ grant: String, to holder: String) {
         for pty in ptys.values where pty.grant == grant { pty.grant = holder }
@@ -113,14 +119,35 @@ final class HostTerminals {
         for pty in ptys.values where pty.client === client { pty.resume() }
     }
 
-    /// The client said goodbye (a window closed, Kore quit): its shells end with it, as a Mac's
-    /// do. A link that only dropped never says it.
-    func closeAll(of client: LinkClient) {
-        for pty in ptys.values where pty.client === client { close(pty.id) }
+    /// The client said goodbye (Kore quitting, its last window closed): its shells wait for the
+    /// next link, as after a drop (T18): a Mac closes the shells it means to end one by one
+    /// (`pty.close`), and lists those left (`pty.list`) to attach to them again.
+    func closeAll(of client: LinkClient) { detach(client) }
+
+    /// `grant`'s live shells no link shows, oldest left first (`pty.list`).
+    func left(grant: String) -> [PtyListed.Entry] {
+        ptys.values.filter { $0.grant == grant && $0.client == nil && $0.exitCode == nil }
+            .sorted { ($0.detachedAt ?? .distantPast) < ($1.detachedAt ?? .distantPast) }
+            .map { PtyListed.Entry(ptyId: $0.id, cwd: $0.cwd, shell: $0.shellName, left: Int64(($0.detachedAt ?? Date()).timeIntervalSince1970 * 1000)) }
     }
 
     func stopAll() {
         for id in Array(ptys.keys) { close(id) }
+    }
+
+    /// Shells held by a device that's gone from the book, or paused, end now, shown or left: a
+    /// removed device's processes don't wait out the day a dropped link's do (FC2-4). So do those
+    /// a grant holds by its name (one never upgraded to a device) once `grantGone` says it was
+    /// revoked.
+    func end(heldBy gone: (UUID) -> Bool, grantGone: (String) -> Bool = { _ in false }) {
+        for pty in Array(ptys.values) {
+            if let device = UUID(uuidString: pty.grant) {
+                guard gone(device) else { continue }
+            } else {
+                guard grantGone(pty.grant) else { continue }
+            }
+            close(pty.id)
+        }
     }
 
     /// Kept while no client shows it, so its end is shown on the next attach; dropped then.
@@ -269,6 +296,13 @@ final class HostPty {
         saidBusy = nil
         tellBusy()
         resume()
+    }
+
+    /// A job runs in the foreground now.
+    var busy: Bool {
+        guard exitCode == nil, fd >= 0 else { return false }
+        let group = tcgetpgrp(fd)
+        return group > 0 && group != pid
     }
 
     /// Tells the client when a foreground job starts or ends: sampled as output goes and when a

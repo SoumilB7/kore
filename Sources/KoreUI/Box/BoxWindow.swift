@@ -136,13 +136,16 @@ final class BoxBinding {
         BoxBinding.opened(alias: alias, folder: folder)
         // The folder's chats opened anywhere (the box, the phone, another Mac, an agent) as tabs,
         // as the box lists them: on each snapshot and each delta.
-        connection.onTabs(key) { [weak self] in self?.adoptChats() }
+        connection.onTabs(key) { [weak self] in
+            self?.dropClosed()
+            self?.adoptChats()
+        }
         // 1.10: where each chat lives (a replica's dimmed tab and pill).
         let alias = alias
         connection.onChatMeta(key) { [weak connection] ids in
             for id in ids { if let meta = connection?.chats[id] { ChatPlaces.shared.heard(alias, meta) } }
         }
-        connection.retain()
+        connection.retain(.window)
         followPair()
         Workspace.boxLinkChanged(alias)
     }
@@ -156,7 +159,7 @@ final class BoxBinding {
         if let occlusion { NotificationCenter.default.removeObserver(occlusion) }
         occlusion = nil
         connection.onScreen(key, false)
-        connection.release()
+        connection.release(.window)
         Workspace.boxLinkChanged(alias)
     }
 
@@ -195,6 +198,19 @@ final class BoxBinding {
             workspace.followPairedBox()
             workspace.adoptMirrors()
         }
+    }
+
+    /// Chats the box closed or archived (there, from a phone, from another Mac): their tabs here go
+    /// too, nothing sent back (T11). A chat still being made, or held on this Mac by a move, stays;
+    /// so does anything while the box's state isn't in.
+    func dropClosed() {
+        guard let workspace, !workspace.isClosed, connection.isOnline else { return }
+        let open = Set(connection.chats.keys)
+        let gone = workspace.tabs.filter { tab in
+            guard tab.agent == nil, let services = tab.chat?.services as? BoxChatServices, !services.creating, let id = services.chatId else { return false }
+            return !open.contains(id) && ChatPlaces.shared.moved(alias: connection.alias, chatId: id) == nil
+        }
+        for tab in gone { workspace.dropGone(tab) }
     }
 
     /// Chats in this folder the window doesn't show yet (opened on the box or elsewhere, or none
@@ -487,6 +503,8 @@ final class BoxChatServices: ChatServices {
         let backend = LinkChatBackend(connection: connection, provider: provider, folder: folder, chatId: chatId, making: made(with: options))
         backend.mirror = mirror
         // A rename on the box (from another Mac, or its CLI's own title) shows in this tab.
+        // Who sent a message, as the box's record says (a service, another box chat): its tag here.
+        backend.onSender = { [weak self] id, text, sender in self?.chat?.heardSender(sender, id: id, text: text) }
         backend.onTitle = { [weak self] title in
             guard let chat = self?.chat, chat.title != title else { return }
             chat.adoptName(title)
@@ -527,6 +545,8 @@ final class BoxChatServices: ChatServices {
             backend.localPath = { [weak binding] path in path.hasPrefix(folder + "/") ? binding?.standIn(path).path ?? path : path }
         }
         backend.arsenal = { [weak self] in self?.chat?.arsenal?.rawValue }
+        // Device's end goes with it: the box ends it then itself, this Mac linked or not.
+        backend.arsenalUntil = { [weak self] in self?.chat.flatMap(Arsenal.shared.deviceEnds) }
         // A helper's opener: the box keeps it and guards its deletes; the box's, taken here.
         backend.opener = { [weak self] in self?.chat?.opener }
         backend.onOpener = { [weak self] opener in
@@ -588,6 +608,7 @@ final class BoxChatServices: ChatServices {
     var watchesStall: Bool { false }
     var onBox: Bool { true }
     func arsenalFollowMode(_ chat: Chat) { app.arsenalFollowMode(chat) }
+    func alwaysKept(_ chat: Chat) { Workspace.alwaysKept(chat) }
     func tap(_ chat: Chat, _ event: ChatEvent) {
         app.tap(chat, event)
         // A turn may have changed files on a box that can't watch its copy, and in its explorer.
