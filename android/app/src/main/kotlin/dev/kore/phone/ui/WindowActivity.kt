@@ -41,7 +41,7 @@ class WindowActivity : NodeActivity() {
         lateinit var s: Sheet
         s = Sheet(this).show {
             title(w.str("name") ?: "Window", w.str("path"))
-            // A box's window: while a Mac shows it (D1), as a Mac's own window.
+            // D1: a box window offers it while a Mac shows that window, as a Mac window does.
             val on = if (isBox) w.str("shownOn") else macName
             if (on != null) item("Show on the Mac", glyph = "Show on the Mac", enabled = shown != null) { s.dismiss(); shown?.let { id -> act(Control.select(id)) { Quiet.say(this@WindowActivity, "Shown on $on") } } }
             item("Close window", glyph = "Close window", danger = true) {
