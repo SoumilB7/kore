@@ -13,14 +13,21 @@ final class FakeBoxLink: BoxDevicesLink {
     var takesMerge = true
     var takesVouch = false
     var dialNumber = 1
+    var takesReallow = false
     var posted: [DevicesWire.Set] = []
+    /// Re-allows posted (S5).
+    var reallows: [Reallow.Ask] = []
 
     init(box: DeviceRecord?, rev: Int?) {
         boxPeer = box.map { NetPeer(record: $0, abilities: [.read, .ask, .run], service: "link", resumed: false, ticket: Data(), devicesRev: rev) }
     }
 
     func post(_ payload: Data) -> Bool {
-        if let set = DevicesWire.decode(DevicesWire.Set.self, payload) { posted.append(set) }
+        if let ask = DevicesWire.decode(Reallow.Ask.self, payload), ask.t == Reallow.ask {
+            reallows.append(ask)
+        } else if let set = DevicesWire.decode(DevicesWire.Set.self, payload) {
+            posted.append(set)
+        }
         return true
     }
 }

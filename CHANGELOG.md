@@ -2,6 +2,15 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+- A box keeps its own list of devices. A phone you allowed keeps working there however long your
+  Mac is away; it no longer drops to read-only after three days without the Mac. A device
+  removed on the box stays out until you allow it again: Devices on the Mac says "removed on
+  <box> · Allow again" (Touch ID), or run `kore-host devices allow <code>` on the box. An older
+  Mac's push no longer undoes what the box learned about a device, such as a Mac's new key.
+
 ## [0.3.13] - 2026-12-08
 
 ### Added

@@ -2,6 +2,7 @@
   "capDomain": "github.com/SoumilB7/kore/cap/device",
   "files": {
     "bind": "bind.json",
+    "boxTrust": "box-trust.json",
     "control": "control.json",
     "devices": "devices.json",
     "frames": "frames.json",

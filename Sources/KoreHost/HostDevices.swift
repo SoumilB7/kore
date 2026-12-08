@@ -140,6 +140,42 @@ extension HostDaemon {
         }
     }
 
+    /// `devices.reallow` (S5, INV-15): an owner Mac, proven over KoreNet, re-allows a device
+    /// removed on this box, signed with that Mac's approval key (Touch ID there) over this box,
+    /// the device and the epoch of its removal. Taken, the device is no longer kept out and the
+    /// box's epoch rises; the Mac's next push brings the record. Anything else keeps it out and
+    /// says why in one line.
+    func devicesReallow(_ data: Data, from client: LinkClient) {
+        guard let ask = DevicesWire.decode(Reallow.Ask.self, data), let signature = Data(base64Encoded: ask.sig) else {
+            return client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: StreamWire.id(data) ?? "", ok: false, rev: devices.rev, message: "A malformed devices.reallow.")))
+        }
+        func refuse(_ line: String, _ reason: String) {
+            HostJournal.audit("reallow refused", ["device": ask.device.uuidString.lowercased(), "by": client.deviceId?.uuidString.lowercased(), "reason": reason])
+            client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: ask.id, ok: false, rev: devices.rev, message: line)))
+        }
+        guard client.ownerMac, client.route == .tailnet, let peer = client.peer, client.current() != nil else {
+            client.denied(Reallow.ask)
+            return refuse("Only an owner Mac on KoreNet allows a device again here.", "not an owner Mac")
+        }
+        guard let box = serviceMachine else { return refuse("This box has no device identity yet.", "no identity") }
+        do {
+            let gone = try devices.book.reallow(ask.device, epoch: ask.epoch, box: box, signature: signature, from: peer)
+            HostJournal.audit("reallow", ["device": gone.id.uuidString.lowercased(), "kind": gone.kind.rawValue, "epoch": "\(ask.epoch)", "by": peer.device.uuidString.lowercased()])
+            client.sendRaw(DevicesWire.encode(DevicesWire.Result(id: ask.id, ok: true, rev: devices.rev)))
+        } catch TrustError.refused(let why) {
+            let name = (try? devices.book.record(peer.device))?.name ?? "this Mac"
+            switch why {
+            case "no approval key":
+                refuse("\(deviceName) holds no approval key for \(name) yet: allow it on \(deviceName)'s console (kore-host devices allow \(DeviceRecord.code(ask.device))).", why)
+            case "not removed here": refuse("It isn't kept out here any more.", why)
+            case "an older removal": refuse("It was removed here again since: allow it again from its newest removal.", why)
+            default: refuse("The re-allow didn't check: it stays out.", why)
+            }
+        } catch {
+            refuse("\(error)", "io")
+        }
+    }
+
     /// A phone's signed removal of a lost Mac (`LinkRaiseWire.revokeMac`, checked by its raise
     /// key already): the Mac's links end at once, the journal says who. The phone is answered
     /// first: its own link may end next (a box no owner Mac is left on isn't stale, N3-1).

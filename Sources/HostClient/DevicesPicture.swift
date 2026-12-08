@@ -53,6 +53,9 @@ package struct DevicesPicture: Equatable, Sendable {
     package var joined: String?
     /// Removals a box hasn't taken yet: "Pixel 9 removed · mybox not told yet".
     package var untold: [String] = []
+    /// Devices removed on a box itself that this Mac still holds (S5): "Pixel 9 removed on mybox
+    /// · Allow again" (Touch ID), or why the last try didn't take.
+    package var keptOut: [KeptOut] = []
     /// Key lines (RC1): a Mac's key changed at a box ("MacBook's key changed at 14:05. If this
     /// wasn't you, remove it."), and why this Mac's own key is a file when its enclave failed.
     package var keyLines: [String] = []

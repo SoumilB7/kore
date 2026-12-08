@@ -78,6 +78,55 @@ extension MacNetCatchUpTests {
         #expect(!devices.untold.contains { $0.contains("removed on") })
     }
 
+    /// S5: a box whose book is its own names a device removed there with its removal's epoch.
+    /// Devices shows it with Allow again: Touch ID signs a re-allow with this Mac's approval key
+    /// over the box, the device and that epoch, sent to that box; taken, the line goes and the next
+    /// push carries the record back; refused, the line says why. A box that isn't linked, or this
+    /// Mac with no approval key, says so on the line and sends nothing.
+    @Test func aPhoneRemovedOnABoxIsAllowedAgainWithTouchID() async throws {
+        let (rig, box) = try rig()
+        defer { rig.finish() }
+        let pixel = Phone()
+        try rig.allow(pixel)
+        let devices = MacNetDevices { rig.net }
+        let link = FakeBoxLink(box: box, rev: 2)
+        rig.net.boxLinks = { [link] }
+        rig.net.catchUp(link)
+        let set = try #require(link.posted.last)
+        rig.net.took(DevicesWire.Result(id: set.id, ok: true, rev: 3, revoked: [.init(id: pixel.id, at: Date(), epoch: 4)]))
+        let kept = try #require(devices.keptOut.first)
+        #expect(devices.keptOut.count == 1 && kept.line == "Pixel 9 removed on mybox" && kept.epoch == 4 && kept.device == pixel.id && kept.box == box.id)
+        #expect(!devices.untold.contains { $0.contains("removed on") })
+        let approver = SoftwareIdentity()
+        let saved = MacNet.reallowSigner
+        defer { MacNet.reallowSigner = saved }
+        // An older box (no `box-trust`): nothing sent, the line says why.
+        MacNet.reallowSigner = { approver }
+        await rig.net.allowAgain(kept)
+        #expect(link.reallows.isEmpty && devices.keptOut.first?.note == "mybox isn't connected now")
+        // No approval key on this Mac: nothing sent.
+        link.takesReallow = true
+        MacNet.reallowSigner = { nil }
+        await rig.net.allowAgain(kept)
+        #expect(link.reallows.isEmpty && devices.keptOut.first?.note?.contains("console") == true)
+        // Signed with the approval key, over this box, the device and the epoch.
+        MacNet.reallowSigner = { approver }
+        await rig.net.allowAgain(kept)
+        let ask = try #require(link.reallows.last)
+        #expect(ask.device == pixel.id && ask.epoch == 4)
+        #expect(IdentityProof.verify(try #require(Data(base64Encoded: ask.sig)), over: Reallow.digest(box: box.id, device: pixel.id, epoch: 4), key: approver.publicKey))
+        // Refused: the line says the box's word.
+        rig.net.took(DevicesWire.Result(id: ask.id, ok: false, rev: 3, message: "It was removed here again since: allow it again from its newest removal."))
+        #expect(devices.keptOut.first?.note == "It was removed here again since: allow it again from its newest removal.")
+        // Taken: the line goes, and a push goes at once with the phone.
+        await rig.net.allowAgain(kept)
+        let again = try #require(link.reallows.last)
+        let pushes = link.posted.count
+        rig.net.took(DevicesWire.Result(id: again.id, ok: true, rev: 3))
+        #expect(devices.keptOut.isEmpty)
+        #expect(link.posted.count == pushes + 1 && link.posted.last?.records.contains { $0.id == pixel.id } == true)
+    }
+
     @Test func anOlderBoxCantTakeAMacsRemovalAndDevicesSaysSo() throws {
         let (rig, box) = try rig()
         defer { rig.finish() }

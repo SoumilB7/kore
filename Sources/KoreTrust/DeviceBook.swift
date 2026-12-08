@@ -83,41 +83,91 @@ package struct DeviceBook: Sendable {
     }
 
     /// 0.3.13 (H1): the devices removed on this box itself (its console, a phone's removal of a
-    /// lost Mac), which no owner Mac's push brings back (`Revoked`).
+    /// lost Mac), which no owner Mac's push brings back (`Revoked`). 0.3.14 (S5): ordered by the
+    /// box's own revocation epoch, never by a Mac's clock.
     private var revokedFile: URL { folder ? url.appendingPathComponent("revoked.json") : url.deletingPathExtension().appendingPathExtension("revoked.json") }
 
-    private struct RevokedFile: Codable {
-        var v = 1
-        var devices: [Revoked]
+    /// What `revoked.json` holds: the box's revocation epoch (raised by every revocation and every
+    /// re-allow made here, never lowered) and the devices kept out.
+    package struct Revocations: Codable, Equatable, Sendable {
+        package var v = 2
+        package var epoch: Int
+        package var devices: [Revoked]
+
+        package init(epoch: Int, devices: [Revoked]) {
+            self.epoch = epoch
+            self.devices = devices
+        }
+
+        package static let none = Revocations(epoch: 0, devices: [])
+
+        package init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            v = try c.decode(Int.self, forKey: .v)
+            guard v == 1 || v == 2 else { throw TrustError.io("revoked version \(v)") }
+            var devices = try c.decode([Revoked].self, forKey: .devices)
+            if v == 1 {
+                // 0.3.13's: no epochs yet; each removal gets one, in the order kept.
+                for i in devices.indices { devices[i].epoch = i + 1 }
+                epoch = devices.count
+                v = 2
+            } else {
+                epoch = try c.decode(Int.self, forKey: .epoch)
+            }
+            let most = epoch
+            guard most >= 0, devices.allSatisfy({ $0.epoch <= most }) else { throw TrustError.io("revoked epoch") }
+            self.devices = devices
+        }
     }
 
     /// The devices removed here that a push may not bring back; a file that's there but can't be
     /// read throws, so a push then takes nothing.
-    package func revoked() throws -> [Revoked] {
-        guard let data = try PrivateFile.read(revokedFile) else { return [] }
-        guard let kept = try? TrustJSON.decoder().decode(RevokedFile.self, from: data), kept.v == 1 else { throw TrustError.io("revoked unreadable") }
-        return kept.devices
+    package func revoked() throws -> [Revoked] { try revocations().devices }
+
+    /// The box's revocation epoch and the devices it keeps out.
+    package func revocations() throws -> Revocations {
+        guard let data = try PrivateFile.read(revokedFile) else { return .none }
+        guard let kept = try? TrustJSON.decoder().decode(Revocations.self, from: data) else { throw TrustError.io("revoked unreadable") }
+        return kept
     }
 
-    private func keepRevoked(_ devices: [Revoked], over before: [Revoked]) throws {
-        guard devices != before else { return }
-        if devices.isEmpty {
-            if unlink(revokedFile.path) != 0 && errno != ENOENT { throw TrustError.io("remove revoked \(errno)") }
-            return
-        }
-        try PrivateFile.write(try TrustJSON.encoder().encode(RevokedFile(devices: Array(devices.suffix(Revoked.most)))), to: revokedFile)
+    private func keepRevoked(_ next: Revocations, over before: Revocations) throws {
+        guard next != before else { return }
+        var next = next
+        next.devices = Array(next.devices.suffix(Revoked.most))
+        try PrivateFile.write(try TrustJSON.encoder().encode(next), to: revokedFile)
     }
 
-    /// A push's records less those removed here, and the removals it settles: one whose record the
-    /// pushing Mac no longer sends (it removed it too, `among` its own), or holds again.
-    private func sift(_ records: [DeviceRecord], among issued: (Revoked) -> Bool) throws -> (records: [DeviceRecord], revoked: [Revoked], before: [Revoked]) {
-        let before = try revoked()
-        let kept = records.filter { r in !before.contains { $0.blocks(r) } }
-        let pushed = Set(records.map(\.id))
-        let left = before.filter { gone in
-            !kept.contains { $0.id == gone.id } && (!issued(gone) || pushed.contains(gone.id))
+    /// A push's records less those removed here: a push proposes, it never brings one back, whoever
+    /// sends it and whatever its `added` says. Only the owner's re-allow does (`reallow`, or an
+    /// allow on the box's console).
+    private func sift(_ records: [DeviceRecord]) throws -> [DeviceRecord] {
+        let held = try revoked()
+        return records.filter { r in !held.contains { $0.blocks(r) } }
+    }
+
+    /// M10 (S5): a pushed record is a proposal. A device new here is taken as proposed, less what
+    /// only the box holds; one known here keeps what the box learned or decided itself: its
+    /// identity key (a handover, a console or SSH re-key), the enclave mark, the node keys seen
+    /// here, the WhoIs owner, the approval key, when it was last seen. The pushing Mac's view of
+    /// those is never newer than the box's.
+    static func proposal(_ pushed: DeviceRecord, over held: DeviceRecord?) -> DeviceRecord {
+        var record = pushed
+        guard let held else {
+            record.approvalKey = nil
+            return record
         }
-        return (kept, left, before)
+        record.identityKey = held.identityKey
+        record.enclaveKey = held.enclaveKey
+        record.approvalKey = held.approvalKey
+        record.lastSeen = held.lastSeen
+        if !held.sshOnly {
+            record.userId = held.userId
+            record.tags = held.tags
+            let learned = held.nodeKeys + pushed.nodeKeys.filter { !held.nodeKeys.contains($0) && $0 != Binding.Route.sshNodeKey }
+            record.nodeKeys = Array(learned.suffix(DeviceRecord.maxNodeKeys))
+        }
+        return record
     }
 
     private func recordFile(_ id: UUID) -> URL { url.appendingPathComponent(id.uuidString.lowercased() + ".json") }
@@ -218,10 +268,14 @@ package struct DeviceBook: Sendable {
             book.devices = devices
             book.rev += 1
             try write(book, over: before)
-            // A device allowed here again is no longer kept out.
-            if folder, let held = try? revoked(), !held.isEmpty {
+            // A device allowed here again (the console's allow) is no longer kept out: a newer
+            // generation, past every revocation before it.
+            if folder, let held = try? revocations(), !held.devices.isEmpty {
                 let ids = Set(devices.map(\.id))
-                try keepRevoked(held.filter { !ids.contains($0.id) }, over: held)
+                var next = held
+                next.devices.removeAll { ids.contains($0.id) }
+                if next.devices != held.devices { next.epoch += 1 }
+                try keepRevoked(next, over: held)
             }
             return book
         }
@@ -238,20 +292,16 @@ package struct DeviceBook: Sendable {
             guard rev > book.rev else { throw TrustError.staleRev }
             for record in devices { try record.validate() }
             guard Set(devices.map(\.id)).count == devices.count else { throw TrustError.invalidRecord("duplicate id") }
-            // Removed here: never brought back by a set, only by an Allow after it (H1).
-            let sifted = try sift(devices, among: { _ in true })
+            // Removed here: never brought back by a set, only by the owner's re-allow (H1, S5).
+            let sifted = try sift(devices)
             // Records the set's Macs didn't issue stay out: a Mac gone takes what it issued.
-            let macs = Set(sifted.records.filter { $0.kind == .mac }.map(\.id))
-            // An owner Mac's approval key is the box's own word of it (`approvalKey`, learned with a
-            // vouched answer, dropped by `forget-approval`): a set never sets, changes or clears it.
-            let kept = sifted.records.filter { $0.issuedBy.map(macs.contains) ?? true }.map { record in
-                var record = record
-                record.approvalKey = book.devices.first { $0.id == record.id }?.approvalKey
-                return record
+            let macs = Set(sifted.filter { $0.kind == .mac }.map(\.id))
+            // Each record a proposal (M10): what the box holds of one it knows stays the box's.
+            let kept = sifted.filter { $0.issuedBy.map(macs.contains) ?? true }.map { record in
+                Self.proposal(record, over: book.devices.first { $0.id == record.id })
             }
             let next = Contents(rev: rev, devices: kept)
             try write(next, over: book)
-            try keepRevoked(sifted.revoked, over: sifted.before)
             if let now { try vouch(issuer.device, rev: 0, at: now) }
             return next
         }
@@ -283,24 +333,20 @@ package struct DeviceBook: Sendable {
             let ids = Set(records.map(\.id))
             guard ids.count == records.count else { throw TrustError.invalidRecord("duplicate id") }
             // Removed here (the box's console, a stolen phone): never brought back by a push, only
-            // by an Allow after it (a record added later on its Mac), H1.
-            let sifted = try sift(records, among: { $0.issuedBy == issuer.device })
+            // by the owner's re-allow (H1, S5). Each record a proposal (M10).
+            let sifted = try sift(records).map { record in Self.proposal(record, over: book.devices.first { $0.id == record.id }) }
             // What it removed, and what a removed Mac issued: never the Mac sending this.
             let gone = Set(removed.filter { r in r.id != issuer.device && book.devices.contains { $0.id == r.id && $0.added <= r.at } }.map(\.id))
             let present = book.devices.filter { !gone.contains($0.id) && !($0.issuedBy.map(gone.contains) ?? false) }
             let kept = present.filter { $0.issuedBy != issuer.device }
             let others = Set(kept.map(\.id))
-            let devices = kept + sifted.records.filter { !others.contains($0.id) && !gone.contains($0.id) }
+            let devices = kept + sifted.filter { !others.contains($0.id) && !gone.contains($0.id) }
             if let now { try vouch(issuer.device, rev: rev, at: now) }
-            guard devices != book.devices else {
-                try keepRevoked(sifted.revoked, over: sifted.before)
-                return book
-            }
+            guard devices != book.devices else { return book }
             let before = book
             book.devices = devices
             book.rev += 1
             try write(book, over: before)
-            try keepRevoked(sifted.revoked, over: sifted.before)
             return book
         }
     }
@@ -332,9 +378,15 @@ package struct DeviceBook: Sendable {
             book.rev += 1
             try write(book, over: before)
             if folder {
-                let held = (try? revoked()) ?? []
+                // An unreadable file is started again, not left: a removal must hold.
+                let held = (try? revocations()) ?? .none
                 let ids = Set(gone.map(\.id))
-                try keepRevoked(held.filter { !ids.contains($0.id) } + gone.map { Revoked($0, at: now) }, over: held)
+                var next = Revocations(epoch: held.epoch, devices: held.devices.filter { !ids.contains($0.id) })
+                for record in gone {
+                    next.epoch += 1
+                    next.devices.append(Revoked(record, at: now, epoch: next.epoch))
+                }
+                try keepRevoked(next, over: held)
             }
             return book
         }
@@ -355,6 +407,47 @@ package struct DeviceBook: Sendable {
             book.removed.append(Removal(id: id, name: gone.name, kind: gone.kind, at: now, rev: book.rev))
             try write(book, over: before)
             return book
+        }
+    }
+
+    /// The owner's re-allow of a device removed here (S5, INV-15): signed by an owner Mac's
+    /// approval key (Touch ID there) over this box, the device and the epoch of its removal, the
+    /// one it saw. A replay after a later removal names an older epoch and is refused; taken, the
+    /// device is no longer kept out (the Mac's next push brings its record), and the box's epoch
+    /// rises: a newer generation.
+    @discardableResult
+    package func reallow(_ device: UUID, epoch: Int, box: UUID, signature: Data, from issuer: VerifiedPeer) throws -> Revoked {
+        try locked {
+            let book = try readUnlocked()
+            guard let mac = book.devices.first(where: { $0.id == issuer.device }), mac.kind == .mac, mac.owner,
+                mac.identityKey == issuer.identityKey else { throw TrustError.refused("a re-allow from a non-owner") }
+            guard let key = mac.approvalKey else { throw TrustError.refused("no approval key") }
+            let held = try revocations()
+            guard let gone = held.devices.first(where: { $0.id == device }) else { throw TrustError.refused("not removed here") }
+            guard gone.epoch == epoch else { throw TrustError.refused("an older removal") }
+            guard IdentityProof.verify(signature, over: Reallow.digest(box: box, device: device, epoch: epoch), key: key) else {
+                throw TrustError.refused("signature")
+            }
+            var next = held
+            next.devices.removeAll { $0.id == device }
+            next.epoch += 1
+            try keepRevoked(next, over: held)
+            return gone
+        }
+    }
+
+    /// The console's re-allow (`kore-host devices allow`, the owner at the box): no longer kept
+    /// out, the epoch raised.
+    @discardableResult
+    package func reallowHere(_ device: UUID) throws -> Revoked? {
+        try locked {
+            let held = try revocations()
+            guard let gone = held.devices.first(where: { $0.id == device }) else { return nil }
+            var next = held
+            next.devices.removeAll { $0.id == device }
+            next.epoch += 1
+            try keepRevoked(next, over: held)
+            return gone
         }
     }
 
@@ -535,8 +628,8 @@ package struct Removal: Codable, Equatable, Sendable {
 }
 
 /// A device removed on a box itself (0.3.13, H1): an owner Mac that still holds it pushes it
-/// back, so the box keeps it out until that Mac allows it again (its record added after this one)
-/// or stops sending it. Its `added` is the issuing Mac's clock, compared only with that Mac's.
+/// back, so the box keeps it out until the owner allows it again (S5): a re-allow signed with an
+/// owner Mac's approval key naming this removal's `epoch`, or an allow on the box's console.
 package struct Revoked: Codable, Equatable, Sendable {
     package var id: UUID
     package var name: String
@@ -546,24 +639,36 @@ package struct Revoked: Codable, Equatable, Sendable {
     package var added: Date
     /// When it was removed here (this box's clock: shown, never compared with a Mac's).
     package var at: Date
+    /// The box's revocation epoch this removal raised it to: what a re-allow names.
+    package var epoch: Int
 
     /// The most a box keeps, oldest let go first.
     package static let most = 256
 
-    package init(_ record: DeviceRecord, at: Date) {
+    package init(_ record: DeviceRecord, at: Date, epoch: Int) {
         id = record.id
         name = record.name
         kind = record.kind
         issuedBy = record.issuedBy
         added = record.added
         self.at = at
+        self.epoch = epoch
     }
 
-    /// Whether `record` is this device as it was removed: not one allowed again since. By whole
-    /// seconds, as the book keeps them.
-    package func blocks(_ record: DeviceRecord) -> Bool {
-        record.id == id && record.added.timeIntervalSince1970.rounded(.down) <= added.timeIntervalSince1970.rounded(.down)
+    package init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decode(NodeKind.self, forKey: .kind)
+        issuedBy = try c.decodeIfPresent(UUID.self, forKey: .issuedBy)
+        added = try c.decode(Date.self, forKey: .added)
+        at = try c.decode(Date.self, forKey: .at)
+        epoch = try c.decodeIfPresent(Int.self, forKey: .epoch) ?? 0
     }
 
-    package var wire: DevicesWire.Removed { .init(id: id, at: at) }
+    /// Whether `record` is this device: kept out whatever its `added` says (a Mac's clock), until
+    /// the owner re-allows it.
+    package func blocks(_ record: DeviceRecord) -> Bool { record.id == id }
+
+    package var wire: DevicesWire.Removed { .init(id: id, at: at, epoch: epoch) }
 }

@@ -1,0 +1,30 @@
+{
+ "about": "S5 re-allow (devices.reallow): preimage = \"kore.device-reallow.v1\" | box id (16 bytes) | device id (16 bytes) | epoch (big-endian int64); digest = SHA256(preimage); the owner Mac's approval key signs the digest (ECDSA P-256, SHA-256 over the 32 bytes, DER). The key here is raise.json's raiseKey, standing in for an approval key. `kept` is a devices.result naming a device removed on the box with its epoch.",
+ "approvalKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEH9uKTngqQU5wK1avQRcm45u1z5elMD+1LNxPEygeMZvvgzlNbSqqK1G0nlrO7YaPj1dxutDvBYJstDzJJm0IqQ==",
+ "ask": {
+  "device": "5B2E8C1A-7D44-4F0E-9A31-C6E2F08D4B17",
+  "epoch": 7,
+  "id": "reallow-1",
+  "sig": "MEUCIG+HOhOsGr4TLsVDxzqP7Z3X5bvSjFKGiU04+7aM5gRkAiEAleNanI+0AQjmzChYjJwkbXKNiqqN0ooZa4CUmMTLsqc=",
+  "t": "devices.reallow"
+ },
+ "box": "0E4C2A91-5B7D-4F3E-9A61-2D8C7B5E1F04",
+ "device": "5B2E8C1A-7D44-4F0E-9A31-C6E2F08D4B17",
+ "digest": "7ce59852bf1a0f53d8add3a6761df771fc9e83f47da17661bc88ee20a922de34",
+ "epoch": 7,
+ "kept": {
+  "id": "p1",
+  "ok": true,
+  "rev": 12,
+  "revoked": [
+   {
+    "at": "2027-01-15T08:00:00Z",
+    "epoch": 7,
+    "id": "5B2E8C1A-7D44-4F0E-9A31-C6E2F08D4B17"
+   }
+  ],
+  "t": "devices.result"
+ },
+ "preimage": "6b6f72652e6465766963652d7265616c6c6f772e76310e4c2a915b7d4f3e9a612d8c7b5e1f045b2e8c1a7d444f0e9a31c6e2f08d4b170000000000000007",
+ "sig": "MEUCIG+HOhOsGr4TLsVDxzqP7Z3X5bvSjFKGiU04+7aM5gRkAiEAleNanI+0AQjmzChYjJwkbXKNiqqN0ooZa4CUmMTLsqc="
+}

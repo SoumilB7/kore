@@ -67,8 +67,8 @@ struct LinkSecurityTests {
         try rig.allow(second, owner: false)
         let held = try #require(try rig.store.book.record(second.id))
         #expect(held.abilities.allows(.run) && !held.owner)
-        #expect(LinkClient.clamped(.full, held, stale: false) == .act)
-        #expect(LinkClient.clamped(.full, try #require(try rig.store.book.record(owner.id)), stale: false) == .full)
+        #expect(LinkClient.clamped(.full, held) == .act)
+        #expect(LinkClient.clamped(.full, try #require(try rig.store.book.record(owner.id))) == .full)
         let dialled = try await up(rig, second)
         try dialled.send(UpdateWire.Push(id: "p1", version: "99.0.0", commit: nil, by: second.name))
         try await dialled.until { !dialled.decoded(UpdateWire.Result.self).isEmpty }
@@ -77,7 +77,7 @@ struct LinkSecurityTests {
     }
 
     /// LS3-6: a device book the box can't read lets nothing through on a guess: the link ends
-    /// with `unreadable`, said in the journal; vouches it can't read count as stale.
+    /// with `unreadable`, said in the journal.
     @Test func anUnreadableBookEndsTheLink() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -92,11 +92,6 @@ struct LinkSecurityTests {
         #expect(dialled.closed?.contains("unreadable") == true, "\(dialled.closed ?? "")")
         #expect(journal.lines.contains { $0.hasPrefix("device list unreadable") && $0.contains(owner.id.uuidString.lowercased()) })
         #expect(chmod(file.path, 0o600) == 0)
-        // Vouches: none read as not stale; a file that's there but unreadable as stale.
-        #expect(!rig.store.stale(at: rig.clock.now))
-        let vouches = rig.rig.paths.devices.appendingPathComponent("vouches.json")
-        try PrivateFile.write(Data("not json".utf8), to: vouches)
-        #expect(rig.store.stale(at: rig.clock.now))
     }
 
     /// LS1-7: `kore-host devices allow` refuses a device that never said its kind, and never

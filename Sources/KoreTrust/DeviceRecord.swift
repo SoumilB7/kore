@@ -39,8 +39,10 @@ package struct DeviceRecord: Codable, Hashable, Sendable, Identifiable {
     /// record that isn't `true` takes a handover, once; any later change needs the owner.
     package var enclaveKey: Bool?
     /// An owner Mac's service-approval key (SPKI DER): a Secure Enclave key that signs only with
-    /// the owner there (Touch ID or the Mac's password), and only service approvals. A box learns
-    /// it with the Mac's first approval, proven by the Mac's identity key, and holds it after.
+    /// the owner there (Touch ID or the Mac's password), and only the owner's decisions: service
+    /// approvals and, on a box, re-allowing a device removed there (`Reallow`, S5). A box learns
+    /// it with the Mac's first approval, proven by the Mac's identity key, and holds it after: a
+    /// push never sets it (M10).
     package var approvalKey: Data?
     /// An owner phone's: its Mac's approval key's signature over the phone's id and fingerprint
     /// key (`ServiceApproval.phoneDigest`), made at the owner's Touch ID. Only with it does the

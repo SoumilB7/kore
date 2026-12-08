@@ -48,6 +48,12 @@ package final class MacNetDevices: PhoneDevices {
     }
 
     package var untold: [String] { net()?.untold() ?? [] }
+    package var keptOut: [KeptOut] { net()?.keptOut() ?? [] }
+
+    package func allowAgain(_ kept: KeptOut) {
+        guard let mac = net() else { return }
+        Task { await mac.allowAgain(kept) }
+    }
 
     package var addUntil: Date? { net()?.addOpen == true ? net()?.addUntil : nil }
     package var joined: String? { net()?.addOpen == true ? net()?.joined : nil }

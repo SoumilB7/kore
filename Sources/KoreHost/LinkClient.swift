@@ -73,14 +73,6 @@ final class LinkClient {
     /// nonce, so the raise names the version it was signed over (M2). Spent with the nonce.
     private var raiseRevs: [Data: (chatId: String, rev: Int)] = [:]
 
-    /// A phone at a box no owner Mac has vouched for lately (`HostDevices.stale`): it only reads,
-    /// and its one raise is removing a lost Mac (N3-1). Set at the welcome; a change ends the link
-    /// with `stale`, and the phone dials back to the other welcome. Nil before the welcome.
-    private var stale: Bool?
-
-    /// Why a stale box's phone only reads, on what it's refused.
-    static let staleLine = "This box hasn't heard from your Mac for 3 days, so it only shows chats until it does."
-
     init(socket: any LinkWire, host: HostDaemon) {
         self.socket = socket
         self.host = host
@@ -118,17 +110,17 @@ final class LinkClient {
 
     /// What it may do, as last read.
     var control: GrantControl? {
-        if let device { return GrantControl(device.allowed).map { Self.clamped($0, device, stale: stale == true) } }
+        if let device { return GrantControl(device.allowed).map { Self.clamped($0, device) } }
         return grant?.control
     }
 
     /// What a record's abilities come to here: a Mac that isn't an owner never runs (LS3-10: no
-    /// terminals, updates, jobs or Full access; it reads and asks), and a stale box's phone only
-    /// reads.
-    static func clamped(_ control: GrantControl, _ record: DeviceRecord, stale: Bool) -> GrantControl {
+    /// terminals, updates, jobs or Full access; it reads and asks). An allowed phone on KoreNet
+    /// keeps what it was allowed however long its Mac is away (D20, S5): no vouch, lease or
+    /// renewal; a removal lands when the Mac or the console reaches the box.
+    static func clamped(_ control: GrantControl, _ record: DeviceRecord) -> GrantControl {
         var control = control
         if record.kind == .mac, !record.owner { control = min(control, .act) }
-        if stale { control = min(control, .watch) }
         return control
     }
 
@@ -367,15 +359,8 @@ final class LinkClient {
                 end(.paused)
                 return nil
             }
-            // A phone at a box no owner Mac has vouched for lately (0.3.12) only reads; one that
-            // turned stale or vouched again since its welcome dials back to the other welcome.
-            if now.kind == .phone, let was = stale, host.devices.stale(at: host.now()) != was {
-                HostJournal.audit("stale", ["device": device.id.uuidString.lowercased(), "now": was ? "0" : "1"])
-                end(.stale)
-                return nil
-            }
             self.device = now
-            return Self.clamped(control, now, stale: stale == true)
+            return Self.clamped(control, now)
         }
         guard let grant else { return nil }
         guard let now = GrantStore(host.paths.grants).current(grant.name, secret: grant.secret, at: host.now()) else {
@@ -401,7 +386,7 @@ final class LinkClient {
                 return nil
             }
             self.grant = now
-            upgraded = min(Self.clamped(control, record, stale: false), now.control)
+            upgraded = min(Self.clamped(control, record), now.control)
             return upgraded
         }
         self.grant = now
@@ -421,6 +406,7 @@ final class LinkClient {
     private func stream(_ type: String, _ data: Data) {
         if type == DevicesWire.set { return host.devicesSet(data, from: self) }
         if type == RekeyWire.ask { return host.deviceRekey(data, from: self) }
+        if type == Reallow.ask { return host.devicesReallow(data, from: self) }
         if type == ServiceWire.answer { return host.serviceAnswered(data, from: self) }
         if type == NetSwitchWire.set { return host.netSet(data, from: self) }
         if type == UsageWire.since { return host.usageSince(data, from: self) }
@@ -594,8 +580,7 @@ final class LinkClient {
                 }
             }
             let result = host.apply(command, id: id, control: control, phone: device?.kind == .phone) { [weak self] result in self?.send(.result(result)) }
-            if var result {
-                if stale == true, result.code == .deniedControl { result.message = Self.staleLine }
+            if let result {
                 if result.ok, case .send(_, _, let blobs) = command { for blob in blobs { unsent[blob] = nil } }
                 if result.code == .deniedControl { denied(command.type) }
                 // A folder served from now on, by whom (a phone's Open here, or the Mac's add).
@@ -651,12 +636,8 @@ final class LinkClient {
                 }
             }
         }
-        // A phone at a box no owner Mac has vouched for lately only reads, and is told why.
-        let stale = isPhone && host.devices.stale(at: host.now())
-        self.stale = stale
-        if stale { HostJournal.audit("stale", ["device": deviceId.map { $0.uuidString.lowercased() }]) }
         let control = control ?? .watch
-        send(.welcome(host.welcome(control: control, stale: stale)))
+        send(.welcome(host.welcome(control: control)))
         rev += 1
         let full = control == .full
         // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
@@ -718,7 +699,6 @@ final class LinkClient {
             if signed.modeId == LinkRaiseWire.revokeMac, let phone = device {
                 return host.revokeMac(id, mac: signed.chatId, by: phone) { send(.result($0)) }
             }
-            if stale == true { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: Self.staleLine))) }
             let command: LinkCommand =
                 if let tier = LinkRaiseGate.arsenalTier(signed.modeId) {
                     .control(.chatSetArsenal, Self.phoneTier(signed.chatId, tier, rev: bound.flatMap { host.chat(signed.chatId)?.id == $0.chatId ? $0.rev : nil }))

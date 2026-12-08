@@ -987,9 +987,10 @@ package final class HostDaemon {
         }
     }
 
-    /// `stale`: a phone at a box no owner Mac has vouched for lately, which only reads (its
-    /// `stale` cap says why).
-    func welcome(control: GrantControl, stale: Bool = false) -> LinkMessage.Welcome {
+    /// The welcome. 0.3.14 (S5): `box-trust` to every link: the box's device book is its own (no
+    /// phone is limited for its Mac's silence; pushes are proposals; removals made here hold by
+    /// its revocation epoch until a signed re-allow). It never says `stale` any more.
+    func welcome(control: GrantControl) -> LinkMessage.Welcome {
         readGitHub()
         findCLIs()
         return LinkMessage.Welcome(
@@ -998,7 +999,7 @@ package final class HostDaemon {
                 name: ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version)), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap] + (stale ? [DeviceBook.staleCap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 

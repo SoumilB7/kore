@@ -31,10 +31,14 @@ package enum DevicesWire {
     package struct Removed: Codable, Equatable, Sendable {
         package var id: UUID
         package var at: Date
+        /// 0.3.14 (S5): a removal made on a box, the box's revocation epoch it raised (what the
+        /// owner's re-allow names). Absent from a Mac's removals and from an older box.
+        package var epoch: Int?
 
-        package init(id: UUID, at: Date) {
+        package init(id: UUID, at: Date, epoch: Int? = nil) {
             self.id = id
             self.at = at
+            self.epoch = epoch
         }
     }
 

@@ -43,16 +43,20 @@ package protocol BoxDevicesLink: AnyObject {
     /// Which dial the link is on: an answer is awaited only on the dial its push went out on.
     var dialNumber: Int { get }
     func post(_ payload: Data) -> Bool
+    /// The box's device book is its own (`box-trust`, S5): it takes a signed re-allow.
+    var takesReallow: Bool { get }
 }
 
 extension HostConnection: BoxDevicesLink {
     package var boxPeer: NetPeer? { netPeer }
     package var takesMerge: Bool { isOnline && caps.contains(DevicesWire.mergeCap) }
     package var takesVouch: Bool { takesMerge && caps.contains(DevicesWire.vouchCap) }
+    package var takesReallow: Bool { isOnline && caps.contains(Reallow.cap) }
 }
 
 extension BoxDevicesLink {
     package var takesVouch: Bool { false }
+    package var takesReallow: Bool { false }
 }
 
 /// Audit lines (phase 18 §1 "Audit"): `audit <event>` in hosts.log, ids and kinds only, never content.
@@ -193,8 +197,15 @@ package final class MacNet {
     /// When each `devices.vouch` box last took a push from here: one goes again after
     /// `vouchEvery`, so the box never goes stale (`DeviceBook.vouchFor`) while this Mac reaches it.
     private var vouched: [UUID: Date] = [:]
-    /// Devices each box said were removed there and keeps out (H1), as of its last answer.
-    private var removedOn: [UUID: [UUID]] = [:]
+    /// Devices each box said were removed there and keeps out (H1), as of its last answer, with
+    /// the revocation epoch each raised there (S5; nil from an older box).
+    private var removedOn: [UUID: [DevicesWire.Removed]] = [:]
+    /// Re-allows sent and not answered yet, by id: the box and the device.
+    private var reallows: [String: (box: UUID, device: UUID)] = [:]
+    /// The last re-allow's refusal, by box and device: said on its line until the box's next word.
+    private var reallowNotes: [UUID: [UUID: String]] = [:]
+    /// What signs a re-allow: this Mac's approval key, at the owner's Touch ID (tests: their own).
+    package static var reallowSigner: @MainActor () async -> (any ServiceApprover)? = { await AgentChannel.serviceApprover() }
     package static var vouchEvery: TimeInterval = 6 * 3600
     /// The hourly look that keeps linked boxes vouched for; armed by the first catch-up.
     private var vouchTimer: (() -> Void)?
@@ -1301,7 +1312,10 @@ package final class MacNet {
         guard let me = device else { return [] }
         let boxes = host.directory.all.values.filter { $0.enrolled }.sorted { $0.name < $1.name }
         let held = Dictionary(((try? host.book.read().devices) ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-        let there = boxes.flatMap { box in (removedOn[box.device] ?? []).compactMap { id in held[id].map { "\($0) removed on \(box.name) · remove it here too" } } }
+        // One a box that takes a re-allow keeps out has its own line, with Allow again (`keptOut`).
+        let there = boxes.flatMap { box in
+            (removedOn[box.device] ?? []).filter { $0.epoch == nil }.compactMap { gone in held[gone.id].map { "\($0) removed on \(box.name) · remove it here too" } }
+        }
         return there + removals().compactMap { removal in
             let behind = boxes.filter { !Self.told($0, removal, by: me) }
             guard !behind.isEmpty else { return nil }
@@ -1312,6 +1326,57 @@ package final class MacNet {
             if !old.isEmpty { parts.append(old.map(\.name).joined(separator: ", ") + " needs an update to take it") }
             return "\(removal.name) removed · " + parts.joined(separator: " · ")
         }
+    }
+
+    // MARK: Removed on a box (S5)
+
+    /// Devices removed on a box itself (its console, a phone's removal of a lost Mac) that this
+    /// Mac still holds, on a box that takes a re-allow: each with its line and Allow again.
+    package func keptOut() -> [KeptOut] {
+        let held = Dictionary(((try? host.book.read().devices) ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let boxes = host.directory.all.values.filter { $0.enrolled }.sorted { $0.name < $1.name }
+        return boxes.flatMap { box in
+            (removedOn[box.device] ?? []).compactMap { gone -> KeptOut? in
+                guard let epoch = gone.epoch, let name = held[gone.id] else { return nil }
+                return KeptOut(box: box.device, boxName: box.name, device: gone.id, name: name, epoch: epoch, note: reallowNotes[box.device]?[gone.id])
+            }
+        }
+    }
+
+    /// Allow again: Touch ID signs the re-allow with this Mac's approval key (over the box, the
+    /// device and the removal's epoch), sent on that box's link; its answer comes to `took`.
+    package func allowAgain(_ kept: KeptOut) async {
+        func note(_ line: String) {
+            reallowNotes[kept.box, default: [:]][kept.device] = line
+            Devices.shared.changed()
+        }
+        guard let link = boxLinks().first(where: { $0.boxPeer?.record.id == kept.box }), link.takesReallow else {
+            return note("\(kept.boxName) isn't connected now")
+        }
+        guard let signer = await Self.reallowSigner() else { return note("this Mac's approval key isn't there: allow it on \(kept.boxName)'s console") }
+        let digest = Reallow.digest(box: kept.box, device: kept.device, epoch: kept.epoch)
+        let reason = "allow \(kept.name) again on \(kept.boxName)"
+        guard let signature = try? await Task.detached(operation: { try signer.sign(digest, reason: reason) }).value else { return note("not allowed") }
+        let ask = Reallow.Ask(id: "reallow-" + UUID().uuidString.lowercased(), device: kept.device, epoch: kept.epoch, signature: signature)
+        guard link.post(DevicesWire.encode(ask)) else { return note("\(kept.boxName) isn't connected now") }
+        if reallows.count >= 16 { reallows = [:] }
+        reallows[ask.id] = (kept.box, kept.device)
+        NetAudit.line("reallow", ["box": kept.box.uuidString.lowercased(), "device": kept.device.uuidString.lowercased(), "epoch": "\(kept.epoch)"])
+    }
+
+    /// The box's answer to a re-allow: taken, the record goes with the next push, sent now; not
+    /// taken, the line says why.
+    private func reallowed(_ box: UUID, _ device: UUID, _ result: DevicesWire.Result) {
+        guard result.ok else {
+            reallowNotes[box, default: [:]][device] = result.message ?? "not taken"
+            return Devices.shared.changed()
+        }
+        removedOn[box]?.removeAll { $0.id == device }
+        reallowNotes[box]?[device] = nil
+        // Owed again: the push carries the record back.
+        host.directory.notePushed(nil, device: box)
+        for link in boxLinks() where link.boxPeer?.record.id == box { catchUp(link) }
+        Devices.shared.changed()
     }
 
     /// A box link came up (any route): it gets the records this Mac issued when it owes them
@@ -1343,6 +1408,7 @@ package final class MacNet {
     /// link-up pushes again). When its book changed, phones hear the directory: one waiting at
     /// that box dials again at once.
     package func took(_ result: DevicesWire.Result) {
+        if let asked = reallows.removeValue(forKey: result.id) { return reallowed(asked.box, asked.device, result) }
         guard let entry = sent.removeValue(forKey: result.id) else { return }
         defer { reached(entry.box) }
         guard result.ok else {
@@ -1350,7 +1416,8 @@ package final class MacNet {
             host.directory.notePushed(nil, device: entry.box)
             return
         }
-        removedOn[entry.box] = result.revoked?.map(\.id)
+        removedOn[entry.box] = result.revoked
+        reallowNotes[entry.box] = nil
         var pushed = entry.pushed
         pushed.boxRev = result.rev
         if pushed.vouch == true { vouched[entry.box] = clock() }

@@ -142,21 +142,6 @@ package struct DeviceStore: Sendable {
 
     package var rev: Int { (try? book.read().rev) ?? 0 }
 
-    /// No owner Mac has vouched for the book for `DeviceBook.vouchFor` (one has before): phones
-    /// only read until one does, so a removal a Mac couldn't bring here holds that long at most.
-    /// A book or vouches it can't read count as stale (LS3-6: closed, not open).
-    package func stale(at now: Date) -> Bool {
-        let vouched: Date?
-        do {
-            vouched = try book.vouched()
-        } catch {
-            HostJournal.note("device list unreadable", ["reason": "\(error)"])
-            return true
-        }
-        guard let vouched else { return false }
-        return now.timeIntervalSince(vouched) > DeviceBook.vouchFor
-    }
-
     /// A Mac owns this box: an owner Mac record is held.
     package var claimed: Bool { all().contains { $0.kind == .mac && $0.owner } }
 
@@ -279,6 +264,19 @@ package struct DeviceStore: Sendable {
         }
         dropPending(device: record.id, nodeKey: entry.nodeKey)
         return record
+    }
+
+    /// The console's re-allow of a device removed here (`kore-host devices allow <code>` with no
+    /// such device waiting, S5): no longer kept out; its Mac's next push brings it back.
+    package func reallow(_ which: String) throws -> Revoked {
+        let held = try book.revoked()
+        let digits = DeviceRecord.codePrefix(which)
+        let id = UUID(uuidString: which)
+        let matches = held.filter { gone in id.map { gone.id == $0 } ?? digits.map { gone.id.uuidString.lowercased().hasPrefix($0) } ?? false }
+        guard let gone = matches.first else { throw StoreError.noSuch(which) }
+        guard matches.count == 1 else { throw StoreError.ambiguous(which, matches.map { Self.line($0.id, $0.name) }) }
+        _ = try book.reallowHere(gone.id)
+        return gone
     }
 
     /// A record for an allowed pending device: its abilities by the kind it said, never an owner

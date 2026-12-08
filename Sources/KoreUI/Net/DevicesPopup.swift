@@ -450,6 +450,16 @@ struct DevicesPopup: View {
         ForEach(picture.untold, id: \.self) { line in
             NetLine { Text(line) }.tip("Removed on this Mac. The box drops it the next time it hears from this Mac.")
         }
+        // Removed on a box itself, still held here (S5): the box keeps it out until it's allowed again.
+        ForEach(picture.keptOut, id: \.self) { kept in
+            NetLine {
+                Text(kept.note.map { kept.line + " · " + $0 } ?? kept.line).lineLimit(2)
+                Text("·")
+                Button("Allow again") { devices.allowAgain(kept) }.buttonStyle(.plain).foregroundStyle(Theme.accent).netHit()
+                    .storyID(StoryID.Net.allowAgain(kept.device.uuidString.lowercased()), press: { devices.allowAgain(kept) })
+            }
+            .tip("Removed on \(kept.boxName) itself. Allow again asks for Touch ID; or remove it here too.")
+        }
         if picture.addOpen(at: now) {
             NetRule()
             if let joined = picture.joined {

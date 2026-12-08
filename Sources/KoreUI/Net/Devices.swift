@@ -24,10 +24,16 @@ package protocol PhoneDevices: AnyObject {
     func ask(_ pending: PendingRow)
     /// Removals some box hasn't taken yet, one line each.
     var untold: [String] { get }
+    /// Devices removed on a box itself that this Mac still holds (S5), each with Allow again.
+    var keptOut: [KeptOut] { get }
+    /// Allow again: Touch ID, then the signed re-allow to that box.
+    func allowAgain(_ kept: KeptOut)
 }
 
 extension PhoneDevices {
     package var untold: [String] { [] }
+    package var keptOut: [KeptOut] { [] }
+    package func allowAgain(_ kept: KeptOut) {}
     package var joined: String? { nil }
 }
 
@@ -220,6 +226,7 @@ package final class Devices {
         if picture.addUntil != nil { picture.joined = phones?.joined }
         if facts.on {
             picture.untold = phones?.untold ?? []
+            picture.keptOut = phones?.keptOut ?? []
             picture.keyLines = KeyChanges.shared.lines(now: now) + [KoreNetSwitch.shared?.identities.current?.note].compactMap { $0 }
         }
         return picture
@@ -493,6 +500,12 @@ package final class Devices {
         changed()
     }
 
+    /// A device removed on a box itself, allowed again (Touch ID, then the box).
+    package func allowAgain(_ kept: KeptOut) {
+        phones?.allowAgain(kept)
+        changed()
+    }
+
     package func remove(_ row: DeviceRow) {
         switch row.kind {
         case .phone, .mac: if let id = UUID(uuidString: row.id) { phones?.remove(id) }
@@ -656,6 +669,8 @@ extension StoryID {
         package static let keepBoxes = StoryID(.titlebar, "net.keepboxes")
         /// A box's SSH route's hint, the foot's last line, by the box's key.
         package static func sshHint(_ id: String) -> StoryID { StoryID(.titlebar, "net.sshhint", key: id) }
+        /// A device removed on a box itself: its Allow again (S5).
+        package static func allowAgain(_ id: String) -> StoryID { StoryID(.titlebar, "net.allowagain", key: id) }
         /// The Add window's countdown, and "Get the phone app".
         package static let countdown = StoryID(.titlebar, "net.countdown")
         package static let phoneApp = StoryID(.titlebar, "net.phoneapp")

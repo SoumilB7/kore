@@ -312,13 +312,27 @@ case "devices":
             print(["pending", waiting.code ?? "-", waiting.name, waiting.kind?.rawValue ?? "?", waiting.login, waiting.claim ? "claim" : ""]
                 .filter { !$0.isEmpty }.joined(separator: "\t"))
         }
+        // Removed here and kept out (S5): `devices allow <code>` lets one back.
+        for gone in (try? store.book.revoked()) ?? [] {
+            print(["removed here", DeviceRecord.code(gone.id), gone.name, gone.kind.rawValue, "epoch \(gone.epoch)"].joined(separator: "\t"))
+        }
     case "allow":
         guard arguments.count >= 3 else { fail(usage) }
         do {
             // The code as `status` shows it, quoted or not ("0009 a0e9"), or its first 4 digits.
             // `--owner`: a Mac made an owner on purpose, by whoever has this box's shell; never by default.
             let owner = arguments.contains("--owner")
-            let record = try store.allow(arguments[2...].filter { $0 != "--owner" }.joined(separator: " "), owner: owner, at: Date())
+            let which = arguments[2...].filter { $0 != "--owner" }.joined(separator: " ")
+            let record: DeviceRecord
+            do {
+                record = try store.allow(which, owner: owner, at: Date())
+            } catch DeviceStore.StoreError.noSuch {
+                // Not waiting, but removed here: the owner at the box allows it again (S5).
+                let gone = try store.reallow(which)
+                HostJournal.audit("reallow", ["device": gone.id.uuidString.lowercased(), "kind": gone.kind.rawValue, "how": "cli"])
+                print("allowed \(gone.name) again here: no longer kept out; its Mac's next push brings it back")
+                exit(0)
+            }
             HostJournal.audit("allow", ["device": record.id.uuidString.lowercased(), "kind": record.kind.rawValue, "how": "cli"])
             // A Mac that isn't an owner reads and asks here, never runs (LS3-10).
             let can = record.kind == .mac && !record.owner ? "read+ask, not an owner" : record.abilities.names.joined(separator: "+") + (record.owner ? ", owner" : "")
