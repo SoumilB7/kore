@@ -20,6 +20,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   and the others' cards close. Off screen, the phone notifies you.
 
 ### Changed
+- Update every Mac you use with a box to 0.3.13. A Mac still on 0.3.12 can put back which
+  chat opened a box chat after the box cleared it, which gives that chat its reach over it again.
 - A chat at any Arsenal Act tier (Window, Workspace, Device) answers any card in a chat it
   reaches, as you would: Allow a command or a file change once, Always allow, approve a plan,
   answer a question, or deny, in a chat it opened too and from any mode. The chat's line says
