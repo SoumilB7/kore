@@ -44,6 +44,25 @@ package final class ContextStore {
         }
     }
 
+    /// A fork's reading before its own: its original's, so its wheel opens filled as the original's
+    /// is, against the same window. Marked as Kore's estimate; the reading its history replays (as
+    /// at the message it was forked from) and then its CLI's own replace it, the window kept until
+    /// its CLI says one. `filled` false: nothing came before its first message, so only the window.
+    /// Not an event, so it never starts an auto-compact.
+    package func seedFork(_ original: ContextUsage, filled: Bool) {
+        if let usage {
+            // Its history's reading came first: the original's window under it.
+            guard usage.window == nil, original.window != nil else { return }
+            var kept = ContextUsage(used: usage.used, window: original.window, autoCompacts: usage.autoCompacts ?? original.autoCompacts, at: usage.at)
+            kept.approximate = usage.approximate
+            self.usage = kept
+        } else if filled {
+            var seed = ContextUsage(used: original.used, window: original.window, autoCompacts: original.autoCompacts, at: original.at)
+            seed.approximate = true
+            usage = seed
+        }
+    }
+
     /// Kore asked for a compaction; the CLI's own start may follow.
     package func begin() { compacting = true }
 

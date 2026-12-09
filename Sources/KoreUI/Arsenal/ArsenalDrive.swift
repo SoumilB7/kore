@@ -90,7 +90,11 @@ extension Workspace {
         guard let fork = fork(chat, start, text: message ? "" : draft, arsenal: false) else {
             return .failure(.init("Only you fork this chat from its start."))
         }
-        if let launch { fork.launchModel = launch }
+        if let launch, let option = fork.controls.models.first(where: { $0.id == launch }) {
+            fork.setModel(option)
+        } else if let launch {
+            fork.startOn(model: launch, effort: nil, models: [])
+        }
         return .success(fork)
     }
 

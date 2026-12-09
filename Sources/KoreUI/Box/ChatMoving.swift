@@ -334,7 +334,9 @@ enum ChatMoving {
                     }
                     sheet.onClose()
                     // Kept for its tab before the box window shows it.
-                    places.carried(alias: moved.alias, chatId: back.chatId, tier: back.settings.arsenal, whole: true, notes: back.notes)
+                    places.carried(
+                        alias: moved.alias, chatId: back.chatId, tier: back.settings.arsenal, whole: true, notes: back.notes,
+                        context: back.settings.contextReading)
                     returned(alias: moved.alias, boxFolder: moved.boxFolder, chatId: back.chatId)
                 }
             }

@@ -429,7 +429,9 @@ enum ChatPasting {
                 ChatClipboard.shared.taken()
                 sourceChanged(clip)
                 // Kept for its tab before the box window shows it.
-                ChatPlaces.shared.carried(alias: moves.connection.alias, chatId: back.chatId, tier: back.settings.arsenal, whole: true, notes: back.notes)
+                ChatPlaces.shared.carried(
+                    alias: moves.connection.alias, chatId: back.chatId, tier: back.settings.arsenal, whole: true, notes: back.notes,
+                    context: back.settings.contextReading)
                 ChatMoving.returned(alias: moves.connection.alias, boxFolder: boxFolder, chatId: back.chatId, after: after)
                 if case .failure(let failure) = removed { return fail(failure.line, in: workspace, transfer: transfer) }
                 done(transfer)
@@ -500,7 +502,9 @@ enum ChatPasting {
     private static func land(_ made: ChatCopy, title: String, rename: Bool, at target: ChatSpot, in workspace: Workspace, after: ChatTab?) {
         if case .box(let alias, let folder) = target, let chatId = made.chatId {
             // Kept for its tab before the box window shows it.
-            ChatPlaces.shared.carried(alias: alias, chatId: chatId, tier: made.settings.arsenal, whole: made.whole, notes: made.notes)
+            ChatPlaces.shared.carried(
+                alias: alias, chatId: chatId, tier: made.settings.arsenal, whole: made.whole, notes: made.notes,
+                context: made.settings.contextReading)
             return ChatMoving.returned(alias: alias, boxFolder: folder, chatId: chatId, after: after)
         }
         guard let provider = Registry.provider(made.provider) else { return }

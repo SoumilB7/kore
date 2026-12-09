@@ -66,6 +66,19 @@ struct ChatSettingsHostTests {
         #expect(plain.record.account == (cli == "claude" ? "work" : nil))
     }
 
+    /// A copy's context as it last read stays with it until its CLI's own reading: its controls
+    /// say it (a client's wheel), and a copy of it from here carries it on.
+    @Test func aCopysContextReadingStaysWithItUntilItsCLIReads() throws {
+        let rig = try rig()
+        defer { rig.finish() }
+        let settings = ChatSettings(modelId: "haiku", effort: "low", contextUsed: 170_000, contextWindow: 200_000)
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku", effort: "low", settings: settings))
+        let controls = HostMeta.controls(hc)
+        #expect(controls.contextUsed == 170_000 && controls.contextWindow == 200_000 && controls.contextPct == 85)
+        #expect(controls.modelId == "haiku" && controls.effort == "low")
+        #expect(hc.settings.contextReading?.used == 170_000 && hc.settings.contextWindow == 200_000)
+    }
+
     @Test func aNewChatFallsBackToTheFoldersLoginAndSaysSo() throws {
         let rig = try rig()
         defer { rig.finish() }

@@ -7,7 +7,9 @@ import SwiftUI
 /// pointer the ring takes the button hover fill and a compress glyph, so the click explains
 /// itself. While compacting it turns. The wheel shows once the chat has a session, so the bar
 /// never shifts: an empty ring until the first usage report (a thread resumed with none, or one
-/// whose turns all failed), the card from that report on.
+/// whose turns all failed), the card from that report on. A fork's shows from the moment it
+/// opens, filled as its original's (`Chat.seedForkContext`); no click until its CLI has its
+/// session (`canCompact`), as there's nothing of its own to compact yet.
 struct ContextWheel: View {
     let chat: Chat
     @StateObject private var hovered = Local(false)

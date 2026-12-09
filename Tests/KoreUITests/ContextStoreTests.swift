@@ -89,4 +89,31 @@ struct ContextStoreTests {
         #expect(store.usage == nil)
         #expect(ContextWheel.face(store) == .ring)
     }
+    /// A fork opens with its original's reading, marked as Kore's estimate, against the same
+    /// window; the reading its history replays (as at the message it was forked from) replaces
+    /// it on that window, and then its CLI's own replaces both.
+    @Test func aForkOpensFilledAsItsOriginalUntilItsOwnReadings() throws {
+        let original = ContextUsage(used: 170_000, window: 200_000, autoCompacts: true, at: Date())
+        let store = ContextStore()
+        store.seedFork(original, filled: true)
+        let seeded = try #require(store.usage)
+        #expect(seeded.approximate && store.fraction == 0.85 && store.usedText == "~170k")
+        store.apply(usage(120_000, nil))
+        #expect(store.usage?.approximate == false && store.usage?.window == 200_000 && store.fraction == 0.6)
+        store.apply(usage(90_000, 180_000))
+        #expect(store.usage?.window == 180_000 && store.fraction == 0.5)
+    }
+
+    /// Its history's reading came first: the original's window goes under it, the fill its own.
+    /// A fork from the first message (nothing before it) shows none of the original's fill.
+    @Test func aForksHistoryFirstKeepsItsFillAndNothingBeforeItsFirstMessageShowsNone() {
+        let original = ContextUsage(used: 170_000, window: 200_000, autoCompacts: true, at: Date())
+        let store = ContextStore()
+        store.apply(usage(60_000, nil))
+        store.seedFork(original, filled: true)
+        #expect(store.usage?.used == 60_000 && store.usage?.approximate == false && store.fraction == 0.3)
+        let fresh = ContextStore()
+        fresh.seedFork(original, filled: false)
+        #expect(fresh.usage == nil)
+    }
 }

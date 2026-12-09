@@ -170,11 +170,15 @@ package struct ChatSettings: Codable, Sendable, Equatable {
     /// The chat an Arsenal chat opened it from: a new chat's, so the box guards its deletes from
     /// its first command (`ChatCommand.setOpener`). Not carried by a copy, a move or a fork.
     package var opener: ArsenalOpener?
+    /// The context's tokens in use and its window as they last read: a copy's wheel shows them
+    /// until its CLI's own reading (`ContextStore.seedFork`). Absent: none read.
+    package var contextUsed: Int?
+    package var contextWindow: Int?
 
     package init(
         modelId: String? = nil, effort: String? = nil, mode: String? = nil, fast: Bool? = nil, plan: Bool? = nil, planAllow: Bool? = nil,
         autoCompact: Int? = nil, login: String? = nil, arsenal: String? = nil, draft: String? = nil, at: Int64? = nil,
-        changed: Bool? = nil, modeCeiling: Int? = nil, opener: ArsenalOpener? = nil
+        changed: Bool? = nil, modeCeiling: Int? = nil, opener: ArsenalOpener? = nil, contextUsed: Int? = nil, contextWindow: Int? = nil
     ) {
         self.modelId = modelId
         self.effort = effort
@@ -190,6 +194,8 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         self.changed = changed
         self.modeCeiling = modeCeiling
         self.opener = opener
+        self.contextUsed = contextUsed
+        self.contextWindow = contextWindow
     }
 
     /// The same without the draft (a copy's: the original keeps it).
@@ -210,7 +216,14 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         if let tier = kept.arsenal, !LinkPolicy.arsenalTiers.contains(tier) { kept.arsenal = nil }
         if let draft = kept.draft, draft.utf8.count > LinkPolicy.maxText { kept.draft = nil }
         if let opener = kept.opener, !LinkPolicy.plainOpener(opener) { kept.opener = nil }
+        if kept.contextReading == nil { (kept.contextUsed, kept.contextWindow) = (nil, nil) }
         return kept
+    }
+
+    /// The context as it last read, for a copy's wheel; nil without both, or a reading that isn't one.
+    package var contextReading: ContextUsage? {
+        guard let used = contextUsed, let window = contextWindow, used >= 0, window > 0 else { return nil }
+        return ContextUsage(used: used, window: window, autoCompacts: nil, at: Date())
     }
 
     /// Only what a link carries (`linkable`).
@@ -243,7 +256,8 @@ extension ChatSettings {
             fast: chat.launchFastMode ?? (c.fastKnown ? c.fastMode : nil), plan: chat.provider.planToggle != nil ? c.planMode : nil,
             planAllow: c.planAllow, autoCompact: chat.ownsAutoCompact ? chat.context.autoCompactAt ?? 0 : nil, login: login,
             arsenal: chat.arsenal?.rawValue, draft: draft ? Self.composer(chat) : nil, at: chat.settingsChangedAt.map(Self.ms),
-            changed: chat.settingsChangedAt != nil, modeCeiling: chat.modeCeiling)
+            changed: chat.settingsChangedAt != nil, modeCeiling: chat.modeCeiling, contextUsed: chat.context.usage?.used,
+            contextWindow: chat.context.usage?.window)
     }
 
     /// The composer as one line of text: its command, then the draft.

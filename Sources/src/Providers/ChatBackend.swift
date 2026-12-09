@@ -236,6 +236,9 @@ package enum ForkStart: Sendable {
     case pending(ForkPoint)
     /// The message was the first one: nothing comes before it, so a new chat.
     case fresh
+
+    /// History comes before the fork's first message.
+    package var filled: Bool { if case .pending = self { true } else { false } }
 }
 
 /// A session to fork, and the message its history runs through.

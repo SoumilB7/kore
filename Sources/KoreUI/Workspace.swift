@@ -641,7 +641,7 @@ package final class Workspace {
             case .pending(let point): fork = box.forkChat(of: chat, from: point.from, at: point.at, title: title, arsenal: arsenal)
             case .fresh: fork = box.newChat(chat.provider)
             }
-            open(fork, of: chat, text: text, arsenal: arsenal)
+            open(fork, of: chat, text: text, arsenal: arsenal, filled: start.filled)
             return fork
         }
         switch start {
@@ -669,7 +669,7 @@ package final class Workspace {
             }
             fork = Chat(provider: chat.provider, folder: folder)
         }
-        open(fork, of: chat, text: text, arsenal: arsenal)
+        open(fork, of: chat, text: text, arsenal: arsenal, filled: start.filled)
         return fork
     }
 
@@ -723,20 +723,26 @@ package final class Workspace {
                 resume: SessionSummary(id: record.target.session, agent: chat.provider.historyAgent, title: title, updated: .now),
                 forkedFrom: chat.title, imported: ImportedHistory(record: record, turns: plan.entries.map(\.turn)))
         } ?? Chat(provider: chat.provider, folder: folder)
-        open(fork, of: chat, text: text)
+        // Its carried history has its own estimate (`seedImportedContext`), not the original's.
+        open(fork, of: chat, text: text, filled: false)
     }
 
-    private func open(_ fork: Chat, of chat: Chat, text: String, arsenal: Bool = true) {
+    /// `filled`: the fork has history before its first message (its original's reading shows).
+    private func open(_ fork: Chat, of chat: Chat, text: String, arsenal: Bool = true, filled: Bool = true) {
         fork.controls.mode = chat.controls.mode
         // Its original's ceiling, whatever its CLI says the history ended in.
         if let ceiling = chat.modeCeiling, fork.modeCeiling == nil { fork.setModeCeiling(ceiling) }
         fork.controls.planMode = chat.controls.planMode
         // Kept under its session once its CLI names one.
         fork.controls.planAllow = chat.controls.planAllow
-        fork.launchModel = chat.controls.modelId ?? chat.launchModel
-        fork.launchEffort = chat.controls.effort
+        // Its model and effort shown as its original's from the start, not its CLI's defaults.
+        fork.startOn(
+            model: chat.controls.modelId ?? chat.launchModel, effort: chat.controls.effort ?? chat.launchEffort,
+            models: chat.controls.models.isEmpty ? ArsenalModels.seen[chat.provider.id] ?? [] : chat.controls.models)
         fork.launchFastMode = chat.launchFastMode ?? (chat.controls.fastKnown ? chat.controls.fastMode : nil)
         fork.inheritAutoCompact(from: chat)
+        // Its wheel from the start, filled as its original's, the same point marked on it.
+        fork.seedForkContext(from: chat, filled: filled)
         fork.original = chat
         fork.restoreDraft(text, commands: chat.controls.commands)
         if let probe = DevSnapshot.forkSend {

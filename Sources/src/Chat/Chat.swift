@@ -1807,6 +1807,29 @@ package final class Chat: Identifiable {
         ownAutoCompact = original.ownAutoCompact
     }
 
+    /// Starts on `model` and `effort`, shown so before its CLI says them (`ControlsStore.carried`);
+    /// `models`: its CLI's list as Kore last had it.
+    package func startOn(model: String?, effort: String?, models: [ModelOption]) {
+        if let model { launchModel = model }
+        if let effort { launchEffort = effort }
+        controls.carried(model: model, effort: effort, models: models)
+    }
+
+    /// Opened as a fork of a chat here: its wheel shows before it has a session of its own.
+    @ObservationIgnored package private(set) var openedAsFork = false
+
+    /// The composer's context wheel shows: once the chat has a session, and a fork's from the
+    /// moment it opens (its original's reading until its own, `seedForkContext`).
+    package var showsContext: Bool { status.sessionId != nil || openedAsFork }
+
+    /// A fork opens with its original's context: its reading (see `ContextStore.seedFork`) and
+    /// window; the point is `inheritAutoCompact`'s. `filled` false: nothing before its first
+    /// message (a fork from the first one).
+    package func seedForkContext(from original: Chat, filled: Bool) {
+        openedAsFork = true
+        if let usage = original.context.usage { context.seedFork(usage, filled: filled) }
+    }
+
     /// Auto-compact: Kore compacts between turns, when the user's turn ends at or past the
     /// chat's point, the same for both CLIs (their own auto-compact stays on, for a turn that
     /// overruns). The turn's last usage report may come just after it ends. A message queued
@@ -2505,6 +2528,8 @@ package final class Chat: Identifiable {
     /// slides down to it).
     package func setModel(_ option: ModelOption) {
         controls.modelId = option.id
+        // Picked before its CLI runs (a fork's, a copy's): the CLI starts on it.
+        if backend == nil { launchModel = option.id }
         settingsChangedAt = Date()
         let level = EffortScale.fallback(controls.effort, offered: option.efforts, scale: controls.effortScale)
         if let level, level != controls.effort { setEffort(level) }
@@ -2520,6 +2545,7 @@ package final class Chat: Identifiable {
 
     package func setEffort(_ level: String) {
         controls.effort = level
+        if backend == nil { launchEffort = level }
         settingsChangedAt = Date()
         let backend = backend
         Task { await backend?.setEffort(level) }

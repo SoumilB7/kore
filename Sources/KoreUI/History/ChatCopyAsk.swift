@@ -155,7 +155,8 @@ package enum ChatCopyAsk {
         case .box(let alias, _):
             // The box's own chat now: its settings kept for when a window here shows it.
             if let chatId = made.chatId {
-                ChatPlaces.shared.carried(alias: alias, chatId: chatId, tier: nil, whole: true, notes: made.notes)
+                ChatPlaces.shared.carried(
+                    alias: alias, chatId: chatId, tier: nil, whole: true, notes: made.notes, context: made.settings.contextReading)
             }
         case .mac:
             guard let window, let cli = Registry.provider(made.provider) else { break }

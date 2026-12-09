@@ -1243,12 +1243,24 @@ package final class HostChat {
             fast: chat.flatMap { $0.launchFastMode ?? ($0.controls.fastKnown ? $0.controls.fastMode : nil) } ?? record.fast,
             plan: provider.planToggle != nil ? live?.planMode ?? record.planMode ?? false : nil, planAllow: live?.planAllow ?? record.planAllow ?? false,
             autoCompact: record.autoCompact, login: record.provider == "claude" ? record.account ?? LinkAccount.main : nil, arsenal: arsenal,
-            draft: record.draft ?? "", at: record.settingsAt, modeCeiling: modeCeiling)
+            draft: record.draft ?? "", at: record.settingsAt, modeCeiling: modeCeiling, contextUsed: controls.contextUsed,
+            contextWindow: controls.contextWindow)
     }
 
     /// What came with a new chat (a copy, a move, a fork), kept before its CLI starts on it. Not a
     /// client's change: the time stays as it was.
     func carry(_ settings: ChatSettings, draft: Bool = true) {
+        // Its context as it last read where it came from: its controls say it (a client's wheel, a
+        // copy of it from here) until its CLI's own reading.
+        if chat == nil, let reading = settings.contextReading, let window = reading.window {
+            var kept =
+                record.controls
+                ?? LinkProtocol.ChatControls(
+                    modelId: record.modelId, effort: record.effort, fast: nil, fastOffered: false, planAllow: false, contextPct: nil,
+                    autoCompactAt: nil, compacting: false, remote: .off)
+            (kept.contextUsed, kept.contextWindow, kept.contextPct) = (reading.used, window, min(100, reading.used * 100 / window))
+            record.controls = kept
+        }
         if let ceiling = settings.modeCeiling {
             record.modeCeiling = ceiling
             if let session = record.session { ModeCeilings.put(ceiling, for: session) }

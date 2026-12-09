@@ -357,6 +357,51 @@ final class ForkFromAnswer: ChatStoryline {
     }
 }
 
+/// A fork keeps its original's context wheel and settings (owner, 0.3.14): the wheel shows from
+/// the moment the fork opens, before its first message, filled as the original's with the same
+/// auto-compact point, and no click until it has a session; its model, effort and mode are the
+/// original's from the start; its first turn's reading is its own.
+final class ForkKeepsItsContextWheel: ChatStoryline {
+    override class var tags: Set<Tag> { [.chat, .fork, .gate] }
+    override class var script: CLIScript {
+        let turn = { (text: String, used: Int) -> [Beat] in [.startTurn] + Beat.answer(text) + [.context(used: used), .finishTurn(.completed)] }
+        return CLIScript(turns: [turn("First answer", 120_000), turn("Second answer", 170_000), turn("Fork's answer", 125_000)])
+    }
+
+    override func steps() -> [any Step] {
+        super.steps() + [
+            Send("one"), TurnFinished(1), Send("two"), TurnFinished(2),
+            Do("auto-compact at 70% in the original") { try $0.activeChat().setAutoCompact(70) },
+            Fork.fromMessage(2),
+            Expect("a “(fork)” tab, not started") { story in
+                let fork = try story.activeChat()
+                return fork.storyTitle.isForkTitle && fork.sessionId == nil
+            },
+            // As at message 2 once its history has replayed (120k), the original's until then (Kore's
+            // estimate, "~"), on the original's window.
+            Expect("its wheel, filled as the original's, the same point, no click") { story in
+                let fork = try story.activeChat()
+                let usage = fork.context.usage
+                let filled = (usage?.used == 120_000 && usage?.approximate == false) || (usage?.used == 170_000 && usage?.approximate == true)
+                return StoryElement(StoryID.Composer.context) != nil && filled && usage?.window == 200_000
+                    && fork.context.threshold == 0.7 && !fork.canCompact
+            },
+            Expect("its original's model, effort and mode, before it starts") { story in
+                let fork = try story.activeChat()
+                guard let original = story.app.workspace?.tabs.first?.chat else { return false }
+                return fork.controls.modelId == original.controls.modelId && fork.controls.effort == original.controls.effort
+                    && fork.controls.mode == original.controls.mode && fork.controls.modelLabel == original.controls.modelLabel
+            },
+            Send("three"),
+            Expect("its own reading once its first turn reports, the point kept") { story in
+                let fork = try story.activeChat()
+                return fork.sessionId != nil && !fork.status.isRunning && fork.context.usage?.approximate == false
+                    && fork.context.usage?.window == 200_000 && fork.context.threshold == 0.7
+            },
+        ]
+    }
+}
+
 /// Roll back to before a message, in the same chat: two presses, then that message and what came
 /// after it are gone, its text is back in the composer, and the chat goes on from there. Files
 /// aren't touched, and it says so.

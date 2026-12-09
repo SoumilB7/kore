@@ -100,6 +100,33 @@ package struct ModelFamily: Equatable {
     }
 }
 
+/// A model and effort a chat brings where it lands (a copy, a move, a fork), fitted to the models
+/// its CLI lists there: a model not listed gives way to the CLI's default, an effort the model
+/// doesn't offer to its nearest below (`EffortScale.fallback`), each said in one quiet line.
+/// `models` empty: not listed there yet, so they stand as they came.
+@MainActor
+package enum CarriedControls {
+    package static func fitted(
+        model: String?, effort: String?, among models: [ModelOption], place: String
+    ) -> (model: String?, effort: String?, notes: [String]) {
+        guard !models.isEmpty else { return (model, effort, []) }
+        var notes: [String] = []
+        let scale = EffortScale.levels(models)
+        var option: ModelOption?
+        if let model {
+            option = ArsenalModels.match(model, in: models)
+            if option == nil { notes.append("\(model) isn't \(place) · on the default model") }
+        }
+        guard let effort else { return (option?.id, nil, notes) }
+        let offered = option.map(\.efforts) ?? scale
+        guard !offered.isEmpty, !offered.contains(effort), let near = EffortScale.fallback(effort, offered: offered, scale: scale) else {
+            return (option?.id, offered.isEmpty ? nil : effort, notes)
+        }
+        notes.append("\(EffortScale.name(effort)) isn't \(option.map { "on " + $0.name } ?? place) · \(EffortScale.name(near))")
+        return (option?.id, near, notes)
+    }
+}
+
 /// The effort levels a CLI offers, as the picker's slider shows them: every level any of its
 /// models has, lowest first, so the slider keeps its length from model to model.
 package enum EffortScale {

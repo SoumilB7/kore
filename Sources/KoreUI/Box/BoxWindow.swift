@@ -647,6 +647,7 @@ final class BoxChatServices: ChatServices {
     func register(_ chat: Chat) {
         self.chat = chat
         if let chatId, let line = ChatPlaces.shared.takeNote(connection.alias, chatId) { chat.note(line) }
+        if let chatId, let context = ChatPlaces.shared.takeContext(connection.alias, chatId) { chat.context.seedFork(context, filled: true) }
         chat.ownPopups()
         // Box chats go up to Auto (`LinkPolicy.raiseCap`), or to Full access from a Mac with full
         // control of a box that takes it (owner, 2026-11-22); the picker dims the modes above.

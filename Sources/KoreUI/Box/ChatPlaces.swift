@@ -124,19 +124,26 @@ final class ChatPlaces {
 
     func takeNote(_ alias: String, _ chatId: String) -> String? { notes.removeValue(forKey: Self.key(alias, chatId)) }
 
+    /// The context a chat that landed on a box read as where it came from, for its tab's wheel
+    /// until the box's own reading (`carried`).
+    @ObservationIgnored private var contexts: [String: ContextUsage] = [:]
+    func takeContext(_ alias: String, _ chatId: String) -> ContextUsage? { contexts.removeValue(forKey: Self.key(alias, chatId)) }
+
     /// What a chat that landed on a box carries there, for its tab here: the lines on what gave
     /// way, and its Arsenal tier (`whole`: the box said its settings, so none is off), kept where
     /// its tab finds it (`ArsenalMemory`, as after a restart). A tab showing it takes them now.
-    func carried(alias: String, chatId: String, tier: String?, whole: Bool, notes lines: [String]) {
+    func carried(alias: String, chatId: String, tier: String?, whole: Bool, notes lines: [String], context: ContextUsage? = nil) {
         let tier = tier.flatMap(ArsenalTier.init(rawValue:))
         let shown = Workspace.all.allObjects.lazy.filter { !$0.isClosed && $0.box?.alias == alias }
             .compactMap { $0.tabs.first { ($0.chat?.services as? BoxChatServices)?.chatId == chatId && $0.agent == nil }?.chat }.first
         if let chat = shown {
+            if let context { chat.context.seedFork(context, filled: true) }
             for line in lines { chat.note(line) }
             Workspace.carryArsenal(tier, whole: whole, to: chat)
             return
         }
         for line in lines { leaveNote(alias, chatId, line) }
+        if let context { contexts[Self.key(alias, chatId)] = context }
         guard tier != nil || whole else { return }
         let key = ArsenalMemory.key(box: alias, chat: chatId)
         if let tier, let why = Workspace.arsenalOff(tier, nil) {
@@ -196,14 +203,14 @@ extension Workspace {
         open(landing.session, after: anchor)
         guard let chat = tabs.first(where: { $0.agent == nil && $0.chat?.status.sessionId == landing.session.id })?.chat else { return nil }
         let settings = landing.settings
-        if let model = settings.modelId {
-            if Self.usable(model, among: ArsenalModels.seen[chat.provider.id] ?? []) {
-                chat.launchModel = model
-            } else {
-                chat.note("\(model) isn't on this Mac · on the default model")
-            }
-        }
-        if let effort = settings.effort { chat.launchEffort = effort }
+        // Its model and effort, shown before its CLI starts on them; one this Mac's CLI doesn't
+        // have gives way to the nearest, said once.
+        let models = ArsenalModels.seen[chat.provider.id] ?? []
+        let fitted = CarriedControls.fitted(model: settings.modelId, effort: settings.effort, among: models, place: "on this Mac")
+        chat.startOn(model: fitted.model, effort: fitted.effort, models: models)
+        for line in fitted.notes { chat.note(line) }
+        // Its context as it last read, on its window, until its own history's and its CLI's.
+        if let reading = settings.contextReading { chat.context.seedFork(reading, filled: true) }
         // The mode it had where it was; from a box, no higher than a box runs one (Auto). Never the
         // one last picked on this Mac: a chat brought here isn't raised by coming.
         let known = settings.mode.flatMap { mode in chat.provider.modes.contains { $0.id == mode } ? mode : nil }

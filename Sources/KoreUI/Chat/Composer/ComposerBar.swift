@@ -55,8 +55,9 @@ struct ComposerBar: View {
             }
             .padding(.horizontal, -Space.sm)
 
-            // The slot is kept once there's a session, so the bar doesn't shift when usage arrives.
-            if chat.status.sessionId != nil {
+            // The slot is kept once there's a session (a fork's from its start, filled as its
+            // original's), so the bar doesn't shift when usage arrives.
+            if chat.showsContext {
                 ContextWheel(chat: chat)
                     .storyID(StoryID.Composer.context)
                     .padding(.horizontal, -Space.sm)

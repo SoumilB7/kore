@@ -79,9 +79,18 @@ extension ChatSettings {
     /// As said to box `connection`: a tier it doesn't take is the one below (Device to an
     /// older box is Workspace), and none while this Mac's chats can't use Arsenal
     /// (`arsenal` false); a mode above Auto is Auto unless this Mac may put the box's chats in Full
-    /// access (`takesFullAccess`), each said in `notes`.
+    /// access (`takesFullAccess`), each said in `notes`. A model the box's CLI doesn't list is its
+    /// default there, an effort the model doesn't offer its nearest (`CarriedControls`).
     @MainActor package func said(to connection: HostConnection, provider: String, arsenal allowed: Bool = true, notes: inout [String]) -> ChatSettings {
         var said = self
+        if let cli = connection.clis.first(where: { $0.provider == provider }) {
+            let models = cli.models.map {
+                ModelOption(id: $0.id, name: $0.name, resolved: $0.id, efforts: $0.efforts, supportsAutoMode: $0.auto, supportsFastMode: $0.fast)
+            }
+            let fitted = CarriedControls.fitted(model: modelId, effort: effort, among: models, place: "on \(NodeNames.name(connection.alias))")
+            (said.modelId, said.effort) = (fitted.model, fitted.effort)
+            notes += fitted.notes
+        }
         if let mode, case let capped = LinkPolicy.cappedMode(mode, provider: provider, fullAccess: connection.takesFullAccess), capped != mode {
             said.mode = capped
             notes.append(LinkPolicy.boxCappedLine(provider, to: capped))

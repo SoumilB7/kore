@@ -68,6 +68,15 @@ package final class ControlsStore {
         modelsListed(provider.id, merged)
     }
 
+    /// What a chat came with (a fork's original's, a copy's), shown before its CLI says its own:
+    /// the model and effort it starts on, and its CLI's model list as Kore last had it. The CLI's
+    /// first report (`.controlsLoaded`) replaces them.
+    package func carried(model: String?, effort: String?, models list: [ModelOption]) {
+        if models.isEmpty, !list.isEmpty { models = list }
+        if let model { modelId = model }
+        if let effort { self.effort = effort }
+    }
+
     package func apply(_ event: ChatEvent) {
         switch event {
         case .controlsLoaded(let controls):

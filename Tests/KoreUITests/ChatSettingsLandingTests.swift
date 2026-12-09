@@ -172,4 +172,47 @@ struct ChatSettingsLandingTests {
         let args = try JSONDecoder().decode(ControlArgs.self, from: JSONSerialization.data(withJSONObject: cmd))
         #expect(args.settings == settings)
     }
+    /// Owner, 0.3.14: a copy lands with its settings shown before its CLI starts, the model and
+    /// effort it starts on and its context as it last read (Kore's reading until its own), for
+    /// each CLI.
+    @Test(arguments: [ProviderDescriptor.claude, .codex])
+    func aCopyShowsItsModelEffortAndContextBeforeItsCLIStarts(_ provider: ProviderDescriptor) throws {
+        let r = try rig()
+        defer { r.finish() }
+        // What this Mac's CLI lists, when a chat of it has said (else it stands as it came).
+        let listed = ArsenalModels.seen[provider.id]?.first { !$0.efforts.isEmpty }
+        let model = listed?.id ?? "haiku", effort = listed?.efforts.last ?? "high"
+        let settings = ChatSettings(modelId: model, effort: effort, mode: provider.modes[0].id, contextUsed: 170_000, contextWindow: 200_000)
+        let chat = try landed(r, provider, settings)
+        #expect(chat.controls.modelId == model && chat.controls.effort == effort)
+        #expect(chat.launchModel == model && chat.launchEffort == effort)
+        #expect(chat.context.fraction == 0.85 && chat.context.usage?.approximate == true && chat.showsContext)
+        #expect(notices(chat).isEmpty)
+    }
+
+    /// A copy's reading goes over the link with its settings; one that isn't a reading doesn't.
+    @Test func theContextReadingCrossesTheLink() throws {
+        let settings = ChatSettings(modelId: "haiku", contextUsed: 52_000, contextWindow: 200_000)
+        let back = try JSONDecoder().decode(ChatSettings.self, from: JSONEncoder().encode(settings))
+        #expect(back == settings && back.contextReading?.used == 52_000 && back.contextReading?.window == 200_000)
+        #expect(ChatSettings(contextUsed: 52_000, contextWindow: 0).linkable.contextUsed == nil)
+        #expect(ChatSettings(contextUsed: 52_000).contextReading == nil)
+        // A box from before it says none: the copy's wheel waits for its CLI, as before.
+        let old = try JSONDecoder().decode(ChatSettings.self, from: Data(#"{"modelId":"haiku"}"#.utf8))
+        #expect(old.contextReading == nil)
+    }
+
+    /// A chat that landed on a box: its tab here shows its reading from the moment it's made.
+    @Test func aCopyOnABoxShowsItsReadingInItsTabHere() throws {
+        let r = try rig()
+        defer { r.finish() }
+        let box = BoxBinding(alias: "devbox", folder: "/home/me/app")
+        let reading = ContextUsage(used: 170_000, window: 200_000, autoCompacts: nil, at: Date())
+        ChatPlaces.shared.carried(alias: "devbox", chatId: "c7", tier: nil, whole: false, notes: [], context: reading)
+        let chat = Chat(
+            provider: .claude, folder: box.folderURL, modeMemory: ModeMemory(defaults: nil), compactMemory: AutoCompactMemory(defaults: nil),
+            services: BoxChatServices(binding: box, chatId: "c7"))
+        #expect(chat.context.fraction == 0.85 && chat.context.usage?.approximate == true)
+        #expect(ChatPlaces.shared.takeContext("devbox", "c7") == nil, "taken once")
+    }
 }
