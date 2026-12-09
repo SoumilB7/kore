@@ -13,9 +13,10 @@ extension Chat {
     /// The box a box chat runs on (its alias); nil for a chat on this Mac.
     @MainActor package static var boxAlias: (Chat) -> String? = { _ in nil }
 
-    /// What names this chat as a sender across a relaunch: a box chat's id, else its CLI
-    /// session's (its History id), else this run's id (`Workspace.openerKey`).
-    package var arsenalSenderKey: String { Self.boxKey(self) ?? listedId ?? id.uuidString }
+    /// What names this chat as a sender across a relaunch: a box chat's id (on kore-host, its
+    /// own, `hostKey`), else its CLI session's (its History id), else this run's id
+    /// (`Workspace.openerKey`).
+    package var arsenalSenderKey: String { Self.boxKey(self) ?? hostKey ?? listedId ?? id.uuidString }
 
     /// What its record is kept under: a box chat's id, else its CLI session's (the one it was
     /// reopened from, until its CLI names its own); nil before it has one.

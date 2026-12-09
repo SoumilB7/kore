@@ -196,7 +196,9 @@ extension Chat {
     /// too.
     private func arsenalReport(_ outcome: MessageSender.Outcome, after event: ChatEvent) {
         arsenalReportHeld = false
-        guard let to = arsenalReportTo ?? arsenalRecord.reportTo.flatMap({ senderChat($0)?.id }) else { return }
+        // By its kept key first: the sender as it is now (its CLI restarted, its box relaunched,
+        // its `Chat` made again), the id it had when it sent only when no key was kept.
+        guard let to = arsenalRecord.reportTo.flatMap({ senderChat($0)?.id }) ?? arsenalReportTo else { return }
         var report = asSender
         report.kind = .report
         report.outcome = outcome

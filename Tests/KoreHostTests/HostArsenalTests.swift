@@ -179,6 +179,31 @@ struct HostArsenalTests {
     /// With no Mac connected, the box archives its own open chats by the same rules: Window
     /// archives any chat in its box window (the user's too, and itself once its turn ends) and none
     /// in another, which is Workspace's. A past chat's, and putting one back: its History's here too.
+    /// The owner, 2026-12-09: a box chat ("Slack") sent work to another and never heard it end.
+    /// Its report goes to the sender as it is now: its CLI stopped and started again (a new
+    /// `Chat`), and the box's map of the ids its chats had gone (a relaunch), by its box id.
+    @Test func aReportReachesItsSenderAfterItsChatWasMadeAgain() async throws {
+        let made = Made()
+        let (rig, hc, target) = try rig(made)
+        defer { rig.finish() }
+        rig.host.arsenalSaid("drive", hc)
+        let me = try caller(rig, hc)
+        let sent = await ask("kore_send", me, socket: rig.paths.agentSocket.path, ["chat": AgentRefs.short(target.id), "text": "hello"])
+        #expect(sent.ok, "\(sent.text)")
+        try await until { target.running }
+        #expect(target.chat?.arsenalRecord.reportTo == hc.id)
+        let working = try #require(made.all.last)
+
+        let before = try #require(hc.chat?.id)
+        rig.host.sleep(hc)
+        rig.host.boxArsenal.chatIds = [:]
+        let now = try #require(rig.host.live(hc))
+        #expect(now.id != before && hc.chat?.pendingReports.isEmpty == true)
+        working.finish("hello")
+        try await until { hc.chat?.pendingReports.isEmpty == false }
+        #expect(hc.chat?.pendingReports.first?.kind == .report)
+    }
+
     @Test func archiveWithTheLinkDownFollowsTheTiers() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
