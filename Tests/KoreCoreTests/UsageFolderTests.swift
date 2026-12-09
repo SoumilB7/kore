@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import KoreCore
 
-/// A chat's folder in the usage list is where its session began, not where a later turn's shell
-/// had moved, nor where one of its agents worked.
 @Suite struct UsageFolderTests {
     private static func line(_ cwd: String, _ id: String, _ stamp: String) -> String {
         #"{"type":"assistant","entrypoint":"sdk-cli","cwd":"\#(cwd)","timestamp":"\#(stamp)","message":{"id":"\#(id)","model":"claude-haiku","usage":{"input_tokens":10,"output_tokens":5}}}"#

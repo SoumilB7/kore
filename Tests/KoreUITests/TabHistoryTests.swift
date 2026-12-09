@@ -5,14 +5,9 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Closing the selected tab goes back to the one selected just before it in the window, as a
-/// browser does; with none (closed, or folded away in a group) its neighbour, as before. Closing
-/// a tab that isn't selected changes nothing.
 @MainActor
 @Suite("Tab history", .serialized)
 struct TabHistoryTests {
-    // MARK: The history
-
     @Test func aPushIsTheNewestOnceAndTheHistoryIsBounded() {
         var history = TabHistory()
         let a = UUID(), b = UUID()
@@ -36,10 +31,8 @@ struct TabHistoryTests {
         var history = TabHistory()
         let a = UUID(), b = UUID(), c = UUID(), f = UUID()
         for id in [a, b, c, f] { history.push(id) }
-        // b closes while f is selected: a, selected before b, can't be gone back to past it.
         history.prune(open: [a, c, f], selected: f)
         #expect(history.ids == [c, f])
-        // Then c: nothing before f is left, so its close falls back to the neighbour.
         history.prune(open: [a, f], selected: f)
         #expect(history.ids == [f])
         history.prune(open: [a], selected: f)
@@ -54,9 +47,6 @@ struct TabHistoryTests {
         #expect(history.previous(closing: a) == nil)
     }
 
-    // MARK: In a window
-
-    /// A window of chat tabs a, b, c and a file-like last tab f, a selected.
     private func window() -> (Workspace, [ChatTab]) {
         let workspace = Workspace(folder: URL(fileURLWithPath: "/tmp/kore-tab-history"), restore: false)
         let tabs = (0..<4).map { n in
@@ -73,7 +63,6 @@ struct TabHistoryTests {
         let (w, t) = window()
         w.select(t[3])
         w.close(t[3], remember: false)
-        // Its neighbour would have been c; the one selected before it was a.
         #expect(w.activeTab === t[0])
     }
 
@@ -91,7 +80,6 @@ struct TabHistoryTests {
         w.select(t[3])
         w.close(t[0], remember: false)
         w.close(t[3], remember: false)
-        // b, c left: the closed last tab's neighbour is c.
         #expect(w.activeTab === t[2])
     }
 

@@ -4,10 +4,6 @@ import Testing
 
 @testable import KoreCore
 
-/// 0.3.14, from 0.3.13's reviews: what an agent never allows beyond `rm` and `find` (Edge Cases'
-/// probe set, `scratch/edge-cases/n1probe`), and the record of the Always rules agents keep
-/// (`AgentRules`): who and when, taken back, lapsed with the agent's tier, and checked again by
-/// the pretool hook on every later match.
 @Suite("Agents' Always rules and what they never allow")
 struct AgentRulesTests {
     static let env = ["HOME": "/Users/x", "PATH": "/usr/bin:/bin"]
@@ -18,7 +14,6 @@ struct AgentRulesTests {
             || KoreAlwaysRule.unseenRemoval(line, cwd: cwd, environment: env)
     }
 
-    /// The probe's residual forms, and more of their kind: refused for agents now.
     @Test(arguments: [
         "rsync -a --delete empty/ ~/", "rsync -a --delete-after src/ /Users/x/proj", "rsync -a --remove-source-files ~/ /tmp/b/",
         "mv ~ /tmp/x", "mv /Users/x/proj ../old", "mv -t /tmp ~", "mv $(pwd) /tmp/y", "dd if=/dev/zero of=/dev/disk0",
@@ -32,7 +27,6 @@ struct AgentRulesTests {
         #expect(Self.refused(line), "\(line)")
     }
 
-    /// What stays an agent's: inside the folder, a temp folder, or harmless devices.
     @Test(arguments: [
         "rsync -a --delete src/ build/", "rsync -a src/ ~/backup/", "mv a.txt b.txt", "mv build /tmp/old-build",
         "dd if=/dev/zero of=out.img bs=1m count=1", "dd if=x of=/dev/null", "echo hi > /dev/null", "truncate -s 0 log.txt",
@@ -42,7 +36,6 @@ struct AgentRulesTests {
         #expect(!Self.refused(line), "\(line)")
     }
 
-    /// Edge Cases' 40 forms (`n1probe/main.swift`): every destructive one refused, the three safe ones not.
     @Test func theProbeSetAsItStands() {
         let safe = ["rm -rf build", "rm -rf ./build/*", "rmdir ~", "unlink ~", "git clean -xdf"]
         let forms = [
@@ -56,8 +49,6 @@ struct AgentRulesTests {
         for form in forms { #expect(Self.refused(form), "\(form)") }
         for form in safe { #expect(!Self.refused(form), "\(form)") }
     }
-
-    // MARK: The record
 
     final class Scratch {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("agent-rules-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -80,8 +71,6 @@ struct AgentRulesTests {
         }
     }
 
-    /// Claude's record is beside its settings and leaves them as they are; the folder is noted in
-    /// Kore's state, so a tier drop finds it; Codex's is in Kore's state, for its chat.
     @Test func keptBesideTheSettingsWithWhoAndWhen() throws {
         let s = try Scratch()
         try s.settings(["make test"])
@@ -93,22 +82,18 @@ struct AgentRulesTests {
         #expect(kept.map(\.existed) == [true, false])
         #expect(AgentRules.codex(chat: "chat-c", home: s.home).map(\.rule) == ["cargo test"] && AgentRules.codex(chat: "other", home: s.home).isEmpty)
         #expect(AgentRules.listed(provider: "codex", folder: s.folder, chat: "chat-c", home: s.home).map(\.rule) == ["cargo test"])
-        // The settings as they were.
         let settings = s.root.appendingPathComponent("proj/.claude/settings.local.json").path
         #expect(KoreAlwaysRule.bashRules(in: settings) == ["make test"])
         let mode = try FileManager.default.attributesOfItem(atPath: AgentRules.file(folder: s.folder).path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
     }
 
-    /// Revoke: marked taken back, and the settings lose the entry the agent's Always put there,
-    /// not one they had before, nor anything else.
     @Test func revokeTakesOutOnlyWhatTheAgentAdded() throws {
         let s = try Scratch()
         try s.settings(["make test"])
         try AgentRules.keep(s.rule("make test"), folder: s.folder, home: s.home)
         try s.settings(["make test", "npm run lint", "ls"])
         try AgentRules.keep(s.rule("npm run lint"), folder: s.folder, home: s.home)
-        // The rule's own entry wasn't there before its Always: written first by the CLI after it.
         var record = AgentRules.claude(folder: s.folder)
         record[1].existed = false
         try JSONEncoder().encode(["rules": record]).write(to: AgentRules.file(folder: s.folder))
@@ -125,8 +110,6 @@ struct AgentRulesTests {
         #expect(AgentRules.codex(chat: "chat-c", home: s.home).first?.revoked == true)
     }
 
-    /// The agent's tier lowered below the one it kept a rule at: that rule lapses, in every folder
-    /// with a record and Codex's; a rule kept at the tier it has now, or another agent's, doesn't.
     @Test func aLowerTierLapsesItsRules() throws {
         let s = try Scratch()
         try AgentRules.keep(s.rule("make test", tier: "drive"), folder: s.folder, home: s.home)
@@ -141,27 +124,20 @@ struct AgentRulesTests {
         #expect(AgentRules.claude(folder: s.folder).first { $0.rule == "make lint" }?.lapsed == true)
     }
 
-    // MARK: Every later match
-
     func hook(_ command: String, _ s: Scratch, cwd: String? = nil) -> String? {
         let input: [String: Any] = ["tool_name": "Bash", "tool_input": ["command": command], "cwd": cwd ?? s.folder, "permission_mode": "default"]
         let out = KoreAskList.answer(input, passes: [], agentRules: s.folder, environment: ["HOME": s.root.path])
         return (out?["hookSpecificOutput"] as? [String: Any])?["permissionDecisionReason"] as? String
     }
 
-    /// The pretool hook: a call an agent's live rule matches goes on (no decision: the CLI's rule
-    /// allows it); asked again when taken back, lapsed, or the line is critical, harms a critical
-    /// path, or removes what Kore can't tell, as a part of a longer line too.
     @Test func theHookChecksEveryMatchAgain() throws {
         let s = try Scratch()
         try AgentRules.keep(s.rule("make test"), folder: s.folder, home: s.home)
         try AgentRules.keep(s.rule("rm -rf build"), folder: s.folder, home: s.home)
         try AgentRules.keep(s.rule("ls -la"), folder: s.folder, home: s.home)
         #expect(hook("make test", s) == nil && hook("git status", s) == nil)
-        // The same line, run from the home folder now: there it removes from the home's top.
         #expect(hook("rm -rf build", s) == nil)
         #expect(hook("rm -rf build", s, cwd: s.root.path)?.contains("home folder") == true)
-        // A part of a longer line the rule matches, the rest a critical or unseen removal.
         #expect(hook("ls -la && rm -rf ~", s)?.contains("home folder") == true)
         #expect(hook("ls -la; rm -rf $(cat list)", s)?.contains("can't tell") == true)
         #expect(hook("ls -la && mv ~ /tmp/x", s)?.contains("overwrites") == true)
@@ -173,7 +149,6 @@ struct AgentRulesTests {
         #expect(hook("make docs", s)?.contains("took back") == true)
     }
 
-    /// The hook's line carries the folder (`--agent-rules <base64>`), spaces and all.
     @Test func theHookLineNamesTheFolder() {
         let folder = "/Users/x/My Projects/app"
         let line = ["--once", "abc", AgentRules.flag, AgentRules.argument(folder)]

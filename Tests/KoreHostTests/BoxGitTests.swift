@@ -5,8 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// Link 1.8's git on a box: status as a map and then as changes, pushed while watched; a diff;
-/// a file's text at HEAD; and refusals outside the served folders.
 @Suite("kore-host git", .serialized)
 @MainActor
 struct BoxGitTests {
@@ -85,9 +83,7 @@ struct BoxGitTests {
         #expect(all["gone.txt"] == .deleted)
         #expect(all["untracked/"] == .untracked)
         #expect(all["build/"] == .ignored)
-        // Under a prefix: only its paths, relative to it.
         #expect(GitStatus.parseV2(output, prefix: "other/") == ["x.txt": .modified])
-        // The explorer's lookups over a map: folders take their strongest file, whole folders cover what's in them.
         let status = GitStatus(states: all, root: "/r")
         #expect(status.state(of: "/r/sub") == .modified)
         #expect(status.state(of: "/r/untracked/deep/f") == .untracked)
@@ -110,13 +106,11 @@ struct BoxGitTests {
         #expect(first.states?.set == ["a.txt": .modified, "new.txt": .untracked, "staged.txt": .untracked, "build/": .ignored])
         let runs = rig.rig.host.git.runs
 
-        // Asked again with nothing changed: no git run, nothing to send.
         rig.send(GitStatusAsk(id: "s2", root: rig.folder))
         let second = try await rig.answer("s2", as: GitStatusResult.self)
         #expect(second.states == GitStates())
         #expect(rig.rig.host.git.runs == runs)
 
-        // A change the box hears of settles, then one status, and only what changed is pushed.
         try FileManager.default.removeItem(atPath: rig.folder + "/new.txt")
         try rig.write("sub/b.txt", "bee\nsee\n")
         rig.rig.host.git.touched(rig.folder + "/sub/b.txt")
@@ -125,12 +119,10 @@ struct BoxGitTests {
         #expect(rig.pushes().first?.states == GitStates(set: ["sub/b.txt": .modified], gone: ["new.txt"]))
         #expect(rig.rig.host.git.runs == runs + 1)
 
-        // Staging moves the index, which no file under the folder shows: the repository's own folder says so.
         try rig.git("add", "staged.txt")
         try await until { rig.pushes().count >= 2 }
         #expect(rig.pushes()[1].states == GitStates(set: ["staged.txt": .added]))
 
-        // Unwatched: nothing more is pushed.
         rig.send(GitUnwatch(root: rig.folder))
         try await until { !rig.rig.host.git.watching(rig.folder) }
         let pushed = rig.pushes().count
@@ -193,8 +185,6 @@ struct BoxGitTests {
         #expect(try await rig.answer("r5", as: GitTextResult.self).code == .invalid)
     }
 
-    /// A served folder's own git config (the file audit's PoC repo, `Tests/Fixtures/hostile-git`)
-    /// runs nothing a client's status, diff or baseline starts on the box; each still answers.
     @Test func aServedFoldersOwnGitConfigRunsNothing() async throws {
         let rig = try Rig()
         defer { rig.finish() }

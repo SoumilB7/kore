@@ -1,12 +1,10 @@
 import AppKit
 import SwiftUI
 
-/// Asks before unsaved file edits are lost: closing a folder window (its close button, ⌘W)
-/// or quitting. SwiftUI owns the window's delegate, so this sits in front of it and passes
-/// everything else through.
+// SwiftUI owns the window's delegate; this sits in front of it and forwards everything else.
 @MainActor
 final class UnsavedGuard: NSObject, NSWindowDelegate {
-    /// Read from the Objective-C forwarding hooks, which AppKit calls on the main thread.
+    // nonisolated(unsafe) is safe: AppKit calls the Objective-C forwarding hooks on the main thread.
     nonisolated(unsafe) private weak var original: NSWindowDelegate?
     private weak var workspace: Workspace?
     private static var guards: [ObjectIdentifier: UnsavedGuard] = [:]
@@ -21,14 +19,10 @@ final class UnsavedGuard: NSObject, NSWindowDelegate {
         window.delegate = guarding
     }
 
-    /// Answered yes once: the close it asked about goes through without asking again.
     private var answered = false
-    /// A question about this close is up: a second ⌘W doesn't ask twice.
     private var asking = false
-    /// Its terminals' question was answered elsewhere (a phone's close with force).
     private var terminalsAnswered = false
 
-    /// `close` runs with the terminals' question answered: they stop with the window.
     static func confirmed(_ window: NSWindow, _ close: () -> Void) {
         let guarding = guards[ObjectIdentifier(window)]
         guarding?.terminalsAnswered = true
@@ -42,7 +36,6 @@ final class UnsavedGuard: NSObject, NSWindowDelegate {
             let working = terminalsAnswered ? 0 : workspace.terminals.workingCount
             let files = workspace.unsavedFiles
             if working > 0 || !files.isEmpty {
-                // Kore's own questions, over this window; it closes once they're answered.
                 guard !asking else { return false }
                 asking = true
                 Task { @MainActor [weak self, weak sender] in
@@ -74,8 +67,6 @@ final class UnsavedGuard: NSObject, NSWindowDelegate {
         original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
     }
 
-    /// Save all, cancel, or discard the files unsaved when its turn comes (a tab's own question
-    /// before it may have settled one); true when it may go ahead.
     static func confirm(_ files: () -> [FileDocument], saveAll: () -> Void, in window: NSWindow? = nil) async -> Bool {
         guard !files().isEmpty else { return true }
         switch await KoreAsk.saveChanges({ files().map(\.name) }, key: "save-files", in: window) {

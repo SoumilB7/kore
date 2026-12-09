@@ -5,9 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A question card's picks: a one-of holds one, Other included; an any-of keeps Other beside. */
 class CardPicksTest {
-    /** Claude's question id is its text; Codex's is its own. */
     private val ids = listOf("Which layout?", "layout")
 
     @Test fun optionThenOtherSendsOnlyTheWords() = ids.forEach { q ->
@@ -24,7 +22,6 @@ class CardPicksTest {
         picks.pick(q, "Sidebar", multiple = false)
         assertTrue(q !in picks.other)
         assertEquals(mapOf(q to listOf("Sidebar")), picks.answers(mapOf(q to "Tabs in a sidebar")))
-        // Other again: the words go, the option doesn't.
         picks.pickOther(q, multiple = false)
         assertEquals(mapOf(q to listOf("Tabs in a sidebar")), picks.answers(mapOf(q to "Tabs in a sidebar")))
     }

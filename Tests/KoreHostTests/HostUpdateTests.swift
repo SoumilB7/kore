@@ -5,8 +5,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreHost
 
-/// `kore-host update` and `verify` over a release folder made here, signed with a throwaway key.
-/// The "binary" is a script that says its version; "unpacking" copies it.
 @Suite("kore-host update")
 struct HostUpdateTests {
     let key = Curve25519.Signing.PrivateKey()
@@ -23,7 +21,6 @@ struct HostUpdateTests {
 
     static func binary(says version: String) -> Data { Data("#!/bin/sh\necho 'kore-host \(version) (link 1.12)'\n".utf8) }
 
-    /// A release of `version` whose binary says `says`; `edit` changes SHA256SUMS after signing.
     @discardableResult
     func publish(_ version: String, says: String? = nil, edit: ((String) -> String)? = nil) throws -> URL {
         let file = release.appendingPathComponent(asset)
@@ -47,12 +44,8 @@ struct HostUpdateTests {
     }
 
     func installed() throws -> String { String(decoding: try Data(contentsOf: target), as: UTF8.self) }
-    /// Only the binary is in its folder: nothing staged is left behind.
     func onlyTheBinary() throws -> Bool { try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path) == ["kore-host"] }
 
-    // MARK: A Mac's own build, unsigned (host.update.push)
-
-    /// The pushed file: a binary that says `says`, raw (not packed). Its SHA-256 beside it.
     func pushed(says: String) throws -> (URL, String) {
         let file = root.appendingPathComponent("inbox/kore-host-linux-x86_64")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -71,13 +64,10 @@ struct HostUpdateTests {
 
     @Test func aPushedBuildThatDoesntCheckOutChangesNothing() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        // Bytes that aren't what the Mac said.
         var (file, sha) = try pushed(says: "0.3.0")
         #expect(throws: ReleaseError.mismatch("kore-host-linux-x86_64")) { try updater.applyUnsigned(file, want: "0.3.0", sha256: String(repeating: "0", count: 64), downgrade: false) }
-        // A build that says another version when it runs: never swapped in.
         (file, sha) = try pushed(says: "0.2.9")
         #expect(throws: ReleaseError.wrongBinary("kore-host 0.2.9 (link 1.12)")) { try updater.applyUnsigned(file, want: "0.3.0", sha256: sha, downgrade: false) }
-        // Older than this one: only when picked.
         (file, sha) = try pushed(says: "0.2.0")
         #expect(throws: ReleaseError.downgrade("0.2.0", "0.2.3")) { try updater.applyUnsigned(file, want: "0.2.0", sha256: sha, downgrade: false) }
         #expect(try installed().contains("kore-host 0.2.3 "))
@@ -113,7 +103,6 @@ struct HostUpdateTests {
         #expect(try installed() == "other")
     }
 
-    /// Each failure leaves the old binary as it was, and nothing staged beside it.
     @Test func everyFailureKeepsTheOldBinary() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let old = try installed()
@@ -123,42 +112,34 @@ struct HostUpdateTests {
             #expect(try installed() == old)
             #expect(try onlyTheBinary())
         }
-        // The version line edited after signing.
         try refused(ReleaseError.badSignature, { try publish("0.3.0") { $0.replacingOccurrences(of: "# kore 0.3.0", with: "# kore 0.4.0") } })
-        // A hash edited after signing.
         try refused(ReleaseError.badSignature, {
             try publish("0.3.0") { text in
                 let real = (try? ReleaseManifest.sha256(release.appendingPathComponent(asset))) ?? "?"
                 return text.replacingOccurrences(of: real, with: String(repeating: "0", count: 64))
             }
         })
-        // The asset changed after its hash was taken.
         try refused(ReleaseError.mismatch(asset), {
             let file = try publish("0.3.0")
             try Data("#!/bin/sh\necho 'kore-host 0.3.0 (evil)'\n".utf8).write(to: file)
             return file
         })
-        // Another key's signature.
         try refused(ReleaseError.badSignature, {
             let file = try publish("0.3.0")
             try Curve25519.Signing.PrivateKey().signature(for: Data(contentsOf: release.appendingPathComponent("SHA256SUMS")))
                 .write(to: release.appendingPathComponent("SHA256SUMS.sig"))
             return file
         })
-        // A binary that doesn't say the signed version.
         try refused(ReleaseError.wrongBinary("kore-host 0.9.9 (link 1.12)"), { try publish("0.3.0", says: "0.9.9") })
-        // Unpacking fails halfway.
         var broken = updater
         broken.unpack = { _, to in
             try Data("half".utf8).write(to: to)
             throw HostUpdateError.failed("xz", "couldn't unpack")
         }
         try refused(HostUpdateError.failed("xz", "couldn't unpack"), { try publish("0.3.0") }, updater: broken)
-        // No release for this machine's platform.
         var arm = updater
         arm.platform = "linux-aarch64"
         try refused(ReleaseError.missing("kore-host-linux-aarch64.xz"), { try publish("0.3.0") }, updater: arm)
-        // No signature at all.
         try refused(ReleaseError.missing("SHA256SUMS.sig"), {
             let file = try publish("0.3.0")
             try FileManager.default.removeItem(at: release.appendingPathComponent("SHA256SUMS.sig"))

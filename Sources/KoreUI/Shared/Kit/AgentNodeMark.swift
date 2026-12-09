@@ -1,10 +1,5 @@
 import SwiftUI
 
-/// An agent as a node in the agent map: its own shape (phase 10 §6), in the accent, with no halo
-/// (devices-agents-2026-11-24, option C): the same shape and colour whatever became of it, so it
-/// stays the agent it was. Running turns a ring around it (dashed for a background agent), stopped
-/// fades it, and a waiting agent gets the amber point; how it ended is its row's word, failed the
-/// only red. The chat itself is the root: a grey O with a dot.
 struct AgentNodeMark: View {
     enum Kind: Equatable {
         case root
@@ -20,14 +15,12 @@ struct AgentNodeMark: View {
         let d = 2 * radius
         mark(CGRect(x: 0, y: 0, width: d, height: d))
             .frame(width: d, height: d)
-            // One fade over the whole mark, not one for each of its parts.
             .compositingGroup()
             .opacity(status == .stopped ? 0.35 : 1)
             .overlay { if status == .running { ring } }
             .overlay(alignment: .topTrailing) { if waiting { point(Theme.warning) } }
     }
 
-    /// The root's O with its dot; an agent's shape alone, filling most of the mark's box.
     private func mark(_ box: CGRect) -> some View {
         let border = Stroke.emphasis
         return ZStack {
@@ -47,7 +40,6 @@ struct AgentNodeMark: View {
         }
     }
 
-    /// An agent's shape across this much of the mark's radius: as big as the O's inside was.
     static let shapeShare: CGFloat = 1.2
 
     private var status: AgentAvatar.Status? {
@@ -58,7 +50,6 @@ struct AgentNodeMark: View {
         if case let .agent(_, _, waiting) = kind { waiting } else { false }
     }
 
-    /// The running ring, `gap` outside the mark: dashed for a background agent.
     private var ring: some View {
         let size = 2 * (radius + Layout.AgentMap.gap)
         let dash: [CGFloat] = background ? Stroke.backgroundDash : []

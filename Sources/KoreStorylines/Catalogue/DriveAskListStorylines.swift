@@ -4,9 +4,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// "Take Kore's old ask list out of my settings" on a Claude Auto card: with Kore's old ask-list
-/// hook in the run's Claude settings (its CLAUDE_CONFIG_DIR, never the owner's ~/.claude), the card
-/// offers it; pressed, the hook is gone from that file, its other keys stay, and the chat says so.
 final class DriveAskListOut: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -14,11 +11,9 @@ final class DriveAskListOut: ChatStoryline {
 
     static let id = ClaudeAutoStops.idPrefix + "asklist"
     static let command = "sudo apt install cowsay"
-    /// Kore's old entry, as an older Kore wrote it.
     static let hook = "'/Applications/Kore.app/Contents/MacOS/kore' hook pretool"
 
-    /// The run's Claude settings file; nil when the run has no Claude config dir of its own.
-    static var file: URL? { StoryHost.claudeSettings(ClaudeAskSettings.file()) }  // the run's: the seam ignores the real path
+    static var file: URL? { StoryHost.claudeSettings(ClaudeAskSettings.file()) }
 
     override func steps() -> [any Step] {
         let card = StoryID.Approval.card(Self.id)

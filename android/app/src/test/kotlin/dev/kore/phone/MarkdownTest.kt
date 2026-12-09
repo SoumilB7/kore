@@ -15,9 +15,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A box's answers come as markdown text: the phone parses them into the Mac's render tree. */
 class MarkdownTest {
-    /** The owner's 0.3.9 screenshot: a box's Claude answer the phone showed raw. */
     private val answer = """
         Here's what fits your workload (several AI chats plus Next.js builds, running 24/7), compared with your current box (2 slow cores, 3.4 GB):
 
@@ -40,7 +38,6 @@ class MarkdownTest {
     private fun rows(t: JsonObject) = (t["rows"] as JsonArray).map { r -> (r as JsonArray).map { spans(it) } }
     private fun table(md: String) = Markdown.parse(md).single { it.str("k") == "table" }
 
-    /** Every span's text in the tree, nested blocks and cells too. */
     private fun texts(e: Any?): List<String> = when (e) {
         is JsonObject -> listOfNotNull(e.str("text").takeIf { e.containsKey("spans").not() && e.str("k") == null }) + e.values.flatMap(::texts)
         is JsonArray -> e.flatMap(::texts)
@@ -55,7 +52,6 @@ class MarkdownTest {
         val r = rows(t)
         assertEquals(3, r.size)
         assertTrue(r.all { it.size == 6 })
-        // Bold in cells: a whole cell, and a run inside one.
         assertEquals(listOf("Best value"), strong(r[0][0]))
         assertEquals(listOf("ASUS NUC 14 Essential (Intel N150)"), strong(r[0][1]))
         assertEquals(listOf("~₹18–20k"), strong(r[0][5]))
@@ -63,13 +59,11 @@ class MarkdownTest {
         assertEquals(listOf("5825U / 7735HS"), strong(r[1][1]))
         assertEquals("Ryzen 7 5825U / 7735HS mini PC (e.g. GMKtec Nucbox M5 Plus)", plain(r[1][1]))
         assertEquals(listOf("My recommendation:"), strong(blocks[2].objs("spans")))
-        // Bold in list items.
         val items = blocks[3].objs("items")
         assertEquals(2, items.size)
         val first = items[0].objs("blocks").single().objs("spans")
         assertEquals(listOf("If it's mostly chats with an occasional build:", "N150 NUC with 16 GB", "one RAM slot, 16 GB maximum"), strong(first))
         assertEquals(listOf("If you build often or run several builds at once:", "8745HS with 32 GB"), strong(items[1].objs("blocks").single().objs("spans")))
-        // Nothing raw is left anywhere.
         val all = texts(JsonArray(blocks))
         assertTrue(all.isNotEmpty())
         assertTrue(all.joinToString("\n"), all.none { "**" in it || "|" in it })
@@ -190,8 +184,6 @@ class MarkdownTest {
         assertEquals("done", plain(inner[1].objs("blocks").single().objs("spans")))
     }
 
-    // MARK: Streaming
-
     @Test fun aHalfReceivedTableWaitsInsteadOfFlashingRaw() {
         val intro = "Here:\n\n"
         assertEquals(listOf("paragraph"), kinds(Markdown.parse(intro + "| Pick | Example |", streaming = true)))
@@ -199,11 +191,9 @@ class MarkdownTest {
         assertEquals(listOf("paragraph"), kinds(Markdown.parse(intro + "| Pick | Example |\n|--", streaming = true)))
         val header = Markdown.parse(intro + "| Pick | Example |\n|---|---|", streaming = true)
         assertEquals(listOf("paragraph", "table"), kinds(header))
-        // A row coming in shows as far as it got, its open bold already bold.
         val row = Markdown.parse(intro + "| Pick | Example |\n|---|---|\n| **Best val", streaming = true)
         val cells = rows(row[1]).single()
         assertEquals(listOf("Best val"), strong(cells[0]))
-        // Finished, a lone pipe line is what it is.
         assertEquals("| Pick | Example |", plain(Markdown.parse(intro + "| Pick | Example |")[1].objs("spans")))
     }
 
@@ -212,9 +202,7 @@ class MarkdownTest {
         assertEquals("If it's mostly ch", plain(s))
         assertTrue(s.single().bool("strong"))
         assertEquals("a b", plain(Markdown.parse("a b**", streaming = true).single().objs("spans")).trimEnd())
-        // Finished and never closed: literal.
         assertEquals("**If", plain(Markdown.parse("**If").single().objs("spans")))
-        // Earlier lines aren't read as unfinished.
         assertEquals("**x", plain(Markdown.parse("**x\n\nnext", streaming = true)[0].objs("spans")))
     }
 
@@ -233,16 +221,13 @@ class MarkdownTest {
         var previous: List<JsonObject> = emptyList()
         var parsed = 0
         var whole = 0
-        // Token by token, as a box streams the answer.
         for (piece in long.chunked(7)) {
-            // Each step parses from where the last block started, not from the top.
             val from = Markdown.top(text, 0, true).lastOrNull()?.first ?: 0
             text += piece
             val blocks = cache.blocks("e1", text, streaming = true)
             assertEquals(text.length - from, cache.parsed)
             parsed += cache.parsed
             whole += text.length
-            // Blocks before the last are the same objects: their views stay.
             if (previous.size >= 2 && blocks.size >= previous.size) for (i in 0 until previous.size - 1) assertSame(previous[i], blocks[i])
             previous = blocks
         }
@@ -250,11 +235,9 @@ class MarkdownTest {
         assertSame(previous, cache.blocks("e1", text, streaming = true))
         assertEquals(0, cache.parsed)
         assertEquals(Markdown.parse(long), cache.blocks("e1", text, streaming = false))
-        // A text that isn't an extension (an edit, another entry) parses whole.
         assertEquals(Markdown.parse("other"), cache.blocks("e1", "other", streaming = false))
     }
 
-    /** The owner's case (chat 90abea89): a bold section line, then points 5 and 6, as the Mac reads it. */
     @Test fun aListGoingOnFromAnEarlierOneIsAList() {
         val md = "**A. The tools**\n1. **A gate.** One check.\n2. **A map.** One picture.\n\n" +
             "**B. The rule checker**\n5. **A 1-second rule checker.** Reads the rules.\n6. **Rules as tools.** Each one a check."
@@ -273,7 +256,6 @@ class MarkdownTest {
         assertEquals(listOf("paragraph", "list"), kinds(Markdown.parse("**Notes**\n- one\n- two")))
     }
 
-    /** Near misses: a year or version at a line's start, numbers not counting on, two bold runs. */
     @Test fun proseWithNumbersAtLineStartsStaysOneParagraph() {
         for (md in listOf(
             "We shipped it in\n2026. We moved on after that.",

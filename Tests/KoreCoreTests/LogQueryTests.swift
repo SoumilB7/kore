@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreCore
 
-/// `kore logs` over fixture logs: every log merged by time, picked by age, chat, turn, level and
-/// log, the old line shape still read, the `--since` forms, and a line `KoreLog` writes read back.
 struct LogQueryTests {
     static let sessions = """
         2026-11-14T10:00:00.000Z info started cli=claude chat=4fb9acc6-c3f2 pid=81546 launch=resume
@@ -17,7 +15,6 @@ struct LogQueryTests {
         2026-11-14T10:00:03.000Z info spawned cli=claude chat=4fb9acc6-c3f2 turn=a91f03 agent=toolu_01 mode=foreground parent=main
         2026-11-14T10:00:08.000Z info status cli=claude chat=4fb9acc6-c3f2 turn=a91f03 agent=toolu_01 from=running to=done source="task update"
         """
-    /// The shape before levels: a tab after the time.
     static let ui = "2026-11-14T09:59:59.000Z\twindow-key folder=kore\n2026-11-14T10:00:30.000Z warn stall ms=412 busy=430 tab=chat last_event=options-open\n"
     static let hosts = "2026-11-14T10:00:10.000Z info send expired host=mybox\n"
 
@@ -43,7 +40,6 @@ struct LogQueryTests {
                 "ui:window-key", "sessions:started", "agents:spawned", "sessions:connection", "agents:status", "sessions:turn", "hosts:send expired",
                 "sessions:start-failed", "ui:stall",
             ])
-        // The old shape: info, its event and fields.
         #expect(all[0].level == "info" && all[0].field("folder") == "kore")
         #expect(all[4].field("source") == "task update")
     }
@@ -90,7 +86,6 @@ struct LogQueryTests {
         #expect(LogQuery.shown(line, timeZone: TimeZone(identifier: "UTC")!) == #"11-14 10:00:08.000 info  agents status agent=toolu_01 source="task \"update\"""#)
     }
 
-    /// What `KoreLog` writes, `kore logs` reads back as it was said.
     @Test func aWrittenLineReadsBack() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("korelogs-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }

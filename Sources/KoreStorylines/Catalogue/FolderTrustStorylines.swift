@@ -3,14 +3,6 @@ import Foundation
 import KoreUI
 import src
 
-// Folder trust (the owner, 2026-12-03, from the file audit's M3 and M4): a folder new to Kore asks
-// once, Trust or Restricted. A restricted folder's chats still work, without what the folder says
-// to run: Claude's project hooks among it. One quiet line in the title row trusts it later.
-
-/// A new folder with a SessionStart hook in `.claude/settings.json`: the card; Restricted; a chat
-/// there works and the hook doesn't run; "Restricted · Trust" asks again; Trust; the next chat's
-/// launch runs it (Claude). Codex runs none of Claude's hooks either way; its launches are told
-/// the same trust.
 final class FolderTrustAsked: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("OK"), CLIScript.reply("OK")]) }
@@ -25,7 +17,6 @@ final class FolderTrustAsked: ChatStoryline {
                 let settings = story.folder.appendingPathComponent(".claude/settings.json")
                 try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Self.hook.write(to: settings, atomically: true, encoding: .utf8)
-                // This run's own record, a window that asks: as Kore on a real folder.
                 let before = FolderTrust.shared
                 FolderTrust.shared = FolderTrust(file: story.outputs.appendingPathComponent("folder-trust.json"))
                 StorylineSeams.asksFolderTrust = true

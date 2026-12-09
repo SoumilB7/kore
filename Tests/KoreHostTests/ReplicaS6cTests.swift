@@ -7,11 +7,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 S6c on the box (the replica plan's S6 row; F20, D3, D9, the parity table's rows 10, 11
-/// and 33): once the box lays out its windows, what a box chat opens is placed in its box window
-/// by the Mac's rules, `kore_arrange` arranges it, a box chat's reminder is the box's to set,
-/// clear and list, and a window a chat needs is made on the box. Before the switch, all of it
-/// stays the Mac's.
 @Suite("replica S6c on the box", .serialized, .ownClock, .timeLimit(.minutes(1)))
 @MainActor
 struct ReplicaS6cTests {
@@ -38,7 +33,6 @@ struct ReplicaS6cTests {
         try #require(rig.host.newChat(folder: folder ?? rig.folder.path, provider: "claude", modelId: nil))
     }
 
-    /// The switch, the box's window as it is now.
     func switched(_ rig: HostRig, _ chats: [HostChat]) {
         let window = LayoutWindow(folder: rig.folder.path, chatIds: chats.map(\.id), editedAt: 1)
         #expect(rig.host.layoutImport(LayoutExport(export: "e1", dryRun: false, windows: [window], box: rig.host.deviceId), id: "1").ok)
@@ -64,9 +58,6 @@ struct ReplicaS6cTests {
 
     func made(_ rig: HostRig, after: Set<String>) -> HostChat? { rig.host.chats.first { !after.contains($0.id) } }
 
-    /// F20 (row 33): a chat an agent opens sits just after its opener, past what it opened there
-    /// already, and joins or makes the group it names (made by the caller, `madeBy`); a user's
-    /// group takes it but keeps its own; before the switch none of it is the box's.
     @Test func whatABoxChatOpensSitsBesideIt() async throws {
         let rig = try rig()
         defer { rig.finish() }
@@ -89,12 +80,10 @@ struct ReplicaS6cTests {
         let work = try #require(win(rig)?.groups?.first)
         #expect(work.name == "Work" && work.madeBy == lead.id && rig.host.layoutStore.layout.windows.first?.byBox == true)
         seen.insert(two.id)
-        // Past the group it made, too.
         _ = await call(rig, lead, "kore_new_chat")
         let three = try #require(made(rig, after: seen))
         #expect(tabs(rig) == [lead.id, one.id, two.id, three.id, other.id])
         seen.insert(three.id)
-        // `to` places it; one that names nothing says so, and it stays where it opened.
         _ = await call(rig, lead, "kore_new_chat", ["to": "start"])
         let four = try #require(made(rig, after: seen))
         #expect(tabs(rig).first == four.id)
@@ -102,13 +91,11 @@ struct ReplicaS6cTests {
         let lost = await call(rig, lead, "kore_new_chat", ["to": "after:zzzz"])
         #expect(lost.ok && lost.message.contains("No tab or group zzzz in this window."), "\(lost.message)")
 
-        // The list says the group and who made it.
         let listed = await call(rig, lead, "kore_list_chats")
         let windows = listed.data["windows"] as? [[String: Any]] ?? []
         let groups = windows.first?["groups"] as? [[String: Any]] ?? []
         #expect(groups.first?["name"] as? String == "Work" && groups.first?["by"] as? String == AgentRefs.short(lead.id) && groups.first?["tabs"] as? [String] == [AgentRefs.short(two.id)])
 
-        // A user's group (a viewer's): it takes a tab, but nothing of it moves without an ask.
         let users = apply(rig, .groupSet, ControlArgs(tabId: LayoutWindow.chatTab(other.id), groupId: "new"))
         let theirs = try #require(users.tabId)
         #expect(win(rig)?.groups?.first { $0.id == theirs }?.madeBy == nil)
@@ -117,14 +104,11 @@ struct ReplicaS6cTests {
         let asked = await call(rig, lead, "kore_arrange", ["tabs": [AgentRefs.short(other.id)], "group": "", "asked": true])
         #expect(asked.ok && asked.message.hasPrefix(HostDaemon.boxName + " · "), "\(asked.message)")
         #expect(win(rig)?.groups?.contains { $0.id == theirs } == false)
-        // Folded, renamed and moved: a group the caller made.
         let folded = await call(rig, lead, "kore_arrange", ["group": "Work", "fold": true, "to": "end"])
         #expect(folded.ok && folded.message.hasSuffix("[Work, folded: \(AgentRefs.short(two.id))]"), "\(folded.message)")
         #expect(win(rig)?.groups?.first { $0.name == "Work" }?.folded == true && tabs(rig).last == two.id)
     }
 
-    /// The user's acts on a group a chat made make it theirs (`Workspace.userTookOver`): a rename
-    /// or a colour, not a fold; a tab the user moves into a group of theirs is theirs too.
     @Test func aViewersRenameMakesAGroupTheUsers() async throws {
         let rig = try rig()
         defer { rig.finish() }
@@ -141,9 +125,6 @@ struct ReplicaS6cTests {
         #expect(!helper.isHelper && win(rig)?.groups?.first?.madeBy == nil)
     }
 
-    /// D9, D10 (row 11): from the switch the box keeps its chats' reminders, so an agent sets,
-    /// lists and clears them on the box: its own at Off too, the user's never; before it they
-    /// are the Mac's.
     @Test func theBoxKeepsItsChatsRemindersFromTheSwitch() async throws {
         let rig = try rig()
         defer { rig.finish() }
@@ -151,7 +132,6 @@ struct ReplicaS6cTests {
         let other = try new(rig)
         #expect(rig.host.owner(lead, "kore_remind", ["after": "45m"]) == .mac)
         switched(rig, [lead, other])
-        // At Off: its own reminder only, here.
         #expect(rig.host.owner(lead, "kore_remind", ["after": "45m"]) == .here)
         #expect(rig.host.owner(lead, "kore_list_chats", [:]) == .mac)
         let set = await call(rig, lead, "kore_remind", ["after": "45m", "note": "check the build"])
@@ -166,7 +146,6 @@ struct ReplicaS6cTests {
         let rows = listed.data["reminders"] as? [[String: Any]] ?? []
         #expect(rows.count == 1 && rows.first?["chat"] as? String == lead.id && rows.first?["note"] as? String == "check the build")
 
-        // Another chat's needs Own; the user's (a viewer's) no agent changes.
         rig.host.arsenalSaid("drive", lead)
         #expect(apply(rig, .chatReminder, ControlArgs(chatId: other.id, reminder: LinkReminder(at: 4_000_000_000_000))).ok)
         let theirs = await call(rig, lead, "kore_remind", ["chat": AgentRefs.short(other.id), "after": "1h"])
@@ -179,8 +158,6 @@ struct ReplicaS6cTests {
         #expect(none.ok && none.message == "This chat has no reminder.")
     }
 
-    /// D3: a chat that needs a window that isn't open makes it on the box (made there, not a
-    /// default); its viewers see it in the windows, and the box sends nothing to open it.
     @Test func aWindowAChatNeedsIsMadeOnTheBox() async throws {
         let rig = try rig(folders: 1)
         defer { rig.finish() }
@@ -188,7 +165,6 @@ struct ReplicaS6cTests {
         rig.host.arsenalSaid("device", until: Int64((HostChat.now().timeIntervalSince1970 + 3600) * 1000), lead)
         switched(rig, [lead])
         let elsewhere = rig.root.appendingPathComponent("other0").path
-        // Its window closed: nothing of it on the box.
         #expect(apply(rig, .windowClose, ControlArgs(windowId: HostDaemon.windowID(elsewhere))).ok)
         #expect(win(rig, elsewhere) == nil && !rig.host.layoutStore.layout.windows.contains { $0.folder == elsewhere })
         let opened = await call(rig, lead, "kore_new_chat", ["folder": elsewhere])
@@ -197,8 +173,6 @@ struct ReplicaS6cTests {
         #expect(kept.byBox == true && kept.editedAt > 0 && win(rig, elsewhere)?.tabs.count == 1)
     }
 
-    /// Legacy writes once the box lays out its windows: an explicit act is translated (an older
-    /// Mac's new chat with a group of its own is opened at the end), the layout refused (S6a).
     @Test func anOlderMacsNewChatIsTranslated() throws {
         let rig = try rig()
         defer { rig.finish() }
@@ -208,8 +182,6 @@ struct ReplicaS6cTests {
         #expect(result.ok && tabs(rig).count == 2 && tabs(rig).first == lead.id && win(rig)?.groups == nil)
     }
 
-    /// `board.close` (as a Mac's board tab closing): the board goes, its chats back to tabs where
-    /// it was, still open; any viewer may, as with the other board commands.
     @Test func aClosedBoardGivesItsChatsBack() throws {
         let rig = try rig()
         defer { rig.finish() }
@@ -231,8 +203,6 @@ struct ReplicaS6cTests {
         #expect(LinkPolicy.checkBox(.boardClose, ControlArgs(), nil, control: .standard) != .allow)
     }
 
-    /// The strip's rules, as the Mac's: a tab dropped inside another group's run lands past it;
-    /// a group's tabs past its first run leave it; a group with no tabs goes.
     @Test func theStripKeepsGroupsTogether() {
         var strip = ArsenalStrip(
             tabs: ["a", "b", "c", "d"], groups: [.init(id: "g", name: "G", color: "blue")], member: ["b": "g", "c": "g"], names: ["a": "a", "b": "b", "c": "c", "d": "d"])

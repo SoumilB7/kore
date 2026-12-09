@@ -3,8 +3,6 @@ import Darwin
 import KoreUI
 import src
 
-/// Native trackpad samples magnify only the active page, without changing its text layout.
-/// Keep geometry, selection and tab-isolation evidence beside the timing measurements.
 final class PinchZoomGesture: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static func paragraph(_ n: Int) -> String { "Paragraph \(n). An optical pinch keeps these words under the cursor while the existing page grows smoothly. Wrapping and font preferences stay unchanged, and selection still follows the visible text." }
@@ -15,7 +13,6 @@ final class PinchZoomGesture: ChatStoryline {
     }
 }
 
-/// The same at ⌘+'s 110%, where the page is a little taller than the view.
 final class PinchZoomGestureLarger: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { PinchZoomGesture.script }
@@ -27,15 +24,10 @@ final class PinchZoomGestureLarger: ChatStoryline {
     }
 }
 
-/// Magnified at the chat's end by a pinch right of centre (the page moved to its right side),
-/// the view stays put through the composer growing (three ⇧↩), its side and top as they were.
-/// A send takes it to the end and the reply streams in: the end is pinned up and down only, the
-/// page at its side and scale, and at the end.
 final class PinchZoomKeepsSide: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let rest = (13...80).map { PinchZoomWhileStreaming.paragraph($0) }.joined(separator: "\n\n")
     override class var script: CLIScript {
-        // Taller than the view unzoomed: a shorter one SwiftUI keeps at its top whatever the zoom.
         CLIScript(turns: [CLIScript.reply(PinchZoomNewLineHolds.answer), [.startTurn, .stream(.answer, rest, chunk: 8), .finishTurn(.completed)]])
     }
     override func steps() -> [any Step] {
@@ -50,10 +42,8 @@ final class PinchZoomKeepsSide: ChatStoryline {
         ]
     }
 
-    /// The page's side, top, scale and visible height as the pinch left them.
     final class Noted { var side: CGFloat = 0, top: CGFloat = 0, scale: CGFloat = 1, height: CGFloat = 0 }
 
-    /// The view's bottom within this of the content's end: at the end, as following counts it.
     static let atEnd: CGFloat = 50
 
     @MainActor static func distanceToEnd(_ scroll: NSScrollView) -> CGFloat {
@@ -62,8 +52,6 @@ final class PinchZoomKeepsSide: ChatStoryline {
     }
 }
 
-/// A pinch at the bottom right of the view, at the chat's end: magnified 1.5×, the page moved to
-/// its right side, the bottom still at the end.
 private struct ZoomRightAtEnd: Step {
     var label: String { "Pinch to 1.5× right of centre at the chat's end" }
 
@@ -71,13 +59,9 @@ private struct ZoomRightAtEnd: Step {
         let chat = try story.activeChat()
         let scroll = try await story.wait("the transcript's scroll view") { chat.storyTranscript.scrollView }
         let clip = scroll.contentView
-        // Past the send's glide (two seconds), and the new view's settling with it: either moves
-        // the view by SwiftUI's own scroll, which a pinch this instant (a real one holds the page
-        // through it) would have land on the magnified page.
         if let sent = chat.storyTranscript.sentAt {
             try await story.until("the send's glide over", timeout: .seconds(3)) { Date() >= sent + 2.05 }
         }
-        // A reader's scroll to the end first: a scripted turn's glide can stop short of it.
         try await Scroll(.answer(turn: 1), to: .bottom).run(story)
         try await story.until("the transcript at its end") { PinchZoomKeepsSide.distanceToEnd(scroll) < 2 }
         try await PinchZoomNewLineHolds.pinch(story, scroll, at: CGPoint(x: 0.8, y: 0.99), amount: 0.5)
@@ -92,8 +76,6 @@ private struct ZoomRightAtEnd: Step {
     }
 }
 
-/// The page at the side and scale the pinch left: after the composer grew (the view got shorter)
-/// at its top too, or through each delta of a reply streaming in at the end.
 private struct ExpectSideKept: Step {
     let streaming: Bool
     var label: String { "Expect the magnified page's side kept, \(streaming ? "at the end through a streamed reply" : "and its top, with the composer grown")" }
@@ -113,9 +95,6 @@ private struct ExpectSideKept: Step {
         if streaming {
             defer { chat.storyStop() }
             let start = scroll.documentView?.frame.height ?? 0
-            // Each delta that lands is looked at: the end pinned for it must not move the side.
-            // At least 60 of them, then on until the reply is past a screen and still followed:
-            // counted in deltas, not seconds (a busy Mac streams the same reply slower).
             func pastAScreen() -> Bool {
                 (scroll.documentView?.frame.height ?? 0) > start + clip.bounds.height
                     && PinchZoomKeepsSide.distanceToEnd(scroll) < PinchZoomKeepsSide.atEnd
@@ -146,9 +125,6 @@ private struct ExpectSideKept: Step {
     }
 }
 
-/// Starts at the followed end, then keeps adding lines while fingers hold a pinch. Nothing
-/// reveals or scrolls a row before beginning: the test retains the normal follow state.
-/// The first page lands in one delta, so a scrollable answer never waits on the paced rate.
 final class PinchZoomWhileStreaming: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static func paragraph(_ n: Int) -> String { "Paragraph \(n). More text arrives while the viewport stays still under the pinch. Following resumes after the gesture, without discarding any streamed words." }
@@ -204,7 +180,6 @@ private struct ExerciseStreamingPinch: Step {
             guard PinchZoom.storySample(in: window, amount: 0, phase: .changed, at: point) else {
                 throw StoryFailure.other("streaming interrupted the pinch")
             }
-            // Each held sample sees one more delta land, however fast the stream runs.
             let seen = count(chat)
             try await story.until("more text to stream in under the pinch") { count(chat) > seen }
             guard let offset = PinchZoom.storyOffset(in: window),
@@ -246,9 +221,6 @@ private struct ExercisePinch: Step {
 
     func run(_ story: StoryContext) async throws {
         try await UnloadStoryline.GlideEnds().run(story)
-        // A glide cut short leaves the native document as tall as it was mid-glide (at 110%, 725
-        // for content SwiftUI lays out in 664) until the view next moves: a reader's scroll up
-        // and back, so the height measured is the content's.
         let resting = try story.activeChat().storyTranscript.scrollView?.documentView?.bounds.height ?? 0
         try await Scroll(.answer(turn: 1), to: .by(-20)).run(story)
         try await Scroll(.answer(turn: 1), to: .bottom).run(story)
@@ -271,8 +243,6 @@ private struct ExercisePinch: Step {
             }
             return point
         }
-        // Identical pacing gives the process's idle cost beside the preview measurement.
-        // These timers belong only to the benchmark; the app schedules no preview frames.
         let clock = ContinuousClock(), idleBegan = clock.now, idleCPU = cpuTime()
         for _ in 0..<120 { try await Task.sleep(for: .milliseconds(8)) }
         let idleCPUMs = (cpuTime() - idleCPU) * 1000
@@ -286,14 +256,12 @@ private struct ExercisePinch: Step {
                   PinchZoom.storyScale() == start else {
                 throw StoryFailure.other("a page preview changed global font size or lost its target")
             }
-            // Test pacing only: production has no frame timer or scheduled preview work.
             try await Task.sleep(for: .milliseconds(8))
         }
         let cpuMs = (cpuTime() - cpu) * 1000
         let wallMs = milliseconds(began.duration(to: clock.now))
         guard let preview = PinchZoom.storyCounts(in: window), preview.commits == before.commits,
               preview.previews - before.previews == 120 else { throw StoryFailure.other("page previews finished early or skipped native magnification") }
-        // Where the last sample left the view: releasing the fingers must not move it.
         let lastSample = scroll.contentView.bounds.origin
         guard PinchZoom.storySample(in: window, amount: 0, phase: .ended, at: point) else {
             throw StoryFailure.other("the pinch did not finish")
@@ -306,7 +274,6 @@ private struct ExercisePinch: Step {
               let committed = PinchZoom.storyPageScale(in: window), committed > pageStart + 0.1,
               PinchZoom.storyScale() == start
         else { throw StoryFailure.other("native magnification was lost or changed the global font size") }
-        // A few more passes: a target held from the pinch's start would land by then.
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
         let released = scroll.contentView.bounds.origin
         guard abs(released.y - lastSample.y) < 1, abs(released.x - lastSample.x) < 1 else {
@@ -331,8 +298,6 @@ private struct ExercisePinch: Step {
         }
         let dx = kept.x - point.x, dy = kept.y - point.y
         let residual = hypot(dx - placement.unavoidableDrift.dx, dy - placement.unavoidableDrift.dy)
-        // Independently constrain the ideal cursor-preserving origin. At document edges,
-        // compare with the nearest legal viewport rather than requiring impossible scroll.
         let ideal = CGRect(origin: placement.desiredOrigin, size: scroll.contentView.bounds.size)
         let feasible = scroll.contentView.constrainBoundsRect(ideal).origin
         let nativeResidual = hypot(placement.actualOrigin.x - feasible.x, placement.actualOrigin.y - feasible.y)
@@ -344,14 +309,12 @@ private struct ExercisePinch: Step {
               PinchZoom.storyPageScale(in: window) == committed, PinchZoom.storyScale() == start,
               PinchZoom.storyCounts(in: window)?.commits == after.commits
         else { throw StoryFailure.other("cancelling a pinch failed to restore its page scale") }
-        // Native scrolling and pointer selection must use the magnified coordinates.
         let scrollBefore = scroll.contentView.bounds.origin
         try await Scroll(.answer(turn: 1), to: .by(80)).run(story)
         guard abs(scroll.contentView.bounds.minY - scrollBefore.y) > 1,
               PinchZoom.storyPageScale(in: window) == committed else {
             throw StoryFailure.other("the magnified page did not scroll independently of its scale")
         }
-        // Well below the top: scrolled, the message's pinned copy covers the first paragraphs.
         try await ClickText(.answer(1, [7], at: PinchZoomGesture.paragraph(8), "optical"), count: 2).run(story)
         try await CopySelection("optical").run(story)
         guard let workspace = story.app.workspace,
@@ -380,7 +343,6 @@ private struct ExercisePinch: Step {
                 abs(activeDocument.bounds.width - layoutSize.width) < 1 &&
                 abs(activeDocument.bounds.height - layoutSize.height) < 1
         }
-        // The middle of the page (the paragraph pinched at first may be scrolled off at a larger text size).
         guard let restored = StoryElement(StoryID.Transcript.answer(entry))?.registeredView?.enclosingScrollView else {
             throw StoryFailure.modelMissing("the restored page")
         }
@@ -395,8 +357,6 @@ private struct ExercisePinch: Step {
         var switchState = ""
         do {
         try await story.until("switching tabs cancels the unfinished pinch") {
-            // Rows can be unregistered while a retained tab hides. Inspect the native
-            // surfaces themselves: leaving this page must reset every mounted scroll view.
             let scales = nativeScales(window.contentView)
             switchState = "native=\(scales), page=\(String(describing: PinchZoom.storyPageScale(in: window))), cancellations=\(PinchZoom.storyCounts(in: window)?.cancellations ?? -1), expected=\(cancelledBeforeSwitch + 1), activeChatMatches=\(story.app.chat === otherChat)"
             return story.app.chat === otherChat && !scales.isEmpty && scales.allSatisfy({ abs($0 - 1) < 0.001 }) &&
@@ -434,9 +394,6 @@ private struct ExercisePinch: Step {
     }
 }
 
-/// A code file and a Markdown file, each in its tab and scrolled down, pinched as the transcript
-/// is: out first (no smaller than ⌘+ / ⌘− set), then in, and let go where the last sample left
-/// the view. The page scrolls on after, at its new size.
 final class FilePreviewPinch: ChatStoryline {
     override class var tags: Set<Tag> { [.files] }
 
@@ -466,8 +423,6 @@ private struct PinchFile: Step {
         guard let view = element.registeredView, let scroll = view.enclosingScrollView,
               let window = scroll.window, let document = scroll.documentView
         else { throw StoryFailure.other("\(name) has no native scroll view") }
-        // A file just opened takes the keys a frame after it shows (the Markdown preview's
-        // responder once it's attached), and a pinch lets go when the keys move. Wait for them.
         try await story.until("\(name) to have the keys") {
             (window.firstResponder as? NSView)?.enclosingScrollView === scroll
         }
@@ -476,14 +431,11 @@ private struct PinchFile: Step {
         defer { _ = PinchZoom.storySample(in: window, amount: 0, phase: .cancelled, at: point) }
         let start = PinchZoom.storyScale()
         let pageStart = PinchZoom.storyPageScale(in: window) ?? 1
-        // The width text lays out in: an unwrapped editor's view widens to the magnified clip,
-        // its container stays as it was.
         let layoutWidth = { (document as? NSTextView)?.textContainer?.size.width ?? document.bounds.width }
         let width = layoutWidth()
         guard PinchZoom.storySample(in: window, amount: 0, phase: .began, at: point) else {
             throw StoryFailure.other("\(name) did not take the pinch")
         }
-        // Paced as a trackpad's samples, with SwiftUI's updates landing in between.
         for _ in 0..<10 {
             _ = PinchZoom.storySample(in: window, amount: -0.05, phase: .changed, at: point)
             try await Task.sleep(for: .milliseconds(8))
@@ -504,7 +456,6 @@ private struct PinchFile: Step {
         }
         try await story.until("the pinch on \(name) to finish") { PinchZoom.storyPlacement(in: window) != nil }
         try await story.idle()
-        // A few more passes: a target held from the pinch's start would land by then.
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
         let released = clip.bounds.origin
         guard abs(released.y - lastSample.y) < 1, abs(released.x - lastSample.x) < 1 else {
@@ -524,8 +475,6 @@ private struct PinchFile: Step {
     }
 }
 
-/// The message pinned at the top keeps its size through a pinch, the page under it growing; let
-/// back down, it's the page's own again.
 final class PinchLeavesStickyMessage: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply(PinchZoomGesture.answer + "\n\n" + PinchZoomGesture.answer)]) }
@@ -543,7 +492,6 @@ final class PinchLeavesStickyMessage: ChatStoryline {
             let id = StoryID.Transcript.pinned(message.id)
             let before = try await story.wait("the message pinned") { story.window.flatMap { StoryElement(id, in: $0)?.frame } }
             guard let window = story.window, let scroll = chat.storyTranscript.scrollView else { throw StoryFailure.modelMissing("the transcript") }
-            // A copy where it was, its size: the one in the page, hidden, goes by the same name.
             func held() -> Bool {
                 return StoryRegistry.entries(id.raw, in: window).contains { entry in
                     entry.frame.map { abs($0.height - before.height) < 1 && abs($0.maxY - before.maxY) < 2 && abs($0.minX - before.minX) < 2 } ?? false
@@ -557,7 +505,6 @@ final class PinchLeavesStickyMessage: ChatStoryline {
                 let scale = PinchZoom.storyPageScale(in: window), scale > 1.2
             else { throw StoryFailure.other("the transcript did not take the pinch") }
             try await story.until("the pinned message its own size, at the top, on a page \(scale)×", timeout: .seconds(3)) { held() }
-            // It stays through a pinch that goes on: there every time it's looked at.
             for _ in 0..<20 {
                 try await Task.sleep(for: .milliseconds(25))
                 guard held() else { throw StoryFailure.other("the pinned message left or grew") }
@@ -569,11 +516,6 @@ final class PinchLeavesStickyMessage: ChatStoryline {
     }
 }
 
-/// Zoomed in at a spot above the chat's end, the composer growing a line at a time (three ⇧↩)
-/// or shrinking again leaves the zoomed view where it was: its scale, and its top-left corner in
-/// the content. The view only gets shorter or taller at the bottom. So too a little above the
-/// end, where the end is followed. Return then sends, and the view goes to the end at once,
-/// keeping its side. Unzoomed at the end, the composer growing keeps the end in view.
 final class PinchZoomNewLineHolds: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let answer = (1...30).map { PinchZoomGesture.paragraph($0) }.joined(separator: "\n\n")
@@ -587,16 +529,11 @@ final class PinchZoomNewLineHolds: ChatStoryline {
             + grow + [ExpectEndHeld()]
     }
 
-    /// The zoomed view as last noted, and how far anything moved it since.
     @MainActor final class Noted: StoryFinishing {
         var origin = CGPoint.zero, scale: CGFloat = 1, height: CGFloat = 0
         var drift: CGFloat = 0
         private var watcher: CFRunLoopObserver?
 
-        /// Where the view is now; from here on, wherever it's drawn counts: it's looked at as
-        /// each pass of the run loop ends, after the pass's layout and before its frame shows.
-        /// (AppKit can move it and back within one call, as SwiftUI resolves its insets for a
-        /// new height: never drawn, so not counted.)
         func note(_ scroll: NSScrollView) {
             let clip = scroll.contentView
             origin = clip.bounds.origin
@@ -625,8 +562,6 @@ final class PinchZoomNewLineHolds: ChatStoryline {
         return document.frame.height - scroll.contentView.bounds.maxY
     }
 
-    /// A pinch on the transcript at `at` (a fraction of the view across and down) by `amount`,
-    /// over a few frames as fingers go.
     @MainActor static func pinch(_ story: StoryContext, _ scroll: NSScrollView, at: CGPoint, amount: CGFloat) async throws {
         guard let window = scroll.window else { throw StoryFailure.modelMissing("the transcript's window") }
         let clip = scroll.contentView
@@ -641,7 +576,6 @@ final class PinchZoomNewLineHolds: ChatStoryline {
         guard PinchZoom.storySample(in: window, amount: 0, phase: .ended, at: point) else { throw StoryFailure.other("the pinch did not end") }
         try await story.until("the pinch to finish") { (PinchZoom.storyCounts(in: window)?.commits ?? 0) > before }
         try await story.idle()
-        // A few more passes: whatever the pinch's end sets off lands by then.
         for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)) }
     }
 
@@ -651,19 +585,15 @@ final class PinchZoomNewLineHolds: ChatStoryline {
     }
 }
 
-/// At the end, a reader's scroll 900 pt up, then a pinch to 1.5× right of centre and above the
-/// middle: the view away from the content's sides and its end, which isn't followed.
 private struct ZoomAboveEnd: Step {
     var label: String { "Pinch to 1.5× at a spot well above the chat's end" }
 
     func run(_ story: StoryContext) async throws {
         let chat = try story.activeChat()
         let scroll = try await story.wait("the transcript's scroll view") { chat.storyTranscript.scrollView }
-        // Past the send's glide (two seconds): it moves the view by SwiftUI's own scroll.
         if let sent = chat.storyTranscript.sentAt {
             try await story.until("the send's glide over", timeout: .seconds(3)) { Date() >= sent + 2.05 }
         }
-        // A reader's scroll to the end first: a scripted turn's glide can stop short of it.
         try await Scroll(.answer(turn: 1), to: .bottom).run(story)
         let atBottom = PinchZoomNewLineHolds.distanceToEnd(scroll)
         try await Scroll(.answer(turn: 1), to: .by(-900)).run(story)
@@ -679,8 +609,6 @@ private struct ZoomAboveEnd: Step {
     }
 }
 
-/// Still zoomed: a reader's scroll to the end and 100 pt back up, a spot where the end is
-/// followed.
 private struct NearEnd: Step {
     var label: String { "Scroll the zoomed view to 100 pt above the end" }
 
@@ -699,8 +627,6 @@ private struct NearEnd: Step {
     }
 }
 
-/// The composer grown (the view shorter) or shrunk (taller): the zoomed view's scale and
-/// top-left corner as noted, and never more than a point from there meanwhile.
 private struct ExpectZoomedViewKept: Step {
     let grown: Bool
     var label: String { "Expect the zoomed view's scale and top-left corner kept with the composer \(grown ? "grown" : "shrunk")" }
@@ -732,7 +658,6 @@ private struct ExpectZoomedViewKept: Step {
     }
 }
 
-/// Return sent the message: the view goes to the end at once, at the zoomed scale and side.
 private struct ExpectSendAtEnd: Step {
     var label: String { "Expect Return to send and take the view to the end" }
     var timeout: Duration? { .seconds(10) }
@@ -751,7 +676,6 @@ private struct ExpectSendAtEnd: Step {
     }
 }
 
-/// A pinch back to the natural size at the bottom of the view, then the view at the end.
 private struct UnzoomAtEnd: Step {
     var label: String { "Pinch back to the natural size at the end" }
 
@@ -766,7 +690,6 @@ private struct UnzoomAtEnd: Step {
     }
 }
 
-/// Unzoomed, the composer grown: the view still at the end.
 private struct ExpectEndHeld: Step {
     var label: String { "Expect the end held with the composer grown" }
 

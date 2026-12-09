@@ -5,9 +5,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// "/" commands from a phone or another Kore: /config and /heapdump reach past the chat and are
-/// refused (and never listed), a Codex chat's "/plan" is the plan switch's rule, and typed model,
-/// effort and fast switches take full control, as their controls do.
 @Suite("slash commands over the link")
 struct SlashLinkTests {
     let modes: [String: ModeLevel] = ["plan": .plan, "default": .manual, "auto": .auto, "full": .danger]
@@ -32,20 +29,16 @@ struct SlashLinkTests {
         }
         #expect(!LinkPolicy.listed("config") && !LinkPolicy.listed("heapdump") && !LinkPolicy.listed("usage"))
         #expect(LinkPolicy.listed("clear") && LinkPolicy.listed("context"))
-        // /clear goes, as on the Mac (the chat starts a fresh transcript).
         #expect(send("/clear", claude()) == .allow)
     }
 
     @Test func aCodexPlanGoesThroughTheLeavingPlanRule() {
         let leaving = LinkPolicy.Verdict.deny(.raiseMode, "Leaving plan raises the mode; do it in Kore.")
-        // On: always a lowering.
         #expect(send("/plan", codex(.danger, planOn: false)) == .allow)
-        // Off out of plan: only where tools still ask, or up to Auto with full control.
         #expect(send("/plan", codex(.auto, planOn: true)) == leaving)
         #expect(send("/plan", codex(.manual, planOn: true)) == .allow)
         #expect(send("/plan", codex(.auto, planOn: true), .full) == .allow)
         #expect(send("/plan", codex(.danger, planOn: true), .full) == leaving)
-        // The same verdict as `chat.setPlan` off.
         for level in [ModeLevel.manual, .auto, .danger] {
             for control in [LinkControlLevel.standard, .full] {
                 let chat = codex(level, planOn: true)
@@ -58,7 +51,6 @@ struct SlashLinkTests {
         #expect(send("/model opus", claude()) == .deny(.deniedControl, "/model changes the chat's settings: that needs a grant with full control."))
         #expect(send("/fast", claude()) != .allow && send("/effort high", codex(.manual, planOn: false)) != .allow)
         #expect(send("/model opus", claude(), .full) == .allow)
-        // Kore takes them itself, so a chat whose CLI doesn't list them takes them too.
         #expect(send("/effort high", codex(.manual, planOn: false), .full) == .allow)
     }
 

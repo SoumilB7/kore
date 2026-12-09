@@ -5,8 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// `fs.work`: a box folder's last work, kept by the box (the Mac only asks): in its home or a
-/// served folder only, never through a link out; none said as ok with no `work`.
 @Suite("kore-host last work", .serialized)
 struct LastWorkBoxTests {
     private struct Rig {
@@ -39,7 +37,6 @@ struct LastWorkBoxTests {
         #expect(result.ok && result.work == seen && asked == [rig.work + "/src"])
         let none = rig.files.work(id: "2", path: rig.work) { _ in nil }
         #expect(none.ok && none.work == nil)
-        // The wire carries it whole.
         let back = try JSONDecoder().decode(FilesResult.self, from: JSONEncoder().encode(result))
         #expect(back.work == seen)
     }

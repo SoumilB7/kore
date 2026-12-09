@@ -8,7 +8,6 @@ import Glibc
 import Musl
 #endif
 
-/// A command's run: its exit status and what it printed (stdout and stderr together).
 package struct HostRan: Sendable, Equatable {
     package var status: Int32
     package var output: String
@@ -19,23 +18,16 @@ package struct HostRan: Sendable, Equatable {
     }
 
     package var ok: Bool { status == 0 }
-    /// The last line it printed: what an error says.
     package var lastLine: String {
         output.split(whereSeparator: \.isNewline).last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
     }
 }
 
-/// Runs a command found on PATH; tests stand one in.
 package typealias HostRunner = @Sendable ([String]) -> HostRan
 
-/// Keeping kore-host running: a systemd user unit (with linger), a LaunchAgent on a Mac, or, with
-/// no service manager, started on demand by `attach`; removing each, and telling systemd the
-/// socket is up (`Type=notify`).
 package enum HostService {
     static let unitName = "kore-host.service"
 
-    /// Where the service looks for the CLIs, before the login shell's PATH is read: their usual
-    /// installs (claude's native installer, npm and bun user prefixes, system packages).
     package static let searchPath = "%h/.local/bin:%h/.npm-global/bin:%h/.bun/bin:/usr/local/bin:/usr/bin:/bin"
 
     package static func unitFile(home: URL) -> URL { home.appendingPathComponent(".config/systemd/user/" + unitName) }
@@ -68,27 +60,18 @@ package enum HostService {
             """
     }
 
-    /// A path as one word of a unit's command line: quoted, with systemd's specifiers (`%`) and
-    /// variables (`$`) taken literally.
     package static func quoted(_ path: String) -> String {
         let escaped = path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "%", with: "%%").replacingOccurrences(of: "$", with: "$$")
         return "\"" + escaped + "\""
     }
 
-    /// How kore-host stays running on this machine.
     package enum Kind: String, Sendable, CaseIterable {
-        /// A systemd user unit (Linux with a user manager).
         case systemd
-        /// A LaunchAgent (macOS).
         case launchd
-        /// No service manager (a container, WSL, a VPS without user sessions): `attach` starts
-        /// `kore-host run` under nohup when no daemon answers, and it stays up after.
         case onDemand = "on-demand"
     }
 
-    /// What this machine has: `KORE_HOST_SERVICE` when set, else launchd on macOS, systemd where a
-    /// user manager answers, otherwise on demand.
     package static func kind(environment: [String: String] = ProcessInfo.processInfo.environment, run: HostRunner = system) -> Kind {
         if let forced = environment["KORE_HOST_SERVICE"].flatMap(Kind.init(rawValue:)) { return forced }
         #if os(macOS)
@@ -98,23 +81,16 @@ package enum HostService {
         #endif
     }
 
-    /// The kind `install-service` chose here last (nil: never installed, or systemd).
     package static func installed(_ paths: HostPaths) -> Kind? {
         (try? String(contentsOf: paths.serviceKind, encoding: .utf8)).flatMap { Kind(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    /// Installs kore-host as `kind` and (re)starts it, which takes a new binary. A service manager
-    /// that refuses falls back to starting on demand. The lines to print.
     package static func install(
         _ kind: Kind, executable: String, home: URL, user: String, paths: HostPaths, run: HostRunner = system
     ) throws -> [String] {
         switch kind {
         case .systemd:
-            // Without linger, the user's systemd stops about 10 s after their last login, and a
-            // unit with it: the daemon would die between Kore's SSH sessions (KoreNet gone the
-            // moment the upgrade's session ends). It runs on its own instead, outliving every
-            // login; after a restart Kore starts it over SSH. Linger turned on later makes it a
-            // service at the next Set up or update.
+            // Without linger, systemd stops the user manager and its units about 10 s after the last login ends.
             if let note = linger(user: user, run: run), note.hasPrefix("linger is off") {
                 if FileManager.default.fileExists(atPath: unitFile(home: home).path) { _ = uninstall(home: home, run: run) }
                 return [Self.lingerOff(user)] + (try onDemand(executable: executable, paths: paths, run: run))
@@ -139,12 +115,6 @@ package enum HostService {
         try HostPaths.privateFile(Data((kind.rawValue + "\n").utf8), to: paths.serviceKind)
     }
 
-    // MARK: systemd
-
-    /// Writes the unit, turns linger on (so the service outlives the last login), enables it and
-    /// (re)starts it, which takes a new binary. The lines to print.
-    /// `restart` false: written, reloaded and enabled only (the daemon's own update, from inside the
-    /// unit: it exits, and `Restart=always` brings it back on the new binary).
     package static func install(executable: String, home: URL, user: String, restart: Bool = true, run: HostRunner = system) throws -> [String] {
         guard run(["systemctl", "--version"]).status != 127 else { throw HostServiceError.noSystemd }
         let file = unitFile(home: home)
@@ -160,13 +130,10 @@ package enum HostService {
         return lines
     }
 
-    /// Linger off and not ours to turn on: what `install-service` says (Set up's card warns).
     static func lingerOff(_ user: String) -> String {
         "linger is off, so kore-host can't start at boot: it runs on its own now, and Kore starts it after a restart (`sudo loginctl enable-linger \(user)` makes it a service)"
     }
 
-    /// Linger on, so the user's services run without a login: nothing when it's on already, one
-    /// line saying how when it can't be turned on.
     static func linger(user: String, run: HostRunner) -> String? {
         let now = run(["loginctl", "show-user", user, "--property=Linger", "--value"])
         if now.ok, now.output.trimmingCharacters(in: .whitespacesAndNewlines) == "yes" { return nil }
@@ -174,19 +141,15 @@ package enum HostService {
         return "linger is off, so kore-host stops when you log out: run `sudo loginctl enable-linger \(user)`"
     }
 
-    // MARK: launchd
-
     static let agentLabel = "dev.kore.kore-host"
 
     static func agentFile(home: URL) -> URL { home.appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist") }
 
-    /// The CLIs' usual folders on a Mac, Homebrew's included.
     static func agentPath(home: String) -> String {
         ["\(home)/.local/bin", "\(home)/.npm-global/bin", "\(home)/.bun/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
             .joined(separator: ":")
     }
 
-    /// The LaunchAgent: `kore-host run` at load, again if it fails, with the CLIs on PATH.
     package static func agent(executable: String, home: URL, log: URL) throws -> Data {
         guard executable.hasPrefix("/"), !executable.contains(where: \.isNewline) else { throw HostServiceError.badPath(executable) }
         let plist: [String: Any] = [
@@ -195,7 +158,7 @@ package enum HostService {
             "RunAtLoad": true,
             "KeepAlive": ["SuccessfulExit": false],
             "ThrottleInterval": 5,
-            // An ssh login without a desktop session runs it too.
+            // The Background session type lets the agent load for an ssh login with no desktop (Aqua) session.
             "LimitLoadToSessionType": ["Aqua", "Background"],
             "EnvironmentVariables": ["PATH": agentPath(home: home.path), "MIMALLOC_PURGE_DELAY": "0"],
             "StandardOutPath": log.path,
@@ -204,14 +167,11 @@ package enum HostService {
         return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     }
 
-    /// The launchd domain to use: the desktop session's when there is one, else the user's own
-    /// (an ssh login without one).
     static func domain(run: HostRunner) -> String {
         let uid = getuid()
         return run(["launchctl", "print", "gui/\(uid)"]).ok ? "gui/\(uid)" : "user/\(uid)"
     }
 
-    /// Writes the agent and loads it afresh (unloading the old one first), which starts it.
     static func installAgent(executable: String, home: URL, paths: HostPaths, run: HostRunner) throws -> [String] {
         let file = agentFile(home: home)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -219,7 +179,6 @@ package enum HostService {
         try agent(executable: executable, home: home, log: paths.state.appendingPathComponent("kore-host.log")).write(to: file, options: .atomic)
         let domain = domain(run: run)
         _ = run(["launchctl", "bootout", "\(domain)/\(agentLabel)"])
-        // bootout finishes in the background: a bootstrap right after can find it still there.
         var loaded = run(["launchctl", "bootstrap", domain, file.path])
         for _ in 0..<10 where !loaded.ok {
             usleep(200_000)
@@ -229,23 +188,17 @@ package enum HostService {
         return ["installed \(file.path)", "kore-host is running (\(executable))"]
     }
 
-    // MARK: On demand
-
-    /// No service manager: remembered, and the daemon started now under nohup.
     static func onDemand(executable: String, paths: HostPaths, run: HostRunner) throws -> [String] {
         try mark(.onDemand, paths)
-        // The marker moves the runtime folder: paths made before it are stale.
         let now = paths.onDemand
         stopOnDemand(now)
         spawn(executable: executable, paths: now, run: run)
         return ["no service manager here: kore-host starts when Kore connects", "kore-host is running (\(executable))"]
     }
 
-    /// `kore-host run` in its own session, detached from this one, its lines in `state/kore-host.log`.
     package static func spawn(executable: String, paths: HostPaths, run: HostRunner = system) {
         try? HostPaths.privateFolder(paths.state)
         let log = paths.state.appendingPathComponent("kore-host.log")
-        // Kept small: started again, a long log starts over.
         if let size = (try? FileManager.default.attributesOfItem(atPath: log.path)[.size] as? Int), size > 1 << 20 {
             try? FileManager.default.removeItem(at: log)
         }
@@ -256,10 +209,7 @@ package enum HostService {
         _ = run(["sh", "-c", script, executable, log.path])
     }
 
-    /// Linux: the daemon's shell started with nothing of this process's open but stdio. Through
-    /// Foundation's `Process` the daemon would inherit the socket by which Foundation hears its
-    /// child end, and the waiting `install-service`, `start` or `attach` would never return
-    /// while the daemon runs. Tests: through `run`.
+    // Via Foundation Process the daemon inherits its child-exit socket, so the spawning command never returns.
     nonisolated(unsafe) package static var spawnsDetached = !KoreLog.isTestProcess
 
     #if os(Linux)
@@ -280,7 +230,6 @@ package enum HostService {
     }
     #endif
 
-    /// Stops the on-demand daemon, when one holds its lock, and waits for it to let go.
     static func stopOnDemand(_ paths: HostPaths) {
         guard HostLock.held(paths.lock), let text = try? String(contentsOf: paths.pid, encoding: .utf8), let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)),
             pid > 1
@@ -289,8 +238,6 @@ package enum HostService {
         for _ in 0..<50 where HostLock.held(paths.lock) { usleep(100_000) }
     }
 
-    /// Starts the daemon as it was installed here: `kore-host start`, and `attach` when nothing
-    /// answers on a machine without systemd. False when it can't be started from here.
     @discardableResult
     package static func start(_ kind: Kind?, executable: String, home: URL, paths: HostPaths, run: HostRunner = system) -> Bool {
         switch kind {
@@ -299,7 +246,6 @@ package enum HostService {
         case .launchd?:
             let domain = domain(run: run)
             let file = agentFile(home: home)
-            // After a restart without a desktop login, nothing loaded it.
             if run(["launchctl", "print", "\(domain)/\(agentLabel)"]).ok == false, FileManager.default.fileExists(atPath: file.path) {
                 _ = run(["launchctl", "bootstrap", domain, file.path])
             }
@@ -312,7 +258,6 @@ package enum HostService {
         }
     }
 
-    /// Waits up to `seconds` for the daemon to hold its lock and its socket to be there.
     package static func waitForDaemon(_ paths: HostPaths, seconds: Double = 5) -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
@@ -322,9 +267,6 @@ package enum HostService {
         return false
     }
 
-    // MARK: Removing
-
-    /// Stops and removes whatever kind was installed. The lines to print.
     package static func uninstall(home: URL, paths: HostPaths, run: HostRunner = system) -> [String] {
         var lines: [String] = []
         let agent = agentFile(home: home)
@@ -344,7 +286,6 @@ package enum HostService {
         return lines
     }
 
-    /// Stops and disables the unit and removes it. The lines to print.
     package static func uninstall(home: URL, run: HostRunner = system) -> [String] {
         let file = unitFile(home: home)
         var lines: [String] = []
@@ -354,14 +295,12 @@ package enum HostService {
         return lines.isEmpty ? ["kore-host wasn't installed as a service"] : lines
     }
 
-    /// `--purge`: the state (chats, grants), the config and the runtime folder.
     package static func purge(_ paths: HostPaths) -> [String] {
         [paths.state, paths.config.deletingLastPathComponent(), paths.runtime].compactMap { folder in
             (try? FileManager.default.removeItem(at: folder)) != nil ? "removed \(folder.path)" : nil
         }
     }
 
-    /// This process's own file, whatever it was started as (`kore-host` from PATH, a relative path).
     package static func executable() -> String {
         #if os(Linux)
         if let path = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/exe") {
@@ -372,13 +311,11 @@ package enum HostService {
         return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
-    /// The user's login name.
     package static func user() -> String {
         if let entry = getpwuid(getuid()), let name = entry.pointee.pw_name { return String(cString: name) }
         return ProcessInfo.processInfo.environment["USER"] ?? "\(getuid())"
     }
 
-    /// Runs `arguments` through `env`: 127 when the command isn't there.
     package static let system: HostRunner = { arguments in
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -393,7 +330,6 @@ package enum HostService {
         return HostRan(status: process.terminationStatus, output: String(decoding: data, as: UTF8.self))
     }
 
-    /// `READY=1` to `$NOTIFY_SOCKET`, when systemd set one: the socket is listening by then.
     package static func notifyReady(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard var path = environment["NOTIFY_SOCKET"], !path.isEmpty else { return }
         let abstract = path.hasPrefix("@")

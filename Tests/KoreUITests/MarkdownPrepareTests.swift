@@ -3,12 +3,9 @@ import Testing
 
 @testable import KoreUI
 
-/// Replies parsed off the main thread ahead of their rows (`MarkdownCache.prepare`) must be the
-/// blocks a row would parse for itself on the main thread: same blocks, same styled text.
 @MainActor
 @Suite("Markdown: replies prepared off the main thread")
 struct MarkdownPrepareTests {
-    /// Every block type (the gallery's reply) and the recorded runs' answers.
     private func replies() throws -> [String] {
         var answers = [DevMarkdownGallery.reply]
         for event in try Recorded.all() {
@@ -31,13 +28,11 @@ struct MarkdownPrepareTests {
             direct.update(text[...])
             #expect(!prepared.blocks.isEmpty || direct.blocks.isEmpty, "\(key) was not prepared")
             #expect(prepared.blocks == direct.blocks, "\(key)")
-            // Shown, it keeps the prepared blocks (the same text at the same zoom).
             prepared.update(text[...])
             #expect(prepared.blocks == direct.blocks, "\(key) after update")
         }
     }
 
-    /// A reply that grew after it was prepared parses again from where it grew.
     @Test func preparedThenGrown() async throws {
         let key = "prepare-grown-\(UUID().uuidString)"
         let first = "One paragraph.\n\n- an item\n- another"

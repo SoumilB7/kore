@@ -5,8 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A fork keeps its "(fork)" name: the name its CLI says as it starts (its original's, carried in
-/// the fork's session) never replaces it, and the CLI is told the fork's. Forks are numbered.
 @MainActor
 @Suite("fork titles")
 struct ForkTitleTests {
@@ -24,10 +22,6 @@ struct ForkTitleTests {
         events.contains { if case .titleChanged(title, true) = $0 { true } else { false } }
     }
 
-    // MARK: What the CLIs say
-
-    /// Claude: a name before this process's first turn ends is only said; after it, or one Kore
-    /// asked for, is a rename. A new process says it again.
     @Test func claudesStartTimeNameIsAnnouncedNotARename() throws {
         let t = ClaudeTranslator(folder: Self.folder, sessionId: "s1")
         let start = try ActiveCommandsTests.claude(t, [Self.titleFrame("Slive")])
@@ -36,14 +30,11 @@ struct ForkTitleTests {
         #expect(Self.renamed(try ActiveCommandsTests.claude(t, [Self.titleFrame("Slive (fork)")]), "Slive (fork)"))
         #expect(t.askedTitles.isEmpty)
         _ = try ActiveCommandsTests.claude(t, [Self.result])
-        // Mid-session, a rename the CLI made (no Kore ask) still renames.
         #expect(Self.renamed(try ActiveCommandsTests.claude(t, [Self.titleFrame("Device")]), "Device"))
         t.launching()
         #expect(Self.announced(try ActiveCommandsTests.claude(t, [Self.titleFrame("Device")]), "Device"))
     }
 
-    /// Codex: the name in a thread's start (a fork's is its original's) is said; a name update
-    /// is a rename.
     @Test func codexsThreadStartNameIsAnnounced() {
         let t = CodexTranslator(folder: Self.folder)
         t.translate(.threadStarted(threadId: "th2", model: nil, raw: .object(["thread": .object(["name": "Slive"])])))
@@ -53,8 +44,6 @@ struct ForkTitleTests {
         #expect(Self.renamed(t.take().events, "Device"))
     }
 
-    /// An announced name is only the name of a chat that has none; it crosses the link as a
-    /// titleChanged an older Mac takes the same way.
     @Test func anAnnouncedNameNeverReplacesOneAndIsCoded() throws {
         let fork = ChatStatus(resume: nil)
         fork.name = "Slive (fork)"
@@ -70,8 +59,6 @@ struct ForkTitleTests {
         let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["type"] as? String == "titleChanged" && json["rename"] == nil)
     }
-
-    // MARK: A chat with a name tells its CLI
 
     @MainActor final class Backend: ChatBackend {
         let events: AsyncStream<ChatEvent>
@@ -111,8 +98,6 @@ struct ForkTitleTests {
         return chat
     }
 
-    /// A fork, Claude's and Codex's: its CLI says its original's name as it starts; the fork
-    /// keeps "(fork)" and its CLI is told so.
     @Test(arguments: ["claude", "codex"])
     func aForkKeepsItsNameAndTellsTheCLI(_ provider: String) async throws {
         let backend = Backend()
@@ -127,13 +112,11 @@ struct ForkTitleTests {
         backend.sink.yield(.titleAnnounced("Slive"))
         await until { !backend.renames.isEmpty }
         #expect(chat.title == "Slive (fork)" && backend.renames == ["Slive (fork)"])
-        // A rename mid-session still renames.
         backend.sink.yield(.titleChanged("Device", rename: true))
         await until { chat.title == "Device" }
         #expect(chat.title == "Device" && backend.renames == ["Slive (fork)"])
     }
 
-    /// A resumed chat whose name is its CLI's: nothing changes, nothing is sent.
     @Test func aResumedChatWithTheCLIsNameIsUnchanged() async throws {
         let backend = Backend()
         let chat = try await chat(
@@ -148,16 +131,12 @@ struct ForkTitleTests {
         #expect(chat.title == "Slive" && backend.renames.isEmpty)
     }
 
-    // MARK: Numbered forks
-
     @Test func forksAreNumberedAmongTheFoldersChats() {
         #expect(Workspace.forkTitle(of: "Slive", taken: ["Slive"]) == "Slive (fork)")
         #expect(Workspace.forkTitle(of: "Slive", taken: ["Slive", "Slive (fork)"]) == "Slive (fork 2)")
         #expect(Workspace.forkTitle(of: "Slive", taken: ["Slive (fork)", "Slive (fork 2)", "Other (fork 3)"]) == "Slive (fork 3)")
-        // A fork of a fork counts from its base title.
         #expect(Workspace.forkTitle(of: "Slive (fork)", taken: ["Slive", "Slive (fork)"]) == "Slive (fork 2)")
         #expect(Workspace.forkTitle(of: "Slive (fork 2)", taken: ["Slive (fork)", "Slive (fork 2)"]) == "Slive (fork 3)")
-        // Titles that only look like one keep their whole text.
         #expect(Workspace.forkTitle(of: "Notes (fork 1)", taken: []) == "Notes (fork 1) (fork)")
         #expect(Workspace.forkTitle(of: "Notes (forked)", taken: []) == "Notes (forked) (fork)")
         #expect(Workspace.forkBase("Slive (fork 12)") == "Slive" && Workspace.forkBase("Slive") == nil)

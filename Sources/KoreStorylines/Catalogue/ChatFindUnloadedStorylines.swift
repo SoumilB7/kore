@@ -3,15 +3,9 @@ import KoreCore
 import KoreUI
 import src
 
-/// ⌘F over what isn't loaded (the owner, 2026-12-04): a long chat holds its newest 15 turns; find
-/// counts the matches in the rest too, typing reads nothing in, and going to one there reads in
-/// only its page as a section above a gap row, the chat's end as it was, never the whole chat.
-/// Done while a reply streams in, then back at the end: the end is followed again and the scroll
-/// log has no `pin-flips` (the 0.3.12 breaker never had to act).
 final class ChatFindUnloaded: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let session = "scripted-find-unloaded"
-    /// The turns with "zebra": three not held (two far up, one right above), one held.
     static let zebras: Set<Int> = [5, 25, 45, 62]
     static let long = (1...60).map { "Line \($0) of a long reply, streaming in while find goes up the chat." }.joined(separator: "\n\n")
 
@@ -42,12 +36,10 @@ final class ChatFindUnloaded: ChatStoryline {
             TypeText("write a long one"),
             Key(.returnKey),
             Expect("the reply streaming") { try $0.activeChat().isRunning },
-            // The one right above what's held: its page goes in on top, no gap.
             Key(.cmdShift("g")),
             Self.expect("match 3, read in above the end with its page only, on screen") {
                 !$0.findHistorySearching && $0.findCount == "3 of 4" && $0.findCurrentShown && !$0.findHasSection && $0.userTurns == 26 && !$0.findFollowsEnd
             },
-            // Further up: that page alone, as the section, the turns between it not loaded.
             Key(.cmdShift("g")),
             Self.expect("match 2: its page as the section over a gap of 10, on screen") {
                 !$0.findHistorySearching && $0.findCount == "2 of 4" && $0.findCurrentShown && $0.findHasSection && $0.findGapTurns == 10 && $0.userTurns == 36
@@ -65,8 +57,6 @@ final class ChatFindUnloaded: ChatStoryline {
             Key(.cmd("g")),
             Self.expect("match 4, at the end") { $0.findCount == "4 of 4" && $0.findCurrentShown },
             Expect("the reply still streaming through all of it") { try $0.activeChat().isRunning },
-            // Back to the end while it still streams, the bar open (Escape here, the composer
-            // having the keys, would stop the reply): followed again.
             ScrollToEnd(),
             Self.expect("the end followed again while the reply streams") { $0.followingEnd },
             Expect("still streaming") { try $0.activeChat().isRunning },
@@ -77,7 +67,6 @@ final class ChatFindUnloaded: ChatStoryline {
         ]
     }
 
-    /// The scroll log's `pin-flips` lines, when one is kept (KORE_SCROLL_LOG).
     @MainActor static func flips() -> String {
         guard let path = ProcessInfo.processInfo.environment["KORE_SCROLL_LOG"], !path.isEmpty else { return "none" }
         StoryTranscript.flushScrollLog()
@@ -95,13 +84,10 @@ final class ChatFindUnloaded: ChatStoryline {
     }
 }
 
-/// Scrolls the transcript to its end as a reader does, from the current match's row.
 private struct ScrollToEnd: Step {
     var label: String { "Scroll down to the transcript's end" }
 
     func run(_ story: StoryContext) async throws {
-        // Down a screen and a half at a time, as a reader's scroll goes (`RailTracks`), until the
-        // end is followed (it moves on as the reply streams in).
         let transcript = try ChatFindUnloaded.transcript(story)
         for _ in 0..<120 {
             transcript.readerScrolled()

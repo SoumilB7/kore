@@ -1,29 +1,15 @@
 import AppKit
 
-/// Real input (phase 12, §4): events posted through the window server, so the real cursor moves
-/// and real keys are pressed. It's the only way to hover, since no synthetic event fires
-/// SwiftUI's `.onHover`, and the only way to press a menu command's real shortcut.
-///
-/// Given only with `--real-input`, after the owner OKs the run in chat; keys need `--real-keys`
-/// as well (posted keystrokes once reached the owner's other apps). Before its first event, the
-/// storyline's window shows a "Real input" banner that counts down 3 seconds, so whoever is at
-/// the machine sees it coming. Posted events go to the frontmost app, so it then brings Kore
-/// forward. When the storyline ends it puts the cursor back and gives the front back to the app
-/// that had it.
-///
-/// A dry run (`--real-input-dry`) does all of that but post: the events it would have posted
-/// are kept in `posted`, and the cursor, which never moved, isn't put back.
+// Window-server-posted events go to the frontmost app; posted keystrokes can reach the user's other apps.
 @MainActor
 package final class RealInput {
     package let keys: Bool
     package let dry: Bool
-    /// Seconds the banner counts down before the first event.
     private let countdown: Int
     private var started = false
     private var cursor: CGPoint?
     private var previous: NSRunningApplication?
     private(set) var banner: NSWindow?
-    /// A dry run's events, in the order they would have been posted.
     private(set) var posted: [CGEvent] = []
 
     package init(keys: Bool, dry: Bool = false, countdown: Int = 3) {
@@ -32,8 +18,6 @@ package final class RealInput {
         self.countdown = countdown
     }
 
-    /// Moves the real pointer onto a point in the window, and leaves it there (a hover lasts
-    /// until the next real event or the end of the storyline).
     func move(to point: CGPoint, in window: NSWindow) async throws {
         try await start(window)
         post(.mouseMoved, at: global(point, in: window))
@@ -62,8 +46,6 @@ package final class RealInput {
         try await settle()
     }
 
-    /// Puts the cursor back, takes the banner down and gives the front back. Safe to call when
-    /// nothing was posted.
     package func finish() {
         guard started else { return }
         started = false
@@ -72,8 +54,6 @@ package final class RealInput {
         banner = nil
         if let previous, previous != NSRunningApplication.current { previous.activate() }
     }
-
-    // MARK: Before the first event
 
     private func start(_ window: NSWindow) async throws {
         if started { return }
@@ -125,10 +105,6 @@ package final class RealInput {
         (banner.contentView?.subviews.first as? NSTextField)?.stringValue = text
     }
 
-    // MARK: Posting
-
-    /// A point in the window, in the window server's global coordinates (top-left origin on the
-    /// main display), worked out the moment before the event.
     private func global(_ point: CGPoint, in window: NSWindow) -> CGPoint {
         let screen = window.convertPoint(toScreen: point)
         let primary = NSScreen.screens.first?.frame.height ?? 0
@@ -146,8 +122,6 @@ package final class RealInput {
         if dry { posted.append(event) } else { event.post(tap: .cghidEventTap) }
     }
 
-    /// A short wait for the window server to deliver what was posted (a real event arrives
-    /// asynchronously, unlike the in-process ones).
     private func settle() async throws {
         try await Task.sleep(for: .milliseconds(120))
     }

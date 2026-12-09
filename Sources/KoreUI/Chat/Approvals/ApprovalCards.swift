@@ -1,16 +1,11 @@
 import src
 import SwiftUI
 
-// MARK: - Approvals
-
 struct PermissionCard: View {
     let approval: Approval
-    /// The sub-agent asking (its mark's index and name); nil for the chat's own agent.
     var asker: (index: Int, name: String)?
     var folder: URL?
-    /// The mode it asks past: its corner marks' colour.
     var corners: Color?
-    /// Kore's old ask list out of the user's Claude settings, where an older Kore put it.
     var settings: (label: String, run: () -> Void)?
     let decide: (Decision) -> Void
 
@@ -35,7 +30,6 @@ struct PermissionCard: View {
                     .foregroundStyle(Theme.secondary)
             }
             if !approval.changes.isEmpty {
-                // An edit shows what it would change.
                 ForEach(approval.changes) { change in
                     DiffView(change: change, folder: folder, style: .well, maxHeight: Size.diffInlineMax)
                 }
@@ -50,13 +44,10 @@ struct PermissionCard: View {
                     .panel(.well)
             }
             AdaptiveButtons {
-                // A call Auto already refused has nothing to deny: its card is dismissed.
                 Button(approval.denyLabel) { decide(.deny) }
                     .buttonStyle(SubtleButtonStyle())
                     .storyID(StoryID.Approval.card(approval.id).part(.deny))
                 if approval.canAlwaysAllow, approval.autoStop {
-                    // The kind of command, one rule in the project's local settings: the tooltip
-                    // shows exactly what it lets run.
                     Button("Always allow") { decide(.allowAlways) }
                         .buttonStyle(SubtleButtonStyle())
                         .tip(approval.alwaysHelp)
@@ -67,18 +58,15 @@ struct PermissionCard: View {
                         .tip(approval.alwaysHelp)
                         .storyID(StoryID.Approval.card(approval.id).part(.always))
                 } else if let note = approval.alwaysAllowNote {
-                    // A box's chat: offered by its CLI, set on the box itself.
                     Button("Always allow") {}
                         .buttonStyle(SubtleButtonStyle())
                         .disabled(true)
                         .tip(note)
                         .storyID(StoryID.Approval.card(approval.id).part(.always))
                 }
-                // A call only the person runs, in Manual (a critical removal), has no Run once.
                 if !(approval.autoStop && approval.allowNote != nil) {
                     Button(approval.autoStop ? "Run once" : "Allow") { decide(.allow) }
                         .buttonStyle(SubtleButtonStyle(prominent: true))
-                        // Held by a setting Kore can't change: dim, saying so.
                         .disabled(approval.allowNote != nil)
                         .tip(approval.allowNote ?? "")
                         .storyID(StoryID.Approval.card(approval.id).part(.allow))
@@ -98,10 +86,8 @@ struct PermissionCard: View {
     }
 }
 
-/// Claude Code's exit-plan prompt.
 struct PlanApprovalCard: View {
     let plan: String
-    /// The approval it answers, for its storyline names.
     var id = ""
     let decide: (Decision) -> Void
 
@@ -140,7 +126,6 @@ struct PlanApprovalCard: View {
     }
 }
 
-/// The Codex CLI's prompt after a plan is proposed in Plan mode.
 struct ImplementPlanCard: View {
     let implement: () -> Void
     let stay: () -> Void
@@ -179,8 +164,5 @@ struct ImplementPlanCard: View {
 }
 
 extension StoryID.Approval {
-    /// Codex's "Implement this plan?" card: `.part(.allow)` is Implement, `.part(.keepplanning)` Stay.
     package static let implementPlan = StoryID(.approval, "implement")
 }
-
-/// Codex extension's Plan indicator: lightbulb + "Plan"; hover shows × to turn it off.

@@ -7,8 +7,6 @@ import UniformTypeIdentifiers
 
 @testable import KoreUI
 
-/// What keeps drawn text and pictures cheap: text colours macOS can store at 2 bytes a pixel,
-/// windows that draw in sRGB, and chips that decode pictures at their own size.
 @MainActor
 @Suite("layer memory")
 struct LayerMemoryTests {
@@ -28,11 +26,6 @@ struct LayerMemoryTests {
         return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
-    // MARK: Text colours
-
-    /// A paragraph's layer holding only greys stays at 2 bytes a pixel; a tint anywhere in it
-    /// (the text, or the inline-code fill made from it) takes it to 8 on a wide-gamut screen.
-    /// (`secondary` and `tertiary` keep the hue: greying them measured no further saving.)
     @Test func proseColoursAreNeutralGreys() throws {
         for (name, color) in [("text", Theme.text), ("inlineCode", Theme.inlineCode)] {
             let c = try components(color)
@@ -40,15 +33,12 @@ struct LayerMemoryTests {
         }
     }
 
-    /// The grey kept the tinted text's luminance: contrast on the window ground is unchanged.
     @Test func greysKeepTheirContrast() throws {
         #expect(try contrast(Theme.text, on: Theme.background) >= 16.0)
         #expect(try contrast(Theme.secondary, on: Theme.background) >= 6.0)
         #expect(try contrast(Theme.tertiary, on: Theme.background) >= 4.7)
         #expect(try contrast(Theme.tertiary, on: Theme.surface) >= 4.3)
     }
-
-    // MARK: Windows
 
     @Test func windowsDrawInSRGB() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered,
@@ -59,8 +49,6 @@ struct LayerMemoryTests {
         WindowColor.prepare(window)
         #expect(window.colorSpace == .sRGB)
     }
-
-    // MARK: Picture chips
 
     private func png(width: Int, height: Int) throws -> Data {
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -89,10 +77,8 @@ struct LayerMemoryTests {
         let (w, h) = try pixels(await attachment.readyThumbnail())
         #expect(max(w, h) <= Thumbnail.maxPixels)
         #expect(w > h)
-        // Opened whole: its picture's size from the header, decoded at the size it's shown.
         #expect(attachment.picture?.pixels == CGSize(width: 2000, height: 1500))
         #expect(try pixels(attachment.picture?.image(side: 2000)) == (2000, 1500))
-        // The same thumbnail each time: made once.
         #expect(attachment.thumbnail === attachment.thumbnail)
     }
 
@@ -101,7 +87,6 @@ struct LayerMemoryTests {
         let (w, h) = try pixels(await attachment.readyThumbnail())
         #expect(max(w, h) <= Thumbnail.maxPixels && h > w)
         #expect(attachment.picture?.pixels == CGSize(width: 1200, height: 1600))
-        // Copy and Save As get the bytes it was sent as, not the chip's.
         #expect(MediaMenu.Target(attachment).data == attachment.imageData)
     }
 

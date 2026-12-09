@@ -1,64 +1,39 @@
 import Foundation
 
-/// What a box is, found over one ssh session that reads only (linked on KoreNet: by the box
-/// itself, `host.job`): its system and CPU, its distribution, which tools it has (and the CLIs'
-/// versions), its service manager, its home and free room, its git identity, and kore-host's
-/// version and facts when it's there. Kept per box (`hosts/<box>/machine.json`), and found again
-/// only on Set up, Update, Set up agents or a check asked for.
 package struct BoxMachine: Codable, Equatable, Sendable {
     package enum System: String, Codable, Sendable { case linux, macOS, other }
 
     package var system = System.other
-    /// `uname -sm` as it said it ("Linux aarch64").
     package var uname = ""
-    /// `uname -m`: x86_64, aarch64, arm64.
     package var arch = ""
-    /// The distribution's own name ("Ubuntu 24.04.1 LTS"), or "macOS 15.2".
     var distro: String?
-    /// os-release's `ID` and `ID_LIKE` (debian, ubuntu, fedora, alpine…).
     var distroID: String?
     var distroLike: String?
-    /// `sw_vers -productVersion` on a Mac.
     package var macOS: String?
-    /// The tools found, by name: their paths.
     package var tools: [String: String] = [:]
-    /// Each CLI's `--version` line, by name.
     package var versions: [String: String] = [:]
-    /// A systemd user manager answers (`systemctl --user`).
     var systemdUser = false
     package var root = false
     package var shell: String?
     package var home: String?
-    /// Free room in the home, in KB.
     package var freeKB: Int?
-    /// `~/.local/bin/kore-host --version`'s line, when it's there and runs.
     package var koreHost: String?
     package var gitName: String?
     package var gitEmail: String?
-    /// The CLIs' setup by name (`kore-host facts`); nil before kore-host is there.
     package var facts: AgentFacts?
-    /// Its host name (`uname -n`): the box's own name, whatever alias reached it.
     package var hostname: String?
 
     package init() {}
 
-    // MARK: Finding it
-
-    /// The tools looked for: what kore-host, sync and the agents' installers use.
     package static let looked = [
         "systemctl", "launchctl", "loginctl", "rsync", "git", "curl", "tar", "unzip", "bash", "node", "npm", "gh", "claude", "codex", "brew",
         "apt-get", "dnf", "yum", "apk", "pacman", "zypper",
     ]
 
-    /// The CLIs whose versions are compared with this Mac's.
     package static let compared = ["claude", "codex", "gh", "git", "node", "rsync"]
 
-    /// Where a box's tools are, wherever its scripts run (a login shell over SSH, or kore-host's
-    /// service, whose PATH is bare).
     package static let path = #"PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/sbin:/sbin"; export PATH"#
 
-    /// The sh script that finds it, run as `sh -s`. `deep` adds the CLIs' versions and kore-host's
-    /// facts (it runs them); without it only `uname`, os-release, `command -v` and the like run.
     package static func script(deep: Bool = true) -> String {
         var lines = [
             "# kore: detect",
@@ -86,7 +61,6 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// What the script printed, read.
     package static func parse(_ output: String) -> BoxMachine? {
         var machine = BoxMachine()
         var sawUname = false
@@ -125,14 +99,10 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         return sawUname ? machine : nil
     }
 
-    // MARK: What it is
-
     package func has(_ tool: String) -> Bool { tools[tool] != nil }
 
-    /// The CPU as people say it: arm64 or x86_64.
     package var cpu: String { ["aarch64", "arm64"].contains(arch) ? "arm64" : arch == "amd64" ? "x86_64" : arch }
 
-    /// The hover card's line: "Linux · arm64 · Ubuntu 24.04.1 LTS", "macOS 15.2 · arm64".
     package var kind: String {
         switch system {
         case .linux: (["Linux", cpu] + (distro.map { [$0] } ?? [])).joined(separator: " · ")
@@ -141,7 +111,6 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         }
     }
 
-    /// The kore-host binary it runs ("linux-x86_64", "macos-arm64"); nil for one Kore has none for.
     package var platform: String? {
         switch (system, cpu) {
         case (.linux, "x86_64"): "linux-x86_64"
@@ -152,7 +121,6 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         }
     }
 
-    /// How kore-host will stay running there.
     package var service: String {
         switch system {
         case .macOS: "launchd"
@@ -161,15 +129,12 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         }
     }
 
-    /// kore-host's version there ("0.2.3"), from its `--version` line.
     package var koreHostVersion: String? {
         koreHost?.split(separator: " ").dropFirst().first.map(String.init)
     }
 
-    /// The oldest macOS kore-host runs on.
     static let oldestMacOS = 15
 
-    /// Why kore-host can't run here, in a line; nil when it can.
     package func unsupported(_ name: String) -> String? {
         switch system {
         case .other: return "\(name) runs \(uname.isEmpty ? "a system" : uname) · Kore runs on Linux and macOS boxes"
@@ -184,10 +149,6 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         }
     }
 
-    // MARK: Tools it lacks
-
-    /// The package manager's install line for `package` (with sudo unless it's root); nil when
-    /// there's none Kore knows.
     package func installCommand(_ package: String) -> String? {
         let sudo = root ? "" : "sudo "
         if system == .macOS {
@@ -204,14 +165,11 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         return nil
     }
 
-    /// Whether `installCommand` runs without asking for a password (Homebrew, or root).
     package func installsWithoutPassword(_ package: String) -> Bool {
         guard let command = installCommand(package) else { return false }
         return !command.hasPrefix("sudo ") && !command.hasPrefix("xcode-select")
     }
 
-    /// A tool the box needs and lacks, in a line ("rsync isn't on mybox · sync needs it"), with
-    /// the command that adds it. Nil when nothing's missing. The most needed first.
     package func missing(_ name: String) -> (line: String, tool: String, command: String?)? {
         for (tool, why) in [("rsync", "sync needs it"), ("git", "the CLIs need it")] where !has(tool) {
             return ("\(tool) isn't on \(name) · \(why)", tool, installCommand(tool))
@@ -219,15 +177,12 @@ package struct BoxMachine: Codable, Equatable, Sendable {
         return nil
     }
 
-    /// The major and minor of a `--version` line ("2.1.322" → "2.1").
-    /// A version line's first dotted number, as numbers ("codex-cli 0.171.0" → [0, 171, 0]).
     package static func versionParts(_ line: String) -> [Int] {
         guard let start = line.firstIndex(where: \.isNumber) else { return [] }
         let digits = line[start...].prefix { $0.isNumber || $0 == "." }
         return digits.split(separator: ".").compactMap { Int($0) }
     }
 
-    /// `line`'s version is older than `other`'s (unknown counts as not older).
     package static func older(_ line: String, than other: String) -> Bool {
         let (a, b) = (versionParts(line), versionParts(other))
         guard !a.isEmpty, !b.isEmpty else { return false }

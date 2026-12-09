@@ -5,9 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Where the time goes opening a resumed Claude chat, stage by stage, on the real replay path.
-/// Runs only with KORE_OPEN_TIMING set to a transcript's path (a long one is the point); prints
-/// one line per stage.
 @MainActor
 @Suite("Open timing")
 struct OpenTimingTests {
@@ -22,7 +19,6 @@ struct OpenTimingTests {
         }
         var report: [String] = []
 
-        // Reading and splitting alone: 1 MB reads, lines found with memchr.
         var lines = 0
         let read = clock.measure {
             let fd = open(file.path, O_RDONLY)
@@ -41,8 +37,6 @@ struct OpenTimingTests {
         }
         report.append("read + split      \(ms(read))  \(lines) lines")
 
-        // The newest page from the end, as ClaudeBackend asks for a long one first; then the
-        // whole file indexed behind it.
         let tailReader = ClaudeTranscript(file: file)
         var latest: ClaudeTranscript.Latest?
         let tail = clock.measure { latest = tailReader.latest() }
@@ -51,8 +45,6 @@ struct OpenTimingTests {
         let confirm = clock.measure { if let latest { corrected = tailReader.confirm(latest).page != nil } }
         report.append("confirm (bg)      \(ms(confirm))  same page: \(!corrected)")
 
-        // The first page as ClaudeBackend asked for it before; a second ask on the same reader is the
-        // page itself (lines read back, parsed) with nothing new to index.
         let reader = ClaudeTranscript(file: file)
         var page = ClaudeHistory.Page(messages: [], earlier: nil)
         let first = clock.measure { page = reader.page() }
@@ -62,7 +54,6 @@ struct OpenTimingTests {
         let boundaries = page.messages.filter(ClaudeHistory.isBoundary).count
         report.append("  compactions     \(boundaries) on the page")
 
-        // Into events, as `ClaudeTranslator.replayed` does.
         var events: [ChatEvent] = []
         var carried: ClaudeTranslator.Carried?
         let start = clock.now
@@ -73,19 +64,16 @@ struct OpenTimingTests {
         let unfinished = (carried?.spawned ?? []).filter { carried?.finished[$0] == nil }.map { (id: $0, background: carried?.background.contains($0) ?? false) }
         report.append("translate         \(ms(translate))  \(events.count) events, \(carried?.spawned.count ?? 0) agents, \(unfinished.count) unfinished")
 
-        // settleUnfinished's file lookups (no agent files here: found nothing).
         let settle = clock.measure {
             _ = ClaudeHistory.subagents(
                 toolUseIds: Set(unfinished.map(\.id)), agentIds: carried?.agentFiles ?? [:], sessionId: "timing", in: folder)
         }
         report.append("settle lookups    \(ms(settle))")
 
-        // Rows: the store's replay (on the main actor in the app).
         let store = TranscriptStore()
         let rows = clock.measure { store.replay(events) }
         report.append("store replay      \(ms(rows))  \(store.sections.count) sections, \(store.sections.reduce(0) { $0 + $1.items.count }) items")
 
-        // KORE_OPEN_TIMING_LOOP=<stage>: that stage again for 20 s, for a profiler to sample.
         if let stage = ProcessInfo.processInfo.environment["KORE_OPEN_TIMING_LOOP"] {
             let until = Date().addingTimeInterval(20)
             while Date() < until {

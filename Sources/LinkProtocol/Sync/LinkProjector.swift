@@ -1,16 +1,10 @@
 import Foundation
 
-/// What the host saw at one tick, as wire values: what changed since the last one, for one client.
 package struct LinkBatch: Sendable {
-    /// Every window, when the host looked at them (nil: not looked at; unchanged).
     package var windows: [LinkWindow]?
-    /// Chats looked at this tick (the dirty ones, or all).
     package var chats: [ChatMeta]
-    /// Every chat's id, when the host looked at them all (nil: none removed).
     package var chatIds: Set<String>?
-    /// Transcripts the client follows.
     package var tx: [TxSlice]
-    /// The Mac's state and the CLIs' models, with full control (nil: not looked at; unchanged).
     package var extras: LinkExtras?
 
     package init(
@@ -24,14 +18,10 @@ package struct LinkBatch: Sendable {
     }
 }
 
-/// One followed transcript's window: its last entries in order, those whose wire value may have
-/// changed, and its turns.
 package struct TxSlice: Sendable {
     package var chatId: String
-    /// Changes when the chat's transcript was replaced as a whole: the client starts it again.
     package var epoch: String
     package var order: [String]
-    /// The entries to compare: every one in `order` when `full`, else those that may have changed.
     package var entries: [LinkEntry]
     package var full: Bool
     package var turns: [LinkTurn]
@@ -48,8 +38,6 @@ package struct TxSlice: Sendable {
     }
 }
 
-/// The last state one client was sent, and the smallest messages that bring it to the next. A
-/// client that falls behind skips ticks; the next diff carries everything in one message.
 package struct LinkProjector: Sendable {
     package private(set) var rev = 0
     private var windows: [LinkWindow]?
@@ -69,13 +57,10 @@ package struct LinkProjector: Sendable {
 
     package init() {}
 
-    /// The client has had a snapshot.
     package var started: Bool { windows != nil }
 
-    /// Whether the client follows this chat's transcript.
     package func follows(_ chatId: String) -> Bool { subs[chatId] != nil }
 
-    /// The messages that take the client from what it has to `batch`.
     package mutating func apply(_ batch: LinkBatch) -> [LinkMessage] {
         var out: [LinkMessage] = []
         if !started {
@@ -118,7 +103,6 @@ package struct LinkProjector: Sendable {
 
     private mutating func apply(_ slice: TxSlice) -> [LinkMessage] {
         guard var sub = subs[slice.chatId], sub.epoch == slice.epoch else {
-            // New, or its transcript was replaced: the whole window again.
             let replaced = subs[slice.chatId] != nil
             guard slice.full else { return [] }
             let byId = Dictionary(slice.entries.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
@@ -136,10 +120,8 @@ package struct LinkProjector: Sendable {
             sub.entries[entry.id] = entry
             upserts.append(entry)
         }
-        // An entry new to the window that this slice didn't carry can't be sent yet.
         let order = slice.order.filter { sub.entries[$0] != nil }
         for id in removed { sub.entries[id] = nil }
-        // Only appends keep the order implied; anything else sends it.
         let survivors = sub.order.filter { kept.contains($0) }
         let implied = survivors + upserts.map(\.id).filter { !sub.order.contains($0) }
         let sendOrder = order != implied
@@ -165,9 +147,7 @@ package struct LinkProjector: Sendable {
         ]
     }
 
-    /// The client stopped following a transcript.
     package mutating func close(_ chatId: String) { subs[chatId] = nil }
 
-    /// Everything the client follows, and where each is at (for a resume).
     package var following: [String: Int] { subs.mapValues(\.txRev) }
 }

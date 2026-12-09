@@ -3,7 +3,6 @@ import KoreLink
 import KoreUI
 import src
 
-/// Brings `role`'s tab to the front and clicks Arsenal's icon in the titlebar: the tiers open.
 struct OpenArsenalTiers: Step {
     let role: String
     var label: String { "\(role)'s tiers, from the titlebar's icon" }
@@ -26,10 +25,6 @@ struct OpenArsenalTiers: Step {
     }
 }
 
-/// The Arsenal button end to end (`z-docs/design/arsenal-button.html`): the tab's right-click and
-/// ⌥⌘K turn it on (the switch too, the first time), the icon in the titlebar shows only while the
-/// chat in front has it, and opens the tiers, Off and Stop agent control; `kore` through the real
-/// binary, last tier, stop all, the switch, and Codex's sandbox. "/" and the tabs have none of it.
 final class ArsenalButton: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -43,8 +38,6 @@ final class ArsenalButton: ChatStoryline {
         return id
     }
 
-    /// Right-clicks `role`'s tab and finds its Arsenal row, worded `title`; `choose`: clicks it, else
-    /// expects it dim and closes the popup.
     private struct TabRow: Step {
         let role: String
         let title: String
@@ -67,7 +60,6 @@ final class ArsenalButton: ChatStoryline {
         }
     }
 
-    /// `role`'s tab in front (as ⌘ and its number would; a click on a chat tab is `OpenArsenalTiers`'s).
     private struct Front: Step {
         let role: String
         var label: String { "\(role)'s tab in front" }
@@ -81,8 +73,6 @@ final class ArsenalButton: ChatStoryline {
         }
     }
 
-    /// `role`'s tab logo in Arsenal's colour (`on`), or in its CLI's own: the logo's `.arsenal` part
-    /// is drawn only while the logo takes the tint (ArsenalLogoTintTests checks the colour).
     private struct LogoTint: Step {
         let role: String
         let on: Bool
@@ -94,7 +84,6 @@ final class ArsenalButton: ChatStoryline {
         }
     }
 
-    /// Presses the open popup's row titled `title`, found by its title.
     private struct PressRow: Step {
         let title: String
         var label: String { "press “\(title)”" }
@@ -118,7 +107,6 @@ final class ArsenalButton: ChatStoryline {
         }
     }
 
-    /// Turns the switch off, as nothing in the window does now: Account has no Arsenal row.
     private func switchOff() -> [any Step] {
         [Do("the switch off, inside Kore") { _ in Arsenal.shared.setAllowed(false) }]
     }
@@ -150,7 +138,6 @@ final class ArsenalButton: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
 
-            // The switch off: no icon, no socket; "/" has no Arsenal.
             noIcon,
             closed("switch off"),
             KoreAs(["ls"], a, "switch off: nothing to reach", status: 5, says: "agent control is off"),
@@ -159,7 +146,6 @@ final class ArsenalButton: ChatStoryline {
             ExpectElement(.id(StoryID.Composer.command("arsenal")), .absent),
             Key(.escape),
         ] + (codex ? [
-            // Codex's default sandbox: the row is dim and says why; nothing turns on, the switch stays off.
             TabRow(role: "a", title: "Arsenal · Codex needs Full access", choose: false),
             key,
             tier("a", nil, "default sandbox"),
@@ -167,7 +153,6 @@ final class ArsenalButton: ChatStoryline {
             closed("default sandbox"),
             Full(role: "a"),
         ] : []) + [
-            // The right-click, with the switch off: the switch on and Read, said once in the chat.
             TabRow(role: "a", title: "Arsenal"),
             Expect("the switch is on") { _ in Arsenal.shared.allowed },
             tier("a", .watch, "right-click"),
@@ -179,7 +164,6 @@ final class ArsenalButton: ChatStoryline {
             KoreAs(["whoami"], a, "whoami names the chat", expect: ["{a}", "· Read"]),
             KoreAs(["ls"], a, "ls lists it", expect: ["{a}"]),
 
-            // The right-click again: off, follows end, the socket closes.
             StartFollower("f", ["log", ".", "-f"], a),
             TabRow(role: "a", title: "Arsenal · Read"),
             tier("a", nil, "right-click again"),
@@ -188,7 +172,6 @@ final class ArsenalButton: ChatStoryline {
             LogoTint(role: "a", on: false),
             KoreAs(["ls"], a, "off: nothing to reach", status: 5, says: "agent control is off"),
 
-            // ⌥⌘K: the chat in front, on and off; the icon's Off turns it off too.
             noIcon,
             key,
             tier("a", .watch, "⌥⌘K"),
@@ -202,21 +185,17 @@ final class ArsenalButton: ChatStoryline {
             tier("a", nil, "Off from the icon"),
             noIcon,
 
-            // Last tier, and the popup: the built tiers by name, nothing else.
             key,
             tier("a", .watch, "back on at its last tier"),
-            // A file in front: no icon; a again: the icon.
         ] + FileTabState.open(Self.note) + [
             noIcon,
             Front(role: "a"),
             icon,
             OpenArsenalTiers(role: "a"),
             Expect("the popup: Off, the tiers, Stop agent control") { _ in
-                // A rule is a row with no title: the names are what's left.
                 let rows = StoryID.Options.rows.map(\.title).filter { !$0.isEmpty }
                 return rows == ["Off", "Read", "Window", "Workspace", "Device", "Stop agent control"]
             },
-            // Device, the top tier: picked, named, kept; then back to Read.
             PressRow(title: "Device"),
             tier("a", .device, "Device from the popup"),
             Expect("kept as Device") { story in try ArsenalMemory.tier(AgentCast.of(story).chat("a")) == .device },
@@ -231,7 +210,6 @@ final class ArsenalButton: ChatStoryline {
             key,
             tier("a", .watch, "on again"),
 
-            // Stop agent control: every chat off, the switch as it was.
             CastChat("b"),
         ] + (codex ? [Full(role: "b")] : []) + [
             key,
@@ -244,7 +222,6 @@ final class ArsenalButton: ChatStoryline {
             closed("stop all from the icon"),
             noIcon,
 
-            // The switch off clears every chat, and the icon goes.
             Front(role: "a"), key, Front(role: "b"), key,
             tier("a", .watch, "on"), tier("b", .watch, "on"),
         ] + switchOff() + [
@@ -252,7 +229,6 @@ final class ArsenalButton: ChatStoryline {
             closed("switch off again"),
             noIcon,
         ] + (codex ? [
-            // Leaving Full access ends it: the sandbox would refuse it anyway.
             TabRow(role: "b", title: "Arsenal"),
             tier("b", .watch, "Full access"),
             Do("b back to the default sandbox") { story in try AgentCast.of(story).chat("b").storySetMode("askForApproval") },

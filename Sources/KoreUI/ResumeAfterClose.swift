@@ -3,18 +3,6 @@ import KoreModel
 import src
 import SwiftUI
 
-/// Resume after a close nobody chose to make mid-work (the owner via Kore-main, 2026-11-24): the
-/// window closing, Kore quitting, crashing, or the Mac restarting. Each saved chat tab notes whether
-/// its chat had live work then (`Chat.hasLiveWork`, the idle rest's rule too: a turn, a card
-/// waiting, sub-agents, background commands, a queued send), and how many sub-agents and commands.
-/// The note is kept current as turns, agents and commands start and end (`Chat.onWorkChanged`,
-/// then the window's debounced save), so a crash leaves it too; a quit keeps it as it was when the
-/// quit began. Reopened, the window offers those chats once, in one central Kore popup over the
-/// dimmed window (`KoreAsk`): a row per chat, what it was doing, ticked; Resume sends each ticked
-/// chat a short note, as if typed. Not now, Esc or a click beside it lets it go for good. A box's
-/// chats run on there, so a box window notes none; a rested chat has no live work, so it's never offered.
-
-/// The chats a reopened window offers to carry on, picked by default.
 package struct ResumeOffer: Equatable {
     package struct Item: Equatable {
         package let tab: UUID
@@ -25,8 +13,6 @@ package struct ResumeOffer: Equatable {
         package var queued = 0
         package var picked = true
 
-        /// What it was doing, as its row says it: "working · 2 sub-agents", "1 command running",
-        /// "waiting on you", "1 queued message".
         package var doing: String {
             if waiting { return "waiting on you" }
             if agents > 0 { return "working · \(agents == 1 ? "1 sub-agent" : "\(agents) sub-agents")" }
@@ -36,7 +22,6 @@ package struct ResumeOffer: Equatable {
             return "working"
         }
 
-        /// The same, shorter, for a narrow window.
         var shortDoing: String {
             if waiting { return "waiting" }
             if agents > 0 || turn { return "working" }
@@ -48,11 +33,9 @@ package struct ResumeOffer: Equatable {
 
     package var items: [Item]
 
-    /// "Resume with sub-agents" while a picked chat had them running.
     var withAgents: Bool { items.contains { $0.picked && $0.agents > 0 } }
     package var picked: Int { items.filter(\.picked).count }
 
-    /// The popup's question.
     package var title: String {
         items.count == 1 ? "Resume the chat that was working?" : "Resume \(items.count) chats that were working?"
     }
@@ -61,11 +44,8 @@ package struct ResumeOffer: Equatable {
 }
 
 extension Workspace {
-    /// Kore is quitting: from the quit's start, what was working is kept as it was then, not as
-    /// the CLIs end (`applicationShouldTerminate`).
     package static var ending = false
 
-    /// The note a resumed chat is sent: the same for Claude and Codex, short (it's in every resumed chat).
     package static func resumeText(agents: Int, commands: Int) -> String {
         var text = "Kore closed while you were working. Continue where you left off."
         if agents > 0 { text += " Your sub-agents were stopped too; start them again where they were." }
@@ -73,8 +53,6 @@ extension Workspace {
         return text
     }
 
-    /// What a chat's tab notes now: its live work (`Chat.hasLiveWork`), else nil.
-    /// A box's chats go on there; a closed chat isn't working.
     func work(of tab: ChatTab) -> SavedWork? {
         if Self.ending {
             if workAtEnd == nil { workAtEnd = Dictionary(tabs.compactMap { tab in liveWork(of: tab).map { (tab.id, $0) } }, uniquingKeysWith: { a, _ in a }) }
@@ -93,7 +71,6 @@ extension Workspace {
                          queued: queued > 0 ? queued : nil)
     }
 
-    /// The restored tabs whose chats were working when the window went, as the saved tabs say.
     static func resumeItems(_ restored: [ChatTab], _ saved: [Saved.Tab]) -> [ResumeOffer.Item] {
         zip(restored, saved).compactMap { tab, saved in
             guard let work = saved.working, saved.session != nil, tab.chat != nil else { return nil }
@@ -102,15 +79,12 @@ extension Workspace {
         }
     }
 
-    /// A chat's turn, agents or commands changed: the note is saved again (a crash keeps it). One
-    /// the cue offers that's going again (the user sent it something) leaves the offer.
     func workChanged(_ tab: ChatTab) {
         guard box == nil, !isClosed, !Self.ending else { return }
         if resumeOffer != nil, tab.chat?.isBusy == true { dropResume(tab.id) }
         save()
     }
 
-    /// The offer kept true to the tabs: a closed one leaves it.
     func keepResumeTrue() {
         guard let offer = resumeOffer else { return }
         let open = Set(tabs.map(\.id))
@@ -124,8 +98,6 @@ extension Workspace {
         resumeOffer = offer.items.isEmpty ? nil : offer
     }
 
-    /// Asks once, in this window, as it first shows (`window`): a row per chat, ticked (one chat
-    /// is just named), All · None, Not now and Resume. Its keys are the popup's while it's up.
     func askResume() async {
         guard !resumeAsked, let offer = resumeOffer, let window else { return }
         resumeAsked = true
@@ -156,15 +128,12 @@ extension Workspace {
         }
     }
 
-    /// When the window last went, as the popup says it: the time today, else the day too.
     static func closedTime(_ date: Date) -> String {
         Calendar.current.isDateInToday(date)
             ? date.formatted(date: .omitted, time: .shortened)
             : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
-    /// Resume: each picked chat is sent its note, as if typed (queued if it's busy); the offer goes.
-    /// Soon after a crash, each chat's CLI waits out the last Kore's as it starts (`LastKore`).
     func resumeWork(_ ticked: Set<UUID>? = nil) {
         guard let offer = resumeOffer else { return }
         resumeOffer = nil
@@ -176,8 +145,6 @@ extension Workspace {
         UILog.event("resume-work", ["chats": String(sent), "offered": String(offer.items.count)])
     }
 
-    /// Not now (Esc, a click beside it): nothing sent, and the offer never comes back (saved
-    /// now, the tabs note nothing working).
     func dismissResume() {
         guard resumeOffer != nil else { return }
         resumeOffer = nil

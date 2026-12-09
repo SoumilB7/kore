@@ -3,12 +3,9 @@ import SwiftUI
 
 enum QuickOpenMode: Equatable {
     case files
-    /// ⌃G, or `:` typed first.
     case line
 }
 
-/// ⌘P (look §6): the folder's files by fuzzy name, the matched characters in the accent;
-/// recently opened files when nothing is typed; `:` turns it into go to line.
 struct QuickOpenView: View {
     let workspace: Workspace
     let mode: QuickOpenMode
@@ -26,7 +23,6 @@ struct QuickOpenView: View {
 
     private var lineMode: Bool { mode == .line || query.value.hasPrefix(":") }
 
-    /// The folder: this Mac's, or (a box window) the box folder, whose files the box finds.
     private var root: String { workspace.box?.folder ?? workspace.filesStore().root }
 
     private var matches: [Match] {
@@ -56,8 +52,6 @@ struct QuickOpenView: View {
                 .focused($focused)
                 .padding(.horizontal, Space.xl)
                 .frame(height: Size.QuickOpen.field)
-                // What the list holds now: a field can keep an older closure than its rows (a file
-                // index that arrives after the last keystroke re-renders the rows only).
                 .onSubmit { submit(lineMode ? [] : matches) }
                 .onExitCommand { close() }
                 .onKeyPress(.downArrow) {
@@ -83,14 +77,12 @@ struct QuickOpenView: View {
         .onAppear {
             if mode == .line { query.value = ":" }
             focused = true
-            // Opened by a key: the first row is lit, whatever is under the pointer.
             PointerGate.keyed()
         }
         .task {
             guard workspace.box == nil else { return }
             index.value = await FileIndex.files(in: URL(fileURLWithPath: root))
         }
-        // A box: its files by name as typed (`fs.search`), ranked here as this Mac's are.
         .task(id: query.value) {
             guard let box = workspace.box, !lineMode else { return }
             let typed = query.value.trimmingCharacters(in: .whitespaces)
@@ -133,7 +125,6 @@ struct QuickOpenView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 0) {
-                            // One highlight: the pointer moves the selection, as in a menu.
                             ForEach(Array(list.enumerated()), id: \.element.id) { offset, match in
                                 Button { open(match) } label: {
                                     QuickOpenRow(path: match.path, positions: match.positions, isSelected: offset == selected.value,
@@ -175,7 +166,6 @@ struct QuickOpenView: View {
         } else {
             workspace.openFile(URL(fileURLWithPath: root + "/" + match.path))
         }
-        // Its editor isn't in the window yet: it takes the caret as it comes up.
         workspace.activeFile?.editor.focus()
     }
 
@@ -207,7 +197,6 @@ private struct QuickOpenRow: View {
         .contentShape(Rectangle())
     }
 
-    /// The UTF-16 span of the path, with matched characters in the accent.
     private func highlighted(from start: Int, to end: Int, base: Color, strong: Bool) -> AttributedString {
         let marked = Set(positions)
         var result = AttributedString()

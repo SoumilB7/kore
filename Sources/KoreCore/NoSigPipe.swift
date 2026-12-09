@@ -4,9 +4,7 @@ import Darwin
 import Foundation
 
 extension FileHandle {
-    /// A write after the reader went (a child that ended, a closed peer) fails with EPIPE instead
-    /// of SIGPIPE ending the whole process. Darwin only: Linux has no per-descriptor switch, and
-    /// kore-host ignores SIGPIPE in main. Kore ignores it at launch too; this is each pipe's own.
+    // Linux has no per-descriptor SIGPIPE switch; kore-host ignores SIGPIPE in main instead.
     @discardableResult
     package func noSigPipe() -> FileHandle {
         #if canImport(Darwin)

@@ -6,7 +6,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** One chat's followed window of entries, kept from `tx.page`, `tx.delta` and `tx.reset`. */
 class Transcript(val chatId: String) {
     private val byId = LinkedHashMap<String, JsonObject>()
     var order: List<String> = emptyList()
@@ -16,7 +15,6 @@ class Transcript(val chatId: String) {
 
     val entries: List<JsonObject> get() = order.mapNotNull { byId[it] }
 
-    /** Applies one message for this chat; true when it changed anything. */
     fun apply(m: JsonObject): Boolean {
         if (m["chatId"]?.jsonPrimitive?.content != chatId) return false
         when (m["t"]?.jsonPrimitive?.content) {

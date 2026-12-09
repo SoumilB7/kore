@@ -5,14 +5,9 @@ import LinkProtocol
 import Tailnet
 import Testing
 
-/// What a box's tailnet means on this Mac (the four setups and a different account): each
-/// report `kore-host upgrade` really prints, read here into the row's one line and action. A Mac
-/// box never gets a Linux line; Kore's own tailnet asks for a sign-in on this Mac, never opened by
-/// itself. No ssh, no tailnet, no wait.
 @MainActor
 @Suite("box tailnet on the mac")
 struct BoxTailnetJoinTests {
-    /// The report a box prints for `seen` on `os`, as the box itself makes it.
     func report(_ seen: HostUpgrade.Tailscale, os: BoxOS, listen: String = "listening 100.64.0.2 port 47470") -> BoxUpgradeReport {
         let root = URL(fileURLWithPath: "/tmp/kj-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -45,7 +40,6 @@ struct BoxTailnetJoinTests {
 
     static let page = "https://login.tailscale.com/a/k0re"
 
-    /// 1 and 3: SSH over Tailscale, Linux or Mac: on, the link moves.
     @Test func runningTailscaleJoinsOnEitherSystem() {
         for os in [BoxOS.linux, .macos] {
             #expect(outcome(.running(node: "nodekey:b", account: "owner@example.com"), os: os) == .link)
@@ -53,7 +47,6 @@ struct BoxTailnetJoinTests {
         }
     }
 
-    /// 2 and 4: no Tailscale there: Kore's own asks for its owner's sign-in here ("Sign in ↗").
     @Test func koresOwnAsksForASignInHere() {
         for os in [BoxOS.linux, .macos] {
             #expect(outcome(.kore(.signIn(Self.page)), os: os) == .signIn(page: Self.page, kore: true))
@@ -65,19 +58,16 @@ struct BoxTailnetJoinTests {
         join.take(BoxNetJoin.outcome(report, name: "mybox", macAccount: nil), report: report)
         #expect(join.line == "Sign in for mybox" && join.fix == .signIn(Self.page) && join.sidecar)
         #expect(join.rows.map(\.title) == ["kore-host 0.2.3", "Kore's tailnet on mybox", "Sign in for mybox"])
-        // A link's `net.node` while it waits (no node key yet) leaves the sign-in as it is.
         join.node(on: true, nodeKey: nil, sidecar: true)
         #expect(join.ending == .signIn && join.fix == .signIn(Self.page))
     }
 
-    /// Without the helper: today's lines on Linux, a Mac's own on a Mac.
     @Test func withoutKoresOwnEachSystemSaysItsOwn() {
         let missing = HostUpgrade.Tailscale.kore(.unavailable(BoxTailnet.noHelper))
         #expect(outcome(missing, os: .linux) == .failed("Install Tailscale on mybox", .copy(BoxNetJoin.installLine)))
         #expect(outcome(missing, os: .macos) == .failed(BoxNetJoin.installMacLine("mybox"), nil))
     }
 
-    /// Installed Tailscale stopped or signed out: Linux keeps its sudo line, a Mac opens Tailscale.
     @Test func installedButOffSaysEachSystemsWay() {
         #expect(outcome(.stopped(.stopped, login: nil), os: .linux) == .tailscaleOff(macOS: false, line: BoxNetJoin.sudoLine))
         #expect(outcome(.notRunning, os: .linux) == .tailscaleOff(macOS: false, line: HostUpgrade.daemonLine))
@@ -92,7 +82,6 @@ struct BoxTailnetJoinTests {
         #expect(join.ending == .needsSudo && join.fix == nil && join.line == "Open Tailscale on mybox and sign in")
     }
 
-    /// No Linux line ever reaches a Mac box, whatever its tailnet says.
     @Test func aMacBoxNeverGetsALinuxLine() {
         let all: [HostUpgrade.Tailscale] = [
             .stopped(.stopped, login: nil), .stopped(.needsLogin, login: Self.page), .stopped(.noState, login: nil), .notRunning, .absent, .denied,
@@ -109,7 +98,6 @@ struct BoxTailnetJoinTests {
         }
     }
 
-    /// D: the box's tailnet signed in as someone other than this Mac: said, with one action.
     @Test func anotherAccountIsSaidWithOneAction() {
         let line = BoxNetJoin.accountLine("mybox")
         #expect(line == "mybox is on a different Tailscale account")
@@ -117,20 +105,17 @@ struct BoxTailnetJoinTests {
         #expect(outcome(.kore(.running(node: "k", account: "else@example.com")), os: .macos) == .failed(line, .relogin))
         #expect(outcome(.running(node: "k", account: "else@example.com"), os: .linux) == .failed(line, .copy(BoxNetJoin.loginLine)))
         #expect(outcome(.running(node: "k", account: "else@example.com"), os: .macos) == .failed(line, nil))
-        // This Mac's own account unknown (its tailnet's users not read): never a guess.
         #expect(outcome(.running(node: "k", account: "else@example.com"), os: .linux, mac: nil) == .link)
         #expect(BoxFix.relogin.title == "Sign in again ↗")
         #expect(BoxUpgradeShell.line(command: "kore-host", grant: "MacBook", want: nil, relogin: true) == "kore-host upgrade --grant 'MacBook' --relogin")
     }
 
-    /// The status a Mac reads names its own account.
     @Test func theTailnetSaysWhoItIsSignedInAs() throws {
         let json = #"{"BackendState":"Running","Self":{"PublicKey":"nodekey:m","TailscaleIPs":["100.64.0.1"],"UserID":5},"User":{"5":{"ID":5,"LoginName":"owner@example.com"},"9":{"ID":9,"LoginName":"x@example.com"}}}"#
         let status = try JSONDecoder().decode(TailnetStatus.self, from: Data(json.utf8))
         #expect(status.login == "owner@example.com")
     }
 
-    /// The row with no run to say it: a Mac box or Kore's own tailnet off gets no sudo line.
     @Test func aRowsOffLineFollowsTheBox() {
         func row(os: String?, tailnet: String?) -> DeviceRow? {
             var entry = NodeDirectory.Entry(device: UUID(), name: "mybox", ssh: "mybox", nodeKey: nil, identityKey: Data([1]), enrolled: true, on: true)
@@ -151,7 +136,6 @@ struct BoxTailnetJoinTests {
         #expect(kore?.upgradeFix == nil && kore.flatMap { DevicesWords.detail($0, now: Date()) } == "Sign in for mybox")
     }
 
-    /// The box says its system and tailnet in `net.node`; the directory keeps them.
     @Test func theDirectoryKeepsTheBoxsSystem() {
         let node = NetNodeWire.Node(device: UUID(), identityKey: Data([1]), name: "mybox", on: true, os: "macos", tailnet: "kore")
         let heard = NodeDirectory.heard(node, before: nil, ssh: "mybox")

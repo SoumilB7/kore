@@ -1,44 +1,27 @@
 import Foundation
 
-/// A failed rsync, scp or ssh to a box, as one plain sentence: what the person can act on (the
-/// box can't be reached, its key changed, rsync isn't there), never the tool's own text, which
-/// goes to hosts.log. rsync's exit codes and ssh's 255 are read with the last thing it said.
 package enum BoxCopyWords {
     package enum Why: Equatable, Sendable {
-        /// The box didn't answer over SSH (timed out, no route, refused, the link closed).
         case unreachable
-        /// Its pipe (KoreNet) couldn't be had, or broke: SSH had no part in it.
         case pipeBroke
-        /// The box refused this Mac's pipe: access taken away.
         case revoked
-        /// Two copies to it run already.
         case busy
-        /// It answered, and didn't take this Mac's SSH key.
         case keyRefused
-        /// Its host key isn't the one this Mac knows.
         case hostKey
-        /// rsync isn't installed there.
         case noRsync
-        /// Nothing moved for the timeout's length.
         case stalled
-        /// A disk filled up.
         case full
-        /// A file couldn't be read or written.
         case permission
-        /// Anything else: rsync's exit code.
         case other(Int32)
     }
 
-    /// As `why`, for a copy over the box's pipe (KoreNet) when `overPipe`: SSH had no part in it.
     package static func why(status: Int32, said: String, overPipe: Bool) -> Why {
         let why = why(status: status, said: said)
         return why == .unreachable && overPipe ? .pipeBroke : why
     }
 
-    /// Why it stopped: what it said first, then its exit code.
     package static func why(status: Int32, said: String) -> Why {
         let text = said.lowercased()
-        // `kore pipe`'s own words (rsync's remote shell on KoreNet).
         if let pipe = text.range(of: "kore pipe: ") {
             let words = text[pipe.upperBound...]
             if words.contains("was revoked") { return .revoked }
@@ -63,7 +46,6 @@ package enum BoxCopyWords {
         return .other(status)
     }
 
-    /// The sentence, about `box` (its name, as Devices shows it).
     package static func line(_ why: Why, box: String) -> String {
         switch why {
         case .unreachable: "\(box) can't be reached over SSH right now"
@@ -82,6 +64,5 @@ package enum BoxCopyWords {
 
     package static func line(status: Int32, said: String, box: String) -> String { line(why(status: status, said: said), box: box) }
 
-    /// It may go again by itself once the box is reachable: the route came back, the link did.
     static func waitsForRoute(_ why: Why) -> Bool { [.unreachable, .stalled, .pipeBroke, .busy].contains(why) }
 }

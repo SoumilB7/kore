@@ -4,22 +4,16 @@ import Testing
 
 @testable import KoreUI
 
-/// ⌘F over a chat's transcript (VS Code's find widget): the texts as rows show them at the
-/// selection's paths; every match of the conversation, folded or above the window; Enter and
-/// ⇧Enter round the matches; the toggles; a bad expression; the current match kept as the
-/// transcript changes; and what hides a match opened on the way to it.
 @MainActor
 @Suite("Transcript find", .serialized)
 struct TranscriptFindTests {
     init() { TranscriptFind.settle = .zero }
 
-    /// Until the search on its way is taken (off the main actor; no clock).
     private func settle(_ find: TranscriptFind) async {
         for _ in 0..<5000 where find.searching { await Task.yield() }
         #expect(!find.searching)
     }
 
-    /// Two turns: an answer, then a command whose output and answer hold "needle".
     private func script() -> Script {
         let script = Script()
         script.send("look at the Apples")
@@ -46,7 +40,6 @@ struct TranscriptFindTests {
         for text in texts { #expect(SelectionCopy.shown(blocks, text.path[...]) == text.text, "\(text.path)") }
         #expect(texts.map(\.text).contains("A paragraph with bold."))
         #expect(texts.contains { $0.path.count == 3 && $0.text == "d" })
-        // Streaming: an open last block isn't shown yet, so it isn't searched.
         let open = FindIndex.texts(FindSource(entry: UUID(), kind: .answer("Done part.\n\nStill comi", done: false), signature: 0))
         #expect(open.map(\.text) == ["Done part."])
     }
@@ -69,8 +62,6 @@ struct TranscriptFindTests {
         #expect(capped.hits.count == 3 && capped.capped)
     }
 
-    /// Every match of the conversation, the folded turn's command output too; Enter and ⇧Enter
-    /// go round; going to the output opens its turn's fold and its box.
     @Test func findsEverythingAndOpensWhatHidesTheMatch() async throws {
         let script = script()
         let find = script.store.find
@@ -80,7 +71,6 @@ struct TranscriptFindTests {
         #expect(find.hits.count == 2 && find.countLabel == "1 of 2", "\(find.countLabel)")
         let command = try #require(script.store.entries.first { $0.toolId == "x" })
         #expect(find.hits[0].entry == command.id && find.hits[0].path == [0])
-        // Going to it (the first) opened its turn's fold and its IN / OUT box.
         guard case .tool(_, true)? = script.store.findRow(command.id)?.row else {
             Issue.record("box not open: \(String(describing: script.store.findRow(command.id)?.row))")
             return
@@ -91,7 +81,6 @@ struct TranscriptFindTests {
         #expect(find.countLabel == "1 of 2")
         find.previous()
         #expect(find.countLabel == "2 of 2")
-        // The current one's row has it as current; the other's as a plain match.
         #expect(find.marks(find.hits[1].entry).current?.range == find.hits[1].range)
         #expect(find.marks(command.id).current == nil && find.marks(command.id).ranges[[0]]?.count == 1)
     }
@@ -102,7 +91,6 @@ struct TranscriptFindTests {
         find.open()
         find.query = "Apples"
         await settle(find)
-        // The message and the answer's two.
         #expect(find.hits.count == 3)
         find.caseSensitive = true
         await settle(find)
@@ -125,7 +113,6 @@ struct TranscriptFindTests {
         #expect(find.countLabel == "" && find.hits.isEmpty)
     }
 
-    /// Closed: no fills, the composer has the keys; opened again: the same query and toggles.
     @Test func closingClearsAndTheBarRemembers() async {
         let script = script()
         let find = script.store.find
@@ -142,15 +129,12 @@ struct TranscriptFindTests {
         find.open()
         await settle(find)
         #expect(find.query == "needle" && find.caseSensitive && find.hits.count == 2)
-        // ⌘F with one line selected takes it; one of many lines doesn't.
         find.open(selected: "found")
         #expect(find.query == "found")
         find.open(selected: "two\nlines")
         #expect(find.query == "found")
     }
 
-    /// A reply streaming in: searched again as it settles, the current match kept, and only the
-    /// changed entry read again.
     @Test func aStreamingReplyIsSearchedAgainKeepingTheCurrentMatch() async {
         let script = script()
         let find = script.store.find
@@ -168,8 +152,6 @@ struct TranscriptFindTests {
         #expect(find.hits.count == 4 && find.currentHit == current, "\(find.countLabel)")
     }
 
-    /// A search on its way when ⌘G goes on (the transcript changed): its answer keeps the match
-    /// gone to, not the one current as it set out.
     @Test func aGoOnWhileASearchRunsStays() async {
         let script = script()
         let find = script.store.find
@@ -183,7 +165,6 @@ struct TranscriptFindTests {
         #expect(find.countLabel == "2 of 2")
     }
 
-    /// A long chat opens on its last turns: a match above them moves the window up to it.
     @Test func aMatchAboveTheWindowMovesTheWindowToIt() async throws {
         let store = TranscriptStore()
         var events: [ChatEvent] = []

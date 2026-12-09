@@ -3,11 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-// The steps every storyline starts from: open the folder, start or resume a chat, wait, check,
-// and keep evidence. Input steps (press, click, keys…) live in Input/; the scripted CLI's steps
-// in CLI/.
-
-/// Opens the storyline's folder in its own window, sized and placed by the runner.
 struct OpenFolder: Step {
     package var label: String { "Open the folder" }
     package var timeout: Duration? { .seconds(15) }
@@ -18,7 +13,6 @@ struct OpenFolder: Step {
         model.openFolder(story.folder)
         let window = try await story.wait("the folder's window") { story.window }
         window.setContentSize(story.windowSize)
-        // Placed on screen only for real input; otherwise the host keeps it off screen.
         if story.flags.realInput, let screen = window.screen ?? NSScreen.main {
             let visible = screen.visibleFrame
             window.setFrameTopLeftPoint(NSPoint(x: visible.minX + 40, y: visible.maxY - 40))
@@ -27,7 +21,6 @@ struct OpenFolder: Step {
     }
 }
 
-/// Starts a chat in the active tab: the variant's provider unless one is named.
 struct StartChat: Step {
     let provider: String?
     package var label: String { "Start a \(provider ?? "variant's") chat" }
@@ -36,7 +29,6 @@ struct StartChat: Step {
     package func run(_ story: StoryContext) async throws {
         guard let workspace = story.app.workspace else { throw StoryFailure.modelMissing("the folder's workspace") }
         let id = provider ?? story.variant?.provider ?? "claude"
-        // A live run's chats talk to its model (`--live haiku`), never the CLI's default.
         var model: String?
         if case .live(let live) = story.flags.cli { model = live }
         guard workspace.start(provider: id, model: model) else { throw StoryFailure.modelMissing("a provider named \(id)") }
@@ -44,7 +36,6 @@ struct StartChat: Step {
     }
 }
 
-/// Opens a recorded session (`--replay`) in the active tab.
 package struct Resume: Step {
     let fixture: String
     package var label: String { "Resume the “\(fixture)” session" }
@@ -63,7 +54,6 @@ package struct Resume: Step {
     }
 }
 
-/// Waits for an event of the active chat, since the storyline began.
 package struct WaitForEvent: Step {
     let what: String
     let matches: @Sendable (ChatEvent) -> Bool
@@ -83,20 +73,17 @@ package struct WaitForEvent: Step {
         }
     }
 
-    /// The chat's past, read back on resume.
     package static let replay = WaitForEvent("the replay", timeout: .seconds(30)) {
         if case .replayed = $0 { true } else { false }
     }
 }
 
-/// Waits until the app settles: no chat event for three run-loop passes.
 struct WaitIdle: Step {
     package var label: String { "Wait until it settles" }
     package init() {}
     package func run(_ story: StoryContext) async throws { try await story.idle() }
 }
 
-/// Something the storyline sets or does directly, not through the interface (a shorter wait).
 package struct Do: Step {
     let what: String
     let action: @MainActor (StoryContext) throws -> Void
@@ -111,11 +98,9 @@ package struct Do: Step {
     package func run(_ story: StoryContext) async throws { try action(story) }
 }
 
-/// Checks the model, waiting up to the step's timeout for it to hold.
 package struct Expect: Step {
     let what: String
     let check: @MainActor (StoryContext) throws -> Bool
-    /// What the model holds instead, for the failure's message.
     let found: (@MainActor (StoryContext) -> String?)?
     package var label: String { "Expect \(what)" }
     package let timeout: Duration?
@@ -139,7 +124,6 @@ package struct Expect: Step {
     }
 }
 
-/// Saves the window as `<name>.png` in the run's output folder.
 package struct Snapshot: Step {
     let name: String
     package var label: String { "Snapshot “\(name)”" }
@@ -151,7 +135,6 @@ package struct Snapshot: Step {
     }
 }
 
-/// Writes the active chat's rows as `<name>.dump` (the `KORE_DUMP` format verify-landing compares).
 package struct DumpRows: Step {
     let name: String
     package var label: String { "Dump the rows to “\(name).dump”" }

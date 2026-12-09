@@ -3,13 +3,6 @@ import Foundation
 import KoreCore
 import KoreUI
 
-/// Every sign-in method (account-popup.html §7): the ⌄ unfolds the CLI's own login in the card
-/// (its labels, order and hints, its groups disclosing in place), and a policy hides what it
-/// refuses, the ⌄ going when one method is left; Esc folds them. A key goes into one masked field in the action row, is sent once and the field
-/// is cleared; typing never closes the popup. Claude's platforms get Kore's forms, which write
-/// Claude's settings (the run's own file) and keep everything else in it; signed in through
-/// one, the card names the platform, and Sign out asks with No, go back covering Sign out's spot.
-/// Esc steps back out of a field or form, and a second Esc closes the popup.
 final class AccountMethods: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -30,8 +23,6 @@ final class AccountMethods: ChatStoryline {
         steps += codex ? codexSteps() : claudeSteps()
         return steps
     }
-
-    // MARK: Pieces
 
     private static let popup = Locator.id(StoryID.Composer.account)
     private static func part(_ part: StoryID.Part) -> Locator { .id(StoryID.Composer.account.part(part)) }
@@ -54,12 +45,10 @@ final class AccountMethods: ChatStoryline {
         Expect(what, found: { $0.app.chat?.storyAccountMenu?.joined(separator: " | ") }) { $0.app.chat?.storyAccountMenu == want }
     }
 
-    /// Unfolds the methods and presses one by its path.
     static func pick(_ path: String) -> [any Step] {
         [Press(part(.method)), Expect("the methods unfolded") { $0.app.chat?.storyAccountMenu != nil }] + press(path)
     }
 
-    /// Presses an unfolded method by its path: its group's row first, which discloses it.
     static func press(_ path: String) -> [any Step] {
         let parts = path.split(separator: "/", maxSplits: 1)
         let group: [any Step] = parts.count == 2 ? [Press(.id(StoryID.Composer.accountMethod(String(parts[0]))))] : []
@@ -75,13 +64,11 @@ final class AccountMethods: ChatStoryline {
         }
     }
 
-    /// A form's picker pressed, its choices unfolded in the card, and one pressed.
     private static func choose(_ picker: String, _ value: String) -> [any Step] {
         let id = StoryID.Composer.accountChoice(picker, value)
         return [Press(picker == "credentials" ? part(.credentials) : field(picker)), WaitForElement(.id(id)), Press(.id(id))]
     }
 
-    /// Claude's user settings as the run's file holds them.
     @MainActor private static var settings: SettingsDocument { (try? SettingsFile.read(ClaudeSettings.userFile())) ?? SettingsDocument() }
     @MainActor private static var env: SettingsDocument { settings.object("env") }
 
@@ -97,12 +84,9 @@ final class AccountMethods: ChatStoryline {
 
     private static let me = ["you@example.com", "Claude Max · Claude.ai"]
 
-    // MARK: Claude Code
-
     private func claudeSteps() -> [any Step] {
         let accounts = Self.accounts
         var steps: [any Step] = Self.open + [Self.lines("the Claude.ai account", Self.me)]
-        // 1 · The ⌄ beside Switch account: the CLI's /login, in its order, with its hints.
         steps += [
             Press(Self.part(.method)),
             Self.menu("every method, the account's checked", Self.claudeMenu),
@@ -112,7 +96,6 @@ final class AccountMethods: ChatStoryline {
                     "Anthropic Console account ▸ · API usage billing", "3rd-party platform ▸",
                 ]
             },
-            // A group discloses its methods in place.
             Press(.id(StoryID.Composer.accountMethod("Anthropic Console account"))),
             WaitForElement(.id(StoryID.Composer.accountMethod("Anthropic Console account/Use an API key…"))),
             FadesEnd(),
@@ -123,8 +106,6 @@ final class AccountMethods: ChatStoryline {
             },
             ExpectElement(.id(StoryID.Composer.accountMethod("Claude account with SSO")), .absent),
         ]
-        // 2 · Policies hide what they refuse; a submenu left with one item comes up a level; one
-        // method left and the ⌄ goes.
         steps += [Self.setPolicy("claude", ["forcedLoginMethod": "console"])] + Self.reopen + [
             Press(Self.part(.method)),
             Self.menu("Console only", [
@@ -155,7 +136,6 @@ final class AccountMethods: ChatStoryline {
             ExpectElement(Self.part(.method), .absent),
             Self.setPolicy("claude", nil),
         ] + Self.reopen
-        // 3 · SSO: the CLI opens the page itself; Kore waits with Copy link and Cancel.
         steps += Self.pick("Claude account with SSO") + [
             Self.lines("waiting for the browser", Self.me + ["Waiting for the browser…"]),
             Self.check("SSO asked for, no page opened by Kore") {
@@ -164,7 +144,6 @@ final class AccountMethods: ChatStoryline {
             Press(Self.part(.cancel)),
             Self.lines("cancelled", Self.me),
         ]
-        // 4 · The Console's recommended sign-in goes to Terminal, and ends when the account changes.
         steps += Self.pick("Anthropic Console account/Sign in with your Console account (recommended)") + [
             Self.lines("finishing in Terminal", Self.me + ["Finish in Terminal…"]),
             Self.caption("what to do there", "Pick Console account, then Sign in with your Console account."),
@@ -172,8 +151,6 @@ final class AccountMethods: ChatStoryline {
             Press(Self.part(.cancel)),
             Self.lines("cancelled", Self.me),
         ]
-        // 5 · Use an API key…: the masked field; typing keeps the popup; the key goes to Kore's
-        // 0600 file (the run's own support folder) and Claude's helper prints it; the field is cleared.
         steps += Self.pick("Anthropic Console account/Use an API key…") + [
             Self.lines("the key field, empty", Self.me + ["API key: "]),
             Self.caption("where the key goes", "Kept in a file only you can read."),
@@ -192,7 +169,6 @@ final class AccountMethods: ChatStoryline {
             },
             Self.check("the settings file is 0600") { Self.mode(ClaudeSettings.userFile()) == 0o600 },
         ]
-        // Signing Kore's key out: its helper and file go, the Claude.ai login underneath shows.
         steps += Self.reopen + [
             Press(Self.part(.signOut)),
             Self.caption("a setting's reach", "Removes it from Claude's settings everywhere."),
@@ -203,8 +179,6 @@ final class AccountMethods: ChatStoryline {
                 Self.settings.text("apiKeyHelper") == nil && !FileManager.default.fileExists(atPath: ClaudeSettings.keyFile.path)
             },
         ]
-        // 6 · Amazon Bedrock, with the run's AWS config: the profiles listed, the region follows
-        // the profile; Save writes Claude's settings and keeps the rest of the file.
         let awsConfig = ProcessInfo.processInfo.environment["AWS_CONFIG_FILE"]
         steps += [
             Self.write("[default]\nregion = us-east-1\n\n[profile dev]\nregion = us-west-2\nsso_session = acme\n", to: awsConfig),
@@ -231,7 +205,6 @@ final class AccountMethods: ChatStoryline {
             WaitForFocus(Self.field("region")),
             FadesEnd(),
             Snapshot("methods-bedrock-form"),
-            // The choices unfold under the picker; Esc folds them, the form staying.
             Press(Self.part(.credentials)),
             WaitForElement(.id(StoryID.Composer.accountChoice("credentials", "accessKey"))),
             FadesEnd(),
@@ -257,8 +230,6 @@ final class AccountMethods: ChatStoryline {
             FadesEnd(),
             Snapshot("methods-bedrock-signed-in"),
         ]
-        // 7 · Sign out of Bedrock: "No, go back" covers Sign out's spot; Yes removes exactly the
-        // keys Bedrock's save wrote.
         steps += [
             Expect("Sign out's frame at rest kept") { story in
                 let rest = story.stash(SignOutFrame.self) { SignOutFrame() }
@@ -286,7 +257,6 @@ final class AccountMethods: ChatStoryline {
             Self.lines("the Claude.ai login underneath", Self.me + ["Signed out of Amazon Bedrock."]),
             Self.check("Bedrock's keys gone, the rest kept") { Self.env.keys == ["FOO"] && Self.settings.string("theme") == "dark" },
         ]
-        // 8 · Google Vertex AI with a key file: its project comes from the file.
         let keyFile = { (story: StoryContext) in story.folder.appendingPathComponent("vertex-sa.json") }
         steps += Self.reopen + [
             Expect("a key file to pick") { story in
@@ -309,7 +279,6 @@ final class AccountMethods: ChatStoryline {
                     && env.string("GOOGLE_APPLICATION_CREDENTIALS") == keyFile(story).path
             },
         ]
-        // 9 · Microsoft Foundry: a pasted URL cut to its resource; no key, Azure sign-in; Return saves.
         steps += Self.reopen + Self.pick("3rd-party platform/Microsoft Foundry…") + [
             WaitForFocus(Self.field("resource")),
             TypeText("https://acme-foundry.services.ai.azure.com/anthropic/"),
@@ -324,7 +293,6 @@ final class AccountMethods: ChatStoryline {
                     && Self.env.string("ANTHROPIC_FOUNDRY_RESOURCE") == "acme-foundry"
             },
         ]
-        // 10 · Esc steps back out of a form, then closes the popup.
         steps += Self.reopen + Self.pick("3rd-party platform/Amazon Bedrock…") + [
             Expect("the form open") { $0.app.chat?.storyAccount.first == "Amazon Bedrock" && $0.app.chat?.storyAccountEditing == true },
             Key(.escape),
@@ -337,13 +305,10 @@ final class AccountMethods: ChatStoryline {
         return steps
     }
 
-    // MARK: Codex
-
     private func codexSteps() -> [any Step] {
         let accounts = Self.accounts
         let me = ["you@example.com", "ChatGPT Pro Lite · ChatGPT"]
         var steps: [any Step] = Self.open + [Self.lines("the ChatGPT account", me)]
-        // 1 · The ⌄: Codex's three, with their hints; Bedrock never listed.
         steps += [
             Press(Self.part(.method)),
             Self.menu("Codex's methods", Self.codexMenu),
@@ -358,8 +323,6 @@ final class AccountMethods: ChatStoryline {
             Snapshot("methods-menu"),
             Key(.escape),
         ]
-        // 2 · forced_login_method = "chatgpt" hides the key; "api" leaves one method, no ⌄, and
-        // Switch account opens the key field.
         steps += [Self.setPolicy("codex", ["forcedLoginMethod": "chatgpt"])] + Self.reopen + [
             Press(Self.part(.method)),
             Self.menu("ChatGPT only", ["✓ Sign in with ChatGPT", "Sign in with Device Code"]),
@@ -372,7 +335,6 @@ final class AccountMethods: ChatStoryline {
             Self.lines("the key field", me + ["API key: "]),
             Self.caption("where the key goes", "Stored by Codex."),
         ]
-        // 3 · A refused key: the field comes back cleared, saying why; the next one lands.
         steps += [
             WaitForFocus(Self.field("key")),
             Expect("the next key refused") { _ in
@@ -398,7 +360,6 @@ final class AccountMethods: ChatStoryline {
             Expect("the field gone and nothing kept") { $0.app.chat?.storyAccountEditing == false },
             Self.setPolicy("codex", nil),
         ]
-        // 4 · Esc steps back out of the field, typing never closing the popup; a second Esc closes.
         steps += Self.reopen + Self.pick("Provide your own API key…") + [
             WaitForFocus(Self.field("key")),
             TypeText("abc"),
@@ -418,12 +379,10 @@ final class AccountMethods: ChatStoryline {
     }
 }
 
-/// Sign out's frame at rest, kept for the question's check.
 private final class SignOutFrame {
     var frame: CGRect?
 }
 
-/// Waits out the row's fade (`Motion.fade`), so a snapshot shows where it ends.
 private struct FadesEnd: Step {
     var label: String { "Wait for the fades to end" }
 

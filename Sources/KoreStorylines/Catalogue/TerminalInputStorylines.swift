@@ -3,17 +3,10 @@ import Foundation
 import KoreCore
 import KoreUI
 
-// Text into a terminal, as the owner met it (0.3.10): a paste or a prepared command reaches the
-// shell once, at its prompt, never echoed raw by a shell still starting; nothing pastes by
-// itself (a program's OSC 52 query reads no clipboard); typing after a paste lands at the
-// cursor; a selection copies; the caret sits where the shell says. On zsh and on bash, with
-// dummy text on the storyline's own pasteboard only.
-
-/// The checks, for one shell.
 class TerminalInput: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     class var shell: String { "/bin/zsh" }
-    /// zsh's line editor brackets a paste (a pasted newline doesn't run it); macOS's bash 3.2 doesn't.
+    // zsh's line editor brackets a paste so a pasted newline doesn't run; macOS's bash 3.2 doesn't.
     class var bracketed: Bool { true }
 
     static func board(_ text: String) -> Do {
@@ -28,7 +21,6 @@ class TerminalInput: ChatStoryline {
         (story.app.workspace?.storyTerminal.text ?? "").components(separatedBy: text).count - 1
     }
 
-    /// The last rows with text, for a failure's report (the screen's blank rows below dropped).
     static func lines(_ story: StoryContext) -> String {
         var rows = story.app.workspace?.storyTerminalLines ?? []
         while rows.last?.isEmpty == true { rows.removeLast() }
@@ -39,7 +31,6 @@ class TerminalInput: ChatStoryline {
         let shell = Self.shell, bracketed = Self.bracketed
         var steps: [any Step] = super.steps() + [
             ClipboardGuard.start,
-            // A paste before the prompt: held until the line editor is up, then shown once.
             Do("A shell that takes a second to start") { try $0.app.workspace?.storyPrepareTerminals(shell: shell, slowStart: 1) },
             Self.board("echo kore-dummy-early"),
             Key(.ctrl("`")),
@@ -54,7 +45,6 @@ class TerminalInput: ChatStoryline {
             Expect("it ran once", found: { TerminalInput.lines($0) }) { story in
                 story.app.workspace?.storyTerminalLines.filter { $0 == "kore-dummy-early" }.count == 1
             },
-            // ⌘V at the prompt: once, at the cursor; typing after it lands after it.
             Self.board("echo ab"),
             Key(.cmd("v")),
             TypeText("c"),
@@ -62,7 +52,6 @@ class TerminalInput: ChatStoryline {
             Expect("pasted once, then the typed key after it", found: { TerminalInput.lines($0) }) { story in
                 story.app.workspace?.storyTerminalLines.contains("abc") == true && Self.count("echo abc", story) == 1
             },
-            // Nothing pastes by itself: a program's OSC 52 query gets no clipboard back.
             Self.board("kore-dummy-secret"),
             TypeText("printf '\\033]52;c;?\\a'; echo osc-asked"), Key(.returnKey),
             Expect("the program ran", found: { TerminalInput.lines($0) }) { $0.app.workspace?.storyTerminalLines.contains("osc-asked") == true },
@@ -74,12 +63,10 @@ class TerminalInput: ChatStoryline {
                     && !text.contains("kore-dummy-secret") && !text.contains("a29yZS1kdW1teS1zZWNyZXQ")
                     && !(story.app.workspace?.storyTerminalLines ?? []).contains { $0.contains("52;c;") && !$0.contains("printf") }
             },
-            // The caret: one cell per key, where the shell put it.
             TypeText("echo "),
             Expect("the caret after the typed text") { $0.app.workspace?.storyTerminalCaret != nil },
             CaretAdvance(by: "abcd"),
             Key(.returnKey),
-            // A selection copies, as shown.
             TypeText("echo kore-copy-me"), Key(.returnKey),
             Expect("its output", found: { TerminalInput.lines($0) }) { $0.app.workspace?.storyTerminalLines.contains("kore-copy-me") == true },
             Do("Select the shell's text") { $0.app.workspace?.storyTerminalSelectAll() },
@@ -90,7 +77,6 @@ class TerminalInput: ChatStoryline {
         ]
         if bracketed {
             steps += [
-                // Bracketed: a pasted newline is text in the line, not a Return.
                 Self.board("echo kore-one\necho kore-two"),
                 Key(.cmd("v")),
                 WaitIdle(),
@@ -111,7 +97,6 @@ final class TerminalInputBash: TerminalInput {
     override class var bracketed: Bool { false }
 }
 
-/// Types `text` and checks the caret moved one cell per character, from where it was.
 private struct CaretAdvance: Step {
     let text: String
     init(by text: String) { self.text = text }
@@ -133,8 +118,6 @@ private struct CaretAdvance: Step {
     }
 }
 
-/// A prepared command opened while another shell is busy: a new shell takes it, at its prompt,
-/// never typed into the busy one, never echoed raw, no partial-line mark above the prompt.
 final class TerminalRunBusy: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .agents] }
     override class var script: CLIScript { EndedCommandHistory.script }
@@ -175,9 +158,6 @@ final class TerminalRunBusy: ChatStoryline {
     }
 }
 
-/// The owner's clipboard is never written or read by these storylines: only its change count is
-/// looked at, before and after. By its name: under a host `NSPasteboard.general` is the host's own
-/// board (GeneralPasteboardGuard), which the terminal's copy writes.
 enum ClipboardGuard {
     @MainActor private static var count: Int?
     private static var owners: NSPasteboard { NSPasteboard(name: .general) }

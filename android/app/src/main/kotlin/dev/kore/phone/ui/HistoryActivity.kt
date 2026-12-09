@@ -18,11 +18,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
-/**
- * A window's history, as the Mac's panel (L7–L9): search, newest first under day headers, ▣
- * for the archived ones. A tap opens the chat in this window (a background tab on a Mac) and
- * here; a long-press offers Open here, Pin, Copy, Rename and Archive. Read a page at a time with `history.list`.
- */
 class HistoryActivity : NodeActivity() {
     private val windowId by lazy { intent.getStringExtra("window") ?: "" }
     private val rows = ArrayList<JsonObject>()
@@ -37,7 +32,6 @@ class HistoryActivity : NodeActivity() {
 
     override fun body(): View {
         archiveButton = barButton(barTitle, "▣", "Archived") { archived = !archived; load(reset = true) }
-        // The search field (spec §6): 44 high, radius 22, l1 with a hair edge, a search icon, Body.
         val search = EditText(this).apply {
             hint = "Search"
             type(Type.Body)
@@ -58,7 +52,6 @@ class HistoryActivity : NodeActivity() {
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-                // Typing settles before a read: the Mac takes two a second.
                 override fun afterTextChanged(s: Editable?) { query = s.toString().trim(); load(reset = true, wait = 400) }
             })
         }
@@ -70,7 +63,6 @@ class HistoryActivity : NodeActivity() {
         return object : ScrollView(this) {
             override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
                 super.onScrollChanged(l, t, oldl, oldt)
-                // The next page as the end comes into view.
                 if (more && reading?.isActive != true && t + height >= content.height - dp(200)) load(reset = false)
             }
         }.apply { addView(content) }
@@ -104,10 +96,6 @@ class HistoryActivity : NodeActivity() {
         }
     }
 
-    /**
-     * Newest first under "Today", "This week" and "Earlier" (spec §6), each a grouped list of rows
-     * 52 high: the CLI's logo, the title, the time. A tap opens it; a long-press holds its menu.
-     */
     private fun draw() {
         list.removeAllViews()
         state.removeAllViews()
@@ -134,7 +122,6 @@ class HistoryActivity : NodeActivity() {
         }
     }
 
-    /** One past chat: its CLI's logo (17), its title (Body), its time (Caption, faint). */
     private fun historyRow(s: JsonObject, time: String): View = LinearLayout(this).apply {
         gravity = android.view.Gravity.CENTER_VERTICAL
         minimumHeight = dp(52)
@@ -181,7 +168,6 @@ class HistoryActivity : NodeActivity() {
         val device = host
         PopMenu(this).show(anchor, listOfNotNull(
             PopMenu.Item("Open here") { open(s) },
-            // This phone's own pin; History keeps its order by date (it reads a page at a time).
             device?.let { d -> PopMenu.Item(kore.pins.word(d, keys)) { kore.pins.set(d, keys, !kore.pins.pinned(d, keys)); draw() } },
             device?.takeIf { copyOffered(link) }?.let { d ->
                 PopMenu.Item("Copy") { copyChat(ChatCopy.Clip(d, macName, windowId, null, id, s.str("provider") ?: "claude", s.str("title")?.ifBlank { null } ?: "Untitled chat")) }

@@ -29,7 +29,6 @@ import dev.kore.phone.kore
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
-/** The sheet and menu colours of the full-control design (Phone/docs/design/full-control.html). */
 object KS {
     val pop = Tone.l1
     val menu = Tone.l2
@@ -44,7 +43,6 @@ object KS {
     val danger = Tone.err
 }
 
-/** A mode's colour by its level: plan, manual, accept edits, auto, full access. */
 fun modeColor(level: Int?): Int = when (level) {
     0 -> KS.plan
     1, null -> K.dim
@@ -53,7 +51,6 @@ fun modeColor(level: Int?): Int = when (level) {
     else -> KS.danger
 }
 
-/** A tab group's colour, as Kore's eight (TabGroupTheme); a hex value is taken as it is. */
 fun groupColor(name: String?): Int = when (name) {
     "grey" -> Tone.groupGrey
     "blue" -> Tone.groupBlue
@@ -67,7 +64,6 @@ fun groupColor(name: String?): Int = when (name) {
 }
 val GROUP_COLORS = listOf("blue", "teal", "green", "sand", "orange", "rose", "violet", "grey")
 
-/** A board section's swatch: Kore's blue shades, or a neutral grey. */
 fun swatchColor(name: String?): Int? = when (name) {
     "b200" -> Tone.b200
     "b300" -> Tone.accent
@@ -78,7 +74,6 @@ fun swatchColor(name: String?): Int? = when (name) {
 }
 val SWATCHES = listOf("b200", "b300", "b400", "b600", "neutral")
 
-/** The sheet's ground: rounded top, a hairline, and the two accent corner marks. */
 private class SheetGround(private val density: Float, var corner: Int) : Drawable() {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Tone.l1 }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Tone.hair2; style = Paint.Style.STROKE; strokeWidth = density }
@@ -94,7 +89,6 @@ private class SheetGround(private val density: Float, var corner: Int) : Drawabl
         c.drawLine(b.left + r, b.top + line.strokeWidth / 2, b.right - r, b.top + line.strokeWidth / 2, line)
         mark.color = corner
         val h = mark.strokeWidth / 2
-        // Each mark is 24 dp of the corner's arc, centred on it (spec §5), as the Mac's corner marks.
         val sweep = Math.toDegrees(24.0 / Radius.sheet).toFloat()
         c.drawArc(RectF(b.left + h, b.top + h, b.left + 2 * r, b.top + 2 * r), 225f - sweep / 2, sweep, false, mark)
         c.drawArc(RectF(b.right - 2 * r, b.top + h, b.right - h, b.top + 2 * r), 315f - sweep / 2, sweep, false, mark)
@@ -104,11 +98,6 @@ private class SheetGround(private val density: Float, var corner: Int) : Drawabl
     @Deprecated("Drawable API") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/**
- * Kore's one sheet: from the bottom, accent corners (mode-coloured where the mode governs), a
- * grab bar, rows with one fact on the right, and at most one quiet line for what just happened.
- * Its content is a builder, run again by [refresh] when the Mac's state changes under it.
- */
 class Sheet(private val a: Activity, corner: Int = K.accent) {
     private val dialog = Dialog(a).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
     private val ground = SheetGround(a.resources.displayMetrics.density, corner)
@@ -135,7 +124,6 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
             addView(scroll)
             addView(note)
         }
-        // One 560 column on a wide screen or in landscape (spec §7), at the foot.
         dialog.setContentView(MaxWidth(a, a.dp(Space.column)).apply { addView(root) })
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -157,14 +145,12 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
     fun show(build: Sheet.() -> Unit): Sheet {
         builder = build
         refresh()
-        // A builder that dismissed (its state was gone) leaves nothing to show: never an empty sheet.
         if (!dismissed && !a.isFinishing) dialog.show()
         return this
     }
 
     private var dismissed = false
 
-    /** Draws the content again (the Mac's state changed under it). */
     fun refresh() {
         body.removeAllViews()
         lastWasItem = false
@@ -174,7 +160,6 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
     fun dismiss() { dismissed = true; runCatching { dialog.dismiss() } }
     fun onDismiss(go: () -> Unit) = dialog.setOnDismissListener { go() }
 
-    /** The one quiet line: a refusal or what just happened. Empty hides it. */
     fun say(text: String) {
         note.text = text
         note.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
@@ -191,14 +176,9 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
         if (sub != null) add(a.label(sub).apply { type(Type.Callout); setTextColor(Tone.dim); setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(6)) })
     }
 
-    /** A section label (spec §2): sentence case, Label, dim; never uppercase and tracked. */
     fun section(text: String) =
         add(a.label(text).apply { type(Type.Label); setTextColor(Tone.dim); setPadding(a.dp(4), a.dp(16), a.dp(4), a.dp(6)) })
 
-    /**
-     * A row: an optional glyph or coloured dot, the title, and on the right one fact, a ✓ or ›.
-     * Disabled rows stay visible, faint, and don't take a tap.
-     */
     fun item(
         title: CharSequence, glyph: CharSequence? = null, detail: CharSequence? = null, chevron: Boolean = false,
         danger: Boolean = false, checked: Boolean = false, enabled: Boolean = true, dot: Int? = null,
@@ -237,17 +217,10 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
         return row
     }
 
-    /**
-     * Equal segments in one outlined bar (effort, the auto-compact point, Arsenal). [off]: shown
-     * struck and faint, no tap (a level the model doesn't offer); [marked]: the fingerprint glyph
-     * beside it (a raise).
-     */
     fun segmented(
         options: List<Pair<String, String>>, selected: String?, enabled: Boolean = true, off: Set<String> = emptySet(),
         marked: Set<String> = emptySet(), onPick: (String) -> Unit,
     ) {
-        // Spec §5: a bg well (radius 12, padding 3, a hair edge); segments 34 high, radius 9, Label;
-        // the chosen one lifted on l3.
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             background = a.shape(Tone.bg, 12, Tone.hair)
@@ -284,12 +257,10 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
         })
     }
 
-    /** Small outlined chips under a row (a model family's versions). */
     fun chips(options: List<Pair<String, String>>, selected: String?, enabled: Boolean = true, onPick: (String) -> Unit) {
         val line = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; setPadding(a.dp(22), 0, 0, a.dp(8)) }
         for ((key, label) in options) {
             val on = key == selected
-            // Spec §5 version chip: 30 high, radius 15, l2 + dim at rest, accentFill + b200 chosen.
             line.addView(a.label(label).apply {
                 type(Type.Label)
                 setTextColor(if (on) Tone.b200 else Tone.dim)
@@ -307,10 +278,6 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
         body.addView(android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = false; addView(line) })
     }
 
-    /**
-     * A model family's row (the picker, take 1): its name, then its versions as chips that wrap,
-     * the chat's own lit. One tap on a chip picks it; a family of one is its name, a tap away.
-     */
     fun family(name: String, versions: List<Pair<String, String>>, selected: String?, enabled: Boolean = true, onPick: (String) -> Unit) {
         val row = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -346,7 +313,6 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
         add(row, item = true)
     }
 
-    /** A row with a switch on the right. */
     fun toggle(title: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
         val track = a.switchTrack(on)
         val row = LinearLayout(a).apply {
@@ -364,7 +330,6 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
         add(row, item = true)
     }
 
-    /** One text field, no learning from what's typed. */
     fun field(hint: String, text: String = "", lines: Int = 1): EditText {
         val f = EditText(a).apply {
             this.hint = hint
@@ -375,7 +340,6 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
             setSelection(this.text.length)
             background = a.rounded(KS.field, 10, K.line)
             setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10))
-            // Titles, names, compact notes: never a secret, so voice typing and suggestions stay on.
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
                 (if (lines > 1) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0)
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
@@ -388,10 +352,8 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
         return f
     }
 
-    /** Cancel and the one action, side by side. */
     fun buttons(primary: String, danger: Boolean = false, cancel: String = "Cancel", onPrimary: () -> Unit) {
         val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
-        // Spec §5 buttons: Cancel is secondary; the primary is accent, or destructive when it destroys something.
         row.addView(a.button(cancel, Btn.Secondary) { dismiss() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = a.dp(8) })
         row.addView(a.button(primary, if (danger) Btn.Destructive else Btn.Primary) { onPrimary() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         add(row, lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -402,10 +364,6 @@ class Sheet(private val a: Activity, corner: Int = K.accent) {
     fun custom(v: View) = add(v)
 }
 
-/**
- * A long-press menu: a small card by the pressed row, the row held while it shows. An item with
- * [Item.sub] opens its list in place, with the parent's name to go back.
- */
 class PopMenu(private val a: Activity) {
     class Item(
         val title: String, val detail: String? = null, val danger: Boolean = false, val enabled: Boolean = true,
@@ -414,7 +372,6 @@ class PopMenu(private val a: Activity) {
     )
 
     private val list = a.column().apply { val p = a.dp(6); setPadding(p, p, p, p) }
-    // Spec §5 pop menu: l2, radius 16, padding 6, a hair2 edge; rows 46 high, radius 11.
     private val popup = PopupWindow(ScrollView(a).apply {
         addView(list)
         background = a.shape(Tone.l2, Radius.menu, Tone.hair2)
@@ -428,10 +385,8 @@ class PopMenu(private val a: Activity) {
     fun show(anchor: View, items: List<Item>) {
         fill(items, null)
         val oldBg = anchor.foreground
-        // The held item gets a 2 dp accent ring at 50 %.
         anchor.foreground = a.shape(0, 12, null).apply { setStroke(a.dp(2), Tone.held) }
         popup.setOnDismissListener { anchor.foreground = oldBg }
-        // Just below the row, so the menu never covers the text it acts on.
         popup.showAsDropDown(anchor, a.dp(56), a.dp(4))
     }
 
@@ -471,14 +426,11 @@ class PopMenu(private val a: Activity) {
     }
 }
 
-/** One quiet line at the bottom of a screen, for a moment: a refusal or what just happened. */
 object Quiet {
-    /** One line for [holdMs] (a toast's 3.5 s; longer for work under way, until the next line replaces it). */
     fun say(a: Activity, text: String, holdMs: Long = 3500) {
         val root = a.findViewById<FrameLayout>(android.R.id.content) ?: return
         val old = root.findViewWithTag<View>("kore.quiet")
         if (old != null) root.removeView(old)
-        // Spec §5 toast: l3, radius 20, padding 10 × 16, Callout; 110 above the bottom, centred, 3.5 s.
         val v = a.label(text).apply {
             tag = "kore.quiet"
             type(Type.Callout)
@@ -495,19 +447,12 @@ object Quiet {
     }
 }
 
-/**
- * A refused command in one short line: the device's own words when it gave them (a Mac's and a
- * box's refusals are written for people), else a line for its code.
- */
 fun refusalWords(code: String?, message: String? = null): String = deviceWords(message) ?: codeWords(code)
 
-/** A refusal's own words, trimmed; none for blanks or an older Mac's or box's terse ones. */
 fun deviceWords(message: String?): String? = message?.trim()?.takeIf { it.isNotEmpty() && it !in TERSE_WORDS }
 
-/** What a Mac or box before 0.3.5 said of a command it didn't know: its code reads better. */
 private val TERSE_WORDS = setOf("Not taken here.", "Unknown command.", "Unknown call.")
 
-/** A refusal's code as one line, for one that came without words. */
 fun codeWords(code: String?): String = when {
     code == null -> "That wasn't done."
     code == "denied.control" || code == "denied.command" -> "Only on the Mac or box itself, not from the phone."
@@ -527,10 +472,6 @@ fun codeWords(code: String?): String = when {
     else -> "Not done ($code)."
 }
 
-/**
- * Runs one act-tier command and answers on the UI thread: [ok] with the result, a refusal as one
- * quiet line through [say]. `confirm.close` asks [ask] first and sends [forced] on yes.
- */
 fun Activity.act(
     cmd: JsonObject, say: (String) -> Unit = { Quiet.say(this, it) }, forced: JsonObject? = null, ask: String? = null,
     ok: (JsonObject) -> Unit = {},
@@ -548,7 +489,6 @@ fun Activity.act(
     }
 }
 
-/** The close question: work would stop. */
 fun Activity.confirmClose(line: String, go: () -> Unit) {
     lateinit var s: Sheet
     s = Sheet(this, K.err).show {
@@ -557,15 +497,12 @@ fun Activity.confirmClose(line: String, go: () -> Unit) {
     }
 }
 
-/** Whether the device offers link 1.2's control surface: caps say so, or the state carries it. */
 fun NodeClient?.hasControl(snapshot: JsonObject?): Boolean {
     val caps = this?.welcome?.value?.strs("caps").orEmpty()
     return "control" in caps || snapshot?.containsKey("mac") == true || snapshot?.objs("chats")?.any { it.containsKey("controls") } == true
 }
 
-/** Adds a glyph button at the end of a [NodeActivity]'s top bar. */
 fun Activity.barButton(bar: View, glyph: String, description: String, go: (View) -> Unit): View {
-    // The bar's glyphs as the icon set (spec §4: 22 in a 48 round target); another glyph stays text.
     val icon = when (glyph) {
         "＋" -> dev.kore.phone.R.drawable.i_plus
         "⋮" -> dev.kore.phone.R.drawable.i_more
@@ -576,8 +513,6 @@ fun Activity.barButton(bar: View, glyph: String, description: String, go: (View)
     b.setOnClickListener { go(it) }
     b.pressFill(null, Tone.l2, 24)
     if (glyph == "⋮") b.tag = MORE
-    // The bar's row: the title sits in a column (its state line goes under it), so the button
-    // goes on the first horizontal row above it, at the end, never under the title; ⋮ stays last.
     var row = bar.parent
     while (row is LinearLayout && row.tag != BAR_ROW) row = row.parent
     val bar = row as LinearLayout
@@ -587,10 +522,8 @@ fun Activity.barButton(bar: View, glyph: String, description: String, go: (View)
 }
 
 private const val MORE = "bar.more"
-/** The bar's own row (`NodeActivity`), where its buttons go. */
 const val BAR_ROW = "bar.row"
 
-/** One of the bar's icons: 22 dp in a 48 dp round target, `dim` at rest. */
 fun Activity.barIcon(icon: Int, description: String): android.widget.ImageView = android.widget.ImageView(this).apply {
     setImageResource(icon)
     imageTintList = android.content.res.ColorStateList.valueOf(Tone.dim)
@@ -600,7 +533,6 @@ fun Activity.barIcon(icon: Int, description: String): android.widget.ImageView =
     contentDescription = description
 }
 
-/** Children left to right, wrapping to the next line when the row is full (a family's version chips). */
 class Flow(context: android.content.Context, private val gap: Int) : ViewGroup(context) {
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
         val width = MeasureSpec.getSize(widthSpec)
@@ -634,10 +566,6 @@ class Flow(context: android.content.Context, private val gap: Int) : ViewGroup(c
     }
 }
 
-/**
- * The icon set for a row's glyph or a menu row's title (spec §4): the old text glyphs and the
- * long-press menu's words map to their vector; anything else keeps its text.
- */
 fun iconFor(glyphOrTitle: String): Int? = when (glyphOrTitle.trim()) {
     "✎", "Rename…", "Rename" -> dev.kore.phone.R.drawable.i_pencil
     "◔", "↓", "⤓", "Compact now", "Compact", "Auto-compact" -> dev.kore.phone.R.drawable.i_compact

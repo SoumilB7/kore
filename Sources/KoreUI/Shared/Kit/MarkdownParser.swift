@@ -1,8 +1,6 @@
 import Foundation
 import SwiftUI
 
-/// One block of a markdown reply. Inline text is parsed into styled `AttributedString`s once, here,
-/// so a render only lays them out.
 package struct MarkdownBlock: Identifiable, Equatable, Sendable {
     package enum Kind: Equatable, Sendable {
         case heading(level: Int, text: AttributedString)
@@ -14,17 +12,13 @@ package struct MarkdownBlock: Identifiable, Equatable, Sendable {
         case rule
     }
 
-    /// Top level: the UTF-8 offset of the block's first line in the reply (stable while the reply
-    /// grows). Nested: its line number inside the parent.
     package let id: Int
     package let kind: Kind
-    /// A code fence somewhere inside isn't closed yet.
     package let isOpen: Bool
 }
 
 package struct MarkdownList: Equatable, Sendable {
     package struct Item: Equatable, Sendable {
-        /// nil: not a task item; otherwise whether it's checked.
         package let task: Bool?
         package let blocks: [MarkdownBlock]
     }
@@ -39,13 +33,10 @@ package struct MarkdownTable: Equatable, Sendable {
     package let rows: [[AttributedString]]
 }
 
-/// A reply's parsed blocks, kept between renders. When the text grows by appending (a streaming
-/// reply), only the last block is parsed again: every earlier block is already final.
 @MainActor
 final class MarkdownDocument {
     private(set) var blocks: [MarkdownBlock] = []
     private var source: Substring = ""
-    /// Inline code carries a zoomed font, so a zoom change parses again.
     private var scale: CGFloat = 0
 
     func update(_ text: Substring) {
@@ -66,14 +57,12 @@ final class MarkdownDocument {
         }
     }
 
-    /// Blocks parsed ahead for `text` at `zoom` (`MarkdownCache.prepare`).
     func adopt(_ ready: MarkdownCache.Ready) {
         blocks = ready.blocks
         source = ready.text[...]
         scale = ready.zoom
     }
 
-    /// A byte comparison of the shared prefix (no per-character work on a long reply).
     private static func startsWith(_ text: Substring, _ prefix: Substring) -> Bool {
         let count = prefix.utf8.count
         if count == 0 { return true }
@@ -85,17 +74,12 @@ final class MarkdownDocument {
     }
 }
 
-/// Block markdown as Claude and Codex write it (CommonMark blocks plus GFM tables and task lists),
-/// line by line, with no regular expressions. Inline syntax goes through Foundation's parser one
-/// block at a time. It touches nothing shared, so replies can be parsed off the main thread.
 package enum MarkdownParser {
     struct Line {
         let text: Substring
         let offset: Int
     }
 
-    /// What the Claude Code extension shows while a reply streams (`settledBlocks`): the text up to
-    /// its last blank line, trailing whitespace trimmed. Scans back from the end only.
     static func settled(_ text: String) -> Substring {
         let utf8 = text.utf8
         var i = utf8.endIndex
@@ -117,7 +101,6 @@ package enum MarkdownParser {
         return text[text.startIndex..<text.startIndex]
     }
 
-    /// `zoom`: the text zoom the styles are for (inline code's font follows it).
     package static func parse(_ text: Substring, base: Int, zoom: CGFloat) -> [MarkdownBlock] {
         var lines: [Line] = []
         var offset = base
@@ -129,8 +112,6 @@ package enum MarkdownParser {
         }
         return parse(lines[...], TextStyle.code(zoom: zoom))
     }
-
-    // MARK: - Blocks
 
     private static func parse(_ lines: ArraySlice<Line>, _ code: Font) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
@@ -178,7 +159,7 @@ package enum MarkdownParser {
                     if isQuote(t) {
                         inner.append(unquote(t))
                     } else if !isBlank(t), let last = inner.last, !isBlank(last), !startsBlock(lines, i) {
-                        inner.append(t)  // a lazy continuation of the quoted paragraph
+                        inner.append(t)
                     } else {
                         break
                     }
@@ -236,7 +217,6 @@ package enum MarkdownParser {
             while i < end {
                 let t = lines[i].text
                 if isBlank(t) {
-                    // Blank lines stay in the item only if what follows is indented into it.
                     var j = i + 1
                     while j < end, isBlank(lines[j].text) { j += 1 }
                     guard j < end, indentation(lines[j].text) >= marker.contentIndent else { break }
@@ -251,7 +231,7 @@ package enum MarkdownParser {
                 } else if listMarker(t) != nil || startsBlock(lines, i) {
                     break
                 } else if let last = body.last, !isBlank(last) {
-                    body.append(trimLeading(t))  // a lazy continuation of the item's paragraph
+                    body.append(trimLeading(t))
                 } else {
                     break
                 }
@@ -276,13 +256,8 @@ package enum MarkdownParser {
         return (MarkdownList(ordered: first.ordered, start: first.number, items: items), i)
     }
 
-    // MARK: - Inline
-
-    /// Inline markdown (emphasis, code spans, links, strikethrough) styled for Kore: code on its
-    /// fill in Menlo (`code`), links in the link colour and underlined.
     private static func inline(_ text: Substring, _ code: Font) -> AttributedString {
-        // Plain text (most cells, items and many paragraphs) skips Foundation's parser.
-        let markup: Set<UInt8> = [0x2A, 0x5F, 0x60, 0x5B, 0x7E, 0x5C, 0x3C, 0x26, 0x21]  // * _ ` [ ~ \ < & !
+        let markup: Set<UInt8> = [0x2A, 0x5F, 0x60, 0x5B, 0x7E, 0x5C, 0x3C, 0x26, 0x21]
         if !text.utf8.contains(where: markup.contains) {
             var plain = AttributedString(text)
             if text.contains("://") { autolink(&plain) }
@@ -298,8 +273,6 @@ package enum MarkdownParser {
             if run.inlinePresentationIntent?.contains(.code) == true { spans.append(run.range) }
             if run.link != nil { links.append(run.range) }
         }
-        // A bare URL the parser linked by itself is dropped here and linked again by `autolink`,
-        // whose rules (trailing punctuation, parentheses) are the same with or without markup.
         links.removeAll { range in
             let shown = String(string[range].characters)
             guard text.contains("[" + shown + "](") == false, text.contains("<" + shown + ">") == false,
@@ -319,9 +292,6 @@ package enum MarkdownParser {
         return string
     }
 
-    /// Bare `http://` and `https://` URLs link, outside code spans and existing links (GitHub's
-    /// autolink rules): the URL runs to whitespace or `<`; trailing `?!.,:*_~'"` and `;` are left
-    /// out, and a closing `)` only when it has no `(` to match inside the URL.
     static func autolink(_ string: inout AttributedString) {
         var found: [(Range<AttributedString.Index>, URL)] = []
         for run in string.runs where run.link == nil && run.inlinePresentationIntent?.contains(.code) != true {
@@ -348,7 +318,6 @@ package enum MarkdownParser {
         }
     }
 
-    /// The length of `http://` or `https://` at `i`, if one starts there.
     private static func scheme(_ chars: [Character], at i: Int) -> Int? {
         for prefix in ["https://", "http://"] where chars.count - i >= prefix.count {
             if zip(chars[i...], prefix).allSatisfy({ $0.lowercased() == String($1) }) { return prefix.count }
@@ -356,7 +325,6 @@ package enum MarkdownParser {
         return nil
     }
 
-    /// Where a URL found at `start` really ends: trailing punctuation off, unmatched `)` off.
     private static func trimmed(_ chars: [Character], from start: Int, to end: Int) -> Int {
         var end = end
         while end > start {
@@ -374,8 +342,6 @@ package enum MarkdownParser {
         return end
     }
 
-    // MARK: - Line tests
-
     struct Fence {
         let marker: Character
         let count: Int
@@ -385,7 +351,6 @@ package enum MarkdownParser {
     struct Marker {
         let ordered: Bool
         let number: Int
-        /// Where the item's text starts; deeper lines belong to the item.
         let contentIndent: Int
         let content: Substring
     }
@@ -398,7 +363,6 @@ package enum MarkdownParser {
         s.utf8.allSatisfy { $0 == 0x20 || $0 == 0x09 }
     }
 
-    /// Leading columns of whitespace (a tab reaches the next multiple of 4).
     private static func indentation(_ s: Substring) -> Int {
         var columns = 0
         for byte in s.utf8 {
@@ -452,7 +416,6 @@ package enum MarkdownParser {
         guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
         var text = trimLeading(rest)
         while let last = text.last, last == " " || last == "\t" { text = text.dropLast() }
-        // A closing run of #s, set off by a space, isn't part of the title.
         let closing = text.reversed().prefix { $0 == "#" }.count
         if closing > 0 {
             let before = text.dropLast(closing)
@@ -511,11 +474,6 @@ package enum MarkdownParser {
         return Marker(ordered: ordered, number: number, contentIndent: indent + width + pad, content: dedent(rest, pad))
     }
 
-    /// A line that ends a paragraph: any other block's first line. An empty item never does.
-    /// An ordered list from 1 does (CommonMark); from any other number, as writers number a list
-    /// on from an earlier one ("**B. The checker**" then "5."), only where it plainly is one:
-    /// under a lead (a line all in bold, or ending in a colon), or when the next line goes on
-    /// counting ("5." then "6."). A year or version that wraps to a line's start stays text.
     private static func startsBlock(_ lines: ArraySlice<Line>, _ i: Int) -> Bool {
         let s = lines[i].text
         if fence(s) != nil || heading(s) != nil || isRule(s) || isQuote(s) || isTableStart(lines, i) { return true }
@@ -524,21 +482,16 @@ package enum MarkdownParser {
         return leadsList(lines, i) || countsOn(lines, i, from: marker)
     }
 
-    /// The line above `i` reads as a list's lead: wholly bold ("**B. The checker**"), or ending
-    /// in a colon ("Steps:").
     private static func leadsList(_ lines: ArraySlice<Line>, _ i: Int) -> Bool {
         guard i - 1 >= lines.startIndex else { return false }
         let above = lines[i - 1].text.trimmingCharacters(in: .whitespaces)
         if above.hasSuffix(":") { return true }
         for mark in ["**", "__"] where above.hasPrefix(mark) && above.hasSuffix(mark) && above.count > mark.count * 2 {
-            // One bold run, not two ("**a** and **b**").
             if !above.dropFirst(mark.count).dropLast(mark.count).contains(mark) { return true }
         }
         return false
     }
 
-    /// The line after `i` is the next item of the same list: its number one more, its
-    /// delimiter the same.
     private static func countsOn(_ lines: ArraySlice<Line>, _ i: Int, from marker: Marker) -> Bool {
         guard i + 1 < lines.endIndex, let next = listMarker(lines[i + 1].text), next.ordered, !next.content.isEmpty,
             next.number == marker.number + 1
@@ -546,7 +499,6 @@ package enum MarkdownParser {
         return delimiter(lines[i].text) == delimiter(lines[i + 1].text)
     }
 
-    /// An ordered marker's "." or ")".
     private static func delimiter(_ s: Substring) -> Character? {
         trimLeading(s).drop { $0.isASCII && $0.isNumber }.first
     }
@@ -562,7 +514,6 @@ package enum MarkdownParser {
         }
     }
 
-    /// A table row's cells: outer pipes dropped, split on unescaped pipes, trimmed.
     private static func cells(_ s: Substring) -> [Substring] {
         var t = trimLeading(s)
         while let last = t.last, last == " " || last == "\t" { t = t.dropLast() }
@@ -590,21 +541,14 @@ package enum MarkdownParser {
     }
 }
 
-/// Parsed markdown kept for the app, not per view: a view rebuilt by a tab switch, a scroll or a
-/// window change finds its blocks parsed. A reply is keyed by its entry, so while it streams
-/// only its last block is parsed again; other text by its content. The least recently used go
-/// past `limit`.
 @MainActor
 final class MarkdownCache {
     static let shared = MarkdownCache()
 
     private var documents: [String: MarkdownDocument] = [:]
     private var inline: [String: AttributedString] = [:]
-    /// Replies parsed off the main thread and not yet taken by a document.
     private let ready = ReadyBox()
-    /// Keys being parsed off the main thread.
     private var preparing: Set<String> = []
-    /// Least recently used first.
     private var order: [String] = []
     private var inlineOrder: [String] = []
     private let limit = 400
@@ -625,17 +569,12 @@ final class MarkdownCache {
         return document
     }
 
-    /// A reply parsed ahead of its view.
     struct Ready: Sendable {
         let text: String
         let zoom: CGFloat
         let blocks: [MarkdownBlock]
     }
 
-    /// Parses finished replies (by key) off the main thread, so building their rows only lays
-    /// them out: the ones a reader scrolls to, and on opening a chat, any that are ready before
-    /// their rows are built. Nearest the reader first. A row built sooner parses its reply
-    /// itself, as it always did, and the result made here is dropped.
     func prepare(_ replies: [(key: String, text: String)]) {
         let todo = replies.filter { documents[$0.key] == nil && !preparing.contains($0.key) }
         guard !todo.isEmpty else { return }
@@ -655,10 +594,8 @@ final class MarkdownCache {
         }
     }
 
-    /// A reply still being parsed off the main thread.
     func isPreparing(_ key: String) -> Bool { preparing.contains(key) }
 
-    /// What's left in the box goes into documents (it's kept like any parse).
     private func adoptReady() {
         for (key, parsed) in ready.takeAll() {
             preparing.remove(key)
@@ -666,7 +603,6 @@ final class MarkdownCache {
         }
     }
 
-    /// A one-paragraph markdown string (a plan, an agent's result), parsed once.
     func inlineText(_ text: String) -> AttributedString {
         if let parsed = inline[text] {
             touch(text, in: &inlineOrder)
@@ -680,7 +616,6 @@ final class MarkdownCache {
         return parsed
     }
 
-    /// Moved to the end, for a hit that isn't already near it (the common case costs nothing).
     private func touch(_ key: String, in order: inout [String]) {
         guard order.suffix(16).contains(key) == false, let index = order.lastIndex(of: key) else { return }
         order.remove(at: index)
@@ -688,7 +623,6 @@ final class MarkdownCache {
     }
 }
 
-/// Replies parsed off the main thread, handed to the main thread's documents.
 private final class ReadyBox: @unchecked Sendable {
     private let lock = NSLock()
     private var parsed: [String: MarkdownCache.Ready] = [:]

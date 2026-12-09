@@ -1,8 +1,5 @@
 import Testing
 
-/// Tests that swap the box's clock (`HostChat.now`, `HostChat.at`), or set a Device end or a
-/// reminder by the real one, take turns across suites: a wait one arms never lands in another's
-/// clock, and an end an hour away is never read by a clock a day ahead.
 struct OwnClock: TestTrait, SuiteTrait, TestScoping {
     var isRecursive: Bool { true }
 
@@ -19,7 +16,6 @@ struct OwnClock: TestTrait, SuiteTrait, TestScoping {
     }
 }
 
-/// One test at a time holds the clock; the next waits its turn.
 actor ClockTurns {
     static let shared = ClockTurns()
     private var held = false

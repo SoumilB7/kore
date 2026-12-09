@@ -6,7 +6,6 @@ import Testing
 @testable import KoreCore
 @testable import LinkProtocol
 
-/// "Keep boxes updated": what a Mac sends a linked box, and when.
 @Suite("keep boxes updated")
 @MainActor
 struct BoxUpdatesTests {
@@ -28,7 +27,6 @@ struct BoxUpdatesTests {
             alias: "devbox", version: version, caps: caps, working: working, send: { sent.messages.append($0); return true }, fresh: fresh)
     }
 
-    /// The link as it is now, for what reads it again later.
     final class Linked { var box: BoxUpdates.Box? }
 
     func types(_ sent: Sent) -> [String] { sent.messages.compactMap(StreamWire.type) }
@@ -50,7 +48,6 @@ struct BoxUpdatesTests {
         #expect(keep.on && keep.by == "Soumil's MacBook Air")
         let ask = try JSONDecoder().decode(UpdateWire.Update.self, from: sent.messages[1])
         #expect(ask.version == "0.3.0" && ask.by == "Soumil's MacBook Air")
-        // Not again on the next idle chat, only after a while.
         updates.consider(box(sent: sent))
         #expect(sent.messages.count == 2)
         advance(BoxUpdates.retryAfter)
@@ -61,17 +58,14 @@ struct BoxUpdatesTests {
     @Test func nothingIsAskedWhenItShouldntBe() {
         let (updates, _, _) = make()
         let sent = Sent()
-        // No release found yet.
         updates.consider(box(sent: sent))
         updates.latest = "0.3.0"
-        // A chat working, a box as new or newer, one too old to know host.update.
         updates.consider(box(working: true, sent: sent))
         updates.consider(box("0.3.0", sent: sent))
         updates.consider(box("0.4.0", sent: sent))
         updates.consider(box(caps: ["box"], sent: sent))
         updates.linkedUp(box(caps: ["box"], sent: sent))
         #expect(sent.messages.isEmpty)
-        // The setting off: the box hears it, and nothing more.
         updates.keep = false
         updates.linkedUp(box(sent: sent))
         #expect(types(sent) == [UpdateWire.keep])
@@ -91,7 +85,6 @@ struct BoxUpdatesTests {
         #expect(sent.messages.count == 2)
     }
 
-    /// Every input of "should this box be asked now", one row each.
     struct Row: CustomTestStringConvertible, Sendable {
         var name: String
         var keep = true
@@ -150,7 +143,6 @@ struct BoxUpdatesTests {
         linked.box = box(sent: sent, linked: linked)
         #expect(types(sent) == [UpdateWire.keep, UpdateWire.keep])
         #expect(try JSONDecoder().decode(UpdateWire.Keep.self, from: sent.messages[1]).on == false)
-        // On again with the box idle: told, then asked.
         updates.keep = true
         #expect(types(sent) == [UpdateWire.keep, UpdateWire.keep, UpdateWire.keep, UpdateWire.update])
     }
@@ -161,7 +153,6 @@ struct BoxUpdatesTests {
         linked.box = box(sent: sent, linked: linked)
         updates.linkedUp(linked.box!)
         #expect(types(sent) == [UpdateWire.keep])
-        // Never while a chat works: the turn's end asks.
         linked.box = box(working: true, sent: sent, linked: linked)
         updates.latest = "0.3.0"
         #expect(types(sent) == [UpdateWire.keep])
@@ -183,11 +174,9 @@ struct BoxUpdatesTests {
         var facts = BoxFacts(key: "devbox", name: "devbox")
         facts.update = updates.work["devbox"]
         #expect(DevicesPicture.updateLine(facts) == "Updating devbox…")
-        // A snapshot while it runs: still under way, and not asked again.
         updates.linkedUp(box(sent: sent))
         #expect(updates.work["devbox"]?.done == nil)
         #expect(types(sent).filter { $0 == UpdateWire.update }.count == 1)
-        // Back on the new version.
         updates.linkedUp(box("0.3.0", sent: sent))
         facts.update = updates.work["devbox"]
         #expect(DevicesPicture.updateLine(facts) == "updated to 0.3.0")
@@ -207,14 +196,11 @@ struct BoxUpdatesTests {
         updates.answered("devbox", UpdateWire.Result(id: "u", outcome: .started, line: "updating"))
         updates.answered("devbox", UpdateWire.Result(id: "u", outcome: .failed, line: "the update didn't finish"))
         #expect(updates.work["devbox"] == nil)
-        // One that never came back stops showing once its link is up again.
         updates.answered("devbox", UpdateWire.Result(id: "u", outcome: .started, line: "updating"))
         advance(BoxUpdates.workingFor + 1)
         updates.linkedUp(box(sent: sent))
         #expect(updates.work["devbox"] == nil)
     }
-
-    // MARK: The Mac's copy
 
     final class Release: @unchecked Sendable {
         let key = Curve25519.Signing.PrivateKey()
@@ -260,7 +246,6 @@ struct BoxUpdatesTests {
         let ask = try JSONDecoder().decode(UpdateWire.Update.self, from: sent.messages[2])
         #expect(ask.from == UpdateWire.fromMac && ask.version == "0.3.0")
         #expect(updates.work["devbox"]?.done == nil)
-        // The box pulls each file whole, piece by piece.
         for (name, want) in release.files {
             var got = Data(), offset = 0
             while true {
@@ -273,7 +258,6 @@ struct BoxUpdatesTests {
             }
             #expect(got == want)
         }
-        // Nothing else, nor for another update.
         #expect(updates.piece(UpdateWire.Get(id: ask.id, name: "../secret", offset: 0)).total == 0)
         #expect(updates.piece(UpdateWire.Get(id: "other", name: "SHA256SUMS", offset: 0)).total == 0)
         #expect(updates.piece(UpdateWire.Get(id: ask.id, name: "SHA256SUMS", offset: 1 << 30)).total == 0)
@@ -293,12 +277,10 @@ struct BoxUpdatesTests {
         await Self.until { updates.work["devbox"] == nil }
         #expect(sent.messages.count == 2)
         #expect(!FileManager.default.fileExists(atPath: release.folder.appendingPathComponent("0.3.0").path))
-        // A name a box shouldn't make this Mac fetch.
         updates.answered("devbox", UpdateWire.Result(id: "u", outcome: .offline, line: "x", asset: "../../etc/passwd"))
         #expect(!BoxUpdates.isAsset("../../etc/passwd") && BoxUpdates.isAsset("kore-host-linux-aarch64.xz"))
     }
 
-    /// Lets the main actor run what was started until `check` holds (no clock: bounded yields).
     static func until(_ check: @MainActor () -> Bool) async {
         for _ in 0..<10_000 where !check() { await Task.yield() }
         #expect(check())

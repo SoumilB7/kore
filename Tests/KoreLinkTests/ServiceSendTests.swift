@@ -14,34 +14,22 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A service on the Mac (the owner, 2026-12-05: "add services which can use that command
-/// anywhere"; 2026-12-06: only the owner's Allow makes one): `kore allow <name> --service` shows
-/// the Allow card and Kore keeps the pass with this Mac's signature; the program says hello on
-/// Kore's agent socket with that pass and sends messages, nothing else (`kore send --as <name>`).
-/// Refused without an approval Kore can check, once revoked, from a chat's own process, while
-/// Arsenal is off, or to a chat its `--to` doesn't name exactly; a closed chat opens from
-/// `--folder`'s History, 2 a minute.
 extension AgentChannelTests {
     @MainActor
     @Suite("a service's sends on the Mac", .serialized)
     struct ServiceSendTests {
         typealias Rig = SendWakeTests.Rig
 
-        /// This Mac's identity in the test, and its cards, answered as `allow` says.
         static let me = (device: UUID(), signer: SoftwareIdentity())
-        /// This Mac's approval key in the test: the one key its approvals are signed with (Touch ID
-        /// in Kore).
         static let approver = SoftwareIdentity()
         final class Cards {
             var shown: [DeviceCardInfo] = []
             var allow = true
-            /// Left showing (the owner away): `answer` answers it later.
             var hold = false
             var answer: (@MainActor (Bool) -> Void)?
             var dismissed = 0
         }
 
-        /// The rig, its test process outside every chat (the rig's caller CLI is this test's parent).
         func rig(_ past: [SessionSummary] = [], cli: String = "claude", outside: Bool = true) async throws -> (Rig, Cards) {
             let rig = try Rig(past, callerCLI: cli)
             if outside { AgentPasses.shared.ended(getppid()) }
@@ -70,7 +58,6 @@ extension AgentChannelTests {
             rig.finish()
         }
 
-        /// A service as the owner's Allow makes it, signed by `signer`.
         @discardableResult
         func grant(_ name: String, to: String? = nil, from: String? = nil, signer: (any IdentitySigner)? = nil, machine: UUID? = nil) throws -> String {
             var made = ServicePasses.asked(ServiceRequest(name: name, to: to, from: from), to: to, machine: machine ?? Self.me.device, now: Date())
@@ -80,7 +67,6 @@ extension AgentChannelTests {
             return made.pass
         }
 
-        /// A hello as `name` with `pass`, then each command: the welcome (or bye), and the answers.
         func call(_ rig: Rig, _ name: String, _ pass: String, _ commands: [(String, [String: Any])]) async -> [AgentLine?] {
             await say(rig, ["type": "hello", "proto": 1, "client": "kore", "service": name, "pass": pass], commands)
         }
@@ -124,8 +110,6 @@ extension AgentChannelTests {
             #expect(rig.caller.transcriptView.entries.contains { $0.kind == .user && $0.text == said && $0.sender?.isService == true && $0.sender?.name == "watcher" })
         }
 
-        /// `kore allow --service`: the card, and only Allow keeps a pass, signed by this Mac; Deny
-        /// keeps nothing; again, the card says it replaces it.
         @Test func allowShowsTheCardAndSigns() async throws {
             let (rig, cards) = try await rig()
             defer { finish(rig) }
@@ -148,19 +132,16 @@ extension AgentChannelTests {
             let again = await allow("watcher")
             #expect(again?["type"] as? String == "allowed" && cards.shown.last?.facts?.contains { $0.name == "Replaces" } == true)
             #expect(AgentChannel.serviceGrants.load("watcher")?.passHash != grant.passHash)
-            // From a chat's own process: refused before any card.
             AgentPasses.shared.register(rig.caller.agentPass, pid: getppid())
             let shown = cards.shown.count
             let inChat = await allow("other")
             #expect(inChat?["type"] as? String == "bye" && inChat?["message"] as? String == ServiceCommands.inChatLine)
             #expect(cards.shown.count == shown)
-            // `--from` a program that isn't there.
             AgentPasses.shared.ended(getppid())
             let missing = await allow("x", ["from": "/nonexistent/watch"])
             #expect((missing?["message"] as? String)?.hasPrefix("No program at") == true)
         }
 
-        /// An owner phone linked to this Mac, as `servicePhones` lists it: what it was told.
         @MainActor final class Phone {
             let device = UUID()
             let raise = SoftwareIdentity()
@@ -168,7 +149,6 @@ extension AgentChannelTests {
             var asks: [ServiceWire.Ask] { told.compactMap { DevicesWire.decode(ServiceWire.Ask.self, $0) }.filter { $0.t == ServiceWire.ask } }
             var overs: [String] { told.compactMap { DevicesWire.decode(ServiceWire.Answer.self, $0) }.filter { $0.t == ServiceWire.answer && $0.by == nil }.map(\.id) }
             func entry(_ name: String) -> AgentChannel.ServicePhone { .init(device: device, name: name, key: raise.publicKey) { [weak self] in self?.told.append($0) } }
-            /// Its answer as the phone sends it: signed with its fingerprint key, or a Deny.
             func answer(_ ask: ServiceWire.Ask, allow: Bool, key: SoftwareIdentity? = nil, by: UUID? = nil) throws -> ServiceWire.Answer {
                 guard allow else { return .init(id: ask.id, by: nil, signature: nil) }
                 var approval = ask.approval
@@ -181,10 +161,6 @@ extension AgentChannelTests {
             for _ in 0..<20000 where !done() { await Task.yield() }
         }
 
-        /// `kore allow --service` while away: the ask goes to the owner's phones too. A phone's
-        /// Allow, signed with its fingerprint key, keeps the pass (signed by it) and closes this
-        /// Mac's card; a phone's Deny ends it as a Deny here does; this Mac's answer first tells the
-        /// phones it's over; an answer that doesn't check, or from a phone not asked, keeps nothing.
         @Test func aPhoneAllowsAMacServiceAndTheFirstAnswerWins() async throws {
             let (rig, cards) = try await rig()
             defer { finish(rig) }
@@ -194,12 +170,10 @@ extension AgentChannelTests {
             func allow(_ name: String) -> Task<AgentLine?, Never> {
                 Task { await say(rig, ["type": "hello", "proto": 1, "client": "kore", "allow": ["name": name]])[0] }
             }
-            // Allowed on the phone.
             let first = allow("watcher")
             await until { pixel.asks.count == 1 && cards.answer != nil }
             let ask = try #require(pixel.asks.first)
             #expect(ask.approval.machine == Self.me.device && ask.approval.name == "watcher" && ask.approval.to == nil && !ask.replaces && !ask.machineName.isEmpty)
-            // One not asked, and one signed by another key: nothing.
             AgentChannel.servicePhoneAnswered(other.device, try other.answer(ask, allow: true))
             AgentChannel.servicePhoneAnswered(pixel.device, try pixel.answer(ask, allow: true, by: other.device))
             #expect(pixel.overs.contains(ask.id))
@@ -216,13 +190,11 @@ extension AgentChannelTests {
             #expect(grant.by == pixel.device.uuidString.lowercased())
             #expect(ServicePasses.unapproved(grant, machine: Self.me.device) { $0 == pixel.device ? pixel.raise.publicKey : nil } == nil)
             #expect(cards.dismissed == 2 && pixel.overs.contains(again.id))
-            // Denied on the phone.
             let third = allow("other")
             await until { pixel.asks.count == 3 }
             AgentChannel.servicePhoneAnswered(pixel.device, try pixel.answer(pixel.asks[2], allow: false))
             #expect(await third.value?["message"] as? String == "Not allowed on Pixel.")
             #expect(AgentChannel.serviceGrants.load("other") == nil)
-            // This Mac's card first: the phone hears it's over, its late Allow changes nothing.
             cards.answer = nil
             let fourth = allow("mine")
             await until { pixel.asks.count == 4 && cards.answer != nil }
@@ -235,7 +207,6 @@ extension AgentChannelTests {
             #expect(AgentChannel.serviceGrants.load("mine")?.by == Self.me.device.uuidString.lowercased())
         }
 
-        /// A file Kore didn't sign (or signed for another machine) sends nothing.
         @Test func onlyTheOwnersApprovalSends() async throws {
             let (rig, _) = try await rig()
             defer { finish(rig) }
@@ -258,13 +229,10 @@ extension AgentChannelTests {
             let pass = try grant("watcher")
             let wrong = await call(rig, "watcher", String(repeating: "0", count: 64), [])
             #expect(wrong[0]?["type"] as? String == "bye")
-            // Only a send: anything else is refused, the connection kept.
             let other = await call(rig, "watcher", pass, [("chat.show", ["chat": id]), sendTo(id, "still here", when: "queue")])
             #expect(other[1]?["ok"] as? Bool == false && other[1]?["message"] as? String == AgentChannel.serviceOnlyLine)
             #expect(other[2]?["ok"] as? Bool == true, "\(String(describing: other[2]?.object))")
-            // Another sender's message can't wear a service's lead.
             #expect(MessageSender.serviceLed("From service watcher: x"))
-            // Revoked: refused at its hello.
             #expect(AgentChannel.serviceGrants.revoke("watcher"))
             let revoked = await call(rig, "watcher", pass, [])
             #expect(revoked[0]?["type"] as? String == "bye" && revoked[0]?["code"] as? String == "denied")
@@ -278,8 +246,6 @@ extension AgentChannelTests {
             #expect(lines[0]?["type"] as? String == "bye" && lines[0]?["message"] as? String == AgentChannel.serviceChatLine)
         }
 
-        /// Arsenal's switch off: the socket stays while a service has a pass, and says so plainly;
-        /// nothing else is let in.
         @Test func arsenalOffSaysSo() async throws {
             let (rig, _) = try await rig()
             defer {
@@ -295,8 +261,6 @@ extension AgentChannelTests {
             #expect(chat[0]?["type"] as? String == "bye")
         }
 
-        /// `--to` is the chat's CLI session id, resolved at `allow` and matched exactly; a title
-        /// names no chat.
         @Test func toNarrowsExactlyAndATitleNamesNone() async throws {
             let (rig, _) = try await rig([SendWakeTests.login])
             defer { finish(rig) }
@@ -304,7 +268,6 @@ extension AgentChannelTests {
             let elsewhere = try grant("one", to: "0123abcd")
             let refused = await call(rig, "one", elsewhere, [sendTo(AgentReads.short(id), "x", when: "queue")])
             #expect(refused[1]?["ok"] as? Bool == false && (refused[1]?["message"] as? String)?.hasPrefix("This service sends only to") == true)
-            // A prefix of the chat's session isn't the chat.
             let short = String(SendWakeTests.login.id.prefix(8))
             let prefixed = try grant("prefix", to: short)
             let folder = rig.home.folder.path
@@ -316,7 +279,6 @@ extension AgentChannelTests {
             #expect(sent[2]?["ok"] as? Bool == false && (sent[2]?["message"] as? String)?.contains("never a title") == true, "\(String(describing: sent[2]?.object))")
         }
 
-        /// A chat that isn't open: from `--folder`'s History, opened as History opens it, then sent.
         @Test func aClosedChatOpensFromItsFoldersHistory() async throws {
             let (rig, _) = try await rig([SendWakeTests.login])
             defer { finish(rig) }
@@ -329,8 +291,6 @@ extension AgentChannelTests {
             #expect(await reached(MessageSender.serviceText("watcher", "again")))
         }
 
-        /// Each send counts once: 10 a minute a service (its hello counts nothing); a wrong pass
-        /// counts against the process that tried, never the service.
         @Test func aMinutesRate() async throws {
             let (rig, _) = try await rig()
             defer { finish(rig) }
@@ -346,9 +306,6 @@ extension AgentChannelTests {
             #expect(other[1]?["ok"] as? Bool == true)
         }
 
-        /// Its approval is the approval key's: one signed with the Mac's identity key (its file key
-        /// mid-handover too) sends nothing; a revoked pass put back sends nothing; a launcher is
-        /// never a `--from`; the card says plainly when any program may use the pass.
         @Test func onlyTheApprovalKeySignsAndRevokedStaysRevoked() async throws {
             let (rig, cards) = try await rig()
             defer { finish(rig) }
@@ -371,10 +328,6 @@ extension AgentChannelTests {
             #expect(cards.shown.last?.note.contains(ServicePasses.anyProgramLine) == true)
         }
 
-        /// FG1-1: a phone counts only once this Mac's approval key vouched for it (Touch ID). A
-        /// phone written into the book (a file its user can write), with a key of the writer's,
-        /// signs nothing that sends: not alone, not with a vouch by another key, not once its
-        /// fingerprint key changed. Vouched on the card, its approvals send; asked once a launch.
         @Test func aPhoneTheBookAloneNamesAllowsNothing() async throws {
             let (rig, cards) = try await rig()
             defer { finish(rig) }
@@ -394,10 +347,8 @@ extension AgentChannelTests {
             #expect(AgentChannel.serviceKey(phone.id) == nil)
             let alone = await call(rig, "planted", pass, [sendTo(id, "x", when: "queue")])
             #expect(alone[0]?["type"] as? String == "bye" && alone[0]?["message"] as? String == AgentChannel.serviceDeniedLine, "\(String(describing: alone[0]?.object))")
-            // Vouched by a key that isn't this Mac's approval key: nothing.
             phone.approverProof = try SoftwareIdentity().sign(ServiceApproval.phoneDigest(phone: phone.id, raiseKey: raise.publicKey))
             #expect(AgentChannel.serviceKey(phone.id) == nil)
-            // Vouched on the card (this Mac's approval key, Touch ID in Kore).
             phone.approverProof = nil
             AgentChannel.serviceUnvouched = { [phone] }
             var written: Data?
@@ -417,17 +368,14 @@ extension AgentChannelTests {
             #expect(AgentChannel.serviceKey(phone.id) == raise.publicKey)
             let vouched = await call(rig, "planted", pass, [sendTo(id, "now it may", when: "queue")])
             #expect(vouched[1]?["ok"] as? Bool == true, "\(String(describing: vouched[1]?.object))")
-            // Asked once a launch.
             let shown = cards.shown.count
             AgentChannel.servicePhoneVouch(force: true)
             #expect(cards.shown.count == shown)
-            // A new fingerprint key isn't the one vouched for.
             phone.raiseKey = SoftwareIdentity().publicKey
             #expect(AgentChannel.serviceKey(phone.id) == nil)
             AgentChannel.serviceBookVouch = { _, _, _ in false }
         }
 
-        /// Launchers by name and by bytes: a renamed copy of an interpreter, or a link to one, is one.
         @Test func aRenamedLauncherIsStillALauncher() throws {
             for name in ["npx", "uv", "uvx", "go", "tmux", "ssh", "python3.12", "node22", "pnpm", "deno", "sudo", "git"] {
                 #expect(ServiceCaller.launcher("/opt/x/" + name), "\(name)")
@@ -445,26 +393,17 @@ extension AgentChannelTests {
             #expect(ServiceCaller.launcherCopy(mine.appendingPathComponent("watcher").path, folders: [bin.path]))
             #expect(ServiceCaller.launcherCopy(mine.appendingPathComponent("linked").path, folders: [bin.path]))
             #expect(!ServiceCaller.launcherCopy(mine.appendingPathComponent("other").path, folders: [bin.path]))
-            // A Mac's own shell, copied under another name: the same bytes as /bin/zsh.
             let copy = mine.appendingPathComponent("helper")
             try FileManager.default.copyItem(atPath: "/bin/zsh", toPath: copy.path)
             #expect(ServiceCaller.launcher(copy.path))
         }
 
-        /// The approval key is an enclave key that signs only with the owner there: one that signs
-        /// without them (made without user presence) is refused, never used. (Making the real one
-        /// would ask for Touch ID, so the test only reads keys.)
         @Test func anUngatedKeyIsNeverTheApprovalKey() throws {
             guard SecureEnclave.isAvailable else { return }
             let ungated = try SecureEnclave.P256.Signing.PrivateKey()
             #expect(throws: EnclaveApprovalKey.Failure.self) { try EnclaveApprovalKey(blob: ungated.dataRepresentation) }
         }
 
-        /// The side finding: a kept key is used only when its rule is Kore's own (Touch ID or the
-        /// Mac's password for each signature). One gated by an app password (signed by whoever
-        /// knows it, with nobody there), or by the passcode alone, is refused (presence or an app
-        /// password isn't a rule the system makes). Kore's own is read and taken. (A locked Mac
-        /// makes no key: nothing to check then.)
         @Test func aKeyWithAnotherRuleIsNeverTheApprovalKey() throws {
             guard SecureEnclave.isAvailable, let kore = try? EnclaveApprovalKey.make() else { return }
             #expect(EnclaveApprovalKey.koreRule != nil && EnclaveApprovalKey.rule(of: kore.blob) == EnclaveApprovalKey.koreRule)
@@ -480,7 +419,6 @@ extension AgentChannelTests {
             }
         }
 
-        /// The Services row in Arsenal's popup: each service, "new" once, and Revoke.
         @Test func theServicesRow() async throws {
             let (rig, _) = try await rig()
             defer { finish(rig) }
@@ -495,7 +433,6 @@ extension AgentChannelTests {
             #expect(second.last?.key == "1" && second.last?.children.first?.key == nil)
             second.last?.children.first?.children.last?.action?()
             #expect(AgentChannel.serviceGrants.load("watcher") == nil)
-            // Revoked here: no cue. Gone another way: "removed", once.
             #expect(ArsenalServices.items().isEmpty)
             try grant("cron")
             _ = ArsenalServices.items()
@@ -505,7 +442,6 @@ extension AgentChannelTests {
             #expect(ArsenalServices.items().isEmpty)
         }
 
-        /// Its file: 0600, in a 0700 folder beside the socket.
         @Test func itsFile() async throws {
             let (rig, _) = try await rig()
             defer { finish(rig) }
@@ -519,7 +455,6 @@ extension AgentChannelTests {
     }
 }
 
-/// Arguments carried into the client's thread.
 struct UncheckedArgs: @unchecked Sendable {
     let args: [String: Any]
     init(_ args: [String: Any]) { self.args = args }

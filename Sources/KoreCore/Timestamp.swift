@@ -1,9 +1,5 @@
 import Foundation
 
-/// The CLIs' timestamps ("2026-10-20T08:43:46.741Z") read without a formatter: ICU's
-/// `ISO8601DateFormatter` takes about a tenth of a millisecond each, which was most of a long
-/// chat's replay. The same `Date` as the formatter (`.withInternetDateTime` and
-/// `.withFractionalSeconds`) gives; anything not in exactly this form is nil, for it to read.
 public enum Timestamp {
     public static func parse(_ text: String) -> Date? {
         var text = text
@@ -37,7 +33,6 @@ public enum Timestamp {
         }
     }
 
-    /// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
     private static func civilDays(_ y: Int, _ m: Int, _ d: Int) -> Int {
         let y = m <= 2 ? y - 1 : y
         let era = (y >= 0 ? y : y - 399) / 400

@@ -1,8 +1,6 @@
 import AppKit
 import KoreUI
 
-/// Right-click a sent image's chip: Kore's own popup (not a native menu) offers Copy Image, and
-/// that puts the picture on the storylines' pasteboard, never the owner's clipboard.
 final class ImageChipMenu: ChatStoryline {
     static let name = "chip-shot.png"
     override class var tags: Set<Tag> { [.chat] }

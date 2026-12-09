@@ -3,12 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// Several logins for one CLI (Account popup): signed in, the row's sign-in reads Add account,
-/// and its palette lists only the methods that make a login of their own. Finished as someone
-/// new, the login is kept, listed under main with a ✓, and the chat's CLI starts again in its
-/// folder; the list takes the header's place, the active login first in weight with its plan
-/// and method, main's caption "Main". A row switches to its login without a sign-in, and the
-/// chat moves again; another login's ⋯ signs that login in again where it is, switching nothing.
 final class AccountLogins: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -32,7 +26,6 @@ final class AccountLogins: ChatStoryline {
             Press(.id(StoryID.Composer.slash)), Press(.id(StoryID.Composer.command("account"))), WaitForElement(popup),
             logins("main alone, listed with its usage", ["✓ you@example.com"]),
             WaitForElement(.id(StoryID.Composer.accountLogin("main"))),
-            // Add account: its palette, then a sign-in in a folder of its own, kept as someone new.
             Press(part(.switch)),
             Expect("only the methods that make a login", found: { $0.app.chat?.storyAccountMenu?.joined(separator: " | ") }) {
                 $0.app.chat?.storyAccountMenu == Self.addMenu(codex)
@@ -61,7 +54,6 @@ final class AccountLogins: ChatStoryline {
                 return false
             },
             Snapshot("account-logins"),
-            // Switch to main: no sign-in, the chat moves back.
             Expect("main's status, as its folder reads") { _ in
                 accounts.finish(provider, as: me)
                 return true
@@ -79,7 +71,6 @@ final class AccountLogins: ChatStoryline {
                 return false
             },
             Snapshot("account-logins-main"),
-            // At rest: Add account (its palette of methods) and Sign out under the list.
             Key(.escape),
             ExpectElement(popup, .absent),
             Press(.id(StoryID.Composer.slash)), Press(.id(StoryID.Composer.command("account"))), WaitForElement(popup),
@@ -87,7 +78,6 @@ final class AccountLogins: ChatStoryline {
             ExpectElement(part(.signOut)),
             FadesEnd(),
             Snapshot("account-logins-rest"),
-            // Another login's ⋯ signs it in again in its own folder: its row changes, nothing switches.
             Press(added(.hover)),
             Press(added(.method)),
             Press(.id(StoryID.Composer.accountMethod(Self.addMenu(codex)[0]))),
@@ -102,7 +92,6 @@ final class AccountLogins: ChatStoryline {
         ]
     }
 
-    /// The added login's row, or a part of it.
     static func added(_ provider: String, _ part: StoryID.Part? = nil) -> Locator {
         Locator("the added login's row") { _ in
             guard let id = CLIProfiles.added(provider).first?.id else { return .failure(LocatorMiss("no added login", pending: true)) }
@@ -111,7 +100,6 @@ final class AccountLogins: ChatStoryline {
         }
     }
 
-    /// Add account's palette: each CLI's methods that sign a login's own folder in.
     static func addMenu(_ codex: Bool) -> [String] {
         codex
             ? ["Sign in with ChatGPT", "Sign in with Device Code", "Provide your own API key…"]
@@ -122,10 +110,6 @@ final class AccountLogins: ChatStoryline {
     }
 }
 
-/// The CLI's own remote control belongs to the login that turned it on. Switching to another
-/// login ends it: the mark goes, the chat says so once, the CLI is asked to turn it off, and the
-/// chat comes back as the new login without turning it on again, so the chat never shows up on
-/// the other login's remote side.
 final class RemoteControlEndsOnSwitch: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -164,9 +148,6 @@ final class RemoteControlEndsOnSwitch: ChatStoryline {
     }
 }
 
-/// A switch of login stops every working chat of the CLI: with a turn running, a background
-/// agent and a background command, a login row picked interrupts the turn is interrupted, the agent and the command stopped, and the
-/// chat's CLI starts again as the new login once they have.
 class AccountSwitchStops: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     class var scheduledOnly: Bool { false }
@@ -179,7 +160,6 @@ class AccountSwitchStops: ChatStoryline {
         let command = ActiveCommand(
             id: "dev", kind: scheduledOnly ? .scheduled : .shell, title: "Run the dev server", command: "npm run dev", folder: "/tmp", startedAt: Date(), owner: .main,
             toolId: "call-dev", output: .stream)
-        // A turn that starts an agent and a command, then works until a Stop.
         let work: [Beat] = [
             .startTurn, AgentMapStories.spawn("scout", "Scout the repo", background: true), .event(.commandStarted(command)),
             .wait(.release),
@@ -223,7 +203,6 @@ class AccountSwitchStops: ChatStoryline {
                 logins("the new login active", ["you@example.com", "✓ work@acme.dev"]),
                 Key(.escape),
                 ExpectElement(popup, .absent),
-                // At work: a turn, a background agent and a background command.
                 Send("Work on it"),
                 Expect("a turn, an agent and a command running") { story in
                     let chat = try story.activeChat()
@@ -258,8 +237,6 @@ class AccountSwitchStops: ChatStoryline {
                 },
                 Expect("the CLI started again as the new login", found: { try? "\(relaunches($0)) relaunches" }) { try relaunches($0) == 2 },
             ] + (Self.observed ? [] : [
-                // Stopped work marks its tab ⚠ until the chat's next send (an agent still
-                // running elsewhere keeps the tab's spinner instead).
                 ExpectElement(warning, .visible),
                 Send("Back to it"),
                 ExpectElement(warning, .absent),
@@ -267,10 +244,6 @@ class AccountSwitchStops: ChatStoryline {
     }
 }
 
-/// The login list's edge cases. Signed out outside Kore, the list stays (the active row "Signed
-/// out", the row under it the signed-out one) and another login is still a click away. Signed in
-/// as an account another login already is (same email, same organisation), that login reads
-/// "Duplicate", quietly, and its ⋯ offers Remove duplicate under its methods.
 final class AccountLoginEdges: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -297,7 +270,6 @@ final class AccountLoginEdges: ChatStoryline {
                 return true
             }
         }
-        // Main's own folder: what a read of main answers, while work's keeps work's.
         let mainStatus = { (what: String, _ reply: JSONValue) in
             Expect(what) { _ in
                 accounts.statusOf["\(provider)/main"] = reply
@@ -314,13 +286,10 @@ final class AccountLoginEdges: ChatStoryline {
                     return true
                 },
                 logins("the new login active", ["you@example.com", "✓ work@acme.dev"]),
-                // Main's row is up from the start (one login lists too): pressed only once the
-                // sign-in has ended, as a row can't switch while one runs.
                 Expect("the sign-in's outcome", found: { $0.app.chat?.storyAccount.last }) { $0.app.chat?.storyAccount.last == "Switched accounts." },
                 mainStatus("main's status, as its folder reads", me),
                 Press(.id(main)),
                 logins("main active", ["✓ you@example.com", "work@acme.dev"]),
-                // Signed out from a terminal: the list stays, with the signed-out row under it.
                 mainStatus("main signed out outside Kore", out),
                 Key(.escape),
                 ExpectElement(popup, .absent),
@@ -332,11 +301,9 @@ final class AccountLoginEdges: ChatStoryline {
                 ExpectElement(part(.signIn)),
                 FadesEnd(),
                 Snapshot("account-logins-signed-out"),
-                // The other login is a click away.
                 status("work's status, as its folder reads", work),
                 Press(added(nil)),
                 logins("switched to work", ["you@example.com · Signed out", "✓ work@acme.dev"]),
-                // Main signs in again as work: the added login is the same account.
                 mainStatus("main's status, as its folder reads", out),
                 Press(.id(main)),
                 logins("main active, signed out", ["✓ you@example.com · Signed out", "work@acme.dev"]),
@@ -363,7 +330,6 @@ final class AccountLoginEdges: ChatStoryline {
     }
 }
 
-/// Waits out the row's fade, so a snapshot shows where it ends.
 private struct FadesEnd: Step {
     var label: String { "Wait for the fades to end" }
 
@@ -373,7 +339,6 @@ private struct FadesEnd: Step {
     }
 }
 
-/// The logins' folder and the CLI's main one, in the run's scratch.
 struct SeedLogins: Step {
     let provider: String
     var label: String { "Give the logins a folder of their own" }
@@ -388,9 +353,6 @@ struct SeedLogins: Step {
     }
 }
 
-/// Opening the card reads the active login alone; a login not in use shows a faint placeholder
-/// until its row is hovered, then reads its own plan totals once. A mismatched account cannot
-/// borrow another row's bars, and closing/reopening the card reuses the cached readings.
 final class AccountUsageMeters: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -435,7 +397,6 @@ final class AccountUsageMeters: ChatStoryline {
                 return reads.logins == ["main"] && lines["main"] == ["Session · 52%", "Weekly · 18%"]
                     && lines.filter { $0.key != "main" }.values.allSatisfy { $0 == ["Not read"] }
             },
-            // One row under the pointer at a time: each rests long enough to be read.
             Press(hover("unused@example.com")), RestPastHover(), Press(hover("missing@example.com")),
             Expect("main and unused login show separate totals; a mismatch shows unavailable", found: { $0.app.chat?.storyLoginUsage.description }) { story in
                 guard let lines = story.app.chat?.storyLoginUsage,
@@ -463,7 +424,6 @@ final class AccountUsageMeters: ChatStoryline {
                     && plans[unused.id] == (provider == "codex" ? "Pro Lite" : nil) && plans[mismatch.id] == nil
             },
             FadesEnd(), Snapshot("account-usage-meters"),
-            // Privacy mode: every email masked, kept across a close and reopen, then shown again.
             Do("Privacy mode off to start") { story in
                 _ = story.stash(PrivacyWas.self) { PrivacyWas(Chat.storyAccountPrivacy) }
                 Chat.storyAccountPrivacy = false
@@ -497,44 +457,37 @@ final class AccountUsageMeters: ChatStoryline {
     }
 }
 
-/// Rests past the time a hovered row waits before its login is read, and a beat more.
 private struct RestPastHover: Step {
     var label: String { "Rest on the row past the hover's wait" }
     func run(_ story: StoryContext) async throws { try await Task.sleep(for: .milliseconds(900)) }
 }
 
-/// The logins a storyline's usage seam was asked for, in order.
 @MainActor private final class UsageReads {
     private(set) var logins: [String] = []
     func add(_ login: String) { logins.append(login) }
 }
 
-/// Privacy mode as it was before a storyline set it.
 private final class PrivacyWas {
     let on: Bool
     init(_ on: Bool) { self.on = on }
 }
 
-/// Armed jobs cannot acknowledge Stop; switching still closes their old CLI.
 final class AccountSwitchStopsScheduled: AccountSwitchStops {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var scheduledOnly: Bool { true }
 }
 
-/// Missing all Stop acknowledgements cannot leave any old-account work behind.
 final class AccountSwitchStopsDeaf: AccountSwitchStops {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var deaf: Bool { true }
     override class var checkQueue: Bool { true }
 }
 
-/// Watching another client's agent never authorizes stopping that process on a login switch.
 final class AccountSwitchPreservesObserved: AccountSwitchStops {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var observed: Bool { true }
 }
 
-/// A sign-in landing on a new identity must force cleanup just as picking a saved login does.
 final class AccountSignInStopsDeaf: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 

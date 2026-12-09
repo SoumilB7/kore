@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// A CLI started through a trampoline is the same process, with the same pipes, and macOS
-/// charges its energy to itself rather than to Kore.
 @Suite("Disclaimed CLIs", .serialized)
 struct DisclaimTests {
     private final class Marker {}
@@ -19,7 +17,6 @@ struct DisclaimTests {
     @Test func aCLIStartedThroughTheTrampolineAnswersAndIsChargedToItself() async throws {
         Disclaim.trampoline = Self.trampoline
         defer { Disclaim.trampoline = nil }
-        // `cat` echoes a JSON line back: the pipes reach the program, not the trampoline.
         let io = try StdioProcess(executable: URL(fileURLWithPath: "/bin/cat"), arguments: [], cwd: nil, environment: [:])
         try io.write(["ping": 1])
         var echoed: Data?

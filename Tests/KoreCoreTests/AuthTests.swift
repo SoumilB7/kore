@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// What Kore reads of each CLI's login, and what it never passes on.
 @Suite("Auth")
 struct AuthTests {
     @Test func claudesStatus() {
@@ -31,7 +30,6 @@ struct AuthTests {
         #expect(ClaudeAuth.logoutReason("") == nil)
     }
 
-    /// Only `oauthAccount` counts: the rest of the file changes all the time.
     @Test func claudesAccountStamp() {
         let a = Data(#"{"numStartups": 3, "oauthAccount": {"emailAddress": "you@example.com", "accountUuid": "1"}}"#.utf8)
         let b = Data(#"{"oauthAccount": {"accountUuid": "1", "emailAddress": "you@example.com"}, "numStartups": 4}"#.utf8)
@@ -71,7 +69,6 @@ struct AuthTests {
         #expect(CodexAuth.Completion(["loginId": "l1", "success": true, "error": nil], loginId: "l1") == .succeeded)
         #expect(CodexAuth.Completion(["loginId": "l1", "success": false, "error": "Login cancelled"], loginId: "l1") == .failed("Login cancelled"))
         #expect(CodexAuth.Completion(["loginId": "l1", "success": false, "error": ""], loginId: "l1") == .failed(nil))
-        // Another login's end (one started elsewhere) isn't this one's.
         #expect(CodexAuth.Completion(["loginId": "l9", "success": true], loginId: "l1") == nil)
     }
 
@@ -98,7 +95,6 @@ struct AuthTests {
         guard case .assistant = ClaudeEvent(message: other) else { Issue.record("not assistant"); return }
     }
 
-    /// Credentials from the env never reach a CLI Kore starts; what only moves the stores does.
     @Test func foreignCredentialsAreStripped() {
         let stripped = Set(CLIExecutable.foreignAuthVariables)
         for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CODEX_ACCESS_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"] {
@@ -108,7 +104,6 @@ struct AuthTests {
         #expect(!stripped.contains("CODEX_HOME"))
     }
 
-    /// The activation check lets one read through per 30 s.
     @Test func theActivationCheckIsThrottled() {
         var throttle = Throttle(interval: 30)
         let start = Date(timeIntervalSince1970: 1_000)

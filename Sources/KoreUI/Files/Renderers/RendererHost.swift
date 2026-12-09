@@ -1,9 +1,6 @@
 import LinkProtocol
 import SwiftUI
 
-/// A file tab's content: the file's renderer when one matches and the tab isn't showing raw,
-/// else `fallback` (the editor and its states). The fallback loads the text only when it
-/// shows, so a rendered file is never also held as editor text.
 struct RendererHost<Fallback: View>: View {
     let document: FileDocument
     let workspace: Workspace
@@ -13,8 +10,6 @@ struct RendererHost<Fallback: View>: View {
         let rendering = document.rendering
         VStack(spacing: 0) {
             if document.box != nil, !document.loaded || document.preview == nil {
-                // A box file: read over the link first. One no renderer can show (binary, gone)
-                // is the editor's state.
                 if document.loaded {
                     fallback().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -43,7 +38,6 @@ struct RendererHost<Fallback: View>: View {
             }
         }
         .task(id: document.renderURL) { await rendering.resolve(document.renderURL) }
-        // A file can grow from empty into a match, or change kind.
         .task(id: document.revision) { if document.revision > 0 { await rendering.refresh() } }
     }
 
@@ -55,7 +49,6 @@ struct RendererHost<Fallback: View>: View {
         var context = RendererContext(
             reloadToken: document.revision, folder: workspace.folder,
             openURL: { url in
-                // A box file's link: the box file it names, in its tab.
                 if document.box != nil {
                     if let path = Self.boxPath(url, near: document, in: workspace) { workspace.openBoxFile(path, preview: true) }
                     return
@@ -88,8 +81,6 @@ struct RendererHost<Fallback: View>: View {
         context.follow = { [weak workspace] link, base in
             guard let workspace else { return }
             guard document.box != nil else { return workspace.follow(link, base: base, source: .document) }
-            // A box file's link: a path is the box file it names, in its tab; the web, or another
-            // scheme (asked first), as on the Mac.
             let scheme = link.scheme?.lowercased()
             if scheme == nil || scheme == "file" {
                 let path = link.path(percentEncoded: false)
@@ -105,7 +96,6 @@ struct RendererHost<Fallback: View>: View {
         return context
     }
 
-    /// A box file's renderer reads what it names over the link; nil for a file here.
     static func boxReader(_ document: FileDocument, in workspace: Workspace) -> (@MainActor (URL) async -> Data?)? {
         guard let box = document.box else { return nil }
         let read = box.read
@@ -116,8 +106,6 @@ struct RendererHost<Fallback: View>: View {
         }
     }
 
-    /// The box path a renderer's URL names: beside the box file (its preview copy's folder, or
-    /// its stand-in's), or a box path; nil outside the window's box folder.
     static func boxPath(_ url: URL, near document: FileDocument, in workspace: Workspace) -> String? {
         guard let file = document.box, let box = workspace.box else { return nil }
         let path = url.standardizedFileURL.path
@@ -133,15 +121,12 @@ struct RendererHost<Fallback: View>: View {
         return found.hasPrefix(box.folder + "/") ? found : nil
     }
 
-    /// The caret on the line the parser stopped at, once the editor is in the window.
     private func goTo(_ line: Int) {
         let editor = document.editor
         DispatchQueue.main.async { editor.goTo(line: line) }
     }
 }
 
-/// The path row's Preview | Source switch. Nothing when the file's renderer has no raw form,
-/// or there's no renderer.
 struct RendererToggle: View {
     let document: FileDocument
 

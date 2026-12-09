@@ -19,10 +19,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 
-/**
- * Settings: Devices (each device, KoreNet on or off on this phone, Leave KoreNet), the background
- * switch (off by default), notifications, screenshots, updates, and what this phone is.
- */
 class SettingsActivity : Activity() {
     private lateinit var content: LinearLayout
     private var watch: Job? = null
@@ -75,7 +71,6 @@ class SettingsActivity : Activity() {
             switchRow(R.drawable.i_shield, "Allow screenshots", null, kore.screenshotsAllowed) { kore.screenshotsAllowed = it; recreate() },
             updateRow(),
         )), full)
-        // The one destructive step, alone and last (spec §6: err, centred).
         content.addView(grouped(listOf(LinearLayout(this).apply {
             gravity = Gravity.CENTER
             minimumHeight = dp(52)
@@ -91,12 +86,10 @@ class SettingsActivity : Activity() {
         }, full)
     }
 
-    /** One device: its icon, name and kind, a point in its state's colour; a Mac's ⋯ forgets it on this phone. */
     private fun deviceRow(n: NodeClient): View {
         val mac = n.device.value.kind == NodeKind.MAC
         val (_, color) = nodeLook(n.state.value)
         val more = if (!mac) null else barIcon(R.drawable.i_more, "More for ${n.name}").apply {
-            // Forget is for a Mac only: a box comes back with the next Mac welcome's directory (T-A5).
             setOnClickListener { v ->
                 PopMenu(this@SettingsActivity).show(v, listOf(
                     PopMenu.Item("Lost? Remove from boxes", danger = true) { removeLost(n) },
@@ -113,11 +106,9 @@ class SettingsActivity : Activity() {
             })
     }
 
-    /** A row that holds Kore's switch: the whole row takes the tap; read aloud as a switch. */
     private fun switchRow(icon: Int, title: String, note: String?, on: Boolean, change: (Boolean) -> Unit): View =
         groupRow(icon, title, note, end = switchTrack(on)) { change(!on); if (!isFinishing) render() }.apply { switchSemantics(title, on) }
 
-    /** A lost or stolen Mac: removed at every box this phone reaches, each checked by its fingerprint. */
     private fun removeLost(n: NodeClient) {
         lateinit var s: Sheet
         s = Sheet(this, K.err).show {
@@ -142,7 +133,6 @@ class SettingsActivity : Activity() {
         }
     }
 
-    /** Updates (spec §6): what's true now on the row, its one action in accent at the end. */
     private fun updateRow(): View {
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
         fun action(text: String, go: () -> Unit) = label(text).apply { type(Type.BodyMedium); setTextColor(Tone.accent); setOnClickListener { go() } }

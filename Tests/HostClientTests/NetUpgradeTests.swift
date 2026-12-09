@@ -9,8 +9,6 @@ import Tailnet
 import Testing
 import src
 
-/// The SSH → KoreNet upgrade from the Mac's side, and the rekey of the box's stores on its first
-/// KoreNet welcome with everything live kept from writing the alias back.
 @MainActor
 @Suite("korenet upgrade on the Mac", .serialized, .timeLimit(.minutes(1)))
 struct NetUpgradeTests {
@@ -26,7 +24,6 @@ struct NetUpgradeTests {
         NodeDirectory.shared = directory
         defer { NodeDirectory.shared = before }
 
-        // What this Mac keeps under the alias today.
         let hosts = support.appendingPathComponent("hosts")
         try FileManager.default.createDirectory(at: hosts.appendingPathComponent(alias), withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: hosts.appendingPathComponent(alias + "/machine.json"))
@@ -74,7 +71,6 @@ struct NetUpgradeTests {
         await settled.next { $0 == "chose" }
         #expect(switcher.state == .installed)
 
-        // Over SSH (the box not known on KoreNet yet), at link 1.12: the box says who it is.
         let ups = links(connection)
         connection.retain()
         let ssh = await dials.next()
@@ -84,12 +80,9 @@ struct NetUpgradeTests {
         let node = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(box.node)) as? [String: Any])
         ssh.send(json: node)
 
-        // Enrolled once over `attach --proto 2`, then the link moves to the tailnet and the box's
-        // stores move to its id.
         let id = box.device.uuidString.lowercased()
         #expect(await settled.next { $0.hasPrefix("enroll") } == "enroll enrolled")
         #expect(await settled.next { $0.hasPrefix("rekey") } == "rekey done")
-        // The move to the tailnet is quiet (no down), then up again.
         #expect(await ups.next())
         #expect(connection.alias == id)
         #expect(calls.held.withLock { $0.upgrades } == 1)
@@ -97,15 +90,12 @@ struct NetUpgradeTests {
         #expect(connection.isOnline && connection.route == .net && connection.grant == "laptop")
         let entry = try #require(directory.all[id])
         #expect(entry.enrolled && entry.rekeyed && entry.ssh == alias && entry.nodeKey == box.nodeKey)
-        // The box holds this Mac as an owner that runs, its node key taken on its first tailnet link.
         let identity = try MacIdentity.loadOrCreate(secrets: MemorySecrets(), defaults: defaults)
         let macRecord = try #require(try box.book.record(identity.device))
         #expect(macRecord.owner && macRecord.abilities.allows(.run) && macRecord.nodeKeys == ["nodekey:mac"] && macRecord.userId == 7)
-        // This Mac pins the box, its node key kept only after its proof and a same-user WhoIs.
         let boxRecord = try #require(try DeviceBook(url: support.appendingPathComponent("net/devices.json")).record(box.device))
         #expect(boxRecord.nodeKeys == [box.nodeKey] && boxRecord.userId == 7 && boxRecord.identityKey == box.identity.publicKey)
 
-        // Every store moved, nothing under the alias.
         let files = FileManager.default
         #expect(files.fileExists(atPath: support.appendingPathComponent("nodes/\(id)/machine.json").path))
         #expect(!files.fileExists(atPath: hosts.appendingPathComponent(alias).path))
@@ -116,12 +106,9 @@ struct NetUpgradeTests {
         #expect(usage.map(\.chat) == [id + "/c1"])
         #expect(moved.withLock { $0 } == [alias + "→" + id, alias + "→" + id])
         #expect(said.withLock { $0 } == ["will \(alias) \(id)", "did \(alias) \(id)"])
-        // The alias still names the same link; the SSH route still reaches it by its alias; in
-        // words it's the name the box says (never its alias).
         #expect(HostConnection.named(alias) === connection)
         #expect(connection.sshAlias == alias && connection.name == "box-1")
         #expect(BoxAddress(id)?.host == alias)
-        // Its copy is written under the id from now on.
         #expect(connection.cache.folder.path.hasSuffix("nodes/" + id))
         connection.cache.settle()
         #expect(files.fileExists(atPath: support.appendingPathComponent("nodes/\(id)/state.json").path))
@@ -143,7 +130,6 @@ struct NetUpgradeTests {
         let book = DeviceBook(url: root.appendingPathComponent("mac.json"))
         let outcome = await KoreNetSwitch.enroll(env: env, identities: NetIdentityBox(), book: book, node: node, alias: "x", grant: "laptop", command: "kore-host")
         #expect(outcome == .already && box.dialled.isEmpty)
-        // The box's key changed under the same id: refused, nothing dialled.
         var forged = box.node
         forged.identityKey = SoftwareIdentity().publicKey
         let refused = await KoreNetSwitch.enroll(env: env, identities: NetIdentityBox(), book: book, node: forged, alias: "x", grant: "laptop", command: "kore-host")
@@ -170,7 +156,6 @@ struct NetUpgradeTests {
         connection.holdCache()
         await welcome112(host)
         #expect(await ups.next())
-        // The state's save comes due while held: nothing lands under the alias.
         await clock.pending(.seconds(1))
         clock.advance(.seconds(1))
         let id = UUID().uuidString.lowercased()

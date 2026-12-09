@@ -6,9 +6,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Chat reminders on one timer, on clocks moved by hand: due at its time, made again on a
-/// change, gone on a clear, the earliest first, kept with the tab, due at once when it's past at
-/// launch, checked again on a wake or a clock change, and no wait at all while none is set.
 @MainActor
 @Suite("Chat reminders")
 struct ChatReminderTests {
@@ -36,7 +33,6 @@ struct ChatReminderTests {
         #expect(!chat.reminderDue)
         clock.advance(by: 1)
         #expect(chat.reminderDue)
-        // Due, it waits on nothing more.
         #expect(!reminders.waiting)
     }
 
@@ -53,7 +49,6 @@ struct ChatReminderTests {
         #expect(!chat.reminderDue)
         clock.advance(by: 30)
         #expect(chat.reminderDue)
-        // A due one set again waits again.
         chat.remind(at: clock.now.addingTimeInterval(30))
         #expect(!chat.reminderDue)
         #expect(reminders.waiting)
@@ -69,7 +64,6 @@ struct ChatReminderTests {
         #expect(!reminders.waiting)
         clock.advance(by: 120)
         #expect(!chat.reminderDue)
-        // Due, then cleared: the dot goes.
         chat.remind(at: clock.now.addingTimeInterval(10))
         clock.advance(by: 10)
         #expect(chat.reminderDue)
@@ -87,11 +81,9 @@ struct ChatReminderTests {
         #expect(reminders.waitsUntil == start.addingTimeInterval(60))
         clock.advance(by: 60)
         #expect(chats.map(\.reminderDue) == [false, true, false])
-        // Next, the others' time left reads a minute less.
         #expect(reminders.waitsUntil == start.addingTimeInterval(120))
         clock.advance(by: 120)
         #expect(chats.map(\.reminderDue) == [false, true, true])
-        // The earliest cleared: the wait moves to the next.
         let (later, others) = self.chats(2, clock: clock)
         others[0].remind(at: clock.now.addingTimeInterval(10))
         others[1].remind(at: clock.now.addingTimeInterval(20))
@@ -108,7 +100,6 @@ struct ChatReminderTests {
         #expect(reminders.waitsUntil == clock.now.addingTimeInterval(60))
         for chat in chats { chat.clearReminder() }
         #expect(clock.pending == 0 && !reminders.waiting)
-        // A chat closed with its reminder leaves the wait.
         chats[0].remind(at: clock.now.addingTimeInterval(60))
         #expect(clock.pending == 1)
         chats[0].close()
@@ -141,7 +132,6 @@ struct ChatReminderTests {
         #expect(back.reminder == ChatReminder(at: at, note: "look at the build", setBy: .chat("Kore-2")))
         let restored = try #require(Workspace.tab(back, in: Self.folder).chat)
         #expect(restored.reminder == back.reminder)
-        // None set, none saved: an older build's tab reads the same.
         chat.clearReminder()
         #expect(Workspace.savedChat(chat).reminder == nil)
         let old = try JSONDecoder().decode(Workspace.Saved.Tab.self, from: Data(#"{"provider":"claude"}"#.utf8))
@@ -154,7 +144,6 @@ struct ChatReminderTests {
         let start = clock.now
         chats[0].remind(at: start.addingTimeInterval(3600))
         chats[1].remind(at: start.addingTimeInterval(7200))
-        // The clock set two hours on: the wait, on its own clock, hasn't ended.
         clock.now = start.addingTimeInterval(5400)
         #expect(chats.map(\.reminderDue) == [false, false])
         reminders.clockMoved()
@@ -162,7 +151,6 @@ struct ChatReminderTests {
         #expect(clock.pending == 1)
         #expect(chats[1].reminderLeft == "30m")
         #expect(reminders.waitsUntil == start.addingTimeInterval(5460))
-        // Set back: the wait is made again for the time left.
         clock.now = start
         let made = reminders.waitsMade
         reminders.clockMoved()
@@ -178,7 +166,6 @@ struct ChatReminderTests {
         chat.remind(at: clock.now.addingTimeInterval(5))
         clock.advance(by: 5)
         #expect(chat.reminderDue)
-        // A typed /rename: sent from the composer, no CLI started.
         chat.draft = "/rename back"
         chat.send()
         #expect(chat.draft.isEmpty)
@@ -194,7 +181,6 @@ struct ChatReminderTests {
             (86_400, "1d"), (2 * 86_400, "2d"), (2 * 86_400 + 1, "3d"),
         ]
         for (seconds, label) in cases { #expect(ChatReminder.left(seconds) == label, "\(seconds)") }
-        // Each label holds until the next change, and changes there.
         for seconds in stride(from: 30.0, through: 4 * 86_400, by: 997) {
             let change = try! #require(ChatReminder.nextChange(seconds))
             #expect(change < seconds)
@@ -203,7 +189,6 @@ struct ChatReminderTests {
         }
     }
 
-    /// The tab's time left moves at its minute and hour boundaries only: one wait for each, none between.
     @Test func timeLeftMovesAtItsBoundaries() {
         let clock = HandClock()
         let (reminders, chats) = chats(2, clock: clock)
@@ -227,7 +212,6 @@ struct ChatReminderTests {
         #expect(chat.reminderLeft == "59m" && reminders.waitsMade == made)
         clock.advance(by: 30)
         #expect(chat.reminderLeft == "58m" && reminders.waitsMade == made + 1)
-        // A chat with none shows none, and a due one's dot takes the time's place.
         #expect(chats[1].reminderLeft == nil)
         clock.advance(by: 58 * 60)
         #expect(chat.reminderDue && chat.reminderLeft == nil)
@@ -241,8 +225,6 @@ struct ChatReminderTests {
     }
 }
 
-/// A clock whose time is set by hand and whose waits never end by themselves: what a wall clock
-/// set forward or back does to a wait on the system's own clock.
 @MainActor
 final class JumpClock: AwakeClock {
     var now = Date(timeIntervalSince1970: 1_793_000_000)

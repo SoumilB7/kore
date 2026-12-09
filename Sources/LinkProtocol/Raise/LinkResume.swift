@@ -1,14 +1,9 @@
 import Foundation
 import KoreTrust
 
-/// A KoreNet client's resume cursors (phase 18 §1 "Resume"), the first message after the welcome:
-/// `{"attn":{"aid":N},"snapshot":{"rev":R}}`. A server sends the deltas since `rev` when it kept
-/// what that client was sent (else a snapshot), and the turn ends after `aid`.
 package enum LinkResume {
-    /// The last attention id the client saw.
     package static func aid(_ cursors: [String: JSONValue]?) -> Int? { int(cursors?["attn"], "aid") }
 
-    /// The snapshot rev the client holds.
     package static func rev(_ cursors: [String: JSONValue]?) -> Int? { int(cursors?["snapshot"], "rev") }
 
     private static func int(_ value: JSONValue?, _ key: String) -> Int? {
@@ -20,7 +15,6 @@ package enum LinkResume {
         }
     }
 
-    /// The cursors as a client sends them.
     package static func cursors(aid: Int?, rev: Int?) -> [String: JSONValue] {
         var out: [String: JSONValue] = [:]
         if let aid { out["attn"] = .object(["aid": .int(Int64(aid))]) }

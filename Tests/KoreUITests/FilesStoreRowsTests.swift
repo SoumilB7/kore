@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The explorer finds the row showing a path through `FilesStore.places`, a chain's every folder
-/// included: the row `Row.shows` names, first in order.
 @MainActor
 struct FilesStoreRowsTests {
     @Test func eachPathARowShowsFindsThatRow() {

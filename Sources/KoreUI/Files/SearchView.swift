@@ -2,10 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// The sidebar's Search (VS Code's Search view, phase 10 §3): a query with match case, whole
-/// word and regex, files to include and exclude, and the results grouped by file as they
-/// stream in. A click on a match or a file opens the file at the match (preview tab); a double
-/// click keeps it. A file's chevron alone folds its matches.
 struct SearchView: View {
     let workspace: Workspace
     let store: SearchStore
@@ -26,8 +22,6 @@ struct SearchView: View {
         .onChange(of: store.focusRequest) { field = .query }
     }
 
-    // MARK: Fields
-
     private var fields: some View {
         @Bindable var store = store
         return VStack(alignment: .leading, spacing: Space.md) {
@@ -46,7 +40,6 @@ struct SearchView: View {
                             return .handled
                         }
                         .onExitCommand {
-                            // Esc in an empty field goes back to the tree.
                             if store.text.isEmpty { workspace.sidebar = .explorer }
                         }
                     SearchToggle(label: "Aa", isOn: store.caseSensitive, help: "Match Case (⌥⌘C)") { store.caseSensitive.toggle() }
@@ -60,7 +53,6 @@ struct SearchView: View {
                         .storyID(StoryID.Search.regex)
                 }
                 .modifier(SearchField(height: Size.searchField, failed: failed, focused: field == .query))
-                // Stays lit while a filter is set, so hidden filters aren't forgotten.
                 IconButton(symbol: "ellipsis", kind: .small, font: Chrome.label, isOn: store.hasFilters, help: "Include and exclude") {
                     store.showsDetails.toggle()
                 }
@@ -82,8 +74,6 @@ struct SearchView: View {
         if case .failed = store.outcome { return true }
         return false
     }
-
-    // MARK: Summary
 
     @ViewBuilder private var summary: some View {
         Group {
@@ -121,8 +111,6 @@ struct SearchView: View {
     private var filesText: String { store.fileCount == 1 ? "1 file" : "\(store.fileCount) files" }
 
     private var countLine: String { "\(resultsText) in \(filesText)" }
-
-    // MARK: Results
 
     private var results: some View {
         ScrollViewReader { proxy in
@@ -190,11 +178,9 @@ struct SearchView: View {
         let index = store.selection.flatMap { rows.firstIndex(of: $0) } ?? (delta > 0 ? -1 : rows.count)
         let next = rows[min(max(index + delta, 0), rows.count - 1)]
         store.selection = next
-        // Moving onto a hit shows it, as VS Code's preview does.
         if case .hit(let path, let line) = next, let hit = store.hit(path, line: line) { open(hit, keep: false) }
     }
 
-    /// A file opens at its first match, as VS Code's does.
     private func open(_ file: SearchStore.FileResult, keep: Bool) {
         if let hit = file.hits.first { return open(hit, keep: keep) }
         workspace.openFile(URL(fileURLWithPath: file.path), preview: !keep)
@@ -210,8 +196,6 @@ struct SearchView: View {
         if keep { workspace.activeFile?.editor.focus() }
     }
 }
-
-// MARK: - Rows
 
 private struct SearchFileRow: View {
     let file: SearchStore.FileResult
@@ -236,7 +220,6 @@ private struct SearchFileRow: View {
                 .animation(Motion.fade, value: open)
                 .frame(width: Size.Tree.chevronBox, height: Size.Tree.chevronBox)
                 .contentShape(Rectangle())
-                // The chevron folds; the rest of the row opens the file.
                 .onTapGesture(perform: toggle)
                 .storyAction(StoryID.Search.chevron(relative)) { toggle() }
             FileIconView(name: file.path, color: gitState.map(Theme.Git.color) ?? (selected ? Theme.text : Theme.secondary))
@@ -273,8 +256,6 @@ private struct SearchFileRow: View {
         .accessibilityAction { action(false) }
         .accessibilityAction(named: open ? "Collapse" : "Expand") { toggle() }
         .storyID(StoryID.Search.file(relative), press: { action(false) })
-        // The file drags out, as from the tree. A drag source also takes the click that
-        // brings the window forward, so one click opens the file there too.
         .onDrag { NSItemProvider(object: URL(fileURLWithPath: file.path) as NSURL) }
         .koreContextMenu("search") {
             [OptionItem("Reveal in Finder") { StoryHost.reveal([URL(fileURLWithPath: file.path)]) },
@@ -305,7 +286,6 @@ private struct SearchHitRow: View {
                 .truncationMode(.tail)
             Spacer(minLength: 0)
         }
-        // Under the file name.
         .padding(.leading, Size.Tree.leading + Size.Tree.chevronBox + Size.Tree.icon + Size.Tree.iconGap)
         .padding(.trailing, Size.Tree.trailing)
         .frame(height: Size.Tree.row)
@@ -318,17 +298,13 @@ private struct SearchHitRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { action(false) }
-        // Keyed by the 0-based line, like every storyline line.
         .storyID(StoryID.Search.result(store.relative(hit.path), line: hit.line - 1), press: { action(false) })
         .onDrag { NSItemProvider(object: URL(fileURLWithPath: hit.path) as NSURL) }
     }
 
-    /// The line from just before its first match, the matches on the find fill.
     private var preview: AttributedString {
         let text = hit.text as NSString
-        // A short lead-in, so the match is in view in a narrow sidebar.
         let first = hit.matches.first?.lowerBound ?? 0
-        // Indentation is dropped without a "…"; cutting into the text shows one.
         var indent = 0
         while indent < first, CharacterSet.whitespaces.contains(Unicode.Scalar(text.character(at: indent)) ?? "x") { indent += 1 }
         let start = max(indent, first - Layout.Search.leadIn)
@@ -365,16 +341,11 @@ private struct SearchHitRow: View {
     }
 }
 
-// MARK: - Fields
-
 extension StoryID.Search {
-    /// The query's Aa, ab and .* toggles.
     package static let matchCase = StoryID(.search, "case")
     package static let wholeWord = StoryID(.search, "word")
     package static let regex = StoryID(.search, "regex")
-    /// The ⋯ that shows the files to include and exclude.
     package static let filters = StoryID(.search, "filters")
-    /// "Clear filters", under no results while a filter is set.
     package static let clearFilters = StoryID(.search, "clearfilters")
 }
 
@@ -439,4 +410,3 @@ private struct SearchToggle: View {
         .tip(help)
     }
 }
-

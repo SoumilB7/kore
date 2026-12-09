@@ -3,11 +3,8 @@ import KoreCore
 import SwiftUI
 import src
 
-/// Where the pointer is on a cell's row: one tracker per row (a long notebook scrolls past
-/// hundreds), told apart by height.
 enum NotebookHover: Equatable { case none, cell, outputs, band }
 
-/// A cell and the band under it, with one hover tracker for both.
 struct NotebookRow: View {
     let cell: NotebookCell
     let index: Int
@@ -44,9 +41,6 @@ struct NotebookRow: View {
     nonisolated static let space = "notebook.row"
 }
 
-/// One cell (design §1): the gutter (run button and `[n]`), the selection edge, the source in
-/// its well (or a Markdown cell rendered), VS Code's status bar under it, the outputs, and the
-/// hover toolbar at the top right.
 struct NotebookCellView: View, Equatable {
     let cell: NotebookCell
     let index: Int
@@ -55,7 +49,6 @@ struct NotebookCellView: View, Equatable {
     let narrow: Bool
     let hover: NotebookHover
     let open: (URL) -> Void
-    /// Where its outputs start in the row (`NotebookRow` tells hovering them apart).
     let outputsAt: (CGFloat) -> Void
 
     nonisolated static func == (a: NotebookCellView, b: NotebookCellView) -> Bool {
@@ -83,7 +76,6 @@ struct NotebookCellView: View, Equatable {
             }
             if cell.kind == .code, !cell.outputs.isEmpty || editor.runner.runs[id].map(Self.waitsForInput) == true {
                 HStack(alignment: .top, spacing: 0) {
-                    // A click beside the outputs folds them (design §2j).
                     Color.clear
                         .frame(width: Size.Notebook.gutter)
                         .frame(maxHeight: .infinity)
@@ -96,14 +88,11 @@ struct NotebookCellView: View, Equatable {
         }
         .padding(.vertical, Size.Notebook.cellPadding)
         .contentShape(Rectangle())
-        // A click on the left edge folds the input (design §2j); elsewhere it selects the cell.
         .onTapGesture(coordinateSpace: .local) { at in
             if at.x < Size.Notebook.gutterLeading { editor.toggleInput([id]) } else { pick() }
         }
         .storyAction(StoryID.Notebook.edge(id)) { editor.toggleInput([id]) }
         .background(alignment: .leading) {
-            // The edge: blue when selected (fainter for a ⇧ selection), a hairline on hover;
-            // nothing drawn otherwise.
             if selected || multi || hovered {
                 Rectangle()
                     .fill(selected ? Theme.Notebook.edgeSelected : multi ? Theme.Notebook.edgeMulti : Theme.Notebook.edgeHover)
@@ -127,7 +116,6 @@ struct NotebookCellView: View, Equatable {
         return false
     }
 
-    /// A click on the cell: it's selected (⇧ adds the cells between), command mode.
     private func pick() {
         let extend = NSEvent.modifierFlags.contains(.shift)
         editor.select(cell.id, extend: extend)
@@ -152,11 +140,6 @@ struct NotebookCellView: View, Equatable {
     static let markdown = Language.all.first { $0.id == "markdown" } ?? .plain
 }
 
-// MARK: - Gutter
-
-/// The run button and the count (design §1, §4b): ▶ (faint until the cell is lit), a spinner
-/// that turns to a stop square under the pointer while it runs, a clock while queued; a ✓ that
-/// renders a Markdown cell being edited.
 private struct NotebookGutter: View {
     let cell: NotebookCell
     let editor: NotebookEditor
@@ -187,8 +170,6 @@ private struct NotebookGutter: View {
     @ViewBuilder private func button(_ run: NotebookRunner.CellRun?) -> some View {
         switch run {
         case nil where !lit, .finished? where !lit:
-            // At rest the button is invisible: its room only, no button, tip or hover tracking
-            // (a long notebook scrolls past hundreds of these).
             Color.clear
                 .frame(width: Size.Notebook.runButton, height: Size.Notebook.runButton)
                 .storyAction(StoryID.Notebook.run(cell.id)) { editor.select(cell.id); editor.run([cell.id]) }
@@ -230,7 +211,6 @@ private struct NotebookGutter: View {
     }
 }
 
-/// The running cell's spinner: a ring with an accent arc, turning.
 struct NotebookSpinner: View {
     var body: some View {
         TimelineView(.animation) { context in
@@ -245,10 +225,6 @@ struct NotebookSpinner: View {
     }
 }
 
-// MARK: - Status bar
-
-/// VS Code's cell status bar: ✓ or ✗ and the time, "Queued", "Starting kernel", "Waiting for
-/// input", or the seconds counting up while it runs.
 enum NotebookStatus: Equatable {
     case done(ok: Bool, seconds: Double)
     case queued
@@ -264,7 +240,6 @@ enum NotebookStatus: Equatable {
         case .input?: return .input
         case .finished(let status, let seconds)?: return .done(ok: status == .ok, seconds: seconds)
         case nil:
-            // A saved run's timing, as JupyterLab records it.
             guard cell.executionCount != nil, let execution = cell.metadata["execution"],
                 let start = execution["iopub.execute_input"]?.string.flatMap(Self.date),
                 let end = execution["shell.execute_reply"]?.string.flatMap(Self.date)
@@ -312,10 +287,6 @@ private struct NotebookStatusBar: View {
     }
 }
 
-// MARK: - The source
-
-/// A cell's source in its well: the editor while edited, else its text in the editor's colours
-/// with line numbers and Find's marks. A click there edits it (design §1a).
 private struct NotebookWell: View {
     let cell: NotebookCell
     let editor: NotebookEditor
@@ -324,8 +295,6 @@ private struct NotebookWell: View {
 
     var body: some View {
         let numbers = editor.lineNumbers && cell.kind == .code
-        // The numbers' column, then the code: the same in both modes, so nothing moves when
-        // the editor opens. Long lines never widen the cell (they clip, or scroll in the editor).
         HStack(alignment: .top, spacing: 0) {
             if numbers { NotebookLineNumbers(source: cell.source) }
             if editing {
@@ -350,7 +319,6 @@ private struct NotebookWell: View {
             if editing { RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(Theme.Notebook.wellFocused, lineWidth: Stroke.hairline) }
         }
         .overlay(alignment: .bottomTrailing) {
-            // On the well's colour, so a long line's end goes under it rather than through it.
             Text(language == .plain ? "Raw" : language.name)
                 .font(TextStyle.Notebook.language)
                 .foregroundStyle(Theme.tertiary)
@@ -363,7 +331,6 @@ private struct NotebookWell: View {
     }
 }
 
-/// A cell's line numbers, right-aligned in their column (both modes).
 struct NotebookLineNumbers: View {
     let source: String
 
@@ -377,14 +344,12 @@ struct NotebookLineNumbers: View {
             .padding(.trailing, Size.Notebook.lineNumberGap)
     }
 
-    /// "1\n2\n3" for a three-line source.
     static func numbers(_ source: String) -> String {
         let count = source.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
         return (1...count).map(String.init).joined(separator: "\n")
     }
 }
 
-/// The source as text, unwrapped and clipped at the well's edge as the design's `pre` is.
 private struct NotebookSourceText: View {
     let cell: NotebookCell
     let editor: NotebookEditor
@@ -411,10 +376,6 @@ private struct NotebookSourceText: View {
 
 }
 
-// MARK: - Markdown cells
-
-/// A Markdown cell rendered (design §1b): no run button, no count; a double click or ↩ opens
-/// its source.
 private struct NotebookMarkdownCell: View {
     let cell: NotebookCell
     let editor: NotebookEditor
@@ -442,9 +403,6 @@ private struct NotebookMarkdownCell: View {
     }
 }
 
-// MARK: - Toolbars
-
-/// A hover toolbar's buttons (the cell's and an output's): raised, small, one tip each.
 struct NotebookToolbar: View {
     struct Item: Identifiable {
         let symbol: String
@@ -499,8 +457,6 @@ private struct NotebookToolButton: View {
     }
 }
 
-/// The cell's hover toolbar (design §1a), and its More popup. A narrow window keeps Run Below,
-/// Delete and More; the rest go into More (design §5a).
 private struct NotebookCellTools: View {
     let cell: NotebookCell
     let index: Int
@@ -531,7 +487,6 @@ private struct NotebookCellTools: View {
     }
 }
 
-/// More: the rest of VS Code's cell menu, as a Kore popup.
 private struct NotebookMoreMenu: View {
     let cell: NotebookCell
     let editor: NotebookEditor
@@ -580,7 +535,6 @@ private struct NotebookMoreMenu: View {
     }
 }
 
-/// A row of a notebook popup: lit under the pointer.
 struct NotebookMenuRow: View {
     let title: String
     var detail: String? = nil
@@ -605,10 +559,6 @@ struct NotebookMenuRow: View {
     }
 }
 
-// MARK: - Between cells
-
-/// The band between two cells (design §1a): on hover, a hairline and "+ Code" / "+ Markdown".
-/// Its row tells it the pointer is on it (`NotebookRow`).
 struct NotebookInsertBand: View {
     let index: Int
     let editor: NotebookEditor
@@ -635,12 +585,10 @@ struct NotebookInsertBand: View {
     }
 
     private func button(_ title: String, _ kind: NotebookCell.Kind) -> some View {
-        // Named for storylines on the band itself, shown or not.
         NotebookInsertButton(title: title) { editor.insert(kind, at: index) }
     }
 }
 
-/// The band above the first cell, which has no row: its own tracker.
 struct NotebookFirstBand: View {
     let editor: NotebookEditor
     @StateObject private var hovered = Local(false)

@@ -4,13 +4,6 @@ import HostClient
 import KoreUI
 import LinkProtocol
 
-// A tab dragged to the very first or the very last place lands there, in a window on this Mac's
-// folder and in a box's: before the first tab and past the last (up to `+`) are places, not the
-// end tabs' middles, where a held tab groups. Held there past the group wait, it only moves. A
-// box window's order then holds through the box's next state and a reconnect.
-
-/// Drags a tab by its middle into the first tab's leading edge, or past the last tab, and holds
-/// it there past the group wait before letting go.
 struct DragTabToEnd: Step {
     enum End: String { case first, last }
     let tab: Int
@@ -32,13 +25,10 @@ struct DragTabToEnd: Step {
 }
 
 enum TabEdges {
-    /// The window's tabs in order, as their ids when the story began (`ids`), by those places.
     @MainActor static func order(_ workspace: Workspace, _ ids: [UUID]) -> [Int] {
         workspace.tabs.compactMap { tab in ids.firstIndex(of: tab.id) }
     }
 
-    /// Tab 3 of four to the first place, then tab 1 (second by then) to the last: the order
-    /// checked after each, and no group made.
     @MainActor static func drags(_ workspace: @escaping @MainActor (StoryContext) throws -> Workspace) -> [any Step] {
         let ids = Ids()
         return [
@@ -65,7 +55,6 @@ enum TabEdges {
     }
 }
 
-/// In a window on this Mac's folder.
 final class TabDragToEnds: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -74,9 +63,6 @@ final class TabDragToEnds: Storyline {
     }
 }
 
-/// In a box's window: its four chats listed by a scripted box over a pipe pair (nothing dials).
-/// The order holds through the box's next delta, which lists its tabs in its own order and adds a
-/// chat (at the end), and through a reconnect's snapshot.
 final class BoxTabDragToEnds: Storyline {
     override class var tags: Set<Tag> { [.gate] }
 
@@ -105,7 +91,6 @@ final class BoxTabDragToEnds: Storyline {
     }
 }
 
-/// A step of the scripted box's that waits.
 struct BoxStep: Step {
     let label: String
     let action: @MainActor (StoryContext) async throws -> Void
@@ -118,11 +103,8 @@ struct BoxStep: Step {
     func run(_ story: StoryContext) async throws { try await action(story) }
 }
 
-/// A box for one storyline: answers each dial's hello with a snapshot of one folder's window,
-/// its chats in the box's own order. Its window closes when the storyline ends.
 @MainActor
 final class ScriptedTabsBox: StoryFinishing {
-    /// Not a box the other storylines name (`mybox`): this one's connection stays adopted.
     let alias = "edgebox"
     let folder = "/home/me/app"
     var ids = ["c1", "c2", "c3", "c4"]
@@ -159,7 +141,6 @@ final class ScriptedTabsBox: StoryFinishing {
         return workspace
     }
 
-    /// The window's tabs as the box's chat ids, in order.
     func chatIds() throws -> [String] {
         try workspace().tabs.compactMap { tab in tab.chat.flatMap { chat in ids.first { chat.title == Self.title($0) } } }
     }
@@ -186,7 +167,6 @@ final class ScriptedTabsBox: StoryFinishing {
         return rev
     }
 
-    /// A dial: a new pipe pair, the box's end answering the hello with its snapshot.
     private func dial() -> any HostTransport {
         let toHost = Pipe(), toMac = Pipe()
         let mac = PipeTransport(input: toMac.fileHandleForReading, output: toHost.fileHandleForWriting)

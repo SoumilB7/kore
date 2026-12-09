@@ -3,12 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-// Found by black-box runs (0.3.5–0.3.7), kept as regression storylines for what they found:
-// /rename missing from the "/" menu, an empty /rename sent on as a message, the table's Copy over
-// its header, the eighth tab past the window's edge, a working tab's close question unseen, and
-// Full access taken mid-turn by the scripted Claude.
-
-/// Appends a line to the storyline's notes.txt (an observation, never a failure).
 struct StoryNote: Step {
     let what: String
     let value: @MainActor (StoryContext) -> String
@@ -40,18 +34,12 @@ struct StoryNote: Step {
         + "draft=“\(c.draft)” chip=\(c.command?.name ?? "-") users=\(userRows(s))"
 }
 
-/// How many messages went to the CLI.
 @MainActor private func sends(_ s: StoryContext) throws -> Int {
     try s.scriptedBackend().log.filter { if case .send = $0 { true } else { false } }.count
 }
 
 private let heldCommand: Beat = .tool(name: "Bash", detail: "sleep 5", output: "ok", wait: .release)
 
-// MARK: /rename in the "/" menu
-
-/// "/" lists Kore's /rename whatever the CLI listed (the scripted CLI lists nothing), "/ren"
-/// finds it first, and picking it puts it in the chip: the name typed after it renames the chat
-/// and the CLI's session, and nothing goes to the model.
 final class RenameSlashMenu: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let rename = Locator.id(StoryID.Composer.command(SlashCommand.rename.name))
@@ -92,12 +80,6 @@ final class RenameSlashMenu: ChatStoryline {
     }
 }
 
-// MARK: An empty /rename
-
-/// "/rename" with no name says how it's used and leaves the command ready for the name: typed
-/// with the menu closed, "/rename " with the caret after it; picked from the menu, the chip. The
-/// name typed next renames. "/rename/rename <name>" (a /rename typed again after the one left) is
-/// the one command, never a message to the model.
 final class RenameEmptyKeepsCommand: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -110,7 +92,6 @@ final class RenameEmptyKeepsCommand: ChatStoryline {
         return super.steps() + [
             Send("hi"), TurnFinished(1), WaitIdle(),
             WaitForFocus(.id(StoryID.Composer.field)),
-            // Typed, the menu closed.
             TypeText("/rename"), WaitIdle(), Key(.escape), Key(.returnKey), WaitIdle(),
             Expect.rows("the usage line") { rows in rows.contains { $0.text == SlashCommand.renameUsage } },
             Expect("“/rename ” left, no chip", found: { chatState($0) }) { s in
@@ -122,7 +103,6 @@ final class RenameEmptyKeepsCommand: ChatStoryline {
                 try $0.activeChat().title == "Typed Name"
             },
             nothingSent("typed"),
-            // Picked from the menu: the chip stays for the name.
             TypeText("/ren"), WaitIdle(), Key(.returnKey), WaitIdle(),
             Expect("the chip", found: { chatState($0) }) { try $0.activeChat().command?.name == SlashCommand.rename.name },
             Key(.returnKey), WaitIdle(),
@@ -135,7 +115,6 @@ final class RenameEmptyKeepsCommand: ChatStoryline {
                 try $0.activeChat().title == "Chip Name"
             },
             nothingSent("picked"),
-            // Typed again after the one left.
             Do("“/rename/rename Twice” in the composer") { s in
                 let c = try s.activeChat()
                 c.command = nil
@@ -150,19 +129,11 @@ final class RenameEmptyKeepsCommand: ChatStoryline {
     }
 }
 
-// MARK: Table Copy by its corner
-
-/// Copy shows by the table's top-right corner, outside it: beside it in the margin when there's
-/// room, else just over its top edge. It never covers the table's text (a header-only table's
-/// second cell was under it), and the table is no taller for it. It copies tabbed rows; a drag
-/// across the table copies it as Markdown, as written. Links are their text in both.
 class TableCopyCorner: ChatStoryline {
     override class var isFamily: Bool { self == TableCopyCorner.self }
     override class var tags: Set<Tag> { [.chat, .gate] }
     class var table: String { "" }
-    /// The table as a drag across it copies it (as written, links as their text).
     class var written: String { table }
-    /// The table as its Copy takes it.
     class var tabbed: String { "" }
     class var size: CGSize { CGSize(width: 1000, height: 760) }
     override class var needs: Needs { Needs(window: size) }
@@ -195,7 +166,6 @@ class TableCopyCorner: ChatStoryline {
             WaitForElement(.id(id.part(.copy))),
             Snapshot("table-hover"),
             StoryNote("frames") { Self.frames($0) },
-            // Frames are the window's, y up: the table's top is its maxY.
             Expect("Copy outside the table at its top-right corner, in the window, the table no taller", found: { Self.frames($0) }) { s in
                 guard let t = StoryRegistry.entry(id.raw)?.frame, let c = StoryRegistry.entry(id.part(.copy).raw)?.frame,
                     let content = s.window?.contentView?.bounds
@@ -222,7 +192,6 @@ class TableCopyCorner: ChatStoryline {
     }
 }
 
-/// A header and no rows: the chip covered its second cell.
 final class TableCopyHeaderOnly: TableCopyCorner {
     override class var table: String { "| Name | Qty |\n|---|--:|" }
     override class var tabbed: String { "Name\tQty" }
@@ -234,7 +203,6 @@ final class TableCopyNarrowWindow: TableCopyCorner {
     override class var size: CGSize { CGSize(width: 520, height: 700) }
 }
 
-/// Wider than the column: it scrolls sideways, filling the column.
 final class TableCopyWide: TableCopyCorner {
     override class var table: String {
         let cols = (1...12).map { "Column number \($0)" }
@@ -260,13 +228,6 @@ final class TableCopyFancy: TableCopyCorner {
     override class var tabbed: String { "Key\tValue\ncode\tbold and it\na | b\t名前 🚀\n\tempty left\ndocs\tlink" }
 }
 
-// MARK: Eight tabs in view
-
-/// Eight chats in a 1000-point window: the strip shows the tabs that fit whole, `»N` counting the
-/// rest, and the strip, `»N`, `+` and History are inside the window. A tab out of view (the eighth
-/// sits past the strip's end, its frame past the window's edge, clipped) is still a click away:
-/// scrolled to, as a person scrolls the strip, it's wholly in view and switches; the black-box
-/// run's "8th tab past the window" was the harness clicking it unscrolled.
 final class TabFitEight: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var needs: Needs { Needs(window: CGSize(width: 1000, height: 760)) }
@@ -301,8 +262,6 @@ final class TabFitEight: ChatStoryline {
     }
 }
 
-/// Eight chats streaming, tabs switched a frame apart: every chat ends with its own whole answer,
-/// and each tab, the eighth too, is in the window to switch to.
 final class TabRapidSwitch: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -355,18 +314,12 @@ final class TabRapidSwitch: Storyline {
     }
 }
 
-// MARK: Closing a working tab with messages queued
-
-/// ⌘W on a chat whose turn runs with two messages queued asks first, in the tab, and the strip
-/// shows the question where the tab is (it showed nothing there). Cancel keeps it all; Stop closes
-/// the tab, and the strip and the model agree: one tab, the chat reopenable.
 final class TabCloseQueued: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
         CLIScript(turns: [[.startTurn, heldCommand, .finishTurn(.completed)], CLIScript.reply("r")])
     }
 
-    /// The working chat's tab, found by its chat.
     @MainActor static func tab(_ s: StoryContext) -> StoryID? {
         guard let w = s.app.workspace, let i = w.tabs.firstIndex(where: { $0.chat?.title == "Run the command" }) else { return nil }
         return w.storyTabID(at: i)
@@ -387,7 +340,6 @@ final class TabCloseQueued: ChatStoryline {
         }
     }
 
-    /// Presses the working tab's Stop (`.allow`) or Cancel.
     struct PressInTab: Step {
         let part: StoryID.Part
         var label: String { "Press the working tab's \(part == .allow ? "Stop" : "Cancel")" }
@@ -398,7 +350,6 @@ final class TabCloseQueued: ChatStoryline {
     }
 
     override func steps() -> [any Step] {
-        // The tab shows its close question (its Stop is registered).
         let asking = { (id: UUID) in StoryRegistry.entry(StoryID.Tabs.tab(id).part(.allow).raw) != nil }
         let tabs = { (s: StoryContext) -> String in
             guard let w = s.app.workspace else { return "-" }
@@ -442,12 +393,6 @@ final class TabCloseQueued: ChatStoryline {
     }
 }
 
-// MARK: Full access mid-turn
-
-/// Full access picked while a turn runs: both CLIs take it in place at once, the turn going on
-/// and Claude's CLI never started again (every Claude launch can bypass, `ClaudeBackend.setMode`).
-/// Lowered and raised again between turns, in place too. Lowered later, the next turn runs at the
-/// lowered mode; the pill says the mode the chat is in throughout.
 final class FullAccessMidTurn: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -488,7 +433,6 @@ final class FullAccessMidTurn: ChatStoryline {
             Expect("in Full access at once, mid-turn", timeout: .seconds(5), found: { chatState($0) }) { try $0.activeChat().mode == full },
             Release(), TurnFinished(1), WaitIdle(),
             honest("after the turn"),
-            // Down and up again between turns: in place.
             Press(pill), WaitForElement(popup), Press(row(first)), WaitIdle(),
             Expect("lowered between turns", timeout: .seconds(10), found: { chatState($0) }) { try $0.activeChat().mode == first },
             Press(pill), WaitForElement(popup), Press(row(full)), WaitIdle(),

@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// The plan's windows as each CLI reports them in passing, the log Kore keeps of them, and the
-/// list of Kore's own sessions.
 @Suite("Plan snapshots")
 struct PlanSnapshotTests {
     static func scratch() throws -> URL {
@@ -25,7 +23,6 @@ struct PlanSnapshotTests {
         #expect(abs(snapshot.windows[1].used - 37) < 1e-9)
         #expect(snapshot.windows[0].resetsAt == Date(timeIntervalSince1970: 1_792_659_000))
         #expect(snapshot.windows[0].start == Date(timeIntervalSince1970: 1_792_659_000 - 5 * 3600))
-        // Anything else isn't one.
         #expect(PlanSnapshot.claude(rateLimitEvent: ["type": "assistant"], account: nil) == nil)
     }
 
@@ -45,7 +42,6 @@ struct PlanSnapshotTests {
     }
 
     @Test func codexWindowsAreKeyedByLength() {
-        // The week first, as the current plans send it; a second limit id of its own.
         let read: JSONValue = [
             "rateLimitsByLimitId": [
                 "codex": ["limitId": "codex", "planType": "prolite", "primary": ["usedPercent": 7, "windowDurationMins": 10080, "resetsAt": 1_793_335_108]],
@@ -56,7 +52,6 @@ struct PlanSnapshotTests {
         #expect(snapshot?.account == "plan:prolite")
         #expect(snapshot?.windows.map(\.minutes) == [10080, 300])
         #expect(snapshot?.windows.map(\.limit) == [nil, "codex_other"])
-        // A pushed update with one window.
         let pushed: JSONValue = ["rateLimits": ["primary": ["usedPercent": 9, "windowDurationMins": 10080, "resetsAt": 1_793_335_108]]]
         #expect(PlanSnapshot.codex(rateLimits: pushed, account: nil, source: "stream")?.windows.first?.used == 9)
     }
@@ -82,7 +77,6 @@ struct PlanSnapshotTests {
         let now = Date()
         let window = PlanSnapshot.Window(minutes: 300, used: 4, resetsAt: now.addingTimeInterval(3600))
         log.append(PlanSnapshot(at: now, cli: "claude", account: "a", source: "stream", windows: [window]))
-        // The same reading from a second chat a moment later isn't written again.
         log.append(PlanSnapshot(at: now.addingTimeInterval(5), cli: "claude", account: "a", source: "read", windows: [window]))
         var later = window
         later.used = 5
@@ -124,7 +118,6 @@ struct PlanSnapshotTests {
         sessions.record(cli: "claude", session: "ddd", folder: folder, launch: "new")
         sessions.record(cli: "claude", session: "ddd", folder: folder, launch: "again")
         sessions.sync()
-        // Read again from the file: each id once, the log's ids kept.
         known = KoreSessions(url: folder.appendingPathComponent("sessions.jsonl"), logs: nil).known()
         #expect(known.ids == ["claude": ["aaa", "ddd"], "codex": ["ccc"]])
         let text = try String(contentsOf: folder.appendingPathComponent("sessions.jsonl"), encoding: .utf8)

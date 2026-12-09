@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// SVG and video in the chat's viewer: which view a chip opens, and the chip's picture, made once
-/// off the main actor. On a temp folder.
 @MainActor
 @Suite("SVG and video in the viewer")
 struct MediaViewerTests {

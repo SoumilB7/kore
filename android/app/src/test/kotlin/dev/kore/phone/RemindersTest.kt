@@ -10,7 +10,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A box chat's reminder on the phone (S6, D9, D10): the Mac's picks, at a fixed instant; a dot once it came. */
 class RemindersTest {
     private val zone = ZoneId.of("Asia/Kolkata")
     private val now = ZonedDateTime.of(2026, 12, 11, 22, 30, 0, 0, zone).toInstant().toEpochMilli()

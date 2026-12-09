@@ -6,14 +6,10 @@ import KoreModel
 import LinkProtocol
 import src
 
-/// Each box's layout switch on this Mac (S6): what this Mac holds for the box, read for the
-/// export and let go on the receipt; the box's layout written back into this Mac's keys for 30
-/// days, and on the way back.
 @MainActor
 enum BoxLayouts {
     private static var switches: [String: BoxLayoutSwitch] = [:]
 
-    /// The box's switch, its windows following the box's layout from now on.
     static func of(_ connection: HostConnection) -> BoxLayoutSwitch {
         if let made = switches[connection.alias], made.connection === connection { return made }
         let made = BoxLayoutSwitch(connection: connection, stores: stores(connection))
@@ -34,7 +30,6 @@ enum BoxLayouts {
         "\(NodeNames.name(alias)) lays out its windows and can't be reached now: change them once it's back."
     }
 
-    /// The owner's flip: the switch, asking which layout to keep when the box has one (D15).
     static func flip(_ connection: HostConnection, in window: NSWindow?) async {
         let layouts = of(connection)
         var outcome = await layouts.flip()
@@ -52,13 +47,11 @@ enum BoxLayouts {
         for workspace in Workspace.boxWindows(connection.alias) { workspace.followBoxLayout() }
     }
 
-    /// The owner's "back to this Mac's layout".
     static func back(_ connection: HostConnection, in window: NSWindow?) async {
         if let line = await of(connection).rollback() { return await KoreAsk.tell(line, key: "box.layout.back", in: window) }
         await KoreAsk.tell(LayoutResult.rolledBack, key: "box.layout.back", in: window)
     }
 
-    /// A stable id here for a group the box names.
     nonisolated static func uuid(_ id: String) -> UUID {
         if let uuid = UUID(uuidString: id) { return uuid }
         var bytes = Array(SHA256.hash(data: Data(("box-group:" + id).utf8)).prefix(16))
@@ -66,8 +59,6 @@ enum BoxLayouts {
         bytes[8] = (bytes[8] & 0x3F) | 0x80
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
     }
-
-    // MARK: This Mac's stores
 
     private static func ms(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 
@@ -114,8 +105,6 @@ enum BoxLayouts {
         return stores
     }
 
-    /// The box's layout into this Mac's keys: its windows' groups, its reminders, the folders
-    /// its Welcome forgot.
     static func writeLegacy(_ layout: LayoutExport, alias: String) {
         for window in layout.windows { Workspace.keepBoxGroups(KeptTabGroups(window), alias: alias, folder: window.folder) }
         BoxReminders.replace(alias, with: Dictionary((layout.reminders ?? []).map { ($0.chatId, $0.reminder.chatReminder) }, uniquingKeysWith: { a, _ in a }))
@@ -124,7 +113,6 @@ enum BoxLayouts {
 }
 
 extension KeptTabGroups {
-    /// A box window's groups as the box lays them out.
     init(_ window: LayoutWindow) {
         let groups = (window.groups ?? []).map { group in
             TabGroup(
@@ -139,7 +127,6 @@ extension KeptTabGroups {
         self.init(groups: groups, members: members)
     }
 
-    /// As an export's window: its chats and their groups, in the order kept.
     func layoutWindow(folder: String, editedAt: Int64) -> LayoutWindow {
         var made = LayoutWindow(folder: folder, chatIds: members.map(\.chat), editedAt: editedAt)
         made.groups = groups.map { group in
@@ -152,6 +139,5 @@ extension KeptTabGroups {
 }
 
 extension BoxLayouts {
-    /// A group's maker as the box keeps it (a box chat's opener key is its id there).
     nonisolated static func maker(_ group: TabGroup) -> String? { group.madeBy.flatMap { LinkPolicy.plainID($0) ? $0 : nil } }
 }

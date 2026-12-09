@@ -3,12 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// Kore's writes into Claude's settings: only the platform's keys move, the rest of the file
-/// stays as it was, the file stays 0600 and is backed up once; and the pieces the sign-in
-/// methods read (the SSO page, Codex's policy, AWS profiles, the Terminal hand-off).
 @Suite("Claude settings")
 struct ClaudeSettingsTests {
-    /// A scratch folder of its own, gone after the test.
     final class Scratch {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-settings-\(UUID().uuidString)", isDirectory: true)
         var file: URL { folder.appendingPathComponent("settings.json") }
@@ -45,13 +41,11 @@ struct ClaudeSettingsTests {
         #expect(env.keys == ["FOO", "CLAUDE_CODE_USE_BEDROCK", "AWS_REGION", "AWS_PROFILE"])
         #expect(env.string("AWS_PROFILE") == "dev" && env.string("AWS_REGION") == "us-west-2")
         #expect(scratch.mode(scratch.file) == 0o600)
-        // One backup, of the file as it was before Kore first wrote it.
         let backup = SettingsFile.backup(of: scratch.file)
         #expect(try String(contentsOf: backup, encoding: .utf8) == Self.original)
         #expect(scratch.mode(backup) == 0o600)
         try SettingsFile.write(saved, to: scratch.file)
         #expect(try String(contentsOf: backup, encoding: .utf8) == Self.original)
-        // Valid JSON, and nothing else left in the folder.
         #expect((try? JSONSerialization.jsonObject(with: Data(contentsOf: scratch.file))) is [String: Any])
         #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.folder.path).sorted() == ["settings.json", "settings.json.kore-backup"])
     }
@@ -70,7 +64,6 @@ struct ClaudeSettingsTests {
         let out = ClaudeSettings.removing(.bedrock, from: saved)
         #expect(out.keys == ["theme", "env"])
         #expect(out.object("env").keys == ["FOO", "ANTHROPIC_DEFAULT_OPUS_MODEL"])
-        // A platform alone in env leaves no empty env behind.
         let vertex = ClaudeSettings.saving(.vertex(credentials: .gcloud, project: "p", region: "us-east5", keyFile: nil), in: SettingsDocument())
         #expect(ClaudeSettings.removing(.vertex, from: vertex).keys == [])
     }
@@ -124,7 +117,6 @@ struct ClaudeSettingsTests {
         try "{ not json".write(to: scratch.file, atomically: true, encoding: .utf8)
         #expect(throws: SettingsDocument.Failure.invalid) { try SettingsFile.read(scratch.file) }
         #expect(throws: SettingsDocument.Failure.invalid) { try SettingsDocument(parsing: Data("[1, 2]".utf8)) }
-        // Missing or empty: an empty object.
         #expect(try SettingsFile.read(scratch.folder.appendingPathComponent("none.json")).keys == [])
         #expect(try SettingsDocument(parsing: Data(" \n".utf8)).keys == [])
     }
@@ -155,8 +147,6 @@ struct ClaudeSettingsTests {
         #expect(ClaudeSettings.awsAuthRefresh(files: [managed]) == nil)
     }
 
-    // MARK: Kore's key file
-
     @Test func theKeyGoesToAPrivateFileClaudesHelperPrints() throws {
         let scratch = Scratch()
         let support = scratch.folder.appendingPathComponent("it's support", isDirectory: true)
@@ -167,7 +157,6 @@ struct ClaudeSettingsTests {
         let mode = { (url: URL) in (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int) ?? 0 }
         #expect(try mode(file) == 0o600 && mode(file.deletingLastPathComponent()) == 0o700)
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path) == ["claude-api-key"])
-        // The helper is `/bin/cat` of the quoted path; the shell Claude runs it in prints the key.
         let helper = ClaudeSettings.keyHelper(file: file)
         #expect(helper.hasPrefix("/bin/cat '") && !helper.contains("security"))
         let run = Process()
@@ -178,7 +167,6 @@ struct ClaudeSettingsTests {
         try run.run()
         run.waitUntilExit()
         #expect(String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "sk-ant-2")
-        // A key file others may read is refused.
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
         #expect(throws: SecretFile.Loose.self) { _ = try SecretFile.read(file) }
     }
@@ -187,20 +175,15 @@ struct ClaudeSettingsTests {
         var old = SettingsDocument()
         old.set("apiKeyHelper", string: ClaudeSettings.oldKeyHelper)
         #expect(ClaudeSettings.saved(in: old) == .oldKey)
-        // Entering the key again replaces it; signing out removes it; anyone else's stays.
         #expect(ClaudeSettings.savingKey(in: old).string("apiKeyHelper") == ClaudeSettings.keyHelper)
         #expect(ClaudeSettings.removingKey(from: old).text("apiKeyHelper") == nil)
     }
-
-    // MARK: What the methods read
 
     @Test func theSSOPageIsTheVisitLine() {
         let out = "Opening browser to sign in…\nIf the browser didn't open, visit: https://claude.com/cai/oauth/authorize?code=true&login_method=sso\nPaste code here if prompted > "
         #expect(ClaudeAuth.visitURL(out)?.host() == "claude.com")
         #expect(ClaudeAuth.visitURL(out)?.query()?.contains("login_method=sso") == true)
-        // Half a line isn't a page yet.
         #expect(ClaudeAuth.visitURL("If the browser didn't open, visit: https://claude.com/cai/oa") == nil)
-        // A terminal hyperlink around it is taken off.
         let link = "If the browser didn't open, visit: \u{1B}]8;;https://claude.com/x\u{07}https://claude.com/x\u{1B}]8;;\u{07}\n"
         #expect(ClaudeAuth.visitURL(link)?.absoluteString == "https://claude.com/x")
         #expect(ClaudeAuth.visitURL("visit: file:///etc/passwd\n") == nil)
@@ -231,15 +214,12 @@ struct ClaudeSettingsTests {
     }
 
     @Test func theTerminalHandOffRunsTheCLIInTheFolder() {
-        // Other suites switch the active account. This case is specifically the main login.
         let script = CLIProfiles.$pinned.withValue(CLIProfiles.Pin(cli: "claude", id: nil)) {
             TerminalLogin.script(claude: "/opt/my tools/claude", arguments: ["/login"], folder: URL(fileURLWithPath: "/w/it's here"))
         }
         #expect(script == "#!/bin/zsh -l\nrm -f -- \"$0\"\ncd -- '/w/it'\\''s here' 2>/dev/null\nexec '/opt/my tools/claude' '/login'\n")
     }
 
-    /// A hand-off ends once its login file names an account it didn't (an added login's starts
-    /// with none), whichever folder that is: a write without one goes by. Stop ends it too.
     @Test func theTerminalHandOffEndsWhenItsLoginFileNamesSomeone() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -266,8 +246,6 @@ struct ClaudeSettingsTests {
         await #expect(throws: CancellationError.self) { try await wait.value }
     }
 
-    /// Credentials from the launch shell never reach a CLI Kore starts, a platform's switch and
-    /// its key together; what only says where things are does.
     @Test func platformSwitchesAndKeysAreStrippedTogether() {
         for name in [
             "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_MANTLE", "AWS_BEARER_TOKEN_BEDROCK",
@@ -280,9 +258,6 @@ struct ClaudeSettingsTests {
         }
     }
 
-    /// Kore opened from inside a claude CLI session: that session's variables (its effort, id,
-    /// messaging token) go nowhere Kore starts; a person's own generic ones stay unless Claude
-    /// Code set them; their own tuning variables stay always.
     @Test func aHostSessionsVariablesAreNotPassedOn() {
         let hosted = [
             "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli", "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SESSION_ATTENDED": "0",

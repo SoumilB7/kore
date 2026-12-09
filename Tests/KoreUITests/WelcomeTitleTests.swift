@@ -4,9 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A box rekeyed to its KoreNet id is "mybox" on the Welcome (2026-11-15: its big title showed the
-/// id while the switcher chip said "mybox"), in a copied chat's line and in the move's progress:
-/// its own name, never the alias it was set up by (2026-11-24).
 @MainActor
 @Suite("welcome names a rekeyed box")
 struct WelcomeTitleTests {

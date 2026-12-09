@@ -1,10 +1,6 @@
 import AppKit
 import SwiftUI
 
-// How the transcript's rows take part in its one selection (TranscriptSelection): the timeline
-// hands down the selection, each selectable row its entry, and each of its texts reports its
-// frame. A press, drag, ⌘C or ⌘A goes to the responder view at the corner of the rows.
-
 private struct TranscriptSelectionKey: EnvironmentKey {
     static let defaultValue: TranscriptSelection? = nil
 }
@@ -14,13 +10,11 @@ private struct SelectionEntryKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    /// The selection of the transcript a view is in; nil outside one.
     var transcriptSelection: TranscriptSelection? {
         get { self[TranscriptSelectionKey.self] }
         set { self[TranscriptSelectionKey.self] = newValue }
     }
 
-    /// The entry of the transcript row a view is in, when its texts are selectable.
     var selectionEntry: UUID? {
         get { self[SelectionEntryKey.self] }
         set { self[SelectionEntryKey.self] = newValue }
@@ -28,13 +22,8 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// A transcript row whose texts take part in the selection: they report under `entry`, and
-    /// the row draws its part of the selection over itself.
     func selectionRow(_ entry: UUID) -> some View { modifier(SelectionRow(entry: entry)) }
 
-    /// A text of a selectable row, at `path` among the row's texts, showing `text` set in
-    /// `style`. Outside a selectable row (a file preview, a pinned message, a closed tool box)
-    /// it's selectable on its own once the pointer reaches it, as before.
     func selectableText(_ path: [Int], _ text: AttributedString, _ style: SelectionStyle, enabled: Bool = true) -> some View {
         modifier(SelectableText(path: path, text: text, style: style, enabled: enabled))
     }
@@ -43,7 +32,6 @@ extension View {
         modifier(SelectableText(path: path, text: AttributedString(text), style: style, enabled: enabled))
     }
 
-    /// A text stopped at `shown` points of its height, and what a plain click on it does.
     func selectableText(_ path: [Int], _ text: String, _ style: SelectionStyle, shown: CGFloat?, click: (() -> Void)?) -> some View {
         modifier(SelectableText(path: path, text: AttributedString(text), style: style, enabled: true, shown: shown, click: click))
     }
@@ -79,7 +67,6 @@ private struct SelectableText: ViewModifier {
     var click: (() -> Void)?
     @Environment(\.transcriptSelection) private var selection
     @Environment(\.selectionEntry) private var entry
-    /// This view, among others of the same text (`TranscriptSelection.textLeft`).
     @StateObject private var view = Local(UUID())
 
     func body(content: Content) -> some View {
@@ -96,9 +83,6 @@ private struct SelectableText: ViewModifier {
     }
 }
 
-/// A row's part of the selection, in the system's selection colour. Kore's text is light on a
-/// dark ground, so the fill is lightened in, not laid over: the ground and fills under it take
-/// the selection's colour, and the lighter text stays as it was.
 private struct SelectionHighlight: View {
     let entry: UUID
     @ObservedObject var selection: TranscriptSelection
@@ -118,14 +102,11 @@ private struct SelectionHighlight: View {
     }
 }
 
-/// A row's find matches (`TranscriptFind`), filled as the editor fills them, the current one
-/// stronger. Only rows with matches are told of a search (`FindRowMarks`).
 private struct FindHighlight: View {
     let entry: UUID
     let selection: TranscriptSelection
 
     var body: some View {
-        // Closed, a row reads one flag and builds nothing more.
         if let find = selection.find, find.isOpen {
             FindFills(marks: find.marks(entry), entry: entry, selection: selection)
         }
@@ -153,17 +134,11 @@ private struct FindFills: View {
     }
 }
 
-/// The transcript's place in the responder chain and its pointer handling: a point at the top
-/// corner of its content, so its coordinates are the rows' content space.
 struct SelectionResponder: NSViewRepresentable {
     let selection: TranscriptSelection
-    /// The chat's tab is hidden under the active one: it takes no presses.
     let hidden: Bool
-    /// Where its links open (the chat's window).
     var openLink: ((URL) -> Void)?
-    /// The chat's folder, for its links' relative paths.
     var folder: URL?
-    /// A preview can take a pending keyboard request once its responder actually mounts.
     var onReady: ((SelectionResponderView) -> Void)?
 
     func makeNSView(context: Context) -> SelectionResponderView {
@@ -186,11 +161,6 @@ struct SelectionResponder: NSViewRepresentable {
     }
 }
 
-/// Watches the window's presses (an event monitor, as a text view tracks its own): a press on
-/// text selects there (a caret, a word, a paragraph, or extends with ⇧) and a drag carries the
-/// selection on, scrolling at the edges. A press elsewhere in the transcript goes to the rows
-/// (buttons, folds, links) and becomes a selection only once it drags. Presses on what floats
-/// over the transcript (the composer, a pinned message) are left alone.
 final class SelectionResponderView: NSView, NSMenuItemValidation {
     weak var selection: TranscriptSelection? {
         didSet { selection?.responder = self }
@@ -207,8 +177,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
     private var observers: [NSObjectProtocol] = []
     private var tracking: NSTrackingArea?
 
-    /// The press being followed: where it went down, whether it was on text (consumed) or let
-    /// through to the rows, and whether it has dragged.
     private struct Press {
         let start: CGPoint
         let onText: Bool
@@ -220,7 +188,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
     private var press: Press?
     private var autoscroll: Timer?
     private var iBeam = false
-    /// When the last press this view took (consumed) went down.
     private var takenAt: TimeInterval = 0
 
     override var isFlipped: Bool { true }
@@ -253,8 +220,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
         notifyReady()
     }
 
-    /// The I-beam over text comes from a tracking area on the transcript's clip view (this view
-    /// is a point at the content's corner: a view as tall as the content cost scrolling).
     private func track() {
         if let tracking { tracked?.removeTrackingArea(tracking) }
         tracking = nil
@@ -282,13 +247,8 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
         if selection?.active != active { selection?.active = active }
     }
 
-    // MARK: Pointer
-
-    /// The content-space point of an event in this window.
     private func point(_ event: NSEvent) -> CGPoint { convert(event.drawnLocation, from: nil) }
 
-    /// Whether a press at this event is the transcript's: inside its scroll view, on nothing
-    /// floating over it.
     private func isTranscript(_ event: NSEvent) -> Bool {
         guard !hiddenTab, event.window === window, let window, let content = window.contentView, let scroll = enclosingScrollView,
             let hit = content.hitTest(content.superview?.convert(event.drawnLocation, from: nil) ?? event.drawnLocation),
@@ -297,7 +257,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
         return selection?.isBlocked(point(event)) != true
     }
 
-    /// AppKit text views inside the transcript (a diff's own selection) keep their presses.
     private func isOwnText(_ event: NSEvent) -> Bool {
         guard let content = window?.contentView,
             let hit = content.hitTest(content.superview?.convert(event.drawnLocation, from: nil) ?? event.drawnLocation)
@@ -307,8 +266,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
 
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard let selection else { return event }
-        // A press handled here can come again from the event queue, re-sent as it was (seen
-        // with a double click on a window that isn't key): it's the same press, already taken.
         if [.leftMouseDown, .leftMouseUp].contains(event.type), event.timestamp <= takenAt { return nil }
         switch event.type {
         case .leftMouseDown:
@@ -350,10 +307,7 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
             press = nil
             stopAutoscroll()
             if done.onText {
-                // Taken, like its press: the same release sent again (a window that isn't key)
-                // would open the link a second time.
                 takenAt = event.timestamp
-                // A click on a link that didn't drag opens it; on a stopped message, opens that.
                 if !done.dragging, done.clicks == 1, !event.modifierFlags.contains(.shift) {
                     if let url = selection.link(at: point(event)) {
                         selection.open(url)
@@ -365,10 +319,8 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
                 return nil
             }
             if done.dragging {
-                // The rows had the press: they get a release far outside, so no tap or button fires.
                 return Self.releaseOutside(event)
             }
-            // A click on the transcript away from text clears the selection, as in a browser.
             selection.clear()
             return event
         case .rightMouseDown:
@@ -388,7 +340,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
         return true
     }
 
-    /// A right-click on a link to a file that's there: its menu (`MediaMenu`).
     private func showFileMenu(_ event: NSEvent) -> Bool {
         guard let selection, isTranscript(event), let window, let url = selection.link(at: point(event)),
               let items = selection.fileMenu(url) else { return false }
@@ -403,8 +354,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
             clickCount: event.clickCount, pressure: 0) ?? event
     }
 
-    /// Past the transcript's visible edge (under the title bar counts as past it): scroll that
-    /// way, faster the further out, now and on a timer while the pointer stays there.
     private func followEdge(_ event: NSEvent) {
         guard edgeDistance(event) != 0 else { return stopAutoscroll() }
         scrollTowardsPointer(event)
@@ -417,7 +366,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
         }
     }
 
-    /// How far past the visible top (negative) or bottom (positive) the pointer is, in points.
     private func edgeDistance(_ event: NSEvent) -> CGFloat {
         guard let scroll = enclosingScrollView else { return 0 }
         let frame = scroll.convert(scroll.bounds, to: nil)
@@ -448,7 +396,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
 
     override func mouseMoved(with event: NSEvent) {
         guard !hiddenTab, let selection else { return }
-        // Tracking goes by geometry: a sash drawn over the view has the cursor.
         guard !SashPointer.over else {
             iBeam = false
             return
@@ -466,8 +413,6 @@ final class SelectionResponderView: NSView, NSMenuItemValidation {
         if iBeam, !SashPointer.over { NSCursor.arrow.set() }
         iBeam = false
     }
-
-    // MARK: Commands
 
     @objc func copy(_ sender: Any?) { selection?.copy() }
 

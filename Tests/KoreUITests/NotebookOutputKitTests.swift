@@ -4,12 +4,8 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// The readings behind a notebook's outputs (design §2): which MIME type shows, terminal text as
-/// a terminal leaves it, traceback colours, a DataFrame's HTML as rows. (LaTeX: MathTypesetTests.)
 @Suite("Notebook outputs: what each shows")
 struct NotebookOutputKitTests {
-    // MARK: MIME
-
     @Test func theRichestTypeShowsInJupytersOrder() {
         let png = Data([0x89, 0x50, 0x4E, 0x47]).base64EncodedString()
         func pick(_ items: [String: String]) -> NotebookRich { NotebookRich.pick { items[$0] } }
@@ -19,12 +15,9 @@ struct NotebookOutputKitTests {
         #expect(pick(["text/latex": "$x^2$", "text/plain": "x"]) == .latex("$x^2$"))
         #expect(pick(["text/plain": "np.float64(1284302.5)\n"]) == .text("np.float64(1284302.5)"))
         #expect(pick([:]) == .nothing)
-        // HTML that isn't a table falls back to its plain text.
         #expect(pick(["text/html": "<b>hi</b>", "text/plain": "hi there"]) == .html("<b>hi</b>", plain: "hi there"))
         #expect(pick(["text/html": "<b>hi</b>"]) == .html("<b>hi</b>", plain: "hi"))
     }
-
-    // MARK: Terminal text
 
     @Test(arguments: [
         ("a\rb", "b"),
@@ -48,8 +41,6 @@ struct NotebookOutputKitTests {
         #expect(NotebookTerminal.head((1...30).map(String.init).joined(separator: "\n"), lines: 30) == nil)
     }
 
-    // MARK: ANSI
-
     @Test func tracebackColoursBecomeKoresTones() {
         let runs = NotebookANSI.runs("\u{1B}[0;31mKeyError\u{1B}[0m Traceback\n\u{1B}[0;32mCell In[8], line 1\u{1B}[0m\n\u{1B}[1;33m----> 1\u{1B}[39m x")
         #expect(runs.first == .init(text: "KeyError", tone: .red, bold: false))
@@ -58,11 +49,8 @@ struct NotebookOutputKitTests {
         #expect(NotebookANSI.stripped("\u{1B}[36mcyan\u{1B}[0m and \u{1B}[38;5;9mred\u{1B}[0m") == "cyan and red")
         #expect(NotebookANSI.runs("\u{1B}[38;5;12mblue").first?.tone == .blue)
         #expect(NotebookANSI.runs("\u{1B}[38;2;250;80;80mrgb").first?.tone == .red)
-        // Escapes that aren't colours go.
         #expect(NotebookANSI.stripped("a\u{1B}[2Kb") == "ab")
     }
-
-    // MARK: Tables
 
     static let describe = """
     <div><style scoped>.dataframe tbody tr th { vertical-align: top; }</style>

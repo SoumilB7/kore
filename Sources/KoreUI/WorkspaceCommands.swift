@@ -1,22 +1,16 @@
 import Foundation
 import Observation
 
-/// The folder window's menu commands, as actions on its workspace: the menu runs them for the
-/// focused window, and storylines run the same ones for theirs (a window that isn't focused
-/// has no focused value, so the menu can't reach it).
 package enum WorkspaceCommand: String, CaseIterable, Sendable {
     case newTab, newBoard, closeTab, nextTab, previousTab, moveTabRight, moveTabLeft, save, saveAll, goToFile, goToLine, toggleExplorer, search
     case reloadTab, reload, stop, reopenClosedTab
 }
 
 extension Workspace {
-    /// Whether the command does anything here (the menu item's enabled state).
     package func can(_ command: WorkspaceCommand) -> Bool {
         switch command {
         case .newTab, .closeTab, .nextTab, .previousTab, .moveTabRight, .moveTabLeft: true
-        // In a box window only while the box lays it out: else it wouldn't be kept (`boxBoardLine`).
         case .newBoard: box == nil || boxLaysOut
-        // A box's files aren't read from here yet, and its chats reload from the box.
         case .goToFile, .toggleExplorer, .search, .reloadTab, .reload: box == nil
         case .reopenClosedTab: canReopenClosedTab
         case .stop: activeTab.chat?.isBusy == true
@@ -39,7 +33,6 @@ extension Workspace {
         case .save: activeFile?.save()
         case .saveAll: saveAll()
         case .goToFile:
-            // A file still opening must not take the caret from the field.
             activeFile?.editor.dropPendingFocus()
             quickOpen = .files
         case .goToLine:
@@ -59,7 +52,6 @@ extension Workspace {
         }
     }
 
-    /// The explorer is showing its file tree (the Hide Explorer state).
     var showsExplorer: Bool { explorerOpen && sidebar == .explorer }
 
     private func currentMenu() -> MenuState {
@@ -68,7 +60,6 @@ extension Workspace {
             saveAll: can(.saveAll), showsExplorer: showsExplorer, terminalOpen: terminals.isOpen, terminalActive: terminals.active != nil)
     }
 
-    /// Keeps `menu` as the window is, written only when it changes.
     func watchMenu() {
         let now = withObservationTracking { currentMenu() } onChange: { [weak self] in
             Task { @MainActor in self?.watchMenu() }
@@ -77,15 +68,11 @@ extension Workspace {
     }
 }
 
-/// What the menu bar's items for a window show, apart from the window: a tab switch that changes
-/// none of it rebuilds no menu.
 struct MenuState: Equatable {
     var newBoard = false
-    /// A folder on this Mac (not a box's): its files, search and reload.
     var local = false
     var reopen = false
     var stop = false
-    /// The active tab is a text file: Save and Go to Line.
     var textFile = false
     var saveAll = false
     var showsExplorer = false

@@ -1,7 +1,5 @@
 import Foundation
 
-/// Loosely typed JSON. The CLI's stream-json protocol is wide and keeps growing,
-/// so we decode the handful of fields we need and keep the rest as-is.
 public enum JSONValue: Sendable, Hashable {
     case null
     case bool(Bool)
@@ -25,8 +23,6 @@ public enum JSONValue: Sendable, Hashable {
     public var array: [JSONValue]? { if case .array(let a) = self { a } else { nil } }
     public var object: [String: JSONValue]? { if case .object(let o) = self { o } else { nil } }
 
-    /// Through Foundation's `JSONSerialization`: several times faster than decoding through
-    /// `Codable`, which tries each type in turn at every level (a 61 MB transcript took seconds).
     public static func parse(_ data: Data) throws -> JSONValue {
         JSONValue(foundation: try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]))
     }
@@ -37,7 +33,6 @@ public enum JSONValue: Sendable, Hashable {
             #if canImport(ObjectiveC)
             self = CFGetTypeID(number) == CFBooleanGetTypeID() ? .bool(number.boolValue) : .number(number.doubleValue)
             #else
-            // swift-corelibs-foundation: a JSON true or false is an NSNumber of a C char.
             self = String(cString: number.objCType) == "c" ? .bool(number.boolValue) : .number(number.doubleValue)
             #endif
         case let string as String: self = .string(string)
@@ -53,8 +48,6 @@ public enum JSONValue: Sendable, Hashable {
         return try encoder.encode(self)
     }
 
-    /// Compact single-line rendering, for logs and debugging.
-    /// Keys are sorted, so the same value reads the same in every run.
     public var compact: String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
@@ -85,7 +78,6 @@ extension JSONValue: Codable {
         switch self {
         case .null: try c.encodeNil()
         case .bool(let b): try c.encode(b)
-        // Whole numbers go out as integers: JSON-RPC ids must round-trip as `0`, not `0.0`.
         case .number(let n) where n.rounded() == n && abs(n) < 1e15: try c.encode(Int64(n))
         case .number(let n): try c.encode(n)
         case .string(let s): try c.encode(s)

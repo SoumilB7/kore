@@ -1,12 +1,6 @@
 import Foundation
 import KoreCore
 
-// The wire form of `ChatEvent`, `ChatCommand` and the enums inside them (link 1.5): a `type` tag
-// per case and a named key per field, written out here, so renaming a Swift case or label never
-// changes what crosses. A tag this side doesn't know reads as a failure the caller skips (an event)
-// or as `.unknown` (a command); `Tests/Fixtures/stream/v1` holds the golden forms.
-
-/// Reads and writes `{"type": …, <field>: …}`.
 struct Tagged {
     var c: KeyedEncodingContainer<AnyKey>
 
@@ -52,7 +46,6 @@ extension ChatEvent: Codable {
             if rename { try t.put("rename", true) }
             try t.put("title", title)
         case .titleAnnounced(let title):
-            // A titleChanged to an older Mac: taken only while it has no name.
             var t = try Tagged(encoder, "titleChanged")
             try t.put("announced", true)
             try t.put("title", title)
@@ -306,7 +299,6 @@ extension ChatEvent: Codable {
         }
     }
 
-    /// A history's events, those this side can't read left out.
     private static func lossy(_ u: Untagged, _ key: String) -> [ChatEvent] {
         let list: [Lossy]? = try? u.opt(key)
         return (list ?? []).compactMap(\.event)
@@ -417,10 +409,7 @@ extension ChatCommand: Codable {
     }
 }
 
-// MARK: - The enums inside them
-
 extension AgentID: Codable {
-    /// `{"sub": id}`; the chat's own agent is `{}`.
     package func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: AnyKey.self)
         try c.encodeIfPresent(sub, forKey: AnyKey(stringValue: "sub"))
@@ -511,7 +500,6 @@ extension TurnOutcome: Codable {
         case "authFailed": self = .authFailed(try u.get("line"))
         case "limited": self = .limited(try u.get("line"), resetsAt: try u.opt("resetsAt"))
         case "slept": self = .slept(try u.get("line"))
-        // An outcome a newer side knows ends the turn as a failure, in its words.
         default: self = .failed(try u.opt("line") ?? u.type)
         }
     }

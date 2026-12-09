@@ -1,14 +1,10 @@
 import Foundation
 
-/// Browser-style tab groups (z-docs/design/tab-groups.html): a chip in the strip, then its tabs
-/// with a line of its colour under them. A click on the chip folds the group to the chip alone.
 package struct TabGroup: Identifiable, Equatable, Codable {
     package let id: UUID
     package var name: String
     package var color: TabGroupColor
     package var folded: Bool
-    /// The chat whose agent made it (its id), or nil for the user's own. Arsenal leaves the user's
-    /// groups as they are unless the user asked for it in that chat (`arsenalArrange`).
     package var madeBy: String?
 
     package init(id: UUID = UUID(), name: String = "", color: TabGroupColor, folded: Bool = false, madeBy: String? = nil) {
@@ -20,16 +16,12 @@ package struct TabGroup: Identifiable, Equatable, Codable {
     }
 }
 
-/// Eight colours of one lightness, tuned on the window's ground; the order new groups take them.
 package enum TabGroupColor: String, Codable, CaseIterable {
     case blue, teal, green, sand, orange, rose, violet, grey
 }
 
-/// A window's groups and which tab is in which. A group's tabs always sit side by side in the
-/// strip; a group with no tabs left is gone.
 package struct TabGroups: Equatable {
     package private(set) var groups: [TabGroup] = []
-    /// Tab id → its group's id.
     package private(set) var member: [UUID: UUID] = [:]
 
     package init() {}
@@ -43,7 +35,6 @@ package struct TabGroups: Equatable {
 
     package func group(of tab: UUID) -> TabGroup? { group(member[tab]) }
 
-    /// The first colour no group in the window has, else round again.
     package func nextColor() -> TabGroupColor {
         let used = Set(groups.map(\.color))
         return TabGroupColor.allCases.first { !used.contains($0) } ?? TabGroupColor.allCases[groups.count % TabGroupColor.allCases.count]
@@ -65,8 +56,6 @@ package struct TabGroups: Equatable {
         member = member.filter { $0.value != id }
     }
 
-    /// Kept true to the tabs: members that left are dropped, a group's tabs past its first run
-    /// leave it, and a group with no tabs goes. Never moves a tab.
     package mutating func normalize(order: [UUID]) {
         let present = Set(order)
         let ids = Set(groups.map(\.id))
@@ -84,15 +73,7 @@ package struct TabGroups: Equatable {
     }
 }
 
-// MARK: - Placing tabs
-
-/// Where tabs go among a window's tabs (`order`, their ids in the strip's order) so a group stays
-/// whole. Each answers the new order; the window puts its tabs in it, then `normalize`s.
 extension TabGroups {
-    /// Where a new tab goes (owner, 0.3.10): at `wanted`, but a group stays whole. Opened from a
-    /// tab in a group (`anchor`: a file from the explorer, Go to File or a link, a new chat, a
-    /// fork), right after that group's last member, outside it; at a place inside a group (between
-    /// two of its tabs), right after that group. Its members keep their order, fold and chats.
     package func newTabIndex(_ wanted: Int, from anchor: UUID?, order: [UUID]) -> Int {
         let wanted = min(max(wanted, 0), order.count)
         let group = anchor.flatMap { member[$0] }
@@ -103,9 +84,6 @@ extension TabGroups {
         return last + 1
     }
 
-    /// A tab held on another and dropped: they're grouped, the held one after the other. Onto a
-    /// tab already in a group, it joins that group. The new order, the group, and the group when
-    /// it's a new one.
     package mutating func group(_ tab: UUID, onto target: UUID, order: [UUID]) -> (order: [UUID], group: UUID, made: UUID?) {
         var made: UUID?
         let group: UUID
@@ -126,8 +104,6 @@ extension TabGroups {
         return (order, group, made)
     }
 
-    /// Into a group, after its last tab: the new order, or nil when it's no group or the tab is
-    /// in it already.
     package mutating func add(_ tab: UUID, to group: UUID, order: [UUID]) -> [UUID]? {
         guard self.group(group) != nil, member[tab] != group else { return nil }
         var order = order
@@ -138,8 +114,6 @@ extension TabGroups {
         return order
     }
 
-    /// Out of its group, to just past the group's end (or where it is, at either end). `left`:
-    /// it was in one; `order`: the new order when the tab moved.
     package mutating func takeOut(_ tab: UUID, order: [UUID]) -> (left: Bool, order: [UUID]?) {
         guard let group = member[tab] else { return (false, nil) }
         let run = order.indices.filter { member[order[$0]] == group }
@@ -153,9 +127,6 @@ extension TabGroups {
         return (true, nil)
     }
 
-    /// A tab dropped at `index` among the tabs, in `group` or none: a drag decides by where it
-    /// was let go, not by its neighbours. Kept true: a tab in a group lands inside its run, and
-    /// one in none never inside another group's. Nil when the tab isn't among them.
     package mutating func move(_ tab: UUID, to index: Int, group: UUID?, order: [UUID]) -> [UUID]? {
         guard let from = order.firstIndex(of: tab) else { return nil }
         var order = order
@@ -165,17 +136,13 @@ extension TabGroups {
             let run = order.indices.filter { member[order[$0]] == group }
             if let first = run.first, let last = run.last { at = min(max(at, first), last + 1) }
         } else if at > 0, at < order.count, let left = member[order[at - 1]], member[order[at]] == left {
-            // Inside another group's run: to just past it.
             at = (order.lastIndex { member[$0] == left } ?? at - 1) + 1
         }
         order.insert(tab, at: at)
-        // The group first: the new order is checked against it.
         set(tab, to: group.flatMap { self.group($0)?.id })
         return order
     }
 
-    /// The whole group, its chip dragged: its tabs together at `index` among the others (the
-    /// tabs with the group's taken out), never inside another group. Nil when it has no tabs.
     package func moving(_ group: UUID, to index: Int, order: [UUID]) -> [UUID]? {
         let moving = order.filter { member[$0] == group }
         guard !moving.isEmpty else { return nil }
@@ -188,19 +155,12 @@ extension TabGroups {
         return order
     }
 
-    /// The user's rename or recolour: a group a chat made is the user's from then on.
-    /// Where a tab an agent opened goes in `order` without it (`rest`): just after the caller's
-    /// tab `own` (after its group, when it's in one), past the tabs and groups the caller opened
-    /// there already: groups it made (`madeByCaller` on a group's maker key), whole, and its
-    /// ungrouped helpers (`helper`). nil: the caller's tab isn't in `rest`.
     package func settleIndex(after own: UUID, rest: [UUID], madeByCaller: (String) -> Bool, helper: (UUID) -> Bool) -> Int? {
         guard var at = rest.firstIndex(of: own) else { return nil }
-        // Past the caller's own group.
         if let group = member[own] {
             at = (rest.lastIndex { member[$0] == group } ?? at)
         }
         at += 1
-        // Past what it opened there already: its tabs, and its groups whole.
         while at < rest.count {
             let next = rest[at]
             if let group = group(of: next), group.madeBy.map(madeByCaller) == true {
@@ -229,10 +189,6 @@ extension TabGroups {
     }
 }
 
-// MARK: - A box window's groups
-
-/// A box window's groups, kept on this Mac: the box keeps its folder's tabs, so its chats are
-/// matched by their box ids, as they come (with the window, or listed later).
 package struct KeptTabGroups: Codable, Equatable {
     package struct Member: Codable, Equatable {
         package var chat: String
@@ -245,12 +201,10 @@ package struct KeptTabGroups: Codable, Equatable {
     }
 
     package var groups: [TabGroup] = []
-    /// In the strip's order.
     package var members: [Member] = []
 
     package var isEmpty: Bool { members.isEmpty }
 
-    /// The window's groups now, plus those kept for chats it doesn't show yet (`waiting`).
     package init(_ tabGroups: TabGroups, tabs: [(id: UUID, chat: String?)], waiting: [Member] = [], waitingGroups: [TabGroup] = []) {
         for tab in tabs {
             guard let chat = tab.chat, let group = tabGroups.member[tab.id] else { continue }
@@ -270,9 +224,6 @@ package struct KeptTabGroups: Codable, Equatable {
 }
 
 extension TabGroups {
-    /// Kept groups taken up by the tabs whose chats they name, once each (`taken`): the group
-    /// comes back if it's gone, and its tabs sit together where its first one is, in their kept
-    /// order. The tabs' new order when it changes.
     package mutating func adopt(_ kept: KeptTabGroups, tabs: [(id: UUID, chat: String?)], taken: inout Set<String>) -> [UUID]? {
         var rank: [String: Int] = [:]
         for (index, member) in kept.members.enumerated() where rank[member.chat] == nil { rank[member.chat] = index }

@@ -6,10 +6,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 S4b on the box (the replica plan's S4 row, §6, G11, L4): who lays out its windows and
-/// the windows themselves in their own files, dormant (legacy stays the writer); unreadable state
-/// kept aside, rebuilt and said; an older kore-host's writes since make the dry run stale; a dry
-/// run that takes nothing; a window close that finishes after a crash.
 @Suite("replica S4b on the box", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct ReplicaS4bTests {
@@ -31,13 +27,11 @@ struct ReplicaS4bTests {
         let a = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
         let window = try #require(store.layout.windows.first)
         #expect(store.layout.version == BoxLayout.current && window.folder == rig.folder.path && window.chatIds == [a.id] && window.byBox == nil)
-        // On disk, 0600, beside chats/.
         let file = rig.paths.state.appendingPathComponent("windows.json")
         let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
         let version = try json(file)["version"] as? Int
         #expect(mode == 0o600 && version == 1)
         #expect((try json(rig.paths.state.appendingPathComponent("authority.json")))["mode"] as? String == "legacy")
-        // A chat more: the window's editedAt moves on; a title changes nothing of the layout.
         let before = window.editedAt
         try await Task.sleep(for: .milliseconds(5))
         let b = try #require(rig.host.newChat(folder: rig.folder.path, provider: "codex", modelId: nil))
@@ -46,12 +40,9 @@ struct ReplicaS4bTests {
         a.setTitle("Renamed")
         rig.host.broadcast(windows: true, chats: [a])
         #expect(store.layout.windows.first?.editedAt == after)
-        // Every record carries this version's mark.
         #expect(rig.host.chats.allSatisfy { $0.record.writer == HostDaemon.version })
     }
 
-    /// G11: unreadable files are kept aside and said once; the window list is made again from the
-    /// chats (all of them still there), and the authority loads as legacy, the least it can be.
     @Test func unreadableStateIsKeptAsideRebuiltAndSaid() throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -68,14 +59,11 @@ struct ReplicaS4bTests {
         #expect(store.layout.windows.first?.chatIds == [hc.id] && rig.host.chats.map(\.id) == [hc.id])
         #expect(asides(rig).count == 2 && asides(rig).allSatisfy { $0.hasPrefix("windows.json.bad-") || $0.hasPrefix("authority.json.bad-") })
         #expect(store.note != nil && rig.host.switchExtras.stateNote == store.note)
-        // Written whole again: the next start reads them and says nothing.
         rig.restart()
         try rig.host.start()
         #expect(rig.host.layoutStore.note == nil && asides(rig).count == 2)
     }
 
-    /// INV-14: fields a newer kore-host wrote stay as this one rewrites the file; its newer layout
-    /// is never written over.
     @Test func aNewerBoxsFieldsAreKept() throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -93,8 +81,6 @@ struct ReplicaS4bTests {
         #expect(try String(contentsOf: windows, encoding: .utf8) == newer)
     }
 
-    /// L4: an older kore-host's writes since the files were written (a record without this
-    /// version's mark) forget the dry run and make the window list again; a restart with none keeps it.
     @Test func anOlderBoxsWritesSinceForceAFreshDryRun() throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -105,7 +91,6 @@ struct ReplicaS4bTests {
         rig.restart()
         try rig.host.start()
         #expect(rig.host.layoutStore.authority.dryRun?.export == "e1")
-        // Downgraded a while: the older box rewrote the record without the mark.
         rig.host.stop()
         let meta = rig.paths.chats.appendingPathComponent(hc.id).appendingPathComponent("meta.json")
         var record = try json(meta)
@@ -115,15 +100,12 @@ struct ReplicaS4bTests {
         try rig.host.start()
         #expect(rig.host.layoutStore.authority.dryRun == nil)
         #expect(rig.host.chat(hc.id)?.record.writer == HostDaemon.version)
-        // A first run with these files (none before): no older writes to find.
         let fresh = try HostRig()
         defer { fresh.finish() }
         try fresh.host.start()
         #expect(fresh.host.layoutStore.note == nil)
     }
 
-    /// The dry run: each window, board and reminder with what the switch would do, and nothing
-    /// taken or deleted; a real import refused until the switch; a layout past the bounds refused (F42).
     @Test func aDryRunSaysWhatItWouldTakeAndTakesNothing() throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -145,27 +127,21 @@ struct ReplicaS4bTests {
         #expect(items[0].why == "1 of its chats aren't on the box." && items[1].ref == "b1" && items[2].ref == "/nowhere")
         let ran = try #require(rig.host.layoutStore.authority.dryRun)
         #expect(ran.export == "e2" && ran.taken == 3 && ran.refused == 2 && ran.writer == HostDaemon.version)
-        // Nothing taken: the box's chats and layout as they were, still legacy.
         #expect(rig.host.chats.map(\.id) == [hc.id] && rig.host.layoutStore.layout == layoutBefore && rig.host.layoutStore.authority.mode == .legacy)
-        // Past the bounds, or not full control: refused before the box reads it.
         let many = LayoutExport(export: "e3", windows: (0...LayoutExport.windowsMax).map { LayoutWindow(folder: "/w\($0)", chatIds: [], editedAt: 1) })
         #expect(LinkPolicy.checkBox(.layoutImport, ControlArgs(layout: many), nil, control: .full) != .allow)
         #expect(LinkPolicy.checkBox(.layoutImport, ControlArgs(layout: export), nil, control: .standard) != .allow)
         #expect(LinkPolicy.checkBox(.layoutImport, ControlArgs(layout: export), nil, control: .full) == .allow)
-        // On the wire, a peer from before reads the rest.
         let wire = try JSONEncoder().encode(ControlArgs(chatId: "c", layout: export))
         #expect(try JSONDecoder().decode(ControlArgs.self, from: wire).layout == export)
     }
 
-    /// F23: a window close kept first as one batch of exactly the chats checked; one a crash cut
-    /// short finishes at the next start; one whose batch can't be kept doesn't start.
     @Test func aWindowCloseCutShortFinishesAtTheNextStart() throws {
         let rig = try HostRig()
         defer { rig.finish() }
         try rig.host.start()
         let a = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
         let b = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
-        // A crash after the batch was kept and one chat closed.
         let store = rig.host.layoutStore
         #expect(store.begin(CloseBatch(folder: rig.folder.path, chatIds: [a.id, b.id], at: 1)))
         rig.host.close(a, prune: false)
@@ -173,7 +149,6 @@ struct ReplicaS4bTests {
         try rig.host.start()
         #expect(rig.host.chats.isEmpty && rig.host.closedChats.map(\.id).sorted() == [a.id, b.id].sorted())
         #expect(rig.host.isClosed(rig.folder.path) && rig.host.layoutStore.unfinished() == nil)
-        // A batch that can't be kept: false, so the close doesn't go ahead.
         let write = HostChat.write
         defer { HostChat.write = write }
         HostChat.write = { _, url in if url.lastPathComponent == "close-batch.json" { throw CocoaError(.fileWriteNoPermission) } }

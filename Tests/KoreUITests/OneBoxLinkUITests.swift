@@ -7,9 +7,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Two windows on one box (different folders), the Welcome that opened the first, a paired Mac
-/// folder's cue and its History, all at once: one `attach`, and the box never turns this Mac away
-/// as another Kore holding it.
 @Suite("one link per box", .serialized) @MainActor
 struct OneBoxLinkUITests {
     final class Dials { var scripts: [PairedBoxTests.Script] = [] }
@@ -53,8 +50,6 @@ struct OneBoxLinkUITests {
             script.send(.snapshot(rev: 1, windows: [base.window(["c1"])], chats: [base.meta("c1", "Main-struc")]))
         }
 
-        // The Welcome shows the box; a folder opens from it, and the Welcome lets go before the
-        // folder's window takes the link.
         let welcome = BoxBinding.connection(alias)
         welcome.retain()
         #expect(await until { dials.scripts.count == 1 })
@@ -69,12 +64,10 @@ struct OneBoxLinkUITests {
         try await link(box)
         #expect(await until { first.connection.isOnline })
 
-        // A second folder's window on the same box.
         let (second, _) = window(alias, other)
         second.windowOpened()
         defer { second.windowClosed() }
 
-        // A paired Mac folder: its cue and its History, on the same link.
         PairedBox.pairFor = { $0.standardizedFileURL.path == "/tmp/kore-onelink-mac" ? SyncPair(mac: "/tmp/kore-onelink-mac", alias: alias, box: PairedBoxTests.boxFolder) : nil }
         defer { PairedBox.pairFor = { SyncPairs.pair(mac: $0.standardizedFileURL.path) } }
         let folderWindow = Workspace(folder: URL(fileURLWithPath: "/tmp/kore-onelink-mac"), restore: false)
@@ -85,7 +78,6 @@ struct OneBoxLinkUITests {
         box.send(.historyPage(id: try #require(ask["id"] as? String), windowId: BoxFolder.windowId(PairedBoxTests.boxFolder), sessions: [], more: false))
         #expect(await until { paired.line == "\(alias) · 1 chat here" })
 
-        // One connection for all of them, no dial since the window's, and the box never said another Kore holds it.
         #expect(first.connection === second.connection && second.connection === BoxBinding.connection(alias))
         #expect(HostConnection.existing(alias) === first.connection)
         try await Task.sleep(for: .milliseconds(100))

@@ -2,14 +2,8 @@ import Foundation
 import KoreCore
 import LinkProtocol
 
-/// `file.fetch` and an ask's reply file (the owner, 2026-11-17): one file copied from a folder a
-/// Kore window has open, on this Mac or a box, into the asker's `.kore/inbox/`, through the carry
-/// engine (`FileCarry`), as Paste carries one. Copies only, `cap` at most, never a path that looks
-/// like a secret. A file on another device than the asker's (box to Mac, Mac to box, box to box)
-/// needs Device (the owner, 2026-11-20): `acrossDevices`.
 package enum ArsenalFetch {
     package static let cap = FetchRules.cap
-    /// Inside the asker's folder.
     package static let inbox = FetchRules.inbox
 
     package enum Refusal: Error, Equatable, Sendable {
@@ -22,7 +16,6 @@ package enum ArsenalFetch {
         case tooBig(String, bytes: Int64)
         case failed(String)
 
-        /// What the asker's line and the model both read, after "Not fetched: ".
         package var line: String {
             switch self {
             case .secret(let name): "\(name) looks like a secret"
@@ -37,19 +30,14 @@ package enum ArsenalFetch {
         }
     }
 
-    /// Looks like a secret (`FetchRules.secret`, shared with the box).
     package static func secret(_ path: String) -> Bool { FetchRules.secret(path) }
 
-    /// A path with `.` and `..` worked out (`FetchRules.normalized`).
     package static func normalized(_ path: String) -> String { FetchRules.normalized(path) }
 
-    /// This Mac's path with its links followed (`realpath`).
     package static func real(_ path: String) -> String {
         URL(fileURLWithPath: (path as NSString).expandingTildeInPath).resolvingSymlinksInPath().standardizedFileURL.path
     }
 
-    /// What `given` names: `device:path` on the box of that name (`names` maps a box's shown name
-    /// and its alias to its alias), else a path on the asker's device, under `base` when relative.
     package static func place(_ given: String, base: FilePlace, names: [String: String]) -> Result<FilePlace, Refusal> {
         let given = given.trimmingCharacters(in: .whitespaces)
         if let colon = given.firstIndex(of: ":"), !given[..<colon].contains("/"), given.index(after: colon) < given.endIndex {
@@ -63,10 +51,6 @@ package enum ArsenalFetch {
         return .success(base.child(given))
     }
 
-    /// Copies `source` into `inbox` (made if it isn't there), under its own name or "name 2" when
-    /// that's taken. `roots`: the open folders on the source's device; it has to be in one, after
-    /// its links are followed on this Mac. `boxes`: each box it reaches, by alias. Answers with
-    /// where the copy landed. `acrossDevices`: the source may be on another device than the inbox.
     @MainActor
     package static func run(
         _ source: FilePlace, roots: [String], into inbox: FilePlace, boxes: [String: CarryBox], acrossDevices: Bool = false
@@ -103,7 +87,6 @@ package enum ArsenalFetch {
         return .success(outcome.landed.first ?? inbox.child(name))
     }
 
-    /// The inbox made, with `.kore` above it; the names it holds, lowercased.
     @MainActor
     private static func ready(_ inbox: FilePlace, boxes: [String: CarryBox]) async -> Set<String> {
         switch inbox {

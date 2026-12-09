@@ -6,22 +6,17 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// The report goes when the work really ends (the owner via Kore-main, 0.3.12). A card: the
-/// sender hears "waiting on a card" once per card, and again at the end (its turn's end, a stop,
-/// its CLI ending). A turn Kore carries on with its own "Continue" isn't the end.
 extension AgentChannelTests.SendWakeTests {
     func card(_ id: String, _ title: String) -> Approval {
         Approval(id: id, title: title, detail: nil, body: "git push", canAlwaysAllow: false, questions: [])
     }
 
-    /// The sender's turn for the last wake ends: it's idle for the next one.
     func senderIdle(_ turn: String) async throws {
         let cliA = try #require(WakeBackend.made.last { $0.sent.contains { $0.hasPrefix(KoreReportWords.wakeHead) } })
         self.turn(cliA, turn)
         await quiet()
     }
 
-    /// A card, answered, then the turn's end: two reports, the second with its last line.
     @Test(arguments: ["claude", "codex"])
     func aCardThenItsAnswerThenTheEndReportsTwice(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -35,7 +30,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { reports() == [line(b, .waitingOnCard, last: "Allow git push?")] }, "\(reports())")
         #expect(b.arsenalReportTo != nil)
         try await senderIdle("a1")
-        // Answered; the turn goes on and ends.
         cliB.sink.yield(.approvalWithdrawn("r1"))
         cliB.sink.yield(.text("b1", .answer, "Pushed to origin/next."))
         cliB.sink.yield(.turnFinished("t1", .completed, duration: nil))
@@ -44,7 +38,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(b.arsenalReportTo == nil)
     }
 
-    /// A card denied, then a stop: "stopped".
     @Test(arguments: ["claude", "codex"])
     func aCardDeniedThenStoppedReportsStopped(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -62,8 +55,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(reports().last == line(b, .stopped))
     }
 
-    /// The same card asked again, and still waiting as the turn ends: no more reports for it.
-    /// Another card: one report of its own.
     @Test(arguments: ["claude", "codex"])
     func cardsInARowAreEachToldOnce(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")
@@ -86,8 +77,6 @@ extension AgentChannelTests.SendWakeTests {
         #expect(reports().last == line(b, .waitingOnCard, last: "Allow git push --force?"))
     }
 
-    /// The CLI's own compaction cut the turn (nothing after it): Kore sends "Continue", and that
-    /// turn's end is the report.
     @Test(arguments: ["claude", "codex"])
     func aTurnACompactionCutWaitsForKoresContinue(other: String) async throws {
         let (rig, b) = try reportRig("claude", other, "Builder")

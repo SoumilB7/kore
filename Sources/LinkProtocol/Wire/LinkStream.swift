@@ -2,23 +2,12 @@ import Foundation
 import KoreCore
 import src
 
-// Link 1.5, box parity (`docs/link-1.4-box.md` §1.5): a full grant drives a box's chat as the
-// Mac's own chat drives its backend. Every `ChatBackend` call crosses as one `chat.call`, and the
-// backend's own `ChatEvent`s come back as `chat.events`, numbered, from a log the box keeps per
-// chat. Watch and act grants keep the `tx.*` projection.
-
-/// Client to box: follow a chat's events after `after` of log `log` (nil for the whole retained
-/// log). The box answers with what follows, or the whole log with `reset` when the client is
-/// behind what it keeps (snapshot required) or names another log.
 package struct ChatFollow: Codable, Sendable, Equatable {
     package var t = "chat.follow"
     package var chatId: String
     package var after: Int?
     package var log: String?
-    /// 1.6: the chat's Arsenal tier, as with a message (`ChatCall.arsenal`): a chat whose CLI
-    /// starts for this follow starts with it.
     package var arsenal: String?
-    /// 0.3.13: with `device`, when it ends (`ChatCall.arsenalUntil`).
     package var arsenalUntil: Int64?
 
     package init(chatId: String, after: Int?, log: String?, arsenal: String? = nil, arsenalUntil: Int64? = nil) {
@@ -30,7 +19,6 @@ package struct ChatFollow: Codable, Sendable, Equatable {
     }
 }
 
-/// Client to box: stop sending a chat's events.
 package struct ChatUnfollow: Codable, Sendable, Equatable {
     package var t = "chat.unfollow"
     package var chatId: String
@@ -38,19 +26,12 @@ package struct ChatUnfollow: Codable, Sendable, Equatable {
     package init(chatId: String) { self.chatId = chatId }
 }
 
-/// Client to box: one backend call. `id` is the client's: a repeat of an id the box answered
-/// lately gets that first answer again, and the call doesn't run twice.
 package struct ChatCall: Codable, Sendable {
     package var t = "chat.call"
     package var id: String
     package var chatId: String
     package var command: ChatCommand
-    /// 1.6, with a `send`: the chat's Arsenal tier on the Mac (`watch`, `own`, `drive`; absent
-    /// for off), so the box gives its CLI the `kore_app` server or not, and a `KoreReach.note`
-    /// the message carries when the tier changed since the agent was last told.
     package var arsenal: String?
-    /// 0.3.13, with `device`: when it ends (ms since 1970). A box chat's Device is given on the
-    /// Mac with Touch ID for 24 hours; the box ends it then itself, the Mac linked or not.
     package var arsenalUntil: Int64?
     package var note: String?
 
@@ -76,7 +57,6 @@ package struct ChatCall: Codable, Sendable {
     }
 }
 
-/// Box to client: a `chat.call`'s answer, a `result` with the call's value.
 package struct ChatCallResult: Codable, Sendable {
     package var t = "result"
     package var id: String
@@ -94,9 +74,6 @@ package struct ChatCallResult: Codable, Sendable {
     }
 }
 
-/// Box to client: a chat's events, in order. `reset`: what the client holds of the chat is
-/// replaced by these (they start at the log's start). `live`: a follow's catch-up ends with this
-/// frame (it may hold no items): what it brought is the chat's past, and what follows is live.
 package struct ChatEvents: Codable, Sendable {
     package var t = "chat.events"
     package var chatId: String
@@ -113,22 +90,15 @@ package struct ChatEvents: Codable, Sendable {
         self.live = live
     }
 
-    /// The last seq it brings the client to.
     package var seq: Int? { items.last?.s }
 }
 
-/// One line of a chat's event log, as kept and as sent: an event, or the start (`open`, the
-/// event's case: "replayed" or "historyReplaced") or end (`close`) of a history sent piece by
-/// piece. `by`: the grant whose own call made it (that client already shows it, so it isn't sent
-/// back to it live).
 package struct StreamItem: Codable, Sendable {
     package var s: Int
     package var e: ChatEvent?
     package var open: String?
     package var close: Bool?
     package var by: String?
-    /// A message's sender as the box's record keeps it by the message's id (a service, another
-    /// chat): its tag on the Mac, never read from its text.
     package var from: MessageSender?
 
     package init(s: Int, e: ChatEvent? = nil, open: String? = nil, close: Bool? = nil, by: String? = nil, from: MessageSender? = nil) {
@@ -142,7 +112,6 @@ package struct StreamItem: Codable, Sendable {
 
     private enum Key: String, CodingKey { case s, e, open, close, by, from }
 
-    /// An event this side can't read leaves the item empty: it's skipped, never a failure.
     package init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Key.self)
         s = try c.decode(Int.self, forKey: .s)
@@ -163,8 +132,6 @@ package struct StreamItem: Codable, Sendable {
         try c.encodeIfPresent(from, forKey: .from)
     }
 
-    /// The items an event goes as: a history piece by piece (it can be larger than a frame), any
-    /// other event as one. Numbered on from `seq`.
     package static func items(_ event: ChatEvent, seq: inout Int, by: String? = nil) -> [StreamItem] {
         func next(_ item: StreamItem) -> StreamItem {
             seq += 1
@@ -183,13 +150,11 @@ package struct StreamItem: Codable, Sendable {
     }
 }
 
-/// Items back into events: a history's pieces become its one event again.
 package struct StreamAssembler: Sendable {
     private var open: (kind: String, events: [ChatEvent])?
 
     package init() {}
 
-    /// Starts again (a reset): a history half read is dropped.
     package mutating func reset() { open = nil }
 
     package mutating func take(_ item: StreamItem) -> ChatEvent? {
@@ -213,11 +178,8 @@ package struct StreamAssembler: Sendable {
     package mutating func take(_ items: [StreamItem]) -> [ChatEvent] { items.compactMap { take($0) } }
 }
 
-/// Bytes of the stream's messages.
 package enum StreamWire {
-    /// A frame of events stays under this (the client reads up to `LinkFrame.outboundMax`).
     package static let frameBudget = 512 * 1024
-    /// An item larger than this has its long text cut (`trimmed`).
     static let itemMax = 640 * 1024
 
     package static func encode<T: Encodable>(_ value: T) -> Data {
@@ -226,13 +188,11 @@ package enum StreamWire {
         return (try? encoder.encode(value)) ?? Data()
     }
 
-    /// The message's type (`t`), read without the rest.
     package static func type(_ data: Data) -> String? {
         struct Peek: Decodable { var t: String? }
         return (try? JSONDecoder().decode(Peek.self, from: data))?.t
     }
 
-    /// Frames of `items`, each under `frameBudget`; the first says `reset` when asked.
     package static func frames(chatId: String, log: String, reset: Bool, items: [StreamItem]) -> [Data] {
         var frames: [Data] = []
         var batch: [Data] = []
@@ -250,15 +210,12 @@ package enum StreamWire {
         return frames
     }
 
-    /// An item's bytes, its long text cut when it's too large for a frame.
     package static func encoded(_ item: StreamItem) -> Data {
         let data = encode(item)
         return data.count > itemMax ? encode(trimmed(item)) : data
     }
 
-    /// One `chat.events` frame of items already encoded.
     package static func frame(chatId: String, log: String, reset: Bool, live: Bool = false, encoded items: [Data]) -> Data {
-        // `{"chatId":…,"items":[],…}` with the items spliced in.
         var data = StreamWire.encode(ChatEvents(chatId: chatId, log: log, reset: reset ? true : nil, items: [], live: live ? true : nil))
         if let range = data.range(of: Data("\"items\":[]".utf8)) {
             var list = Data("\"items\":[".utf8)
@@ -272,7 +229,6 @@ package enum StreamWire {
         return data
     }
 
-    /// An event too large for a frame, with its long text cut to fit.
     static func trimmed(_ item: StreamItem) -> StreamItem {
         func cut(_ text: String) -> String {
             text.utf8.count > 256 * 1024 ? String(text.prefix(200 * 1024)) + "\n… (cut: too long to send)" : text

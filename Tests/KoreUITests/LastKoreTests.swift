@@ -6,15 +6,9 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// Kore gone by a kill leaves its CLI running for its reaper's grace. Started again meanwhile, its
-/// restored front tab starts that session's CLI only once the old one has ended. Real processes: a
-/// shell as the dead Kore, with the real reaper's script, and a scripted CLI (no model, no login).
 extension HostOverrideTests {
 @MainActor @Suite("a relaunch with the last Kore's CLI still up", .serialized)
 struct LastKoreTests {
-    /// Answers every request, as either CLI. The chat's own (Claude's in its folder, Codex's at its
-    /// thread) logs whether the old CLI still ran: Kore's other launches (a plan read, a model
-    /// list) are on no session.
     private static let script = #"""
         #!/usr/bin/python3
         import json, os, sys
@@ -48,7 +42,6 @@ struct LastKoreTests {
             print(json.dumps(reply), flush=True)
         """#
 
-    /// The dead Kore: a CLI deaf to SIGTERM (one still finishing its turn) and its reaper, told of it.
     private static let kore = #"""
         mkfifo "$1/lines"
         /bin/sh -c 'trap "" TERM; while :; do sleep 0.05; done' & old=$!
@@ -59,7 +52,6 @@ struct LastKoreTests {
         wait
         """#
 
-    /// A Kore with a CLI, running: the CLI's pid and the reaper's.
     private func startKore(in work: URL, grace milliseconds: Int) throws -> (kore: Process, old: pid_t, reaper: pid_t) {
         let kore = Process(), out = Pipe()
         kore.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -71,8 +63,6 @@ struct LastKoreTests {
         while let byte = try out.fileHandleForReading.read(upToCount: 1), let b = byte.first, b != 0x0A { line.append(b) }
         let pids = String(decoding: line, as: UTF8.self).split(separator: " ").compactMap { pid_t($0) }
         try #require(pids.count == 2)
-        // Running the reaper's script (its shell execs it a moment after the fork), as Kore's has
-        // long been by the time it goes.
         let end = ContinuousClock.now + .seconds(10)
         while !LastKore.isReaper(pids[1]), ContinuousClock.now < end { usleep(5_000) }
         return (kore, pids[0], pids[1])
@@ -110,8 +100,6 @@ struct LastKoreTests {
         }
     }
 
-    /// One test, each case in turn: the last Kore is looked for once per Kore (`LastKore.shared`),
-    /// so cases side by side would share a look made before the other's Kore went.
     @Test func aRestoredFrontTabWaitsANewChatDoesntAndARunningKoreIsntWaitedFor() async throws {
         for provider in ["claude", "codex"] { try await restored(provider) }
         for provider in ["claude", "codex"] { try await new(provider) }
@@ -124,12 +112,10 @@ struct LastKoreTests {
         let (kore, old, reaper) = try startKore(in: work, grace: 1200)
         defer { kill(old, SIGKILL) }
         try "\(old)".write(to: work.appendingPathComponent("old"), atomically: true, encoding: .utf8)
-        // Killed, as a crash leaves it: its CLI runs on.
         kill(kore.processIdentifier, SIGKILL)
         kore.waitUntilExit()
         try await until("the reaper an orphan") { ProcessChild.parent(of: reaper) == 1 }
         #expect(kill(old, 0) == 0)
-        // Only now: another suite's chat may look for the last Kore at any time, once for all.
         LastKore.shared.value = LastKore()
         let past = SessionSummary(
             id: UUID().uuidString.lowercased(), agent: provider == "claude" ? .claude : .codex, title: "hi", updated: .now)
@@ -140,7 +126,6 @@ struct LastKoreTests {
         #expect(launches(work) == ["alone"], "\(provider)")
     }
 
-    /// A new chat has no session an old CLI could be on: it starts at once.
     private func new(_ provider: String) async throws {
         let work = try work([provider])
         defer { done(work) }
@@ -157,7 +142,6 @@ struct LastKoreTests {
         #expect(launches(work) == ["beside the old one"], "\(provider)")
     }
 
-    /// A running Kore's reaper is not the last Kore's: nothing waits for it.
     private func running() async throws {
         let work = try work([])
         defer { done(work) }

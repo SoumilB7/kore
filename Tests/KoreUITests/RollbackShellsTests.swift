@@ -6,15 +6,10 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// A rollback cuts the turns that started a background shell: the shell ends before the CLI starts
-/// again at the cut, not seconds after (it would go on into a history that no longer has it). The
-/// real Claude backend over a scripted CLI whose launch starts a detached `sleep`, in a session of
-/// its own as Claude's background shells are; its transcript under a scratch `CLAUDE_CONFIG_DIR`.
-/// It sets `CLIExecutable.standIns`: under `HostOverrideTests`, never beside another suite that does.
+// Claude's background shells run in their own session; ending the CLI doesn't end them.
 extension HostOverrideTests {
 @MainActor @Suite("a rollback ends what the cut turns started", .serialized)
 struct RollbackShellsTests {
-    /// Answers every control request; its first launch starts a background shell.
     private static let script = #"""
         #!/usr/bin/python3
         import json, os, subprocess, sys
@@ -36,7 +31,6 @@ struct RollbackShellsTests {
         ((try? String(contentsOf: work.appendingPathComponent(name), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
     }
 
-    /// Running, not a zombie.
     private static func alive(_ pid: pid_t) -> Bool {
         guard kill(pid, 0) == 0 else { return false }
         var info = proc_bsdinfo()
@@ -63,7 +57,6 @@ struct RollbackShellsTests {
         try Self.script.write(to: fake, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
         CLIExecutable.standIns.value = ["claude": .init(executable: fake, environment: ["CLAUDE_CONFIG_DIR": config.path])]
-        // Two turns; the rollback cuts the second.
         let entries: [[String: Any]] = [
             ["type": "user", "uuid": "u1", "parentUuid": NSNull(), "sessionId": session, "message": ["role": "user", "content": "first"]],
             ["type": "assistant", "uuid": "a1", "parentUuid": "u1", "sessionId": session,
@@ -87,7 +80,6 @@ struct RollbackShellsTests {
         #expect(Self.alive(pid), "the turn's background shell runs")
 
         _ = try await backend.rollback(message: "u2", text: "second")
-        // Gone as the rollback returns: before the CLI starts again at the cut.
         #expect(!Self.alive(pid), "the cut turn's background shell outlived the rollback")
         try await backend.start()
         let relaunched = ContinuousClock.now + .seconds(20)

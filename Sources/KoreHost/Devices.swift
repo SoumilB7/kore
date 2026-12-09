@@ -8,13 +8,10 @@ import Glibc
 import Musl
 #endif
 
-/// The box's own identity on KoreNet (phase 18 §1): a P-256 key in a 0600 file and a device id,
-/// made once (under a lock, so `join` and the daemon never make two).
 package struct BoxIdentity: Sendable {
     package let device: UUID
     package let signer: SoftwareIdentity
 
-    /// The 8 hex digits `kore-host join` prints and the Mac's claim card shows.
     package var code: String { DeviceRecord.code(device) }
 
     package static func loadOrCreate(_ paths: HostPaths) throws -> BoxIdentity {
@@ -31,7 +28,6 @@ package struct BoxIdentity: Sendable {
         return BoxIdentity(device: id, signer: signer)
     }
 
-    /// The identity as it is, made by nothing (`status`).
     package static func load(_ paths: HostPaths) -> BoxIdentity? {
         guard let raw = try? PrivateFile.read(paths.identityKey), let signer = try? SoftwareIdentity(raw: raw), let id = try? readId(paths) else { return nil }
         return BoxIdentity(device: id, signer: signer)
@@ -46,18 +42,10 @@ package struct BoxIdentity: Sendable {
     }
 }
 
-/// `kore-host join`'s time: an unclaimed box takes a claim only within `window` of it (running
-/// `join` again opens it again), and (0.3.12, LS1-1) only with the code `join` printed on the
-/// box, typed on the claiming Mac: a node of the owner's tailnet that isn't the owner's Mac can't
-/// claim it, nor squat it (the first knock no longer decides). `tries` wrong codes close the window.
-/// The code kept here is the secret six digits; `join` prints them with four more that tie them
-/// to this box's key (`ClaimCode`), which the Mac checks before it sends the six.
 package enum NetJoin {
     package static let window: TimeInterval = 600
-    /// Wrong codes a window takes before it closes.
     package static let tries = 5
 
-    /// Opens the window now with a new code, which it gives back (`join` prints it).
     @discardableResult
     package static func mark(_ paths: HostPaths, at time: Date) throws -> String {
         var generator = SystemRandomNumberGenerator()
@@ -67,21 +55,16 @@ package enum NetJoin {
         return code
     }
 
-    /// "482 913": the code as `join` prints it and the card takes it.
     package static func shown(_ code: String) -> String { String(code.prefix(3)) + " " + String(code.dropFirst(3)) }
 
     package enum Check: Equatable, Sendable {
         case ok
-        /// No code came: a Mac older than 0.3.12.
         case none
         case wrong
     }
 
-    /// The code is spent: the box is claimed.
     package static func spend(_ paths: HostPaths) { try? FileManager.default.removeItem(at: paths.netJoinCode) }
 
-    /// A claim's code against the window's, in constant time; a wrong one counts, and the
-    /// `tries`-th closes the window (`join` again opens a new one).
     package static func check(_ paths: HostPaths, code typed: String?) -> Check {
         guard let typed else { return .none }
         guard let data = try? PrivateFile.read(paths.netJoinCode) else { return .wrong }
@@ -91,8 +74,6 @@ package enum NetJoin {
         let want = Array(String(parts[0]).utf8), got = Array(digits.utf8)
         var diff: UInt8 = want.count == got.count ? 0 : 1
         for i in want.indices { diff |= want[i] ^ (i < got.count ? got[i] : 0) }
-        // Spent once the claim is written (`HostNet.claim`), not before: a claim whose proof
-        // fails after this leaves the code good for another try.
         if diff == 0 { return .ok }
         if wrong + 1 >= tries {
             try? FileManager.default.removeItem(at: paths.netJoined)
@@ -109,7 +90,6 @@ package enum NetJoin {
         return Date(timeIntervalSince1970: seconds)
     }
 
-    /// Whether a claim may be taken now.
     package static func open(_ paths: HostPaths, now: Date) -> Bool {
         guard let joined = at(paths) else { return false }
         let since = now.timeIntervalSince(joined)
@@ -117,10 +97,6 @@ package enum NetJoin {
     }
 }
 
-/// The box's devices (phase 18 §4): the KoreTrust `DeviceBook` in its folder form at
-/// `devices/<id>.json`, read on every command as `GrantStore.current` is, and the devices waiting
-/// for an Allow (`devices/pending.json`): told apart by node key, at most `pendingCap`, each noted
-/// (journal, push to owner Macs) at most once per `coolDown`.
 package struct DeviceStore: Sendable {
     package let book: DeviceBook
     let pendingFile: URL
@@ -137,18 +113,13 @@ package struct DeviceStore: Sendable {
 
     package func all() -> [DeviceRecord] { read() ?? [] }
 
-    /// The book's devices; nil when it can't be read (nothing is known gone then).
     package func read() -> [DeviceRecord]? { try? book.read().devices }
 
     package var rev: Int { (try? book.read().rev) ?? 0 }
 
-    /// A Mac owns this box: an owner Mac record is held.
     package var claimed: Bool { all().contains { $0.kind == .mac && $0.owner } }
 
-    /// The abilities a device kind gets when it's allowed here (fixed by kind in v1): its cap.
     package static func abilities(_ kind: NodeKind) -> Ability { DeviceRecord.cap(kind) }
-
-    // MARK: Pending
 
     package func pending() -> [PendingDevice] {
         guard let data = try? PrivateFile.read(pendingFile), let list = DevicesWire.decode([PendingDevice].self, data) else { return [] }
@@ -156,25 +127,13 @@ package struct DeviceStore: Sendable {
     }
 
     package enum Noted: Equatable, Sendable {
-        /// New on the list: journal it, tell the owner Macs.
         case added
-        /// On the list, its cool-down over: noted again.
         case seen
-        /// On the list and noted lately: nothing more.
         case cooling
-        /// The list is full of recent ones: not kept.
         case full
-        /// Another node says it's a device already listed, or the listed node another device or
-        /// key: refused, the entry untouched.
         case conflict
     }
 
-    /// Keeps a device that reached the box without a record. Entries are told apart by node key
-    /// (WhoIs's, never the peer's word): one already listed only gains what it lacked (its device
-    /// id, key, kind) and is seen again; its node key, key and name are never replaced. Another
-    /// node naming a listed device id, or the listed node naming another id or key, is refused.
-    /// A full list lets go of its oldest entry quiet for a cool-down (never the claim), else the
-    /// newcomer isn't kept.
     @discardableResult
     func notePending(_ fresh: PendingDevice, at now: Date) -> Noted {
         (try? lockedPending { list -> Noted in
@@ -208,22 +167,16 @@ package struct DeviceStore: Sendable {
         }) ?? .full
     }
 
-    /// The claim candidate: the first Mac of the box's own user while no Mac owns it.
     package var claimant: PendingDevice? { pending().first { $0.claim } }
 
-    /// Drops pending entries for `device` (allowed or denied).
     func dropPending(device: UUID?, nodeKey: String? = nil) {
         _ = try? lockedPending { list in list.removeAll { ($0.device != nil && $0.device == device) || (nodeKey != nil && $0.nodeKey == nodeKey) } }
     }
 
-    // MARK: Allow, remove, set
-
     package enum StoreError: Error, Equatable, CustomStringConvertible {
         case noSuch(String)
         case noKey(String)
-        /// It never said what kind of device it is.
         case noKind(String)
-        /// What was typed, and each device it could be ("0009 a0e9 Pixel 9").
         case ambiguous(String, [String])
 
         package var description: String {
@@ -236,14 +189,10 @@ package struct DeviceStore: Sendable {
         }
     }
 
-    /// "0009 a0e9 Pixel 9", as an ambiguous code lists it.
     static func line(_ device: UUID?, _ name: String) -> String {
         (device.map(DeviceRecord.code).map { $0 + " " } ?? "") + name
     }
 
-    /// The pending device `code` or id names, made a record: its abilities by kind, never an owner
-    /// (a Mac owns a box by claiming it: `kore-host join`) unless `owner`, the box user's own
-    /// `--owner` for a Mac.
     @discardableResult
     package func allow(_ which: String, owner: Bool = false, at now: Date) throws -> DeviceRecord {
         let list = pending()
@@ -266,8 +215,6 @@ package struct DeviceStore: Sendable {
         return record
     }
 
-    /// The console's re-allow of a device removed here (`kore-host devices allow <code>` with no
-    /// such device waiting, S5): no longer kept out; its Mac's next push brings it back.
     package func reallow(_ which: String) throws -> Revoked {
         let held = try book.revoked()
         let digits = DeviceRecord.codePrefix(which)
@@ -279,10 +226,6 @@ package struct DeviceStore: Sendable {
         return gone
     }
 
-    /// A record for an allowed pending device: its abilities by the kind it said, never an owner
-    /// unless `owner` (a claim). A device that named no kind isn't allowed: its kind is its own
-    /// word, and nothing it leaves out becomes a Mac. (A Mac that isn't an owner keeps `run`, which
-    /// its link needs, but only reads and asks there: `LinkClient.clamped`, LS3-10.)
     package static func record(from entry: PendingDevice, owner: Bool = false, at now: Date) throws -> DeviceRecord {
         guard let device = entry.device, let key = entry.identityKey else { throw StoreError.noKey(entry.name) }
         guard let kind = entry.kind else { throw StoreError.noKind(entry.name) }
@@ -298,14 +241,10 @@ package struct DeviceStore: Sendable {
     }
 
     package enum Removed: Equatable, Sendable {
-        /// The device and every record a removed Mac issued.
         case device(DeviceRecord, dropped: [DeviceRecord])
         case pending(PendingDevice)
     }
 
-    /// A phone's signed removal of a lost Mac (`LinkRaiseWire.revokeMac`): the Mac goes with what
-    /// it issued, but the phone asking stays (the owner keeps a way in). Once no owner Mac is
-    /// left, `kore-host join` claims the box again.
     package func revokeMac(_ mac: UUID, by phone: DeviceRecord) throws -> DeviceRecord {
         guard phone.kind == .phone, !phone.isPaused, phone.raiseKey != nil else { throw StoreError.noSuch("a phone") }
         guard let record = try book.record(mac), record.kind == .mac else { throw StoreError.noSuch(mac.uuidString.lowercased()) }
@@ -313,7 +252,6 @@ package struct DeviceStore: Sendable {
         return record
     }
 
-    /// Removes a device by id, code or name (a Mac takes what it issued), or a pending one.
     package func remove(_ which: String) throws -> Removed {
         let digits = DeviceRecord.codePrefix(which)
         let id = UUID(uuidString: which)
@@ -340,9 +278,6 @@ package struct DeviceStore: Sendable {
         return .pending(entry)
     }
 
-    /// `devices forget-approval <code|name>`: the box forgets an owner Mac's service-approval key,
-    /// so its next Allow teaches it the new one (a Mac set up again). Its services allowed with
-    /// the old key stop.
     package func forgetApproval(_ which: String) throws -> DeviceRecord {
         let digits = DeviceRecord.codePrefix(which)
         let id = UUID(uuidString: which)
@@ -361,12 +296,8 @@ package struct DeviceStore: Sendable {
         return record
     }
 
-    /// `devices.set{rev, records}` from a proven owner Mac: the book becomes the set (records whose
-    /// issuing Mac isn't in it dropped), pending entries now allowed leave the list.
     @discardableResult
     package func set(rev: Int, records: [DeviceRecord], from peer: VerifiedPeer, at now: Date? = nil) throws -> DeviceBook.Contents {
-        // Each kind's abilities at most (a phone never runs, a box only reads), and the box keeps
-        // an owner Mac: a set without one would leave nobody able to change it.
         let capped = records.map { record -> DeviceRecord in
             var record = record
             record.abilities = record.allowed
@@ -378,8 +309,6 @@ package struct DeviceStore: Sendable {
         return next
     }
 
-    /// A merging `devices.set`: the phones this owner Mac issued, capped to their kind's abilities,
-    /// with what it removed and its book's rev (`DeviceBook.applyIssued`).
     package func merge(
         records: [DeviceRecord], removed: [DevicesWire.Removed] = [], rev: Int = 0, from peer: VerifiedPeer, at now: Date? = nil
     ) throws -> DeviceBook.Contents {
@@ -393,7 +322,6 @@ package struct DeviceStore: Sendable {
         return next
     }
 
-    /// Pending entries the book now holds (by device id, or by a node key a record has) leave the list.
     private func dropAllowed(_ records: [DeviceRecord]) {
         let ids = Set(records.map(\.id))
         let keys = Set(records.flatMap(\.nodeKeys))

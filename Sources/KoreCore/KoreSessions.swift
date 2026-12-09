@@ -1,16 +1,5 @@
 import Foundation
 
-/// Every session or thread Kore launched or resumed, with its CLI and folder, so "which chats are
-/// Kore's" is exact from the day this list began. JSON lines in Kore's Application Support
-/// (`usage/sessions.jsonl`), ids and paths only:
-///
-///   {"acct":"1a2b3c4d…","cli":"claude","folder":"/Users/me/app","id":"4fb9…","launch":"resume","t":1792760375}
-///
-/// `acct` is the login it ran on (`PlanSnapshot.account`); a chat started again on another login
-/// gets a line of its own, so each of its requests counts against the login it was made on.
-///
-/// The first time it's opened it takes in the chats Kore's `sessions.log` already names, so the
-/// list starts as early as that log does.
 public final class KoreSessions: @unchecked Sendable {
     public struct Line: Sendable, Equatable, Codable {
         public var t: Double
@@ -21,12 +10,9 @@ public final class KoreSessions: @unchecked Sendable {
         public var acct: String?
     }
 
-    /// What the list says: when it began, and each CLI's ids.
     public struct Known: Sendable, Equatable {
-        /// Before this, a chat's being Kore's is inferred (`UsageAttribution.koreBefore`).
         public var since: Date?
         public var ids: [String: Set<String>]
-        /// Each chat's logins, by "cli/id", earliest first: from when it ran on which.
         public var accounts: [String: [(since: Date, acct: String)]]
 
         public init(since: Date?, ids: [String: Set<String>], accounts: [String: [(since: Date, acct: String)]] = [:]) {
@@ -35,7 +21,6 @@ public final class KoreSessions: @unchecked Sendable {
             self.accounts = accounts
         }
 
-        /// The login `cli`'s chat `id` ran on at `time`; nil when Kore didn't note it then.
         public func account(_ cli: String, _ id: String, at time: Date) -> String? {
             accounts[cli + "/" + id]?.last { $0.since <= time.addingTimeInterval(60) }?.acct
         }
@@ -54,7 +39,6 @@ public final class KoreSessions: @unchecked Sendable {
     public let url: URL?
     private let logs: URL?
     private let queue = DispatchQueue(label: "Kore.usage.sessions", qos: .utility)
-    // Touched on `queue` only.
     private var loaded: [Line]?
 
     public init(url: URL?, logs: URL? = nil) {
@@ -65,15 +49,12 @@ public final class KoreSessions: @unchecked Sendable {
     public static let shared = KoreSessions(
         url: UsagePaths.current.support?.appendingPathComponent("sessions.jsonl"), logs: UsagePaths.current.logs)
 
-    /// A session Kore launched, resumed or forked, on login `account`: written once per id, and
-    /// again when it runs on another login.
     public func record(cli: String, session: String?, folder: URL?, launch: String, account: String? = nil, at: Date = Date()) {
         guard url != nil, let session, !session.isEmpty, session != "-" else { return }
         let line = Line(t: at.timeIntervalSince1970.rounded(), cli: cli, id: session, folder: folder?.path, launch: launch, acct: account)
         queue.async { [self] in
             var lines = load()
             let before = lines.filter { $0.cli == cli && $0.id == session }
-            // Known already: again only on a login other than the last one noted.
             if !before.isEmpty {
                 guard let account, account != before.last(where: { $0.acct != nil })?.acct else { return }
             }
@@ -83,10 +64,8 @@ public final class KoreSessions: @unchecked Sendable {
         }
     }
 
-    /// Waits until every session so far is written.
     public func sync() { queue.sync {} }
 
-    /// The ids of `cli`'s chats Kore started in `folder`, most recent first. Blocking file IO.
     public func ids(cli: String, folder: URL) -> [String] {
         queue.sync {
             var seen = Set<String>()
@@ -94,7 +73,6 @@ public final class KoreSessions: @unchecked Sendable {
         }
     }
 
-    /// Blocking file IO: call it off the main thread.
     public func known() -> Known {
         queue.sync {
             let lines = load()
@@ -140,7 +118,6 @@ public final class KoreSessions: @unchecked Sendable {
         _ = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
     }
 
-    /// The chats `sessions.log` (and the copy before it) says Kore started, earliest first.
     static func fromLog(_ folder: URL) -> [Line] {
         let stamp = ISO8601DateFormatter()
         stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

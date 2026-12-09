@@ -3,16 +3,9 @@ import Foundation
 import KoreCore
 import KoreUI
 
-// A shell in Kore as Terminal.app has it (0.3.10): Option types the layout's characters but still
-// moves and deletes words; ⌘←/→, ⌘⌫, ⌘K; ⌥-click on the prompt's line; a steady block caret;
-// double/triple-click; copies without trailing blanks, wrapped lines joined; input methods and
-// emoji; staying where scrolled; the shell's size right from its first prompt and after a resize;
-// key-to-cell time within a budget. On zsh and on bash.
-
 class TerminalFeel: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     class var shell: String { "/bin/zsh" }
-    /// ⌥→ from a word's start: zsh goes to the next word's start, bash to this word's end.
     class var wordRight: String { "aa Zbb" }
 
     static func line(_ story: StoryContext, _ text: String) -> Bool { story.app.workspace?.storyTerminalLines.contains(text) == true }
@@ -20,7 +13,6 @@ class TerminalFeel: ChatStoryline {
         story.app.workspace?.storyTerminalLines.last { $0.hasPrefix("cols=") }.flatMap { Int($0.dropFirst(5)) }
     }
 
-    /// The x rows' lengths, the shell's columns and whether they fit the view.
     static func columns(_ story: StoryContext) -> String {
         let rows = story.app.workspace?.storyTerminalLines ?? []
         let xs = rows.filter { $0.contains("xx") || $0.contains("printf") }.map { "\($0.count):\($0.prefix(14))…\($0.suffix(6))" }
@@ -28,7 +20,6 @@ class TerminalFeel: ChatStoryline {
         return "rows \(shown); x rows \(xs), cols \(cols(story).map(String.init) ?? "?"), fits \(story.app.workspace?.storyTerminalColumnsFit ?? false)"
     }
 
-    /// Types `typed`, Return, and waits for `output` as a line of its own.
     static func run(_ typed: String, shows output: String) -> [any Step] {
         [TypeText(typed), Key(.returnKey),
          Expect("“\(output)” shown", found: { TerminalInput.lines($0) }) { TerminalFeel.line($0, output) }]
@@ -42,16 +33,13 @@ class TerminalFeel: ChatStoryline {
             Key(.ctrl("`")),
             Expect("a shell focused") { $0.app.workspace?.storyTerminal.focused == true },
             Expect("its prompt", found: { TerminalInput.lines($0) }) { $0.app.workspace?.storyTerminal.text.contains("ready>") == true },
-            // The first prompt already at the view's size: a row of $COLUMNS x's fills one row.
             TypeText("printf 'x%.0s' $(seq 1 $COLUMNS); echo; echo cols=$COLUMNS"), Key(.returnKey),
             Expect("the shell's columns fill the view's row, from the first prompt", found: { TerminalFeel.columns($0) }) { story in
                 guard let cols = TerminalFeel.cols(story), let workspace = story.app.workspace else { return false }
                 return workspace.storyTerminalLines.contains(String(repeating: "x", count: cols)) && workspace.storyTerminalColumnsFit
             },
-            // The caret: a steady block (DECSCUSR 2), as the terminal itself reports it.
         ]
         steps += Self.run(#"printf '\033P$q q\033\\'; IFS= read -rs -t 2 -d '\' r; echo "style=${r//[^0-9]/}""#, shows: "style=12")
-        // Option: words still move and delete; the layout's own characters still type.
         steps += [TypeText("echo one two"), Key(KeyChord(.backspace, .option))]
         steps += Self.run("x", shows: "one x")
         steps += [TypeText("echo aa bb"), Key(KeyChord(.left, .option)), Key(KeyChord(.left, .option)), Key(KeyChord(.right, .option))]
@@ -66,22 +54,18 @@ class TerminalFeel: ChatStoryline {
             },
         ]
         steps += Self.run(".", shows: "€é.")
-        // ⌘←/⌘→: the line's start and end; ⌘⌫: the line before the cursor.
         steps += [TypeText("cho mid"), Key(KeyChord(.left, .command)), TypeText("e"), Key(KeyChord(.right, .command))]
         steps += Self.run("dle", shows: "middle")
         steps += [TypeText("garbage"), Key(KeyChord(.backspace, .command))]
         steps += Self.run("echo clean", shows: "clean")
-        // ⌘C with nothing selected copies nothing and sends nothing (no ^C).
         steps += [TypeText("echo keep"), Key(.cmd("c"))]
         steps += Self.run("", shows: "keep")
-        // ⌥-click: within the prompt's line only, never into the output above.
         steps += [
             TypeText("echo abcd"),
             Do("⌥-click on the output line above") { $0.app.workspace?.storyTerminalClick(rows: -1, column: 2, caretColumn: 16, option: true) },
             Do("⌥-click on the c") { $0.app.workspace?.storyTerminalClick(rows: 0, column: 14, caretColumn: 16, option: true) },
         ]
         steps += Self.run("Z", shows: "abZcd")
-        // Double-click a word, triple-click its line.
         steps += Self.run("echo alpha beta", shows: "alpha beta")
         steps += [
             Do("Double-click alpha") { $0.app.workspace?.storyTerminalClick(rows: -1, column: 2, caretColumn: 7, count: 2) },
@@ -91,7 +75,6 @@ class TerminalFeel: ChatStoryline {
                 story.app.workspace?.storyTerminalSelection?.trimmingCharacters(in: .whitespacesAndNewlines) == "alpha beta"
             },
         ]
-        // A copy drops trailing blanks and joins a wrapped line.
         steps += Self.run("printf 'tail   \\n'; printf 'w%.0s' $(seq 1 $((COLUMNS+10))); echo; echo wrapped", shows: "wrapped")
         steps += [
             Do("Select the shell's text") { $0.app.workspace?.storyTerminalSelectAll() },
@@ -105,12 +88,10 @@ class TerminalFeel: ChatStoryline {
                 return rows.contains("tail") && !rows.contains { $0.hasSuffix(" ") } && rows.contains(String(repeating: "w", count: cols + 10))
             },
         ]
-        // An input method's text and an emoji (two cells).
         steps += [TypeText("echo "), Do("Compose 漢字 with an input method") { $0.app.workspace?.storyTerminalCompose(marked: "かんじ", text: "漢字") }]
         steps += Self.run("", shows: "漢字")
         steps += [TypeText("echo "), EmojiAdvance()]
         steps += Self.run("x", shows: "🙂x")
-        // ⌘K: screen and scrollback cleared, the line being typed kept.
         steps += Self.run("echo before-clear", shows: "before-clear")
         steps += [
             TypeText("echo kept"), Key(.cmd("k")),
@@ -120,7 +101,6 @@ class TerminalFeel: ChatStoryline {
             },
         ]
         steps += Self.run("", shows: "kept")
-        // Scrolled up, output arriving leaves the view where it is; a key brings it back down.
         steps += Self.run("seq 1 300", shows: "300")
         steps += [
             Expect("at the bottom, with scrollback") { $0.app.workspace?.storyTerminalScroll.map { $0.can && $0.position >= 0.999 } == true },
@@ -133,7 +113,6 @@ class TerminalFeel: ChatStoryline {
         ]
         steps += Self.run("echo back", shows: "back")
         steps += [Expect("a key brought it to the bottom") { ($0.app.workspace?.storyTerminalScroll?.position ?? 0) >= 0.999 }]
-        // A resize: the shell gets the new width (its width before, after ⌘K cleared the first).
         steps += Self.run("echo cols=$COLUMNS", shows: "cols=129")
         steps += [Do("The window 160 pt narrower") { $0.app.workspace?.storyNarrowWindow(by: 160) }, WaitIdle()]
         steps += [
@@ -144,11 +123,9 @@ class TerminalFeel: ChatStoryline {
                 guard all.count >= 2, let now = all.last else { return false }
                 return now < all[all.count - 2] && workspace.storyTerminalLines.contains(String(repeating: "x", count: now)) && workspace.storyTerminalColumnsFit
             },
-            // Key to cell: each key's echo on screen within the budget.
             TypeText("echo "),
             KeyToCell(),
             Key(.ctrl("u")),
-            // A click focuses the shell.
             Do("Focus away") { $0.app.workspace?.window?.makeFirstResponder(nil) },
             Do("Click the prompt") { $0.app.workspace?.storyTerminalClick(rows: 0, column: 3, caretColumn: 7) },
             Expect("the shell focused") { $0.app.workspace?.storyTerminal.focused == true },
@@ -165,7 +142,6 @@ final class TerminalFeelBash: TerminalFeel {
     override class var wordRight: String { "aaZ bb" }
 }
 
-/// An emoji from the input method: the caret moves two cells, as the shell counts it.
 private struct EmojiAdvance: Step {
     var label: String { "🙂 moves the caret two cells" }
 
@@ -180,8 +156,6 @@ private struct EmojiAdvance: Step {
     }
 }
 
-/// Keys typed one at a time, each timed from the key to its character in the shell's screen.
-/// Budget: median 25 ms, none over 100 ms (a frame is 8–17 ms, the shell's echo the rest).
 private struct KeyToCell: Step {
     static let keys = Array("abcdefghijklmnopqrst")
     var label: String { "Key to cell within 25 ms median, 100 ms max (\(Self.keys.count) keys)" }

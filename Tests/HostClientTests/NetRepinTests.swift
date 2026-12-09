@@ -9,10 +9,6 @@ import Tailnet
 import Testing
 import src
 
-/// A box's pin in this Mac's book (2026-11-15): mybox enrolled and on KoreNet, its record gone
-/// from `net/devices.json` while its entry stayed enrolled, so every dial ended at the box's
-/// challenge (`unknown`) and nothing re-enrolled. What removes a pin, and the heal when one is
-/// gone anyway. Scratch defaults and folders, fakes on socketpairs, virtual clocks.
 @MainActor
 @Suite("korenet box pin", .serialized, .timeLimit(.minutes(1)))
 struct NetRepinTests {
@@ -20,17 +16,10 @@ struct NetRepinTests {
         DeviceRecord(id: UUID(), name: "Pixel 9", kind: .phone, abilities: [.read, .ask], identityKey: Data([2]), nodeKeys: ["nodekey:p9"], userId: 7, fqdn: "", added: Date())
     }
 
-    // MARK: What removed it
-
-    /// The remover: Kore launched under other settings over the owner's folder (the storyline
-    /// host, a bench binary: their own defaults domain, Kore's Application Support) dropped every
-    /// box record its empty directory didn't name. A launch's repair now leaves a record nothing
-    /// says left: the owner's pin and phone stay, and the owner's own launch drops nothing either.
     @Test func aLaunchUnderOtherSettingsLeavesTheOwnersPins() throws {
         let support = netScratch().appendingPathComponent("Kore", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: support.deletingLastPathComponent()) }
         let hosts = support.appendingPathComponent("hosts", isDirectory: true)
-        // The owner's Kore: mybox enrolled, rekeyed, listed by its id; a phone allowed.
         let owner = suite()
         let ownerDirectory = NodeDirectory(defaults: owner)
         let device = UUID()
@@ -46,22 +35,15 @@ struct NetRepinTests {
         try book.update { $0 = [phone, pin] }
         let rev = try book.read().rev
 
-        // Another Kore's launch over the same folder: settings of its own, emptied first.
         let other = BoxForget(defaults: suite(), directory: NodeDirectory(defaults: suite()), hosts: hosts, net: nil)
         #expect(other.dropOrphans(listed: []).isEmpty)
         #expect(try book.read().devices.map(\.id) == [phone.id, device] && book.read().rev == rev)
 
-        // The owner's own launch: mybox is listed, nothing goes.
         let own = BoxForget(defaults: owner, directory: ownerDirectory, hosts: hosts, net: nil)
         #expect(own.dropOrphans(listed: [entry.id.raw]).isEmpty)
         #expect(try book.read().devices.map(\.id) == [phone.id, device] && ownerDirectory.all[entry.id.raw]?.enrolled == true)
     }
 
-    // MARK: Which device a box is
-
-    /// The same device id under another key (an alias whose entry was rekeyed to the id) is the
-    /// same box: its entry keeps what it had and its pin stays. A truly different device behind
-    /// the alias still replaces the old one, whose pin goes; the device that spoke keeps its own.
     @Test func theSameDeviceUnderAnotherKeyIsNeverReplaced() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -86,14 +68,11 @@ struct NetRepinTests {
         try book.update { $0 = [pin] }
         let cache = root.appendingPathComponent("hosts")
 
-        // Said on a link made under the alias: the rekeyed entry isn't found by it.
         let byAlias = HostConnection(alias: "mybox", cache: HostCache(alias: "mybox", root: cache)) { FakeHost.pair().0 }
         switcher.said(mybox.node, on: byAlias)
         #expect(directory.all.count == 1 && directory.all[entry.id.raw] == entry)
         #expect(try book.read().devices.map(\.id) == [mybox.device])
 
-        // A stale entry of another device left under the same alias (set up before a wipe): it
-        // goes, and the device that spoke stays as it was.
         let stale = FakeNetBox(root: root)
         let staleEntry = NodeDirectory.Entry(device: stale.device, name: "box-1", ssh: "mybox", nodeKey: nil, identityKey: stale.identity.publicKey)
         directory.upsert(staleEntry)
@@ -103,8 +82,6 @@ struct NetRepinTests {
         #expect(directory.all.keys.sorted() == [entry.id.raw] && directory.all[entry.id.raw] == entry)
         #expect(try book.read().devices.map(\.id) == [mybox.device])
 
-        // A wiped box behind a known alias (a new device id): it replaces the old entry, whose pin
-        // goes; the new one isn't trusted from the old one's (not enrolled).
         let wiped = FakeNetBox(root: root)
         let other = HostConnection(alias: "otherbox", cache: HostCache(alias: "otherbox", root: cache)) { FakeHost.pair().0 }
         let otherBox = FakeNetBox(root: root)
@@ -117,20 +94,12 @@ struct NetRepinTests {
         switcher.set(false)
     }
 
-    // MARK: The heal
-
-    /// The owner's state exactly: mybox enrolled, on, rekeyed, its tailnet node key kept; this
-    /// Mac's book holds only the phone; the box knows this Mac. The first dial sees the pin is
-    /// gone (no dial ends at the box's challenge): not enrolled any more, over SSH with the grant;
-    /// the box's `net.node` re-enrolls (it pins the box, the box says this Mac is enrolled
-    /// already), and the link moves to the tailnet, the box's node key kept after its proof.
     @Test func anEnrolledBoxWhosePinIsGoneReenrollsAndComesBackOnTheTailnet() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }
         let defaults = suite()
         let secrets = MemorySecrets()
         let identity = try MacIdentity.loadOrCreate(secrets: secrets, defaults: defaults)
-        // The switch's own directory, never the shared one (suites run side by side).
         let directory = NodeDirectory(defaults: defaults)
         let box = FakeNetBox(root: root)
         try box.allow(mac: identity.device, key: identity.signer.publicKey)
@@ -164,7 +133,6 @@ struct NetRepinTests {
         let ups = links(connection)
         connection.retain()
         #expect(await arrives(settled) { $0 == "repin" })
-        // Bounded waits: a pin that never heals fails here instead of hanging the run.
         try #require(await arrives(dials.made))
         let ssh = try #require(dials.hosts.first)
         #expect(connection.route.map { !$0.isNet } == true && connection.grant == "laptop" && box.dialled.isEmpty)
@@ -186,8 +154,6 @@ struct NetRepinTests {
         switcher.set(false)
     }
 
-    /// Meanwhile the row says so: the box's upgrade runs again by itself as "Reconnecting
-    /// mybox…", never a silent loop of dials.
     @Test func theRowSaysReconnectingWhileTheUpgradeRunsAgain() async throws {
         let gate = Feed<Int>()
         let shell = BoxUpgradeShell(
@@ -231,7 +197,6 @@ struct NetRepinTests {
         connection.retain()
         #expect(await holds { upgrades.facts(alias)?.working == "Reconnecting \(alias)… · checking" })
         #expect(upgrades.started == 1 && directory.entry(forKey: alias)?.enrolled == false)
-        // Over SSH meanwhile, not a dial that ends at the challenge.
         #expect(await arrives(dials.made))
         #expect(box.dialled.isEmpty)
         gate.send(1)

@@ -7,10 +7,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A chat's own settings (`ChatSettings`) where it lands on this Mac (a copy, a cut, a move) and
-/// on every fork: model, effort, mode, fast, plan, Plan's allow switch, the auto-compact point,
-/// the draft, the Arsenal tier while the chat can have it here (else off, said once), and a login
-/// this Mac doesn't have said once. Arsenal's memory is a scratch one; no CLI starts.
 @Suite("chat settings where they land", .ownCeilings, .serialized) @MainActor
 struct ChatSettingsLandingTests {
     static let session = "7d1e3c40-0000-4000-8000-00000000c5e7"
@@ -57,14 +53,11 @@ struct ChatSettingsLandingTests {
         #expect(chat.controls.planAllow && chat.context.autoCompactAt == 80 && chat.ownsAutoCompact && chat.draft == "carry me")
         #expect(chat.arsenal == .own)
         #expect(notices(chat) == ["work isn't signed in on this Mac · on this Mac's login", "one line from the box"])
-        // What it carried is its own now, but not a change made here: on a send back the box's
-        // newer ones stand until one is made here.
         #expect(ChatSettings(of: chat, draft: true).autoCompact == 80 && chat.settingsChangedAt == nil)
         chat.setEffort("low")
         #expect(ChatSettings(of: chat, draft: false).at != nil)
     }
 
-    /// F17: a chat lands with its reminder, and a send back from here carries it on.
     @Test func aChatLandsWithItsReminder() throws {
         let r = try rig()
         defer { r.finish() }
@@ -78,13 +71,11 @@ struct ChatSettingsLandingTests {
     @Test func aTierOffWhereItCameFromIsOffHereAndNotRestored() throws {
         let r = try rig()
         defer { r.finish() }
-        // This Mac kept a tier for the session from before it went to the box, which turned it off.
         let key = ArsenalMemory.key(cli: "claude", session: Self.session)
         ArsenalMemory.keep(.drive, under: key)
         let chat = try landed(r, .claude, ChatSettings(modelId: "haiku"))
         #expect(chat.arsenal == nil && ArsenalMemory.tier(key: key) == nil)
         r.window.close(try #require(r.window.tab(of: chat)), remember: false)
-        // A box from before settings said only model, effort and mode: what this Mac kept stands.
         ArsenalMemory.keep(.drive, under: key)
         _ = try landed(r, .claude, ChatSettings(modelId: "haiku"), whole: false)
         #expect(ArsenalMemory.tier(key: key) == .drive)
@@ -97,12 +88,10 @@ struct ChatSettingsLandingTests {
         let key = ArsenalMemory.key(box: "mybox", chat: "c9")
         places.carried(alias: "mybox", chatId: "c9", tier: "own", whole: true, notes: ["work isn't signed in here · on main"])
         #expect(ArsenalMemory.tier(key: key) == .own && places.takeNote("mybox", "c9") == "work isn't signed in here · on main")
-        // Sent back off: what was kept for it goes; a box from before settings leaves it.
         places.carried(alias: "mybox", chatId: "c9", tier: nil, whole: false, notes: [])
         #expect(ArsenalMemory.tier(key: key) == .own)
         places.carried(alias: "mybox", chatId: "c9", tier: nil, whole: true, notes: [])
         #expect(ArsenalMemory.tier(key: key) == nil && places.takeNote("mybox", "c9") == nil)
-        // Arsenal off on this Mac: none kept, said once its tab shows.
         Arsenal.shared.adopt(allowed: false)
         places.carried(alias: "mybox", chatId: "c9", tier: "watch", whole: true, notes: [])
         #expect(ArsenalMemory.tier(key: key) == nil && places.takeNote("mybox", "c9") == "Arsenal Read is off · chats can't use Arsenal here")
@@ -140,7 +129,6 @@ struct ChatSettingsLandingTests {
         original.setAutoCompact(60)
         original.launchFastMode = true
         if provider.planToggle != nil { original.controls.planMode = true }
-        // Window: Workspace would ask the Codex CLI for its models.
         Arsenal.shared.choose(.own, original)
         #expect(original.arsenal == .own)
 
@@ -168,7 +156,6 @@ struct ChatSettingsLandingTests {
         #expect(settings.planAllow == true && settings.autoCompact == 70 && settings.fast == true && settings.arsenal == "own" && settings.draft == nil)
         let agents = box.forkChat(of: original, from: "s1", at: "u1", title: "Repos (fork)", arsenal: false)
         #expect((agents.services as? BoxChatServices)?.making?.settings?.arsenal == nil)
-        // A phone's fork of a Full access chat: the box makes it at Auto, and holds it there.
         let full = box.forkChat(of: original, from: "s1", at: "u1", title: "Repos (fork)", arsenal: false)
         full.controls.mode = ClaudeModes.fullAccess
         Workspace.linkCaps(full)
@@ -176,21 +163,16 @@ struct ChatSettingsLandingTests {
         options.modeCeiling = full.modeCeiling
         let made = try #require((full.services as? BoxChatServices)?.made(with: options))
         #expect(made.mode == "auto" && made.settings?.mode == "auto" && made.settings?.modeCeiling == 3)
-        // On the wire to the box: `chat.new` with them.
         let wire = HostWire.newChat(id: "1", folder: "/home/me/app", provider: "claude", fork: ("s1", "u1"), settings: settings)
         let object = try #require(try JSONSerialization.jsonObject(with: wire) as? [String: Any])
         let cmd = try #require(object["cmd"] as? [String: Any])
         let args = try JSONDecoder().decode(ControlArgs.self, from: JSONSerialization.data(withJSONObject: cmd))
         #expect(args.settings == settings)
     }
-    /// Owner, 0.3.14: a copy lands with its settings shown before its CLI starts, the model and
-    /// effort it starts on and its context as it last read (Kore's reading until its own), for
-    /// each CLI.
     @Test(arguments: [ProviderDescriptor.claude, .codex])
     func aCopyShowsItsModelEffortAndContextBeforeItsCLIStarts(_ provider: ProviderDescriptor) throws {
         let r = try rig()
         defer { r.finish() }
-        // What this Mac's CLI lists, when a chat of it has said (else it stands as it came).
         let listed = ArsenalModels.seen[provider.id]?.first { !$0.efforts.isEmpty }
         let model = listed?.id ?? "haiku", effort = listed?.efforts.last ?? "high"
         let settings = ChatSettings(modelId: model, effort: effort, mode: provider.modes[0].id, contextUsed: 170_000, contextWindow: 200_000)
@@ -201,19 +183,16 @@ struct ChatSettingsLandingTests {
         #expect(notices(chat).isEmpty)
     }
 
-    /// A copy's reading goes over the link with its settings; one that isn't a reading doesn't.
     @Test func theContextReadingCrossesTheLink() throws {
         let settings = ChatSettings(modelId: "haiku", contextUsed: 52_000, contextWindow: 200_000)
         let back = try JSONDecoder().decode(ChatSettings.self, from: JSONEncoder().encode(settings))
         #expect(back == settings && back.contextReading?.used == 52_000 && back.contextReading?.window == 200_000)
         #expect(ChatSettings(contextUsed: 52_000, contextWindow: 0).linkable.contextUsed == nil)
         #expect(ChatSettings(contextUsed: 52_000).contextReading == nil)
-        // A box from before it says none: the copy's wheel waits for its CLI, as before.
         let old = try JSONDecoder().decode(ChatSettings.self, from: Data(#"{"modelId":"haiku"}"#.utf8))
         #expect(old.contextReading == nil)
     }
 
-    /// A chat that landed on a box: its tab here shows its reading from the moment it's made.
     @Test func aCopyOnABoxShowsItsReadingInItsTabHere() throws {
         let r = try rig()
         defer { r.finish() }

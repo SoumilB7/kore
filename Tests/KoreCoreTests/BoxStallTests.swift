@@ -3,10 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// What stalled a box's chats (2026-11-11): a clone of a repository whose `.gitignore` names
-/// 4,882 paths into a synced folder made every changed path try every rule of every folder above
-/// it, once per part of its path. Here: the same shape stays fast and judges as before; the CLI's
-/// temp folder is found per platform; a CLI's end reaches its reader and leaves no descriptor.
 @Suite("box stall")
 struct BoxStallTests {
     private func folder() throws -> URL {
@@ -18,21 +14,17 @@ struct BoxStallTests {
     @Test func aLongIgnoreFileOverManyPathsStaysFast() throws {
         let root = try folder()
         defer { try? FileManager.default.removeItem(at: root) }
-        // As the clone's: thousands of plain paths, a few patterns, a name taken back.
         var lines = (0..<4800).map { ".venv/lib/site-packages/pkg\($0)/out/_next/" }
         lines += ["*.pyc", "build/", "**/cache/*.tmp", "*.log", "!keep.log", "projects/p3/secret.txt"]
         try lines.joined(separator: "\n").write(to: root.appendingPathComponent("repo/.gitignore"), atomically: true, encoding: .utf8)
         let tree = SyncTree(root: root)
         let paths = (0..<15_000).map { "repo/projects/p\($0 % 50)/src/mod\($0 % 300)/deep/file\($0).py" }
-        // This thread's CPU time, not the clock: the work the rules cost, however busy the Mac is.
         let start = threadCPU()
         let left = paths.filter(tree.ignored).count
         let took = threadCPU() - start
         #expect(left == 0)
-        // Every rule tried per part of each path, as before, took minutes on the box.
         #expect(took < .seconds(2), "took \(took)")
 
-        // The rules still judge as git does: last match wins, plain or pattern, folders above.
         #expect(tree.ignored("repo/.venv/lib/site-packages/pkg7/out/_next/x.js"))
         #expect(tree.ignored("repo/a/b.pyc"))
         #expect(tree.ignored("repo/build/out.bin"))
@@ -41,16 +33,13 @@ struct BoxStallTests {
         #expect(!tree.ignored("repo/keep.log"))
         #expect(tree.ignored("repo/projects/p3/secret.txt"))
         #expect(!tree.ignored("repo/projects/p3/public.txt"))
-        // .venv is skipped by default, whatever the file says.
         #expect(tree.ignored("repo/.venv/lib/site-packages/pkg7/out/next.js"))
         #expect(tree.ignored("repo/.git/config"))
 
-        // A changed `.gitignore` is read again, folders' verdicts with it.
         try "*.py\n".write(to: root.appendingPathComponent("repo/.gitignore"), atomically: true, encoding: .utf8)
         tree.forget("repo/.gitignore")
         #expect(tree.ignored(paths[0]))
         #expect(!tree.ignored("repo/projects/p3/secret.txt"))
-        // build/ stays skipped by default.
         #expect(tree.ignored("repo/build/out.bin"))
     }
 
@@ -60,7 +49,7 @@ struct BoxStallTests {
         #else
         #expect(ClaudeHistory.tempRoot([:]).path == "/tmp")
         #endif
-        // TMPDIR isn't the CLI's; CLAUDE_CODE_TMPDIR is.
+        // The claude CLI takes its temp folder from CLAUDE_CODE_TMPDIR, not TMPDIR.
         #expect(ClaudeHistory.tempRoot(["TMPDIR": "/var/empty"]).path == ClaudeHistory.tempRoot([:]).path)
         let own = try folder()
         defer { try? FileManager.default.removeItem(at: own) }
@@ -91,8 +80,6 @@ struct BoxStallTests {
             io.close()
             processes.append(io)
         }
-        // Each process's two read ends close at EOF, off their handlers' queue. Counted per
-        // process, so other suites opening files meanwhile can't move the number.
         var waited = 0
         while processes.contains(where: { $0.readEndsClosed < 2 }), waited < 3000 {
             try await Task.sleep(for: .milliseconds(50))
@@ -103,7 +90,6 @@ struct BoxStallTests {
 
 }
 
-/// The calling thread's CPU time.
 func threadCPU() -> Duration {
     var now = timespec()
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)

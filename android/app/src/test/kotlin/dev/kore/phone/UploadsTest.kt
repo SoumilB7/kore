@@ -7,7 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A pick of several photos: the message's 10, 12 MB a file, 256 MB an hour, and one line for what didn't come. */
 class UploadsTest {
     @Test fun thePickerPicksWhatTheMessageHasRoomFor() {
         assertEquals(10, Uploads.room(0))
@@ -23,7 +22,6 @@ class UploadsTest {
         budget.spend(12 * mb, now = 60_000)
         assertTrue(budget.fits(6 * mb, now = 120_000))
         assertFalse(budget.fits(7 * mb, now = 120_000))
-        // The first upload is an hour old: its 12 MB are free again, the second's aren't.
         assertTrue(budget.fits(18 * mb, now = 3_600_000))
         assertFalse(budget.fits(19 * mb, now = 3_600_000))
         assertTrue(budget.fits(30 * mb, now = 3_660_000))

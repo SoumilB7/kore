@@ -1,18 +1,10 @@
 import AppKit
 import KoreUI
 
-/// Part of the composer's text selected, with three pictures attached or none: ⌘C, Edit ▸ Copy
-/// and the right-click menu's Copy each put that part, and only it, on the clipboard, whether
-/// ⇧-arrows made the selection or the part was selected, the keys elsewhere (as after a click in
-/// the transcript or a file tab), then a press and drag in the composer's text, and ⌘C leaves its
-/// line in ui.log. The draft stays as it was. Keys and the drag go in-process, the window held
-/// key in the process; copies land on the storylines' board.
 class ComposerCopyPart: ChatStoryline {
     override class var isFamily: Bool { self == ComposerCopyPart.self }
     override class var tags: Set<Tag> { [.chat] }
     class var pictures: Int { 3 }
-    /// A file opened in a tab of the same window first, then the chat's tab shown again: the
-    /// owner's window had one when ⌘C copied nothing.
     class var fileTab: String? { nil }
     static let notes = "notes.md"
     static let picture = "picture.png"
@@ -76,7 +68,6 @@ class ComposerCopyPart: ChatStoryline {
 
     enum Selecting { case mouse, keys }
 
-    /// How the copy is asked for.
     enum Way: CaseIterable {
         case key, editMenu, contextMenu
         var name: String {
@@ -95,7 +86,6 @@ class ComposerCopyPart: ChatStoryline {
         }
     }
 
-    /// The selection made afresh, after a marker on the board, so a copy that does nothing shows.
     static func select(_ how: Selecting) -> any Step {
         BoxStep(how == .mouse ? "Drag over “\(part)”" : "⇧← over “\(part)”") { story in
             ComposerCopyKey.last = nil
@@ -104,36 +94,23 @@ class ComposerCopyPart: ChatStoryline {
             guard let window = story.window, let view = composerView(in: window.contentView) else {
                 throw StoryFailure.modelMissing("the composer's text view")
             }
-            // The window key, as the owner's is, from here on (in the process; the app isn't activated).
             KeyedWindow.hold(window)
             let range = partRange
             switch how {
             case .keys:
-                // The keys in the composer first, as a click there gives them.
                 if window.firstResponder !== view { try await story.input.click(try await story.element(.id(StoryID.Composer.field))) }
-                // From ⌘A's whole draft, as a person often comes to it: → to the end, back to
-                // the part's end, then ⇧← over it.
                 try await story.input.key(.cmd("a"))
                 try await story.input.key(.right)
                 for _ in 0..<((text as NSString).length - NSMaxRange(range)) { try await story.input.key(.left) }
                 for _ in 0..<range.length { try await story.input.key(KeyChord(.left, .shift)) }
             case .mouse:
-                // The owner's state: the composer shows the part selected while another view
-                // has the keys. A drag made here through the app doesn't select on this macOS
-                // (a fresh press leaves the caret), so the part is selected with keys first,
-                // as the keys case does.
                 if window.firstResponder !== view { try await story.input.click(try await story.element(.id(StoryID.Composer.field))) }
                 try await story.input.key(.cmd("a"))
                 try await story.input.key(.right)
                 for _ in 0..<((text as NSString).length - NSMaxRange(range)) { try await story.input.key(.left) }
                 for _ in 0..<range.length { try await story.input.key(KeyChord(.left, .shift)) }
-                // Then the keys elsewhere, the selection still shown: the transcript's text,
-                // as after a click there or in a file tab.
                 if let other = story.app.chat?.storyTranscript.selectionResponder { window.makeFirstResponder(other) }
                 try await story.idle()
-                // Then a press and drag in the composer's text, which should give it the keys.
-                // The press a few points before the part, as a hand starts a little early; the
-                // release on its last character's trailing edge.
                 var a = point(view, at: range.location, leading: true)
                 a.x -= 5
                 let b = point(view, at: range.location + range.length - 1, leading: false)
@@ -143,10 +120,6 @@ class ComposerCopyPart: ChatStoryline {
         }
     }
 
-    /// A press, a drag in steps and a release through the app, one after another, as a
-    /// person's mouse comes: the app's monitors, then the window, the text view's own gesture
-    /// recognizers (they select now, not a tracking loop in its `mouseDown`) and the view. The
-    /// window says it's key, as the owner's is; the app isn't activated (the owner keeps focus).
     @MainActor static func mouseSelect(from a: CGPoint, to b: CGPoint, in window: NSWindow) async throws {
         func event(_ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent? {
             NSEvent.mouseEvent(
@@ -159,15 +132,12 @@ class ComposerCopyPart: ChatStoryline {
         let before = name(window.firstResponder)
         KeyedWindow.hold(window)
         if let down = event(.leftMouseDown, a) { NSApp.sendEvent(down) }
-        // Two points a step, as a hand moves: the selection starts where the drag is first
-        // seen, a few points on from the press.
         let steps = max(8, Int((hypot(b.x - a.x, b.y - a.y) / 2).rounded(.up)))
         for i in 1...steps {
             try await Task.sleep(for: .milliseconds(4))
             let t = CGFloat(i) / CGFloat(steps)
             if let drag = event(.leftMouseDragged, CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)) { NSApp.sendEvent(drag) }
         }
-        // Held a moment at the end, as a hand stops before letting go.
         try await Task.sleep(for: .milliseconds(40))
         if let drag = event(.leftMouseDragged, b) { NSApp.sendEvent(drag) }
         try await Task.sleep(for: .milliseconds(40))
@@ -176,7 +146,6 @@ class ComposerCopyPart: ChatStoryline {
     }
     @MainActor static var lastDrag = ""
 
-    /// What takes Copy in the window: the first responder or one up its chain that does.
     @MainActor static func copyTarget(_ window: NSWindow) -> NSResponder? {
         var responder = window.firstResponder
         while let current = responder {
@@ -186,7 +155,6 @@ class ComposerCopyPart: ChatStoryline {
         return nil
     }
 
-    /// Who has the keys, and who takes Copy: after a drag, the composer's text should be both.
     @MainActor static func keys(_ story: StoryContext) -> String {
         guard let window = story.window else { return "no window" }
         let copy = copyTarget(window)
@@ -201,7 +169,6 @@ class ComposerCopyPart: ChatStoryline {
         return nil
     }
 
-    /// The window point (y up) at a character's leading or trailing edge, on its line's middle.
     @MainActor static func point(_ view: NSTextView, at index: Int, leading: Bool) -> CGPoint {
         guard let layout = view.layoutManager, let container = view.textContainer else { return .zero }
         let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
@@ -247,8 +214,6 @@ class ComposerCopyPart: ChatStoryline {
         }
     }
 
-    /// ⌘C's line in ui.log: who had the keys, who took Copy, how much was selected, and that the
-    /// clipboard changed; never the text.
     static func logged() -> any Step {
         Expect("⌘C's ui.log line: the composer's text took it, 15 selected, the clipboard changed") { _ in
             let line = ComposerCopyKey.last ?? "none"
@@ -258,8 +223,6 @@ class ComposerCopyPart: ChatStoryline {
         }
     }
 
-    /// The Copy item of the app's Edit menu, or of the text view's own right-click menu, run as
-    /// choosing it runs it: its action to its target, or up the window's responder chain.
     @MainActor static func menuCopy(_ story: StoryContext, context: Bool) async throws {
         guard let view = ComposerCopyWholeDraft.focusedView(story), let window = view.window else {
             throw StoryFailure.modelMissing("the composer's text view with the keys")
@@ -299,8 +262,6 @@ final class ComposerCopyPartAfterImageTab: ComposerCopyPart {
     override class var fileTab: String? { picture }
 }
 
-/// One window that says it's key, for a storyline's drag to go through it as through the
-/// owner's key window, without activating the app (which would take the owner's focus).
 @MainActor enum KeyedWindow {
     nonisolated(unsafe) static weak var held: NSWindow?
     private static var swapped = false
@@ -320,7 +281,6 @@ final class ComposerCopyPartAfterImageTab: ComposerCopyPart {
 }
 
 extension NSApplication {
-    /// `keyWindow` once `KeyedWindow` swaps it in: the held window while it's in the app, else the original's.
     @objc fileprivate func storyHeldKeyWindow() -> NSWindow? {
         if let held = KeyedWindow.held, held.isVisible { return held }
         return storyHeldKeyWindow()
@@ -328,7 +288,6 @@ extension NSApplication {
 }
 
 extension NSWindow {
-    /// `isKeyWindow` once `KeyedWindow` swaps it in: true for the held window, else the original's.
     @objc fileprivate func storyHeldIsKeyWindow() -> Bool {
         self === KeyedWindow.held || storyHeldIsKeyWindow()
     }

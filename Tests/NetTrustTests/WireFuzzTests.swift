@@ -8,13 +8,11 @@ import Testing
 import Darwin
 #endif
 
-/// A value handed to the one thread that alone uses it from then on.
 struct Handed<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }
 
-/// Deterministic SplitMix64.
 struct Seeded: RandomNumberGenerator {
     var state: UInt64
     init(_ seed: UInt64) { state = seed }
@@ -27,12 +25,8 @@ struct Seeded: RandomNumberGenerator {
     }
 }
 
-/// The wire parsers fed over real sockets at random split points (the HTTP/1.1 compaction bug
-/// that reached a Mac was one of these), and garbage that must throw, never trap.
 @Suite("wire fuzz")
 struct WireFuzzTests {
-    /// The IPN bus shape: chunk boundaries anywhere (mid-line, mid-CRLF), chunk extensions, and the
-    /// socket handing bytes over in random slices (1...N), so `fill()` compacts at random moments.
     @Test(arguments: [1 as UInt64, 2, 3, 4, 5, 6, 7, 8])
     func chunkedBodyAtRandomSplits(seed: UInt64) throws {
         var rng = Seeded(seed)
@@ -72,7 +66,6 @@ struct WireFuzzTests {
         #expect(got == lines)
     }
 
-    /// Garbage heads and bodies must throw, never trap.
     @Test func garbageHTTPNeverTraps() throws {
         var rng = Seeded(99)
         let samples: [String] = [
@@ -100,7 +93,6 @@ struct WireFuzzTests {
         }
     }
 
-    /// Frames of several streams, fragmented, interleaved, fed in random slices.
     @Test(arguments: [11 as UInt64, 12, 13, 14, 15, 16])
     func frameDecoderAtRandomSplits(seed: UInt64) throws {
         var rng = Seeded(seed)
@@ -114,7 +106,6 @@ struct WireFuzzTests {
             expected.append(NetMessage(queue: queue, stream: stream, payload: payload))
             pending.append((stream, queue, payload, 0))
         }
-        // Each stream's messages stay in order; streams interleave a fragment at a time.
         var order: [UInt32: [Int]] = [:]
         for (i, p) in pending.enumerated() { order[p.stream, default: []].append(i) }
         while order.values.contains(where: { !$0.isEmpty }) {
@@ -138,7 +129,6 @@ struct WireFuzzTests {
             got += try decoder.feed(wire[at..<(at + n)])
             at += n
         }
-        // Messages land in the order their last fragment landed; compare per stream.
         for stream in Set(expected.map(\.stream)) {
             #expect(got.filter { $0.stream == stream } == expected.filter { $0.stream == stream }, "stream \(stream)")
         }
@@ -159,14 +149,11 @@ struct WireFuzzTests {
         }
     }
 
-    /// Two real sessions through a relay that re-slices every byte stream at random points, both
-    /// ends pumped by poll on their own threads: the handshake and 200 messages each way.
     @Test(arguments: [21 as UInt64, 22, 23])
     func sessionsThroughARelayAtRandomSplits(seed: UInt64) throws {
         let pairing = try Pairing()
         let (cA, cB) = try Sockets.pair()
         let (sA, sB) = try Sockets.pair()
-        // Relay cB <-> sB.
         let relaySeed = seed
         let relay = Thread {
             var rng = Seeded(relaySeed)
@@ -236,11 +223,8 @@ struct WireFuzzTests {
     }
 }
 
-/// The sweep's socket and sidecar fixes: each test fails on the code before its fix.
 @Suite("korenet sweep, sockets")
 struct NetSweepSocketTests {
-    /// Runs `work` on a thread of its own; nil when it hadn't returned within `seconds` (a call
-    /// that blocks for good fails the test instead of hanging the run).
     func bounded<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () -> T) -> T? {
         let result = Mutex<T?>(nil)
         let done = DispatchSemaphore(value: 0)
@@ -253,8 +237,6 @@ struct NetSweepSocketTests {
         return result.withLock { $0 }
     }
 
-    /// A helper that takes a question and never answers: an error after `answerWait`, never a
-    /// caller held for good.
     @Test func aWedgedSidecarTimesOut() throws {
         let folder = try TestKit.scratch("wg")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -275,7 +257,6 @@ struct NetSweepSocketTests {
         #expect(outcome == "\(SocketError.timedOut)", "\(outcome ?? "still waiting after 3 s")")
     }
 
-    /// A handed-off connection whose message doesn't decode is closed, not leaked half open.
     @Test func aHandoffThatDoesntDecodeClosesItsDescriptor() throws {
         let (listen, helper) = try Sockets.pair()
         defer {
@@ -287,12 +268,10 @@ struct NetSweepSocketTests {
         try SidecarWire.send(helper, Data("not json".utf8), attach: passed)
         Sockets.closeFD(passed)
         #expect(throws: (any Error).self) { try TailnetListenSocket.handoff(listen).accept() }
-        // The only copy left was the receiver's: closed, so the peer reads the end.
         Sockets.setReadTimeout(peer, milliseconds: 500)
         #expect((try? Sockets.read(peer, max: 1)) == [], "the passed descriptor is still open")
     }
 
-    /// A reply that doesn't decode closes the descriptor it carried.
     @Test func aReplyThatDoesntDecodeClosesItsDescriptor() throws {
         let folder = try TestKit.scratch("br")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -312,9 +291,7 @@ struct NetSweepSocketTests {
         #expect((try? Sockets.read(peer, max: 1)) == [], "the passed descriptor is still open")
     }
 
-    /// A connect that gets no answer at all (a peer the tailnet calls online, its port
-    /// filtered) gives up after its timeout, not the kernel's ~75 s. TEST-NET-1 is never routed
-    /// anywhere: with a network its SYNs go unanswered; without one the connect fails at once.
+    // A connect with no answer waits for the kernel's ~75 s timeout unless bounded explicitly.
     @Test func aConnectThatGetsNoAnswerTimesOut() throws {
         let outcome = bounded(3) { () -> String in
             do {
@@ -327,7 +304,6 @@ struct NetSweepSocketTests {
         let quick = ["\(SocketError.timedOut)", "\(SocketError.failed("connect 192.0.2.1:47470", EHOSTUNREACH))",
                      "\(SocketError.failed("connect 192.0.2.1:47470", ENETUNREACH))"]
         #expect(outcome.map(quick.contains) == true, "\(outcome ?? "still blocked after 3 s")")
-        // A connected socket closes at exec from the start.
         let listener = try Sockets.listenTCP("127.0.0.1", port: 0)
         defer { Sockets.closeFD(listener) }
         let fd = try Sockets.connectTCP(IPAddress("127.0.0.1")!, port: try #require(Sockets.localPort(listener)))
@@ -335,7 +311,6 @@ struct NetSweepSocketTests {
         #expect(Sockets.closesOnExec(fd))
     }
 
-    /// Every descriptor these helpers make closes at exec: none leaks into a child process.
     @Test func socketsCloseOnExec() throws {
         let (a, b) = try Sockets.pair()
         defer {

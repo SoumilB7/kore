@@ -8,7 +8,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** A message's sender as the Mac's link sends it: tags, whispers, and the device they're on. */
 class SendersTest {
     private fun o(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
 
@@ -30,7 +29,6 @@ class SendersTest {
         assertEquals("err", Senders.tone("its CLI ended"))
         assertNull(Senders.tone("ended its turn"))
         assertNull(Senders.tone("stopped"))
-        // A chat's ask is no whisper.
         assertEquals(0, Senders.chips(o("""{"kind":"chat","name":"Kore-main","short":"10ea5a9b","at":0}""")).size)
     }
 }

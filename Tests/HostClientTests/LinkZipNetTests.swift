@@ -6,9 +6,6 @@ import KoreTrust
 @testable import LinkProtocol
 import Testing
 
-/// 0.3.14 (frame compression): over KoreNet no link message can come before the box's welcome and
-/// snapshot, so this Mac says it reads deflated frames in the session's hello; a box that offers
-/// it deflates them from the first frame. In "korenet on the Mac": its rigs share the switch.
 extension NetLinkTests {
     @Test func aKoreNetLinkSaysItReadsDeflatedFramesInItsHello() async throws {
         let root = netScratch()

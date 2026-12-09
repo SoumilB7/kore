@@ -13,10 +13,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/**
- * One file's changes in a turn (T4), read once with `diff.get`: hunk headers, then the lines with
- * their old and new numbers, removed in red and added in green. Lines wrap; nothing scrolls sideways.
- */
 class DiffActivity : NodeActivity(), dev.kore.phone.ChatContent {
     private val chatId by lazy { intent.getStringExtra("chat") ?: "" }
     private val turnId by lazy { intent.getStringExtra("turn") ?: "" }
@@ -29,7 +25,6 @@ class DiffActivity : NodeActivity(), dev.kore.phone.ChatContent {
     private data class Line(val kind: Char, val text: String, val old: Int?, val new: Int?)
 
     override fun body(): View = column().apply {
-        // Its path (spec §6): Mono 12, faint.
         addView(label(path).apply { type(Type.Mono); textSize = 12f; setTextColor(Tone.faint); setPadding(dp(16), 0, dp(16), dp(10)); maxLines = 2 })
         state = label("Reading the changes…").apply { type(Type.Callout); setTextColor(Tone.faint); gravity = Gravity.CENTER; setPadding(0, dp(40), 0, 0) }
         addView(state)
@@ -86,7 +81,6 @@ class DiffActivity : NodeActivity(), dev.kore.phone.ChatContent {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = object : RecyclerView.ViewHolder(LinearLayout(this@DiffActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            // Spec §6: rows Mono 12 at 1.7; a 44 gutter, right-aligned, faint.
             addView(label("").apply { type(Type.Mono); textSize = 12f; lineHeight = (12f * 1.7f * resources.displayMetrics.scaledDensity).toInt(); setTextColor(Tone.faint); gravity = Gravity.END; setPadding(0, 0, dp(10), 0) },
                 LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(label("").apply { type(Type.Mono); textSize = 12f; lineHeight = (12f * 1.7f * resources.displayMetrics.scaledDensity).toInt(); setPadding(dp(4), 0, dp(12), 0) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))

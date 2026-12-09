@@ -7,8 +7,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Each box surface drawn in-process against a fake box, as PNGs to look at: set
-/// `KORE_BOX_SNAPSHOTS` to a folder. No keys, no pointer, no real box.
 @MainActor
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["KORE_BOX_SNAPSHOTS"] != nil))
 struct BoxSnapshotTests {
@@ -92,7 +90,6 @@ struct BoxSnapshotTests {
         try await shoot("browser-refused", BoxFolderBrowser(model: model, close: {}, open: { _ in }), size: CGSize(width: 480, height: 440))
     }
 
-    /// The synced folder's popup is the option list now (`BoxSyncOptions`), drawn by the menus' own view.
     @Test func offlineCard() async throws {
         let binding = BoxBinding(alias: "fakebox-offline", folder: "/home/me/app")
         try await shoot("offline-card", BoxOfflineDialog(box: binding), size: CGSize(width: 520, height: 300), settle: .milliseconds(2300))

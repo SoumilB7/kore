@@ -2,17 +2,10 @@ import AppKit
 import SwiftUI
 import src
 
-/// A chat's mark while only its background commands run and the model is idle (bg-command-cue.html,
-/// option C): ">_" in its CLI's colour (the working spinner's: Claude's orange, Codex's white), its
-/// cursor blinking, in the logo's place. With an approval waiting, the amber point sits on its
-/// corner, ringed in the ground so it reads apart from the orange. The blink is one Core Animation opacity
-/// animation on the cursor's layer, run by the render server and only while the mark is in a
-/// window; under Reduce Motion the cursor holds still.
 struct BackgroundPrompt: View {
     let provider: Provider
     var needsYou = false
     var size: CGFloat = Size.spinner
-    /// The chat's Arsenal tier: on, ">_" takes its tier's colour, as the logo does.
     var arsenal: ArsenalTier? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -34,7 +27,6 @@ struct BackgroundPrompt: View {
     }
 }
 
-/// ">" and "_" as two stroked paths on a 14 box; the "_" layer blinks.
 final class PromptMarkView: NSView {
     private let chevron = CAShapeLayer()
     private let cursor = CAShapeLayer()
@@ -88,12 +80,10 @@ final class PromptMarkView: NSView {
         updateBlink()
     }
 
-    /// Runs only in a window and not still: a tab that isn't drawn spends nothing.
     private func updateBlink() {
         cursor.removeAnimation(forKey: "blink")
         guard window != nil, !still else { return }
         let blink = CAKeyframeAnimation(keyPath: "opacity")
-        // Discrete: shown for the first 55%, hidden for the rest (one more key time than values).
         blink.values = [1, 0]
         blink.keyTimes = [0, 0.55, 1]
         blink.calculationMode = .discrete
@@ -114,7 +104,6 @@ final class PromptMarkView: NSView {
     }
 }
 
-/// For storylines: the colour of each ">_" mark on screen, as "#RRGGBB".
 @MainActor
 package enum StoryBackgroundPrompt {
     package static func tints() -> [String] {

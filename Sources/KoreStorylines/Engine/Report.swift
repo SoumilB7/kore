@@ -1,6 +1,5 @@
 import AppKit
 
-/// What a run did, step by step: `report.json` and `report.txt` in the run's output folder.
 struct RunReport: Codable {
     package struct StepResult: Codable {
         package enum Outcome: String, Codable { case pass, fail, skip }
@@ -8,7 +7,6 @@ struct RunReport: Codable {
         package var outcome: Outcome
         package var ms: Int = 0
         package var error: String? = nil
-        /// The longest the main run loop went without a pass during the step, when over 2 s.
         var stalledMs: Int? = nil
     }
 
@@ -17,10 +15,8 @@ struct RunReport: Codable {
         package let variant: String
         package var steps: [StepResult] = []
         package var ms: Int = 0
-        /// Files written for this storyline: the failure snapshot, the event log, the rows.
         package var files: [String] = []
         package var passed: Bool { steps.allSatisfy { $0.outcome != .fail } }
-        /// Not run at all (a `realinput` storyline without `--real-input`).
         package var skipped: Bool { steps.allSatisfy { $0.outcome == .skip } }
     }
 
@@ -55,7 +51,6 @@ struct RunReport: Codable {
     }
 }
 
-/// A window as it looks now, as PNG data (the window's frame view, title bar included).
 @MainActor
 func snapshot(_ window: NSWindow) -> Data? {
     guard let frame = window.contentView?.superview,

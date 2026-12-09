@@ -5,7 +5,6 @@ import Synchronization
 import Tailnet
 import Testing
 
-/// What a test's installed Tailscale is now, and its app watch.
 final class InstalledNow: @unchecked Sendable {
     private let lock = NSLock()
     private var installed: TailnetChooser.Installed
@@ -36,7 +35,6 @@ final class InstalledNow: @unchecked Sendable {
         }
     }
 
-    /// The app moved (Trash, delete, update): what `AppWatch` calls.
     func appMoved() { lock.withLock { changed }?() }
 }
 
@@ -63,8 +61,6 @@ struct TailscaleUninstallTests {
             watchApp: { now.watch($0) })
     }
 
-    /// The owner's test: Tailscale quit → Kore's own tailnet starts beside it, the bus it held
-    /// moves to it; then the app uninstalled → the same node goes on, the app's watch goes.
     @Test func quitThenUninstalledHandsOverToKoresOwn() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -78,31 +74,25 @@ struct TailscaleUninstallTests {
         #expect(net.state == .installed && now.watched)
         net.hold("devices", true)
         #expect(now.local.buses == 1)
-        // Quit: the bus says stopped. Kore's own starts beside it.
         now.set(.state(.stopped))
         now.local.push(.state(.stopped))
         await settled.next { $0 == "chose" }
         #expect(net.state == .sidecar && net.rechosen == 1)
         #expect(calls.held.withLock { $0.sidecars } == 1)
-        // Uninstalled: the app's watch fires; the leftovers read absent. Kore's own goes on.
         now.set(.missing(.absent))
         now.appMoved()
         await settled.next { $0 == "choice kept" }
         #expect(net.state == .sidecar && net.rechosen == 1)
         #expect(calls.held.withLock { $0.sidecars } == 1)
         #expect(!now.watched && now.unwatches >= 1)
-        // The popup's hold stayed: Kore's own tailnet's bus is held, the old one let go.
         #expect(own.buses == 1)
         await now.local.busEnded.next()
         #expect(now.local.buses == 0)
-        // Off: Kore's own stops.
         net.set(false)
         await calls.stopped.next()
         #expect(calls.held.withLock { $0.stops } == 1)
     }
 
-    /// An update swaps the app in place: the watch fires, the app is still there, nothing changes
-    /// but a fresh watch on the new bundle.
     @Test func anUpdateInPlaceKeepsTheChoice() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -120,8 +110,6 @@ struct TailscaleUninstallTests {
         #expect(!now.watched)
     }
 
-    /// Kore's own tailnet chosen: there's no app to watch; signed out (NeedsLogin) installed
-    /// Tailscale is watched too, and its uninstall hands over the same way.
     @Test func signedOutThenUninstalled() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -131,7 +119,6 @@ struct TailscaleUninstallTests {
         let (net, settled) = netSwitch(defaults, root: root) { env(now, sidecar: FakeTailnet(.running), root: root, defaults: defaults, calls: calls) }
         net.set(true)
         await settled.next { $0 == "chose" }
-        // Signed out: Kore's own beside it, the app still watched.
         #expect(net.state == .sidecar && now.watched)
         now.set(.missing(.absent))
         now.appMoved()
@@ -140,7 +127,6 @@ struct TailscaleUninstallTests {
         net.set(false)
     }
 
-    /// The real watch: a bundle moved to the Trash (a rename) calls once; nothing polls.
     @Test func theAppWatchSeesTheBundleMove() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }

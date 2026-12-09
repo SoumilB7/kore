@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A turn the model's safeguards refuse: with no fallback run, its failure carries the refusal
-/// (the notice's two choices); with one, a quiet line names the switch.
 @MainActor
 @Suite("Refusals")
 struct RefusalTests {
@@ -28,7 +26,6 @@ struct RefusalTests {
         let ok = #"{"type":"result","subtype":"success","is_error":false,"result":"Done."}"#
         let events = try ActiveCommandsTests.claude(t, [Self.requesting, Self.noFallback, ok])
         #expect(!events.contains { if case .refused = $0 { true } else { false } })
-        // Nor does the next turn's failure, with no refusal of its own.
         let next = try ActiveCommandsTests.claude(t, [Self.requesting, Self.failed])
         #expect(!next.contains { if case .refused = $0 { true } else { false } })
     }
@@ -44,7 +41,6 @@ struct RefusalTests {
         func model(_ id: String) -> ModelOption { ModelOption(id: id, name: id, resolved: id, efforts: []) }
         let list = ["default", "alpha", "vendor-alpha-5", "vendor-alpha-4-8", "vendor-alpha-4-7", "vendor-beta-5",
                     "vendor-gamma-4-5-20251001"].map(model)
-        // A cyber flag: the newest of the previous major. Anything else: just below.
         #expect(Refusal(category: "cyber", model: "vendor-alpha-5-5").fallback(in: list)?.id == "vendor-alpha-4-8")
         #expect(Refusal(category: "frontier_llm", model: "vendor-alpha-5-5[1m]").fallback(in: list)?.id == "vendor-alpha-5")
         #expect(Refusal(category: nil, model: "vendor-alpha-5").fallback(in: list)?.id == "vendor-alpha-4-8")

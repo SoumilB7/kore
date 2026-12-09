@@ -2,46 +2,28 @@ import Darwin
 import Foundation
 import QuartzCore
 
-/// The main thread's stack while it's held past `after`, taken once from a background thread:
-/// the frames of what held it, for the `stall` line written when it lets go. Nothing runs while
-/// the main thread turns: the run loop's observer stamps each step (`step`/`idle`, a lock and a
-/// store), and a timer on its own queue looks at the stamp once a `period`, or every
-/// `quickPeriod` for a while after `quicken` (Kore coming to the front, where most stalls are).
-/// Only a step older than `after` is sampled: the main thread is suspended for the frame-pointer walk (into a
-/// buffer made beforehand: no allocation, no lock while it's stopped), then resumed, and the
-/// addresses become image, offset and symbol names. Symbols and offsets only, never contents.
-/// A period with no step at all puts the timer to sleep; the next step wakes it, so an idle
-/// Kore isn't woken once a second.
 package final class StallStacks: @unchecked Sendable {
     static let shared = StallStacks()
 
     let after: Double
     private let period: Double
-    /// Stacks taken per minute at most.
     private let perMinute: Int
     private var lock = os_unfair_lock()
     private var thread: thread_act_t = 0
-    /// The current step's start; 0 while the run loop waits.
     private var stepAt: Double = 0
     private var step: UInt64 = 0
     private var sampledStep: UInt64 = 0
     private var taken: [Double] = []
     private var pending: [String]?
-    /// Stacks taken since `start`: none while nothing stalls.
     private(set) var samples = 0
     private var timer: DispatchSourceTimer?
-    /// The timer is suspended: a whole period passed with the run loop waiting and no step.
     private var asleep = false
     private var lookedStep: UInt64 = 0
-    /// Times the timer went to sleep (tests).
     private(set) var sleeps = 0
     private let quickPeriod: Double
-    /// Until when the timer looks every `quickPeriod`; 0 at its own pace.
     private var quickUntil: Double = 0
     private let buffer = UnsafeMutablePointer<UInt>.allocate(capacity: StallStacks.depth)
     private static let depth = 64
-    /// Frames kept of a stack, newest first, system ones too (a stall in AppKit or SwiftUI is
-    /// named by theirs).
     static let kept = 30
 
     package init(after: Double = 0.3, period: Double = 1.0, quickPeriod: Double = 0.05, perMinute: Int = 3) {
@@ -51,12 +33,9 @@ package final class StallStacks: @unchecked Sendable {
         self.perMinute = perMinute
     }
 
-    /// On the main thread: the thread it samples is the one that calls this.
     package func start() {
         guard timer == nil else { return }
         thread = mach_thread_self()
-        // Its own queue at the main thread's own priority: under load a utility queue is the
-        // first to starve, and a stall under load is the one to catch.
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "kore.stall-stacks", qos: .userInteractive))
         timer.schedule(deadline: .now() + period, repeating: period, leeway: .milliseconds(Int(period * 500)))
         timer.setEventHandler { [weak self] in self?.look() }
@@ -66,8 +45,6 @@ package final class StallStacks: @unchecked Sendable {
         timer.resume()
     }
 
-    /// Looks every `quickPeriod` for `seconds`, then once a `period` again; a sleeping timer is
-    /// woken for it.
     package func quicken(for seconds: Double) {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
@@ -81,7 +58,6 @@ package final class StallStacks: @unchecked Sendable {
         }
     }
 
-    /// Looking at the quick pace now (tests).
     var isQuick: Bool {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
@@ -101,7 +77,6 @@ package final class StallStacks: @unchecked Sendable {
         thread = 0
     }
 
-    /// The run loop started a step (`now`: its clock).
     package func step(_ now: Double) {
         os_unfair_lock_lock(&lock)
         stepAt = now
@@ -113,14 +88,12 @@ package final class StallStacks: @unchecked Sendable {
         os_unfair_lock_unlock(&lock)
     }
 
-    /// The run loop is about to wait: nothing is held.
     package func idle() {
         os_unfair_lock_lock(&lock)
         stepAt = 0
         os_unfair_lock_unlock(&lock)
     }
 
-    /// The stack taken while the main thread was last held, once: nil when none was.
     package func take() -> [String]? {
         os_unfair_lock_lock(&lock)
         defer { pending = nil; os_unfair_lock_unlock(&lock) }
@@ -130,8 +103,6 @@ package final class StallStacks: @unchecked Sendable {
     private func look() {
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(&lock)
-        // Its quick while over: back to its own pace (a sleeping timer is woken at the quick one
-        // by a step, and slows here on its next look).
         if quickUntil > 0, now > quickUntil, let timer {
             quickUntil = 0
             timer.schedule(deadline: .now() + period, repeating: period, leeway: .milliseconds(Int(period * 500)))
@@ -162,12 +133,8 @@ package final class StallStacks: @unchecked Sendable {
         os_unfair_lock_unlock(&lock)
     }
 
-    /// The main thread's return addresses, newest first, into `buffer`: it's stopped for the
-    /// walk only, and nothing in between allocates or locks.
     private func walk() -> Int {
         #if arch(arm64)
-        // Everything the walk touches is read before the main thread stops: while it's stopped only
-        // mach calls and plain stores run (no allocation, lock, logging, or runtime lookup).
         let thread = self.thread
         let buffer = self.buffer
         let depth = Self.depth
@@ -187,7 +154,6 @@ package final class StallStacks: @unchecked Sendable {
         buffer[n] = UInt(state.__lr) & mask
         n += 1
         var fp = UInt(state.__fp)
-        // A corrupt chain can't loop: the depth is capped and each frame must sit above the last.
         while n < depth, fp != 0, fp & 7 == 0 {
             var read: vm_size_t = 0
             let ok = withUnsafeMutablePointer(to: &pair) {
@@ -205,9 +171,6 @@ package final class StallStacks: @unchecked Sendable {
         #endif
     }
 
-    /// The stack's frames, newest first, up to `kept`, as `symbol image+offset`: the system's too,
-    /// so a stall in AppKit, SwiftUI or Core Animation says where (Kore's own frames alone named
-    /// only `main` there).
     static func frames(_ addresses: UnsafeBufferPointer<UInt>) -> [String] {
         var frames: [String] = []
         for address in addresses {
@@ -228,7 +191,6 @@ package final class StallStacks: @unchecked Sendable {
     private static let swiftDemangle: Demangle? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "swift_demangle")
         .map { unsafeBitCast($0, to: Demangle.self) }
 
-    /// A Swift symbol's readable name, shortened to the function's own (no module, no types).
     static func demangle(_ mangled: String) -> String {
         guard let swiftDemangle, let out = mangled.withCString({ swiftDemangle($0, strlen($0), nil, nil, 0) }) else { return mangled }
         defer { free(out) }

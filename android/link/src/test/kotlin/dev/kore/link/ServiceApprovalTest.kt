@@ -20,7 +20,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** service.json on the phone: the same bytes as KoreTrust's `ServiceApproval`, the same signature, the same card. */
 class ServiceApprovalTest {
     private val fixture = Fixtures.json("service.json")
     private val raiseFixture = Fixtures.json("raise.json").o("raiseKey")
@@ -36,7 +35,6 @@ class ServiceApprovalTest {
             val signed = ask.signed(by)
             assertEquals(name, case(name).s("preimage"), signed.preimage.toHex())
             assertEquals(name, case(name).s("digest"), signed.digest.toHex())
-            // Swift's (here, the generator's) signature checks; one field changed, it doesn't.
             val sig = Base64.getDecoder().decode(case(name).s("sig"))
             assertTrue(name, signed.verify(sig, raiseKey))
             assertFalse(name, signed.copy(made = signed.made + 1).verify(sig, raiseKey))
@@ -46,7 +44,6 @@ class ServiceApprovalTest {
         assertEquals("/usr/local/bin/watch-ci", ask("full").approval.from)
     }
 
-    /** The phone's kore_raise key (the fixture's) signs what a box or Mac checks, and its answer is the fixture's shape. */
     @Test fun thePhonesSignatureAndAnswerAreWhatTheMachineTakes() {
         val raise = SoftwareIdentity.fromScalar(hex(raiseFixture.s("privateKey")))
         assertArrayEquals(raiseKey, raise.publicKey)
@@ -59,7 +56,6 @@ class ServiceApprovalTest {
         assertEquals(want.s("t"), answer.s("t"))
         assertEquals(want.s("id"), answer.s("id"))
         assertEquals(want.s("by"), answer.s("by"))
-        // A Deny: no `by`, no signature, as Swift's encoder leaves them out.
         assertEquals(setOf("t", "id"), ServiceWire.answer(ask.id, null, null).keys)
     }
 
@@ -80,7 +76,6 @@ class ServiceApprovalTest {
         assertNull(ServiceWire.Ask.fromJson(JsonObject(good + ("approval" to noHash))))
     }
 
-    /** The card says what the Mac's card says: what it sends into, from what, where, and a replace. */
     @Test fun theCardsWords() {
         val full = ServiceWire.card(ask("full"))
         assertEquals("Allow service ci-watch?", full.title)
@@ -98,7 +93,6 @@ class ServiceApprovalTest {
         val open = ServiceWire.card(ask("open"))
         assertEquals("Sends messages into any chat on mybox from any program, as any chat may. Revoke it there any time.", open.note)
         assertEquals(listOf("Any chat", "Any program", "mybox"), open.facts.map { it.second })
-        // A chat named by id alone: its short id, a UUIDv7's last 8.
         val untitled = ask("full").copy(toTitle = null)
         assertEquals("Sends to" to "3a4b5c6d", ServiceWire.card(untitled).facts[0].let { it.first to it.second })
         assertEquals("0123abcd", ServiceWire.shortId("0123ABCD-ffff"))

@@ -8,7 +8,6 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** S6d: the phone says it lays out a box's windows through the box, keeps who lays them out, and holds back what can't wait (D7). */
 class BoxLayoutTest {
     private fun o(json: String) = Json.parseToJsonElement(json).jsonObject
 
@@ -16,7 +15,6 @@ class BoxLayoutTest {
         assertEquals("layout-authority", NetDialer.LAYOUT_CAP)
     }
 
-    /** `layout` rides snapshots and the deltas that change it; a delta without it keeps the last. */
     @Test fun whoLaysOutTheWindowsIsKeptFromDeltas() {
         val snap = o("""{"t":"snapshot","rev":1,"windows":[],"chats":[],"layout":{"mode":"legacy","generation":0}}""")
         val switched = NodeClient.merge(snap, o("""{"t":"delta","rev":2,"layout":{"mode":"active","generation":1}}"""))

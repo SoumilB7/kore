@@ -11,30 +11,19 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
-/**
- * A service's Allow card on the phone (the owner, 2026-12-06: a pass is made only by the owner's
- * Allow, "on Mac or phone"): a box or a Mac asks (`service.ask`), the card says what the service
- * may do, where. Deny is the default (closing the card denies); Allow takes the fingerprint
- * (`kore_raise` signs the approval) and answers the device that asked. One card at a time, in
- * the order they came; one answered elsewhere, or over there, closes.
- */
 class ServiceCards(
     private val scope: CoroutineScope,
     private val front: () -> Activity?,
-    /** This phone's device id: what an Allow names as `by`. */
     private val me: () -> UUID,
 ) {
     private val main = Handler(Looper.getMainLooper())
-    /** Waiting cards by "node/ask id", oldest first. */
     private val waiting = LinkedHashMap<String, Pair<NodeClient, ServiceWire.Ask>>()
     private var showing: Showing? = null
 
     private class Showing(val key: String, val sheet: Sheet) {
-        /** Closed by an answer here or elsewhere: closing it says nothing more. */
         var settled = false
     }
 
-    /** A node's waiting asks now ([NodeClient.serviceAsks]). */
     fun changed(node: NodeClient, asks: List<ServiceWire.Ask>) = main.post {
         val prefix = "${node.id}/"
         val keys = asks.map { prefix + it.id }.toSet()
@@ -49,7 +38,6 @@ class ServiceCards(
         showNext()
     }
 
-    /** The next card, when a screen is in front and none shows. */
     fun showNext() {
         if (Looper.myLooper() != Looper.getMainLooper()) return run { main.post { showNext() } }
         if (showing?.sheet?.isShowing == true) return
@@ -63,7 +51,6 @@ class ServiceCards(
         s = Showing(key, sheet)
         showing = s
         sheet.onDismiss {
-            // Deny is the default: closed without an answer, the device hears no.
             if (!s.settled) {
                 s.settled = true
                 node.denyService(ask)

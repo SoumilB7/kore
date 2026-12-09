@@ -21,12 +21,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/**
- * App updates from GitHub's latest release (phase 18 §5): `SHA256SUMS` checked against
- * `SHA256SUMS.sig` with Kore's release key compiled in, `kore.apk` downloaded in ranged,
- * resumable pieces and checked against its signed SHA-256, then the same-signer check (the new
- * APK must be signed by the certificate this app was) before Android's installer sees it.
- */
 object Updates {
     sealed class Status {
         data object Idle : Status()
@@ -43,7 +37,6 @@ object Updates {
 
     fun installed(context: Context): String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
 
-    /** Asks GitHub for the latest release; [quiet] checks at most once a day (when Home opens). */
     fun check(context: Context, quiet: Boolean = false) {
         val now = System.currentTimeMillis()
         if (quiet && now - lastCheck < 24 * 3_600_000L) return
@@ -60,14 +53,8 @@ object Updates {
         }
     }
 
-    /** Macs asked already while this process lives: each once, when its link first comes up. */
     private val macsAsked = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    /**
-     * A Mac's copy of the phone app (over KoreNet, no USB): asked once per Mac per app run, when
-     * its link is up; offered only if newer and nothing else is on offer. Checked as a GitHub
-     * release is ([MacCopy]); the signer is checked before the installer sees it.
-     */
     suspend fun checkMac(app: KoreApp, node: dev.kore.link.node.NodeClient) {
         if (!macsAsked.add(node.id.toString()) || status.value is Status.Available || status.value is Status.Downloading || status.value is Status.Installing) return
         val offer = try {
@@ -79,11 +66,9 @@ object Updates {
         if (status.value !is Status.Available) status.value = Status.Available(offer.copy(url = MacCopy.MAC + node.id))
     }
 
-    /** The Mac an offer comes from, by name, or null for GitHub's. */
     fun fromMac(app: KoreApp, offer: UpdateOffer): String? =
         if (offer.url.startsWith(MacCopy.MAC)) app.mesh.node(offer.url.removePrefix(MacCopy.MAC))?.name ?: "your Mac" else null
 
-    /** Downloads, verifies and installs [offer]; first time, sends the owner to allow Kore to install apps. */
     suspend fun install(app: KoreApp, offer: UpdateOffer) {
         if (!app.packageManager.canRequestPackageInstalls()) {
             status.value = Status.Problem("Allow Kore to install updates, then tap again.")
@@ -101,7 +86,6 @@ object Updates {
                 RangedDownload(offer.url, offer.size, offer.sha256, dest).run(progress)
             }
         } catch (e: Exception) {
-            // What's on disk stays: the next tap goes on from there.
             status.value = Status.Problem(if (e is ReleaseError) e.message ?: "The download didn't match." else "The download stopped. Tap to go on.")
             return
         }
@@ -122,7 +106,6 @@ object Updates {
         file.delete()
     }
 
-    /** The APK is signed by this app's certificate and the release one (v2/v3, the rotation lineage included). */
     private fun sameSigner(context: Context, apk: File): Boolean {
         val pm = context.packageManager
         val archive = pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES) ?: return false
@@ -133,7 +116,6 @@ object Updates {
         return ReleaseSigner.accepts(mine.apkContentsSigners.map { it.toByteArray() }, signers.map { it.toByteArray() })
     }
 
-    /** A small HTTPS GET (the release JSON, SHA256SUMS and its signature). */
     private fun get(url: String): ByteArray {
         require(url.startsWith("https://"))
         val c = URL(url).openConnection() as HttpURLConnection
@@ -149,7 +131,6 @@ object Updates {
     }
 }
 
-/** Android's answer to an install: confirm on screen, or say why it failed. */
 class InstallResult : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {

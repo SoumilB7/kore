@@ -10,17 +10,12 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// Arsenal closes windows (the owner via Kore-main, for 0.3.12): `window.close`, and a close or an
-/// archive of a window's last tab, which takes the window with it. Window and Workspace: a
-/// window whose tabs the caller all opened (or none); Device: any, a box's too. Refused while
-/// anything in it would be lost; never the caller's own window or Kore's last.
 extension AgentChannelTests {
     @MainActor
     @Suite("windows closed by Arsenal", .serialized)
     struct WindowCloseTests {
         typealias Rig = SendWakeTests.Rig
 
-        /// The rig, its caller a `cli` chat at `tier`, History's archive a seam.
         func rig(_ cli: String, tier: AgentTier) throws -> (Rig, () -> Void) {
             let rig = try Rig([], callerCLI: cli)
             AgentGrants.set(tier, chat: rig.caller.id.uuidString)
@@ -31,8 +26,6 @@ extension AgentChannelTests {
             })
         }
 
-        /// Another folder's window that closes as a real one does (its close button there), its
-        /// name `name` with the rig's own tag, so no other suite's window answers to it.
         func window(_ rig: Rig, _ name: String) throws -> Workspace {
             let workspace = try rig.other(name + "-" + Self.tag(rig), [])
             let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled, .closable], backing: .buffered, defer: true)
@@ -42,8 +35,6 @@ extension AgentChannelTests {
             return workspace
         }
 
-        /// A chat in `workspace`'s tabs, opened by `opener` as `kore new` opens one (its opener and
-        /// origins), or nil: the user's own, its Arsenal at Read so another folder's caller sees it.
         @discardableResult
         func chat(_ workspace: Workspace, _ cli: String, by opener: Chat?, _ n: Int = 0) throws -> Chat {
             let chat = Chat(provider: try #require(Registry.provider(cli)), folder: workspace.folder)
@@ -73,13 +64,8 @@ extension AgentChannelTests {
 
         func short(_ chat: Chat) -> String { AgentReads.short(chat.id.uuidString) }
 
-        /// The rig's own tag (its folder's), on every window name here.
         static func tag(_ rig: Rig) -> String { String(rig.root.lastPathComponent.suffix(6)) }
 
-        // MARK: A last tab takes its window
-
-        /// A helper alone in another folder's window, closed or archived when done: the window goes
-        /// with it, from Window up (archive) and Workspace up (close).
         @Test(arguments: ["claude", "codex"]) func aHelpersWindowGoesWithItsLastTab(cli: String) async throws {
             for (tier, command) in [(AgentTier.own, "chat.archive"), (.drive, "chat.archive"), (.drive, "chat.close"), (.device, "chat.close")] {
                 let (rig, done) = try rig(cli, tier: tier)
@@ -93,8 +79,6 @@ extension AgentChannelTests {
             }
         }
 
-        /// The window has a tab the user opened: below Device its last-tab close is refused
-        /// and the window stays; at Device it closes.
         @Test(arguments: ["claude", "codex"]) func aWindowWithTheUsersTabIsTheirsBelowDevice(cli: String) async throws {
             for tier in [AgentTier.drive, .device] {
                 let (rig, done) = try rig(cli, tier: tier)
@@ -112,10 +96,7 @@ extension AgentChannelTests {
             }
         }
 
-        // MARK: window.close's tiers
-
         @Test(arguments: ["claude", "codex"]) func eachTierClosesWhatItsRuleAllows(cli: String) async throws {
-            // Read: never.
             do {
                 let (rig, done) = try rig(cli, tier: .watch)
                 defer { done() }
@@ -127,7 +108,6 @@ extension AgentChannelTests {
             for tier in [AgentTier.own, .drive] {
                 let (rig, done) = try rig(cli, tier: tier)
                 defer { done() }
-                // All its own: closes. No tabs at all: closes.
                 let mine = try window(rig, "mine")
                 try chat(mine, cli, by: rig.caller, 0)
                 try chat(mine, cli, by: rig.caller, 1)
@@ -138,7 +118,6 @@ extension AgentChannelTests {
                 let emptied = try await call(rig, "window.close", ["window": "empty" + "-" + Self.tag(rig)])
                 let emptyGone = await until { empty.isClosed }
                 #expect(emptied.ok && emptyGone, "\(tier): \(emptied)")
-                // One of the user's among its own, or another chat's: refused, the window stays.
                 let mixed = try window(rig, "mixed")
                 try chat(mixed, cli, by: rig.caller, 0)
                 try chat(mixed, cli, by: nil, 1)
@@ -151,7 +130,6 @@ extension AgentChannelTests {
                 #expect(!others.ok && others.code == "not_own", "\(tier): \(others)")
                 #expect(!mixed.isClosed && !another.isClosed)
             }
-            // Device: any window on this Mac.
             let (rig, done) = try rig(cli, tier: .device)
             defer { done() }
             let theirs = try window(rig, "theirs")
@@ -161,9 +139,6 @@ extension AgentChannelTests {
             #expect(said.ok && gone, "\(said)")
         }
 
-        /// A box's window: Device's only (whoever opened its tabs), as another device's chats are.
-        /// Device's closes it on the box, by the box's rules (D2): a box out of reach refuses, with
-        /// why, and the window stays (`BoxWindowShownTests` closes one on a box that answers).
         @Test func aBoxsWindowNeedsDevice() async throws {
             for tier in [AgentTier.own, .drive, .device] {
                 let (rig, done) = try rig("claude", tier: tier)
@@ -181,15 +156,11 @@ extension AgentChannelTests {
                     #expect(!said.ok && said.code == "refused" && said.message == "\(NodeNames.name(box.alias)) can't be reached now.", "\(said)")
                     #expect(!workspace.isClosed)
                 } else {
-                    // Another device's window: the one device line, whatever it holds.
                     #expect(!said.ok && said.code == "tier" && said.message == AgentTools.otherDeviceLine(has: tier.rawValue), "\(tier): \(said)")
                 }
             }
         }
 
-        // MARK: What's kept
-
-        /// Each way something in it would be lost refuses, in its words, at any tier; the window stays.
         @Test(arguments: ["claude", "codex"]) func anythingThatWouldBeLostKeepsTheWindow(cli: String) async throws {
             let holds: [(String, (Chat) -> Void, String)] = [
                 ("working", { $0.status.setRunning(true) }, "It's working"),
@@ -204,7 +175,6 @@ extension AgentChannelTests {
                 make(held)
                 let said = try await call(rig, "window.close", ["window": "busy" + "-" + Self.tag(rig)])
                 #expect(!said.ok && said.code == "refused" && said.message.contains(says), "\(what): \(said)")
-                // Its last tab's close says the same, and nothing closes.
                 let closing = try await call(rig, "chat.close", ["chat": short(held)])
                 #expect(!closing.ok && closing.message.contains(says), "\(what): \(closing)")
                 #expect(!other.isClosed && other.tabs.contains { $0.chat === held }, "\(what)")
@@ -232,7 +202,6 @@ extension AgentChannelTests {
             #expect(!none.ok && none.code == "no_window" && none.message == "No Kore window is called nowhere.", "\(none)")
             let blank = try await call(rig, "window.close", ["window": " "])
             #expect(!blank.ok && blank.code == "invalid", "\(blank)")
-            // Two folders called "twin": by name, both listed; by folder, the one.
             let a = try window(rig, "a/twin")
             let b = try window(rig, "b/twin")
             let both = try await call(rig, "window.close", ["window": "twin-" + Self.tag(rig)])

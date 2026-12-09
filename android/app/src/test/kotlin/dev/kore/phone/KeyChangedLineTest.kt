@@ -6,9 +6,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** R1-N1 / N5-3: a Mac's key change is said on its row in one plain line, for a day. */
 class KeyChangedLineTest {
-    private val at = 1_800_000_000_000L // 08:00 UTC
+    private val at = 1_800_000_000_000L
 
     @Test fun theLineIsPlainInLocalTime() {
         assertEquals("MacBook's key changed at 08:00. If this wasn't you, remove it.", keyChangedLine("MacBook", at, at + 60_000, ZoneId.of("UTC")))

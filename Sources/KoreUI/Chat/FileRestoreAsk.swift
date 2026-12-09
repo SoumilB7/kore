@@ -3,9 +3,6 @@ import KoreCore
 import src
 import SwiftUI
 
-/// "Restore files too", a rollback notice's button: one Kore popup lists what a restore does now
-/// (each file changed, made or deleted by the cut turns, and any left as it is, with why) and
-/// asks once. Restored, the notice under it says what was done.
 @MainActor
 enum FileRestoreAsk {
     static func ask(_ chat: Chat, in window: NSWindow?) {
@@ -20,10 +17,8 @@ enum FileRestoreAsk {
         }
     }
 
-    /// Lines kept in the list; the rest are counted.
     static let shown = 12
 
-    /// One line per file: what happens to it, its path in the folder; then those left alone.
     static func detail(_ plan: FileRestorePlan, folder: URL) -> String {
         func name(_ path: String) -> String { ToolText.relative(path, in: folder) }
         let verbs: [FileRestorePlan.Kind: String] = [.changed: "Put back", .made: "Removed", .deleted: "Made again"]
@@ -40,8 +35,6 @@ enum FileRestoreAsk {
     }
 }
 
-/// A rollback notice that offers a restore: its words, then the offer as a button while it stands,
-/// on the newest rollback's notice only (an older one's click can't restore the newer offer).
 struct RolledBackNotice: View {
     let entry: TranscriptStore.Entry
     let actions: TranscriptActions
@@ -65,8 +58,6 @@ struct RolledBackNotice: View {
 }
 
 extension StoryID.Transcript {
-    /// A rollback notice's "Restore files too · N files", by the notice's entry.
     package static func restoreFiles(_ notice: UUID) -> StoryID { StoryID(.transcript, "restorefiles", key: notice.uuidString) }
-    /// A rollback notice that carried an offer: its words.
     package static func rolledBack(_ notice: UUID) -> StoryID { StoryID(.transcript, "rolledback", key: notice.uuidString) }
 }

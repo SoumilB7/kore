@@ -1,16 +1,5 @@
 import Foundation
 
-/// A CLI session as it went over the wire: what Kore wrote to each CLI process's stdin, what the
-/// process wrote back, and how it ended (phase 12, `cli-modes.md`). `kore-fake-cli` plays one
-/// back in place of the CLI; core tests read its "out" lines.
-///
-/// One JSONL file. A header line opens each process the session launched:
-///   {"cassette":1,"proc":0,"cli":"claude","args":[…],"cwd":"/WORK","model":"haiku","recorded":"2026-10-21"}
-/// then one line per raw line on the wire, in order, from the CLI's side ("in" is its stdin):
-///   {"t":0.412,"dir":"in"|"out"|"err","p":0,"line":"<the line, unparsed>"}
-///   {"t":3.900,"dir":"exit","p":0,"status":0}
-/// `t` is seconds since that process started. Paths are scrubbed (`CassettePaths`) and account
-/// details replaced by "SCRUBBED"; ids are kept, since a player maps them to the live ones.
 package struct Cassette: Sendable {
     package enum Direction: String, Sendable {
         case `in`, out, err, exit
@@ -20,7 +9,6 @@ package struct Cassette: Sendable {
         package let t: Double
         package let dir: Direction
         package let text: String
-        /// For `.exit`.
         package let status: Int32?
     }
 
@@ -55,24 +43,18 @@ package struct Cassette: Sendable {
     }
 }
 
-/// The paths a cassette doesn't keep: the session's working folder (in every form a CLI prints
-/// it) becomes "/WORK", Claude's project-dir name for it "-WORK", Codex's home "/CODEX_HOME" and
-/// the home folder "/HOME". `restore` puts this run's paths back.
 package struct CassettePaths: Sendable {
     private let pairs: [(real: String, placeholder: String)]
 
-    /// `codexHome`: the `CODEX_HOME` the CLI ran with (`~/.codex` when it had none).
     package init(work: URL, codexHome: URL? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         let codex = codexHome ?? home.appendingPathComponent(".codex")
         var pairs = Self.variants(work.path).map { ($0, "/WORK") } + Self.variants(work.path).map { (Self.encoded($0), "-WORK") }
         pairs += Self.variants(codex.path).map { ($0, "/CODEX_HOME") }
         pairs.append((home.path, "/HOME"))
-        // Longest first, so a folder under home is "/WORK", not "/HOME/…".
         self.pairs = pairs.sorted { $0.0.count > $1.0.count }
     }
 
-    /// The path as given, its real path, and both with and without /private: /tmp and /var are
-    /// /private/tmp and /private/var, and a CLI may print either.
+    // /tmp and /var are /private/tmp and /private/var on macOS; a CLI may print either.
     private static func variants(_ path: String) -> Set<String> {
         var variants: Set<String> = [path]
         if let real = realpath(path, nil) {
@@ -94,7 +76,6 @@ package struct CassettePaths: Sendable {
         return Self.scrubAccount(text)
     }
 
-    /// The placeholders as this run's paths (the folder's real path, as the CLIs print it).
     package func restore(_ text: String) -> String {
         guard text.contains("WORK") || text.contains("/HOME") || text.contains("/CODEX_HOME") else { return text }
         let work = real("/WORK")
@@ -104,18 +85,15 @@ package struct CassettePaths: Sendable {
             .replacingOccurrences(of: "/HOME", with: real("/HOME"))
     }
 
-    /// The placeholder's path in its real form (the CLIs print real paths).
     private func real(_ placeholder: String) -> String {
         pairs.first { $0.placeholder == placeholder && $0.real.hasPrefix("/private/") }?.real
             ?? pairs.first { $0.placeholder == placeholder }?.real ?? placeholder
     }
 
-    /// Claude's project-dir name for a folder: every character but ASCII letters and digits as "-".
     package static func encoded(_ path: String) -> String {
         String(path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
     }
 
-    // Claude's `initialize` reply names the account; Codex's account events the plan and credits.
     private static let account = try! NSRegularExpression(
         pattern: #""(email|organization|subscriptionType|planType|balance)"(\s*:\s*)"(?:[^"\\]|\\.)*""#)
 
@@ -128,8 +106,6 @@ package struct CassettePaths: Sendable {
     }
 }
 
-/// Writes a cassette while a session runs: `StdioProcess` reports every CLI it starts through
-/// `begin`, then each line through the returned track.
 package final class CassetteRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private let handle: FileHandle
@@ -186,7 +162,6 @@ package final class CassetteRecorder: @unchecked Sendable {
     }()
 }
 
-/// One CLI process's part of a cassette.
 final class CassetteTrack: Sendable {
     private let index: Int
     private let start = Date()

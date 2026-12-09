@@ -4,16 +4,9 @@ import KoreCore
 import UniformTypeIdentifiers
 #endif
 
-/// What a file attached to a message is, for how it's sent and shown.
 package enum AttachmentKind: String, Sendable, Codable { case image = "image", text = "text", pdf = "pdf", other = "other" }
 
-/// How attachments become message content, mirroring each CLI's own client:
-/// - Claude (as its VS Code extension): images as base64 image blocks, text files as text
-///   document blocks, PDFs as base64 document blocks; anything else as an @path reference.
-/// - Codex: images as `localImage`, everything else as a `mention` it reads itself.
 package enum Attachments {
-    // MARK: Classification (the Claude extension's lists)
-
     private static let textMIMETypes: Set<String> = [
         "application/json", "application/xml", "application/javascript", "application/typescript",
         "application/x-javascript", "application/x-typescript", "application/x-yaml", "application/yaml",
@@ -53,7 +46,6 @@ package enum Attachments {
         }
         return .other
         #else
-        // Without the system's type table (a Linux box): by extension.
         let ext = url.pathExtension.lowercased()
         let name = url.lastPathComponent.lowercased()
         if ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "svg"].contains(ext) { return .image }
@@ -63,9 +55,6 @@ package enum Attachments {
         #endif
     }
 
-    // MARK: Encoding
-
-    /// What gets sent; plain values so encoding can run off the main actor.
     package struct File: Sendable {
         package let url: URL
         package let name: String
@@ -78,7 +67,6 @@ package enum Attachments {
         }
     }
 
-    /// `media`: the video and audio among `files`, read (`AttachedMedia.read`).
     package static func claudeContent(text: String, files: [File], folder: URL, media: [URL: AttachedMedia] = [:]) -> JSONValue {
         var blocks: [JSONValue] = []
         var references: [String] = []
@@ -112,7 +100,6 @@ package enum Attachments {
                     continue
                 }
             case .other:
-                // A video as its frames, audio as its line: never handed to the CLI to read.
                 if let media = media[file.url] {
                     for frame in media.frames {
                         guard let (mediaType, data) = imagePayload(frame) else { continue }
@@ -125,8 +112,6 @@ package enum Attachments {
                     continue
                 }
             }
-            // A folder: Claude is pointed at it, to use its tools on. Any other file (a binary, one
-            // too large) is named, not handed to the CLI to read whole as an @ reference.
             if isFolder(file.url) {
                 references.append("@" + relativePath(file.url, in: folder))
             } else {
@@ -139,7 +124,6 @@ package enum Attachments {
         return .array(blocks)
     }
 
-    /// A folder on disk, whatever its URL says (one without a trailing slash doesn't).
     package static func isFolder(_ url: URL) -> Bool {
         url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
@@ -150,12 +134,9 @@ package enum Attachments {
                 ? ["type": "localImage", "path": .string(file.url.path)]
                 : ["type": "mention", "name": .string(file.name), "path": .string(file.url.path)]
         }
-        // A video's frames, as images.
         items += files.flatMap { media[$0.url]?.frames ?? [] }.map { ["type": "localImage", "path": .string($0.path)] }
         if !text.isEmpty { items.append(["type": "text", "text": .string(text), "text_elements": []]) }
-        // A mention reaches only the display: the model is told of the files in a text of its
-        // own, after the user's, which reading back leaves out (`isFileNote`). A text file comes
-        // whole, as Claude gets it; any other, by its path, for the model to open.
+        // Codex mention inputs never reach the model: attached file paths must be in the message text.
         let note = files.filter { $0.kind != .image }.map { media[$0.url]?.note ?? fileNote($0) }
         if !note.isEmpty { items.append(["type": "text", "text": .string(note.joined(separator: "\n\n")), "text_elements": []]) }
         return .array(items)
@@ -170,22 +151,15 @@ package enum Attachments {
         return "[file: \(file.url.path)] (attached: open it with your tools)"
     }
 
-    /// Kore's text naming a Codex message's attached files: an item of its own, from "[file: /".
     static func isFileNote(_ text: String) -> Bool {
         ["[file: /", "[video: /", "[audio: /"].contains { text.hasPrefix($0) }
     }
 
-    // MARK: Limits and images
-
     private static let maxTextBytes = 2_000_000
-    /// A text file a Codex message carries whole (about 25k tokens); a bigger one goes by its path.
     private static let maxCodexTextBytes = 100_000
     private static let maxPDFBytes = 32_000_000
-    /// Claude's limits: 5MB per image once base64-encoded; large images are downscaled anyway.
 
-    /// Media type and bytes for an image block: the file as-is when it is a supported type
-    /// within limits, else re-encoded (PNG, or JPEG if still too big) at most 2000px a side.
-    /// A file past `FileCap.image` isn't read: it goes by its path.
+    // Claude rejects images over 5 MB once base64-encoded.
     package static func imagePayload(_ url: URL) -> (String, Data)? {
         guard let data = FileBytes.read(url, cap: FileCap.image) else { return nil }
         let types = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"]

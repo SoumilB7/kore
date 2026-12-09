@@ -1,17 +1,6 @@
 import Foundation
 import KoreTrust
 
-/// Raises from a phone (phase 18 §1 "Raises"), the same on Kore's link and on kore-host: a chat's
-/// mode (`modeId` a mode's id) and an Arsenal tier (`arsenal.<tier>`) each need the phone's
-/// biometric `kore_raise` signature over a nonce this node handed out on the same session. A
-/// card's Allow is a plain `chat.answer` (owner, 2026-11-20).
-///
-/// Wire (link bodies on stream 1):
-/// - in  `{"t":"raise.chal","id":…,"chatId":…,"modeId":…}`
-/// - out `{"t":"raise.chal","id":…,"nonce":"<base64, 32 bytes>"}` (or a refusing `result` keyed `raise.chal:<id>`)
-/// - in  `{"t":"cmd","id":…,"cmd":{"type":"raise","chatId":…,"modeId":…,"nonce":…,"sig":…}}` → `result`
-/// - in  `{"t":"raise.key","id":…,"pub":"<base64 SPKI DER>"}`: a new fingerprint key, taken only once
-///   the owner Allows it on the Mac; one `result` keyed `raise.key:<id>` says how it went.
 package enum LinkRaiseWire {
     package static let challenge = "raise.chal"
     package static let raise = "raise"
@@ -42,7 +31,6 @@ package enum LinkRaiseWire {
         }
     }
 
-    /// A raise's signed parts, as a `raise` command carries them.
     package struct Signed: Equatable, Sendable {
         package var chatId: String
         package var modeId: String
@@ -63,16 +51,12 @@ package enum LinkRaiseWire {
 
     package enum Incoming: Equatable, Sendable {
         case challenge(Challenge)
-        /// The `raise` command, by its envelope's id.
         case raise(id: String, Signed)
         case key(id: String, pub: Data)
-        /// A message of one of these types that doesn't parse: refused as invalid.
         case malformed(id: String, type: String)
     }
 
-    /// The frames this file reads, before `LinkMessage` sees them; nil for every other one.
     package static func incoming(_ data: Data) -> Incoming? {
-        // Most frames aren't these: a byte search before any parse.
         guard data.count <= 16 << 10, data.range(of: Data("\"raise".utf8)) != nil, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let t = object["t"] as? String else {
             return nil
         }
@@ -110,14 +94,9 @@ package enum LinkRaiseWire {
         return (try? e.encode(value)) ?? Data()
     }
 
-    /// A phone's signed removal of a lost Mac at a box (0.3.12): `modeId` this, `chatId` the
-    /// Mac's device id.
     package static let revokeMac = "devices.revoke"
 }
 
-/// One session's raises: the nonces it handed out (60 s, single use, `RaiseCheck`) and the check
-/// of each signature against the device's `raiseKey` over the session's binding B. Kore's link and
-/// kore-host each hold one per phone session.
 package final class LinkRaiseGate: Sendable {
     package enum Verdict: Equatable, Sendable {
         case ok
@@ -125,7 +104,6 @@ package final class LinkRaiseGate: Sendable {
     }
 
     private let check: RaiseCheck
-    /// The session's binding digest B: what every raise on it signs over.
     package let binding: Data
 
     package init(binding: Data, clock: @escaping @Sendable () -> Date = { Date() }, random: @escaping @Sendable (Int) -> Data = { secureRandom($0) }) {
@@ -133,23 +111,17 @@ package final class LinkRaiseGate: Sendable {
         check = RaiseCheck(clock: clock, random: random)
     }
 
-    /// A nonce for `raise.chal`, as its reply.
     package func challenge(_ ask: LinkRaiseWire.Challenge) -> Data {
         challenged(ask).reply
     }
 
-    /// The same, with the nonce it hands out: what the node binds to it (an Arsenal raise's
-    /// version on a box, M2).
     package func challenged(_ ask: LinkRaiseWire.Challenge) -> (reply: Data, nonce: Data) {
         let nonce = check.challenge()
         return (LinkRaiseWire.encode(LinkRaiseWire.ChallengeReply(id: ask.id, nonce: nonce)), nonce)
     }
 
-    /// Spends the nonce and checks the signature by `raiseKey` (nil: the phone has none here, or
-    /// its new one waits for the owner's Allow).
     package func verify(_ signed: LinkRaiseWire.Signed, raiseKey: Data?) -> Verdict {
         guard let raiseKey else {
-            // Spent anyway: a nonce is never good twice.
             _ = check.verify(signature: signed.sig, raiseKey: Data(), binding: binding, nonce: signed.nonce, chatId: signed.chatId, modeId: signed.modeId)
             return .refused(.raiseMode, "This phone's fingerprint key isn't allowed here; Allow it on the Mac first.")
         }
@@ -161,7 +133,6 @@ package final class LinkRaiseGate: Sendable {
         }
     }
 
-    /// The raise's mode id as an Arsenal tier (`arsenal.<tier>`), if it is one.
     package static func arsenalTier(_ modeId: String) -> String? {
         modeId.hasPrefix(LinkRaiseWire.arsenalPrefix) ? String(modeId.dropFirst(LinkRaiseWire.arsenalPrefix.count)) : nil
     }

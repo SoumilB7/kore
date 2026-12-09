@@ -4,7 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The composer's wheel: usage from the CLI, and a compaction from its start to its end.
 @MainActor
 @Suite("Context store")
 struct ContextStoreTests {
@@ -23,15 +22,12 @@ struct ContextStoreTests {
         #expect(store.fraction == 1)
     }
 
-    /// A rollback: the relaunched CLI's reading lands first, then the history left, whose
-    /// replay knows the fill but not the window. The wheel keeps the window and shows the fill.
     @Test func aHistorysFillKeepsTheWindowAlreadyKnown() {
         let store = ContextStore()
         store.apply(usage(120_000, 200_000))
         store.apply(.replayed([.contextUsage(ContextUsage(used: 30_000, window: nil, autoCompacts: nil, at: Date()))]))
         #expect(store.fraction == 0.15)
         #expect(store.usage?.autoCompacts == true)
-        // A reading with its window still replaces the whole of it.
         store.apply(usage(40_000, 100_000))
         #expect(store.fraction == 0.4)
     }
@@ -46,7 +42,6 @@ struct ContextStoreTests {
         }
     }
 
-    /// A replay ends with no compaction running, and with its last usage.
     @Test func aReplayLeavesNothingRunning() {
         let store = ContextStore()
         store.apply(.replayed([usage(10, 100), .compactionStarted(auto: true)]))
@@ -54,7 +49,6 @@ struct ContextStoreTests {
         #expect(store.usage?.used == 10)
     }
 
-    /// The recorded `/compact` run: compacting while it runs, done after.
     @Test func theRecordedCompaction() throws {
         let store = ContextStore()
         var seen = false
@@ -71,15 +65,12 @@ struct ContextStoreTests {
         #expect([999, 1_234, 18_400, 1_100_000].map(ContextStore.tokens) == ["999", "1.2k", "18k", "1.1M"])
     }
 
-    /// One count everywhere, at most three figures: 403k, not 402.9k; no "1000k" or "10.0k".
     @Test func tokenCountsKeepThreeFigures() {
         #expect([6_240, 9_960, 64_000, 402_900, 999_600, 9_960_000, 12_340_000].map(ContextStore.tokens)
             == ["6.2k", "10k", "64k", "403k", "1M", "10M", "12M"])
         #expect([0.004, 0.62, 0].map(ContextStore.percent) == ["<1%", "62%", "0%"])
     }
 
-    /// The wheel's slot always has a ring: before any usage (a thread resumed with none), and
-    /// after a compaction that failed before one came. An empty slot took the hover fill alone.
     @Test func theWheelDrawsARingWithoutUsage() {
         let store = ContextStore()
         #expect(ContextWheel.face(store) == .ring)
@@ -89,9 +80,6 @@ struct ContextStoreTests {
         #expect(store.usage == nil)
         #expect(ContextWheel.face(store) == .ring)
     }
-    /// A fork opens with its original's reading, marked as Kore's estimate, against the same
-    /// window; the reading its history replays (as at the message it was forked from) replaces
-    /// it on that window, and then its CLI's own replaces both.
     @Test func aForkOpensFilledAsItsOriginalUntilItsOwnReadings() throws {
         let original = ContextUsage(used: 170_000, window: 200_000, autoCompacts: true, at: Date())
         let store = ContextStore()
@@ -104,8 +92,6 @@ struct ContextStoreTests {
         #expect(store.usage?.window == 180_000 && store.fraction == 0.5)
     }
 
-    /// Its history's reading came first: the original's window goes under it, the fill its own.
-    /// A fork from the first message (nothing before it) shows none of the original's fill.
     @Test func aForksHistoryFirstKeepsItsFillAndNothingBeforeItsFirstMessageShowsNone() {
         let original = ContextUsage(used: 170_000, window: 200_000, autoCompacts: true, at: Date())
         let store = ContextStore()

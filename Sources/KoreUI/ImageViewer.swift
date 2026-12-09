@@ -5,17 +5,13 @@ import src
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// An image opened from a chip: zoom, pan, and mark it up with a pen before sending it. An SVG
-/// is shown by WebKit (`vector`) as vectors that animate: zoom and pan, no pen.
 @MainActor @Observable
 final class ImageEditor: Identifiable {
     struct Stroke {
         let color: PenColor
-        /// In image points, so it looks the same however far the image is zoomed.
         let width: CGFloat
         var points: [CGPoint]
 
-        /// Smoothed through the midpoints of the sampled points.
         var path: CGPath {
             let path = CGMutablePath()
             guard let first = points.first else { return path }
@@ -43,36 +39,25 @@ final class ImageEditor: Identifiable {
     }
 
     let id = UUID()
-    /// What's drawn: `picture` decoded for the zoom it's shown at, sized in points as the whole.
     @ObservationIgnored private(set) var image: NSImage
-    /// The file or bytes it's decoded from again as the zoom changes; nil for a chip's
-    /// thumbnail alone.
     @ObservationIgnored let picture: Picture?
-    /// The longest side `image` was decoded to, and the decode on its way.
     @ObservationIgnored private var decodedSide = 0
     @ObservationIgnored private var decoding: (side: Int, task: Task<Void, Never>)?
-    /// The SVG's page, in place of `image` and the canvas.
     let vector: VectorPage?
-    /// The composer attachment this is, or nil for an image already sent.
     let pendingID: Attachment.ID?
-    /// The original file, when there is one (Claude transcripts only keep the image data).
     let url: URL?
 
     var strokes: [Stroke] = [] { didSet { canvas?.needsDisplay = true } }
     var penOn = false { didSet { canvas?.penChanged() } }
     var color = PenColor.red
-    /// Current magnification, for the percentage shown.
     var zoom: CGFloat = 1
 
     @ObservationIgnored weak var scrollView: ImageScrollView?
     @ObservationIgnored weak var canvas: ImageCanvasView?
-    /// The zoom and middle to show at first, instead of fitting (a tab shown again).
     @ObservationIgnored var restore: ImageScrollView.Place?
 
     init?(_ attachment: Attachment, pending: Bool) {
         let picture = attachment.picture
-        // The chip's thumbnail stretched to the whole, else a blank of its size, until the
-        // picture's decoded for the view, off the main actor (`shown(at:backing:)`).
         guard let shown = attachment.thumbnail.map({ Self.stretched($0, to: picture?.size) }) ?? picture.map({ NSImage(size: $0.size) }),
             shown.size.width > 0, shown.size.height > 0
         else { return nil }
@@ -83,7 +68,6 @@ final class ImageEditor: Identifiable {
         url = attachment.url
     }
 
-    /// An SVG: read and measured by its page, off the main actor.
     init(vector: VectorPage, pendingID: Attachment.ID?) {
         image = NSImage(size: NSSize(width: 1, height: 1))
         picture = nil
@@ -95,8 +79,6 @@ final class ImageEditor: Identifiable {
         }
     }
 
-    /// An image file opened in a tab, decoded first at `side` (`load`): markup is added to a
-    /// chat, never written to the file.
     init(picture: Picture, image: NSImage, side: Int, file url: URL) {
         self.image = image
         self.picture = picture
@@ -106,9 +88,6 @@ final class ImageEditor: Identifiable {
         self.url = url
     }
 
-    /// An image file's size from its header, then decoded to what a screen shows of it fitted;
-    /// nil when it isn't a picture macOS reads. 100% is one image pixel per point, as in VS Code;
-    /// `@2x` and `@3x` files are drawn at their scale.
     nonisolated static func load(_ url: URL, screen: Int) -> (picture: Picture, image: NSImage, side: Int)? {
         guard let picture = Picture(url: url) else { return nil }
         let side = picture.side(showing: CGFloat(screen), backing: 1)
@@ -121,9 +100,6 @@ final class ImageEditor: Identifiable {
         return copy
     }
 
-    /// Shown at `magnification` on a `backing`× screen: decoded again, off the main actor, when
-    /// that needs more of the picture than is decoded (zooming in) or far less (zooming out, so
-    /// its memory goes back). Live pinches draw what's decoded and ask once they end.
     func shown(at magnification: CGFloat, backing: CGFloat) {
         guard let picture else { return }
         let side = picture.side(showing: max(picture.size.width, picture.size.height) * magnification, backing: backing)
@@ -154,20 +130,15 @@ final class ImageEditor: Identifiable {
     func zoomToFit() { if let vector { vector.fit() } else { scrollView?.fit() } }
     func actualSize() { if let vector { vector.setZoom(1) } else { scrollView?.setZoom(1) } }
 
-    /// Pen markup: on pictures, not on an SVG.
     var markable: Bool { vector == nil }
 
-    /// The window it shows in.
     var window: NSWindow? { canvas?.window ?? vector?.window }
 
-    /// The image with its markup as it is now, at full resolution, as a new PNG file: drawn off
-    /// the main actor (the whole picture is decoded for it).
     func render() -> Task<URL?, Never> {
         let markup = markup
         return Task.detached(priority: .userInitiated) { markup?.png().flatMap(Attachments.saveImage) }
     }
 
-    /// The same as PNG data.
     func renderPNG() -> Task<Data?, Never> {
         let markup = markup
         return Task.detached(priority: .userInitiated) { markup?.png() }
@@ -175,14 +146,12 @@ final class ImageEditor: Identifiable {
 
     private var markup: Markup? { vector == nil ? Markup(picture: picture, image: image, strokes: strokes) : nil }
 
-    /// What `render` draws, taken on the main actor and drawn off it.
     private struct Markup: @unchecked Sendable {
         let picture: Picture?
         let image: NSImage
         let strokes: [Stroke]
 
         func png() -> Data? {
-            // The whole picture (within `ImageDecode.maxPixels`), not the zoom's decode.
             let whole = picture.flatMap { $0.image(side: $0.fullSide) } ?? image
             return ImageEditor.png(whole, strokes)
         }
@@ -197,7 +166,6 @@ final class ImageEditor: Identifiable {
         else { return nil }
         let height = CGFloat(cgImage.height)
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: CGFloat(cgImage.width), height: height))
-        // Strokes are in image points, top-left origin.
         let scale = CGFloat(cgImage.width) / whole.size.width
         context.translateBy(x: 0, y: height)
         context.scaleBy(x: scale, y: -scale)
@@ -216,7 +184,6 @@ final class ImageEditor: Identifiable {
     }
 }
 
-/// What the chat's viewer shows: a picture (an SVG among them, as vectors) or a video.
 enum ViewerContent {
     case image(ImageEditor)
     case video(FileInfo, id: UUID)
@@ -228,7 +195,6 @@ enum ViewerContent {
         }
     }
 
-    /// A chip's file as the viewer shows it; nil when there's nothing to show.
     @MainActor static func make(_ attachment: Attachment, pending: Bool) -> ViewerContent? {
         if let url = attachment.url, AttachedMedia.kind(of: url).video {
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
@@ -242,11 +208,8 @@ enum ViewerContent {
     }
 }
 
-/// The modal over the chat: the picture or the video, a close button, and for a picture a
-/// toolbar along the bottom (a video has AVKit's own controls).
 struct ImageViewer: View {
     let content: ViewerContent
-    /// "Done" for a composer image (applies the markup), "Add to message" for a sent one.
     let actionTitle: String
     let finish: () -> Void
     let close: () -> Void
@@ -312,10 +275,6 @@ struct ImageViewer: View {
         }
     }
 
-    /// While open, the viewer has this window's keys (whatever holds focus underneath): Esc
-    /// closes, Return finishes, ⌘Z undoes a stroke, ⌘= ⌘- ⌘0 zoom the image instead of the
-    /// text; for a video, Space plays and pauses. Other plain keys are swallowed so nothing
-    /// types into the hidden composer; other ⌘ shortcuts (⌘W, ⌘T…) still work.
     private func handleKey(_ event: NSEvent) -> NSEvent? {
         guard let window = editor?.window ?? video.value.window, event.window === window else { return event }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -345,28 +304,21 @@ struct ImageViewer: View {
     }
 }
 
-/// The viewer's video: its player once made, and its window, for the keys.
 private final class VideoHandle {
     weak var player: AVPlayer?
     weak var window: NSWindow?
 }
 
-/// The viewer's bottom toolbar: zoom, the pen and its colours, undo, and the action (no pen on
-/// an SVG). Shared by
-/// the modal and the image file tab.
 struct ImageToolbar: View {
     let editor: ImageEditor
     let actionTitle: String
     var actionHelp: String?
     var actionEnabled = true
-    /// A plain button before the action ("Copy" in a file tab).
     var secondary: (title: String, help: String, run: () -> Void)?
     let finish: () -> Void
 
     var body: some View { toolbar }
 
-    /// Full in a roomy window; in a narrow tile it drops the percentage, folds the pen colours
-    /// into one swatch menu, and at the smallest keeps only zoom-to-fit, pen, undo and the action.
     private var toolbar: some View {
         ViewThatFits(in: .horizontal) {
             toolbarRow(.full)
@@ -421,7 +373,6 @@ struct ImageToolbar: View {
         }
     }
 
-    /// The pen, its colours, undo and clear, then a divider before the action.
     @ViewBuilder private func pen(_ density: Density) -> some View {
         toolButton("pencil", help: "Pen", isOn: editor.penOn) { editor.penOn.toggle() }
             .storyID(StoryID.Viewer.pen)
@@ -479,10 +430,6 @@ struct ImageToolbar: View {
     }
 }
 
-// MARK: - AppKit canvas
-
-/// NSScrollView gives native pinch-to-zoom and scrolling; the document view draws the image
-/// and the strokes and takes the pen.
 struct ImageCanvas: NSViewRepresentable {
     let editor: ImageEditor
 
@@ -500,7 +447,6 @@ struct ImageCanvas: NSViewRepresentable {
 
 final class ImageScrollView: NSScrollView {
     private let editor: ImageEditor
-    /// Still at "fit": keep fitting as the window resizes.
     private var fitting = true
 
     init(editor: ImageEditor) {
@@ -537,16 +483,13 @@ final class ImageScrollView: NSScrollView {
 
     struct Place {
         let zoom: CGFloat
-        /// The point in the middle of the view, in the image.
         let middle: NSPoint
     }
 
-    /// The zoom and what's in the middle; nil while it fits the image.
     var place: Place? {
         fitting ? nil : Place(zoom: magnification, middle: NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY))
     }
 
-    /// Whole image visible, never enlarged past actual size.
     func fit() {
         guard let document = documentView, bounds.width > 0, bounds.height > 0 else { return }
         let size = document.frame.size
@@ -557,7 +500,6 @@ final class ImageScrollView: NSScrollView {
 
     func setZoom(_ value: CGFloat, fitting: Bool = false) {
         self.fitting = fitting
-        // Keep what's in the middle of the view in the middle.
         let center = NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
         magnification = min(max(value, minMagnification), maxMagnification)
         let size = contentView.bounds.size
@@ -575,7 +517,6 @@ final class ImageScrollView: NSScrollView {
     }
 }
 
-/// Centers the image while it is smaller than the view.
 private final class CenteringClipView: NSClipView {
     override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
         var rect = super.constrainBoundsRect(proposedBounds)
@@ -613,8 +554,6 @@ final class ImageCanvasView: NSView {
     override func resetCursorRects() {
         addCursorRect(visibleRect, cursor: editor.penOn ? .crosshair : .openHand)
     }
-
-    // MARK: Mouse: the pen draws; otherwise drag pans and double-click toggles fit / 100%.
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
@@ -662,17 +601,12 @@ final class ImageCanvasView: NSView {
 }
 
 extension StoryID.Viewer {
-    /// A picture's canvas in the chat's viewer: the pen draws on it, a drag pans, a double click fits.
     package static let canvas = StoryID(.viewer, "canvas")
-    /// The toolbar's percentage (Actual size), and the zoom it shows, as its key.
     package static let actualSize = StoryID(.viewer, "actualsize")
     package static func zoom(_ percent: Int) -> StoryID { StoryID(.viewer, "zoom", key: String(percent)) }
-    /// The pen, a colour by its name (`.part(.selected)` the one picked), and the strokes drawn.
     package static let pen = StoryID(.viewer, "pen")
     package static func swatch(_ color: String) -> StoryID { StoryID(.viewer, "swatch", key: color) }
-    /// A narrow toolbar's one swatch: its menu holds the colours.
     package static let penColour = StoryID(.viewer, "pencolour")
     package static func strokes(_ count: Int) -> StoryID { StoryID(.viewer, "strokes", key: String(count)) }
-    /// The image tab's plain button before its action (Copy).
     package static let secondary = StoryID(.viewer, "secondary")
 }

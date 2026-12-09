@@ -12,7 +12,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** `zip.json`: the link's frame compression (0.3.14) as the Mac and kore-host write it, read and written here. */
 class LinkZipTest {
     private val f = Fixtures.json("zip.json")
 
@@ -46,7 +45,6 @@ class LinkZipTest {
         assertArrayEquals(random, LinkZip.pack(random))
     }
 
-    /** The KoreNet hello says it before the node's welcome; one from before says nothing (the key absent). */
     @Test fun theHelloSaysItReadsThem() {
         val hello = NetControl.Hello("link", UUID(1, 2), ByteArray(32), ByteArray(64), 1L shl 20, linkCaps = listOf(LinkZip.CAP))
         val json = hello.toJson()

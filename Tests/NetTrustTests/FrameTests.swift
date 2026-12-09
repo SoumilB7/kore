@@ -2,7 +2,6 @@ import Foundation
 @testable import KoreNet
 import Testing
 
-/// Framing limits, reassembly, and the two-queue scheduler with stream credit.
 @Suite("frames and scheduler")
 struct FrameTests {
     @Test func roundTripAcrossArbitrarySplits() throws {
@@ -54,8 +53,6 @@ struct FrameTests {
         #expect(throws: NetFrameError.messageTooLong) { try big.feed(NetFrame(queue: .stream, stream: 1, payload: Data([0])).encoded) }
     }
 
-    /// A peer can't make the receiver hold more than 64 MiB of unfinished messages, however it
-    /// spreads them over streams; a finished message gives its share back.
     @Test func partialBytesAcrossStreamsAreBounded() throws {
         var decoder = NetFrameDecoder(preAuth: false)
         let perStream = NetFrame.maxMessage / NetFrame.maxPayload - 1
@@ -66,10 +63,8 @@ struct FrameTests {
         }
         let held = decoder.partialBytes
         #expect(held == Int(streams) * perStream * NetFrame.maxPayload)
-        // Finishing one frees its bytes.
         #expect(try decoder.feed(NetFrame(queue: .stream, stream: 1, payload: Data([0])).encoded).count == 1)
         #expect(decoder.partialBytes == held - perStream * NetFrame.maxPayload)
-        // Over the room left, spread over fresh streams (none of them too long alone).
         let frames = (NetFrame.maxPartialBytes - decoder.partialBytes) / NetFrame.maxPayload + 1
         #expect(throws: NetFrameError.tooMuchHeld) {
             for i in 0..<frames {
@@ -98,8 +93,6 @@ struct FrameTests {
         #expect(s.isEmpty)
     }
 
-    /// An interactive message queued after a 1 MiB stream message started goes out next, not after
-    /// the remaining 15 fragments.
     @Test func interactiveOvertakesAOneMebibyteStream() throws {
         var s = NetScheduler(credit: .max)
         s.enqueue(Data(repeating: 7, count: 1 << 20), queue: .stream, stream: 9)
@@ -110,7 +103,6 @@ struct FrameTests {
         let next = s.next()
         let second = try #require(next)
         #expect(second.queue == .interactive && second.stream == 2 && second.flags == [])
-        // The rest of the stream message follows, and the receiver rebuilds both.
         var decoder = NetFrameDecoder(preAuth: false)
         var got = try decoder.feed(first.encoded + second.encoded)
         while let frame = s.next() { got += try decoder.feed(frame.encoded) }

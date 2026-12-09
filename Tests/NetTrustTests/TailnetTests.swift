@@ -7,7 +7,6 @@ import Testing
 import Darwin
 #endif
 
-/// A trimmed LocalAPI status (spike 0a's shape, with fields KoreNet ignores left in).
 let statusJSON = #"""
 {"Version":"1.104.5","BackendState":"Running","HaveNodeKey":true,"TailscaleIPs":["100.91.66.71","fd7a:115c:a1e0::3738:4248"],
 "Self":{"ID":"nHM","PublicKey":"nodekey:1387","HostName":"mybox","UserID":118279842635465,"TailscaleIPs":["100.91.66.71","fd7a:115c:a1e0::3738:4248"],"Online":true,"CapMap":{"default-auto-update":[true],"https://tailscale.com/cap/is-admin":null}},
@@ -22,14 +21,12 @@ let whoisJSON = #"""
 "CapMap":{"github.com/SoumilB7/kore/cap/device":[{"v":1,"abilities":["read","ask","run"]}],"other":null}}
 """#
 
-/// Hands out prepared connections in order (each a fake server), counting discoveries.
 final class Script: Sendable {
     let server = FakeHTTPServer()
     private let answers: Mutex<[String?]>
     private let found: Mutex<[LocalAPIEndpoint]>
     let discoveries = Mutex(0)
 
-    /// `nil` in `answers`: that connect fails.
     init(answers: [String?], endpoints: [LocalAPIEndpoint] = [.tcp(port: 41112, token: "tok-1")]) {
         self.answers = Mutex(answers)
         self.found = Mutex(endpoints)
@@ -58,23 +55,18 @@ struct LocalAPITests {
         #expect(!BusNotify.mayCarry([]))
     }
 
-    /// A sign-in page that comes after the state (kore-tailnet's ask), a node deleted in the admin
-    /// console, and a finished sign-in are news: each line is read, never skipped.
     @Test func aLaterPageAndARemovedNodeAreRead() throws {
         let page = #"{"BrowseToURL":"https://login.tailscale.com/a/1"}"#
         let removed = #"{"PeersRemoved":[42]}"#
         #expect(BusNotify.mayCarry(Array(page.utf8)) && BusNotify.mayCarry(Array(removed.utf8)))
         #expect(try JSONDecoder().decode(BusNotify.self, from: Data(page.utf8)).events == [.state(.needsLogin)])
         #expect(try JSONDecoder().decode(BusNotify.self, from: Data(removed.utf8)).events == [.peer(nodeID: 42, key: nil, online: false)])
-        // A sign-in that finished while the node stayed Running: its status is read again.
         let finished = #"{"LoginFinished":{}}"#
         #expect(BusNotify.mayCarry(Array(finished.utf8)))
         #expect(try JSONDecoder().decode(BusNotify.self, from: Data(finished.utf8)).events == [.loginFinished])
     }
 
-    /// 0.3.10b (L4): a peer added or sent whole (`PeersChanged`) and this node's own change
-    /// (`SelfChange`) carry no status, so they say to read it again; kore-tailnet's lines as a
-    /// restarted node sent them (tailscale 1.104.7, after its Running).
+    // Tailscale's PeersChanged and SelfChange bus messages carry no status; read the status again.
     @Test func aPeerOrSelfChangeSaysToReadTheStatusAgain() throws {
         let running = #"{"Version":"1.104.7","ErrMessage":null,"LoginFinished":null,"State":6,"Prefs":null,"Engine":null,"BrowseToURL":null,"DriveShares":null}"#
         let peers = #"{"Version":"1.104.7","ErrMessage":null,"LoginFinished":null,"State":null,"Prefs":null,"PeersChanged":[{"ID":1,"StableID":"n1","Name":"box.t.ts.net.","Key":"nodekey:1"}]}"#
@@ -85,7 +77,6 @@ struct LocalAPITests {
         #expect(try JSONDecoder().decode(BusNotify.self, from: Data(me.utf8)).events == [.peersChanged])
     }
 
-    /// After a finished sign-in: Starting as someone, or Running, with no page asked, is signed in.
     @Test func aFinishedSignInIsSignedInOnceItSaysWho() {
         let me = TailnetStatus.SelfNode(publicKey: "nodekey:1", tailscaleIPs: [], userID: 3)
         var starting = TailnetStatus(backendState: .starting, selfNode: me)
@@ -131,7 +122,6 @@ struct LocalAPITests {
         #expect(script.discoveries.withLock { $0 } == 2)
         #expect(script.server.requests.count == 2)
         #expect(script.server.requests[1].contains(Data(":new".utf8).base64EncodedString()))
-        // Refused twice: unauthorized, no third try.
         let refused = Script(answers: [FakeHTTPServer.unauthorized, FakeHTTPServer.unauthorized, FakeHTTPServer.ok(statusJSON)])
         #expect(throws: TailnetError.unauthorized) { try TailnetLocal(api: refused.client).status() }
         #expect(refused.server.requests.count == 2)
@@ -143,8 +133,6 @@ struct LocalAPITests {
         #expect(script.discoveries.withLock { $0 } == 2)
     }
 
-    /// kore-host started before tailscaled (boot): missing at the first look, found at the next
-    /// ask, never cached as missing for good.
     @Test func missingAtFirstIsLookedForAgain() throws {
         let script = Script(answers: [FakeHTTPServer.ok(statusJSON)], endpoints: [.unavailable(.absent), .unix("/run/tailscaled.sock")])
         let api = script.client
@@ -173,8 +161,6 @@ struct LocalAPITests {
         #expect(IPAddress("fe80::1%en0") == nil)
     }
 
-    /// The bus: a long-lived chunked body of JSON lines. Engine messages give no events; lines
-    /// split across chunks still parse; the stream ends with the body.
     @Test func busDropsEngineMessages() async throws {
         let engine = #"{"Version":"1.104","Engine":{"RBytes":1,"WBytes":2,"NumLive":1,"LiveDERPs":1}}"#
         let initial = #"{"Version":"1.104","SessionID":"s","State":6,"InitialStatus":\#(statusJSON.replacingOccurrences(of: "\n", with: ""))}"#
@@ -201,11 +187,9 @@ struct LocalAPITests {
             var events = TailnetLocal(api: api).events().makeAsyncIterator()
             var request = Data()
             while !request.contains(Data("\r\n\r\n".utf8)) { request.append(contentsOf: try Sockets.read(server, max: 4096)) }
-            // Head and one message, then the server stays quiet: only ending the stream frees the read.
             try Sockets.writeAll(server, Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nc\r\n{\"State\":4}\n\r\n".utf8))
             #expect(await events.next() == .state(.stopped))
         }
-        // The iterator is gone: the client's end is shut, which the server reads as its end.
         #expect(Sockets.wait(server, write: false, timeoutMs: 5000))
         #expect(try Sockets.read(server, max: 16).isEmpty)
     }
@@ -227,7 +211,6 @@ struct DiscoveryTests {
         let linux = LocalAPIDiscovery(platform: .linux, root: root.path)
         #expect(linux.find() == .unavailable(.absent))
         try FileManager.default.createDirectory(atPath: root.path + "/var/run/tailscale", withIntermediateDirectories: true)
-        // tailscaled installed, not running (its socket gone): stopped, never absent.
         try FileManager.default.createDirectory(atPath: root.path + "/usr/sbin", withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: root.path + "/usr/sbin/tailscaled", contents: nil, attributes: [.posixPermissions: 0o755])
         #expect(linux.find() == .unavailable(.notRunning))
@@ -235,7 +218,6 @@ struct DiscoveryTests {
         #expect(linux.find() == .unix(root.path + LocalAPIDiscovery.linuxSocket))
     }
 
-    /// The standalone app's port link and token (every other layout: `TailscaleInstallTests`).
     @Test func macStandaloneAndUnreadable() throws {
         let root = try TestKit.scratch("disc")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -268,7 +250,6 @@ struct DiscoveryTests {
     func choice(_ installed: TailnetChooser.Installed, _ want: TailnetChooser.Choice) {
         let got = TailnetChooser.choose(installed)
         #expect(got == want)
-        // The sidecar only when installed Tailscale is absent or unreadable.
         if case .missing(let why) = installed, why != .notRunning { #expect(got.startsSidecar) } else { #expect(!got.startsSidecar) }
     }
 
@@ -292,8 +273,6 @@ final class Flag: Sendable {
     func set() { value.withLock { $0 = true } }
 }
 
-/// The `kore-tailnet` sidecar's socket, played by a thread on a real Unix socket in a scratch
-/// folder: replies, handed-off descriptors, refusals.
 @Suite("tailnet sidecar")
 struct SidecarTests {
     final class FakeSidecar: Sendable {
@@ -319,7 +298,6 @@ struct SidecarTests {
             listener = fd
         }
 
-        /// Serves one connection with `answer`, which writes whatever replies it likes.
         func serveOnce(_ answer: @escaping @Sendable (Int32, [String: JSONValue]) throws -> Void) {
             Thread.detachNewThread { [self] in
                 let fd = Darwin.accept(listener, nil, nil)
@@ -357,8 +335,7 @@ struct SidecarTests {
         let car = try FakeSidecar(folder)
         defer { car.stop() }
         let (mine, theirs) = try Sockets.pair()
-        // The sent end stays open until the test ends: on macOS, closing a descriptor just after
-        // sending it while other Unix sockets in the process close sometimes delivered a dead one.
+        // On macOS, closing an fd right after sending it over a Unix socket can deliver a dead descriptor.
         defer { Sockets.closeFD(theirs); Sockets.closeFD(mine) }
         car.serveOnce { fd, _ in try SidecarWire.send(fd, Data(#"{"ok":true}"#.utf8), attach: mine) }
         let conn = try TailnetSidecar(path: car.path).dial("100.104.65.22", port: 47470)
@@ -369,15 +346,12 @@ struct SidecarTests {
         #expect(throws: TailnetError.notTailnet("10.0.0.1")) { try TailnetSidecar(path: car.path).dial("10.0.0.1", port: 1) }
     }
 
-    /// The real sidecar's sockets are made in Go, without SO_NOSIGPIPE: a connection it hands
-    /// over whose peer goes answers a write with an error, not SIGPIPE ending this process; one
-    /// whose peer had gone already (it can't be set then) is no connection.
+    // Sockets made in Go (the tsnet sidecar) lack SO_NOSIGPIPE; a write to a gone peer raises SIGPIPE.
     @Test func aHandedOverConnectionsGonePeerIsAnErrorNotSIGPIPE() throws {
         let folder = try TestKit.scratch("car")
         defer { try? FileManager.default.removeItem(at: folder) }
         let car = try FakeSidecar(folder)
         defer { car.stop() }
-        // As Go makes them: no option set on either end.
         var fds: [Int32] = [-1, -1]
         #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
         let (mine, theirs) = (fds[0], fds[1])
@@ -387,12 +361,10 @@ struct SidecarTests {
         var on: Int32 = 0
         var size = socklen_t(MemoryLayout<Int32>.size)
         #expect(getsockopt(conn, SOL_SOCKET, SO_NOSIGPIPE, &on, &size) == 0 && on != 0, "no SO_NOSIGPIPE on the handed-over socket")
-        // The peer goes; this write would have been SIGPIPE.
         Sockets.closeFD(mine)
         Sockets.closeFD(theirs)
         #expect(throws: SocketError.closed) { try Sockets.writeAll(conn, Data(repeating: 7, count: 1 << 16)) }
 
-        // Its peer gone before it's handed over.
         #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
         let (dead, left) = (fds[0], fds[1])
         defer { Sockets.closeFD(dead) }
@@ -412,7 +384,6 @@ struct SidecarTests {
         car.serveOnce { fd, _ in
             try SidecarWire.send(fd, Data(#"{"ok":true}"#.utf8))
             try SidecarWire.send(fd, Data(#"{"conn":{"remote":"[fd7a:115c:a1e0::9]:51000"}}"#.utf8), attach: mine)
-            // Hold the socket until the test has taken the connection.
             while !done.isSet { _ = Sockets.wait(fd, write: false, timeoutMs: 5) }
         }
         let sockets = try TailnetSidecar(path: car.path).listen(port: 47470)

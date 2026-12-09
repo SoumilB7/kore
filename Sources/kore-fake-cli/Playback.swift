@@ -1,7 +1,6 @@
 import Foundation
 import KoreCore
 
-/// Kore's stdin lines, handed from the reader thread to the player.
 final class LineQueue: @unchecked Sendable {
     private let condition = NSCondition()
     private var lines: [String] = []
@@ -21,7 +20,6 @@ final class LineQueue: @unchecked Sendable {
         }
     }
 
-    /// The next line, waiting for it; nil once stdin is closed and every line was taken.
     func pop() -> String? {
         condition.withLock {
             while lines.isEmpty && !closed { condition.wait() }
@@ -30,12 +28,9 @@ final class LineQueue: @unchecked Sendable {
     }
 }
 
-/// Which recorded processes the run's live processes play, in a file every one of them shares
-/// (each CLI Kore starts is its own `kore-fake-cli`). Without a file, this process is alone.
 struct Claims {
     let path: String?
 
-    /// Takes the first of `indices` no other process has.
     func take(from indices: [Int]) -> Int? {
         update { taken in
             guard let index = indices.first(where: { !taken.contains($0) }) else { return nil }
@@ -44,7 +39,6 @@ struct Claims {
         }
     }
 
-    /// Gives `from` back and takes `to`, if no other process has it.
     func move(from: Int, to: Int) -> Bool {
         update { taken in
             guard !taken.contains(to) else { return false }
@@ -77,9 +71,6 @@ struct Claims {
     }
 }
 
-/// When a line Kore sent is the one a recording expects. Kore's lines carry ids and timestamps
-/// of their own, so the comparison is by what the line asks for: its type or method, its
-/// subtype, and its text.
 enum FakeMatch {
     static func matches(recorded: String, live: String) -> Bool {
         guard let a = try? JSONValue.parse(Data(recorded.utf8)), let b = try? JSONValue.parse(Data(live.utf8)) else {
@@ -91,12 +82,10 @@ enum FakeMatch {
     static func signature(_ json: JSONValue) -> String {
         if let method = json["method"]?.string {
             let params = json["params"]
-            // A prompt or a steer: its text. Settings a turn sends every time don't tell turns apart.
             let text = params?["input"]?.array?.compactMap { $0["text"]?.string }.joined(separator: "\n") ?? ""
             return "method \(method) \(normalized(text)) \(params?["threadId"]?.string ?? "")"
         }
         if json["id"] != nil, json["result"] != nil || json["error"] != nil {
-            // Kore answering the CLI's own request (an approval): the id came from the recording.
             return "reply \(json["id"]?.compact ?? "") \(json["error"] == nil ? "ok" : "error")"
         }
         switch json["type"]?.string {
@@ -119,20 +108,15 @@ enum FakeMatch {
         }
     }
 
-    /// A Claude message's text: a string, or its text blocks.
     private static func text(_ content: JSONValue?) -> String {
         content?.string ?? content?.array?.compactMap { $0["type"]?.string == "text" ? $0["text"]?.string : nil }.joined(separator: "\n") ?? ""
     }
 
-    /// The answer to a read Kore makes that recordings made before it don't hold: Codex's
-    /// `account/read` (which login a thread runs on, asked beside each launch). Answered as Codex
-    /// answers when it can't name the account, so playing goes on; nil for any other line.
     static func unrecordedAnswer(_ live: String) -> String? {
         guard let json = try? JSONValue.parse(Data(live.utf8)), json["method"]?.string == "account/read", let id = json["id"] else { return nil }
         return #"{"id":\#(id.compact),"result":{"account":null,"requiresOpenaiAuth":false}}"#
     }
 
-    /// What a raw line asks for, as `matches` compares it.
     static func signature(of line: String) -> String {
         (try? JSONValue.parse(Data(line.utf8))).map(signature) ?? normalized(line)
     }
@@ -141,8 +125,6 @@ enum FakeMatch {
         text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Launch arguments compared without `CompactionPin`'s `--settings` keys (recordings from
-    /// before the pin), the rest of the settings as JSON, its key order aside.
     static func sameArguments(_ recorded: [String], _ live: [String]) -> Bool {
         unpinned(recorded) == unpinned(live)
     }
@@ -166,11 +148,7 @@ enum FakeMatch {
     }
 }
 
-/// The ids Kore made up in the recording against the ones it makes up now, learned from the
-/// lines it sends, put back into what the recording answers.
 struct IdMap {
-    /// Fields that hold ids Kore chooses: Claude's control `request_id`s and message `uuid`s,
-    /// Codex's JSON-RPC `id`s and `clientUserMessageId`s, and where the CLIs echo them.
     static let keys: Set<String> = [
         "id", "request_id", "uuid", "clientUserMessageId", "clientId", "message_uuid", "command_uuid", "source_uuid",
         "user_message_uuids",
@@ -199,7 +177,6 @@ struct IdMap {
         }
     }
 
-    /// `text` with the recording's ids as this run's. Lines without one go out unchanged.
     func rewrite(_ text: String) -> String {
         let hasString = !strings.isEmpty && strings.keys.contains { text.contains($0) }
         let hasNumber = !numbers.isEmpty && text.contains("\"id\"")
@@ -214,7 +191,6 @@ struct IdMap {
         case .object(let fields):
             var result: [String: JSONValue] = [:]
             for (k, v) in fields {
-                // A JSON-RPC id is the top-level one; numbers elsewhere aren't Kore's.
                 if top, k == "id", case .number(let n) = v, let live = numbers[n] {
                     result[k] = .number(live)
                     changed = true

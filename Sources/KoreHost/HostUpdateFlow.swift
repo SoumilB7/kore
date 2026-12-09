@@ -8,9 +8,6 @@ import Glibc
 import Musl
 #endif
 
-/// What this box knows about releases, kept in `state/update.json`: the last check, the Mac whose
-/// "Keep boxes updated" is on, and the last update a Mac made. `kore-host status` reads only this,
-/// so it stays instant and offline.
 package struct UpdateState: Codable, Equatable, Sendable {
     package var checked: Date?
     package var latest: String?
@@ -24,9 +21,7 @@ package struct UpdateState: Codable, Equatable, Sendable {
         package var to: String
         package var by: String
         package var at: Date
-        /// A Mac's own build (`host.update.push`), not a signed release.
         package var unsigned: Bool?
-        /// The device that pushed it (its id): removed from this box, its build goes (`dropRevokedBuild`).
         package var device: String?
 
         package init(from: String, to: String, by: String, at: Date, unsigned: Bool? = nil, device: String? = nil) {
@@ -39,7 +34,6 @@ package struct UpdateState: Codable, Equatable, Sendable {
         }
     }
 
-    /// Who put the unsigned build that runs now (`current`) here; nil for a signed release.
     package func unsignedBy(current: String) -> String? {
         guard let pushed, pushed.unsigned == true, pushed.to == current else { return nil }
         return pushed.by
@@ -61,11 +55,8 @@ package struct UpdateState: Codable, Equatable, Sendable {
         if let data = try? encoder.encode(self) { try? HostPaths.privateFile(data, to: paths.updateState) }
     }
 
-    /// A Mac that hasn't said it keeps this box current for this long no longer counts.
     package static let keptFor: TimeInterval = 14 * 86_400
 
-    /// `kore-host status`'s rows: `update` (who keeps it current, or what's known), and `updated`
-    /// while the version a Mac put here is the one running.
     package func rows(current: String, now: Date) -> [(String, String)] {
         var rows: [(String, String)] = []
         if let by = keptBy, let at = keptAt, now.timeIntervalSince(at) < Self.keptFor {
@@ -84,7 +75,6 @@ package struct UpdateState: Codable, Equatable, Sendable {
         return rows
     }
 
-    /// "just now", "5 min ago", "3 h ago", "yesterday", "2 days ago".
     package static func ago(_ date: Date, now: Date) -> String {
         let s = max(0, Int(now.timeIntervalSince(date)))
         switch s {
@@ -98,7 +88,6 @@ package struct UpdateState: Codable, Equatable, Sendable {
 }
 
 extension HostUpdate {
-    /// The running daemon's chats: at work, and with a CLI running. Nil when no daemon runs.
     package static func chats(_ paths: HostPaths) -> (working: Int, open: Int)? {
         guard HostLock.held(paths.lock) else { return nil }
         let said = (try? String(contentsOf: paths.chatsState, encoding: .utf8))?.split(separator: " ").compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -106,8 +95,6 @@ extension HostUpdate {
         return (said[0], said[1])
     }
 
-    /// The latest release's `SHA256SUMS` and its `.sig` into `folder`, kept with the server's
-    /// time (when the release went up). Throws `HostUpdateError.failed` when it can't be reached.
     func fetchManifest(into folder: URL, from base: String) throws {
         for name in ["SHA256SUMS", "SHA256SUMS.sig"] {
             let ran = run(["curl", "-fsSLR", "--retry", "2", "-o", folder.appendingPathComponent(name).path, base + "/" + name])
@@ -115,7 +102,6 @@ extension HostUpdate {
         }
     }
 
-    /// This platform's asset into `folder`.
     func fetchAsset(into folder: URL, from base: String) throws -> URL {
         let file = folder.appendingPathComponent(asset)
         let ran = run(["curl", "-fsSL", "--retry", "2", "-o", file.path, base + "/" + asset])
@@ -124,25 +110,16 @@ extension HostUpdate {
     }
 }
 
-/// `kore-host update` and `update --check`, in words a person on the box follows: a terminal gets
-/// a step a line (`✓ signature checks out`), a pipe gets `key: value` lines. A Mac's push
-/// (`host.update`) runs the same steps under the daemon, with `by` naming the Mac; its lines go
-/// to the journal.
 package struct UpdateFlow {
     package var updater: HostUpdate
     package var paths: HostPaths
-    /// The release folder: GitHub's latest, or `KORE_RELEASE_URL`.
     package var base: String
-    /// Where downloads go; removed by the caller.
     package var scratch: URL
     package var tty: Bool
     package var say: (String) -> Void
     package var now: () -> Date = Date.init
-    /// The daemon's chats (nil: it isn't running).
     package var chats: () -> (working: Int, open: Int)?
-    /// Restarts the daemon on the new binary: whether it came back, and the line when it didn't.
     package var restart: () -> (running: Bool, line: String)
-    /// Who signs releases, as the steps name them.
     package var signer = "SoumilB7 release key"
 
     package init(
@@ -159,14 +136,11 @@ package struct UpdateFlow {
         self.restart = restart
     }
 
-    /// Where releases come from, as a person reads it.
     var source: String {
         if base == HostUpdate.latest { return "github.com/SoumilB7/kore" }
         guard let url = URL(string: base), let host = url.host else { return base }
         return host + (url.port.map { ":\($0)" } ?? "")
     }
-
-    // MARK: Words
 
     private func step(_ words: String, _ key: String, _ value: String) { say(tty ? "  ✓ " + words : "\(key): \(value)") }
     private func line(_ words: String, _ key: String, _ value: String) { say(tty ? words : "\(key): \(value)") }
@@ -190,8 +164,6 @@ package struct UpdateFlow {
         return 1
     }
 
-    /// The box's disk filled while the update unpacked or copied (ENOSPC, Foundation's out-of-space
-    /// error, or a tool that said so): one plain line, not the error's own words.
     static func diskFull(_ error: Error) -> Bool {
         HostJournal.code(error) == ENOSPC || HostJobs.diskFull("\(error)")
     }
@@ -210,12 +182,10 @@ package struct UpdateFlow {
         }
     }
 
-    /// The signed manifest beside `file`, with the release's upload time when the server gave it.
     private func manifest(beside file: URL) throws -> (ReleaseManifest, released: Date?) {
         let manifest = try updater.manifest(beside: file)
         let sums = file.deletingLastPathComponent().appendingPathComponent("SHA256SUMS")
         let time = (try? FileManager.default.attributesOfItem(atPath: sums.path))?[.modificationDate] as? Date
-        // A file without the server's time is as new as now: no "released" then.
         let released = time.flatMap { now().timeIntervalSince($0) > 120 ? $0 : nil }
         return (manifest, released)
     }
@@ -228,9 +198,6 @@ package struct UpdateFlow {
         state.save(paths)
     }
 
-    // MARK: Runs
-
-    /// `--check`: one line, no binary downloaded.
     package func check() -> Int32 {
         let current = updater.current
         let sums = scratch.appendingPathComponent("SHA256SUMS")
@@ -250,8 +217,6 @@ package struct UpdateFlow {
         return 0
     }
 
-    /// `update`: from the release (or `file`), only while no chat works unless `now`, then the
-    /// restart. `by`: the Mac that asked, for the journal and `status`.
     package func update(file given: URL? = nil, now anyway: Bool = false, force: Bool = false, by: String? = nil) -> Int32 {
         let current = updater.current
         if !anyway, let working = chats()?.working, working > 0 {
@@ -259,7 +224,6 @@ package struct UpdateFlow {
             return 1
         }
 
-        // The signed manifest first: it says the version.
         let sumsAt: URL
         if let given {
             sumsAt = given
@@ -276,7 +240,6 @@ package struct UpdateFlow {
         if !force {
             if latest == current {
                 line("kore-host \(current) is the latest", "update", "latest (\(current))")
-                // Kore's own tailnet missing beside it (an older Set up): the release's.
                 if !FileManager.default.isExecutableFile(atPath: updater.tailnetTarget.path),
                    let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil, pin: paths.tailnetPin) {
                     step(said, "tailnet", said)
@@ -303,7 +266,6 @@ package struct UpdateFlow {
         do { try manifest.check(file, as: updater.asset) } catch { return refused(error) }
         step("signature checks out (\(signer))", "signature", "ok")
 
-        // Again just before the swap: a turn may have started while it downloaded.
         switch chats() {
         case nil:
             step("kore-host isn't running, safe to swap", "chats", "none (not running)")
@@ -325,10 +287,7 @@ package struct UpdateFlow {
             case .updated: break
             }
         } catch { return refused(error) }
-        // Kore's own tailnet from the same release, beside the new kore-host (before the restart:
-        // the daemon starts it when it's the box's choice).
         if let said = updater.placeTailnet(manifest, folder: folder, base: given == nil ? base : nil, pin: paths.tailnetPin) { step(said, "tailnet", said) }
-        // A signed release in place: whoever asked, no unsigned build is marked any more.
         var state = UpdateState.load(paths)
         state.pushed = by.map { .init(from: current, to: latest, by: $0, at: now()) }
         state.save(paths)
@@ -343,9 +302,6 @@ package struct UpdateFlow {
         return 0
     }
 
-    /// `update --unsigned`: a full-grant Mac's own build that came over the link (`host.update.push`),
-    /// checked against the SHA-256 the Mac sent and run before the swap; the old one stays
-    /// beside it. Only while no chat works (the daemon asked too; a turn may have started since).
     package func updateUnsigned(file: URL, want: String, sha256: String, commit: String?, by: String, device: String? = nil, downgrade: Bool) -> Int32 {
         let current = updater.current
         if let working = chats()?.working, working > 0 {

@@ -9,9 +9,6 @@ import Testing
 
 @testable import KoreLink
 
-/// A tailnet whose status and binds fail as a test says: `failures` refuse the next binds one
-/// each, `always` refuses every bind, `statusFailure` every status read. A bind that goes
-/// through binds nothing (a test hands connections to `MacNet.greet` itself).
 final class FlakyTailnet: Tailnet {
     struct Held {
         var failures: [any Error] = []
@@ -44,10 +41,6 @@ final class FlakyTailnet: Tailnet {
     static let inUse = SocketError.failed("bind 100.64.0.1:47470", EADDRINUSE)
 }
 
-/// The phones' listener heals by itself (2026-11-15: a failed bind left the Mac with no port
-/// until something else happened to look): a failed look is retried at 1, 5, 30 s and 2 min, then
-/// waits for an event; every failure is logged as one word. And at launch, with no window
-/// holding a link, a box owed a push is dialled once for it. Hand timers, no sleeps.
 @Suite("mac net heals", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct MacNetHealTests {
@@ -60,7 +53,6 @@ struct MacNetHealTests {
         let timers = HandTimers()
         var changes: [String] = []
         let changed = Feed<String>()
-        /// The boxes dialled for a push, by key, and the holds let go.
         var reached: [String] = []
         var released: [String] = []
 
@@ -94,7 +86,6 @@ struct MacNetHealTests {
 
         func count(_ what: String) -> Int { changes.filter { $0 == what }.count }
 
-        /// An enrolled box on KoreNet, as Kore keeps it; `pushed` what it last took.
         @discardableResult
         func box(pushed: NodeDirectory.Pushed? = nil) -> DeviceRecord {
             let box = DeviceRecord(
@@ -112,8 +103,6 @@ struct MacNetHealTests {
         }
     }
 
-    // MARK: Retries
-
     @Test func aBindThatFailsIsRetriedAndHeals() throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -125,7 +114,6 @@ struct MacNetHealTests {
         rig.timers.advance(0.1)
         #expect(rig.net.listening && rig.net.binds == 1 && !rig.net.retrying)
         #expect(rig.changes == ["failed bind-EADDRNOTAVAIL", "listening"])
-        // Healed: nothing more is scheduled.
         rig.timers.advance(10_000)
         #expect(rig.tailnet.listens == 2)
     }
@@ -142,10 +130,8 @@ struct MacNetHealTests {
         }
         #expect(MacNet.retrySteps == [1, 5, 30, 120] && tries == [2, 3, 4, 5])
         #expect(rig.count("waits") == 1 && !rig.net.retrying)
-        // No poll: an hour on, nothing tried.
         rig.timers.advance(3600)
         #expect(rig.tailnet.listens == 5)
-        // An event (Tailscale's bus, wake, a network change): the steps begin again.
         rig.net.refresh()
         #expect(rig.tailnet.listens == 6 && rig.net.retrying)
         rig.timers.advance(1)
@@ -183,8 +169,6 @@ struct MacNetHealTests {
         #expect(!rig.net.listening && !rig.net.retrying && !rig.changes.contains { $0.hasPrefix("failed") })
     }
 
-    /// The port held (this Mac's own sockets still closing, or Tailscale moved its addresses):
-    /// it looks again once they're closed, at once; held still, the retries take over.
     @Test func anAddressInUseLooksAgainOnceItsOwnSocketsClose() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -192,18 +176,14 @@ struct MacNetHealTests {
         rig.net.refresh()
         await rig.changed.next { $0 == "listening" }
         #expect(rig.changes == ["failed bind-EADDRINUSE", "listening"] && rig.tailnet.listens == 2)
-        // Held by someone else: one look more, then the steps.
         rig.tailnet.held.withLock { $0.always = FlakyTailnet.inUse }
         rig.net.stop()
         rig.changes = []
         rig.net.refresh()
-        // The first part's failure, then this part's two.
         for _ in 0..<3 { await rig.changed.next { $0 == "failed bind-EADDRINUSE" } }
         await drainMain()
         #expect(rig.tailnet.listens == 4 && rig.net.retrying, "\(rig.changes)")
     }
-
-    // MARK: Why, in one word
 
     struct Silent: Error, CustomStringConvertible { var description: String { "" } }
 
@@ -225,7 +205,6 @@ struct MacNetHealTests {
         #expect(MacNet.word("") == "unknown" && MacNet.word("--") == "unknown")
     }
 
-    /// A socket on an address that isn't this node's: refused, closed, and said.
     @Test func aSocketOnAnotherAddressIsAProblem() throws {
         final class Wrong: Tailnet {
             func status() throws -> TailnetStatus { StubTailnet.status(ips: ["100.64.0.1"]) }
@@ -239,23 +218,18 @@ struct MacNetHealTests {
         #expect(MacNet.bind(FlakyTailnet(), had: ["100.64.0.1", "fd7a:115c:a1e0::1"], listening: true).problem == nil)
     }
 
-    // MARK: At launch, a box owed a push
-
     @Test func atLaunchABoxOwedAPushIsDialledOnceAndLetGoWhenItTakesIt() throws {
         let rig = try Rig()
         defer { rig.finish() }
         let box = rig.box()
-        // No window, no link: the identity is read at the first look.
         rig.net.refresh()
         #expect(rig.net.device == rig.host.device && rig.reached == ["mybox"])
-        // Its link comes up and takes the push: the hold goes.
         let link = FakeBoxLink(box: box, rev: 2)
         rig.net.catchUp(link)
         let set = try #require(link.posted.first)
         #expect(set.merge == true && set.records.count == 1)
         rig.net.took(DevicesWire.Result(id: set.id, ok: true, rev: 3))
         #expect(rig.released == ["mybox"])
-        // Looks later (events) don't dial again.
         rig.net.refresh()
         rig.timers.advance(60)
         #expect(rig.reached == ["mybox"])
@@ -297,8 +271,6 @@ struct MacNetHealTests {
         #expect(rig.reached.isEmpty)
     }
 
-    /// No phone and no window: no port, but the identity is still read and an owed box dialled
-    /// (a phone removed while the box was away is a push it owes).
     @Test func atLaunchWithNoPortAnOwedBoxIsStillDialled() throws {
         let rig = try Rig(phone: false)
         defer { rig.finish() }

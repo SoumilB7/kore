@@ -3,10 +3,6 @@ import KoreCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Button
-
-/// The title row's Explorer button (look §2): two documents, at the leading end over the
-/// sidebar it opens. A point at its corner while files in this window have unsaved edits.
 struct ExplorerButton: View {
     let workspace: Workspace
     let size: CGFloat
@@ -40,9 +36,6 @@ struct ExplorerButton: View {
     }
 }
 
-// MARK: - Sidebar
-
-/// The folder's tree (look §3): a header with the folder's name and actions, then the rows.
 struct ExplorerSidebar: View {
     let workspace: Workspace
     let store: FilesStore
@@ -50,12 +43,9 @@ struct ExplorerSidebar: View {
     @FocusState private var focused: Bool
     @Environment(\.undoManager) private var undoManager
     @StateObject private var hovered = Local(false)
-    /// Type to find: what's been typed, cleared after a pause or by Esc.
     @StateObject private var typed = Local("")
-    /// The tree's visible height, for the empty area below the rows.
     @StateObject private var treeHeight = Local<CGFloat>(0)
     @StateObject private var typedAt = Held(Date.distantPast)
-    /// The tree's top visible row, for its sticky folders. Held, so a scroll redraws only them.
     @StateObject private var scrollTop = Held(Local(0))
 
     var body: some View {
@@ -67,7 +57,6 @@ struct ExplorerSidebar: View {
         .onChange(of: FileCarries.shared.revision) { store.carriesChanged() }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(floating ? Theme.surface : Theme.background)
-        // Floating, the rows sit on the panel: their hover and selection a step above it.
         .environment(\.listGround, floating ? .surface : .window)
         .onHover { hovered.value = $0 }
     }
@@ -81,7 +70,6 @@ struct ExplorerSidebar: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .tip(searching ? "Search in \(workspace.folder.lastPathComponent)" : workspace.folder.path)
-                // The folder's name clears the selection: New File then goes in the folder itself.
                 .contentShape(Rectangle())
                 .onTapGesture { if !searching { store.pickOnly(nil) } }
                 .storyID(StoryID.Explorer.title, press: { if !searching { store.pickOnly(nil) } })
@@ -99,7 +87,6 @@ struct ExplorerSidebar: View {
                 .opacity(hovered.value ? 1 : 0)
             } else {
                 Group {
-                    // Shown only while the pointer is over the explorer: pressed through their actions.
                     HeaderButton(symbol: "doc.badge.plus", help: "New File") { store.startNew(folder: false) }
                         .storyID(StoryID.Explorer.newfile, press: { store.startNew(folder: false) })
                     HeaderButton(symbol: "folder.badge.plus", help: "New Folder") { store.startNew(folder: true) }
@@ -111,11 +98,9 @@ struct ExplorerSidebar: View {
                 }
                 .opacity(hovered.value || focused ? 1 : 0)
             }
-            // Search: the fifth icon, shown always; it swaps the tree for the Search view.
             HeaderButton(symbol: "magnifyingglass", isOn: searching, help: searching ? "Explorer (⇧⌘E)" : "Search (⇧⌘F)") {
                 if searching { workspace.sidebar = .explorer } else { workspace.showSearch() }
             }
-            // One toggle: back to the files while searching, else to Search.
             .storyID(searching ? StoryID.Explorer.filesTab : StoryID.Explorer.searchTab)
         }
         .padding(.horizontal, Layout.Explorer.headerInset)
@@ -143,8 +128,6 @@ struct ExplorerSidebar: View {
         }
     }
 
-    /// The turns' changes are read here, apart from the rows: a click, which only moves the
-    /// selection, redraws the list and the rows it changed, without walking the chats again.
     private var tree: some View {
         let touches = workspace.turnTouches
         return ScrollViewReader { proxy in
@@ -171,7 +154,6 @@ struct ExplorerSidebar: View {
             .focusEffectDisabled()
             .onChange(of: focused, initial: true) { _, now in if StoryHost.installed { store.storyHasKeys = now } }
             .onKeyPress(phases: .down) { press in key(press, rows: store.rows) }
-            // The Edit menu's ⌘A ⌘C ⌘X ⌘V while the tree has the keys (VS Code's tree).
             .onCommand(#selector(NSResponder.selectAll(_:))) { if store.edit == nil { store.pickAll() } }
             .onCommand(#selector(NSText.copy(_:))) { TreeActions.copy(store.chosenTops, cut: false, store: store) }
             .onCommand(#selector(NSText.cut(_:))) { TreeActions.copy(store.chosenTops, cut: true, store: store) }
@@ -184,8 +166,6 @@ struct ExplorerSidebar: View {
             }
         }
     }
-
-    // MARK: Keys (VS Code's tree keys)
 
     private func key(_ press: KeyPress, rows: [FilesStore.Row]) -> KeyPress.Result {
         guard store.edit == nil else { return .ignored }
@@ -207,7 +187,6 @@ struct ExplorerSidebar: View {
         case .upArrow: select((index ?? rows.count) - 1)
         case .rightArrow:
             guard let index, rows[index].isFolder else { return .handled }
-            // A chain's next name first, as VS Code steps through compact folders.
             if let selection = store.selection, let next = rows[index].path(1, from: selection) {
                 store.selection = next
             } else if rows[index].isOpen { select(index + 1) } else { store.expand(rows[index].id) }
@@ -226,12 +205,10 @@ struct ExplorerSidebar: View {
             let row = rows[index]
             if row.isFolder { store.toggle(row.id) } else { workspace.openFile(URL(fileURLWithPath: row.id), preview: true) }
         case .return:
-            // VS Code: Return renames (a chain's chosen folder, not just its last).
             if index != nil, store.picked.isEmpty, let selection = store.selection { store.edit = .rename(selection) }
-        // ⌘⌫: the key sends U+007F, which SwiftUI's `.delete` (U+0008) doesn't match.
+        // Cmd-Backspace sends U+007F, which SwiftUI's .delete (U+0008) doesn't match.
         case _ where (press.key == .delete || press.key.character == "\u{7F}") && press.modifiers.contains(.command):
             if index != nil { TreeActions.trash(store.chosenTops, store: store, undo: undoManager) }
-        // Esc steps back: what's typed, then several chosen, then the selection itself (VS Code).
         case .escape where !typed.value.isEmpty:
             typed.value = ""
         case .escape:
@@ -242,8 +219,6 @@ struct ExplorerSidebar: View {
         return .handled
     }
 
-    /// Typing jumps to the next row whose name starts with what's typed (VS Code's type to
-    /// find, as Finder does it); a pause starts over.
     private func find(_ press: KeyPress, rows: [FilesStore.Row], from index: Int?) -> Bool {
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]), !press.characters.isEmpty,
             press.characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
@@ -252,7 +227,6 @@ struct ExplorerSidebar: View {
         let fresh = now.timeIntervalSince(typedAt.value) > 1
         typedAt.value = now
         let query = (fresh ? "" : typed.value) + press.characters
-        // Repeating the same letter steps through the names that start with it.
         let start = fresh || query.count == 1 ? (index ?? -1) + 1 : (index ?? 0)
         let order = Array(rows[start...]) + Array(rows[..<min(start, rows.count)])
         guard let match = order.first(where: { $0.kind == .node && $0.names.last?.lowercased().hasPrefix(query.lowercased()) == true })
@@ -269,7 +243,6 @@ struct ExplorerSidebar: View {
 struct HeaderButton: View {
     let symbol: String
     var isOn = false
-    /// Its glyph's colour while on (Boxes' switch).
     var tint: Color?
     let help: String
     let action: () -> Void
@@ -291,7 +264,6 @@ struct HeaderButton: View {
     }
 }
 
-/// Nothing for the first moments, then a spinner (look §3).
 struct DelayedSpinner: View {
     @StateObject private var shown = Local(false)
 
@@ -324,26 +296,15 @@ struct ExplorerState: View {
 }
 
 extension StoryID.Explorer {
-    /// The empty, lost or unreadable folder's one button (New File, Locate…, Try Again).
     package static let state = StoryID(.explorer, "state")
-    /// The empty part below the tree's rows.
     package static let below = StoryID(.explorer, "below")
-    /// A transfer's button on the explorer's bottom bar, by its word (Pause, Resume, Cancel, Keep
-    /// partial, Remove partial, Retry) and its row (the first unless said).
     package static func transfer(_ title: String, row: Int = 0) -> StoryID { StoryID(.explorer, "transfer", key: row == 0 ? title : "\(title)#\(row)") }
-    /// A failed transfer's ✕.
     package static let transferDismiss = StoryID(.explorer, "transfer.dismiss")
-    /// The explorer's bottom bar of transfers.
     package static let transferBar = StoryID(.explorer, "transfer.bar")
-    /// Several transfers folded into one line ("2 transfers · 38%").
     package static let transferSummary = StoryID(.explorer, "transfer.summary")
-    /// One transfer's row on it, by its place in the list.
     package static func transferRow(_ index: Int) -> StoryID { StoryID(.explorer, "transfer.row", key: String(index)) }
 }
 
-// MARK: - Sticky folders
-
-/// The Files tree's sticky folders, from its rows and top row.
 private struct FilesSticky: View {
     let store: FilesStore
     @ObservedObject var top: Local<Int>
@@ -358,10 +319,6 @@ private struct FilesSticky: View {
     }
 }
 
-/// VS Code's Sticky Scroll: while the top row sits in open folders whose rows have scrolled
-/// off, those folders' rows stay pinned at the top, over the tree, a hairline under the last.
-/// A click scrolls to that folder and selects it. Rows are a fixed height, so the top row is
-/// the scroll offset over the row height (`top`), and a scroll redraws only this.
 struct StickyFolderRows: View {
     struct Item: Identifiable, Equatable {
         let id: String
@@ -374,19 +331,16 @@ struct StickyFolderRows: View {
     let relative: (String) -> String
     let jump: (String) -> Void
 
-    /// The top visible row's index.
     static func top(_ geometry: ScrollGeometry) -> Int {
         max(0, Int((geometry.contentOffset.y + geometry.contentInsets.top) / Size.Tree.row))
     }
 
-    /// Scrolls `id`'s row to just under the folders that will stay pinned over it, then `select`.
     @MainActor static func jump<R: TreeRowShape>(
         to id: String, rows: [R], height: CGFloat, proxy: ScrollViewProxy, select: () -> Void
     ) {
         guard let row = rows.first(where: { $0.id == id }) else { return }
         select()
         let above = CGFloat(min(row.depth, FilesStore.stickyLimit)) * Size.Tree.row
-        // A unit anchor lines the row's point up with the view's: y = above / (height - row).
         let y = height > Size.Tree.row ? min(above / (height - Size.Tree.row), 1) : 0
         var instant = Transaction()
         instant.disablesAnimations = true
@@ -441,17 +395,12 @@ private struct StickyFolderRow: View {
     }
 }
 
-// MARK: - Rows
-
-/// The rows and the space under them. Each row gets only what it shows, worked out here, so
-/// a click redraws the rows whose look it changed and no others.
 private struct TreeList: View, Equatable {
     let store: FilesStore
     let workspace: Workspace
     let touches: [String: Workspace.Touch]
     let focused: Bool
     let typed: String
-    /// The tree's visible height, for the empty area below the rows.
     let height: CGFloat
     let proxy: ScrollViewProxy
     let undo: UndoManager?
@@ -468,7 +417,6 @@ private struct TreeList: View, Equatable {
         let active = activeGuide(rows)
         let touchedFolders = Workspace.folders(of: touches)
         let marked = store.markedFolder
-        // A drag over a chain's upper name fills that name, not the rows under it.
         let target = store.dropTarget
         let dropSegment = target.flatMap { target in store.row(showing: target).flatMap { $0.id == target ? nil : target } }
         let drop = dropSegment == nil ? target : nil
@@ -491,7 +439,6 @@ private struct TreeList: View, Equatable {
                     drop: drop.map { row.id == $0 ? .target : row.id.hasPrefix($0 + "/") ? .inside : .none } ?? .none,
                     carrying: carrying ? FileCarries.shared.progress(of: .mac(row.id)) : nil,
                     dropSegment: dropSegment.flatMap { row.shows($0) ? $0 : nil },
-                    // Focus with nothing selected marks where the keys start (look §3).
                     outlined: focused && selection == nil && row.id == rows.first?.id,
                     focus: focus
                 )
@@ -499,7 +446,6 @@ private struct TreeList: View, Equatable {
                 .id(row.id)
             }
         }
-        // The drop's badge at the pointer, over the row (or the space) it's on.
         .overlay(alignment: .topLeading) {
             if let badge = store.dropping.badge {
                 let index = badge.row.flatMap { store.index(showing: $0) } ?? rows.count
@@ -507,21 +453,18 @@ private struct TreeList: View, Equatable {
             }
         }
         .animation(Motion.fade, value: store.dropping.badge?.text)
-        // One right-click target for every row, the row's own menu by where it lands.
         .koreRowsMenu("explorer") { [store, workspace, undo] point in
             let rows = store.rows
             let i = Int((point.local.y / Size.Tree.row).rounded(.down))
             guard point.local.y >= 0, rows.indices.contains(i) else { return nil }
             let row = rows[i]
             return {
-                // A right-click outside the choice chooses just that row, as VS Code does.
                 if !store.isChosen(row) { store.pickOnly(row.id) }
                 return TreeMenu(path: row.id, isFolder: row.isFolder, store: store, workspace: workspace, undo: undo).items
             }
         }
         .padding(.bottom, Space.md)
         .onAppear {
-            // Under a drag, a row at an edge brings its neighbour into view: the tree scrolls.
             store.dropping.nudge = { [store] path in
                 let rows = store.rows
                 guard let i = store.index(showing: path) else { return }
@@ -534,15 +477,11 @@ private struct TreeList: View, Equatable {
         .onChange(of: selection) { _, selection in
             let pointed = store.pointed
             store.pointed = nil
-            // A clicked row is in view already. The keys' and a reveal's row scrolls into view
-            // at once, without a slide.
             guard let selection, selection != pointed else { return }
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) { proxy.scrollTo(store.row(showing: selection)?.id ?? selection) }
         }
-        // The empty part below the rows: a click there puts the keyboard in the tree and clears
-        // the selection, as in VS Code.
         Button {
             focus()
             store.pickOnly(nil)
@@ -555,12 +494,10 @@ private struct TreeList: View, Equatable {
         .focusable(false)
         .accessibilityHidden(true)
         .storyID(StoryID.Explorer.below)
-        // Dropped below the rows: into the folder itself.
         .onDrop(of: TreeDrop.types, delegate: TreeDrop(folder: store.root, store: store, workspace: workspace, undo: undo))
         }
     }
 
-    /// The selected row's parent folder, whose guide is brighter.
     private func activeGuide(_ rows: [FilesStore.Row]) -> (path: String, depth: Int)? {
         guard let selection = store.selection, let row = store.row(showing: selection) else { return nil }
         let parent = row.isFolder && row.isOpen ? row.id : store.parent(of: row.id)
@@ -569,7 +506,6 @@ private struct TreeList: View, Equatable {
     }
 }
 
-/// The tree's horizontal metrics, read once on the main actor for a shape that draws off it.
 struct TreeMetrics: Equatable {
     var inset: CGFloat = 0, leading: CGFloat = 0, indent: CGFloat = 0, chevronBox: CGFloat = 0
     @MainActor init() {
@@ -580,14 +516,10 @@ struct TreeMetrics: Equatable {
     }
 }
 
-/// 1pt lines at each ancestor's chevron centre, one path a colour.
 struct TreeGuides: Shape {
     let depth: Int
-    /// All the lines but this one.
     var except: Int?
-    /// This line alone.
     var only: Int?
-    /// The rows' metrics at the window's zoom, read where the guides are made.
     var tree: TreeMetrics
 
     func path(in rect: CGRect) -> Path {
@@ -600,35 +532,23 @@ struct TreeGuides: Shape {
     }
 }
 
-/// One row; drawn again only when what it shows changes (`==`).
 private struct TreeRow: View, Equatable {
     let row: FilesStore.Row
     let store: FilesStore
     let workspace: Workspace
-    /// The row, or one of its chain's folders, is chosen.
     let isSelected: Bool
-    /// A rename's field, or a new item's.
     let editing: Bool
     let state: GitStatus.State?
-    /// Chosen while the tree has the keys.
     let focused: Bool
     let activeGuide: Int?
-    /// Changed by the running or latest agent turn (look §8).
     let touch: Workspace.Touch?
     let folderTouched: Bool
-    /// Type to find's text, shown on the selected row's name.
     let typed: String
-    /// The folder whose name is underlined (`FilesStore.markedFolder`), when it's this row's.
     let marked: String?
-    /// Under a drag: the target folder's row, or a row inside it.
     let drop: DropFill
-    /// On its way here (a carry): how far.
     let carrying: Double?
-    /// The chain's upper folder a drag is over, when it's this row's: only its name fills.
     let dropSegment: String?
-    /// The tree has focus and nothing is selected: this first row gets the focus line.
     let outlined: Bool
-    /// A click puts the keyboard in the tree, as in VS Code.
     let focus: () -> Void
     @StateObject private var hovered = Local(false)
     @Environment(\.undoManager) private var undoManager
@@ -643,7 +563,6 @@ private struct TreeRow: View, Equatable {
             && a.outlined == b.outlined
     }
 
-    /// Where a drop on this row goes: into it if it's a folder, else beside it.
     private var dropFolder: String { row.isFolder ? row.id : (row.id as NSString).deletingLastPathComponent }
 
     var body: some View {
@@ -651,7 +570,6 @@ private struct TreeRow: View, Equatable {
         HStack(spacing: 0) {
             Spacer().frame(width: Size.Tree.leading + CGFloat(row.depth) * Size.Tree.indent)
             chevron
-            // Folders take the icon slot too: one name column at each depth.
             FileIconView(
                 name: editing ? "" : row.names[0], color: tint ?? (isSelected ? Theme.text : Theme.secondary),
                 isFolder: row.isFolder)
@@ -680,22 +598,15 @@ private struct TreeRow: View, Equatable {
         .contentShape(Rectangle())
         .onHover { hovered.value = $0 }
         .onTapGesture { click() }
-        // A tap gesture, not a button: one element to VoiceOver and Full Keyboard Access, a click's
-        // action its own.
         .accessibilityElement(children: editing ? .contain : .combine)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { click(count: 1, flags: []) }
-        // Pressed through its action.
         .storyID(StoryID.Explorer.row(store.relative(row.id)), press: click)
-        // The pointer's stand-in: no synthetic event reaches `.onHover`.
         .storyAction(StoryID.Explorer.row(store.relative(row.id)).part(.hover)) { hovered.value = true }
-        // As a file URL: it drops into another folder here, or into Finder.
         .onDrag {
-            // A chosen row carries the whole choice; the others only themselves.
             TreeDrag.paths = store.isChosen(row) && !store.picked.isEmpty ? store.chosenTops : [row.id]
             return NSItemProvider(object: URL(fileURLWithPath: row.id) as NSURL)
         }
-        // A press that moved a few points starts a drag; dropped back on this row, it's the click.
         .onDrop(
             of: TreeDrop.types,
             delegate: TreeDrop(
@@ -728,8 +639,6 @@ private struct TreeRow: View, Equatable {
         .frame(width: Size.Tree.chevronBox, height: Size.Tree.chevronBox)
     }
 
-    /// The name; a chain's names each select their own folder, as VS Code's compact folders do,
-    /// take a drop into it and show its path, and the chosen one is underlined.
     @ViewBuilder private func name(state: GitStatus.State?) -> some View {
         let tint = state.map(Theme.Git.color)
         if row.names.count == 1 {
@@ -746,7 +655,6 @@ private struct TreeRow: View, Equatable {
                         .pointerStyle(.link)
                         .popupAwareHelp(store.relative(path))
                     if i == paths.count - 1 {
-                        // The last name is the row's: its clicks, menu and drops are the row's.
                         text.storyID(StoryID.Explorer.segment(store.relative(path)), press: click)
                     } else {
                         text
@@ -781,7 +689,6 @@ private struct TreeRow: View, Equatable {
 
     @ViewBuilder private func trailing(_ state: GitStatus.State?) -> some View {
         if let touch {
-            // The turn's counts take the git letter's place.
             HStack(spacing: Space.xs) {
                 if touch.writing { BlinkingDot(size: Size.Tree.point) }
                 if let index = touch.agentIndex {
@@ -808,7 +715,6 @@ private struct TreeRow: View, Equatable {
         }
     }
 
-    /// 1pt lines at each ancestor's chevron centre.
     @ViewBuilder private var guides: some View {
         if row.depth > 0 {
             ZStack {
@@ -819,14 +725,10 @@ private struct TreeRow: View, Equatable {
         }
     }
 
-    /// One click selects (a folder opens or closes; a file opens in the preview tab); the
-    /// second click of a double click keeps the file's tab and puts the caret in it. The count
-    /// comes from the event, as AppKit sends both clicks.
     private func click() {
         click(count: NSApp.mouseClickCount, flags: NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? [])
     }
 
-    /// A chain's upper folder: selected (underlined), the row left open as it is.
     private func pick(_ path: String) {
         guard !editing else { return }
         focus()
@@ -838,12 +740,10 @@ private struct TreeRow: View, Equatable {
         guard !editing else { return }
         focus()
         store.pointed = row.id
-        // ⌘ adds or drops this row, ⇧ takes the rows from the anchor (VS Code's tree).
         if flags.contains(.command) { return store.pickToggle(row.id) }
         if flags.contains(.shift) { return store.pickRange(to: row.id) }
         store.pickOnly(row.id)
         if row.isFolder {
-            // Every click opens or closes it, the quick second and third of a run too.
             store.toggle(row.id)
         } else if count >= 2 {
             workspace.openFile(URL(fileURLWithPath: row.id), preview: false)
@@ -854,7 +754,6 @@ private struct TreeRow: View, Equatable {
     }
 }
 
-/// The name field for a new file or folder, or a rename (look §3).
 private struct InlineNameField: View {
     let row: FilesStore.Row
     let store: FilesStore
@@ -863,7 +762,6 @@ private struct InlineNameField: View {
     @StateObject private var done = Held(false)
     @FocusState private var focused: Bool
 
-    /// The name being renamed, as it was: none for a new file or folder.
     private var renamed: String {
         if case .rename(let path) = store.edit { (path as NSString).lastPathComponent } else { "" }
     }
@@ -955,7 +853,6 @@ private struct InlineNameField: View {
             store.selection = path
             if newFile {
                 workspace.openFile(URL(fileURLWithPath: path))
-                // An empty new file is for writing: its text, not a renderer's view (a .md's preview).
                 workspace.activeFile?.showsRaw = true
                 workspace.activeFile?.editor.focus()
             }
@@ -964,7 +861,6 @@ private struct InlineNameField: View {
         }
     }
 
-    /// ⌘Z for a rename (back to the old name) or a new item (to the Trash).
     private func recordUndo(_ edit: FilesStore.Edit, made path: String) {
         let (store, workspace, undo) = (store, workspace, undoManager)
         switch edit {
@@ -1010,8 +906,6 @@ private struct InlineNameField: View {
     }
 }
 
-// MARK: - Actions
-
 @MainActor private struct TreeMenu {
     let path: String
     let isFolder: Bool
@@ -1021,7 +915,6 @@ private struct InlineNameField: View {
 
     var items: [OptionItem] {
         let chosen = store.chosenTops
-        // Several chosen: only what applies to all of them.
         if chosen.count > 1 {
             return [
                 OptionItem("Reveal in Finder") { StoryHost.reveal(chosen.map { URL(fileURLWithPath: $0) }) },
@@ -1039,7 +932,6 @@ private struct InlineNameField: View {
             OptionItem("New File…") { store.pickOnly(path); store.startNew(folder: false) },
             OptionItem("New Folder…") { store.pickOnly(path); store.startNew(folder: true) }, .rule,
         ]
-        // The chat that last edited in it, atop (`LastWork`).
         if isFolder { items = LastWork.shared.macRow(path, workspace: workspace) { [self] in self.items } + items }
         if !isFolder {
             items += [OptionItem("Open") { workspace.openFile(URL(fileURLWithPath: path)) },
@@ -1072,12 +964,9 @@ private struct InlineNameField: View {
     }
 }
 
-/// The rows a drag from the tree carries: SwiftUI's drag holds one file, so the rest of a
-/// chosen set waits here for the drop that takes it.
 @MainActor enum TreeDrag {
     static var paths: [String] = []
 
-    /// The dropped files, widened to the whole chosen set when the drag started on one of them.
     static func expand(_ urls: [URL]) -> [URL] {
         guard urls.count == 1, paths.count > 1, paths.map(realPath).contains(realPath(urls[0].path)) else { return urls }
         defer { paths = [] }
@@ -1087,7 +976,6 @@ private struct InlineNameField: View {
 
 @MainActor
 enum TreeActions {
-    /// The pasteboard: a storyline host's own, so a run never touches the user's.
     static var board: NSPasteboard { DraftClipboard.pasteboard }
 
     static func copy(_ text: String) {
@@ -1095,9 +983,6 @@ enum TreeActions {
         board.setString(text, forType: .string)
     }
 
-    // MARK: Trash
-
-    /// One question for all of `paths`, then the Trash; one undo brings them all back.
     static func trash(_ paths: [String], store: FilesStore, undo: UndoManager?) {
         guard !paths.isEmpty else { return }
         let window = NSApp.keyWindow
@@ -1110,14 +995,12 @@ enum TreeActions {
         }
     }
 
-    /// "Are you sure you want to delete “a.txt”?" (one), or the count (several).
     static func trashQuestion(_ paths: [String]) -> String {
         paths.count == 1
             ? "Are you sure you want to delete “\((paths[0] as NSString).lastPathComponent)”?"
             : "Are you sure you want to delete the following \(paths.count) items?"
     }
 
-    /// Several: the first ten names, a line each; then where they can come back from.
     static func trashDetail(_ paths: [String], from place: String) -> String {
         (paths.count == 1 ? "" : paths.prefix(10).map { ($0 as NSString).lastPathComponent }.joined(separator: "\n") + "\n\n")
             + "You can restore \(paths.count == 1 ? "it" : "them") from \(place)."
@@ -1132,8 +1015,6 @@ enum TreeActions {
         }
     }
 
-    /// Registers an undo that runs `back`, whose redo runs `forward` (which registers the
-    /// next undo itself, as a redo makes new things).
     static func record(
         _ name: String, undo: UndoManager?, store: FilesStore,
         back: @escaping @MainActor () -> FilesStore.Failure?, forward: @escaping @MainActor () -> FilesStore.Failure?
@@ -1151,10 +1032,6 @@ enum TreeActions {
         undo.setActionName(name)
     }
 
-    // MARK: Cut, copy, paste, duplicate
-
-    /// ⌘C / ⌘X: the files on the pasteboard (Finder can paste them too) and on Kore's file
-    /// clipboard, for ⌘V in any explorer, in any window.
     static func copy(_ paths: [String], cut: Bool, store: FilesStore) {
         guard !paths.isEmpty else { return }
         FileClipboard.shared.put(paths.map { .mac($0) }, cut: cut)
@@ -1163,8 +1040,6 @@ enum TreeActions {
 
     static func canPaste(store: FilesStore) -> Bool { FileClipboard.shared.canPaste }
 
-    /// ⌘V into `folder`: files on this Mac moved after a cut (in any window), copied otherwise;
-    /// a taken name gets " copy". One undo. A box's files come by rsync (`FilePaste`).
     static func paste(into folder: String, store: FilesStore, workspace: Workspace, undo: UndoManager?) {
         guard let clip = FileClipboard.shared.current() else { return }
         let paths = clip.items.compactMap { if case .mac(let path) = $0 { path } else { nil } }
@@ -1178,7 +1053,6 @@ enum TreeActions {
         Task {
             let result = await store.transfer(paths, into: folder, copy: !clip.cut, collision: { _ in .keepBoth }, moved: workspace.renamed)
             if let failure = result.failure { show(failure) }
-            // A cut pastes once; a copy can paste again.
             if clip.cut, !result.done.isEmpty {
                 store.clipboard = nil
                 FileClipboard.shared.pasted()
@@ -1187,7 +1061,6 @@ enum TreeActions {
         }
     }
 
-    /// Duplicate: a copy beside each, named " copy". One undo.
     static func duplicate(_ paths: [String], store: FilesStore, workspace: Workspace, undo: UndoManager?) {
         Task {
             var done: [FilesStore.Transfer] = []
@@ -1201,14 +1074,10 @@ enum TreeActions {
         }
     }
 
-    /// From outside the folder (Finder, another app): a drop copies (⌘ moves).
     static func fromOutside(_ paths: [String], store: FilesStore) -> Bool {
         paths.contains { !$0.hasPrefix(store.root + "/") }
     }
 
-    // MARK: Find in Folder
-
-    /// Search, its files to include set to this folder.
     static func find(in folder: String, store: FilesStore, workspace: Workspace) {
         let search = workspace.searchStore()
         search.include = folder == store.root ? "" : "./" + store.relative(folder) + "/**"
@@ -1216,11 +1085,6 @@ enum TreeActions {
         workspace.showSearch()
     }
 
-    // MARK: Dropping
-
-    /// Moves (or with ⌥, or from outside the folder, copies) `sources` into `folder`, as VS
-    /// Code does: a drop of several asks first, a taken name asks Replace / Keep Both / Cancel,
-    /// open tabs follow, and it's one undo.
     static func drop(
         _ sources: [String], into folder: String, copy: Bool, store: FilesStore, workspace: Workspace, undo: UndoManager?,
         answer: FilesStore.Collision? = nil
@@ -1288,9 +1152,6 @@ enum TreeActions {
     }
 }
 
-// MARK: - Resizing
-
-/// The divider between the sidebar and the content: drag to resize, double-click for 260.
 struct ExplorerSash: View {
     @Binding var width: CGFloat
     let dragging: (Bool) -> Void
@@ -1301,28 +1162,18 @@ struct ExplorerSash: View {
     }
 }
 
-/// How a row fills under a drag: the target folder's own row, or a row inside it.
 enum DropFill: Equatable { case none, target, inside }
 
-/// A row (or the space under the rows) as a drop target: its folder's row fills, its open rows
-/// softly, a badge at the pointer says what a drop does, and the drop moves or copies into it
-/// (`DropRules`): Kore's rows on this Mac move (⌥ copies), Finder's files and a box's rows copy
-/// (⌘ moves).
 private struct TreeDrop: DropDelegate {
-    /// Files (this Mac's, Finder's), and a box tree's rows (their paths as text).
     static let types: [UTType] = [.fileURL, .plainText]
     let folder: String
     let store: FilesStore
     let workspace: Workspace
     let undo: UndoManager?
-    /// The row it's on (a chain's folder for its name), and its click: a drag from the row
-    /// dropped back on it is a click whose press moved a few points (AppKit started a drag, and
-    /// the tap was lost). Nil: the space under the rows.
     var row: String?
     var isFolder = true
     var click: (@MainActor () -> Void)?
 
-    /// The drag started on this row alone: nothing fills, as it can't go anywhere.
     private var fromHere: Bool { row != nil && TreeDrag.paths == [row] }
 
     private func act(_ sources: DragSources) -> DropAct {
@@ -1336,7 +1187,6 @@ private struct TreeDrop: DropDelegate {
     func dropExited(info: DropInfo) { store.dropping.out(row: row) }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        // Back on the row it started from: no fill, and the drop is the click.
         if fromHere { return DropProposal(operation: DropRules.proposal(.move)) }
         return DropProposal(operation: DropRules.proposal(update(info)))
     }
@@ -1359,7 +1209,6 @@ private struct TreeDrop: DropDelegate {
         let providers = info.itemProviders(for: [.fileURL])
         let (folder, store, workspace, undo, row, click) = (folder, store, workspace, undo, row, click)
         if providers.isEmpty {
-            // Rows from a box's tree: copied here (⌘ moves), by rsync.
             let texts = info.itemProviders(for: [.plainText])
             Task { @MainActor in
                 guard let places = await BoxDrag.places(texts) else { return }
@@ -1393,14 +1242,9 @@ private struct TreeDrop: DropDelegate {
     }
 }
 
-// MARK: - Storylines
-
 extension Workspace {
-    /// The tree's chosen rows, relative to the folder, in the tree's order.
     package var storyTreeChosen: [String] { files.map { store in store.chosen.map(store.relative) } ?? [] }
 
-    /// Where `title` sits in the tree's menu for the row at `relativePath` (rules counted), as
-    /// a right-click there would show it now.
     package func storyTreeMenuIndex(_ relativePath: String, _ title: String) -> Int? {
         guard let store = files else { return nil }
         let path = realPath(folder.appendingPathComponent(relativePath).path)
@@ -1408,8 +1252,6 @@ extension Workspace {
         return TreeMenu(path: path, isFolder: isFolder, store: store, workspace: self, undo: store.undo).items.firstIndex { $0.title == title }
     }
 
-    /// Drops the chosen rows on the folder at `relativePath`, as a drag that starts on one of
-    /// them does (SwiftUI's drag isn't driven by synthetic events).
     package func storyTreeDragChosen(into relativePath: String) {
         guard let store = files, let first = store.chosenTops.first else { return }
         TreeDrag.paths = store.chosenTops
@@ -1418,7 +1260,6 @@ extension Workspace {
         TreeActions.drop(sources, into: target, copy: false, store: store, workspace: self, undo: store.undo)
     }
 
-    /// Drops files from outside the folder (as from Finder) on the folder at `relativePath`.
     package func storyTreeDropFromOutside(_ paths: [String], into relativePath: String) {
         guard let store = files else { return }
         let target = relativePath.isEmpty ? store.root : realPath(folder.appendingPathComponent(relativePath).path)
@@ -1426,13 +1267,10 @@ extension Workspace {
         TreeActions.drop(sources, into: target, copy: TreeActions.fromOutside(sources, store: store), store: store, workspace: self, undo: store.undo)
     }
 
-    /// ⌘Z and ⇧⌘Z on the window's undo manager.
     package func storyUndo() { files?.undo?.undo() }
     package func storyRedo() { files?.undo?.redo() }
 
-    /// Search's files to include.
     package var storySearchInclude: String? { search?.include }
 
-    /// The active terminal's starting folder.
     package var storyTerminalFolder: String? { terminals.active?.shell?.folder.path }
 }

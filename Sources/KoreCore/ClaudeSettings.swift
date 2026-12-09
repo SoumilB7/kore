@@ -1,11 +1,6 @@
 import Foundation
 
-/// What Kore writes into Claude Code's user settings (`settings.json` in `CLAUDE_CONFIG_DIR`, else
-/// `~/.claude`): a cloud platform's `env` keys, the same ones Claude's own `/login` wizard writes,
-/// and an `apiKeyHelper` that prints Kore's key file (`cat` of its path). Every change keeps the file's other
-/// keys as they were; the platforms' keys are the only ones it adds or removes.
 package enum ClaudeSettings {
-    /// The user settings file the CLI reads.
     package static func userFile(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let dir = environment["CLAUDE_CONFIG_DIR"], !dir.isEmpty {
             return URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent("settings.json")
@@ -13,32 +8,22 @@ package enum ClaudeSettings {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
     }
 
-    /// The machine's managed settings, which outrank every other file.
     package static let managedFile = URL(fileURLWithPath: "/Library/Application Support/ClaudeCode/managed-settings.json")
 
-    /// The file Kore keeps a Claude API key in (0600, in its 0700 `secrets` folder, per defaults
-    /// domain like the rest of Kore's support folder).
     package static var keyFile: URL { keyFile(support: KoreFolders.support) }
 
     package static func keyFile(support: URL) -> URL {
         support.appendingPathComponent("secrets", isDirectory: true).appendingPathComponent("claude-api-key")
     }
 
-    /// The helper Claude runs for the key: `/bin/cat` of the file, its path single-quoted for the
-    /// shell Claude runs it in. Nothing of Kore's has to be installed or on PATH for it to work.
     package static var keyHelper: String { keyHelper(file: keyFile) }
 
     package static func keyHelper(file: URL) -> String { "/bin/cat " + shellQuoted(file.path) }
 
-    /// `'…'`, with each `'` in it as `'\''`.
     static func shellQuoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// The helper Kore set before 0.3.7, when the key was a Keychain item. Kore never runs or
-    /// reads it: a settings file naming it asks for the key again (`Saved.oldKey`).
     package static let oldKeyHelper = "security find-generic-password -s dev.kore.claude.api-key -w"
 
-    /// The `awsAuthRefresh` command the CLI would run: managed settings first, then the user's;
-    /// nil when neither sets one.
     package static func awsAuthRefresh(files: [URL]) -> String? {
         for file in files {
             guard let document = try? SettingsFile.read(file), let command = document.string("awsAuthRefresh") else { continue }
@@ -48,12 +33,9 @@ package enum ClaudeSettings {
         return nil
     }
 
-    // MARK: Platforms
-
     package enum Platform: String, CaseIterable, Sendable {
         case bedrock, vertex, foundry
 
-        /// What Claude's status calls it (`apiProvider`).
         package var provider: String { rawValue }
 
         package var name: String {
@@ -64,7 +46,6 @@ package enum ClaudeSettings {
             }
         }
 
-        /// The variable that turns it on.
         package var switchKey: String {
             switch self {
             case .bedrock: "CLAUDE_CODE_USE_BEDROCK"
@@ -73,7 +54,6 @@ package enum ClaudeSettings {
             }
         }
 
-        /// Every `env` key a save for it may write, and so every key its sign-out removes.
         package var keys: [String] {
             switch self {
             case .bedrock:
@@ -89,17 +69,14 @@ package enum ClaudeSettings {
         }
     }
 
-    /// How Bedrock gets its credentials.
     package enum BedrockCredentials: String, CaseIterable, Sendable {
         case profile, apiKey, accessKey, environment
     }
 
-    /// How Vertex gets its credentials.
     package enum VertexCredentials: String, CaseIterable, Sendable {
         case gcloud, keyFile, environment
     }
 
-    /// One platform form's values, as saved. Secrets are here only on their way to the file.
     package enum Setup: Equatable, Sendable {
         case bedrock(credentials: BedrockCredentials, region: String, profile: String?, apiKey: String?, accessKey: AccessKey?)
         case vertex(credentials: VertexCredentials, project: String, region: String, keyFile: String?)
@@ -113,7 +90,6 @@ package enum ClaudeSettings {
             }
         }
 
-        /// The `env` keys and values it writes.
         package var env: [(String, String)] {
             switch self {
             case .bedrock(let credentials, let region, let profile, let apiKey, let accessKey):
@@ -154,15 +130,10 @@ package enum ClaudeSettings {
         }
     }
 
-    /// Every platform key Kore may write, and any other `CLAUDE_CODE_USE_*`: a save clears them
-    /// all before writing its own, so exactly one platform is on.
     static func isPlatformKey(_ key: String) -> Bool {
         key.hasPrefix("CLAUDE_CODE_USE_") || Platform.allCases.contains { $0.keys.contains(key) }
     }
 
-    /// The document with `setup` saved: the other platforms' keys and every other
-    /// `CLAUDE_CODE_USE_*` gone, the same platform's keys for the credential not chosen gone, the
-    /// rest of the file kept.
     package static func saving(_ setup: Setup, in document: SettingsDocument) -> SettingsDocument {
         var document = document
         var env = document.object("env")
@@ -172,8 +143,6 @@ package enum ClaudeSettings {
         return document
     }
 
-    /// The document with `platform` signed out: its keys gone (and, for Bedrock, any default
-    /// model pinned to a Bedrock id, which first-party Claude can't run); nothing else touched.
     package static func removing(_ platform: Platform, from document: SettingsDocument) -> SettingsDocument {
         var document = document
         guard document.text("env") != nil else { return document }
@@ -188,17 +157,13 @@ package enum ClaudeSettings {
         return document
     }
 
-    /// A Bedrock model id or ARN ("us.anthropic.claude-…", "anthropic.claude-…", "arn:aws:bedrock:…").
     static func isBedrockModel(_ value: String) -> Bool {
         let value = value.lowercased()
         if value.hasPrefix("arn:aws:bedrock:") || value.hasPrefix("anthropic.") { return true }
-        // A cross-region prefix: "us.", "eu.", "apac.", "global." …
         guard let dot = value.firstIndex(of: "."), value[value.index(after: dot)...].hasPrefix("anthropic.") else { return false }
         return value[..<dot].allSatisfy(\.isLetter)
     }
 
-    /// The document with Kore's key on: its helper set, every platform's keys gone (a platform
-    /// would leave the key unused).
     package static func savingKey(in document: SettingsDocument) -> SettingsDocument {
         var document = document
         if document.text("env") != nil {
@@ -210,36 +175,26 @@ package enum ClaudeSettings {
         return document
     }
 
-    /// The document with Kore's key off: the helper gone only when it's Kore's own (today's, or
-    /// the Keychain one Kore set before 0.3.7).
     package static func removingKey(from document: SettingsDocument) -> SettingsDocument {
         var document = document
         if let helper = document.string("apiKeyHelper"), helper == keyHelper || helper == oldKeyHelper { document.remove("apiKeyHelper") }
         return document
     }
 
-    // MARK: Reading back
-
-    /// What a settings file says Kore set up there: the platform turned on in its `env`, or Kore's
-    /// key. nil when neither.
     package enum Saved: Equatable, Sendable {
         case platform(Platform, Summary)
         case key
-        /// The helper Kore set when the key was in the Keychain: the key is asked for again.
         case oldKey
     }
 
-    /// A saved platform's details, for the caption and to fill its form in again. No secret.
     package struct Summary: Equatable, Sendable {
         package var region: String?
         package var profile: String?
         package var project: String?
         package var keyFile: String?
         package var resource: String?
-        /// Bedrock's or Vertex's credentials, by their case name; "apiKey" for Foundry's key.
         package var credentials: String
 
-        /// "us-east-1 · profile dev", "my-gcp-project · us-east5 · key file", "my-resource · Azure sign-in".
         package func caption(_ platform: Platform) -> String {
             switch platform {
             case .bedrock:
@@ -259,7 +214,6 @@ package enum ClaudeSettings {
         }
     }
 
-    /// The platform `env` turns on, if it's one of Kore's; else Kore's key, if its helper is set.
     package static func saved(in document: SettingsDocument) -> Saved? {
         let env = document.object("env")
         for platform in Platform.allCases where isOn(env.string(platform.switchKey)) {
@@ -272,7 +226,6 @@ package enum ClaudeSettings {
         }
     }
 
-    /// The saved details of `platform` (whether or not it's on).
     package static func summary(_ platform: Platform, _ env: SettingsDocument) -> Summary {
         let has = { (key: String) in !(env.string(key) ?? "").isEmpty }
         switch platform {
@@ -290,16 +243,11 @@ package enum ClaudeSettings {
         }
     }
 
-    /// How the CLI reads a `CLAUDE_CODE_USE_*` value as on.
     static func isOn(_ value: String?) -> Bool {
         guard let value = value?.trimmingCharacters(in: .whitespaces).lowercased() else { return false }
         return ["1", "true", "yes", "on"].contains(value)
     }
 
-    // MARK: Form checks
-
-    /// A Foundry resource name as the CLI takes it: 2–64 letters, digits and hyphens, no hyphen at
-    /// either end. A pasted URL ("https://name.services.ai.azure.com/…") is cut to its name.
     package static func foundryResource(_ text: String) -> String? {
         var name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: name), let host = url.host(), url.scheme != nil {

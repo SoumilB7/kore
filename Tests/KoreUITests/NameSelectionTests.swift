@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A rename field's chosen part (the owner, 2026-12-04): a file's name without its extension, as
-/// Finder does; a folder's, a dotfile's and any other name whole.
 @Suite("rename chooses the name")
 struct NameSelectionTests {
     static func chosen(_ name: String, stem: Bool) -> String {

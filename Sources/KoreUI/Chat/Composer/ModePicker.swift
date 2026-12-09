@@ -2,11 +2,6 @@ import AppKit
 import src
 import SwiftUI
 
-/// The mode pill's popup (model-picker.html, "The mode pill"): over the composer's trailing
-/// edge, as wide as its rows. One 28pt row per mode the model offers, its icon in its rung's
-/// tint, the current one with an accent ✓; Codex's Plan is a switch under a rule, and "Allow
-/// commands in Plan" one after it. A click picks and closes (the switches stay); ↑↓ move, Return
-/// picks and closes. ⇧Tab still cycles without it.
 struct ModePicker: View {
     let chat: Chat
     let state: PickerState
@@ -29,7 +24,6 @@ struct ModePicker: View {
                     .storyID(StoryID.Composer.modeRow(mode.id))
                     .tabStop(StoryID.Composer.modeRow(mode.id)) { pick(index) }
                 }
-                // A box's chat: the modes past Auto, dim, with where they're set.
                 ForEach(chat.controls.cappedModes, id: \.id) { mode in
                     ModeRow(mode: mode, current: false, lit: false, pick: {}, hover: { _ in })
                         .disabled(true)
@@ -53,13 +47,11 @@ struct ModePicker: View {
 
     private var count: Int { modes.count + (chat.provider.planToggle == nil ? 0 : 1) }
 
-    /// The pointer moves the one highlight, unless it rests where the keys moved it from.
     private func hover(_ spot: PickerSpot, _ inside: Bool) {
         guard PointerGate.moved else { return }
         if inside { state.lit = spot } else { state.leave(spot) }
     }
 
-    /// A mode row picks it and closes; Codex's Plan row flips its switch.
     private func pick(_ index: Int) {
         if modes.indices.contains(index) {
             if modes[index].id != chat.controls.mode { chat.setMode(modes[index].id) }
@@ -74,12 +66,10 @@ struct ModePicker: View {
         let at: Int = if case .row(let row) = state.lit { row } else { modes.firstIndex { $0.id == chat.controls.mode } ?? 0 }
         switch event.keyCode {
         case 125, 126:
-            // From the current mode, as the model picker's arrows start from the current model.
             PointerGate.keyed()
             state.lit = .row(min(max(at + (event.keyCode == 125 ? 1 : -1), 0), count - 1))
             return true
         case 36, 76:
-            // Nothing lit: Return is the Tab ring's, or closes it.
             guard case .row(let row) = state.lit else { return false }
             pick(row)
             state.close()
@@ -90,7 +80,6 @@ struct ModePicker: View {
     }
 }
 
-/// A mode: its icon in its tint, the label, the accent ✓ on the current one.
 private struct ModeRow: View {
     let mode: ModeOption
     let current: Bool
@@ -123,7 +112,6 @@ private struct ModeRow: View {
     }
 }
 
-/// Codex's Plan, apart from the presets: a switch.
 private struct PlanRow: View {
     let mode: ModeOption
     let on: Bool

@@ -3,8 +3,6 @@ import Foundation
 import LinkProtocol
 import src
 
-/// A box chat's state as the link sends it: its meta, its cards, the facts the policy checks.
-/// Plans go as text (`body`), never as a render tree: the client renders.
 @MainActor
 enum HostMeta {
     static let bodyCap = 4 * 1024
@@ -12,7 +10,6 @@ enum HostMeta {
 
     static func level(_ mode: ModeOption) -> ModeLevel { ModeLevel(rawValue: mode.level) ?? .danger }
 
-    /// `calls`: the calls a full grant may make (1.5).
     static func providers(calls: Bool = false, installed: [String: Bool] = [:]) -> [ProviderInfo] {
         Registry.all.map { p in
             var info = ProviderInfo(
@@ -27,7 +24,6 @@ enum HostMeta {
 
     static func modeID(_ hc: HostChat) -> String { hc.chat?.controls.mode ?? hc.record.mode ?? hc.provider.modes[0].id }
 
-    /// Codex's Plan switch: the live chat's, else as kept for its next start.
     static func planOn(_ hc: HostChat) -> Bool { hc.provider.planToggle != nil && (hc.chat?.controls.planMode ?? hc.record.planMode ?? false) }
 
     static func facts(_ hc: HostChat, raise: Bool = false) -> LinkPolicy.ChatFacts {
@@ -52,24 +48,17 @@ enum HostMeta {
             planToggle: provider.planToggle != nil)
     }
 
-    /// The composer's controls (sent with full control): the live chat's, else as it last had
-    /// them, else the model and effort it will start on.
     static func controls(_ hc: HostChat) -> LinkProtocol.ChatControls {
         var made = kept(hc)
-        // 1.9: the draft's count (the draft itself is read when it moves) and the chat's own
-        // auto-compact point, kept with it.
         made.draftRev = hc.record.draftRev
-        // The text too, for a phone (it can't `call`); a box's draft changes only on `setDraft`.
         let draft = hc.record.draft ?? ""
         made.draft = draft.utf8.count <= LinkPolicy.maxText ? draft : nil
         made.draftFiles = hc.record.draftFiles
         if hc.chat == nil, let point = hc.record.autoCompact { made.autoCompactAt = point == 0 ? nil : point }
-        // Fast and Plan's allow switch as its next start takes them (a copy's, a move's or a fork's).
         if hc.chat == nil {
             if let fast = hc.record.fast { made.fast = fast }
             if let allow = hc.record.planAllow { made.planAllow = allow }
         }
-        // 1.14: a Claude chat's account, so a client shows that login's usage.
         made.login = hc.record.provider == "claude" ? hc.record.account ?? LinkAccount.main : nil
         return made
     }
@@ -82,14 +71,11 @@ enum HostMeta {
                 modelId: hc.record.modelId, effort: hc.record.effort, fast: nil, fastOffered: false, planAllow: false, contextPct: nil,
                 autoCompactAt: nil, compacting: false, remote: .off)
         kept.compacting = false
-        // What a client set while the CLI slept, for its next start.
         if let fast = hc.record.fast { kept.fast = fast }
         kept.planAllow = hc.record.planAllow ?? false
         return kept
     }
 
-    /// A live chat's controls, in the shape the Mac's link sends them (§11), plus the context's
-    /// tokens and window.
     static func controls(of chat: Chat) -> LinkProtocol.ChatControls {
         let c = chat.controls
         let usage = chat.context.usage
@@ -103,7 +89,6 @@ enum HostMeta {
             compacting: chat.context.compacting, remote: remote, contextUsed: usage?.used, contextWindow: window)
     }
 
-    /// A CLI's models as `clis[]` carries them.
     static func cli(_ provider: String, _ models: [ModelOption]) -> CLIState {
         CLIState(
             provider: provider,
@@ -111,7 +96,6 @@ enum HostMeta {
             effortScale: EffortScale.levels(models))
     }
 
-    /// `raise`: the grant may raise the mode (a full grant), so every mode is allowed.
     static func meta(_ hc: HostChat, raise: Bool = false) -> ChatMeta {
         let facts = facts(hc, raise: raise)
         let allowed = LinkPolicy.allowedModes(facts, control: raise ? .full : .standard)
@@ -131,30 +115,21 @@ enum HostMeta {
             model: chat?.controls.currentModel?.name ?? hc.record.modelId, queued: chat?.queuedCount ?? 0, running: chat?.isBusy ?? false,
             cards: cards(hc, raise: raise), can: .init(send: !(chat?.accountRestartPending ?? false), stop: chat?.isWorking ?? false, close: true),
             commands: Array(commands))
-        // 1.10: a replica says where it lives; a chat that has moved before (gen > 0) says its gen,
-        // so a client can release it at the right one; a chat being moved, that it is.
         if var owner = hc.record.owner, hc.isReplica || owner.gen > 0 {
             if hc.isReplica { owner.followed = hc.followedByOthers }
             made.owner = owner
         }
         if hc.isFrozen { made.moving = true }
-        // 1.13: live sub-agents and running background commands, as the Mac counts them.
         if let chat { made.background = .of(agents: chat.transcriptView.runningAgents.count, commands: chat.commands.stoppable.count) }
-        // Recency for a phone's list: kept with the record, else when the chat was made.
         made.lastAt = hc.record.lastAt ?? Int64(hc.record.created) * 1000
         made.last = hc.record.last
         made.sessionId = chat?.sessionId ?? hc.record.session
         if let chat, chat.arsenalReportsHeld { made.reportsHeld = chat.pendingReports.count }
-        // A slot the box owns (from the switch, F12): a dot only, to every viewer (D9).
         if hc.record.reminderGen != nil { made.reminder = hc.record.reminder }
         if !hc.ownedHere { made.can.send = false }
-        // The composer's controls and Arsenal tier go to every client: an ask grant (a phone)
-        // changes model, effort, draft and tier too (raises signed); `raise` widens modes and cards.
         made.controls = controls(hc)
-        // 1.9: the tier the driving client last said (1.6), or a client set (`chat.setArsenal`).
         made.arsenal = hc.arsenal ?? "off"
         made.arsenalRev = hc.record.arsenalRev ?? 0
-        // A lower not saved yet (M3): why it can't be raised, where the tier shows.
         if hc.lowerHeld != nil { made.arsenalUnavailable = HostChat.heldLine }
         made.opener = hc.record.opener
         made.openerGen = hc.openerGen
@@ -170,7 +145,6 @@ enum HostMeta {
         return .permission
     }
 
-    /// The "Implement this plan?" card's answers, in the Mac card's words.
     static let implementActions: [CardAction] = [
         .init(id: .implement, label: CardLabels.Implement.implement, style: .primary), .init(id: .stay, label: CardLabels.Implement.stay, style: .neutral),
     ]
@@ -187,7 +161,6 @@ enum HostMeta {
         return out
     }
 
-    /// A card's whole content: a plan's text, else its body. What `card.more` reads.
     static func fullContent(_ approval: Approval) -> String? { approval.plan ?? approval.body }
 
     static func card(_ approval: Approval, in chat: Chat, raise: Bool = false) -> LinkCard {
@@ -218,7 +191,6 @@ enum HostMeta {
             }
             actions = [.init(id: .submitAnswers, label: CardLabels.Question.submit, style: .primary), .init(id: .deny, label: CardLabels.Question.skip, style: .neutral)]
         case .permission, .planReady:
-            // As the Mac's (`LinkSnapshot`): Auto's asks run once, its refusals take OK only.
             actions = LinkProjection.permissionActions(approval)
         }
         let digest = LinkCardDigest(

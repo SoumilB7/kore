@@ -4,12 +4,9 @@ import Testing
 @testable import KoreCore
 @testable import src
 
-/// A login is read once it goes quiet: after its last turn ends and nothing of it runs for the
-/// settle; a request of it meanwhile puts the read off; never while one of the CLI's logins moves.
 @MainActor
 @Suite("Plan reads when a login goes quiet", .serialized)
 struct PlanQuietReadsTests {
-    /// Sleeps that end when the test says (each one in order), or throw once cancelled.
     final class Sleeps: @unchecked Sendable {
         private let lock = NSLock()
         private var waiting: [CheckedContinuation<Void, any Error>] = []
@@ -27,7 +24,6 @@ struct PlanQuietReadsTests {
             }
         }
 
-        /// Ends the oldest sleep still waiting.
         func end() {
             let go = lock.withLock { waiting.isEmpty ? nil : waiting.removeFirst() }
             go?.resume()
@@ -51,7 +47,6 @@ struct PlanQuietReadsTests {
         var read: [String] = []
         quiet.ended("claude", account: "a1") { read.append("first") }
         await settle()
-        // A second chat of the login ends too: only its read stands.
         quiet.ended("claude", account: "a1") { read.append("second") }
         await settle()
         #expect(quiet.waiting("claude", account: "a1"))
@@ -72,7 +67,6 @@ struct PlanQuietReadsTests {
         sleeps.end()
         await settle()
         #expect(read == 0)
-        // Another login's request doesn't: each login goes quiet on its own.
         quiet.ended("claude", account: "a1") { read += 1 }
         quiet.busy("claude", account: "b2")
         quiet.busy("codex", account: "a1")
@@ -100,7 +94,6 @@ struct PlanQuietReadsTests {
         sleeps.end()
         await settle()
         #expect(read == 1)
-        // As Kore has it: a login of the CLI moving holds every read of that CLI back.
         #expect(PlanQuietReads.shared.allowed("claude"))
         CLIProfiles.moving.value.insert("claude/main")
         defer { CLIProfiles.moving.value.remove("claude/main") }

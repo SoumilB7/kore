@@ -7,13 +7,9 @@ import Glibc
 import Musl
 #endif
 
-/// The running daemon's hold on `run.lock` in its runtime folder: one `kore-host run` per folder.
-/// The kernel lets go when the process ends, however it ends, so a crash leaves nothing stale;
-/// the file isn't inherited by the CLIs the daemon starts.
 package final class HostLock {
     private var fd: Int32
 
-    /// Takes it, or throws `held` when another daemon has it.
     package init(_ url: URL) throws {
         try HostPaths.privateFolder(url.deletingLastPathComponent())
         let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
@@ -35,7 +31,6 @@ package final class HostLock {
 
     deinit { release() }
 
-    /// Whether a daemon holds it now; asks without keeping it.
     package static func held(_ url: URL) -> Bool {
         let fd = open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return false }

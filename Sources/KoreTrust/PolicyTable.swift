@@ -1,8 +1,5 @@
 import Foundation
 
-/// Policy table v1 (phase 18 §1) as data: who may open which service, on which queue and path,
-/// with what ability, under which limits. A request no row lists is refused; `PolicyTableTests`
-/// walks every row and every combination outside them.
 package enum PolicyTable {
     package enum Service: String, Sendable, CaseIterable {
         case link, pipe
@@ -11,7 +8,6 @@ package enum PolicyTable {
         case raise
     }
 
-    /// Interactive and stream share the ctl connection; bulk is a pipe's own connection.
     package enum Queue: String, Sendable, CaseIterable {
         case interactive, stream, bulk
     }
@@ -20,14 +16,12 @@ package enum PolicyTable {
         case tailnet, ssh
     }
 
-    /// A limit as data; the layers that serve a service enforce it.
     package enum Limit: Hashable, Sendable {
         case ptys(Int)
         case backlogBytes(Int)
         case pipeArgv
         case concurrent(Int)
         case existingTimeouts
-        /// `count` per `seconds`, named after what it counts.
         case rate(String, count: Int, seconds: Int)
         case maxBytes(Int)
         case bytesPerHour(Int)
@@ -36,12 +30,9 @@ package enum PolicyTable {
         case onePerNonce
     }
 
-    /// What the request must carry beyond an ability.
     package enum Proof: Hashable, Sendable {
         case none
-        /// A ticket the Mac issued (`pipe.expect`).
         case macTicket
-        /// A `kore_raise` signature over the raise digest.
         case signature
     }
 
@@ -61,9 +52,7 @@ package enum PolicyTable {
         package var service: Service
         package var queues: Set<Queue>
         package var paths: Set<Path>
-        /// The least the caller's record must allow.
         package var needs: Ability
-        /// The most the session gets, whatever the record says.
         package var cap: Ability
         package var proof: Proof
         package var limits: [Limit]
@@ -79,7 +68,6 @@ package enum PolicyTable {
             limits: [.ptys(8), .backlogBytes(8 << 20)]),
         Row(pairs: [Pair(mac, box)], service: .pipe, queues: [.bulk], paths: [.tailnet, .ssh], needs: .run, cap: all, proof: .none,
             limits: [.pipeArgv, .concurrent(2)]),
-        // Rides the Mac→box session; the box asks the Mac's tools, under Arsenal's tiers.
         Row(pairs: [Pair(box, mac)], service: .agentCall, queues: [.interactive], paths: [.tailnet, .ssh], needs: .ask, cap: [.read, .ask],
             proof: .none, limits: [.existingTimeouts]),
         Row(pairs: [Pair(phone, mac), Pair(phone, box)], service: .link, queues: ctl, paths: [.tailnet], needs: .read, cap: [.read, .ask],
@@ -90,19 +78,14 @@ package enum PolicyTable {
             ]),
         Row(pairs: Set(NodeKind.allCases.map { Pair(phone, $0) }), service: .blobPut, queues: [.stream], paths: [.tailnet], needs: .ask,
             cap: [.read, .ask], proof: .none, limits: [.maxBytes(12 << 20), .bytesPerHour(blobBytesPerHour)]),
-        // Two of the owner's Macs, paired once by an Allow card: a login moved between them
-        // (`LinkLogins`), nothing else (the link answers only those).
         Row(pairs: [Pair(mac, mac)], service: .link, queues: [.interactive], paths: [.tailnet], needs: .run, cap: all, proof: .none,
             limits: [.concurrent(1)]),
-        // The Mac's ticket is the authority; neither box needs a record for the other.
         Row(pairs: [Pair(box, box)], service: .pipe, queues: [.bulk], paths: [.tailnet], needs: [], cap: [], proof: .macTicket,
             limits: [.ttlSeconds(60), .singleUse]),
         Row(pairs: everyPair.subtracting([Pair(mac, mac)]), service: .raise, queues: [.interactive], paths: [.tailnet], needs: .ask,
             cap: [.read, .ask], proof: .signature, limits: [.onePerNonce]),
     ]
 
-    /// The phone's blob bytes per hour (§1 names a cap without a number): 256 MiB until the
-    /// owner picks one.
     package static let blobBytesPerHour = 256 << 20
 
     package struct Request: Hashable, Sendable {
@@ -110,7 +93,6 @@ package enum PolicyTable {
         package var service: Service
         package var queue: Queue
         package var path: Path
-        /// The caller's record (empty when it has none, as for a ticketed box).
         package var abilities: Ability
         package var proof: Proof
 
@@ -125,7 +107,6 @@ package enum PolicyTable {
     }
 
     package enum Decision: Equatable, Sendable {
-        /// Allowed under `row`, with `granted` (the record's abilities within the row's cap).
         case allow(row: Row, granted: Ability)
         case unlisted
         case ability

@@ -4,7 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Compress, as Finder does it, on a temp folder.
 @MainActor
 @Suite("Files: compress", .serialized)
 final class FilesStoreCompressTests {

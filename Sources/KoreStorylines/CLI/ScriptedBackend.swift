@@ -5,10 +5,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// The scripted CLI (phase 12, package C): a `ChatBackend` that answers each call with its
-/// chat's `CLIScript`, the storylines' default CLI. Each event goes out on a main run-loop pass
-/// of its own, with no timers (unless the script sets a `rate`), so a storyline's waits see
-/// every event in order. Everything Kore asks of it is in `log`, for checks.
 @MainActor
 package final class ScriptedBackend: ChatBackend {
     package let events: AsyncStream<ChatEvent>
@@ -16,51 +12,33 @@ package final class ScriptedBackend: ChatBackend {
     package let provider: String
     package let options: BackendOptions
     private let script: CLIScript
-    /// Kept alive by its chats: a turn still playing outlives a reset.
     private let world: ScriptedWorld
 
-    /// Every call Kore made, in order.
     package private(set) var log: [Call] = []
-    /// A question card's answers, by approval id.
     package private(set) var answers: [String: [String: [String]]] = [:]
     package private(set) var sessionId: String?
-    /// Kore's file guard (a helper chat): `.bash` beats ask first for what deletes or replaces files.
     package private(set) lazy var guardFiles = options.guardFiles
 
-    /// Text deltas a second (`CLIScript.feed`); nil: one a run-loop pass.
     var rate: Double?
     private var started = false
-    /// A full reset used: the account reads as `afterReset` from then on.
     private var reset = false
     package private(set) var closed = false
     private var sends = 0
-    /// A rename before the fork was made: the name it's listed under once it is.
     private var forkTitle: String?
-    /// The turn being played, the last tool or text in it, and the tools still running.
     private var turn: TurnID?
     private var lastItem: String?
     private var openTools: [String] = []
     private var interrupted = false
-    /// A `compact()` is playing: a Stop ends it as it ends a turn.
     private var compacting = false
-    /// The process under the playing turn was ended (`relaunch`): what it would still say is lost.
     private var silenced = false
-    /// Sends made while a turn ran, not yet taken into one.
     private var queued: [(id: String, text: String)] = []
-    /// Calls no `.wait` has taken yet, and the wait that's blocked.
     private var pending: [Call] = []
     private var waiter: (call: Call, resume: CheckedContinuation<Call, Never>)?
-    /// Turns play one after another.
     private var playing: Task<Void, Never>?
-    /// What a resume or a fork of this session replays: every event, with streamed text whole.
     private var history: [ChatEvent] = []
-    /// Files the playing turn's edits changed, reported when it ends.
     private var turnFiles: [FileChange] = []
-    /// For a restore (`FileHistory`), as the real backends keep it: each file the turn edited as it
-    /// was before, and the message that started the turn.
     private var turnBefore: [String: Data?] = [:]
     private var turnMessage: String?
-    /// What each sub-agent said, for its card.
     private var agentEvents: [String: [ChatEvent]] = [:]
 
     init(provider: String, options: BackendOptions, script: CLIScript, world: ScriptedWorld) {
@@ -71,17 +49,11 @@ package final class ScriptedBackend: ChatBackend {
         (events, sink) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
     }
 
-    // MARK: - ChatBackend
-
     private var relaunched = false
-    /// The mode it's in.
     private lazy var mode = options.mode
-    /// A launch held by `holdLaunch`: a start meanwhile waits for it, as the real backends' do.
     private var launching: Task<Void, Never>?
     private var historyShown = false
-    /// Starts failed so far (`failedStarts`).
     private var startFailures = 0
-    /// Remote control is on: a start after a relaunch links it again, as the real CLIs' backends do.
     private var remoteOn = false
 
     package func start() async throws {
@@ -96,8 +68,6 @@ package final class ScriptedBackend: ChatBackend {
         if let launching { return await launching.value }
         guard !started else { return }
         world.launched(provider: provider, folder: options.folder, restricted: options.restricted?() ?? false)
-        // A resumed chat's history (a fork's: the original's, to its fork point) shows once,
-        // whether or not the CLI then comes up.
         if !historyShown {
             historyShown = true
             if let fork = options.fork {
@@ -115,12 +85,9 @@ package final class ScriptedBackend: ChatBackend {
             throw CLIExecutable.ExitedAtStart(name: provider, status: 1, output: script.startError)
         }
         started = true
-        // A fork also names the session it came from as `resume` (`Workspace.fork`): the fork wins.
         if let fork = options.fork {
-            // Claude's fork takes the id Kore gives it (`--session-id`); Codex names its thread.
             sessionId = (provider == "claude" ? fork.id : nil) ?? world.newSession(provider)
             if let title = options.forkTitle { sink.yield(.titleChanged(title)) }
-            // Codex makes the fork's thread, named, as it opens; Claude on its first message.
             if provider == "codex", let sessionId { world.list(sessionId, provider: provider, folder: options.folder, title: options.forkTitle ?? "") }
         } else if let resume = options.resume {
             sessionId = resume.id
@@ -150,8 +117,6 @@ package final class ScriptedBackend: ChatBackend {
             offer(.queued(text))
             return true
         }
-        // Queued while a turn ran, it got here as that turn ended: it starts the next turn, said
-        // so under its id (Claude's `startQueuedTurn`, Codex's turn/start with it as clientId).
         if let queued {
             log.append(.queued(text))
             let index = sends
@@ -172,7 +137,6 @@ package final class ScriptedBackend: ChatBackend {
         return true
     }
 
-    /// Ends the playing turn at its next beat, or at once when it's waiting.
     package func interrupt() async {
         log.append(.interrupt)
         guard turn != nil || compacting, !script.deaf else { return }
@@ -193,8 +157,6 @@ package final class ScriptedBackend: ChatBackend {
 
     package func setMode(_ id: String) async throws {
         log.append(.setMode(id))
-        // Every Claude launch can go into Full access in place, mid-turn too, unless Kore runs as
-        // root (`ClaudeBackend.setMode`).
         if provider == "claude", id == ClaudeModes.fullAccess, options.bypassRefusedAsRoot {
             throw ClaudeBackend.FullAccessRefused(description: ClaudeBackend.fullAccessAsRoot)
         }
@@ -212,7 +174,6 @@ package final class ScriptedBackend: ChatBackend {
 
     package func noteNextTurn(_ note: String) { log.append(.note(note)) }
 
-    /// As both CLIs answer: the setting took.
     package func setFastMode(_ on: Bool) async throws {
         log.append(.setFastMode(on))
         sink.yield(.fastModeChanged(FastModeReport(on: on, offered: nil)))
@@ -220,7 +181,6 @@ package final class ScriptedBackend: ChatBackend {
 
     package func rename(_ title: String) async throws {
         log.append(.rename(title))
-        // A fork not made yet takes the name when it's made (as `ClaudeBackend` does).
         forkTitle = title
         if let sessionId { world.retitle(sessionId, title) }
         sink.yield(.titleChanged(title))
@@ -235,7 +195,6 @@ package final class ScriptedBackend: ChatBackend {
         sink.yield(.agentFinished(id: id, .stopped, result: nil))
     }
 
-    /// As both CLIs answer: the command ends, stopped by Kore.
     package func stopCommand(_ id: String) async throws {
         log.append(.stopCommand(id))
         guard !script.deaf else { return }
@@ -261,8 +220,6 @@ package final class ScriptedBackend: ChatBackend {
         return .pending(ForkPoint(from: sessionId, at: String(index)))
     }
 
-    /// A message's place in the history (a user's or a peer's), as the real backends find it: by
-    /// its id, else by its text where only one message has it.
     private func message(_ id: String?, _ text: String) throws -> Int {
         func said(_ event: ChatEvent) -> (id: String?, text: String)? {
             switch event {
@@ -282,7 +239,6 @@ package final class ScriptedBackend: ChatBackend {
         log.append(.rollback(message: id))
         if script.holdRollback { _ = await waitFor(.release) }
         let index = try message(id, text)
-        // The cut turns' files wait for a restore, found by the cut message's id.
         if let sessionId, case .userMessage(_, _, let cutAt?) = history[index] { FileHistory.of(sessionId).cut(message: cutAt) }
         history = Array(history[..<index])
         if let sessionId { world.sessions[sessionId] = history }
@@ -292,7 +248,6 @@ package final class ScriptedBackend: ChatBackend {
 
     package func setFileGuard(_ on: Bool) async { guardFiles = on }
 
-    /// The card Claude's ask makes when Kore's hook asks about `command`: the real translator's.
     static func deleteCard(_ command: String, reason: String, folder: URL) -> Approval {
         let request: JSONValue = .object([
             "subtype": "can_use_tool", "tool_name": "Bash", "input": .object(["command": .string(command)]), "tool_use_id": .string(ToolID.make()),
@@ -304,7 +259,6 @@ package final class ScriptedBackend: ChatBackend {
         return card ?? Approval(id: "delete-" + ToolID.make(), title: reason, detail: nil, body: nil, canAlwaysAllow: false, questions: [])
     }
 
-    /// Runs a scripted Bash line in the chat's folder: its output.
     static func run(_ command: String, in folder: URL) -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -321,7 +275,6 @@ package final class ScriptedBackend: ChatBackend {
     package func restorePlan() async -> FileRestorePlan? { await TurnFiles.plan(session: sessionId, folder: options.folder) }
     package func restoreFiles() async -> FileRestorePlan? { await TurnFiles.restore(session: sessionId, folder: options.folder) }
 
-    /// The turn's files, kept as the real backends keep them (`TurnFiles`): a copy of each before.
     private func keepTurn(_ turn: TurnID, session: String) {
         let history = FileHistory.of(session)
         let files = turnBefore.keys.sorted().map { path in
@@ -339,8 +292,6 @@ package final class ScriptedBackend: ChatBackend {
         return .pending(ForkPoint(from: sessionId, at: String(history.count)))
     }
 
-    /// What's before the rows the chat holds, once some left memory; until then, the session's
-    /// earlier page. And where in `history` the rows it holds begin.
     private var notHeld: [ChatEvent]?
     private var heldFrom = 0
 
@@ -361,7 +312,6 @@ package final class ScriptedBackend: ChatBackend {
 
     package func earlierMessages() async -> [EarlierMessage] { Self.messages(in: older) }
 
-    /// Pages of what isn't held for find, by "o<n>": the first n events of `older`.
     package func history(before cursor: String?, turns: Int) async -> HistoryPage? {
         let all = older
         let end = cursor.flatMap { $0.hasPrefix("o") ? Int($0.dropFirst()) : nil } ?? all.count
@@ -385,7 +335,6 @@ package final class ScriptedBackend: ChatBackend {
     }
 
     package func unloaded(to earlier: String) {
-        // Find read the pages after `o<n>` in: what isn't held ends there.
         if earlier.hasPrefix("o"), let end = Int(earlier.dropFirst()) {
             let all = older
             notHeld = Array(all.prefix(end))
@@ -413,13 +362,11 @@ package final class ScriptedBackend: ChatBackend {
         }
     }
 
-    /// From the run's own files (a storyline writes them), as Kore works it out.
     package func koreShares(for reading: PlanReading) async -> KoreShares? {
         let cli = provider
         return await Task.detached(priority: .utility) { await KoreUsage.shared.shares(for: reading, cli: cli) }.value
     }
 
-    /// Never a real credit: the script's answer, as Codex sends it.
     package func useReset(credit: String?, attempt: UUID) async throws -> PlanResetOutcome {
         log.append(.useReset(credit: credit))
         guard case .codex(_, _, let consume?, _) = script.usage else { throw ScriptedError.noUsage }
@@ -440,7 +387,6 @@ package final class ScriptedBackend: ChatBackend {
         }
     }
 
-    /// Remote control: on, the link is up at once, and the script's remote side plays.
     package func setRemoteControl(_ on: Bool) async throws {
         try await start()
         log.append(.setRemoteControl(on))
@@ -454,7 +400,6 @@ package final class ScriptedBackend: ChatBackend {
         if !beats.isEmpty { enqueue { await $0.playTurn(beats, queued: nil) } }
     }
 
-    /// The account is changing: remote control ends, said once in the chat.
     package func endRemoteForAccountChange() {
         guard remoteOn else { return }
         remoteOn = false
@@ -463,18 +408,15 @@ package final class ScriptedBackend: ChatBackend {
         sink.yield(.notice(remoteEndedForAccount))
     }
 
-    /// The account changed: the process would end here and start again at the next send.
     package func relaunch(reason: String) async {
         log.append(.relaunch)
         relaunched = true
-        // A turn still playing dies with the process, saying nothing more.
         guard turn != nil else { return }
         silenced = true
         interrupted = true
         offer(.interrupt)
     }
 
-    /// Lets a script held at `.wait(.release)` go on.
     package func release() {
         log.append(.release)
         offer(.release)
@@ -488,8 +430,6 @@ package final class ScriptedBackend: ChatBackend {
         sink.finish()
     }
 
-    // MARK: - Playing
-
     private func enqueue(_ work: @escaping @MainActor (ScriptedBackend) async -> Void) {
         let previous = playing
         playing = Task { [weak self] in
@@ -499,14 +439,10 @@ package final class ScriptedBackend: ChatBackend {
         }
     }
 
-    /// The nth send's beats: the script's nth turn, or its last past the end.
     private func script(for index: Int) -> [Beat] {
         script.turns.indices.contains(index) ? script.turns[index] : script.turns.last ?? CLIScript.reply("OK")
     }
 
-    /// One turn's beats. A Stop ends it as interrupted, with its running tools stopped and the
-    /// messages queued behind it dropped (as Claude's Stop does); a message queued and not taken
-    /// into it starts the next turn.
     private func playTurn(_ beats: [Beat], queued delivery: (id: String, turn: TurnID)?) async {
         turn = delivery?.turn ?? ToolID.make()
         turnMessage = delivery?.id ?? history.last { if case .userMessage = $0 { true } else { false } }.flatMap {
@@ -537,7 +473,6 @@ package final class ScriptedBackend: ChatBackend {
         await playTurn(script(for: index), queued: (next.id, ToolID.make()))
     }
 
-    /// Plays beats in order. False when a Stop cut them short.
     @discardableResult
     private func play(_ beats: [Beat]) async -> Bool {
         for beat in beats {
@@ -576,7 +511,6 @@ package final class ScriptedBackend: ChatBackend {
                 openTools.removeAll { $0 == id }
                 await emit(.toolFinished(id: id, output: output, isError: isError))
             case .wait(let call):
-                // Waiting for the Stop itself: the turn goes on with what follows it.
                 if await waitFor(call) == .interrupt, call == .interrupt { interrupted = false }
             case .approval(let approval, let allow, let deny):
                 await emit(.approvalRequested(approval))
@@ -637,7 +571,6 @@ package final class ScriptedBackend: ChatBackend {
             case .compaction(let auto, let summary, let hold):
                 await emit(.compactionStarted(auto: auto))
                 if hold, await waitFor(.release) == .interrupt {
-                    // Cancelled as both CLIs report it: a failure, nothing compacted.
                     await emit(.compactionFailed("Compaction canceled."))
                     return false
                 }
@@ -648,7 +581,6 @@ package final class ScriptedBackend: ChatBackend {
         return !interrupted
     }
 
-    /// Writes the file and returns its change, as a git diff of it would show.
     private static func write(_ content: String, to file: URL, in folder: URL) -> [FileChange] {
         let old = try? String(contentsOf: file, encoding: .utf8)
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -675,7 +607,6 @@ package final class ScriptedBackend: ChatBackend {
         if let sessionId { world.sessions[sessionId] = history }
     }
 
-    /// One main run-loop pass, or a `rate` tick for text.
     private func pace(text: Bool) async {
         if text, let rate {
             try? await Task.sleep(for: .milliseconds(Int(1000 / rate)))
@@ -687,10 +618,6 @@ package final class ScriptedBackend: ChatBackend {
         }
     }
 
-    // MARK: - Waiting for Kore
-
-    /// The first call Kore makes that `wanted` names (or one it made already). A Stop during a
-    /// turn ends any wait in it.
     private func waitFor(_ wanted: Call) async -> Call {
         if interrupted { return .interrupt }
         if let i = pending.firstIndex(where: { $0.satisfies(wanted) }) { return pending.remove(at: i) }
@@ -698,9 +625,6 @@ package final class ScriptedBackend: ChatBackend {
         return await withCheckedContinuation { waiter = (wanted, $0) }
     }
 
-    /// Hands a call to the wait that wants it; a call nothing waits for is kept for a later
-    /// wait. A Stop wakes any wait (and is never kept: it only ends the turn it came in).
-    /// Queued sends are kept in `queued` instead.
     @discardableResult
     private func offer(_ call: Call) -> Bool {
         if let waiter, call == .interrupt || call.satisfies(waiter.call) {
@@ -729,7 +653,6 @@ enum ScriptedError: LocalizedError {
     }
 }
 
-/// Ids for turns, blocks and tools the script doesn't name.
 enum ToolID {
     static func make() -> String { "s-" + UUID().uuidString.prefix(8).lowercased() }
 }

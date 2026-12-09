@@ -11,9 +11,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A tailnet for one of two test Macs: its status lists the other Mac, a WhoIs of the other's
-/// address names it, and a dial reaches the other's `MacNet` over a socketpair (as its listener
-/// would hand it the connection).
 final class MacWire: Tailnet, @unchecked Sendable {
     let state: Mutex<TailnetStatus>
     let whoisOther: TailnetWhoIs
@@ -42,8 +39,6 @@ final class MacWire: Tailnet, @unchecked Sendable {
     }
 }
 
-/// Two of the owner's Macs on one tailnet (user 7): "MacBook A" at 100.64.0.1, "MacBook B" at
-/// 100.64.0.2, each a `MacRig` with its own book, identity and cards.
 @MainActor
 final class TwoMacs {
     let a: MacRig
@@ -76,7 +71,6 @@ final class TwoMacs {
         b.host.tailnet = MacWire(status: bStatus, whoisOther: whoA, otherAddress: "100.64.0.1") { fd in
             DispatchQueue.main.async { MainActor.assumeIsolated { aNet.greet(fd, remote: "100.64.0.2", whois: whoB) } }
         }
-        // B's logins in memory, its folders in the scratch.
         var seams = MacLoginMoves.Seams()
         let vault = vault
         seams.vault = { vault }
@@ -97,7 +91,6 @@ final class TwoMacs {
         b.finish()
     }
 
-    /// A's knock at B, as the pairing runs it (off the main actor).
     func knock() async -> MacPairing.Outcome {
         let (tailnet, device, signer, book) = (a.host.tailnet!, a.host.device, a.host.key, a.host.book)
         let selfNode = a.net.selfNode!
@@ -108,7 +101,6 @@ final class TwoMacs {
         }.value
     }
 
-    /// A pairs with B: A's knock, B's card Allowed, A pins B.
     func pair() async throws {
         b.net.openAddWindow()
         let pairs = Feed<DeviceRecord>()
@@ -145,29 +137,23 @@ struct MacPairTests {
         let macs = try TwoMacs()
         defer { macs.finish() }
         try await macs.pair()
-        // The card said who it is as Tailscale does.
         let card = try #require(macs.b.shown.first)
         #expect(card.kind == .mac && card.node == "macbook-a" && card.address == "100.64.0.1" && card.login == "me@example.com")
-        // B keeps A (issued by B), A pins B (issued by A): owner Macs, run, each with the other's node key.
         let atB = try #require(try macs.b.host.book.record(macs.a.host.device))
         #expect(atB.kind == .mac && atB.owner && atB.abilities == .run && atB.issuedBy == macs.b.host.device && atB.nodeKeys == ["nodekey:a"])
         let atA = try #require(try macs.a.host.book.record(macs.b.host.device))
         #expect(atA.kind == .mac && atA.owner && atA.identityKey == macs.b.host.key.publicKey && atA.issuedBy == macs.a.host.device && atA.nodeKeys == ["nodekey:b"])
         #expect(macs.a.net.pairedMacs().map(\.id) == [macs.b.host.device] && macs.b.net.pairedMacs().map(\.id) == [macs.a.host.device])
-        // A Mac is never pushed to a box, nor told to a phone.
         #expect(macs.b.pushed.allSatisfy { $0.allSatisfy { $0.kind != .mac } })
         #expect(macs.b.net.issued()?.records.contains { $0.kind == .mac } == false)
-        // One card for A at B (audit lines are every rig's: A's own is told apart by its device).
         #expect(macs.b.audits("enroll").filter { $0.contains(macs.a.host.device.uuidString.lowercased()) }.count == 1)
     }
 
     @Test func outsideTheWindowAnotherUserOrADenyPairsNothing() async throws {
         let macs = try TwoMacs()
         defer { macs.finish() }
-        // B's window is closed: unknown, no card.
         guard case .notNow = await macs.knock() else { Issue.record("paired outside the window"); return }
         #expect(macs.b.shown.isEmpty)
-        // Open, and its owner says no: declined, nothing kept on either side.
         macs.b.net.openAddWindow()
         async let knocked = macs.knock()
         await macs.b.cards.next()
@@ -217,13 +203,11 @@ struct MacPairTests {
         try await macs.pair()
         let peers = macs.peers
         let b = macs.b.host.device
-        // A Claude login never moves between Macs: Kore doesn't touch Claude's Keychain item.
         let claude = Data(#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r-1","expiresAt":1}}"#.utf8)
         let refused = await peers.command(
             b, .accountImport,
             ControlArgs(provider: "claude", login: "work", data: claude.base64EncodedString(), phase: "prepare", moveId: "move-0000", host: "MacBook A", sha: LoginMove.sha(claude)))
         #expect(!refused.ok)
-        // A Codex login (a file) still does.
         let login = Data(#"{"tokens":{"access_token":"a","refresh_token":"r-1","account_id":"acct"}}"#.utf8)
         let staged = await peers.command(
             b, .accountImport,
@@ -231,11 +215,9 @@ struct MacPairTests {
         #expect(staged.ok)
         let stagedPlace = LoginVault.Place(cli: "codex", folder: macs.scratch.appendingPathComponent("staging/move-0001", isDirectory: true))
         #expect(macs.vault.held(stagedPlace) == login)
-        // Its welcome said it takes logins.
         #expect(peers.paired().first?.takesLoginMove == true)
         let prints = await peers.command(b, .accountFingerprints, ControlArgs(provider: "claude", key: Data(repeating: 3, count: 32).base64EncodedString()))
         #expect(prints.ok && prints.prints != nil)
-        // Anything else is refused; a bad move id is checked before the receiver.
         let other = await peers.command(b, .chatRename, ControlArgs(chatId: "c1", title: "x"))
         #expect(!other.ok && other.code == .deniedControl)
         let bad = await peers.command(b, .accountImport, ControlArgs(provider: "claude", phase: "commit", moveId: "x"))
@@ -254,7 +236,6 @@ struct MacPairTests {
         let after = await peers.command(macs.b.host.device, .accountFingerprints, ControlArgs(provider: "codex", key: key))
         #expect(!after.ok && after.code == nil)
         await macs.b.audit("revoke")
-        // And a new dial is refused outright.
         let again = await peers.command(macs.b.host.device, .accountFingerprints, ControlArgs(provider: "codex", key: key))
         #expect(!again.ok && again.code == nil)
     }
@@ -271,7 +252,6 @@ struct MacPairTests {
             net: NetFacts(on: true, state: .installed, status: nil), macName: "MacBook", boxes: [], phones: [asleep], addUntil: nil, refusals: [],
             signingIn: false, nudge: false, now: Date())
         #expect(picture.devices.map(\.kind) == [.mac] && picture.devices.allSatisfy { !$0.down })
-        // Remove: its record goes here; its next dial is refused.
         MacNetDevices(net: { [net = macs.a.net] in net }).remove(macs.b.host.device)
         #expect(macs.a.net.pairedMacs().isEmpty)
     }

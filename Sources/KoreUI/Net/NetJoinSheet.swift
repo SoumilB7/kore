@@ -2,10 +2,6 @@ import AppKit
 import HostClient
 import SwiftUI
 
-/// "mybox joins KoreNet" (frame D2): an SSH box joining KoreNet over its live SSH link. SSH
-/// proves the box is the owner's, so no Allow card; the rows tick in order and the sheet closes
-/// itself a second after the last, or stops on what needs an answer (no sudo, a sign-in, a
-/// cancelled sign-in), or waits for Done once when the box is relayed. SSH stays as the fallback.
 struct NetJoinSheet: View {
     let join: BoxNetJoin
     @StateObject private var key = Local("")
@@ -47,7 +43,6 @@ struct NetJoinSheet: View {
 
     private func check(_ row: BoxNetJoin.Row) -> some View {
         HStack(spacing: Space.md + 1) {
-            // A ZStack, so a mark changing fades out as the next fades in.
             ZStack {
                 switch row.mark {
                 case .done: Text("✓").foregroundStyle(Theme.success).transition(.opacity)
@@ -78,7 +73,6 @@ struct NetJoinSheet: View {
             case .working:
                 button("Cancel") { NetJoinSheet.close() }
             case .needsSudo where join.fix == nil:
-                // A Mac box: its owner opens Tailscale there; nothing to copy.
                 button("Cancel") { NetJoinSheet.close() }
             case .needsSudo:
                 Button {
@@ -134,7 +128,6 @@ struct NetJoinSheet: View {
                 button("Close") { NetJoinSheet.close() }
                 button("Try again", go: true) { NetJoinSheet.retry(join) }
             case .failed:
-                // The failure's one action beside Close (G3: never a silent end).
                 switch join.fix {
                 case .copy(let line)?:
                     button("Close") { NetJoinSheet.close() }
@@ -176,10 +169,6 @@ struct NetJoinSheet: View {
             .storyID(StoryID.Net.sheetButton(title.lowercased().replacingOccurrences(of: " ", with: "-")), press: action)
     }
 
-    // MARK: Showing
-
-    /// Starts `key`'s join and shows its sheet under `anchor` (the Welcome's line, or the icon),
-    /// in any visible window when neither names one: no box window is needed.
     static func show(_ key: String, under anchor: NSView?, in window: NSWindow? = nil) {
         Devices.shared.join(key)
         let shown = anchor?.window ?? window ?? NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeKey }
@@ -187,7 +176,6 @@ struct NetJoinSheet: View {
         NetPopupHost.shared.show("join", NetJoinSheet(join: join), in: window, under: anchor, edge: .center, modal: true) { Devices.shared.endJoin() }
     }
 
-    /// Try again / Update: the same box's join afresh, in the same sheet.
     static func retry(_ join: BoxNetJoin) {
         guard let runner = Devices.shared.joinRunnerNow else {
             Devices.shared.endJoin()
@@ -202,9 +190,6 @@ struct NetJoinSheet: View {
     }
 }
 
-/// A box's Welcome line for KoreNet: "Runs over SSH · Join KoreNet" while it could join and
-/// nothing else claims the slot, or "Can't reach Tailscale · stays on SSH" after a join that
-/// couldn't.
 struct NetJoinLine: View {
     let alias: String
     @StateObject private var anchor = Held<NSView?>(nil)
@@ -234,8 +219,6 @@ struct NetJoinLine: View {
 }
 
 extension Devices {
-    /// A box's join sheet in `window`, under its network icon (storylines; Kore opens it from
-    /// Devices ⋯ and the Welcome's line).
     package func openJoin(_ key: String, in window: NSWindow?) {
         NetJoinSheet.show(key, under: window.flatMap { NetAnchors.icon(in: $0) }, in: window)
     }

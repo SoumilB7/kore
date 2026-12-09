@@ -5,10 +5,6 @@ import KoreUI
 import src
 import KoreModel
 
-/// Any tab group folds and opens from a chat (the owner via Kore-main, 2026-12-04: "the ability to
-/// minimize and expand the groups"): the user's own group "Mine", its tab in front, folds from
-/// a's kore_arrange with no ask, at Arsenal's lowest acting tier; the tab in front stays shown and
-/// nothing of the group changes. Renaming it still needs the user's ask. `kore group open` opens it.
 final class ArsenalFoldUsersGroup: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -18,7 +14,6 @@ final class ArsenalFoldUsersGroup: ChatStoryline {
         let codex = variant == .codex
         final class Users: @unchecked Sendable { var group: UUID?; var front: UUID? }
         let users = Users()
-        /// Mine as it is: name, maker, fold, members; and whether its tab is still in front.
         let mine: @MainActor @Sendable (StoryContext) -> String = { story in
             guard let w = story.app.workspace, let id = users.group, let group = w.tabGroups.group(id) else { return "gone" }
             let tabs = w.members(of: id).map(\.id.uuidString).joined(separator: " ")
@@ -70,4 +65,3 @@ final class ArsenalFoldUsersGroup: ChatStoryline {
         return w.members(of: group).map(\.id.uuidString).joined(separator: " ")
     }
 }
-

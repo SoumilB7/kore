@@ -10,7 +10,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A box's folder browser in the ＋ sheet: home first, one level at a time, up stops at home, a new folder, refusals. */
 class FolderBrowserTest {
     private fun o(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
     private fun listing(path: String, vararg names: String, more: Boolean = false) = o(
@@ -23,7 +22,6 @@ class FolderBrowserTest {
         assertTrue(b.go(null))
         assertEquals("", b.reading)
         assertTrue(b.started)
-        // The box answers with the folders only a phone sees, and names the home.
         b.listed(null, o("""{"ok":true,"path":"/home/u","entries":[{"name":"Code","kind":"dir"},{"name":"notes.txt","kind":"file","size":3},
             {"name":"app","kind":"link","dir":true},{"name":"dead","kind":"link"}]}"""))
         assertEquals("/home/u", b.home)
@@ -43,7 +41,6 @@ class FolderBrowserTest {
         assertEquals("/home/u/Code", code)
         assertTrue(b.go(code))
         assertEquals(code, b.reading)
-        // Still showing the home until the answer.
         assertEquals("/home/u", b.path)
         b.listed(code, listing(code, "Platform", "Onfinance", more = true))
         assertEquals(code, b.path)
@@ -52,7 +49,6 @@ class FolderBrowserTest {
         assertEquals("~/Code", FolderBrowser.shown(code, b.home))
         assertTrue(b.canGoUp)
         assertEquals("/home/u", b.up())
-        // The home was read: back at once, no ask.
         assertFalse(b.go(b.up()))
         assertEquals("/home/u", b.path)
         assertFalse(b.go(code))
@@ -104,7 +100,6 @@ class FolderBrowserTest {
         assertEquals("A link out of the folder, not followed.", b.problem)
         assertEquals("/home/u", b.path)
         assertFalse(b.unsupported)
-        // The next move clears it.
         b.go("/home/u/Code")
         assertNull(b.problem)
         val old = FolderBrowser()
@@ -121,7 +116,6 @@ class FolderBrowserTest {
         b.listed(null, listing("/home/u", "Code"))
         assertTrue(b.canOpen)
         assertTrue(b.go(b.into("Code")))
-        // Still showing the home while Code is read: Open here would open the wrong folder.
         assertEquals("/home/u", b.path)
         assertFalse(b.canOpen)
         b.listed("/home/u/Code", listing("/home/u/Code"))
@@ -137,13 +131,11 @@ class FolderBrowserTest {
         assertFalse(b.unsupported)
         assertFalse(b.canOpen)
         assertNull(b.home)
-        // Retry asks for the home again.
         assertTrue(b.go(null))
         assertFalse(b.failedFirst)
         b.listed(null, listing("/home/u", "Code"))
         assertEquals("/home/u", b.path)
         assertFalse(b.failedFirst)
-        // A later refusal isn't a failed first read.
         b.go(b.into("Code"))
         b.listed("/home/u/Code", o("""{"ok":false,"code":"denied.path"}"""))
         assertFalse(b.failedFirst)
@@ -157,7 +149,6 @@ class FolderBrowserTest {
             b.go("/home/u/f$i")
             b.listed("/home/u/f$i", listing("/home/u/f$i"))
         }
-        // The home was read longest ago: it's read again.
         assertTrue(b.go("/home/u"))
     }
 }

@@ -5,9 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A failed agent is never folded away: it hangs off the chat with the running ones, in spawn
-/// order, while the finished and the stopped wait in their closed groups. The Agents button and
-/// the map's header count the same agents, the stopped ones included.
 @MainActor
 @Suite("Failed agents")
 struct FailedAgentsTests {
@@ -19,8 +16,6 @@ struct FailedAgentsTests {
         nodes.map { String(repeating: ".", count: $0.depth) + $0.id }
     }
 
-    /// One turn: notes finishes, cut stops, scan fails, watch (background) fails, lead runs on
-    /// with a failed child.
     private func turn() -> Script {
         let script = Script()
         script.send("Use some helpers")
@@ -51,7 +46,6 @@ struct FailedAgentsTests {
         script.finish("t1")
         _ = script.sections
         let map = script.store.agentTree()
-        // The failed child of a finished agent hangs off the chat; its parent folds into Done.
         #expect(names(map.running) == ["scan", "watch", "probe"])
         #expect(names(map.done) == ["lead", "notes"])
         let rows = AgentMapRows(map, folded: [], open: [])
@@ -65,7 +59,7 @@ struct FailedAgentsTests {
         #expect(summary.total == 6)
         #expect(AgentsButton.label(summary) == "1 running")
         #expect(AgentsButton.count(summary) == 1)
-        #expect(MapHeader.counts(summary) == "6")  // each row says its own state (option C)
+        #expect(MapHeader.counts(summary) == "6")
 
         script.on(.agentFinished(id: "lead", .completed, result: "Led"))
         _ = script.sections

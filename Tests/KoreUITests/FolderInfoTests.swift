@@ -4,8 +4,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// A folder's Info popup (the owner, 2026-12-04): a line per fact, "Counting…" until done,
-/// "at least" past the limit, the three biggest with their kind, a refusal as one line.
 @Suite("folder info lines") @MainActor
 struct FolderInfoTests {
     static func said(_ lines: [OptionItem]) -> [String] {

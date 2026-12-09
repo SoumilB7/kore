@@ -25,7 +25,6 @@ import Testing
             #expect(layout.place(of: layout.shown[place]) == place)
         }
         #expect(layout.index(atY: -50) == 0 && layout.index(atY: 5000) == 499)
-        // Within half a gap either side of a tick, still that tick.
         let (at, half) = (layout.y(5), layout.spacing / 2 - 0.5)
         #expect(layout.index(atY: at - half) == layout.shown[5] && layout.index(atY: at + half) == layout.shown[5])
     }
@@ -50,13 +49,10 @@ import Testing
         }
     }
 
-    /// The end's tick is lit while following only with the last message's row on screen: the
-    /// following flag alone lit it mid-chat.
     @MainActor @Test func theLastIsShownOnlyWhileItsRowIsOnScreen() {
         let reading = MessageReading()
         reading.list((0..<5).map { TranscriptStore.MessageMark(place: .built(section: "s-r\($0)")) })
         reading.height = 600
-        // Never seen, nothing else on screen: an answer fills the view at the end.
         #expect(reading.lastShown)
         reading.moved("r1", -100)
         reading.moved("r2", 300)
@@ -67,26 +63,20 @@ import Testing
         #expect(!reading.lastShown)
         reading.height = 800
         #expect(reading.lastShown)
-        // Gone below: the reader is above it, mid-chat.
         reading.moved("r4", nil)
         #expect(!reading.lastShown && reading.index == 1)
-        // Gone off the top: the reader is past it, in its answer.
         reading.moved("r1", nil)
         reading.moved("r2", -400)
         reading.moved("r4", -50)
         #expect(!reading.landed("r4") && !reading.landed("r2"))
         reading.moved("r4", nil)
         #expect(reading.lastShown)
-        // Then a jump up the chat: another message on screen, the last not, whichever way it left.
         reading.moved("r3", 10)
         #expect(!reading.lastShown && reading.landed("r3"))
-        // None on screen: unknown again, left to the end's following (`current()`).
         reading.moved("r3", nil)
         #expect(reading.lastShown)
     }
 
-    /// A top left from before the list was built again (far up the view) doesn't outrank the row
-    /// really at the read line.
     @MainActor @Test func theRowAtTheReadLineIsTheOneRead() {
         let reading = MessageReading()
         reading.list((0..<10).map { TranscriptStore.MessageMark(place: .built(section: "s-r\($0)")) })
@@ -99,8 +89,6 @@ import Testing
         #expect(reading.index == 4)
     }
 
-    /// The transcript's side room is never less than the rail takes, at any window width: no
-    /// row runs under it (560 pt windows had 36 pt, 2 short), and wide ones keep their formula.
     @Test func theRailNeverCoversTheTranscript() {
         for width in stride(from: CGFloat(300), through: 3000, by: 10) {
             let column = ChatColumn.fitting(width)

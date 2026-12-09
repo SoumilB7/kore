@@ -1,15 +1,10 @@
 import Foundation
 import KoreCore
 
-/// The model, effort and mode a session last ran with, as its own files say: what a copy or move
-/// of a chat whose tab is closed carries (an open tab says its own). Claude keeps them on its main
-/// rows (an assistant's `message.model` and `effort`, a user's `permissionMode`), Codex on each
-/// `turn_context`. Read back from the end, as far as they're found: a session can be hundreds of MB.
 package struct SessionSettings: Equatable, Sendable {
     package var model: String?
     package var effort: String?
     package var mode: String?
-    /// Codex's Plan, beside its mode.
     package var plan: Bool?
 
     package init(model: String? = nil, effort: String? = nil, mode: String? = nil, plan: Bool? = nil) {
@@ -19,13 +14,10 @@ package struct SessionSettings: Equatable, Sendable {
         self.plan = plan
     }
 
-    /// Read no further back than this from the end.
     package static let reach: UInt64 = 32 * 1024 * 1024
     static let chunk = 512 * 1024
 
-    /// The last settings in `file`, a Claude transcript or a Codex rollout; empty when it says none
-    /// or isn't a regular file. Opened as `FileBytes` opens (never blocking on a FIFO), and read
-    /// back a chunk at a time only until each setting is settled. Blocking IO: off the main actor.
+    // Open without blocking on a FIFO, and do this blocking IO off the main actor.
     package static func last(provider: String, file: URL) -> SessionSettings {
         guard var end = FileBytes.size(file).map(UInt64.init) else { return SessionSettings() }
         var scan = Scan(codex: provider == ProviderDescriptor.codex.id)
@@ -36,7 +28,6 @@ package struct SessionSettings: Equatable, Sendable {
             guard let read = FileBytes.range(file, offset: start, count: Int(end - start)) else { break }
             end = start
             var lines = (read + carry).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-            // The first line may begin in the bytes before: it waits for them.
             carry = end > floor ? Data(lines.removeFirst()) : Data()
             for line in lines.reversed() where !line.isEmpty {
                 if scan.take(Data(line)) { return scan.found }
@@ -48,24 +39,18 @@ package struct SessionSettings: Equatable, Sendable {
     private static let assistant = Data(#""assistant""#.utf8)
     private static let user = Data(#""user""#.utf8)
     private static let turnContext = Data(#""turn_context""#.utf8)
-    /// User rows the CLI writes itself, never with a mode: a local command, its output, an interrupt.
     private static let written = ["<command-name>", "<local-command", "[Request interrupted"]
 
-    /// The newest rows, read backward; each setting is settled once the one row that says it is
-    /// passed, said or not (an older CLI writes no effort or mode: the scan doesn't go looking).
     private struct Scan {
         let codex: Bool
         var found = SessionSettings()
         var modelSettled = false
         var modeSettled = false
 
-        /// True once every setting is settled.
         mutating func take(_ line: Data) -> Bool {
             codex ? codexRow(line) : claudeRow(line)
         }
 
-        /// Model and effort from the newest main assistant row; the mode from the newest prompt
-        /// (a sub-agent's rows, `isSidechain`, run its own model; a tool result says no mode).
         private mutating func claudeRow(_ line: Data) -> Bool {
             guard line.range(of: assistant) != nil || line.range(of: user) != nil, let row = try? JSONValue.parse(line),
                 row["isSidechain"]?.bool != true
@@ -89,7 +74,6 @@ package struct SessionSettings: Equatable, Sendable {
             return modelSettled && modeSettled
         }
 
-        /// The newest `turn_context` says them all.
         private mutating func codexRow(_ line: Data) -> Bool {
             guard line.range(of: turnContext) != nil, let row = try? JSONValue.parse(line), row["type"]?.string == "turn_context" else { return false }
             let payload = row["payload"] ?? .null
@@ -103,8 +87,6 @@ package struct SessionSettings: Equatable, Sendable {
         }
     }
 
-    /// A user row someone sent: not the CLI's own (meta, a compact summary, a tool's result, a
-    /// command's lines).
     private static func prompt(_ row: JSONValue) -> Bool {
         guard row["isMeta"]?.bool != true, row["isCompactSummary"]?.bool != true else { return false }
         let content = row["message"]?["content"]

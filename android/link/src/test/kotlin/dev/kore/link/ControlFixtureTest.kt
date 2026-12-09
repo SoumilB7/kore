@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** control.json: each session message built here encodes to the exact bytes the Mac's encoder gives, and decodes back. */
 class ControlFixtureTest {
     private val messages = Fixtures.json("control.json").a("messages").associate { it.s("name") to it.s("json") }
     private val manifest = Fixtures.json("manifest.json")
@@ -58,7 +57,6 @@ class ControlFixtureTest {
     }
 
     @Test fun pingAndPongAreKoreNetControlMessages() {
-        // As the Mac's sorted-keys encoder writes them (NetControl.ping / .pong).
         assertEquals("""{"n":3,"t":"ping"}""", NetControl.Ping(3).encoded().decodeToString())
         assertEquals("""{"n":3,"t":"pong"}""", NetControl.Pong(3).encoded().decodeToString())
         assertEquals(NetControl.Pong(7), NetControl.decode("""{"t":"pong","n":7}""".toByteArray()))

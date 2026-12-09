@@ -4,21 +4,14 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// Kore's state as the link's wire values: windows, tabs, chats, cards and transcript entries.
-/// Every cap on what goes over the link is here, named.
 @MainActor
 enum LinkSnapshot {
-    /// The link's caps, as `LinkProjection` sets them.
     static let textCap = LinkProjection.textCap
     static let inputCap = LinkProjection.inputCap
     static let resultHead = LinkProjection.resultHead
     static let resultTail = LinkProjection.resultTail
-    /// A card's content as shown; `card.more` reads the rest.
     static let bodyCap = 4 * 1024
-    /// A plan card's plan, as a render tree.
     static let planCap = 64 * 1024
-
-    // MARK: Providers
 
     static func providers() -> [ProviderInfo] {
         Registry.all.map { p in
@@ -32,18 +25,10 @@ enum LinkSnapshot {
 
     static func level(_ mode: ModeOption) -> ModeLevel { ModeLevel(rawValue: mode.level) ?? .danger }
 
-    // MARK: Windows
-
-    /// The folder windows open now, once each, in the order they opened (`Workspace.openWindows`).
     static func workspaces() -> [Workspace] { Workspace.openWindows() }
 
-    /// This Mac's own windows, the ones a phone lists under it. A box's folder window open here is
-    /// the box's: the phone lists it under that box, from the box's own link, never again under
-    /// this Mac (owner, 2026-12-06: mybox's ~/Onfinance showed as a Mac window, its chats in the
-    /// Mac's "All").
     static func ownWorkspaces() -> [Workspace] { workspaces().filter { $0.boxFolder == nil } }
 
-    /// The chats of this Mac's own windows by their wire id.
     static func ownChatsByID() -> [String: Chat] {
         var out: [String: Chat] = [:]
         for workspace in ownWorkspaces() {
@@ -56,7 +41,6 @@ enum LinkSnapshot {
 
     static func window(_ workspace: Workspace) -> LinkWindow { window(workspace, full: false) }
 
-    /// `full`: with the run's full control, its groups and whether a closed tab can come back too.
     static func window(_ workspace: Workspace, full: Bool) -> LinkWindow {
         let groups = workspace.tabGroups
         let tabs = workspace.tabs.map { tab -> LinkTab in
@@ -87,20 +71,14 @@ enum LinkSnapshot {
         return LinkTab(id: id, kind: tab.isFile ? .file : .empty, title: tab.title)
     }
 
-    /// The window a chat is open in.
     static func workspace(of chat: Chat) -> Workspace? { workspaces().first { chats($0).contains { $0 === chat } } }
 
-    /// The chat's own tab (not an agent's) in `workspace`.
     static func tab(of chat: Chat, in workspace: Workspace) -> ChatTab? { workspace.tabs.first { $0.chat === chat && $0.agentID == nil } }
 
-    /// The board tab holding the chat.
     static func board(of chat: Chat, in workspace: Workspace) -> ChatTab? {
         workspace.tabs.first { $0.board?.orderedChats.contains { $0 === chat } == true }
     }
 
-    // MARK: The Mac (full control)
-
-    /// A recent folder's opaque id: the link names folders only by Kore's recents.
     static func recentID(_ folder: URL) -> String { StableID.of(folder.path, prefix: "r_") }
 
     static func recent(_ id: String) -> URL? { AppModel.shared?.linkRecents.first { recentID($0) == id } }
@@ -115,12 +93,8 @@ enum LinkSnapshot {
             arsenalTiers: ArsenalTier.allCases.filter(\.built).map(\.rawValue), alsoOn: LoginMoves.shared.alsoOnDevices)
     }
 
-    // MARK: Reads (full control)
-
-    /// History rows a page holds.
     static let historyPage = 50
 
-    /// A window's past chats, newest first: archived ones or the rest, filtered by title.
     static func history(_ workspace: Workspace, query: String?, archived: Bool, offset: Int) -> ([HistorySession], Bool) {
         let words = (query ?? "").lowercased().split(separator: " ")
         let openIds = Set(chats(workspace).compactMap(\.sessionId))
@@ -136,13 +110,10 @@ enum LinkSnapshot {
         return (page, start + historyPage < rows.count)
     }
 
-    /// The most of a diff sent: 256 KiB of lines.
     static let diffCap = LinkProjection.diffCap
 
     static func hunks(_ change: FileChange) -> ([LinkMessage.Hunk], Bool) { LinkProjection.hunks(change) }
 
-    /// Each CLI's models, read from its open chats (a CLI says them once it runs), its account,
-    /// and its logins' usage as this Mac knows it (`AccountStore.linkUsage`).
     static func clis(_ chats: [Chat]) -> [CLIState] {
         Registry.all.compactMap { provider in
             let chat = chats.first(where: { $0.provider.id == provider.id && !$0.linkModels.isEmpty })
@@ -156,7 +127,6 @@ enum LinkSnapshot {
         }
     }
 
-    /// A CLI's account as the link sees it (`AccountStore.linkAccount`).
     static func account(_ provider: String) -> LinkAccountState {
         let a = AccountStore.shared.linkAccount(provider)
         return LinkAccountState(
@@ -171,7 +141,6 @@ enum LinkSnapshot {
             })
     }
 
-    /// Every chat open in a window: its tabs' chats, then its boards'.
     static func chats(_ workspace: Workspace) -> [Chat] {
         var seen = Set<ObjectIdentifier>()
         var out: [Chat] = []
@@ -183,7 +152,6 @@ enum LinkSnapshot {
         return out
     }
 
-    /// Every open chat by its wire id.
     static func chatsByID() -> [String: Chat] {
         var out: [String: Chat] = [:]
         for workspace in workspaces() {
@@ -191,8 +159,6 @@ enum LinkSnapshot {
         }
         return out
     }
-
-    // MARK: Chats
 
     static func facts(_ chat: Chat) -> LinkPolicy.ChatFacts {
         let modes = Dictionary(chat.controls.availableModes.map { ($0.id, Self.level($0)) }, uniquingKeysWith: { a, _ in a })
@@ -206,12 +172,9 @@ enum LinkSnapshot {
             arsenalUnavailable: Arsenal.unavailable(chat), planToggle: chat.provider.planToggle != nil)
     }
 
-    /// The most commands, and the longest description, a chat's meta carries.
     static let commandsMax = 200
     static let descriptionCap = 100
 
-    /// The "/" commands the link may send: the chat's own, without Kore's entries and the ones the
-    /// policy refuses.
     static func commands(_ chat: Chat) -> [LinkSlash] {
         chat.controls.linkCommands
             .filter { $0.kind != .kore && LinkPolicy.listed($0.name) }
@@ -223,8 +186,6 @@ enum LinkSnapshot {
 
     static func meta(_ chat: Chat, full: Bool) -> ChatMeta { meta(chat, view: full ? .full : .standard) }
 
-    /// With full control or a phone's ask: the chat's controls, rescue, wider `can` and Arsenal
-    /// too. Full control's modes go up to Auto; ask's stay as standard's (a raise is signed).
     static func meta(_ chat: Chat, view: LinkFeed.View) -> ChatMeta {
         var made = baseMeta(chat, full: view == .full)
         guard view != .standard else { return made }
@@ -271,15 +232,10 @@ enum LinkSnapshot {
         return made
     }
 
-    /// 1.13: the chat's live sub-agents and running background commands, as the tab's spinner
-    /// counts them (`TabWork`). Read under Observation, so a change marks the chat dirty.
     static func background(_ chat: Chat) -> ChatBackground? {
         .of(agents: chat.transcriptView.runningAgents.count, commands: chat.commands.stoppable.count)
     }
 
-    // MARK: Cards
-
-    /// Codex's "Implement this plan?", which isn't an approval of the CLI's.
     static let planReadyID = "planReady"
 
     static func kind(_ approval: Approval) -> LinkCard.Kind {
@@ -289,10 +245,8 @@ enum LinkSnapshot {
         return .permission
     }
 
-    /// The link's client has full control this run.
     static var fullControl: Bool { LinkHost.current?.run.control == .full }
 
-    /// The "Implement this plan?" card's answers, in the Mac card's words.
     static let implementActions: [CardAction] = [
         .init(id: .implement, label: CardLabels.Implement.implement, style: .primary), .init(id: .stay, label: CardLabels.Implement.stay, style: .neutral),
     ]
@@ -308,8 +262,6 @@ enum LinkSnapshot {
         return out
     }
 
-    /// A card's whole content: a plan card's plan, otherwise its body (the command, or the file
-    /// and its change). What `card.more` reads and the digest covers.
     static func fullContent(_ approval: Approval) -> String? { approval.plan ?? approval.body }
 
     static func card(_ approval: Approval, in chat: Chat) -> LinkCard {
@@ -330,7 +282,6 @@ enum LinkSnapshot {
             plan = doc(capped(approval.plan ?? "", planCap).text)
             actions = [
                 .init(id: .approvePlan, label: CardLabels.Plan.approve, style: .primary),
-                // Full control may take it (`LinkPolicy`): it raises the mode only to Edit automatically.
                 .init(id: .approvePlanAcceptEdits, label: CardLabels.Plan.autoAccept, style: .neutral, refused: fullControl ? nil : true),
                 .init(id: .keepPlanning, label: CardLabels.Plan.keepPlanning, style: .neutral),
             ]
@@ -354,8 +305,6 @@ enum LinkSnapshot {
             bodyLen: body?.cut == true ? body?.length : nil, plan: plan, questions: questions, agent: agent, actions: actions, digest: digest)
     }
 
-    // MARK: Transcript
-
     static func entry(_ e: TranscriptStore.Entry, folder: URL, reading: any LinkReading) -> LinkEntry {
         LinkProjection.entry(e, folder: folder, reading: reading)
     }
@@ -374,7 +323,6 @@ enum LinkSnapshot {
 
     static func attachmentKind(_ kind: Attachment.Kind) -> LinkAttachment.Kind { LinkProjection.attachmentKind(kind) }
 
-    /// Markdown as the link's render tree, parsed by Kore's own parser.
     static func doc(_ text: String) -> [Block] {
         MarkdownParser.parse(Substring(text), base: 0, zoom: 1).map(block)
     }
@@ -406,7 +354,6 @@ enum LinkSnapshot {
     }
 }
 
-/// The projector's reads of one chat: its transcript's chips, and markdown through Kore's parser.
 @MainActor
 struct ChatLinkReading: LinkReading {
     let chat: Chat

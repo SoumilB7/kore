@@ -8,7 +8,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A phone client that counts the bytes it was sent and keeps them decoded.
 final class CountedClient: Sendable {
     let queue = DispatchQueue(label: "test.counted")
     private let kept = Mutex<[(Int, LinkMessage)]>([])
@@ -24,11 +23,6 @@ final class CountedClient: Sendable {
     }
 }
 
-/// 0.3.14 (§7b, bandwidth RCA #7): a phone back on screen with its chats followed (10 asked; the
-/// Mac keeps `followMax`, 8) takes the meta it missed and the chat it looks at; each other chat
-/// comes when it looks at it, from its tx cursor (only what changed while it was away), not every
-/// followed chat at once. The Mac's link (`LinkFeed`, whose projector sends a chat it already has
-/// as a delta); the bytes before and after are printed.
 @MainActor
 @Suite("phone back on the Mac's link", .serialized, .timeLimit(.minutes(1)))
 struct PhoneBackFeedTests {
@@ -44,7 +38,6 @@ struct PhoneBackFeedTests {
         }
     }
 
-    /// The chats a stretch of what was sent carries transcript for (a page or a delta).
     func txChats(_ messages: ArraySlice<(bytes: Int, message: LinkMessage)>) -> [String] {
         messages.compactMap { _, message in
             switch message {
@@ -73,10 +66,8 @@ struct PhoneBackFeedTests {
         let followed = Array(chats.suffix(LinkFeed.followMax))
         #expect(Set(txChats(phone.sent[...])) == Set(followed.map(\.id.uuidString)))
         let onePage = phone.sent.filter { if case .txPage = $0.message { true } else { false } }.map(\.bytes).max() ?? 0
-        // Away: every chat says one more thing.
         feed.presence(client, onScreen: false)
         for (i, chat) in chats.enumerated() {
-            // What Kore's tap marks (`LinkTaps`, off for a test's feed): the first entry changed.
             chat.transcript.linkDirtyFrom = chat.transcript.entries.count
             chat.transcript.apply(.turnStarted("late-\(i)", origin: .user, at: .now))
             chat.transcript.apply(.text("late-a-\(i)", .answer, String(repeating: "one more line, a longer answer. ", count: 30)))
@@ -84,14 +75,12 @@ struct PhoneBackFeedTests {
         }
         feed.tick()
         let away = phone.sent.count
-        // Back, looking at the first chat: its page, and no other chat's.
         feed.presence(client, onScreen: true, chat: followed[0].id.uuidString)
         feed.tick()
         let back = phone.sent[away...]
         let bytes = back.map(\.bytes).reduce(0, +)
         print("phone back, \(followed.count) followed (Mac): \(bytes) B (one page \(onePage) B)")
         #expect(txChats(back) == [followed[0].id.uuidString], "\(txChats(back))")
-        // Looking at another: what it changed meanwhile only, by its cursor.
         let looked = phone.sent.count
         feed.presence(client, onScreen: true, chat: followed[3].id.uuidString)
         feed.tick()
@@ -99,12 +88,10 @@ struct PhoneBackFeedTests {
         print("then one more looked at (Mac): \(caught.map(\.bytes).reduce(0, +)) B")
         #expect(txChats(caught) == [followed[3].id.uuidString], "\(txChats(caught))")
         if case .txDelta(let delta)? = caught.first(where: { if case .txDelta = $0.message { true } else { false } })?.message {
-            // The late turn's entries only (its answer), not the chat's earlier ones.
             #expect(!delta.upserts.isEmpty && delta.upserts.count <= 3, "\(delta.upserts.map { "\($0.kind) \(($0.text ?? "").prefix(20))" })")
             #expect(delta.upserts.allSatisfy { !($0.text ?? "").hasPrefix("Question") && !($0.text ?? "").hasPrefix("An answer") }, "\(delta.upserts.map { ($0.text ?? "").prefix(20) })")
         }
         #expect(caught.map(\.bytes).reduce(0, +) < onePage / 4)
-        // Looked at again: nothing more.
         let again = phone.sent.count
         feed.presence(client, onScreen: true, chat: followed[3].id.uuidString)
         feed.tick()

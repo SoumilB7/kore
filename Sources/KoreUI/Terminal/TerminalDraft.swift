@@ -1,8 +1,5 @@
 import Foundation
 
-/// Installs a draft through zsh's line editor, never through PTY input. Even multiline text,
-/// substitutions and control bytes remain editable BUFFER contents until the person presses
-/// Return. Startup files are proxied from the user's original ZDOTDIR; none are modified.
 final class TerminalDraft {
     let directory: URL
     let original: String?

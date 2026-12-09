@@ -3,19 +3,9 @@ import KoreCore
 import LinkProtocol
 import src
 
-/// Link 1.11: a chat copied to another place (another folder here, another box, the Mac). The Mac
-/// starts every copy. `chat.copy` names a chat's (or a past session's) files, which the Mac fetches
-/// with rsync, as they are: nothing here changes, a working chat is copied as far as it has got.
-/// A cut's `chat.copy` commit, once the copy is placed elsewhere, takes the source out of the box's
-/// history: its session files into kore-host's own trash, never deleted. `chat.adoptCopy` takes a
-/// copy from staging (`state/staging/<move id>/`, where the Mac's rsync put it) and places it under
-/// its new session id as a new chat, the folder and the id rewritten (`SessionCopy`, in src).
 extension HostDaemon {
-    /// Where a cut's session files go: `state/trash/chats/<time>-<session>/`.
     package var chatTrash: URL { paths.state.appendingPathComponent("trash/chats", isDirectory: true) }
 
-    /// A copy a Mac makes for a phone: this box's own devices decide, as for that phone's own link
-    /// (removed, paused, or only watching is refused), whatever the Mac may do.
     func refusesPhone(_ args: ControlArgs) -> String? {
         guard let said = args.phone else { return nil }
         let phone = UUID(uuidString: said).flatMap { id in devices.all().first { $0.id == id && $0.kind == .phone } }
@@ -24,15 +14,12 @@ extension HostDaemon {
         return "This phone isn't allowed on \(deviceName)"
     }
 
-    // MARK: chat.copy
-
     func copyOut(_ args: ControlArgs, id: String, from client: LinkClient) -> MoveResult {
         func refused(_ code: ResultCode, _ message: String) -> MoveResult { .refused(id, code, message) }
         guard client.holder != nil, let phase = args.phase.flatMap(MovePhase.init(rawValue:)), let source = args.sourceId else {
             return refused(.invalid, "Name the chat and the phase.")
         }
         if let line = refusesPhone(args) { return refused(.deniedControl, line) }
-        // A box chat (open or closed) by its id or its session's; else a past session of the folder's CLI.
         let hc = boxChat(source)
         if let hc, let refusal = Self.held(hc) { return refused(refusal.code, refusal.message) }
         let past: (provider: String, folder: String)?
@@ -52,7 +39,6 @@ extension HostDaemon {
         switch phase {
         case .prepare:
             if let hc, !hc.idle {
-                // A cut stops it first; a copy takes it as far as it has got.
                 if args.stop == true { sleep(hc, final: true) }
             }
             guard !found.files.isEmpty else { return refused(.goneSession, "Nothing to copy yet: the chat hasn't started.") }
@@ -66,12 +52,10 @@ extension HostDaemon {
                     root: found.root.path, files: found.files, gen: hc?.gen ?? 0, title: hc?.title ?? args.title,
                     modelId: settings?.controls?.modelId ?? settings?.modelId, effort: settings?.controls?.effort ?? settings?.effort, mode: settings?.mode))
             answer.move?.bytes = SessionFiles.bytes(found)
-            // A cut takes the draft with it; a copy leaves it with its original.
             answer.move?.settings = args.stop == true ? hc?.settings : hc?.settings.asCopy
             answer.move?.rollbackAt = Self.rollbackPoint(provider, session: session)
             return answer
         case .commit:
-            // A cut's copy is placed elsewhere: the source leaves. Its CLI ends first.
             if let hc { sleep(hc, final: true) }
             do {
                 if !found.files.isEmpty {
@@ -89,8 +73,6 @@ extension HostDaemon {
             return MoveResult(id: id, ok: true)
         }
     }
-
-    // MARK: chat.adoptCopy
 
     func adoptCopy(_ args: ControlArgs, id: String, from client: LinkClient) -> MoveResult {
         func refused(_ code: ResultCode, _ message: String) -> MoveResult { .refused(id, code, message) }
@@ -121,15 +103,12 @@ extension HostDaemon {
                 let folder = args.folder.map(Self.standard), serves(folder), !HostConfig.missing(folder)
             else { return refused(.goneFolder, "That folder isn't on this box.") }
             let files = SessionFiles.tree(staging, under: moveId).map { String($0.dropFirst(moveId.count + 1)) }
-            // Asked again (the link went before the Mac heard the answer): the copy stands, made once.
             if files.isEmpty, let made = boxChat(new) { return MoveResult(id: id, ok: true, message: Self.joined(capped, made.carriedNote), chatId: made.id, settings: Self.said(made)) }
             if let line = refusesPhone(args) { return refused(.deniedControl, line) }
             guard !files.isEmpty else { return refused(.goneSession, "Nothing was staged for that copy.") }
-            // A new id is never one the box has: a chat of its own keeps its history.
             if boxChat(new) != nil { return refused(.staleGen, "A chat with that id is on this box already.") }
             let root = sessionRoot(provider, folder: folder)
             let rewrite = SessionCopy.rewrite(folders: args.folders ?? [], to: SessionFiles.real(folder), session: old, as: new)
-            // Its ceiling before its files: nothing here opens it above it.
             ModeCeilings.put(args.settings?.modeCeiling, for: new)
             var made = false
             defer { if !made { ModeCeilings.put(nil, for: new) } }
@@ -152,7 +131,7 @@ extension HostDaemon {
                 for path in placed { try? FileManager.default.removeItem(at: root.appendingPathComponent(path)) }
                 return refused(.invalid, "The box couldn't make the chat.")
             }
-            // The copy resumes where its source was cut back to (a Claude rollback its file doesn't say).
+            // Claude's session file doesn't record a rollback; the cut point must be carried separately.
             Self.keepRollbackPoint(args.rollbackAt, provider: provider, session: new)
             made = true
             hc.adoptedCopy(transcript: main, line: args.copiedFrom)

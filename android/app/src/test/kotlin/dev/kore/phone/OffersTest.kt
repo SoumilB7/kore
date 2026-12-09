@@ -9,7 +9,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The menus follow what each device's welcome says it does, never its kind. */
 class OffersTest {
     private fun caps(json: String) = Offers.caps(Json.parseToJsonElement(json).jsonObject)
     private val mac = caps("""{"t":"welcome","caps":["tx","attn","blob","commands","control","raise","history","diff","group","board"]}""")
@@ -28,7 +27,6 @@ class OffersTest {
         assertFalse(Offers.boards(box))
     }
 
-    /** S6 (D4 C): a box laying out its own windows offers what a Mac's do, and moves its tabs; until it switches, tabs only. */
     @Test fun aBoxLayingOutItsWindowsOffersGroupsBoardsAndOrder() {
         val current = box + "layout-authority"
         val active = Json.parseToJsonElement("""{"layout":{"mode":"active","generation":1}}""").jsonObject
@@ -44,21 +42,18 @@ class OffersTest {
         assertEquals(emptyList<String>(), Offers.boardItems(current, laid = false))
     }
 
-    /** A Mac's board closes from its title, as a box's does once it lays out its windows. */
     @Test fun aBoardClosesFromItsTitle() {
         assertEquals(listOf("Close board"), Offers.boardItems(mac))
         assertEquals(listOf("Close board"), Offers.boardItems(mac - "group" - "board"))
         assertEquals(emptyList<String>(), Offers.boardItems(box))
     }
 
-    /** The capability drives it: a box that said it does groups would get them. */
     @Test fun theWelcomeNotTheKindDecides() {
         assertTrue("Group" in Offers.tabItems(box + "group", box = true, hasBoards = false, closable = false))
         assertFalse("Group" in Offers.tabItems(mac - "group", box = false, hasBoards = false, closable = false))
         assertEquals(emptySet<String>(), Offers.caps(null))
     }
 
-    /** A Mac from before the caps said them still offers its groups and boards; an old box doesn't. */
     @Test fun anOlderMacKeepsItsGroupsAndBoards() {
         val older = mac - "group" - "board"
         assertEquals(listOf("Rename…", "Show on the Mac", "Group", "Attach to board"), Offers.tabItems(older, box = false, hasBoards = true, closable = false))
@@ -66,7 +61,6 @@ class OffersTest {
         val olderBox = caps("""{"t":"welcome","caps":["tx","attn","commands","control","box","history"]}""")
         assertEquals(listOf("Rename…"), Offers.tabItems(olderBox, box = true, hasBoards = true, closable = false))
         assertEquals(emptyList<String>(), Offers.newItems(olderBox, canReopen = false))
-        // No welcome yet: nothing is offered.
         assertFalse(Offers.groups(emptySet()) || Offers.boards(emptySet()))
     }
 
@@ -79,14 +73,11 @@ class OffersTest {
         assertEquals("Files need a newer Kore on MacBook.", Offers.uploadsOff(mac - "blob", control = true, box = false, name = "MacBook"))
     }
 
-    /** A cold start with no link: the menus keep the device's last caps; 📎 says it isn't connected. */
     @Test fun beforeTheFirstWelcomeTheLastCapsHold() {
         assertEquals(mac, Offers.caps(null, mac))
         assertEquals(listOf("Rename…", "Show on the Mac", "Group", "Attach to board"), Offers.tabItems(Offers.caps(null, mac), box = false, hasBoards = true, closable = false))
         assertEquals(listOf("Board"), Offers.newItems(Offers.caps(null, mac), canReopen = false))
-        // Never seen: nothing assumed.
         assertEquals(emptySet<String>(), Offers.caps(null, null))
-        // A welcome wins over what was kept.
         assertEquals(box, Offers.caps(Json.parseToJsonElement("""{"t":"welcome","caps":["tx","attn","commands","control","box","device","history","blob","diff"]}""").jsonObject, mac))
         assertEquals("Not connected to mybox.", Offers.uploadsOff(box, control = true, box = true, name = "mybox", welcomed = false))
         assertEquals("Not connected to MacBook.", Offers.uploadsOff(emptySet(), control = false, box = false, name = "MacBook", welcomed = false))

@@ -1,16 +1,10 @@
 import Foundation
 
-/// Where kore-host keeps things. Linux: the XDG directories, the runtime folder falling back to
-/// `/run/user/<uid>` when a shell has no `XDG_RUNTIME_DIR` (`su -`, cron, ssh without a session).
-/// macOS: Application Support, unless the XDG variables are set (as tests set them).
+// XDG_RUNTIME_DIR is unset under su -, cron or ssh without a session: fall back to /run/user/<uid>.
 package struct HostPaths: Sendable {
-    /// `config.json`.
     package let config: URL
-    /// Grants, chats and the daemon's pid.
     package let state: URL
-    /// The socket's folder.
     package let runtime: URL
-    /// Why the runtime folder can't be used: nil when it can.
     package let runtimeProblem: String?
 
     package init(environment env: [String: String] = ProcessInfo.processInfo.environment, uid: UInt32 = getuid(), runUser: String = "/run/user") {
@@ -24,8 +18,6 @@ package struct HostPaths: Sendable {
         #else
         state = (xdg("XDG_STATE_HOME") ?? home.appendingPathComponent(".local/state")).appendingPathComponent("kore-host")
         if Self.startsOnDemand(state) {
-            // No service manager: the daemon and every command agree on a folder of its own,
-            // whatever session (or none) each runs in.
             (runtime, runtimeProblem) = (state.appendingPathComponent("run"), nil)
         } else {
             (runtime, runtimeProblem) = Self.runtimeFolder(xdg: env["XDG_RUNTIME_DIR"], uid: uid, runUser: runUser)
@@ -41,7 +33,6 @@ package struct HostPaths: Sendable {
         runtimeProblem = nil
     }
 
-    /// These paths as an on-demand daemon has them (its runtime folder under the state).
     package var onDemand: HostPaths {
         #if os(macOS)
         self
@@ -50,37 +41,24 @@ package struct HostPaths: Sendable {
         #endif
     }
 
-    /// What the running daemon's KoreNet port is doing (`listening …` or why it isn't), for
-    /// `status`: removed when KoreNet is off.
     package var netState: URL { runtime.appendingPathComponent("net.state") }
-    /// Left by whatever restarts the daemon (an update): its next stop says `restart`.
     package var restarting: URL { runtime.appendingPathComponent("restarting") }
-    /// The running daemon's chats, `<working> <open>`, for `kore-host update` to restart only an
-    /// idle box: rewritten when a chat starts or ends a turn, or its CLI starts or stops.
     var chatsState: URL { runtime.appendingPathComponent("chats.state") }
-    /// What this box knows about releases (`UpdateState`): the last check, the Mac that keeps it
-    /// current, the last update a Mac made. `status` reads only this.
     var updateState: URL { state.appendingPathComponent("update.json") }
 
-    /// How kore-host was installed here when it isn't a systemd unit: `launchd` or `on-demand`
-    /// (`HostService.Kind`), in `state/service`. Nothing there for systemd.
     var serviceKind: URL { Self.serviceKind(state) }
     static func serviceKind(_ state: URL) -> URL { state.appendingPathComponent("service") }
 
-    /// Whether `install-service` found no service manager here, so `attach` starts the daemon.
     static func startsOnDemand(_ state: URL) -> Bool {
         (try? String(contentsOf: serviceKind(state), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) == "on-demand"
     }
 
-    /// This user's home: `$HOME` first, as a shell sets it (and a test or a scratch run overrides
-    /// it), else the passwd entry, which is what NSHomeDirectory() reads on Linux.
+    // On Linux NSHomeDirectory() reads the passwd entry, not $HOME; read $HOME first.
     package static func home(_ env: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         if let home = env["HOME"], !home.isEmpty { return URL(fileURLWithPath: home) }
         return URL(fileURLWithPath: NSHomeDirectory())
     }
 
-    /// `$XDG_RUNTIME_DIR/kore-host`, else `<runUser>/<uid>/kore-host` when that folder is there,
-    /// else that path and why it can't be used.
     static func runtimeFolder(xdg: String?, uid: UInt32, runUser: String) -> (URL, String?) {
         if let xdg, !xdg.isEmpty { return (URL(fileURLWithPath: xdg).appendingPathComponent("kore-host"), nil) }
         let fallback = runUser + "/\(uid)"
@@ -92,49 +70,31 @@ package struct HostPaths: Sendable {
             : (folder, "XDG_RUNTIME_DIR isn't set and \(fallback) isn't there: log in over ssh, or run `loginctl enable-linger`")
     }
 
-    /// Throws when the runtime folder can't be used, saying why.
     func needRuntime() throws {
         if let runtimeProblem { throw HostPathsError.noRuntime(runtimeProblem) }
     }
 
     package var grants: URL { state.appendingPathComponent("grants") }
-    /// Phase 18: the devices this box trusts (`<id>.json`, `rev.json`) and those waiting
-    /// (`pending.json`).
     package var devices: URL { state.appendingPathComponent("devices") }
-    /// The box's own identity: its P-256 key (0600) and its device id.
     package var identityKey: URL { state.appendingPathComponent("identity.key") }
     package var deviceId: URL { state.appendingPathComponent("device-id") }
-    /// The owner's name for this box, as an owner Mac sent it (S5, `BoxName`).
     package var boxName: URL { state.appendingPathComponent("name.json") }
-    /// When `kore-host join` last ran: the claim window's start.
     var netJoined: URL { state.appendingPathComponent("net-joined") }
-    /// `kore-host join`'s claim code and the wrong tries at it (0.3.12).
     var netJoinCode: URL { state.appendingPathComponent("net-join-code") }
-    /// A week of what the box's chats spent, a line per model request.
     var usageLedger: URL { state.appendingPathComponent("usage/ledger.jsonl") }
-    /// `attach --proto 2`'s way in: link 2.0 sessions over SSH.
     package var netSocket: URL { runtime.appendingPathComponent("net.sock") }
     package var chats: URL { state.appendingPathComponent("chats") }
-    /// Each CLI's model list as it last gave it (`clis[]`), for a client that connects before
-    /// any CLI runs.
     package var models: URL { state.appendingPathComponent("models.json") }
     package var socket: URL { runtime.appendingPathComponent("link.sock") }
-    /// Where a box chat's `kore-host mcp` asks the daemon (link 1.6, `HostAgent`).
     var agentSocket: URL { runtime.appendingPathComponent("agent.sock") }
     package var pid: URL { runtime.appendingPathComponent("kore-host.pid") }
-    /// Held by the running daemon (`HostLock`): one per runtime folder.
     package var lock: URL { runtime.appendingPathComponent("run.lock") }
 
-    /// A folder only this user can enter (0700), made if it isn't there.
     package static func privateFolder(_ url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
     }
 
-    /// Writes `data` as a file only this user can read (0600), whole or not at all: a temp file,
-    /// synced, then renamed over the old one. A full disk is said in the journal.
-    /// A log about to be appended to ends with a whole line: a torn last line (a crash or power
-    /// loss mid-write) is cut off, so the next line isn't glued onto it and lost.
     package static func endOnNewline(_ url: URL) {
         guard let handle = try? FileHandle(forUpdating: url) else { return }
         defer { try? handle.close() }
@@ -197,17 +157,10 @@ enum HostPathsError: Error, CustomStringConvertible {
     }
 }
 
-/// `config.json`: the folders the host serves, as absolute paths. A file that can't be read is
-/// kept as it is: the journal says why, the box serves nothing from it, and nothing saves over it.
 package struct HostConfig: Codable, Sendable, Equatable {
     package var folders: [String]
-    /// Phase 18: whether the box is on KoreNet (`kore-host net on|off`, `join`, a Mac's
-    /// `net.set`). Off unless set: no tailnet listener, no LocalAPI or netlink watching.
     package var net: Bool?
-    /// Served folders whose window a client closed (`window.close`): still served (their files,
-    /// History, a new chat there), shown as a window again once one opens it or a chat starts there.
     package var closed: [String]?
-    /// Why `config.json` couldn't be read; nil when it could (or isn't there).
     package var unreadable: String?
 
     private enum CodingKeys: String, CodingKey { case folders, net, closed }
@@ -239,13 +192,10 @@ package struct HostConfig: Codable, Sendable, Equatable {
             }
             if !folders.contains(path) { folders.append(path) }
         }
-        // A closed window is one of the folders, or nothing.
         let closed = (config.closed ?? []).compactMap { normalised($0, home: home) }.filter(folders.contains)
         return HostConfig(folders: folders, net: config.net, closed: closed.isEmpty ? nil : closed)
     }
 
-    /// An absolute path as the box keeps it: `~` is this user's home, `.` and `..` are resolved,
-    /// no trailing slash. Nil for a relative path.
     package static func normalised(_ path: String, home: String = HostPaths.home().path) -> String? {
         var path = path.trimmingCharacters(in: .whitespacesAndNewlines)
         if path == "~" {
@@ -257,13 +207,11 @@ package struct HostConfig: Codable, Sendable, Equatable {
         return URL(fileURLWithPath: path).standardizedFileURL.path
     }
 
-    /// Whether a served folder isn't there (moved or deleted): its window stays, said missing.
     package static func missing(_ folder: String) -> Bool {
         var isDir: ObjCBool = false
         return !(FileManager.default.fileExists(atPath: folder, isDirectory: &isDir) && isDir.boolValue)
     }
 
-    /// Writes it (0600, atomic); refused while the file on disk couldn't be read.
     package func save(_ url: URL) throws {
         if let unreadable { throw HostConfigError.unreadable(url.path, unreadable) }
         let encoder = JSONEncoder()

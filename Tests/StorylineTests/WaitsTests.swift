@@ -3,9 +3,6 @@ import Testing
 
 @testable import KoreStorylines
 
-/// A wait resumes its step once, whatever happens inside its check: a check that pokes the waits
-/// (an event it sent) or turns the run loop (a nested pass) starts no pass of its own, so the
-/// wait isn't ended again by the pass it came from (a double resume crashed the host, 2026-12-09).
 @Suite("storyline waits")
 @MainActor
 struct WaitsTests {
@@ -15,9 +12,7 @@ struct WaitsTests {
         let wait = Task { @MainActor in
             try await waits.until("re-entered", timeout: .seconds(30)) { () -> Int? in
                 calls += 1
-                // Inline, before the wait is listed: not yet.
                 guard calls > 1 else { return nil }
-                // A pass inside this pass, as a poke from an event or a nested run loop makes.
                 if calls == 2 { waits.evaluate() }
                 return calls
             }

@@ -5,17 +5,6 @@ import Glibc
 import Musl
 #endif
 
-/// The resource guard's view of a Linux box (kore-host guards its own box): /proc and the memory
-/// cgroup, no root. Plain text reads under `root` ("/" on a box; a fixture folder in tests), so it
-/// builds and is tested on the Mac too.
-///
-/// - pressure: PSI (/proc/pressure/memory): `full avg10` ≥ 10 → 4 (critical), `some avg10` ≥ 10
-///   → 2 (warning), else 1. No PSI (old kernels): from free memory alone.
-/// - free: MemAvailable of MemTotal, or of the cgroup's memory.max when that's lower.
-/// - swap: SwapTotal − SwapFree; compressed: zswap isn't readable unprivileged, so 0.
-/// - memory left (the signature's room on Linux): MemAvailable + SwapFree, or the cgroup's
-///   max − current when lower; swap is fixed there, so the disk isn't its room.
-/// - processes: this user's, from /proc/<pid>/stat, status (VmRSS + VmSwap), io (write_bytes).
 public struct GuardLinux: Sendable {
     public let root: String
     public init(root: String = "/") { self.root = root }
@@ -26,9 +15,6 @@ public struct GuardLinux: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
-    // MARK: Memory
-
-    /// "Key:   123 kB" lines, in bytes.
     static func meminfo(_ text: String) -> [String: Int64] {
         var out: [String: Int64] = [:]
         for line in text.split(separator: "\n") {
@@ -39,7 +25,6 @@ public struct GuardLinux: Sendable {
         return out
     }
 
-    /// PSI's `some`/`full` avg10, as the Mac's pressure levels (1, 2, 4); nil without PSI.
     static func pressure(_ psi: String) -> Int? {
         var some = 0.0, full = 0.0, seen = false
         for line in psi.split(separator: "\n") {
@@ -51,7 +36,6 @@ public struct GuardLinux: Sendable {
         return full >= 10 ? 4 : some >= 10 ? 2 : 1
     }
 
-    /// This process's memory cgroup (v2): its limit and use, when it has a limit.
     private var cgroupDir: String? {
         text("proc/self/cgroup")?.split(separator: "\n").first(where: { $0.hasPrefix("0::") }).map { "sys/fs/cgroup" + $0.dropFirst(3) }
     }
@@ -63,7 +47,6 @@ public struct GuardLinux: Sendable {
         return (max, current)
     }
 
-    /// The memory the box's chats may use: RAM, or the cgroup's limit when lower.
     public var ram: Int64 {
         let total = text("proc/meminfo").map(Self.meminfo)?["MemTotal"] ?? 0
         if let cg = cgroup(), cg.max > 0, total == 0 || cg.max < total { return cg.max }
@@ -75,14 +58,12 @@ public struct GuardLinux: Sendable {
         let total = max(mem["MemTotal"] ?? 0, 1)
         let available = mem["MemAvailable"] ?? total
         var free = Int(Double(available) / Double(total) * 100)
-        // Memory left before OOM: what's available plus swap's room, or the cgroup's room.
         var left = available + (mem["SwapFree"] ?? 0)
         if let cg = cgroup(), cg.max > 0, cg.max < total {
             let room = max(cg.max - cg.current, 0)
             free = min(free, Int(Double(room) / Double(cg.max) * 100))
             left = min(left, room)
         }
-        // The box's PSI, or its cgroup's own (a tight limit stalls the cgroup, not the box).
         let pressure = max(text("proc/pressure/memory").flatMap(Self.pressure) ?? 1,
                            cgroupDir.flatMap { text($0 + "/memory.pressure") }.flatMap(Self.pressure) ?? 1)
         let swapTotal = mem["SwapTotal"] ?? 0
@@ -92,9 +73,6 @@ public struct GuardLinux: Sendable {
                             diskFree: disk?.int64Value ?? Int64.max, memoryLeft: left, swapTotal: swapTotal)
     }
 
-    // MARK: Processes
-
-    /// /proc/<pid>/stat after the name: state, ppid, … starttime (clock ticks after boot).
     static func stat(_ text: String) -> (name: String, state: Character, ppid: Int32, ticks: Double)? {
         guard let open = text.firstIndex(of: "("), let close = text.lastIndex(of: ")") else { return nil }
         let name = String(text[text.index(after: open)..<close])
@@ -112,15 +90,11 @@ public struct GuardLinux: Sendable {
         return hz > 0 ? Double(hz) : 100
     }()
 
-    /// What a chat's CLI gets as its `oom_score_adj` (F15): above kore-host's 0, so when the box
-    /// runs out of memory the kernel (or earlyoom, which reads the same badness) takes a CLI
-    /// before kore-host. Raising it needs no privilege; lowering it would.
+    // Raising oom_score_adj needs no privilege; lowering it would.
     public static let cliOOMScore = 500
 
-    /// Makes `pid` the OOM killer's first pick over kore-host: whether it was written.
     @discardableResult
     public func preferKilled(_ pid: Int32, score: Int = GuardLinux.cliOOMScore) -> Bool {
-        // Written in place: /proc takes no temporary file and rename.
         guard let handle = FileHandle(forWritingAtPath: path("proc/\(pid)/oom_score_adj")) else { return false }
         defer { try? handle.close() }
         return (try? handle.write(contentsOf: Data("\(score)\n".utf8))) != nil
@@ -136,7 +110,6 @@ public struct GuardLinux: Sendable {
         return s.ppid
     }
 
-    /// This user's processes (others' aren't the box chats' and can't be read anyway).
     public func processes(uid: UInt32 = getuid()) -> [GuardProcess] {
         let boot = bootTime
         let pids = ((try? FileManager.default.contentsOfDirectory(atPath: path("proc"))) ?? []).compactMap(Int32.init)
@@ -171,7 +144,6 @@ public struct GuardLinux: Sendable {
         return data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// SIGTERM, then SIGKILL `grace` later, each only while the process is still the one it was.
     @discardableResult
     public func end(_ processes: [GuardProcess.Identity], grace: Double) -> (terminated: Int, killed: Int) {
         func same(_ p: GuardProcess.Identity) -> Bool { start(p.pid).map { abs($0 - p.start) < 0.05 } ?? false }
@@ -188,7 +160,6 @@ public struct GuardLinux: Sendable {
         return (live.count, stubborn.count)
     }
 
-    /// The pids under `top` in `table`, top first.
     public static func subtree(_ top: GuardProcess.Identity, in table: [GuardProcess]) -> [GuardProcess.Identity] {
         let children = Dictionary(grouping: table, by: \.ppid)
         var out: [GuardProcess.Identity] = [top]
@@ -204,7 +175,6 @@ public struct GuardLinux: Sendable {
     }
 }
 
-/// A Linux box, as the guard's `GuardSystem` (kore-host's own).
 public struct LinuxGuardSystem: GuardSystem {
     public let linux: GuardLinux
     public init(root: String = "/") { linux = GuardLinux(root: root) }
@@ -215,9 +185,7 @@ public struct LinuxGuardSystem: GuardSystem {
     public func end(_ processes: [GuardProcess.Identity], grace: Double) { linux.end(processes, grace: grace) }
 }
 
-/// This machine's guard readers: Darwin's on a Mac, Linux's on a box.
 public enum GuardHere {
-    /// A live process's parent and start time.
     public static func process(_ pid: Int32) -> (parent: Int32, start: Double)? {
         #if canImport(Darwin)
         guard let start = GuardDarwin.start(pid), let parent = GuardDarwin.parent(pid) else { return nil }

@@ -10,10 +10,6 @@ import Musl
 import KoreCore
 import LinkProtocol
 
-/// `kore-host mcp`: the `kore_app` server a box chat's CLI starts with while its Arsenal is on
-/// (link 1.6). The same tools as the Mac's `kore mcp` (`AgentTools`); each call is one connection
-/// to the daemon's `agent.sock` with the chat's id and secret (`KORE_AGENT_CHAT`, `KORE_AGENT_PASS`,
-/// which kore-host gave the CLI), answered with what Kore on the Mac decided.
 package enum HostToolServer {
     package static func run(environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
         MCPStdio.run(list: { AgentTools.tools(box: true) }, call: { name, args in call(name, args, environment) })
@@ -21,7 +17,6 @@ package enum HostToolServer {
 
     static func call(_ name: String, _ arguments: AgentTools.Object, _ env: [String: String]) -> AgentTools.Object {
         guard let tool = AgentTools.tool(name, box: true) else { return MCPStdio.failure("No such tool: \(name).") }
-        // kore-host knows the chat by this process (its ancestry): there's no pass to send.
         guard let socket = env["KORE_AGENT_SOCKET"], let chat = env[KoreReach.chatVariable] else {
             return MCPStdio.failure("This runs only under a chat kore-host started.")
         }
@@ -34,15 +29,12 @@ package enum HostToolServer {
         return result.ok ? MCPStdio.success(result.text) : MCPStdio.failure(result.text)
     }
 
-    /// How long kore-host waits for the Mac's answer to a call: as long as a chat on the Mac waits
-    /// (`AgentTools.answerWait`, a wait's own `timeout` included), and the link's margin.
     package static func wait(_ tool: String, _ args: JSONValue?) -> TimeInterval {
         let command = AgentTools.tool(tool, box: true)?.command ?? ""
         let given = (try? args?.encoded()).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? AgentTools.Object ?? [:]
         return TimeInterval(AgentTools.answerWait(command, given) + AgentTools.linkMargin)
     }
 
-    /// One frame out and one back on a Unix socket, blocking, `wait` seconds at most for the answer.
     static func exchange(_ payload: Data, at path: String, wait: TimeInterval) -> Data? {
         #if canImport(Glibc)
         let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
@@ -95,7 +87,6 @@ package enum HostToolServer {
     }
 }
 
-/// The C calls whose names Swift's own shadow here.
 private enum Calls {
     static func connect(_ fd: Int32, _ address: UnsafePointer<sockaddr>, _ length: socklen_t) -> Int32 {
         #if canImport(Darwin)

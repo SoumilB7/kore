@@ -15,24 +15,15 @@ import android.widget.TextView
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
-/**
- * The Mac's render tree as real views: paragraphs read at 15sp with room between lines, code and
- * tables scroll sideways in their own box instead of wrapping into mush, and lists keep their
- * indent. The Mac sends the tree; a box's text is parsed here ([Markdown]). Its text, a table's
- * cells too, picks (`TextPick`); a link opens on a tap.
- */
 object DocViews {
     private const val BODY = 15f
-    /** The least a table column gets in a grid; under it the table stacks (spec §5). */
     private const val COL_MIN = 72
-    /** A stacked card's header column: at least this, at most [STACK_HEADER_CAP] of the card. */
     private const val STACK_HEADER = 52
     private const val STACK_HEADER_CAP = 0.4f
     private const val CELL_SP = 14f
     private const val LINE = 1.4f
     private val CODE = Tone.code
 
-    /** Blocks whose views are already there, the same block at the same place, keep them: a streaming answer builds only its end. */
     fun build(ctx: Context, blocks: List<JsonObject>, into: LinearLayout, color: Int = K.text) {
         var keep = 0
         while (keep < blocks.size && keep < into.childCount && into.getChildAt(keep).tag == blocks[keep]) keep++
@@ -77,13 +68,11 @@ object DocViews {
         links()
     }
 
-    /** A text with a link: picks as before, and a tap on the link opens it. */
     private fun TextView.links() {
         val t = text as? Spanned ?: return
         if (t.getSpans(0, t.length, HostLinkSpan::class.java).isNotEmpty()) movementMethod = android.text.method.LinkMovementMethod.getInstance()
     }
 
-    /** A fenced block (spec §5): the well, radius 12, a hair edge, Mono, scrolling sideways so lines never wrap. */
     private fun code(ctx: Context, body: String, lang: String?) = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
         background = ctx.shape(Tone.well, 12, Tone.hair)
@@ -118,11 +107,6 @@ object DocViews {
         }
     }
 
-    /**
-     * A table that fits the width it gets (spec §5): a grid with wrapping cells when every column
-     * can have [COL_MIN] dp, else one card per row. Nothing scrolls sideways. Which one is decided
-     * by [TableFit] once the width is known, and again only if it changes (a rotation).
-     */
     private fun table(ctx: Context, b: JsonObject): View {
         val header = (b["header"] as? JsonArray)?.map { spans(cellSpans(it)) }.orEmpty()
         val rows = (b["rows"] as? JsonArray)?.map { row -> (row as? JsonArray)?.map { spans(cellSpans(it)) }.orEmpty() }.orEmpty()
@@ -130,7 +114,6 @@ object DocViews {
         return TableBox(ctx, header, rows, align)
     }
 
-    /** The table [v] is in (or is), as "Copy table" copies it ([TableCopy]); null outside one. */
     fun tableText(v: View?): String? {
         var at: View? = v
         while (at != null) {
@@ -159,7 +142,6 @@ object DocViews {
 
         private fun columns(): Int = maxOf(header.size, rows.maxOfOrNull { it.size } ?: 0)
 
-        /** Each column's one-line width (its widest cell) and longest word, padding included. */
         private fun measure(): Pair<List<Int>, List<Int>> {
             val paint = TextView(context).apply { textSize = CELL_SP }.paint
             val bold = TextView(context).apply { textSize = CELL_SP; setTypeface(typeface, Typeface.BOLD) }.paint
@@ -206,11 +188,6 @@ object DocViews {
             }
         }
 
-        /**
-         * One card per row (spec §5): `l1`, radius 12, padding 10 × 14, 6 apart; the first column as
-         * its title (Body medium), then "Header  value" lines. The header column fits the widest
-         * header up to 40 % of the card ([TableFit.headers]); a header too long for it goes above.
-         */
         private fun stacked(width: Int) {
             background = null
             val inner = width - context.dp(28)
@@ -273,15 +250,12 @@ object DocViews {
             if (s.bool("em")) setSpan(StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (s.bool("strike")) setSpan(StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (s.bool("code")) {
-                // Monospaced and tinted, not boxed: a background slab grows with the line spacing.
                 setSpan(TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 setSpan(ForegroundColorSpan(CODE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             val link = s.str("link")
             if (link != null) {
                 setSpan(ForegroundColorSpan(K.accent), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                // Web and mail links open; anything else (a file path, a custom scheme) stays text.
-                // A tap shows where it goes first (`LinkHost`): the text may name another place.
                 if (LinkHost.shown(link) != null) setSpan(HostLinkSpan(link), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }

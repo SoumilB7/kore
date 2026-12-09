@@ -2,10 +2,6 @@ import Foundation
 import KoreCore
 import KoreUI
 
-/// The CLIs' own remote control (phase 13, part A): "/" → Remote control turns it on for the
-/// chat, and the bar's mark says so, its line naming the CLI and where the chat is picked up. A
-/// message typed on the remote side opens a turn that shows it as its prompt, the answer under
-/// it, as any turn shows. A click on the mark turns it off, and the entry offers it again.
 final class RemoteControlOnOff: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -37,7 +33,6 @@ final class RemoteControlOnOff: ChatStoryline {
                 guard let prompt = rows.firstIndex(where: { $0.kind == "user" && $0.text == Self.typed }) else { return false }
                 return rows[(prompt + 1)...].contains { $0.kind == "assistant" && $0.text == Self.answer }
             },
-            // Only looks, as a person would: no scroll, no unfold.
             Expect("the answer drawn in the window", timeout: .seconds(10)) { story in
                 guard let window = story.window, let transcript = story.app.chat?.storyTranscript,
                     let answer = transcript.entries.last(where: { $0.kind == .answer }),

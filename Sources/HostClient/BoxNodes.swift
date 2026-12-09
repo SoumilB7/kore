@@ -2,22 +2,11 @@ import Foundation
 import Synchronization
 import Tailnet
 
-/// The tailnet nodes a box may be on now, best first (`z-docs/phases/phase-18-korenet/
-/// connection-cases.md`): a box has up to two at once (installed Tailscale's, and Kore's own
-/// `<host>-kore`), one online at a time, and moves between them whenever Tailscale starts or
-/// stops there. Every node key known for it (what it said in `net.node`, what its record in this
-/// Mac's book holds after a proof) online first, in the order known; then, when none of those
-/// is online, the same user's online nodes named after it (`mybox`, `mybox-kore`, `mybox-1`,
-/// `mybox-kore-2`) that no other known device holds. Never a tagged, shared or other user's
-/// node. The dial's identity proof decides which really is the box: a wrong one fails its
-/// handshake (the box's device id and signature), and a right one's key is appended after it.
 package enum BoxNodes {
     package struct Candidate: Equatable, Sendable {
         package var key: String
         package var address: String
-        /// Its tailnet name (`mybox-kore`): the reconnect card says which it's trying.
         package var name: String
-        /// One of the box's known keys (else found by its name).
         package var known: Bool
 
         package init(key: String, address: String, name: String, known: Bool) {
@@ -28,12 +17,7 @@ package enum BoxNodes {
         }
     }
 
-    /// The nodes to dial, best first; empty when none is online.
-    /// - keys: the box's known node keys, newest first.
-    /// - names: what it goes by (its host name, its SSH alias).
-    /// - others: node keys other known devices hold (never taken for this box).
-    /// - offline: with nothing online, the newest known node listed offline is tried once anyway
-    ///   (a peer's online flag lags its coming up; the dial's connect is bounded at 5 s).
+    // Tailscale's peer Online flag lags a node coming up, so the newest offline node is tried once anyway.
     package static func candidates(keys: [String], names: [String], status: TailnetStatus, others: Set<String> = [], offline: Bool = false) -> [Candidate] {
         let online = status.peers.filter { $0.online && !$0.tailscaleIPs.isEmpty }
         var out: [Candidate] = []
@@ -57,10 +41,6 @@ package enum BoxNodes {
         return out
     }
 
-    /// Every node to dial at once after a box's `restart` (it may be moving between its nodes,
-    /// and the control server reports a node coming online seconds late): each known key's node
-    /// the tailnet lists, online or not, then the online ones found by name. The first that takes
-    /// the connection wins; the identity proof decides as ever.
     package static func every(keys: [String], names: [String], status: TailnetStatus, others: Set<String> = []) -> [Candidate] {
         var out = candidates(keys: keys, names: names, status: status, others: others)
         for key in keys where !out.contains(where: { $0.key == key }) {
@@ -70,8 +50,6 @@ package enum BoxNodes {
         return out
     }
 
-    /// Dials `nodes` at once, each on its own thread (each connect bounded as `dial` bounds it):
-    /// the first connected, the rest closed as they come; the last error when none connects.
     package static func race<T: Sendable>(
         _ nodes: [Candidate], close: @escaping @Sendable (T) -> Void, _ dial: @escaping @Sendable (Candidate) throws -> T
     ) throws -> (T, Candidate) {
@@ -111,8 +89,7 @@ package enum BoxNodes {
 
     enum RaceError: Error { case none }
 
-    /// Whether a tailnet host name is one a box called one of `names` gets: the name itself,
-    /// Kore's own node's `<name>-kore`, and either with the `-N` Tailscale adds to a name taken.
+    // Tailscale appends -N to a host name already taken in the tailnet.
     package static func named(_ host: String, after names: [String]) -> Bool {
         let host = host.lowercased()
         for raw in names {
@@ -126,7 +103,7 @@ package enum BoxNodes {
         return false
     }
 
-    /// Whether a node is Kore's own (`<host>-kore`, `-kore-N`): userspace, so no sshd answers there.
+    // Kore's own tailnet node is userspace: no sshd answers on it.
     package static func isOwnNode(_ name: String) -> Bool {
         let name = name.lowercased()
         if name.hasSuffix("-kore") { return true }
@@ -134,11 +111,8 @@ package enum BoxNodes {
         return name[..<dash].hasSuffix("-kore")
     }
 
-    /// Whether an SSH host only works over a tailnet: a tailnet address or a MagicDNS name.
     package static func overTailnet(_ host: String) -> Bool { isTailnetAddress(host) || host.lowercased().hasSuffix(".ts.net") }
 
-    /// Whether an address is a tailnet one (100.64.0.0/10, fd7a:115c:a1e0::/48): an SSH alias
-    /// whose host is one only works while that node is online.
     package static func isTailnetAddress(_ host: String) -> Bool {
         if host.lowercased().hasPrefix("fd7a:115c:a1e0:") { return true }
         let parts = host.split(separator: ".").compactMap { Int($0) }

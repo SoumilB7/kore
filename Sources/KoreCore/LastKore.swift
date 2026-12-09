@@ -1,17 +1,9 @@
 import Foundation
 
-/// The CLIs the last Kore left. Kore gone by a crash or a kill leaves them to its `ChildReaper`:
-/// SIGTERM at once, what outlasts its grace killed. A Kore started meanwhile starts no CLI on a
-/// session before that reaper is done (`gone`), so a session never has its old CLI and a new one
-/// live at once. The old CLI can't be found by its session (Codex's app-server doesn't name its
-/// thread), but its reaper can: a running reaper with no Kore over it. With none, which is nearly
-/// always, nothing waits.
+// Never run a session's old CLI and a new one at once: wait for the last Kore's reaper first.
 package final class LastKore: Sendable {
-    /// This Kore's, looked for once, at its first CLI on a session. Tests set their own.
     package static let shared = HostSetting(LastKore())
 
-    /// How long past its grace a reaper is waited for: its passes take longer on a busy Mac, and
-    /// one that never ends can't keep a chat from starting.
     static let slack: Duration = .seconds(5)
 
     package init() {}
@@ -19,7 +11,6 @@ package final class LastKore: Sendable {
     #if canImport(Darwin)
     private let search = HostSetting<Task<(left: [ProcessChild], until: ContinuousClock.Instant), Never>?>(nil)
 
-    /// Returns once the last Kore's CLIs have ended, and how long that took; throws when cancelled.
     @discardableResult
     package func gone() async throws -> Duration {
         let looking = search.value ?? Task.detached(priority: .userInitiated) {
@@ -34,7 +25,6 @@ package final class LastKore: Sendable {
         return left.isEmpty ? .zero : ContinuousClock.now - began
     }
 
-    /// The reapers whose Kore has gone: their parent is launchd, as any orphan's is.
     static func reapers() -> [ProcessChild] {
         var pids = [pid_t](repeating: 0, count: 4096)
         let bytes = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
@@ -44,14 +34,11 @@ package final class LastKore: Sendable {
             .compactMap { ProcessChild($0) }
     }
 
-    /// A shell running the reaper's script, this version's or another's (`ChildReaper.opening`).
     static func isReaper(_ pid: pid_t) -> Bool {
         var name = [CChar](repeating: 0, count: 64)
         guard proc_name(pid, &name, UInt32(name.count)) > 0,
             ["sh", "bash", "dash", "zsh"].contains(String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self))
         else { return false }
-        // Its arguments can't be read for a moment just after its Kore went (EIO): asked again,
-        // briefly. Only an orphaned shell gets here.
         for attempt in 0..<20 {
             if attempt > 0 { usleep(5_000) }
             guard let arguments = arguments(pid) else { continue }
@@ -60,7 +47,6 @@ package final class LastKore: Sendable {
         return false
     }
 
-    /// Its executable, arguments and environment as the kernel keeps them; nil when unreadable now.
     private static func arguments(_ pid: pid_t) -> Data? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0

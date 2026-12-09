@@ -5,15 +5,6 @@ import KoreUI
 import LinkProtocol
 import Tailnet
 
-// Kore's tailnet on the first page (owner, 0.3.8): its state showed only inside Devices. Not
-// signed in, the Welcome (This Mac's tab and each box's) and a folder window's title row say it
-// in one quiet line, "Kore's tailnet: not signed in · Sign in", and Sign in acts right there,
-// following it to "signed in as …"; signed in, nothing extra. The title row's network icon has
-// the needs-you dot meanwhile. Scripted: no tailnet, no browser.
-
-/// This Mac's Kore's own tailnet never signed in (it's the Mac's node, Tailscale isn't running):
-/// the line on the Welcome and in the folder window's title row, Sign in from the Welcome opens
-/// its page once, the line follows it, "signed in as …" a moment, then nothing.
 final class WelcomeOwnCueMac: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -47,9 +38,6 @@ final class WelcomeOwnCueMac: ChatStoryline {
     }
 }
 
-/// A box whose Kore's own tailnet waits for a sign-in (NeedsLogin): its Welcome tab says it under
-/// its name, the Mac's tab nothing (this Mac signed in); Sign in opens the box's page here, the
-/// line follows it to "Ready · Kore's tailnet: signed in as …", then it's gone.
 final class WelcomeOwnCueBox: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -94,16 +82,13 @@ final class WelcomeOwnCueBox: ChatStoryline {
     }
 }
 
-/// What the Kore's tailnet cue storylines share.
 @MainActor
 enum OwnCueStory {
     static let owner = "owner@example.com"
     static let page = "https://login.tailscale.com/a/k0re-mac"
     static let boxPage = "https://login.tailscale.com/a/k0re-box"
-    /// The box (never SSH'd: `.invalid` doesn't resolve).
     static let box = "own-cue-box.invalid"
     static var boxOwn: NetNodeWire.Own = .signedOut(.never, page: boxPage)
-    /// "signed in as …" and "Ready" wait here until the storyline lets them go.
     static var held: [@MainActor () -> Void] = []
 
     static func cue(_ box: String?) -> OwnCue? {
@@ -118,7 +103,6 @@ enum OwnCueStory {
         Devices.shared.changed()
     }
 
-    /// This Mac's own tailnet as its node: waiting for its sign-in, or signed in.
     static func mac(signedIn: Bool) {
         guard let net = DevicesStory.net else { return }
         net.authURL = signedIn ? nil : page
@@ -129,7 +113,6 @@ enum OwnCueStory {
         Devices.shared.changed()
     }
 
-    /// The moments held, and put back after.
     struct Hold: Step {
         var label: String { "The \"signed in\" moments wait for the storyline" }
 
@@ -138,7 +121,6 @@ enum OwnCueStory {
             OwnCueStory.boxOwn = .signedOut(.never, page: OwnCueStory.boxPage)
             Devices.shared.sleepShown = { await withCheckedContinuation { go in OwnCueStory.held.append { go.resume() } } }
             BoxOwnFollow.shared.schedule = { seconds, work in
-                // The follow's own 10-minute end never comes here; "Ready"'s moment is held.
                 guard seconds == BoxOwnFollow.shownFor else { return {} }
                 var live = true
                 OwnCueStory.held.append { if live { work() } }
@@ -148,7 +130,6 @@ enum OwnCueStory {
         }
     }
 
-    /// The box listed (its tab on the Welcome), reached on KoreNet, its own tailnet waiting.
     struct Box: Step {
         var label: String { "A box on KoreNet whose Kore's tailnet isn't signed in" }
 
@@ -172,7 +153,6 @@ enum OwnCueStory {
         }
     }
 
-    /// The device's line says `line`, with `action` (or none) on it, on the Welcome.
     struct Line: Step {
         let box: String?
         let line: String
@@ -208,7 +188,6 @@ enum OwnCueStory {
         }
     }
 
-    /// The device's line is gone from the Welcome.
     struct Gone: Step {
         let box: String?
         var label: String { "No Kore's tailnet line for " + (box ?? "this Mac") }
@@ -223,7 +202,6 @@ enum OwnCueStory {
         }
     }
 
-    /// The line's action, pressed on the Welcome.
     struct Press: Step {
         let box: String?
         var label: String { "Press the line's action" }
@@ -237,14 +215,12 @@ enum OwnCueStory {
         }
     }
 
-    /// The Welcome window's picture.
     struct Shot: Step {
         let name: String
         init(_ name: String) { self.name = name }
         var label: String { "Snapshot the Welcome “\(name)”" }
 
         func run(_ story: StoryContext) async throws {
-            // The Welcome cross-fades between This Mac and a box: its picture once it's done.
             try await Task.sleep(for: .milliseconds(600))
             guard let welcome = DevicesFromWelcome.welcome, let png = snapshot(welcome) else { throw StoryFailure.other("no Welcome to snapshot") }
             try png.write(to: story.outputs.appendingPathComponent("\(name).png"))

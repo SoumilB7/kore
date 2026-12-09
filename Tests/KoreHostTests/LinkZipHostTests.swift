@@ -7,10 +7,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// Frame compression over KoreNet (0.3.14, the replica doc's §7b): the box sends its welcome and
-/// snapshot as soon as the session is up, before any link message, so a client says it reads
-/// deflated frames in its KoreNet hello (`linkCaps`) and gets them from its first frame, the first
-/// link and every redial. A client from before says nothing there and gets plain frames.
 @Suite("link frame compression on a box over KoreNet", .serialized)
 @MainActor
 struct LinkZipHostTests {
@@ -34,13 +30,11 @@ struct LinkZipHostTests {
         }
         func snapshot(_ d: Dialled) throws -> Data { try #require(d.got.first { Self.type($0) == "snapshot" }) }
 
-        // A client from before: its hello says nothing, every frame plain.
         let before = try await link(nil)
         let plain = try snapshot(before)
         #expect(!before.got.contains(where: LinkZip.isPacked) && plain.count > 4 * LinkZip.threshold)
         before.session.close("quit")
 
-        // Its first link and a redial: deflated from the welcome on, read as it was.
         for _ in 0..<2 {
             let d = try await link([LinkZip.cap])
             let packed = try snapshot(d)
@@ -52,7 +46,6 @@ struct LinkZipHostTests {
         }
     }
 
-    /// A box from before never deflates, whatever the device says.
     @Test func aBoxThatDoesntOfferItStaysPlain() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -72,7 +65,6 @@ struct LinkZipHostTests {
         }
     }
 
-    /// The type counted per frame is the top level's, whatever order the keys come in.
     @Test func theFramesTypeIsItsTopLevels() {
         #expect(LinkBytes.type(Data(#"{"a":{"t":"inner"},"list":[{"t":"x"},"t"],"t":"snapshot","w":[1,{"t":"y"}]}"#.utf8)) == "snapshot")
         #expect(LinkBytes.type(Data(#"{"t":"delta","x":1}"#.utf8)) == "delta")

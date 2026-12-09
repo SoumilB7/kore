@@ -6,8 +6,6 @@ import LinkProtocol
 import Synchronization
 import Tailnet
 
-/// One KoreNet session pumped by its socket on a queue of its own (as the phone's are), its
-/// events handed to the main actor.
 final class Wire: @unchecked Sendable {
     enum Event: Sendable {
         case up(NetPeer, [DeviceRecord]?)
@@ -24,7 +22,6 @@ final class Wire: @unchecked Sendable {
     private let told: @Sendable (Event) -> Void
     private let lock = NSLock()
     private var note: String?
-    /// What the trace should know of how it ended.
     var ending: String? { lock.withLock { note } }
 
     init(_ session: NetSession, told: @escaping @Sendable (Event) -> Void) {
@@ -53,7 +50,6 @@ final class Wire: @unchecked Sendable {
         }
     }
 
-    /// The phone's side goes (the app quit, the link dropped): its socket closes.
     func close(_ reason: String = "quit") {
         queue.async { [self] in
             session.close(reason)
@@ -64,8 +60,6 @@ final class Wire: @unchecked Sendable {
     private func pump() {
         guard !toldClosed else { return }
         let messages = session.pump()
-        // Welcomed, even when the close came in the same read (a busy Mac's phone reads late):
-        // the app's NetConnection keeps its session's `established` too.
         if let peer = session.established, !toldUp {
             toldUp = true
             told(.up(peer, session.directory))
@@ -98,12 +92,10 @@ final class Wire: @unchecked Sendable {
     }
 }
 
-/// The wire a callback belongs to, set once it's made.
 final class Slot: @unchecked Sendable {
     weak var wire: Wire?
 }
 
-/// The phone's `NodeMachine` (android/link node/NodeMachine.kt), line for line, on virtual time.
 struct NodeMachine: Equatable {
     enum AwayWhy: String { case asleep, off, unreachable, waiting, netOff }
     enum State: Equatable {
@@ -117,16 +109,12 @@ struct NodeMachine: Equatable {
     }
 
     static let capMS: Int64 = 300_000
-    /// A box waiting for its Mac's push is tried at least this often while on screen.
     static let waitingCapMS: Int64 = 60_000
     private(set) var state = State.idle
     private var attempt = 0
-    /// After a `restart`: the next of `restartMS` waits.
     private var quick: Int?
     static let restartMS: [Int64] = [1_000, 2_000, 5_000]
-    /// A box's machine: `unknown` there means its Mac's push is on its way.
     var box = false
-    /// The node last said its KoreNet went off: dials it refuses meanwhile are that.
     private var netOff = false
 
     mutating func on(_ event: Event, now: Int64) {
@@ -175,7 +163,6 @@ struct NodeMachine: Equatable {
         case "revoked": return .removed
         case "unknown": return box ? backoff(now, .waiting, cap: Self.waitingCapMS) : .denied("unknown")
         case "refused", "proof": return .denied(reason!)
-        // The Mac's KoreNet switched off: back by itself once it's on (on screen, as here).
         case "off": return backoff(now, .netOff, cap: Self.waitingCapMS)
         case "paused": return .away(.off, at: nil, attempt: 0)
         case "online": return connecting(reset: true)
@@ -208,7 +195,6 @@ struct NodeMachine: Equatable {
     }
 }
 
-/// A Home row on the phone: the node's name, its pill (`stateWords`) and glyph (`nodeLook`).
 struct PhoneRow: Equatable, CustomStringConvertible {
     var id: UUID
     var kind: NodeKind
@@ -247,13 +233,6 @@ struct PhoneRow: Equatable, CustomStringConvertible {
     }
 }
 
-/// The Android app's `:link` (JoinFlow, NodeClient, NetDialer) as Swift over the real `KoreNet`
-/// client session: the Join screen knocking on the tailnet's Macs, Allow on the Mac, the Mac's
-/// directory kept, one node client per Mac and box with its own `NodeMachine`, resume tickets,
-/// presence on each new link, and the tailnet's peer changes as triggers.
-///
-/// One shortcut: the Swift client session dials a server it already has a record of, so first
-/// contact is given the Mac's record (the app pins it from the Mac's welcome).
 @MainActor
 final class PhoneEmu {
     enum JoinStep: Equatable, CustomStringConvertible {
@@ -279,14 +258,9 @@ final class PhoneEmu {
         var hostName: String?
         var rev: Int?
         var wake: Task<Void, Never>?
-        /// Taken offline on the Mac: the link stays, parked, until its `bye online`.
         var parked = false
-        /// The last dial's book: a node key its welcome appended is kept from it.
         var book: DeviceBook?
-        /// The node's windows as its last snapshot or delta listed them (a delta's list replaces
-        /// the whole, as the app's `NodeClient.merge`), as sent: never put right here.
         var windows: [[String: JSONValue]] = []
-        /// Its answers to this phone's commands, by id.
         var results: [String: [String: JSONValue]] = [:]
         init(_ record: DeviceRecord) {
             self.record = record
@@ -307,7 +281,6 @@ final class PhoneEmu {
     private let folder: URL
     private let macRecord: @MainActor () -> DeviceRecord
     private(set) var step = JoinStep.join
-    /// The nodes it keeps (the app's own store): the Mac, then the boxes its directory listed.
     private(set) var known: [DeviceRecord] = []
     private(set) var clients: [UUID: Client] = [:]
     private(set) var running = false
@@ -315,7 +288,6 @@ final class PhoneEmu {
     private var bus: Task<Void, Never>?
     private var generation = 0
     private var reinstalls = 0
-    /// Every node's machine state as it changed (debugging a stuck run).
     private(set) var trail: [String] = []
 
     init(label: String, name: String, ip: String, net: SharedTailnet, clock: VirtualClock, pulse: Pulse, folder: URL, mac: @escaping @MainActor () -> DeviceRecord) {
@@ -332,16 +304,11 @@ final class PhoneEmu {
 
     private var tailnet: NodeNet { NodeNet(net, ip: ip) }
 
-    /// The phone's sessions keep the world's time: a handshake's window (20 s) is the world's,
-    /// not the test machine's under load.
     private var sessionClock: @Sendable () -> Date {
         let clock = clock
         return { Date(timeIntervalSince1970: 1_800_000_000).addingTimeInterval(Double(clock.nowMS) / 1000) }
     }
 
-    // MARK: The owner's taps
-
-    /// "Join KoreNet": signs in to Tailscale (the embedded tailnet) and knocks on the Macs.
     func join() {
         if net.node(ip) == nil { net.add(SharedTailnet.Node(name: label, kind: .phone, ip: ip, nodeKey: nodeKey, bindIP: ip)) }
         net.setState(ip, .running)
@@ -354,14 +321,11 @@ final class PhoneEmu {
         pulse.beat()
     }
 
-    /// The app is killed and opened again: links go (sockets close), tickets with them; the
-    /// nodes it keeps start again.
     func restart() {
         stopAll()
         start()
     }
 
-    /// The app reinstalled: a new device id and keys; with `newNode`, a new tailnet node too.
     func reinstall(newNode: Bool) {
         stopAll()
         known = []
@@ -408,8 +372,6 @@ final class PhoneEmu {
         pulse.beat()
     }
 
-    // MARK: Join
-
     private func knock(_ mine: Int) async {
         let started = clock.now
         while generation == mine, !Task.isCancelled, clock.now - started < .seconds(600) {
@@ -451,8 +413,6 @@ final class PhoneEmu {
         step = .allowing(mac.hostName)
         pulse.beat()
         let ended = Feed<Wire.Event>()
-        // First contact waits on the owner's Allow: its window stays the machine's (the world's
-        // time moves on while the card is up).
         let wire = Wire(NetSession(fd: fd, role: .client(setup))) { event in
             switch event {
             case .up, .closed: ended.send(event)
@@ -460,9 +420,6 @@ final class PhoneEmu {
             }
         }
         trail.append("enroll \(device.uuidString.prefix(4)) at \(clock.nowMS / 1000)s")
-        // The wire (and its session, which owns the socket) lives until the handshake ends: a
-        // local used on one path only after the await may be released at it, closing the socket
-        // under the Mac's welcome (a plain EOF: the Mac logged `connect`, the phone saw `closed`).
         let event = await ended.next()
         withExtendedLifetime(wire) {}
         trail.append("enroll ended \(String(describing: event).prefix(40)) at \(clock.nowMS / 1000)s" + (wire.ending.map { " (\($0))" } ?? ""))
@@ -480,7 +437,6 @@ final class PhoneEmu {
         }
     }
 
-    /// The Mac's welcome: pin it, keep its directory, go Home; its node client dials at once.
     private func joined(_ mac: DeviceRecord, directory: [DeviceRecord]) {
         step = .joined(mac.name)
         known = [mac]
@@ -493,7 +449,6 @@ final class PhoneEmu {
         pulse.beat()
     }
 
-    /// The boxes an owner Mac's directory lists (its own record first).
     private func keepDirectory(_ directory: [DeviceRecord]) {
         let boxes = directory.filter { $0.kind == .box }
         guard let mac = known.first(where: { $0.kind == .mac }) else { return }
@@ -506,8 +461,6 @@ final class PhoneEmu {
             }
         }
         for box in boxes { clients[box.id]?.record = box }
-        // A box the Mac names now holds this phone, or can be reached: tried again at once
-        // (`NodeClient.named`); boxes that said `paused` hear the Mac took it back.
         for box in boxes {
             guard let c = clients[box.id], running, !c.parked else { continue }
             switch c.machine.state {
@@ -515,7 +468,6 @@ final class PhoneEmu {
                 c.machine.on(.trigger, now: clock.nowMS)
                 drive(c)
             case .removed:
-                // Named again by the Mac: allowed again (`NodeClient.named` on a box).
                 c.ticket = nil
                 c.machine.on(.allowed, now: clock.nowMS)
                 drive(c)
@@ -530,8 +482,6 @@ final class PhoneEmu {
         clients[record.id] = c
         return c
     }
-
-    // MARK: Node clients
 
     private func drive(_ c: Client) {
         trail.append("\(c.record.name):\(c.machine.state)")
@@ -551,13 +501,8 @@ final class PhoneEmu {
         pulse.beat()
     }
 
-    /// `NetDialer.dial`: the node's address by its node key, WhoIs of it, the session. A Mac whose
-    /// known node is gone or offline is looked for among this phone's user's online Macs
-    /// (`NetDialer.movedMacs`; here the first, as a world has one Mac): its proof decides.
     private func dial(_ c: Client) {
         let status = net.status(of: ip)
-        // Of the nodes it knows for the device, an online one first: a Mac that moved back to a
-        // node it had before (Kore's own beside a quit Tailscale) is on that one, not the other.
         let known = status.peers.filter { c.record.nodeKeys.contains($0.publicKey) }
         var found = known.first(where: \.online) ?? known.first
         if c.record.kind == .mac, found?.online != true, let user = status.selfNode?.userID,
@@ -588,7 +533,6 @@ final class PhoneEmu {
         let id = c.record.id
         let mine = generation
         let slot = Slot()
-        // The handshake is work under way: the world's time waits for it.
         let pulse = pulse
         pulse.began()
         let shaking = Mutex(true)
@@ -619,8 +563,6 @@ final class PhoneEmu {
             c.dialing = false
             c.ticket = peer.ticket
             var record = peer.record
-            // The Mac's new node key, appended after its proof and a same-user WhoIs (ID2), is
-            // kept, as the app keeps `NetClientSession`'s pinned record.
             if let kept = (try? c.book?.record(record.id)) ?? nil { record.nodeKeys = kept.nodeKeys }
             if record != c.record { c.record = record }
             if c.record.kind == .mac, let directory { keepDirectory(directory) }
@@ -630,7 +572,6 @@ final class PhoneEmu {
         case .message(let m):
             if case .string("welcome")? = m["t"], case .object(let host)? = m["host"], case .string(let n)? = host["name"] { c.hostName = n }
             if case .string("snapshot")? = m["t"], case .int(let rev)? = m["rev"] { c.rev = Int(rev) }
-            // A snapshot is the whole state (no windows: none); a delta's list, when it has one.
             if case .string(let t)? = m["t"], t == "snapshot" || t == "delta" {
                 if case .array(let list)? = m["windows"] {
                     c.windows = list.compactMap { if case .object(let w) = $0 { w } else { nil } }
@@ -661,7 +602,6 @@ final class PhoneEmu {
         drive(c)
     }
 
-    /// The tailnet's peer changes: a node coming online is tried at once.
     private func listenToTailnet() {
         bus?.cancel()
         let events = tailnet.events()
@@ -669,9 +609,6 @@ final class PhoneEmu {
             for await event in events {
                 guard let self, !Task.isCancelled else { return }
                 if case .peer(_, let key?, let online?) = event, online {
-                    // A node of this user's coming online may be its Mac on a new node (Kore's own
-                    // tailnet after Tailscale's app went): an away Mac is tried, as the app's own
-                    // retries (backoff, the app opening) do on the phone.
                     let node = self.net.status(of: self.ip).peers.first { $0.publicKey == key }
                     let movedMac = node.map { $0.os == "macOS" && $0.userID == self.net.status(of: self.ip).selfNode?.userID } ?? false
                     for c in self.clients.values where !c.parked && (c.record.nodeKeys.contains(key) || movedMac && c.record.kind == .mac) {
@@ -683,15 +620,11 @@ final class PhoneEmu {
         }
     }
 
-    /// A `devices.set`'s records, as the wire carries them.
     static func records(_ value: JSONValue?) -> [DeviceRecord]? {
         guard let value, let data = try? JSONEncoder().encode(value) else { return nil }
         return DevicesWire.decode([DeviceRecord].self, data)
     }
 
-    // MARK: What it shows
-
-    /// Home: the Mac first, then its boxes.
     var rows: [PhoneRow] {
         known.compactMap { record in
             guard let c = clients[record.id] else { return nil }
@@ -703,10 +636,8 @@ final class PhoneEmu {
 
     func state(of id: UUID) -> NodeMachine.State? { clients[id]?.machine.state }
 
-    /// The Mac's node, as this phone keeps it.
     var macClient: Client? { clients.values.first { $0.record.kind == .mac } }
 
-    /// The Mac's windows as this phone has them: each one's id and name, in the order sent.
     var macWindows: [(id: String, name: String)] {
         (macClient?.windows ?? []).map { w in
             let text = { (k: String) -> String in if case .string(let v)? = w[k] { v } else { "" } }
@@ -714,14 +645,11 @@ final class PhoneEmu {
         }
     }
 
-    /// A window's tabs' titles as this phone has them.
     func macTabs(_ windowId: String) -> [String] {
         guard let window = macClient?.windows.first(where: { $0["id"] == .string(windowId) }), case .array(let tabs)? = window["tabs"] else { return [] }
         return tabs.compactMap { if case .object(let t) = $0, case .string(let title)? = t["title"] { title } else { nil } }
     }
 
-    /// A command to the Mac as the app sends one (`{"t":"cmd"}`, `NodeClient.call`): its id, nil
-    /// with no link up.
     @discardableResult
     func command(_ cmd: String) -> String? {
         guard let wire = macClient?.wire else { return nil }
@@ -730,13 +658,11 @@ final class PhoneEmu {
         return id
     }
 
-    /// The Mac's answer to a command: ok, else its code and its words, as the app says them.
     func answer(_ id: String?) -> (ok: Bool, code: String?, message: String?)? {
         guard let id, let m = macClient?.results[id] else { return nil }
         let text = { (k: String) -> String? in if case .string(let v)? = m[k] { v } else { nil } }
         return (m["ok"] == .bool(true), text("code"), text("message"))
     }
-    /// A node as this phone keeps it (its node keys among it).
     func record(of id: UUID) -> DeviceRecord? { clients[id]?.record }
 }
 

@@ -5,10 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Kore's Jupyter server keeps to what a notebook needs (file audit L5, L15): its token is never
-/// in its arguments (a 0600 config only while it starts), its root holds links to the open
-/// notebooks' folders only, plain http off this Mac and the tailnet gets one warning line, and
-/// a notebook starts no kernel until the owner runs a cell or picks one.
 @MainActor
 @Suite("Notebook server safety")
 struct NotebookServerSafetyTests {
@@ -45,13 +41,12 @@ struct NotebookServerSafetyTests {
         let pa2 = JupyterServer.sessionPath(for: a.appendingPathComponent("eval.ipynb"), root: root)
         let pb = JupyterServer.sessionPath(for: b.appendingPathComponent("train.ipynb"), root: root)
         #expect(pa.hasPrefix("hidden__-") && pa.hasSuffix("/train.ipynb"), "\(pa)")
-        #expect(pa.split(separator: "/")[0] == pa2.split(separator: "/")[0])  // one link per folder
-        #expect(pa.split(separator: "/")[0] != pb.split(separator: "/")[0])   // same name, other folder
+        #expect(pa.split(separator: "/")[0] == pa2.split(separator: "/")[0])
+        #expect(pa.split(separator: "/")[0] != pb.split(separator: "/")[0])
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2)
         #expect(JupyterServer.notebookPath(pa, root: root) == a.path + "/train.ipynb")
         #expect(JupyterServer.notebookPath(pb, root: root) == b.path + "/train.ipynb")
         #expect(JupyterServer.notebookPath("nowhere/x.ipynb", root: root) == nil)
-        // A link left pointing elsewhere is pointed back.
         let link = root.appendingPathComponent(String(pa.split(separator: "/")[0])).path
         unlink(link)
         symlink("/", link)
@@ -78,8 +73,6 @@ struct NotebookServerSafetyTests {
         #expect(JupyterAddress.isPrivate(host: "x", addresses: [Array(repeating: 0, count: 10) + [0xFF, 0xFF, 127, 0, 0, 1]]))
     }
 
-    /// L15: a kernel starts in the notebook's folder, so it runs only once the owner asks:
-    /// opening a notebook and its picker start nothing; a run does.
     @Test func aNotebookStartsNoKernelUntilTheOwnerRunsACell() async {
         let engine = FakeNotebookEngine()
         let was = NotebookKernels.engine

@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Moving tabs: a drag in the tab bar, ⌃⇧⇟ and ⌃⇧⇞.
 @MainActor
 struct TabOrderTests {
     private func workspace(tabs count: Int) -> Workspace {

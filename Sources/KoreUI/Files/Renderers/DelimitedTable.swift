@@ -1,8 +1,5 @@
 import Foundation
 
-/// A CSV or TSV file as rows of cells, kept as byte ranges into the file's data, so a 50k-row
-/// file costs its bytes plus eight bytes a cell. A cell's text is decoded only when it's drawn,
-/// copied or sorted. RFC 4180 quoting: `"a, b"`, `""` for a quote, line breaks inside quotes.
 final class DelimitedTable: Sendable {
     enum Delimiter: UInt8, Sendable {
         case comma = 0x2C
@@ -20,11 +17,8 @@ final class DelimitedTable: Sendable {
         }
     }
 
-    /// One cell: where it starts, how long it is, and whether it was quoted (and so may hold
-    /// doubled quotes).
     struct Cell: Sendable {
         let start: UInt32
-        /// The sign bit marks a quoted cell.
         let packed: Int32
 
         var length: Int { Int(packed & Int32.max) }
@@ -33,16 +27,12 @@ final class DelimitedTable: Sendable {
 
     let data: Data
     let delimiter: Delimiter
-    /// Row r's cells are `cells[rowStarts[r]..<rowStarts[r + 1]]`; row 0 is the header.
     private let rowStarts: [Int32]
     private let cells: [Cell]
     let columns: Int
-    /// The file had more rows than `limit`; the rest weren't read.
     let capped: Bool
-    /// Columns whose values are mostly numbers: right-aligned, and sorted as numbers.
     let numeric: [Bool]
 
-    /// Rows after the header.
     var rows: Int { rowStarts.count - 2 }
 
     private init(data: Data, delimiter: Delimiter, rowStarts: [Int32], cells: [Cell], columns: Int, capped: Bool) {
@@ -68,12 +58,10 @@ final class DelimitedTable: Sendable {
         self.numeric = numeric
     }
 
-    /// The text of a cell (row 0 is the header); "" past a short row's end.
     func text(row: Int, column: Int) -> String {
         Self.text(data: data, cells: cells, rowStarts: rowStarts, row: row, column: column)
     }
 
-    /// How many cells the row has (rows can be ragged).
     func count(row: Int) -> Int { Int(rowStarts[row + 1] - rowStarts[row]) }
 
     private static func text(data: Data, cells: [Cell], rowStarts: [Int32], row: Int, column: Int) -> String {
@@ -91,8 +79,6 @@ final class DelimitedTable: Sendable {
         else { return nil }
         return Double(trimmed.replacingOccurrences(of: ",", with: ""))
     }
-
-    // MARK: - Parsing
 
     enum Failure: Error {
         case notText
@@ -120,7 +106,6 @@ final class DelimitedTable: Sendable {
                 rowCells = 0
             }
             while i < n {
-                // One cell.
                 var start = i
                 var length = 0
                 var quoted = false
@@ -139,7 +124,6 @@ final class DelimitedTable: Sendable {
                         i += 1
                     }
                     length = i - start
-                    // The closing quote, then anything up to the separator (lenient).
                     while i < n, bytes[i] != separator, bytes[i] != 0x0A, bytes[i] != 0x0D { i += 1 }
                 } else {
                     while i < n, bytes[i] != separator, bytes[i] != 0x0A, bytes[i] != 0x0D { i += 1 }
@@ -149,7 +133,6 @@ final class DelimitedTable: Sendable {
                 rowCells += 1
                 if i < n, bytes[i] == separator {
                     i += 1
-                    // A trailing separator leaves one more, empty cell.
                     if i == n || bytes[i] == 0x0A || bytes[i] == 0x0D {
                         cells.append(Cell(start: UInt32(base + i), packed: 0))
                         rowCells += 1
@@ -157,7 +140,6 @@ final class DelimitedTable: Sendable {
                         continue
                     }
                 }
-                // End of line: \n, \r\n or \r.
                 if i < n, bytes[i] == 0x0D { i += 1 }
                 if i < n, bytes[i] == 0x0A { i += 1 }
                 endRow()
@@ -168,14 +150,11 @@ final class DelimitedTable: Sendable {
             }
             if rowCells > 0 { endRow() }
         }
-        // Always a header row, even for an empty file.
         if rowStarts.count == 1 { rowStarts.append(0) }
         return DelimitedTable(
             data: data, delimiter: delimiter, rowStarts: rowStarts, cells: cells, columns: max(columns, 1), capped: capped)
     }
 
-    /// A .csv file's separator: whichever of `,` `;` `\t` `|` appears most, outside quotes, in
-    /// its first line (Rainbow CSV's guess); comma on a tie.
     private static func sniff(_ data: Data) -> Delimiter {
         var counts: [Delimiter: Int] = [:]
         var quoted = false
@@ -190,10 +169,6 @@ final class DelimitedTable: Sendable {
         return best.key
     }
 
-    // MARK: - Sorting
-
-    /// The data rows (1-based) in a column's order: numbers as numbers in a numeric column,
-    /// text by Finder's order otherwise; empty cells last either way. Stable.
     func order(column: Int, ascending: Bool) -> [Int32] {
         guard self.rows > 0 else { return [] }
         let rows = Array(Int32(1)...Int32(self.rows))

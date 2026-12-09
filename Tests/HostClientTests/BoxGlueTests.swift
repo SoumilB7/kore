@@ -7,8 +7,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// How a box window's parts meet: a box file attached by its path, a file written over the link
-/// moving git, a shell's foreground job, and a goodbye leaving the shells running.
 @Suite("box glue", .serialized)
 @MainActor
 struct BoxGlueTests {
@@ -27,7 +25,6 @@ struct BoxGlueTests {
 
         #expect(chat.sendFromLink("read it", files: [BoxFileRef.url(inside)]))
         #expect(await until { !(rig.made.last?.files ?? []).isEmpty })
-        // Not uploaded: the box's CLI gets the file where it is.
         #expect((rig.made.last?.files ?? []).first?.url.path == inside)
         #expect((rig.made.last?.files ?? []).first?.name == "notes.txt")
         #expect(await until { !chat.isBusy })
@@ -59,7 +56,6 @@ struct BoxGlueTests {
         connection.retain()
         #expect(await until { connection.isOnline })
 
-        // The explorer shows; a file saved over the link comes back as its state, unasked.
         let git = BoxGitStatus(root: folder.path, connection: connection)
         git.visible = true
         try await Task.sleep(for: .milliseconds(200))
@@ -69,25 +65,20 @@ struct BoxGlueTests {
         #expect(result.ok)
         #expect(await until { git.state(of: folder.path + "/new.txt") == .untracked })
 
-        // A shell's foreground job: said when it starts and when it ends.
         let pty = BoxPty(connection: connection, cwd: folder.path)
         var text = ""
         pty.output = { bytes, _ in text += String(decoding: bytes, as: UTF8.self) }
         pty.open()
         #expect(await until { pty.ptyId != nil })
         #expect(!pty.busy)
-        // Held until it's seen (a fixed-length job could end inside a busy Mac's stall and never be).
         pty.input(Data("cat\r".utf8))
         #expect(await until { pty.busy })
         pty.input(Data([4]))
         #expect(await until { !pty.busy })
 
-        // A goodbye (Kore quitting) leaves the box's shells running, for the next Kore to list and
-        // attach to (T18); they end when the box closes them.
         let other = BoxPty(connection: connection, cwd: folder.path)
         other.open()
         #expect(await until { other.ptyId != nil && rig.host.terminals.count == 2 })
-        // Its own goodbye: `quitAll` says it to every connection in the process, the tests' beside.
         connection.quit()
         try? await Task.sleep(for: .milliseconds(300))
         #expect(rig.host.terminals.count == 2)

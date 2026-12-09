@@ -3,12 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// A save writes the file back as it was: its other hard links and mode (L1), UTF-16's byte
-/// order (L10), the ending most lines have and Latin-1's bytes untouched (L11); the editor and
-/// the renderers read text by one rule (L14). Each test in a temporary folder of its own.
 @Suite("text files round trip")
 struct TextFileRoundTripTests {
-    /// A fresh folder, removed after `body`.
     static func inFolder(_ body: (URL) throws -> Void) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-roundtrip-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -28,8 +24,6 @@ struct TextFileRoundTripTests {
         return info.st_ino
     }
 
-    // MARK: L1
-
     @Test func aSaveKeepsTheOtherHardLinkAndTheMode() throws {
         try Self.inFolder { folder in
             let file = folder.appendingPathComponent("k.env")
@@ -43,13 +37,11 @@ struct TextFileRoundTripTests {
             #expect(try String(contentsOf: link, encoding: .utf8) == "SECRET=2\n")
             #expect(Self.inode(file) == before && Self.inode(link) == before)
             #expect(Self.mode(file) == 0o600)
-            // Shorter than before: nothing of the old bytes is left at the end.
             _ = try read.write("S\n", to: file)
             #expect(try Data(contentsOf: link) == Data("S\n".utf8))
         }
     }
 
-    /// One name: atomic as before, its mode kept (a script keeps its exec bit).
     @Test func aSingleLinkSaveKeepsItsMode() throws {
         try Self.inFolder { folder in
             let script = folder.appendingPathComponent("run.sh")
@@ -77,8 +69,6 @@ struct TextFileRoundTripTests {
         return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
     }
 
-    /// A file opened through a symbolic link (a dotfile, `CLAUDE.md` → `AGENTS.md`): the link
-    /// stays a link, its target takes the save and keeps its mode.
     @Test func aSaveThroughASymlinkChangesItsTarget() throws {
         try Self.inFolder { folder in
             let target = folder.appendingPathComponent("AGENTS.md")
@@ -90,7 +80,6 @@ struct TextFileRoundTripTests {
             #expect(Self.isLink(link))
             #expect(try String(contentsOf: target, encoding: .utf8) == "new\n")
             #expect(Self.mode(target) == 0o640)
-            // A chain of links, relative ones too.
             let outer = folder.appendingPathComponent("outer.md")
             try FileManager.default.createSymbolicLink(atPath: outer.path, withDestinationPath: "CLAUDE.md")
             _ = try TextFile.read(outer).write("newer\n", to: outer)
@@ -99,8 +88,6 @@ struct TextFileRoundTripTests {
         }
     }
 
-    /// A link to a file with two hard links: written in place, so the link, the target and its
-    /// other name all show the save, on the same inode, at the same mode.
     @Test func aSaveThroughASymlinkToAHardLinkedFileKeepsEveryName() throws {
         try Self.inFolder { folder in
             let target = folder.appendingPathComponent("k.env")
@@ -118,7 +105,6 @@ struct TextFileRoundTripTests {
         }
     }
 
-    /// A link whose target isn't there yet: the save makes the target, and the link stays.
     @Test func aSaveThroughADanglingLinkMakesItsTarget() throws {
         try Self.inFolder { folder in
             let target = folder.appendingPathComponent("later.md")
@@ -129,8 +115,6 @@ struct TextFileRoundTripTests {
             #expect(try String(contentsOf: target, encoding: .utf8) == "made\n")
         }
     }
-
-    // MARK: L10
 
     @Test(arguments: [(Data([0xFE, 0xFF]), String.Encoding.utf16BigEndian), (Data([0xFF, 0xFE]), .utf16LittleEndian)])
     func utf16KeepsItsByteOrder(mark: Data, encoding: String.Encoding) throws {
@@ -147,8 +131,6 @@ struct TextFileRoundTripTests {
             #expect(try Data(contentsOf: url) == mark + "bye\n".data(using: encoding)!)
         }
     }
-
-    // MARK: L11
 
     @Test(arguments: [
         ("a\r\nb\nc\nd\n", TextFile.LineEnding.lf, "a\nb\nc\nd\n"),
@@ -172,7 +154,6 @@ struct TextFileRoundTripTests {
         }
     }
 
-    /// Latin-1 (any 8-bit text that isn't UTF-8): byte for byte, its CRLFs too.
     @Test func latin1TextIsKeptByteForByte() throws {
         try Self.inFolder { folder in
             let url = folder.appendingPathComponent("latin.txt")
@@ -189,10 +170,6 @@ struct TextFileRoundTripTests {
         }
     }
 
-    // MARK: L14
-
-    /// The renderers' test for text is the editor's: Latin-1 and Shift-JIS open as text, NUL
-    /// doesn't; UTF-16 does by its mark.
     @Test func oneRuleForWhatIsText() {
         let samples: [(Data, Bool)] = [
             (Data("plain".utf8), true),
@@ -211,5 +188,4 @@ struct TextFileRoundTripTests {
     }
 }
 
-/// `link(2)`, true when it made the second name.
 private func link_(_ from: URL, _ to: URL) -> Bool { link(from.path, to.path) == 0 }

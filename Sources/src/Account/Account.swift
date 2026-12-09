@@ -1,46 +1,27 @@
 import Foundation
 import KoreCore
 
-/// One way a CLI's login signs in, as data: what the ⌄ menu lists (the CLI's own label, hint
-/// and submenu, in its order), what Kore runs for it, and the policies that hide it
-/// (account-popup.html §7.6).
 package struct SignInMethod: Identifiable, Hashable, Sendable {
     package enum Kind: Hashable, Sendable {
-        /// The CLI's OAuth in the browser.
         case browserOAuth
-        /// A code to enter on a page Kore opens.
         case deviceCode
-        /// A key typed into Kore's masked field.
         case secret
-        /// Handed to Terminal.
         case terminal
-        /// Set up outside the CLI's login: a cloud platform's settings, a refresh script.
         case external
     }
 
-    /// What Kore runs for it.
     package enum Mechanism: Hashable, Sendable {
-        /// Claude's `claude_authenticate` control request, with these fields.
         case claudeAuthenticate([String: JSONValue])
-        /// Codex's `account/login/start`, with these params.
         case codexLogin(JSONValue)
-        /// `claude auth login --sso` over pipes.
         case claudeSSO
-        /// Kore's key field: a 0600 file of Kore's and Claude's `apiKeyHelper` printing it.
         case claudeKey
-        /// Kore's key field: Codex's `account/login/start {type: "apiKey"}`.
         case codexKey
-        /// Kore's form for a cloud platform, saved into Claude's settings.
         case platform(ClaudeSettings.Platform)
-        /// The configured `awsAuthRefresh`, in a login shell in the chat's folder.
         case awsRefresh
-        /// `claude` with these arguments, in Terminal.
         case terminal([String])
-        /// Nothing Kore runs.
         case none
     }
 
-    /// A submenu: its title and hint.
     package struct Group: Hashable, Sendable {
         package let id: String
         package let title: String
@@ -49,20 +30,13 @@ package struct SignInMethod: Identifiable, Hashable, Sendable {
 
     package let id: String
     package let label: String
-    /// The CLI's hint, the menu item's subtitle.
     package let hint: String?
-    /// The submenu it's in; nil at the top level.
     package let group: Group?
     package let kind: Kind
     package let mechanism: Mechanism
-    /// A separator goes before it.
     package let separated: Bool
-    /// The login policies (`forceLoginMethod`, Codex's `forced_login_method`) it shows under:
-    /// "" for none set.
     package let forced: Set<String>
-    /// Providers that admit it (`allowedProviders`); nil: any.
     package let providers: [String]?
-    /// Listed only when an `awsAuthRefresh` is configured.
     let needsAwsRefresh: Bool
 
     package init(
@@ -81,10 +55,8 @@ package struct SignInMethod: Identifiable, Hashable, Sendable {
         self.needsAwsRefresh = needsAwsRefresh
     }
 
-    /// Kore can run it.
     package var runs: Bool { mechanism != .none }
 
-    /// It opens a field or a form in the popup rather than starting at once.
     package var opensEditor: Bool {
         switch mechanism {
         case .claudeKey, .codexKey, .platform: true
@@ -92,11 +64,8 @@ package struct SignInMethod: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// It's a key typed into Kore's field.
     package var isKey: Bool { mechanism == .claudeKey || mechanism == .codexKey }
 
-    /// What it signs in is kept in the login's own folder, so it can make a login of its own:
-    /// not Claude's key or platforms, which live in the settings every login shares.
     package var ownsLogin: Bool {
         switch mechanism {
         case .claudeAuthenticate, .codexLogin, .claudeSSO, .codexKey, .terminal: true
@@ -104,10 +73,8 @@ package struct SignInMethod: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Its place in the menu: "3rd-party platform/Amazon Bedrock…".
     package var path: String { (group.map { $0.title + "/" } ?? "") + label }
 
-    /// Whether `policy` lets it be listed.
     package func allowed(by policy: LoginPolicy) -> Bool {
         guard runs, forced.contains(policy.forcedLoginMethod ?? "") else { return false }
         if needsAwsRefresh, policy.awsAuthRefresh == nil { return false }
@@ -116,9 +83,6 @@ package struct SignInMethod: Identifiable, Hashable, Sendable {
     }
 }
 
-/// What a CLI's settings allow: Claude's `forceLoginMethod` and `allowedProviders` (from its
-/// status), Codex's `forced_login_method` (from its config), and whether an `awsAuthRefresh` is
-/// set. Read from the status reply, where Kore puts what the CLI doesn't report itself.
 package struct LoginPolicy: Equatable, Sendable {
     package var forcedLoginMethod: String?
     package var allowedProviders: [String]?
@@ -137,18 +101,14 @@ package struct LoginPolicy: Equatable, Sendable {
     }
 }
 
-/// The ⌄ menu as drawn: top-level items and submenus, each leaf a method.
 package struct MethodMenuItem: Equatable, Sendable {
     package let title: String
     package let hint: String?
-    /// A leaf's method; nil for a submenu.
     package let method: SignInMethod?
     package let children: [MethodMenuItem]
     package let separated: Bool
     package var checked: Bool
 
-    /// The methods `policy` lists, in order, as items: a submenu left with one item becomes that
-    /// item at the top level, and a separator first in its menu goes.
     package static func build(_ methods: [SignInMethod], policy: LoginPolicy, current: String?) -> [MethodMenuItem] {
         let shown = methods.filter { $0.allowed(by: policy) }
         var items: [MethodMenuItem] = []
@@ -184,13 +144,10 @@ package struct MethodMenuItem: Equatable, Sendable {
             checked: method.id == current)
     }
 
-    /// Every leaf, in menu order.
     package static func leaves(_ items: [MethodMenuItem]) -> [MethodMenuItem] {
         items.flatMap { $0.method == nil ? $0.children : [$0] }
     }
 
-    /// Every leaf with its place as drawn: "3rd-party platform/Amazon Bedrock…", or its title
-    /// alone at the top level (a submenu of one comes up a level).
     package static func paths(_ items: [MethodMenuItem]) -> [(path: String, item: MethodMenuItem)] {
         items.flatMap { item in
             item.method == nil ? item.children.map { (item.title + "/" + $0.title, $0) } : [(item.title, item)]
@@ -198,21 +155,13 @@ package struct MethodMenuItem: Equatable, Sendable {
     }
 }
 
-/// Who a CLI is signed in as, in Kore's words.
 package struct AccountIdentity: Equatable, Sendable {
     package var email: String?
-    /// "Claude Max", "ChatGPT Pro Lite", "Claude Console".
     package var plan: String?
     package var organization: String?
-    /// How it signed in, for the caption: "Claude.ai", "Console", "ChatGPT", "API key helper";
-    /// for a platform, its details ("us-east-1 · profile dev").
     package var method: String
-    /// Kore can switch it or sign it out; false for a login set outside the CLI's own (the
-    /// env, an API key helper, a cloud platform, managed settings) that Kore didn't set.
     package var changeable: Bool
-    /// The menu method it came from, for the ⌄ menu's ✓; nil when none.
     package var methodID: String?
-    /// The cloud platform it runs through ("Amazon Bedrock"), the header without an email.
     package var platform: String?
 
     package init(
@@ -228,39 +177,28 @@ package struct AccountIdentity: Equatable, Sendable {
         self.platform = platform
     }
 
-    /// What tells two logins of one email apart: the organisation, else the plan (Codex's
-    /// workspaces have no organisation); "" for neither.
     package var workspace: String { organization ?? plan ?? "" }
 
-    /// The same person and organisation: a switch that lands here changed nothing.
     package func isSameAccount(as other: AccountIdentity) -> Bool {
         email?.lowercased() == other.email?.lowercased() && organization == other.organization && method == other.method
             && platform == other.platform
     }
 
-    /// Kore set it up in Claude's settings (a platform or its key): signing out removes that.
     package var isKoreSetting: Bool {
         guard changeable, let methodID else { return false }
         return methodID == "claudeKey" || ClaudeSettings.Platform(rawValue: methodID) != nil
     }
 }
 
-/// What a status read says.
 package enum AccountReading: Equatable, Sendable {
     case signedIn(AccountIdentity)
     case signedOut
 }
 
-/// A sign-in under way in the CLI: the page (and, for a device code, the code), its end and a
-/// way to stop it. `wait` answers the CLI's status reply when it has one (Codex's
-/// `account/read`), else nil, and Kore reads the status itself. A Terminal hand-off has no page,
-/// and ends when the account changes.
 package struct SignInHandle: Sendable {
     package let url: URL?
     package let code: String?
-    /// The CLI opens the page itself (Claude's SSO); Kore need not open it again at launch.
     package let opensItself: Bool
-    /// An explicit browser-login fallback, never a saved credential.
     package let manualURL: URL?
     package let submit: (@Sendable (String) async throws -> Void)?
     package let wait: @Sendable () async throws -> JSONValue?
@@ -281,12 +219,9 @@ package struct SignInHandle: Sendable {
     }
 }
 
-/// Where a sign-in runs: the chat's folder (a refresh script, a Terminal hand-off).
 package struct SignInContext: Sendable {
     package let folder: URL
-    /// Opens a file as the app opens one (a terminal login's script).
     package let open: @MainActor @Sendable (URL) -> Void
-    /// On a box: the account it signs in (nil: the box's default; a new name: an account added).
     package var login: String?
 
     package init(folder: URL, open: @escaping @MainActor @Sendable (URL) -> Void, login: String? = nil) {
@@ -296,13 +231,9 @@ package struct SignInContext: Sendable {
     }
 }
 
-/// What Kore asks a CLI about its login: the status, a sign-in, a typed key, a sign-out. The
-/// real CLIs' are in each descriptor; a storyline host swaps in scripted ones
-/// (`StorylineSeams.accounts`).
 package struct AccountCalls: Sendable {
     package var status: @Sendable () async throws -> JSONValue
     package var signIn: @Sendable (SignInMethod.Mechanism, SignInContext) async throws -> SignInHandle
-    /// A typed key, sent once: the CLI's status reply after it, if it gives one.
     package var useKey: @Sendable (String) async throws -> JSONValue?
     package var signOut: @Sendable () async throws -> Void
 
@@ -319,15 +250,12 @@ package struct AccountCalls: Sendable {
     }
 }
 
-/// One CLI's login, for the Account popup: its methods, how its status reads, and the file it
-/// keeps its login in under an environment (watched for changes made outside Kore).
 package struct AccountOps: Sendable {
     package let methods: [SignInMethod]
     package let parse: @Sendable (JSONValue) -> AccountReading
     package let calls: AccountCalls
     package let loginFile: @Sendable ([String: String]) -> URL
-    /// What in that file names the account (Claude's `oauthAccount`); nil: the file is never
-    /// read (Codex's holds tokens), and any change to it costs a status read.
+    // Codex's auth file holds tokens: never read it; any change to it just triggers a status read.
     package let stamp: (@Sendable (Data) -> String?)?
 
     package init(
@@ -342,9 +270,6 @@ package struct AccountOps: Sendable {
     }
 }
 
-/// Every error as one plain line for "Couldn't …: <reason>", never raw JSON nor the CLI's whole
-/// say: its first sentence, at most `longest` characters; nil when there's
-/// nothing readable.
 package enum AccountReason {
     static let longest = 80
 
@@ -357,7 +282,6 @@ package enum AccountReason {
         return short(line)
     }
 
-    /// "Your token is not from a valid issuer. Try again." reads "Your token is not from a valid issuer.".
     static func short(_ line: String) -> String {
         var first = line.range(of: #"[.!?](\s|$)"#, options: .regularExpression).map { String(line[...$0.lowerBound]) } ?? line
         first = first.trimmingCharacters(in: .whitespaces)
@@ -372,14 +296,10 @@ package enum AccountReason {
     }
 }
 
-// MARK: - Claude Code
-
 extension SignInMethod {
     static let claudeConsole = Group(id: "console", title: "Anthropic Console account", hint: "API usage billing")
     static let claudePlatforms = Group(id: "platform", title: "3rd-party platform", hint: nil)
 
-    /// Claude Code's `/login`, in its order (login309.js): subscription, SSO, Console ▸, 3rd-party
-    /// platform ▸, and the Cloud gateway that only a policy shows.
     package static let claude: [SignInMethod] = [
         SignInMethod(
             id: "claudeai", label: "Claude account with subscription", hint: "Pro, Max, Team, or Enterprise", kind: .browserOAuth,
@@ -414,7 +334,6 @@ extension SignInMethod {
             forced: ["gateway"]),
     ]
 
-    /// Codex's login (its onboarding's order); Amazon Bedrock stays out until Codex ships it.
     package static let codex: [SignInMethod] = [
         SignInMethod(
             id: "chatgpt", label: "Sign in with ChatGPT", hint: "Usage included with Plus, Pro, Business, and Enterprise plans",
@@ -434,7 +353,6 @@ extension AccountOps {
         parse: { AccountText.claude(ClaudeAuth.Status($0), settings: ClaudeSettingsStore.read()) },
         calls: AccountCalls(
             status: {
-                // The CLI doesn't report an `awsAuthRefresh`; Kore adds what the settings say.
                 var reply = try await ClaudeAuth.statusReply()
                 if case .object(var fields) = reply,
                     let command = ClaudeSettings.awsAuthRefresh(files: [ClaudeSettings.managedFile, ClaudeSettings.userFile()])
@@ -454,7 +372,6 @@ extension AccountOps {
         stamp: { ClaudeAuth.accountStamp($0) })
 }
 
-/// Claude's sign-ins by mechanism.
 enum ClaudeSignIn {
     package static func start(_ mechanism: SignInMethod.Mechanism, _ context: SignInContext) async throws -> SignInHandle {
         switch mechanism {
@@ -486,8 +403,6 @@ enum ClaudeSignIn {
         case .terminal(let arguments):
             let claude = try await CLIExecutable.resolve("claude").url.path
             let file = try TerminalLogin.write(claude: claude, arguments: arguments, folder: context.folder)
-            // The login's own file (an added login's, while it's being added), so its end is
-            // seen without a watch on it.
             let landing = TerminalLogin.Landing(file: ClaudeAuth.configFile())
             await MainActor.run { context.open(file) }
             return SignInHandle(
@@ -514,12 +429,9 @@ enum ClaudeSignIn {
     }
 }
 
-/// Claude's user settings as Kore reads and writes them, and Kore's key file.
 package enum ClaudeSettingsStore {
     package static func read() -> SettingsDocument { (try? SettingsFile.read(ClaudeSettings.userFile())) ?? SettingsDocument() }
 
-    /// Applies `change` to the settings file; throws "Claude's settings.json isn't valid JSON."
-    /// without writing when it isn't.
     package static func change(_ change: (SettingsDocument) -> SettingsDocument) throws {
         let file = ClaudeSettings.userFile()
         let document: SettingsDocument
@@ -527,13 +439,11 @@ package enum ClaudeSettingsStore {
         try SettingsFile.write(change(document), to: file)
     }
 
-    /// The key in its file (0600), then Claude's helper printing it.
     package static func saveKey(_ key: String, file: URL = ClaudeSettings.keyFile) throws {
         do { try SecretFile.write(Data(key.utf8), to: file, narrow: true) } catch { throw KeyNotSaved(words: error.localizedDescription) }
         try change(ClaudeSettings.savingKey(in:))
     }
 
-    /// Kore's key out: the helper (only Kore's own) and the file.
     package static func removeKey(file: URL = ClaudeSettings.keyFile) throws {
         try change(ClaudeSettings.removingKey(from:))
         try? FileManager.default.removeItem(at: file)
@@ -549,15 +459,12 @@ package enum ClaudeSettingsStore {
     }
 }
 
-// MARK: - Codex
-
 extension AccountOps {
     package static let codex = AccountOps(
         methods: SignInMethod.codex,
         parse: { AccountText.codex(CodexAuth.Status($0)) },
         calls: AccountCalls(
             status: {
-                // `forced_login_method` is in Codex's config, not its answer: Kore adds it.
                 var reply = try await CodexAuth.statusReply()
                 if case .object(var fields) = reply, let forced = CodexAuth.forcedLoginMethod(files: CodexAuth.configFiles()) {
                     fields["forcedLoginMethod"] = .string(forced)
@@ -594,14 +501,9 @@ struct AccountUnavailable: LocalizedError {
     package var errorDescription: String? { "Kore can't run this sign-in" }
 }
 
-// MARK: - Wording
-
-/// The Account popup's words, and each CLI's status in them.
 package enum AccountText {}
 
 package extension AccountText {
-    /// `claude auth status --json`, as an identity; `settings` (Claude's user settings) says
-    /// which platform or key Kore set up, its details, and so whether Kore can change it.
     static func claude(_ status: ClaudeAuth.Status, settings: SettingsDocument = SettingsDocument()) -> AccountReading {
         guard status.loggedIn else { return .signedOut }
         let org = status.orgName.flatMap { $0.isEmpty ? nil : $0 }
@@ -623,7 +525,6 @@ package extension AccountText {
         case "api_key_helper" where saved == .key:
             return .signedIn(AccountIdentity(email: email, plan: "Claude Console", method: "API key", changeable: true, methodID: "claudeKey"))
         case "api_key_helper" where saved == .oldKey:
-            // Kore's helper from when the key was in the Keychain: Kore reads nothing of it.
             return .signedIn(AccountIdentity(email: email, method: AccountText.oldKeyNotice, changeable: true, methodID: "claudeKey"))
         case "api_key_helper":
             return .signedIn(AccountIdentity(email: email, plan: "Claude Console", method: "API key helper", changeable: false))
@@ -640,7 +541,6 @@ package extension AccountText {
         }
     }
 
-    /// A cloud platform Claude Code runs through, by name.
     static func platform(_ provider: String?) -> String {
         if let platform = ClaudeSettings.Platform(provider: provider) { return platform.name }
         switch provider {
@@ -652,10 +552,8 @@ package extension AccountText {
         }
     }
 
-    /// `account/read`'s answer, as an identity.
     static func codex(_ status: CodexAuth.Status) -> AccountReading {
         guard status.loggedIn else {
-            // A provider that signs in its own way (its headers, in Codex's config).
             return status.requiresOpenaiAuth ? .signedOut : .signedIn(AccountIdentity(method: "Managed", changeable: false))
         }
         let email = status.email.flatMap { $0.isEmpty ? nil : $0 }
@@ -672,11 +570,8 @@ package extension AccountText {
         }
     }
 
-    /// The header: the email, else the platform's name, else "API key".
     static func header(_ identity: AccountIdentity) -> String { identity.email ?? identity.platform ?? "API key" }
 
-    /// "Claude Max · Claude.ai", "ChatGPT Business · ChatGPT · Acme Labs": empty parts left
-    /// out, and an organisation only when it says more than the address.
     static func caption(_ identity: AccountIdentity) -> String {
         let org = identity.organization.flatMap { UsageText.distinct($0, from: identity.email ?? "") ? $0 : nil }
         return [identity.plan, identity.method, org].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -712,39 +607,30 @@ package extension AccountText {
     static let deviceHelp = "Enter the code at auth.openai.com/codex/device"
     static func signedOutOf(_ name: String) -> String { "Signed out of \(name)." }
 
-    /// Under a Terminal hand-off: what to do there.
     static func terminalCaption(_ method: String?) -> String {
         method == "gateway" ? "Sign in to your Cloud gateway there." : "Pick Console account, then Sign in with your Console account."
     }
 
-    /// Under the key field: where the key goes; its prompt.
     static func keyCaption(_ provider: String) -> String { provider == "codex" ? "Stored by Codex." : "Kept in a file only you can read." }
 
-    /// A key Kore kept in the Keychain before 0.3.7: one line, the owner enters it again.
     static let oldKeyNotice = "Enter your API key again: Kore no longer uses the Keychain"
     static func keyPrompt(_ provider: String) -> String { provider == "codex" ? "OpenAI API key" : "Anthropic API key" }
 
     static func askSignOut(_ product: String) -> String { "Sign out of \(product)?" }
 
-    /// The question's caption: always the reach of a sign-out, and the chats it stops. A setting
-    /// Kore made reaches every client that reads Claude's settings.
     static func signOutCaption(working: Int, setting: Bool = false) -> String {
         let reach = setting ? "Removes it from Claude's settings everywhere." : "Also signs out Terminal and VS Code on this Mac."
         return [reach, switchCaption(working: working)].compactMap { $0 }.joined(separator: " ")
     }
 
-    /// A switch's caption (a sign-in over the account, a login picked): the chats it stops;
-    /// nil when none work.
     static func switchCaption(working: Int) -> String? {
         working > 0 ? "Stops \(working) working chat\(working == 1 ? "" : "s")." : nil
     }
 
-    /// A failed turn's notice: the login lapsed, or there was none.
     static func expired(_ product: String, signedOut: Bool) -> String {
         signedOut ? "\(product) is signed out." : "Your \(product) sign-in expired."
     }
 
-    /// The Welcome's line for the CLIs that aren't signed in; nil when none.
     static func welcome(signedOut products: [String]) -> String? {
         guard !products.isEmpty else { return nil }
         let names = products.count == 1 ? products[0] : products.dropLast().joined(separator: ", ") + " and " + products[products.count - 1]

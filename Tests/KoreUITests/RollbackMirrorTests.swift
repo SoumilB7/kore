@@ -5,9 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A rollback on this Mac of a chat it holds from a box goes through the one rollback path:
-/// its history is replaced as an event the taps see, and the mirror is told, so its return
-/// sends it back whole (`ChatMirrors.count` says none). Claude and Codex both.
 extension HostOverrideTests {
     @MainActor @Suite("a rollback here reaches the mirror", .serialized)
     struct RollbackMirrorTests {

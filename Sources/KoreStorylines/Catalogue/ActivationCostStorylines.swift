@@ -2,10 +2,6 @@ import AppKit
 import KoreUI
 import QuartzCore
 
-/// Coming back to Kore, in-process: ten windows (ten chats in the first), then Kore's own
-/// handlers for the app becoming active run as macOS runs them, their notifications posted here
-/// (Kore isn't activated: the owner keeps the front). Nothing is asserted; the main thread's time
-/// in them goes to `activation.notes` in the run's folder, as `NavCost`'s numbers do.
 final class ActivationCost: Storyline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -14,7 +10,6 @@ final class ActivationCost: Storyline {
     }
 }
 
-/// Opens `count` more folders, a window each.
 struct OpenFolders: Step {
     let count: Int
     var label: String { "Open \(count) more folders" }
@@ -34,9 +29,6 @@ struct OpenFolders: Step {
     }
 }
 
-/// The app becoming active, 20 times (`KORE_ACTIVATION_ROUNDS`: more, for `sample` to watch): the
-/// main thread's time in Kore's handlers (the notifications' observers run on it as they're
-/// posted), and until it's idle again.
 struct MeasureActivation: Step {
     var label: String { "Measure coming back to Kore" }
     var timeout: Duration? { .seconds(600) }
@@ -47,7 +39,6 @@ struct MeasureActivation: Step {
         var handlers: [Double] = []
         var settled: [Double] = []
         let rounds = ProcessInfo.processInfo.environment["KORE_ACTIVATION_ROUNDS"].flatMap(Int.init) ?? 20
-        // Its start, for a `sample` of the process waiting on it.
         try Data().write(to: story.outputs.appendingPathComponent("activation.start"))
         for _ in 0..<rounds {
             let start = CACurrentMediaTime()
@@ -64,10 +55,6 @@ struct MeasureActivation: Step {
     }
 }
 
-/// Coming back to Kore after its chats worked unseen: a chat streams long answers while every
-/// window counts as covered (another app in front), then the windows show again as
-/// they do when Kore comes back. The main thread's longest step and the time until it's idle go
-/// to `activation.notes`.
 final class ComeBackAfterWork: Storyline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -85,16 +72,12 @@ final class ComeBackAfterWork: Storyline {
 }
 
 @MainActor enum ComeBack {
-    /// Every window covered (`true`) or shown, as AppKit says it when another app comes in front
-    /// or Kore comes back.
     static func cover(_ covered: Bool) {
         WindowSight.offscreenShows = !covered
         for window in NSApp.windows { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window) }
     }
 }
 
-/// The windows shown again, and Kore's activation posted: the main thread's longest step in the
-/// 1.5 s after (what a `stall` line would say).
 struct MeasureComeBack: Step {
     var label: String { "Measure coming back after the work" }
     var timeout: Duration? { .seconds(120) }
@@ -106,7 +89,6 @@ struct MeasureComeBack: Step {
         }
         let timed = Steps()
         let steps: CFRunLoopActivity = [.afterWaiting, .beforeTimers, .beforeSources, .beforeWaiting]
-        // The longest step's frames too, as a `stall-stack` line would give them.
         let stacks = StallStacks(after: 0.1, period: 1, quickPeriod: 0.02)
         stacks.start()
         stacks.quicken(for: 3)
@@ -125,8 +107,6 @@ struct MeasureComeBack: Step {
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         let first = CACurrentMediaTime() - start
         timed.longest = max(timed.longest, first)
-        // What follows the posts (SwiftUI's updates, the catch-ups, the frames) runs in the
-        // run loop's next steps: watched for a second and a half.
         try await Task.sleep(for: .milliseconds(1500))
         let total = CACurrentMediaTime() - start
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
@@ -137,7 +117,6 @@ struct MeasureComeBack: Step {
     }
 }
 
-/// Each storyline's line in the run's `activation.notes`.
 enum ActivationNotes {
     static func add(_ line: String, in story: StoryContext) throws {
         let url = story.outputs.appendingPathComponent("activation.notes")

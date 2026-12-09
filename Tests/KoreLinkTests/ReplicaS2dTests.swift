@@ -9,10 +9,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// 0.3.14 S2d on the Mac. F30: a box chat this Mac doesn't follow (its tab not shown since Kore
-/// opened) takes what the box says needs the user in it, as a local chat's tab and the phones
-/// this Mac serves would: the box's card waiting, its turn end not yet seen. F13: an agent's
-/// rows name a device by Kore's id, a box's link's or this Mac's own. No CLI runs.
 @MainActor
 @Suite("replica S2d on the Mac", .serialized)
 struct ReplicaS2dTests {
@@ -45,7 +41,6 @@ struct ReplicaS2dTests {
         let second = try #require(host.newChat(folder: app.path, provider: "claude", modelId: nil, title: "Second"))
 
         let alias = "attn-\(UUID().uuidString.prefix(6))"
-        // The box's KoreNet device, as a phone linked to it too knows it.
         let suite = "s2d-attn-\(UUID().uuidString.prefix(6))"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -61,8 +56,6 @@ struct ReplicaS2dTests {
         }
         HostConnection.adopt(connection)
         let box = BoxBinding(alias: alias, folder: app.path)
-        // The phones this Mac serves: a feed of its own (the shared tap is other suites' too), one
-        // phone on it, fed by the window's own hand-off.
         let source = CountingSource()
         let feed = LinkFeed(source: source, taps: false)
         box.attentionTap = { { chat, ended in feed.boxNoted(chat, ended) } }
@@ -78,10 +71,8 @@ struct ReplicaS2dTests {
         let chat = try #require(window.tabs.first { chatId($0) == second.id }?.chat)
         let other = try #require(window.tabs.first { chatId($0) == first.id }?.chat)
         #expect(!connection.isFollowed(second.id) && chat.boxAttention == nil)
-        // The first link took the box's ledger as it was.
         #expect(await until { connection.attention.heardAt != nil })
 
-        // What the connection tells (the window passes it to the phones' feed).
         var heard: [(id: String, ended: AttnTurn?)] = []
         connection.onAttention("s2d-test") { id, ended in heard.append((id, ended)) }
         defer { connection.onAttention("s2d-test", nil) }
@@ -91,21 +82,16 @@ struct ReplicaS2dTests {
         func tell(_ message: LinkMessage) { for client in host.connections where client.proven { client.send(message) } }
         let hc = try #require(host.chat(second.id))
 
-        // A card waits on the box: the tab's mark, and the chat's card for a phone, by this
-        // Mac's id for the chat.
         let card = AttnItem(chatId: second.id, provider: "claude", window: "app", chatTitle: "Second", kind: .permission, cardId: "c1")
         tell(.attnEvent(aid: 900, op: .open, item: card, key: nil, turn: nil))
         #expect(await until { chat.boxAttention == .waiting })
         #expect(LinkAttention.items(chat).map { "\($0.chatId) \($0.cardId)" } == ["\(chat.id.uuidString) c1"])
-        // Naming the box and its chat there: a phone linked to the box too alerts once.
         #expect(LinkAttention.items(chat).map { $0.via } == [via])
         #expect(heard.count == 1 && heard.first?.id == second.id && heard.first?.ended == nil)
-        // Answered anywhere: gone here too.
         tell(.attnEvent(aid: 901, op: .clear, item: nil, key: card.key, turn: nil))
         #expect(await until { chat.boxAttention == nil })
         #expect(LinkAttention.items(chat).isEmpty)
 
-        // Its turn ends on the box: the tab's done mark, and the phones hear it as this Mac's.
         tell(try #require(host.attention.turnEnded(hc, turn: "t1", outcome: .completed)))
         #expect(await until { chat.boxAttention == .finished })
         let ended = try #require(heard.last?.ended)
@@ -116,16 +102,13 @@ struct ReplicaS2dTests {
                 return nil
             }
         }
-        // The window handed it to the phones' feed: this Mac's chat, naming the box's.
         #expect(await until { !relayed().isEmpty })
         #expect(relayed().map { "\($0.chatId) \($0.turnId) \($0.outcome)" } == ["\(chat.id.uuidString) t1 finished"])
         #expect(relayed().map { $0.via } == [via])
 
-        // Shown here, it follows the box: seen, and its own state shows from then on.
         let follower = LinkChatBackend(connection: connection, provider: .claude, folder: app.path, chatId: second.id)
         connection.follow(follower)
         #expect(chat.boxAttention == nil)
-        // Followed, its own turn end goes to the phones from the chat, still naming the box's.
         let own = LinkAttention().noted(chat, .turnFinished("t2", .completed, duration: nil))
         if case .attnEvent(_, .turn, _, _, let turn?) = own {
             #expect(turn.via == via && turn.turnId == "t2")
@@ -134,22 +117,17 @@ struct ReplicaS2dTests {
         }
         let before = heard.count
         tell(try #require(host.attention.turnEnded(hc, turn: "t2", outcome: .failed("boom"))))
-        // Another chat's, after it: by then the followed one's was heard, and wasn't news.
         let firstHC = try #require(host.chat(first.id))
         tell(try #require(host.attention.turnEnded(firstHC, turn: "t3", outcome: .failed("boom"))))
         #expect(await until { other.boxAttention == .failed })
         #expect(chat.boxAttention == nil)
         #expect(heard.dropFirst(before).map { $0.ended?.turnId } == [nil, "t3"])
-        // Only what the window hands on reaches the phones: t1, then the other chat's t3.
         #expect(await until { relayed().count == 2 })
         #expect(relayed().map { $0.turnId } == ["t1", "t3"])
-        // Its tab closed again: what it saw while shown stays seen.
         connection.unfollow(follower)
         #expect(chat.boxAttention == nil)
     }
 
-    /// F13: the device an agent's rows name: a box's by its link (its KoreNet record, else the
-    /// directory's entry for its alias), this Mac's by its own identity; nil while unknown.
     @Test func anAgentsRowsNameEachDeviceByKoresId() throws {
         let suite = "s2d-f13-\(UUID().uuidString.prefix(6))"
         let defaults = try #require(UserDefaults(suiteName: suite))

@@ -3,13 +3,8 @@ import KoreLink
 import KoreUI
 import src
 
-/// A fork into the other CLI (the owner, 2026-11-15): `kore fork . --codex` from a Claude chat
-/// (`--claude` from a Codex one) opens a new chat of that CLI in a tab of its own in front, as
-/// Import in a new chat does it: the whole conversation carried above a "Continued in" divider,
-/// its mode no freer than the caller's, its Arsenal off. With `--at`, refused: it carries it all.
 final class ArsenalForkAcross: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
-    /// A model that offers Claude's Auto, so a Claude caller ranks above Codex's Ask for approval.
     override class var script: CLIScript {
         let model = ModelOption(id: "lyra-3", name: "Lyra 3", resolved: "lyra-3", efforts: ["low", "medium"], supportsAutoMode: true)
         return CLIScript(
@@ -60,7 +55,6 @@ final class ArsenalForkAcross: ChatStoryline {
     }
 }
 
-/// How many imports the scripted world had before the fork.
 private final class Imports: @unchecked Sendable {
     var before = 0
 }

@@ -1,12 +1,7 @@
 import Foundation
 import LinkProtocol
 
-/// A box window's order and groups as this Mac wants them, said to a box that lays out its
-/// windows (S6): the commands that take the box's window there, worked out against the box's
-/// window as it is. The box's rules move tabs too (a tab moved into another group's run joins
-/// it), so it's run again against the window that comes back until nothing is left to say.
 package enum BoxLayoutPlan {
-    /// A group as this Mac wants it: `key` its own name for it, `boxId` the box's once known.
     package struct Group: Equatable, Sendable {
         package var key: String
         package var boxId: String?
@@ -22,7 +17,6 @@ package enum BoxLayoutPlan {
         }
     }
 
-    /// A board's section as this Mac wants it: `key` its own name, `boxId` the box's once known.
     package struct Section: Equatable, Sendable {
         package var key: String
         package var boxId: String?
@@ -36,8 +30,6 @@ package enum BoxLayoutPlan {
         }
     }
 
-    /// A board as this Mac wants it. `seen`: the box's sections this Mac has shown, so one gone
-    /// here was removed here (one the box made since is left).
     package struct Board: Equatable, Sendable {
         package var key: String
         package var boxId: String?
@@ -51,8 +43,6 @@ package enum BoxLayoutPlan {
         }
     }
 
-    /// The box window's tabs this Mac shows, in its order (a board not on the box yet by its
-    /// `Board.key`), with their groups (by `Group.key`), and its boards.
     package struct Wanted: Equatable, Sendable {
         package var order: [String]
         package var member: [String: String]
@@ -69,21 +59,14 @@ package enum BoxLayoutPlan {
     package enum Step: Equatable, Sendable {
         case edit(groupId: String, name: String?, color: String?, folded: Bool?)
         case ungroup(groupId: String)
-        /// Into the box's group `groupId`; nil `groupId` with a `newKey`: a group the box makes
-        /// (its id taken for that key); both nil: out of its group.
         case set(tabId: String, groupId: String?, newKey: String?)
         case move(tabId: String, index: Int)
-        /// A board the box makes (its tab id taken for `key`).
         case boardNew(key: String)
-        /// Onto the box's section `sectionId`; nil: a section the box makes.
         case attach(boardTabId: String, chatId: String, sectionId: String?)
         case detach(boardTabId: String, chatId: String)
-        /// A section renamed; nil `name`: removed.
         case section(boardTabId: String, sectionId: String, name: String?)
     }
 
-    /// Which of the box's sections each of a board's sections is: by its id, else the box's
-    /// section holding one of its chats, else one empty there not shown here yet (a new board's).
     package static func sections(_ wanted: Board, box: LinkTab.Board, made: [String: String]) -> [String: String] {
         var ids: [String: String] = [:]
         var taken = Set<String>()
@@ -107,9 +90,6 @@ package enum BoxLayoutPlan {
         return ids
     }
 
-    /// The boards' steps: new boards, sections gone or renamed, then each chat off the board
-    /// it shouldn't be on (one this Mac shows as a tab) and onto the one it should (a chat goes
-    /// onto a board from a tab).
     static func boardSteps(_ wanted: Wanted, box: LinkWindow, made: [String: String]) -> [Step] {
         let boxBoards = Dictionary(box.tabs.compactMap { tab in tab.board.map { (tab.id, $0) } }, uniquingKeysWith: { a, _ in a })
         var onBoard: [String: String] = [:]
@@ -140,7 +120,6 @@ package enum BoxLayoutPlan {
                     guard asTabs.contains(chat) || onBoard[chat] != nil else { continue }
                     if let from = onBoard[chat] { steps.append(.detach(boardTabId: from, chatId: chat)) }
                     attaches.append(.attach(boardTabId: id, chatId: chat, sectionId: sectionId))
-                    // A new section's id is the box's to give: its other chats follow once it has.
                     if sectionId == nil { break }
                 }
             }
@@ -152,8 +131,6 @@ package enum BoxLayoutPlan {
         return steps + attaches
     }
 
-    /// What to say, in order: groups' looks, groups gone, each tab's group, then the order.
-    /// `made`: box ids of groups this Mac had the box make, by key.
     package static func steps(_ wanted: Wanted, box: LinkWindow, made: [String: String]) -> [Step] {
         var wanted = wanted
         wanted.order = wanted.order.map { made[$0] ?? $0 }
@@ -162,7 +139,6 @@ package enum BoxLayoutPlan {
         let boxTabs = Dictionary(box.tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let shown = wanted.order.filter { boxTabs[$0] != nil }
         func id(_ group: Group) -> String? { group.boxId ?? made[group.key] }
-        // The boards first, on their own: the tabs they take or give back move the order.
         let boards = boardSteps(wanted, box: box, made: made)
         if !boards.isEmpty { return boards }
         var steps: [Step] = []
@@ -190,8 +166,6 @@ package enum BoxLayoutPlan {
                 steps.append(.set(tabId: tab, groupId: nil, newKey: key))
             }
         }
-        // The order: each shown tab after the one before it here with no other shown tab
-        // between, the box's other tabs (boards, chats this Mac doesn't show) where they are.
         let shownSet = Set(shown)
         var sim = box.tabs.map(\.id)
         var previous: String?
@@ -216,9 +190,6 @@ package enum BoxLayoutPlan {
 }
 
 extension BoxLayoutSwitch {
-    /// Says `wanted` for the box's window of `folder`, again against what comes back, a few
-    /// times at most. `made` keeps the ids of groups and boards the box made for this Mac. False when the box
-    /// can't be told (away, or refused): the box's window stands.
     package func sync(folder: String, _ wanted: BoxLayoutPlan.Wanted, made: inout [String: String]) async -> Bool {
         for _ in 0..<6 {
             guard connection.isOnline, let box = connection.window(of: folder) else { return false }
@@ -264,7 +235,6 @@ extension BoxLayoutSwitch {
         return result
     }
 
-    /// Until the box's window has come back changed (its commands' answers can come first).
     private func windowMoved(from box: LinkWindow, folder: String) async {
         for _ in 0..<100 {
             if connection.window(of: folder) != box { return }

@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The @ menu's "@word" and its one search over files, folders, models, skills and tabs.
 @Suite("@ search in the composer")
 struct AtSearchTests {
     static let candidates = AtCandidates(
@@ -28,14 +27,12 @@ struct AtSearchTests {
         #expect(token("mail me@home") == nil)
         #expect(token("@a@b") == nil)
         #expect(SlashToken(in: "@x", caret: "@x".endIndex, skills: false) == nil)
-        // The slash menu's word still ends at a path.
         #expect(SlashToken(in: "/a/b", caret: "/a/b".endIndex, skills: false, mentions: true) == nil)
     }
 
     @Test func bestMatchFirstGroupedByKind() {
         let items = AtRank.rank("read", Self.candidates)
         #expect(items.first?.id == "file:README.md")
-        // Each kind together, once.
         var seen: [AtItem.Kind] = []
         for item in items where seen.last != item.kind {
             #expect(!seen.contains(item.kind))
@@ -43,7 +40,6 @@ struct AtSearchTests {
         }
         #expect(seen.first == .file)
         #expect(seen.contains(.folder) && seen.contains(.tab) && !seen.contains(.model))
-        // Within a kind, best first: the name match before the path match.
         let files = items.filter { $0.kind == .file }.map(\.key)
         #expect(files.firstIndex(of: "README.md")! < files.firstIndex(of: "Sources/Read/Reader.swift")!)
     }

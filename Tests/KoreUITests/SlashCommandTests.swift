@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The "/word" at the caret the slash menu filters by, and the command chip's way to and from
-/// the text the CLI is sent.
 @Suite("Slash commands in the composer")
 struct SlashCommandTests {
     static let review = SlashCommand(name: "review", description: "", hint: "", kind: .command)
@@ -43,7 +41,6 @@ struct SlashCommandTests {
         #expect(start.replacing(in: "/", with: "") == ("", 0))
     }
 
-    /// The text left when the / button takes a typed "/word" out, the caret at `|`.
     func removed(_ marked: String) -> String? {
         let caret = marked.firstIndex(of: "|") ?? marked.endIndex
         var text = marked
@@ -101,4 +98,3 @@ struct SlashCommandTests {
         }
     }
 }
-

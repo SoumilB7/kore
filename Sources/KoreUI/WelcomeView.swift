@@ -2,33 +2,22 @@ import AppKit
 import HostClient
 import SwiftUI
 
-/// Open Folder… and the recent folders: ↑ ↓ light one (as the pointer does) and Return opens it.
-/// With a box, the Welcome can stand on it instead (the switcher at its top, or the title row's
-/// box button): its name, its one line when there's something to do, its folders and chats, and
-/// Open Folder… browsing the box.
 struct WelcomeView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
-    /// The one lit row: the pointer's, or the keys'.
     @StateObject private var lit = Local<Int?>(nil)
     @StateObject private var window = Held<NSWindow?>(nil)
     @StateObject private var monitor = Held<Any?>(nil)
-    /// The SSH config names a host (read once): the box button can add it as a box.
     @StateObject private var sshHosts = Local(false)
     @StateObject private var switcher = Local(WelcomeSwitch())
-    /// The box folder browser, while it's open.
     @StateObject private var browser = Local<BoxFolderBrowserModel?>(nil)
-    /// The box whose link the Welcome holds while it shows it.
     @StateObject private var held = Held<HostConnection?>(nil)
-    /// Bumped as a box folder leaves Recent (its list lives in the defaults).
     @StateObject private var forgets = Local(0)
 
     private var place: String? { switcher.value.place }
 
-    /// The big title: "Kore" on this Mac, the box's name on a box (its key may be its KoreNet id).
     static func title(_ place: String?) -> String { place.map(NodeNames.name) ?? "Kore" }
-    /// Open Folder… works here: always on this Mac; on a box once kore-host answers there.
     private var opensFolders: Bool { place.flatMap { BoxList.shared.box($0) }?.opensFolders ?? true }
     private var showsBoxes: Bool { !BoxList.shared.boxes.isEmpty || sshHosts.value }
 
@@ -39,12 +28,10 @@ struct WelcomeView: View {
                 if showsBoxes { WelcomeSwitcher(state: $switcher.value).padding(.bottom, Space.md) }
                 BrandMark(height: Layout.Welcome.markHeight)
                     .padding(.bottom, Space.lg)
-                // This Mac ⇄ a box: the name, its line and its list cross-fade.
                 Group {
                     Text(Self.title(place))
                         .font(Chrome.display)
                         .foregroundStyle(Theme.text)
-                    // The box's route now, as the link moves: "Kore's tailnet", "SSH (mybox-cf)".
                     if let place, let route = Devices.shared.boxRoute(place) {
                         Text(route.line).font(Chrome.caption).foregroundStyle(Theme.tertiary).lineLimit(1)
                             .tip(route.help ?? "")
@@ -57,7 +44,6 @@ struct WelcomeView: View {
                             .font(Chrome.body)
                             .foregroundStyle(Theme.secondary)
                     }
-                    // Kore's tailnet here or there not signed in: one quiet line, Sign in on it.
                     OwnCueLine(box: place, story: StoryID.Net.welcomeCue(place))
                         .frame(maxWidth: Layout.Welcome.contentWidth)
                 }
@@ -71,7 +57,6 @@ struct WelcomeView: View {
                 Label("Open Folder…", systemImage: "folder")
             }
             .buttonStyle(SubtleButtonStyle(prominent: true))
-            // A box being set up (or one that can't be reached) has no folders to browse yet.
             .disabled(!opensFolders)
             .storyID(StoryID.Boxes.welcomeOpen)
 
@@ -82,7 +67,6 @@ struct WelcomeView: View {
                         .foregroundStyle(Theme.tertiary)
                         .padding(.horizontal, Space.lg)
                         .padding(.bottom, Space.xxs)
-                    // At most `recentsShown` rows tall, the rest a scroll away: the window keeps one size.
                     ScrollViewReader { proxy in
                         ScrollView(.vertical) {
                             VStack(alignment: .leading, spacing: Space.xs) {
@@ -125,7 +109,6 @@ struct WelcomeView: View {
         .padding(.horizontal, Layout.Welcome.paddingH)
         .frame(width: Layout.Welcome.width)
         .frame(minHeight: Layout.Welcome.minHeight)
-        // The window takes the content's full height (with .contentSize), so nothing is cut off.
         .fixedSize(horizontal: false, vertical: true)
         .overlay {
             if let model = browser.value {
@@ -136,8 +119,6 @@ struct WelcomeView: View {
                 .transition(.opacity)
             }
         }
-        // KoreNet's devices, in the title row after the traffic lights (the switcher's chips
-        // above go between this Mac and a box); its popup hangs under it.
         .overlay(alignment: .topLeading) {
             NetworkButton(size: Size.Box.welcomeButton)
                 .padding(.leading, Size.Box.welcomeInset)
@@ -151,10 +132,8 @@ struct WelcomeView: View {
             hold(place)
         }
         .onAppear {
-            // Shown again (its window closed and opened), nothing is lit from last time: SwiftUI
-            // can keep the closed window's view and its state with it.
+            // SwiftUI can keep a closed window's view and its state; reset it when shown again.
             lit.value = nil
-            // Peers coming and going on the tailnet reach the switcher while it shows.
             Devices.shared.net?.hold("welcome", true)
             sshHosts.value = StorylineSeams.sshHosts?() ?? !BoxList.shared.suggestions().isEmpty
             if monitor.value == nil { monitor.value = WindowEvents.monitor(.keyDown) { key($0) } }
@@ -168,13 +147,11 @@ struct WelcomeView: View {
             hold(nil)
         }
         .task {
-            // A dev snapshot of this window when no folder is opened.
             if let folder = DevSnapshot.openFolder { open(folder) } else { DevSnapshot.captureIfRequested() }
             await app.checkCLI()
         }
     }
 
-    /// The rows: this Mac's recent folders, or the box's, one per folder.
     private var items: [WelcomeItem] {
         if let place {
             _ = forgets.value
@@ -201,14 +178,11 @@ struct WelcomeView: View {
         }
     }
 
-    /// A Recent row's right-click: Remove from Recent (the row only; the folder stays as it is).
     static func menu(_ item: WelcomeItem) -> [OptionItem] {
         guard let forget = item.forget else { return [] }
         return [OptionItem("Remove from Recent") { MainActor.assumeIsolated(forget) }]
     }
 
-    /// The box shown keeps its link while the Welcome shows it (its folders, chats, GitHub's
-    /// sign-in); asked fresh once.
     private func hold(_ place: String?) {
         if held.value?.alias == place { return }
         held.value?.release(.window)
@@ -234,7 +208,6 @@ struct WelcomeView: View {
         app.open(folder, openWindow: openWindow, dismissWindow: dismissWindow)
     }
 
-    /// The browser's Open: the folder added to what the box serves, then its window.
     private func add(_ path: String, on alias: String) {
         Task {
             switch await BoxList.shared.addFolder(alias, path: path) {
@@ -248,8 +221,6 @@ struct WelcomeView: View {
         }
     }
 
-    /// ↑ ↓ through the rows, stopping at the ends (from none, the first or the last), Return
-    /// opens the lit one. This window's keys only; the browser's while it shows.
     private func key(_ event: NSEvent) -> NSEvent? {
         guard let window = window.value, event.window === window else { return event }
         let typing = window.firstResponder is NSTextView
@@ -276,8 +247,6 @@ struct WelcomeView: View {
 private struct WelcomeRow: View {
     let item: WelcomeItem
     let lit: Bool
-    /// The name's width on one line, and as drawn: cut short, its tooltip is the full path (else
-    /// none, the row says it all).
     @StateObject private var full = Local<CGFloat>(0)
     @StateObject private var shown = Local<CGFloat>(0)
 
@@ -304,8 +273,6 @@ private struct WelcomeRow: View {
                     .truncationMode(.head)
             }
             .padding(.horizontal, Inset.row.leading)
-            // One pitch exactly (less the gap): the list's height counts on it, so five rows
-            // never scroll a few points and clip the first.
             .frame(height: Layout.Welcome.recentPitch - Space.xs)
             .hoverFill(lit, Theme.Row.selected(.window))
             .contentShape(Rectangle())

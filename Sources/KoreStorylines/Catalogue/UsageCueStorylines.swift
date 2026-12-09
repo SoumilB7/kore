@@ -3,12 +3,6 @@ import Foundation
 import KoreCore
 import KoreUI
 
-/// The usage mark left of the mode pill (usage-limit-cues.html, option A, as the owner picked
-/// it): nothing under 80% of the account's 5-hour limit; "80%" once a turn reports it, "85%" at
-/// the next step, and a reading that rounds back to 84.9 changes nothing. Under the pointer its
-/// card names the limit and its reset, and its bars become ×. A second window's chat on the same
-/// account shows it too; a click in the first hides it in both, kept in the defaults as the
-/// step, and 88% keeps it hidden. At 90% it's back in both, and at the limit it reads "100%".
 final class UsageMark: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -24,10 +18,8 @@ final class UsageMark: ChatStoryline {
             Self.shows("80%"),
             ReportUsage(fiveHour: 85.1, weekly: 40),
             Self.shows("85%"),
-            // Another source rounding lower: the same step.
             ReportUsage(fiveHour: 84.9, weekly: 41),
             Self.shows("85%"),
-            // The pointer on it: the card's one line, and × in place of the bars.
             Press(.id(mark.part(.hover))),
             ExpectElement(.id(mark.part(.card))),
             ExpectElement(.id(mark.part(.close))),
@@ -53,8 +45,6 @@ final class UsageMark: ChatStoryline {
             ReportUsage(fiveHour: 100, weekly: 42),
             Self.shows("100%"),
             Snapshot("usage-mark-limit"),
-            // Dismissed at the limit, then the 5-hour window resets: the dismissal is over, and a
-            // new window that reaches 80% shows again.
             ClickMarkInFirstWindow(),
             Self.shows(nil),
             ReportUsage(fiveHour: 3, weekly: 42, nextWindow: true),
@@ -69,14 +59,12 @@ final class UsageMark: ChatStoryline {
 
     static func cli(_ story: StoryContext) -> String { story.variant?.provider ?? "claude" }
 
-    /// The mark's short form, or none.
     static func shows(_ text: String?) -> Expect {
         Expect(text.map { "the mark to read “\($0)”" } ?? "no mark", found: { story in StoryUsageCue.mark(cli(story)) ?? "none" }) { story in
             StoryUsageCue.mark(cli(story)) == text
         }
     }
 
-    /// Whether each window's composer has the mark: the storyline's, then the second one's.
     static func marks(_ story: StoryContext) -> [Bool] {
         [story.window, OpenSecondChat.window(story)].map { window in
             window.map { StoryElement(StoryID.Composer.usageCue, in: $0) != nil } ?? false
@@ -84,12 +72,9 @@ final class UsageMark: ChatStoryline {
     }
 }
 
-/// A turn's report of the account's limits, as the CLI streams it during a turn: both windows,
-/// their resets fixed for the storyline.
 struct ReportUsage: Step {
     let fiveHour: Double
     let weekly: Double
-    /// The 5-hour window after this one (its reset 5 hours later): a reset happened.
     var nextWindow = false
     var label: String {
         "A turn reports the 5-hour limit at \(fiveHour)%\(nextWindow ? " in a new window" : ""), the week at \(weekly)%"
@@ -106,7 +91,6 @@ struct ReportUsage: Step {
     }
 }
 
-/// Another folder in its own window, with a chat of the same CLI.
 struct OpenSecondChat: Step {
     var label: String { "Open another folder in a second window, with a chat" }
     var timeout: Duration? { .seconds(15) }
@@ -136,7 +120,6 @@ struct OpenSecondChat: Step {
     }
 }
 
-/// A click on the first window's mark, with the second window's still there.
 struct ClickMarkInFirstWindow: Step {
     var label: String { "Click the mark in the first window" }
 
@@ -158,6 +141,5 @@ struct CloseSecondWindow: Step {
 }
 
 extension Date {
-    /// To the whole second, as a CLI gives a reset.
     fileprivate var rounded: Date { Date(timeIntervalSince1970: timeIntervalSince1970.rounded()) }
 }

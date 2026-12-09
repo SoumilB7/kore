@@ -2,10 +2,6 @@ import AppKit
 import Foundation
 import KoreUI
 
-// A quote in an answer selects and copies as a paragraph does (owner, 0.3.10): a word, a line,
-// a drag out of it into the next paragraph, ⌘A; nested, and in a list's point. And a code block's
-// Copy, whatever its fence.
-
 final class QuoteSelectCopy: ChatStoryline {
     static let reply = """
         Before the quote.
@@ -55,7 +51,6 @@ final class QuoteSelectCopy: ChatStoryline {
             CopySelection("Inner"),
             DragSelect(from: .answer(1, [4, 0], at: "Outer quote.", "Outer"), to: .answer(1, [4, 1, 0], at: Self.inner, " quote")),
             CopySelection("> Outer quote.\n>\n> > Inner"),
-            // Copy is there before the pointer comes: a plain fence, one long line.
             Expect("Copy under the plain fence, unhovered") { _ in CodeBlockCopyBelow.copyBelow(0) }, Snapshot("plain-fence-copy"),
             HoverCode(0), Expect("and hovered") { _ in CodeBlockCopyBelow.copyBelow(0) },
             Press(.id(StoryID.Transcript.code([5]).part(.copy))),
@@ -64,8 +59,6 @@ final class QuoteSelectCopy: ChatStoryline {
     }
 }
 
-/// The owner's case: a long quote in a list's second point, between paragraphs (Kore-main's
-/// answer of 2026-11-25 11:54).
 final class QuoteInPointSelects: ChatStoryline {
     static let line = "Resume from NOTES.md (clones/box-identity, branch host-restart-bye): the host-restart rig run, then READY rebased on v0310 3607ba90, then the A/B box matrix. Build when load <30 and at most 1 other swift-build; Docker one rig at a time, stop it after, leave the owner's containers alone. mybox only via ssh mybox-cf. Short turns, no subagents."
     static let reply = """
@@ -101,7 +94,6 @@ final class QuoteInPointSelects: ChatStoryline {
     }
 }
 
-/// The owner's answer as Kore-main wrote it, whole (its table after the quote).
 final class QuoteInOwnerAnswer: ChatStoryline {
     static let reply = #"""
         No, it isn't all done, and Remote hasn't moved since last night. I tried again just now and Kore still refuses: "That chat's mode is above this one's: only you drive it." The chat list shows Remote at Auto like mine, so something else about its mode is higher. Only you can unblock it.
@@ -145,7 +137,6 @@ final class QuoteInOwnerAnswer: ChatStoryline {
     }
 }
 
-/// ⌘C, and what it left holds `part`.
 struct CopyContains: Step {
     let part: String
     init(_ part: String) { self.part = part }
@@ -162,8 +153,6 @@ struct CopyContains: Step {
     }
 }
 
-/// The same answer after a long one, read by scrolling up through it and back (its message
-/// pinned on the way), as the owner had it: the quote still selects.
 final class QuoteAfterScrolling: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -171,7 +160,6 @@ final class QuoteAfterScrolling: ChatStoryline {
         return CLIScript(turns: [CLIScript.reply(long), CLIScript.reply(QuoteInOwnerAnswer.reply)])
     }
 
-    /// Scrolls the transcript by `dy` points (up when negative) in steps, as a wheel does.
     struct Scrolled: Step {
         let dy: CGFloat
         var label: String { "Scroll \(Int(dy)) pt" }
@@ -204,14 +192,9 @@ final class QuoteAfterScrolling: ChatStoryline {
     }
 }
 
-/// Every way to take a quote's text, as a person tries them: a double and a triple click, a
-/// drag inside it, a drag from the paragraph above into it and from the one below up into it,
-/// ⌘A then ⌘C, and a right-click's Copy. At 100% (this one), at ⌘+'s 130%, and on a page a
-/// pinch magnified.
 class QuoteGestures: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { QuoteSelectCopy.script }
-    /// What sets the text's size or the page's scale before the gestures.
     var sized: [any Step] { [] }
 
     static let first = QuoteSelectCopy.first, then = QuoteSelectCopy.then, after = QuoteSelectCopy.after
@@ -239,7 +222,6 @@ class QuoteGestures: ChatStoryline {
         ]
     }
 
-    /// A right-click on the selection, its Copy picked: the selection on the pasteboard.
     struct RightClickCopy: Step {
         let spot: Spot
         let expected: String
@@ -266,7 +248,6 @@ final class QuoteGesturesLarger: QuoteGestures {
 final class QuoteGesturesPinched: QuoteGestures {
     override var sized: [any Step] { [PinchAtQuote()] }
 
-    /// A pinch at the quote's first line to about 1.5×, let go.
     struct PinchAtQuote: Step {
         var label: String { "Pinch the page to 1.5× at the quote" }
         func run(_ story: StoryContext) async throws {

@@ -2,9 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// JSON and JSONL files as a collapsible tree (look §2): the explorer tree's geometry, the
-/// editor's colours, two levels open, the selected node's path in the status row, Copy Value /
-/// Copy Path, and ⌘F to filter by key or value. Only the visible rows are drawn.
 enum JSONRenderer: FileRenderer {
     static let id = "json"
     static let hasRaw = true
@@ -63,7 +60,6 @@ private struct JSONTreeView: View {
         } catch FileBytes.Refusal.tooLarge {
             loaded.value = .tooLarge
         } catch let failure as JSONIndex.Failure {
-            // Opens the source with the caret on the bad line (look §2).
             context.failed("This JSON couldn't be parsed: line \(failure.line), \(failure.message.lowercasedFirst). Showing the source.", failure.line)
         } catch {
             loaded.value = .failed(error.localizedDescription)
@@ -75,7 +71,6 @@ extension String {
     fileprivate var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }
 
-/// ⌘F over the tree: filters by key or value; Esc closes it.
 private struct TreeFilterField: View {
     @Binding var query: String?
     let close: () -> Void
@@ -139,8 +134,6 @@ private struct TreeRepresentable: NSViewRepresentable {
     }
 }
 
-// MARK: - The tree
-
 private final class TreeCanvas: CanvasView {
     var onFacts: ([String]) -> Void = { _ in }
     var onFind: () -> Void = {}
@@ -150,7 +143,6 @@ private final class TreeCanvas: CanvasView {
     private struct Row {
         let node: Int32
         let depth: Int32
-        /// An array element's position, else -1.
         let ordinal: Int32
     }
 
@@ -159,7 +151,6 @@ private final class TreeCanvas: CanvasView {
     private var selectedNode: Int?
     private var hoverRow: Int?
     private var query = ""
-    /// While filtering: the matches, and the matches plus their ancestors (the rows shown).
     private var matches = Set<Int>()
     private var shown: Set<Int>?
     private var filtering = 0
@@ -183,7 +174,6 @@ private final class TreeCanvas: CanvasView {
         self.zoom = zoom
         if zoomChanged { makeStyle() }
         if indexChanged {
-            // A reload of the same shape keeps what was open and selected.
             if previous?.nodes.count != index.nodes.count {
                 expanded = defaultExpanded(index)
                 selectedNode = nil
@@ -252,8 +242,6 @@ private final class TreeCanvas: CanvasView {
         gutter = ceil((String(last) as NSString).size(withAttributes: lineNumbers).width + 2 * Size.JSONTree.trailing)
     }
 
-    /// The roots open, and their children too while that stays a screenful or so.
-    /// The open and selected nodes, to open again in a tree made for the same file.
     var opened: (nodes: Int, expanded: Set<Int>, selected: Int?)? {
         index.map { ($0.nodes.count, expanded, selectedNode) }
     }
@@ -284,7 +272,6 @@ private final class TreeCanvas: CanvasView {
         guard let index else { return }
         var rows: [Row] = []
         let shown = self.shown
-        // Depth-first over what's open, iteratively.
         var stack: [(node: Int, depth: Int32, ordinal: Int32)] = index.roots.reversed().map { (Int($0), 0, -1) }
         while let (node, depth, ordinal) = stack.popLast() {
             if let shown, !shown.contains(node) { continue }
@@ -303,8 +290,6 @@ private final class TreeCanvas: CanvasView {
         reportFacts()
     }
 
-    // MARK: Geometry
-
     private var selectedRow: Int? {
         guard let selectedNode else { return nil }
         return rows.firstIndex { Int($0.node) == selectedNode }
@@ -319,7 +304,6 @@ private final class TreeCanvas: CanvasView {
         gutter + Size.JSONTree.leading + CGFloat(depth) * Size.JSONTree.indent * zoom
     }
 
-    /// Storylines: where a click lands on a row (0-based), its chevron or its text, in the window.
     fileprivate func storyPoint(row: Int, chevron: Bool) -> NSPoint? {
         guard rows.indices.contains(row), rowHeight > 0 else { return nil }
         let box = Size.JSONTree.chevronBox * zoom
@@ -327,10 +311,7 @@ private final class TreeCanvas: CanvasView {
         return convert(NSPoint(x: x, y: (CGFloat(row) + 0.5) * rowHeight), to: nil)
     }
 
-    /// Storylines: the rows the tree shows.
     fileprivate var storyRowCount: Int { rows.count }
-
-    // MARK: Drawing
 
     override func draw(_ dirtyRect: NSRect) {
         guard let index, rowHeight > 0, !rows.isEmpty else { return }
@@ -354,9 +335,7 @@ private final class TreeCanvas: CanvasView {
                 NSColor(Theme.Row.hover(.window)).setFill()
                 NSBezierPath(roundedRect: fill, xRadius: Radius.chip, yRadius: Radius.chip).fill()
             }
-            // Indent guides at each ancestor's chevron; the selected row's parent's is brighter.
             if item.depth > 0 {
-                // The ancestor at each depth, walking up from the parent.
                 var ancestor = node.parent
                 for depth in stride(from: item.depth - 1, through: 0, by: -1) {
                     let x = indentX(depth) + box / 2
@@ -399,7 +378,6 @@ private final class TreeCanvas: CanvasView {
             width: glyph.size.width, height: glyph.size.height))
     }
 
-    /// `"users": [] 3 items`, `0: {} 5 keys`, `"name": "Ada"`, `true`.
     private func label(_ row: Row, _ node: JSONIndex.Node, _ index: JSONIndex) -> NSAttributedString {
         let text = NSMutableAttributedString()
         func add(_ string: String, _ color: NSColor) {
@@ -431,9 +409,6 @@ private final class TreeCanvas: CanvasView {
         "\(n.formatted(.number.grouping(.automatic))) \(n == 1 ? one : many)"
     }
 
-    // MARK: Paths and facts
-
-    /// `$.users[0].name`; a key that isn't an identifier is bracketed.
     private func path(_ node: Int) -> String {
         guard let index else { return "$" }
         var parts: [String] = []
@@ -481,8 +456,6 @@ private final class TreeCanvas: CanvasView {
         onFacts(facts)
     }
 
-    // MARK: Actions
-
     private func toggle(_ row: Int, all: Bool = false) {
         guard let index, shown == nil else { return }
         let node = Int(rows[row].node)
@@ -492,7 +465,6 @@ private final class TreeCanvas: CanvasView {
             if all { for inner in node..<Int(index.nodes[node].end) { expanded.remove(inner) } }
         } else {
             expanded.insert(node)
-            // ⌥: everything under it too (VS Code's tree), within reason.
             if all, index.nodes[node].end - UInt32(node) < 50_000 {
                 for inner in node..<Int(index.nodes[node].end) where index.nodes[inner].isContainer { expanded.insert(inner) }
             }
@@ -534,8 +506,6 @@ private final class TreeCanvas: CanvasView {
         ], at: event.locationInWindow, in: window, source: "json")
     }
 
-    // MARK: Mouse and keys
-
     private var tracking: NSTrackingArea?
 
     override func updateTrackingAreas() {
@@ -553,7 +523,6 @@ private final class TreeCanvas: CanvasView {
             hoverRow = row
             if let row { setNeedsDisplay(rowRect(row)) }
         }
-        // The full value of a cut-off row.
         var tip: String?
         if let row, let index {
             let node = index.nodes[Int(rows[row].node)]
@@ -590,7 +559,6 @@ private final class TreeCanvas: CanvasView {
         return true
     }
 
-    /// ⌘F while the tree has the keys (a ⌘ key isn't always sent on as a key down).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if window?.firstResponder === self, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
             event.charactersIgnoringModifiers == "f"
@@ -613,7 +581,6 @@ private final class TreeCanvas: CanvasView {
         case 115: select(0)
         case 119: select(rows.count - 1)
         case 124:
-            // Right: open, or step into the first child.
             guard current >= 0 else { return select(0) }
             let node = Int(rows[current].node)
             if index.nodes[node].isContainer, !expanded.contains(node), shown == nil {
@@ -622,7 +589,6 @@ private final class TreeCanvas: CanvasView {
                 select(current + 1)
             }
         case 123:
-            // Left: close, or step out to the parent.
             guard current >= 0 else { return }
             let node = Int(rows[current].node)
             if index.nodes[node].isContainer, expanded.contains(node), shown == nil {
@@ -638,20 +604,15 @@ private final class TreeCanvas: CanvasView {
     }
 }
 
-// MARK: - Storylines
-
 extension StoryID.Editor {
-    /// The JSON tree's ⌘F filter field.
     package static let jsonFilter = StoryID(.editor, "json.filter")
 }
 
 extension Workspace {
-    /// Where a click lands on a row (0-based) of the active JSON tree: its chevron, or its text.
     package func storyJSONPoint(row: Int, chevron: Bool = false) -> (NSWindow, CGPoint)? {
         guard let tree = storyView(TreeCanvas.self), let window = tree.window, let point = tree.storyPoint(row: row, chevron: chevron) else { return nil }
         return (window, point)
     }
 
-    /// The rows the active JSON tree shows; nil while none does.
     package var storyJSONRowCount: Int? { storyView(TreeCanvas.self)?.storyRowCount }
 }

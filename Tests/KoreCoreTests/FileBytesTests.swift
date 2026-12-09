@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// `FileBytes`: a file's size is looked at before any read, and no read goes past the cap.
 @Suite("reading files with a cap", .serialized)
 struct FileBytesTests {
     @Test func overTheCapNothingIsRead() throws {
@@ -30,7 +29,6 @@ struct FileBytesTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let fifo = folder.appendingPathComponent("notes.md")
         #expect(mkfifo(fifo.path, 0o600) == 0)
-        // No writer: a blocking open would wait for one forever.
         #expect(FileBytes.whole(fifo, cap: 1 << 20) == .failure(.unreadable))
         #expect(FileBytes.head(fifo, 8192) == nil)
         #expect(FileBytes.sha256(fifo) == nil)
@@ -48,7 +46,6 @@ struct FileBytesTests {
         let (read, rise) = peakRise { FileBytes.whole(link, cap: 12 << 20) }
         #expect(read == .failure(.tooLarge(3 << 30)))
         #expect(FileBytes.size(link) == 3 << 30)
-        // Where links aren't followed (a box's served files), one is refused.
         #expect(FileBytes.head(link, 8, noLinks: true) == nil)
         #expect(rise < flat)
     }
@@ -64,11 +61,9 @@ struct FileBytesTests {
         try Data("secret\n".utf8).write(to: outside.appendingPathComponent("notes.md"))
         let base = realPath(served.path)
         #expect(FileBytes.whole(beneath: base, ["docs", "notes.md"], cap: 100) == .success(Data("notes\n".utf8)))
-        // The folder swapped for a link out after the path was checked: refused, not followed.
         try FileManager.default.removeItem(at: served.appendingPathComponent("docs"))
         try FileManager.default.createSymbolicLink(at: served.appendingPathComponent("docs"), withDestinationURL: outside)
         #expect(FileBytes.whole(beneath: base, ["docs", "notes.md"], cap: 100) == .failure(.unreadable))
-        // The file itself a link, or a FIFO: refused at once.
         try FileManager.default.createSymbolicLink(at: served.appendingPathComponent("link.md"), withDestinationURL: outside.appendingPathComponent("notes.md"))
         #expect(FileBytes.range(beneath: base, ["link.md"], offset: 0, count: 100) == nil)
         #expect(mkfifo(served.appendingPathComponent("pipe.md").path, 0o600) == 0)

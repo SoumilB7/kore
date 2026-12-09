@@ -3,18 +3,14 @@ import HostClient
 import LinkProtocol
 import Testing
 
-/// 1.15's `fs.read {offset}` over a scripted box: a file a renderer needs on the Mac comes in
-/// pieces, again only when it changed, never past the cap, and only from a box that says it can.
 @MainActor
 @Suite(.serialized)
 struct BoxBytesTests {
-    /// A box answering `fs.read` from one file it holds, and the offsets it was asked.
     @MainActor final class Script {
         let host: FakeHost
         var bytes: Data
         var mtime: Int64 = 7
         var asked: [Int64] = []
-        /// Runs before the answer to the piece at this offset (a change on the box).
         var before: [Int64: () -> Void] = [:]
         private var pump: Task<Void, Never>?
 
@@ -76,16 +72,13 @@ struct BoxBytesTests {
         #expect(got.written && got.stamp == FileStamp(size: Int64(whole.count), mtime: 7))
         #expect(try Data(contentsOf: file) == whole)
         #expect(box.asked == [0, Int64(LinkFiles.pieceMax), Int64(LinkFiles.pieceMax * 2)])
-        // The stamp held: one question, nothing written.
         let again = try await connection.fetch("/w/circulars.xlsx", to: file, cap: 50 << 20, base: got.stamp).get()
         #expect(!again.written && box.asked.count == 4)
-        // Changed on the box: the new bytes, in the same place.
         box.bytes = Data("new".utf8)
         box.mtime = 9
         let changed = try await connection.fetch("/w/circulars.xlsx", to: file, cap: 50 << 20, base: got.stamp).get()
         #expect(changed.written && changed.stamp == FileStamp(size: 3, mtime: 9))
         #expect(try Data(contentsOf: file) == Data("new".utf8))
-        // No part file left beside it.
         #expect(try FileManager.default.contentsOfDirectory(atPath: file.deletingLastPathComponent().path) == ["circulars.xlsx"])
     }
 

@@ -1,12 +1,6 @@
 import AppKit
 import KoreUI
 
-// The generic input steps (phase 12, §2): each finds its element through a locator, waiting as
-// long as the step's timeout, then acts through the storyline's input driver. None takes a
-// coordinate.
-
-/// Performs an element: its registered action, else a click at its centre. The default way to
-/// use a button or a row, including controls that only appear on hover.
 package struct Press: Step {
     let target: Locator
     package var label: String { "Press \(target)" }
@@ -17,8 +11,6 @@ package struct Press: Step {
     }
 }
 
-/// A click at the element's centre, as a pointer would: for views whose click does something
-/// a press doesn't (placing a caret, selecting a row).
 struct Click: Step {
     let target: Locator
     let count: Int
@@ -47,7 +39,6 @@ struct RightClick: Step {
     }
 }
 
-/// Moves the real pointer over an element: only with `--real-input`.
 package struct Hover: Step {
     let target: Locator
     package var label: String { "Hover \(target)" }
@@ -58,7 +49,6 @@ package struct Hover: Step {
     }
 }
 
-/// A click with the real pointer (`--real-input` only).
 struct RealClick: Step {
     let target: Locator
     package var label: String { "Really click \(target)" }
@@ -69,7 +59,6 @@ struct RealClick: Step {
     }
 }
 
-/// A real key press (`--real-input --real-keys` only): a menu command's own shortcut.
 struct RealKey: Step {
     let chord: KeyChord
     package var label: String { "Really press \(chord)" }
@@ -78,7 +67,6 @@ struct RealKey: Step {
     package func run(_ story: StoryContext) async throws { try await story.input.realKey(chord) }
 }
 
-/// One key or chord, to the storyline's window: `Key(.cmd("f"))`, `Key(.escape)`.
 package struct Key: Step {
     let chord: KeyChord
     package var label: String { "Key \(chord)" }
@@ -87,7 +75,6 @@ package struct Key: Step {
     package func run(_ story: StoryContext) async throws { try await story.input.key(chord) }
 }
 
-/// One key to another of the app's windows than the storyline's own (Welcome), found by title.
 struct KeyIn: Step {
     let title: String
     let chord: KeyChord
@@ -105,7 +92,6 @@ struct KeyIn: Step {
     }
 }
 
-/// Text typed into whatever has focus, a key at a time.
 struct TypeText: Step {
     let text: String
     package var label: String { "Type “\(text.count > 40 ? text.prefix(40) + "…" : Substring(text))”" }
@@ -114,7 +100,6 @@ struct TypeText: Step {
     package func run(_ story: StoryContext) async throws { try await story.input.type(text) }
 }
 
-/// Scrolls the list an element sits in.
 package struct Scroll: Step {
     let target: Locator
     let to: ScrollTarget
@@ -129,7 +114,6 @@ package struct Scroll: Step {
     }
 }
 
-/// A wheel turn over an element: to the AppKit scroll view under it, if any.
 struct Wheel: Step {
     let target: Locator
     let points: CGFloat
@@ -144,7 +128,6 @@ struct Wheel: Step {
     }
 }
 
-/// A sideways (and/or vertical) scroll over what shows of an element (in-process wheel deltas).
 struct ScrollSideways: Step {
     let target: Locator
     let dx: CGFloat
@@ -161,7 +144,6 @@ struct ScrollSideways: Step {
     }
 }
 
-/// Text pasted into whatever has focus, without the clipboard.
 struct PasteText: Step {
     let text: String
     package var label: String { "Paste \(text.count) characters" }
@@ -170,8 +152,6 @@ struct PasteText: Step {
     package func run(_ story: StoryContext) async throws { try await story.input.paste(text) }
 }
 
-/// Presses an element and drags it onto another; or, `by` a distance (window space, y up), as a
-/// person's mouse: the window key, the press point checked to be the element's.
 package struct Drag: Step {
     let target: Locator
     let onto: Locator?
@@ -182,7 +162,6 @@ package struct Drag: Step {
         self.onto = onto
         self.by = { _ in .zero }
     }
-    /// `by` is worked out when the step runs, for a distance that depends on the layout.
     package init(_ target: Locator, by: @escaping @MainActor (StoryContext) throws -> CGVector) {
         self.target = target
         self.onto = nil
@@ -197,7 +176,6 @@ package struct Drag: Step {
     }
 }
 
-/// Two clicks at the element's centre as a person's mouse makes them, the window key.
 struct DoubleClick: Step {
     let target: Locator
     package var label: String { "Double-click \(target)" }
@@ -208,7 +186,6 @@ struct DoubleClick: Step {
     }
 }
 
-/// The view a press at the element's centre lands on is the element's; else what covers it.
 struct ExpectHittable: Step {
     let target: Locator
     package var label: String { "Expect \(target) hittable" }
@@ -220,7 +197,6 @@ struct ExpectHittable: Step {
     }
 }
 
-/// Waits for an element to be registered and in its window.
 struct WaitForElement: Step {
     let target: Locator
     package var label: String { "Wait for \(target)" }
@@ -233,7 +209,6 @@ struct WaitForElement: Step {
     package func run(_ story: StoryContext) async throws { _ = try await story.element(target, timeout: timeout) }
 }
 
-/// Checks an element: there, gone, or inside the window's visible area.
 struct ExpectElement: Step {
     package enum State: Sendable, CustomStringConvertible {
         case exists, absent, visible

@@ -7,23 +7,13 @@ import Glibc
 import Musl
 #endif
 
-/// Link 1.11: an entry copied within the served folders (`fs.copy`), and an entry's files and
-/// bytes counted (`fs.count`), what a copy across devices checks before its source goes. Both
-/// ends are inside served folders (`entry`); a link is copied and counted as itself, never
-/// followed, so nothing outside a served folder is read or written.
 extension HostFiles {
-    /// What's under an entry: files (a file or a link counts one), their bytes, and whether the
-    /// entry itself is a folder.
     package struct Tally: Equatable, Sendable {
         package var files = 0
         package var bytes: Int64 = 0
         package var dir = false
     }
 
-    /// Copies `from` (recursively, links as links) to `to`, which mustn't be there yet: into a
-    /// hidden name beside `to` first, renamed when whole; a failure leaves nothing. `resume`: the
-    /// hidden name is `LinkFiles.copyLanding(to)`, kept when it stops (a cancel, the link ending,
-    /// a failure), and a rerun skips files already there with the same size and time.
     package func copy(id: String, from: String, to: String, run: CopyRun = CopyRun(), resume: Bool = false) -> FilesResult {
         let source: (path: String, real: String)
         let target: (path: String, real: String)
@@ -43,8 +33,6 @@ extension HostFiles {
             ? folder + "/" + (LinkFiles.copyLanding(target.path) as NSString).lastPathComponent
             : folder + "/." + name + ".kore-" + String(UUID().uuidString.prefix(8)).lowercased()
         run.start(total: Self.tally(source.real).bytes)
-        // Each file opened from the served folder itself, a name at a time, as `fs.read` opens
-        // it: no folder above the source swapped for a link since it was checked leads out.
         let names = beneath(source, .served) ?? (source.real, [])
         guard Self.copyTree(source.real, temp, run: run, resume: resume, beneath: names) else {
             if !resume { try? FileManager.default.removeItem(atPath: temp) }
@@ -63,7 +51,6 @@ extension HostFiles {
         return result
     }
 
-    /// `fs.count`: the entry's files and bytes, links not followed.
     package func count(id: String, path: String) -> FilesResult {
         let entry: (path: String, real: String)
         switch self.entry(path) {
@@ -78,8 +65,6 @@ extension HostFiles {
         return result
     }
 
-    /// Files and bytes under `path` (itself not followed): folders walked, anything else neither
-    /// a file nor a link skipped.
     package static func tally(_ path: String) -> Tally {
         var tally = Tally()
         guard let info = linkInfo(path) else { return tally }
@@ -110,12 +95,6 @@ extension HostFiles {
         return tally
     }
 
-    /// One entry copied, a folder with all in it: files with their mode and time, links as the
-    /// same link. False at the first thing that can't be made. `resume`: what a copy before left
-    /// is kept: its folders, and its files with the source's size and time (their bytes counted
-    /// on `run` as copied); anything else there is made again. `beneath`: `from` as names under
-    /// a folder (default: its own folder; `copy` gives the served folder), what a file is
-    /// opened through (`copyFile`).
     static func copyTree(_ from: String, _ to: String, run: CopyRun, resume: Bool = false, beneath: (root: String, names: [String])? = nil) -> Bool {
         guard !run.cancelled else { return false }
         let beneath = beneath ?? ((from as NSString).deletingLastPathComponent, [(from as NSString).lastPathComponent])
@@ -155,15 +134,10 @@ extension HostFiles {
             if there != nil { try? manager.removeItem(atPath: to) }
             return (try? manager.createSymbolicLink(atPath: to, withDestinationPath: destination)) != nil
         default:
-            // A socket or a pipe: not a file to copy.
             return true
         }
     }
 
-    /// A file's bytes, a MiB at a time (each counted on `run`, which can stop it between them).
-    /// The file is `names` under `root`, opened a name at a time with no link followed and only
-    /// as a regular file (`FileBytes.descriptor(beneath:)`): one swapped for a link or a FIFO
-    /// since it was looked at is refused, never read.
     static func copyFile(_ root: String, _ names: [String], _ to: String, run: CopyRun) -> Bool {
         guard case .success(let (source, _)) = FileBytes.descriptor(beneath: root, names) else { return false }
         let input = FileHandle(fileDescriptor: source, closeOnDealloc: true)
@@ -172,7 +146,6 @@ extension HostFiles {
         let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         while true {
             guard !run.cancelled else { return false }
-            // Nil or empty: the end.
             let chunk: Data
             do { chunk = try input.read(upToCount: 1 << 20) ?? Data() } catch { return false }
             if chunk.isEmpty { return true }
@@ -182,8 +155,6 @@ extension HostFiles {
     }
 }
 
-/// One running `fs.copy`: its bytes so far said at most every 250 ms (`fs.progress`), and a stop
-/// (`fs.cancel`, or the link ending) that ends it at the next MiB.
 package final class CopyRun: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
@@ -191,7 +162,6 @@ package final class CopyRun: @unchecked Sendable {
     private var total: Int64 = 0
     private var said = Date.distantPast
     private let progress: (@Sendable (Int64, Int64) -> Void)?
-    /// Least time between two `fs.progress`.
     static let every: TimeInterval = 0.25
 
     package init(progress: (@Sendable (Int64, Int64) -> Void)? = nil) { self.progress = progress }

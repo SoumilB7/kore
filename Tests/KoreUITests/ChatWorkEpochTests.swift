@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Deliberately deaf awaits ignore task cancellation: old send-chain continuations must still
-/// be unable to send or change the new account's state when they eventually return.
 extension HostOverrideTests {
 @MainActor @Suite("chat work stays on its transport", .serialized)
 struct ChatWorkEpochTests {
@@ -89,8 +87,6 @@ struct ChatWorkEpochTests {
         NetworkWatch.shared.pin(nil)
     }
     private func until(_ condition: () -> Bool) async throws {
-        // Ends only a wait that never would: as soon as it holds, it goes on (3 s ran out
-        // while a parallel gate kept the main actor busy).
         let end = ContinuousClock.now + .seconds(30)
         while !condition() {
             guard ContinuousClock.now < end else { Issue.record("A controlled backend await did not settle"); return }
@@ -99,9 +95,6 @@ struct ChatWorkEpochTests {
     }
     private func send(_ text: String, _ chat: Chat) { chat.draft = text; chat.send() }
 
-    /// A rollback's history (here a box's, as `adoptRollback` takes it; Claude's and Codex's own
-    /// go through the same `replaceHistory`) reports its fill without a window, after the CLI's
-    /// reading: the wheel shows what's left at once, never empty.
     @Test func aRollbacksHistoryKeepsTheWheelFull() async throws {
         let backend = Backend()
         let chat = try make(backend)
@@ -126,7 +119,6 @@ struct ChatWorkEpochTests {
         send("queued two", chat)
         chat.stopAllWork()
         chat.accountChanged()
-        // Kore holds what the old process let go (the owner, 2026-12-03): never the composer.
         #expect(chat.draft.isEmpty && chat.heldSends.map(\.text) == ["queued one", "queued two"])
         try await until { backend.starts == 2 }
         send("new account", chat)
@@ -189,7 +181,6 @@ struct ChatWorkEpochTests {
         chat.stopAllWork()
         chat.accountChanged()
         try await until { backend.forced == 1 }
-        // The first task is cancelled while shutdown is pending, but cleanup remains due.
         chat.accountChanged()
         try await until { backend.forced == 2 }
         for gate in backend.forceGates { gate.resume() }

@@ -21,7 +21,6 @@ struct SpinnerRowTests {
         var reduced = configuration
         reduced.reducedMotion = true
         #expect(reduced.frame(at: at(SpinnerRow.swapTime(claudeIndex))).word == "Clauding…")
-        // Codex wears its own face: no glyph, one word that never changes.
         let codex = SpinnerConfiguration(since: since, claude: false)
         for index in 0..<200 {
             #expect(codex.frame(at: at(SpinnerRow.swapTime(index))) == SpinnerFrame(glyph: "", word: "Working…"))
@@ -49,7 +48,6 @@ struct SpinnerRowTests {
         #expect(SpinnerConfiguration(since: since, claude: false).nextUpdate(after: at(2)) == nil)
         let fixed = SpinnerConfiguration(since: since, claude: true, word: "Compacting")
         near(try #require(fixed.nextUpdate(after: at(2.04))).timeIntervalSince(since), 2.16)
-        // Exact and near-boundary times must always yield a strictly future deadline.
         for step in 0..<1_000 {
             let date = at(Double(step) * 0.04)
             #expect(try #require(normal.nextUpdate(after: date)) > date)
@@ -58,7 +56,6 @@ struct SpinnerRowTests {
 
     @Test func differingLengthDecodeReachesItsUnpaddedCompletion() throws {
         let verbs = SpinnerRow.verbs
-        // Use a shrinking word so retained trailing padding moves the ellipsis visibly.
         let index = try #require((1..<100).first {
             SpinnerRow.verb($0 - 1, verbs: verbs, seed: 0).count > SpinnerRow.verb($0, verbs: verbs, seed: 0).count
         })
@@ -90,7 +87,6 @@ struct SpinnerRowTests {
         let last = clock.current
         task.cancel()
         wall.date = at(50)
-        // Deliberately non-cooperative sleeper: the loop must check cancellation after waking.
         await gate.wake()
         await task.value
         #expect(clock.current == last)
@@ -111,7 +107,6 @@ struct SpinnerRowTests {
         await gate.wake()
         await task.value
         #expect(clock.current == replacement)
-        // A paused configuration publishes one catch-up frame, then schedules nothing.
         await clock.run(SpinnerConfiguration(since: since, claude: true, paused: true), now: { wall.date },
                         sleep: { _ in Issue.record("A hidden row must not sleep") })
         #expect(clock.current == original.frame(at: wall.date))
@@ -154,7 +149,6 @@ struct SpinnerRowTests {
         init(_ date: Date) { self.date = date }
     }
 
-    /// Each release is a deliberate clock jump, not a wall-clock wait or sampling loop.
     private actor SleepGate {
         private var pending: CheckedContinuation<Void, Error>?
         private var requested: Duration?

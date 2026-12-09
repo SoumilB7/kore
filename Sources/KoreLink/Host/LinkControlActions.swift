@@ -5,9 +5,6 @@ import LinkProtocol
 import src
 import KoreModel
 
-/// A 1.2 command carried out in Kore (`z-docs/link-protocol.md` §11), after the policy allows it
-/// against the run's grant and the chat as it is now. Each runs Kore's own control for it; what
-/// it opens opens in the background, except `chat.select`.
 @MainActor
 enum LinkControlActions {
     typealias Outcome = LinkActions.Outcome
@@ -45,8 +42,6 @@ enum LinkControlActions {
 
     private static let unknown = Outcome.failed(.invalid, "Kore doesn't know that command.")
 
-    // MARK: Chats
-
     private static func onChat(
         _ op: ChatControl, _ args: ControlArgs, _ chat: Chat, control: LinkControlLevel, files: [URL], uploads: [String: URL] = [:]
     ) async -> Outcome {
@@ -83,7 +78,6 @@ enum LinkControlActions {
             }
             return Outcome(ok: true, newChat: fork, newWindowId: LinkSnapshot.windowID(workspace))
         case .chatRollback:
-            // The Mac's rule: never under a running turn (the client stops it first).
             guard !chat.isBusy else { return .failed(.busy, Chat.rollbackBusy) }
             guard !chat.isRollingBack else { return .failed(.busy, Chat.rollbackUnderway) }
             guard let entry = chat.transcript.linkEntry(args.entryId ?? "") else { return .failed(.invalid, "No message to go back to there.") }
@@ -97,7 +91,6 @@ enum LinkControlActions {
         case .chatCancelContinue:
             chat.linkCancelContinue()
         case .chatSetDraft:
-            // The pictures first (D5): one this Mac doesn't hold came as this link's upload.
             if let files = args.files {
                 guard let list = DraftPictures.taken(files, into: chat.attachments, fetched: { $0.blob.flatMap { uploads[$0] } }) else {
                     return .failed(.goneBlob, "A picture wasn't uploaded, or expired. Attach it again.")
@@ -113,8 +106,6 @@ enum LinkControlActions {
         return .done
     }
 
-    /// `chat.setArsenal`, by the tiers popup's path. The policy refused Full, unknown tiers and a
-    /// chat that can't have it; Arsenal checks the last two again.
     static func setArsenal(_ id: String?, _ chat: Chat) -> Outcome {
         let tier = ArsenalTier(rawValue: id ?? "")
         guard id == "off" || tier?.built == true else { return .failed(.invalid, "Arsenal has no such tier.") }
@@ -125,12 +116,6 @@ enum LinkControlActions {
         return .done
     }
 
-    // MARK: Windows, tabs, groups, boards, history
-
-    // MARK: Accounts
-
-    /// A CLI's account, as the Account popup does it. A sign-in started here opens nothing on the
-    /// Mac; one that only the Mac can finish is refused `denied.mac`.
     private static func onAccount(_ op: AccountControl, _ args: ControlArgs) async -> Outcome {
         if op == .accountPrivacy {
             AccountStore.linkSetPrivacy(args.on == true)
@@ -164,7 +149,6 @@ enum LinkControlActions {
             await store.refresh(provider)
             outcome = .ok
         case .accountUsage:
-            // Read-only: the active login read again; its windows follow in `clis[].usage`.
             store.linkReadUsage(provider)
             outcome = .ok
         case .accountPrivacy, .accountList:
@@ -239,7 +223,6 @@ enum LinkControlActions {
                 guard let group = UUID(uuidString: id), workspace.tabGroups.group(group) != nil else { return .failed(.goneGroup, "That group is gone.") }
                 workspace.add(tab, to: group)
             }
-            // The user's own group, from their phone: the tab is theirs now.
             workspace.userTookOver([tab])
         case .groupEdit:
             guard let group = args.groupId.flatMap(UUID.init(uuidString:)), let current = workspace.tabGroups.group(group) else {
@@ -283,7 +266,6 @@ enum LinkControlActions {
             }
         case .boardClose:
             guard let board = args.boardTabId.flatMap({ tabs[$0] }), board.board != nil else { return .failed(.goneTab, "That board isn't open any more.") }
-            // Its chats back to tabs where it was, still running (`Workspace.close`).
             if case .gone = workspace.linkClose(board, force: true) { return .failed(.goneTab, "That board isn't open any more.") }
         case .boardSection:
             guard let board = args.boardTabId.flatMap({ tabs[$0] }), board.board != nil,

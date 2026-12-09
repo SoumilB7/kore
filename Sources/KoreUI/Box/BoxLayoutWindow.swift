@@ -5,11 +5,7 @@ import KoreModel
 import LinkProtocol
 import src
 
-/// A box window while its box lays out its windows (S6): its order, groups and boards come from the box,
-/// and what the owner changes here is said to the box (`BoxLayoutPlan`), which every viewer
-/// follows. While the box is away they aren't changed here (D7): a send still waits for it.
 extension Workspace {
-    /// The box's chats this window shows as tabs, with the box's ids for those tabs.
     private var boxChatTabs: [(tab: ChatTab, id: String)] {
         tabs.compactMap { tab in
             guard tab.agent == nil, let chat = (tab.chat?.services as? BoxChatServices)?.chatId else { return nil }
@@ -17,8 +13,6 @@ extension Workspace {
         }
     }
 
-    /// The box's chats this window shows as tabs, and its boards, with the box's ids for those
-    /// tabs (a board the box hasn't made yet by its own id).
     private func boxTabs(_ box: BoxBinding) -> [(tab: ChatTab, id: String)] {
         tabs.compactMap { tab in
             if tab.board != nil { return (tab, box.layoutState.boards[tab.id] ?? box.made[tab.id.uuidString] ?? tab.id.uuidString) }
@@ -29,7 +23,6 @@ extension Workspace {
 
     static func boxChatId(_ chat: Chat?) -> String? { (chat?.services as? BoxChatServices)?.chatId }
 
-    /// This window's layout as this Mac keeps it, for the switch's export.
     func boxLayoutWindow(editedAt: Int64) -> LayoutWindow? {
         guard let box else { return nil }
         let shown = boxChatTabs
@@ -44,7 +37,6 @@ extension Workspace {
         return made
     }
 
-    /// The order and groups this Mac wants for the box's window.
     private func boxWanted(_ box: BoxBinding) -> BoxLayoutPlan.Wanted {
         let unplaced = box.layoutState.unplaced
         let shown = boxTabs(box).filter { $0.tab.board != nil || Self.boxChatId($0.tab.chat).map(unplaced.contains) != true }
@@ -69,10 +61,8 @@ extension Workspace {
         }
     }
 
-    /// Whether the box lays out this window now.
     var boxLaysOut: Bool { box.map { BoxLayouts.active($0.alias) } ?? false }
 
-    /// The box's order and groups here, unless this Mac's own change is still being said.
     func followBoxLayout() {
         guard let box, !isClosed, boxLaysOut, !box.syncing, let window = box.connection.window(of: box.folder) else { return }
         box.layoutState.following = true
@@ -102,8 +92,6 @@ extension Workspace {
         box.layoutState.unplaced = []
     }
 
-    /// The box's boards here: each its tab, its sections and their chats, the box's way. A board
-    /// closed here stays away while the box's is empty (the box keeps its boards).
     private func followBoxBoards(_ window: LinkWindow, _ box: BoxBinding) {
         let state = box.layoutState
         let there = window.tabs.compactMap { tab in tab.board.map { (id: tab.id, title: tab.title, board: $0) } }
@@ -123,7 +111,6 @@ extension Workspace {
         }
     }
 
-    /// A tab for a board of the box's, with its sections (their chats come after).
     private func boxBoardTab(_ title: String, id: String, _ there: LinkTab.Board, _ state: BoxLayoutState) -> ChatTab {
         let sections = there.sections.map { section -> BoardSection in
             let made = BoardSection(name: section.name)
@@ -141,7 +128,6 @@ extension Workspace {
         return tab
     }
 
-    /// One board's sections and chats as the box has them.
     private func followBoxBoard(_ model: BoardModel, on tab: ChatTab, _ there: LinkTab.Board, _ box: BoxBinding) {
         let state = box.layoutState
         let wanted = BoxLayoutPlan.Board(key: tab.id.uuidString, boxId: state.boards[tab.id], sections: Self.wantedSections(model, state), seen: state.seen[state.boards[tab.id] ?? ""] ?? [])
@@ -164,8 +150,6 @@ extension Workspace {
             }
             if !section.name.isEmpty, model.board.section(id)?.name != section.name { model.edit { $0.rename(id, to: section.name) } }
         }
-        // Chats on it that the box has elsewhere: back to tabs (another board of the box's takes
-        // its own from there).
         let on = Set(there.sections.flatMap(\.chatIds))
         for tile in model.board.tiles {
             guard let chat = model.chats[tile.id], let id = Self.boxChatId(chat), !on.contains(id) else { continue }
@@ -185,7 +169,6 @@ extension Workspace {
         }
     }
 
-    /// Said to the box once a burst of changes has settled.
     func boxLayoutSoon() {
         guard let box, !box.layoutState.queued, !box.layoutState.following else { return }
         box.layoutState.queued = true
@@ -195,7 +178,6 @@ extension Workspace {
         }
     }
 
-    /// This window's order and groups said to the box.
     func sayBoxLayout() {
         guard let box, boxLaysOut, !isClosed else { return }
         guard !box.syncing else {
@@ -219,14 +201,11 @@ extension Workspace {
         }
     }
 
-    /// A board change that waits (D7), unless it's the box's own being followed here.
     func boxBoardHeld() -> Bool {
         guard box?.layoutState.following != true else { return false }
         return boxLayoutHeld()
     }
 
-    /// A change to the order or groups that waits (D7): the box lays them out and it's away, or
-    /// its switch is being made. Says so, once per change, unless it's the switch.
     func boxLayoutHeld() -> Bool {
         guard let box else { return false }
         if BoxLayouts.frozen(box.alias) { return true }
@@ -238,12 +217,10 @@ extension Workspace {
 }
 
 extension BoxBinding {
-    /// What this window's tabs and groups are on the box: groups by this Mac's id and the box's.
     var boxGroups: [UUID: String] {
         get { layoutState.groups }
         set { layoutState.groups = newValue }
     }
-    /// Groups this Mac had the box make, by this Mac's id for them.
     var made: [String: String] {
         get { layoutState.made }
         set { layoutState.made = newValue }
@@ -258,7 +235,6 @@ extension BoxBinding {
     }
 }
 
-/// A box window's side of its box's layout, kept with its binding.
 final class BoxLayoutState {
     var groups: [UUID: String] = [:]
     var made: [String: String] = [:]
@@ -266,13 +242,9 @@ final class BoxLayoutState {
     var again = false
     var queued = false
     var following = false
-    /// Box chats given a tab here that the box's layout hasn't placed yet.
     var unplaced: Set<String> = []
-    /// Boards by this Mac's tab id, sections by this Mac's id, and the sections each of the box's
-    /// boards had when shown here.
     var boards: [UUID: String] = [:]
     var sections: [UUID: String] = [:]
     var seen: [String: Set<String>] = [:]
-    /// The box's boards closed here.
     var closedBoards: Set<String> = []
 }

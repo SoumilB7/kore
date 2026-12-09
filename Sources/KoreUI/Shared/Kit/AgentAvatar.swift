@@ -2,15 +2,9 @@ import AppKit
 import src
 import SwiftUI
 
-/// A sub-agent's identity: its shape (given in spawn order) in the accent blue, on a faint halo
-/// where there's room, the same wherever the agent appears. Status is drawn around it, never by
-/// its colour: a turning arc while running, an amber point while it waits for the user, a red
-/// point once failed, and a faded shape once stopped. The chat's own agent keeps its logo.
 struct AgentAvatar: View {
     typealias Status = TranscriptLog.AgentInfo.Status
 
-    /// Where it's drawn: shape size, halo (0 for none), box. In the title row's stack (`title`)
-    /// it has no status points: the Agents button's corner point is the one cue.
     enum Place {
         case timeline, mapRow, mapDetail, approval, crumb, tab, stack, title
 
@@ -33,17 +27,13 @@ struct AgentAvatar: View {
             }
         }
 
-        /// The halo is the ring box: the running arc sits on its edge. Without a halo the ring
-        /// sits 1pt outside the shape.
         var box: CGFloat { halo > 0 ? halo : shape + 4 }
     }
 
-    /// 0-based spawn order in the chat: picks the shape.
     let index: Int
     let name: String
     var status = Status.finished
     var waiting = false
-    /// Run in the background: its ring is dashed.
     var background = false
     var place = Place.timeline
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -78,7 +68,6 @@ struct AgentAvatar: View {
         place.halo > 0 ? place.halo - Stroke.emphasis : place.shape + 2 * (Stroke.emphasis + 1)
     }
 
-    /// The ring the running arc turns on.
     private var track: some View {
         Circle().stroke(Theme.border, style: StrokeStyle(lineWidth: Stroke.emphasis, dash: background ? Stroke.backgroundDash : []))
     }
@@ -102,11 +91,9 @@ struct AgentAvatar: View {
             .overlay(Circle().strokeBorder(Theme.background, lineWidth: Size.avatarCutout).padding(-Size.avatarCutout))
     }
 
-    /// An agent's colour: one blue for every agent, so the shape carries who it is.
     static func hue(_ index: Int) -> Color { Theme.agentMark }
 }
 
-/// The running arc: a quarter of a ring, turning. Under another tab it holds still (see `pulse`).
 struct SpinningArc: View {
     var lineWidth = Stroke.emphasis
     @Environment(\.hiddenTab) private var hidden
@@ -122,7 +109,6 @@ struct SpinningArc: View {
             .stroke(Theme.agentArc, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
     }
 
-    /// A shape layer turns without a repeating SwiftUI rotation update.
     struct Turning: NSViewRepresentable {
         let lineWidth: CGFloat
 
@@ -148,7 +134,6 @@ struct SpinningArc: View {
                 arc.lineCap = .round
                 arc.strokeEnd = 0.28
                 layer?.addSublayer(arc)
-                // Clockwise, as the SwiftUI arc turned.
                 setAnimation(LayerAnimation(keyPath: "transform.rotation.z", from: 0, to: -2 * .pi,
                                             duration: Motion.ringLap), key: "turn")
             }
@@ -178,14 +163,12 @@ enum AgentShape: Int, CaseIterable {
     case diamond, triangle, circle, square, hexagon, plus, star, half
 }
 
-/// The eight shapes, drawn from look.md's 16 × 16 paths.
 struct AgentShapeView: View {
     let shape: AgentShape
 
     var body: some View {
         switch shape {
         case .circle:
-            // A ring around a point, so it never reads as a timeline dot.
             GeometryReader { g in
                 let k = g.size.width / 16
                 ZStack {
@@ -213,8 +196,6 @@ struct AgentShapeView: View {
         }
     }
 
-    /// The shape as the paths to fill in `rect`, drawn as `body` draws it, for a view that draws
-    /// it itself (`AgentNodeMark`).
     static func paths(_ shape: AgentShape, in rect: CGRect) -> [Path] {
         let k = rect.width / 16
         func centred(_ side: CGFloat) -> CGRect {
@@ -238,7 +219,6 @@ struct AgentShapeView: View {
         }
     }
 
-    /// Vertices in the 16 × 16 box.
     static let points: [AgentShape: [CGPoint]] = [
         .diamond: [(8, 1), (15, 8), (8, 15), (1, 8)].map(CGPoint.init),
         .triangle: [(8, 1.8), (14.6, 13.6), (1.4, 13.6)].map(CGPoint.init),
@@ -254,7 +234,6 @@ private extension CGPoint {
     init(_ p: (CGFloat, CGFloat)) { self.init(x: p.0, y: p.1) }
 }
 
-/// A closed polygon given in the 16 × 16 box, scaled to fit.
 struct PolygonShape: Shape {
     let points: [CGPoint]
 
@@ -269,7 +248,6 @@ struct PolygonShape: Shape {
     }
 }
 
-/// The right half of a disc.
 private struct HalfDisc: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()

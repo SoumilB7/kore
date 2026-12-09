@@ -7,8 +7,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A box chat at Auto with Workspace stops and closes a box chat told Always allow, as a Mac
-/// chat does (`TakeAwayReachTests`), while a message stays out of reach (the owner, 2026-11-28).
 extension HostArsenalTests {
     @Test func aBoxChatStopsAndClosesAnAlwaysAllowedOneButDoesNotSend() async throws {
         let made = Made()
@@ -27,7 +25,6 @@ extension HostArsenalTests {
         #expect(!sent.ok && sent.text.contains("That chat was told Always allow and this one wasn't: only you drive it."), "\(sent.text)")
         let stopped = await ask("kore_stop", me, socket: socket, ["chat": short])
         #expect(stopped.ok, "\(stopped.text)")
-        // A lower mode reaches it; a raise back to the caller's own mode doesn't.
         let lowered = await ask("kore_lower_mode", me, socket: socket, ["chat": short, "to": "default"])
         #expect(lowered.ok, "\(lowered.text)")
         for _ in 0..<5000 where theirs.controls.activeMode.id != "default" { await Task.yield() }

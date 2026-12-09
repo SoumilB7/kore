@@ -2,20 +2,11 @@ import Foundation
 import LinkProtocol
 import src
 
-/// The layout switch (0.3.14 S6, the replica plan's §6; F5, M4, M5, M6, M7, D15, D16, D17): one
-/// box transaction, made from the owner's Mac. The export is kept first (`cutover.json`), so a
-/// switch cut short finishes at the next start; then each item is taken by §6's precedence (box
-/// tombstones, a window changed on the box since, the Mac's, defaults), reminders take their slots
-/// (armed only once committed, M4), held messages are drained once each (M5), and the authority
-/// goes active under a new generation with the receipt kept under the export's id (the same id
-/// again gets it back). Refused while an older Mac is linked (D17); a second Mac is asked which
-/// layout to keep (D15). `layout.rollback` gives it all back to the Macs (M6, D16).
 struct PendingCutover: Codable {
     var export: LayoutExport
     var by: String
 }
 
-/// Receipts of switches made, by export id, the last few.
 struct CutoverReceipts: Codable {
     static let kept = 16
     var version = 1
@@ -26,10 +17,8 @@ extension HostLayoutStore {
     var pendingURL: URL { authorityURL.deletingLastPathComponent().appendingPathComponent("cutover.json") }
     var receiptsURL: URL { authorityURL.deletingLastPathComponent().appendingPathComponent("layout-receipts.json") }
 
-    /// The export kept before anything is taken: false when it couldn't be (nothing is taken).
     func beginCutover(_ pending: PendingCutover) -> Bool { Self.save(pending, extra: [:], to: pendingURL) }
 
-    /// A switch a restart cut short.
     func pendingCutover() -> PendingCutover? {
         switch Self.read(pendingURL, as: PendingCutover.self) {
         case .missing: return nil
@@ -56,13 +45,10 @@ extension HostLayoutStore {
 }
 
 extension HostDaemon {
-    /// A Mac linked now whose Kore is older than the switch (D17).
     var olderMac: LinkClient? {
         connections.first { $0.proven && $0.routes && !$0.isPhone && !$0.caps.contains(LayoutExport.authorityCap) }
     }
 
-    /// `layout.import`: a dry run's receipt, or the switch. `from`: the link it came on (none: the
-    /// box's own, tests).
     func layoutImport(_ export: LayoutExport, id: String, from client: LinkClient? = nil) -> LayoutResult {
         func fail(_ code: ResultCode, _ message: String) -> LayoutResult { LayoutResult(id: id, ok: false, code: code, message: message) }
         guard !export.dryRun else {
@@ -82,13 +68,10 @@ extension HostDaemon {
         return LayoutResult(id: id, ok: true, receipt: commitCutover(export, by: by))
     }
 
-    /// A folder this box serves, as it keeps it, for one an export names.
     func served(_ folder: String) -> String? {
         config.folders.first { Self.standard($0) == Self.standard(folder) && !HostConfig.missing($0) }
     }
 
-    /// The switch, from its kept export: every step can run again (a restart mid-way), taking
-    /// nothing twice.
     @discardableResult
     func commitCutover(_ export: LayoutExport, by: String) -> LayoutReceipt {
         var items: [LayoutReceipt.Item] = []
@@ -124,8 +107,6 @@ extension HostDaemon {
         }
         if export.keep != .box, let forgotten = export.forgotten { layout.forgotten = forgotten.compactMap(served) }
         layoutStore.change { $0 = layout }
-        // Reminders (M4): a slot the box holds already (set or cleared there, or taken by a
-        // switch cut short) is the box's; else the Mac's, armed below once committed.
         for item in export.reminders ?? [] {
             guard let hc = chat(item.chatId) else {
                 items.append(.init(kind: "reminder", ref: item.chatId, outcome: .refuse, why: "No such chat on the box."))
@@ -158,16 +139,12 @@ extension HostDaemon {
         return receipt
     }
 
-    /// A switch a restart cut short finishes as it was kept.
     func finishCutover() {
         guard let pending = layoutStore.pendingCutover() else { return }
         HostJournal.note("layout switch resumed", ["export": pending.export.export])
         commitCutover(pending.export, by: pending.by)
     }
 
-    /// `layout.rollback` (M6, D16): the box's layout given back, for the Macs' own keys; its
-    /// reminders disarmed first (each Mac arms them again from these values); the held messages
-    /// and asks stay with their chats on the box.
     func layoutRollback(id: String, from client: LinkClient? = nil) -> LayoutResult {
         guard client?.isPhone != true else { return LayoutResult(id: id, ok: false, code: .deniedControl, message: "Only the owner's Mac takes the layout back.") }
         guard layoutActive else { return LayoutResult(id: id, ok: false, code: .invalid, message: "This box doesn't lay out its windows.") }
@@ -188,7 +165,6 @@ extension HostDaemon {
         return LayoutResult(id: id, ok: true, message: LayoutResult.rolledBack, layout: values)
     }
 
-    /// The box's layout now, as an export: its windows, its reminders, its forgotten recents.
     func layoutExport() -> LayoutExport {
         let windows = layoutStore.layout.windows.map { window in
             LayoutWindow(
@@ -203,8 +179,6 @@ extension HostDaemon {
             box: deviceId, forgotten: layoutStore.layout.forgotten)
     }
 
-    /// `chat.reminder` (F12, D9): a viewer sets or clears a box chat's reminder, once the box
-    /// keeps them.
     func chatReminder(_ args: ControlArgs, id: String) -> LinkMessage.Result {
         guard layoutActive else { return .init(id: id, ok: false, code: .invalid, message: LayoutResult.notYet) }
         guard let hc = args.chatId.flatMap(chat) else { return .init(id: id, ok: false, code: .goneChat, message: "No such chat on this box.") }
@@ -212,8 +186,6 @@ extension HostDaemon {
         return .init(id: id, ok: true)
     }
 
-    /// Who lays out the windows changed: every viewer gets the windows, the chats (their
-    /// reminders) and the layout state.
     func broadcastLayout() {
         broadcast(windows: true, chats: chats)
         let rev = revs.note(extras: true)

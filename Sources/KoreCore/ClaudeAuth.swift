@@ -1,23 +1,14 @@
 import Foundation
 
-/// The CLI owns credentials and token exchange. Kore starts its OAuth, forwards an explicitly
-/// pasted authorization code to the same CLI, and asks it for status or sign-out.
 public enum ClaudeAuth {
     public struct Status: Sendable, Equatable {
         public let loggedIn: Bool
-        /// "claude.ai" (subscription), "api_key" (a Console login's key, or one from the env),
-        /// "oauth_token" (a token from the env), "api_key_helper", "third_party", "none".
         public let authMethod: String?
-        /// Where an API key comes from: "/login managed key" (a Console login),
-        /// "ANTHROPIC_API_KEY", "apiKeyHelper".
         public let apiKeySource: String?
-        /// "firstParty", "bedrock", "vertex", "foundry", …
         public let apiProvider: String?
-        /// The one login managed settings allow ("claudeai", "console"); nil when any is.
         public let forcedLoginMethod: String?
         public let email: String?
         public let orgName: String?
-        /// e.g. "max", "pro"
         public let subscriptionType: String?
 
         public init(_ json: JSONValue) {
@@ -32,20 +23,15 @@ public enum ClaudeAuth {
         }
     }
 
-    /// Runs `claude auth status --json` with the same binary and environment sessions use.
     public static func status(executable: URL? = nil) async throws -> Status {
         Status(try await statusReply(executable: executable))
     }
 
-    /// `claude auth status --json`'s answer, as it printed it.
     public static func statusReply(executable: URL? = nil) async throws -> JSONValue {
         let run = try await run(["auth", "status", "--json"], executable: executable)
-        // Logged-out still prints JSON (loggedIn: false), so parse regardless of exit status.
         return try JSONValue.parse(run.out)
     }
 
-    /// The file the CLI keeps its account in: `.claude.json` in `CLAUDE_CONFIG_DIR`, else in the
-    /// home folder.
     public static func configFile(environment: [String: String] = CLIProfiles.environment) -> URL {
         if let dir = environment["CLAUDE_CONFIG_DIR"], !dir.isEmpty {
             return URL(fileURLWithPath: dir, isDirectory: true).appendingPathComponent(".claude.json")
@@ -53,9 +39,7 @@ public enum ClaudeAuth {
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude.json")
     }
 
-    /// Who that file says is signed in: its `oauthAccount`, as canonical text, and nothing else
-    /// of it; "" when it has none, nil when it isn't JSON. The CLI writes the file often, so a
-    /// change to it only counts when this changes.
+    // The CLI rewrites .claude.json often; only a change to oauthAccount means the login changed.
     public static func accountStamp(_ config: Data) -> String? {
         guard let json = try? JSONValue.parse(config) else { return nil }
         guard let account = json["oauthAccount"], account != .null else { return "" }
@@ -64,16 +48,13 @@ public enum ClaudeAuth {
         return (try? encoder.encode(account)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 
-    /// `claude auth logout`: global, it signs Terminal and VS Code out too and revokes the
-    /// tokens. Throws the CLI's reason ("Logout failed: …") when it fails.
+    // `claude auth logout` is global: it signs Terminal and VS Code out too and revokes the tokens.
     public static func logout(executable: URL? = nil) async throws {
         let run = try await run(["auth", "logout"], executable: executable)
         guard run.status != 0 else { return }
         throw Failure.said(logoutReason(String(decoding: run.err, as: UTF8.self)) ?? "claude exited \(run.status)")
     }
 
-    /// The reason in `claude auth logout`'s stderr: the text after "Logout failed:", else its
-    /// first line; nil when it said nothing.
     static func logoutReason(_ stderr: String) -> String? {
         let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if let failed = lines.first(where: { $0.hasPrefix("Logout failed:") }) {
@@ -84,7 +65,6 @@ public enum ClaudeAuth {
     }
 
     public enum Failure: LocalizedError {
-        /// The CLI's own words.
         case said(String)
 
         public var errorDescription: String? {
@@ -94,7 +74,6 @@ public enum ClaudeAuth {
         }
     }
 
-    /// The installed CLI's version ("2.1.293"), as its own transcripts record it.
     public static func version(executable: URL? = nil) async throws -> String {
         let run = try await run(["--version"], executable: executable)
         let text = String(decoding: run.out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -116,8 +95,6 @@ public enum ClaudeAuth {
             process.standardError = err
             process.standardInput = FileHandle.nullDevice
             try process.run()
-            // A CLI that hangs (a stuck network, a prompt) mustn't hold every later account read
-            // waiting on this one; ended with its group, and by the reaper if Kore goes first.
             let pid = process.processIdentifier
             ChildReaper.shared.watch(pid)
             let killer = DispatchWorkItem {
@@ -125,7 +102,7 @@ public enum ClaudeAuth {
                 kill(pid, SIGKILL)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(30), execute: killer)
-            // Both pipes drained at once, so a full stderr can't stall the CLI.
+            // Drain stdout and stderr concurrently; a full stderr pipe stalls the CLI.
             let errors = Task.detached { err.fileHandleForReading.readAll().data }
             let output = out.fileHandleForReading.readAll().data
             let said = await errors.value
@@ -136,15 +113,11 @@ public enum ClaudeAuth {
         }.value
     }
 
-    /// One sign-in, on a message-less `claude -p` held for it: `claude_authenticate`, then
-    /// `claude_oauth_wait_for_completion`. A pasted code goes directly to this CLI through
-    /// `claude_oauth_callback`; cancelling ends the process.
     public actor Login {
         private let session: ClaudeSession
         private var authorizationURLs: [URL] = []
         public private(set) var manualURL: URL?
 
-        /// Starts the CLI for the sign-in; nothing is asked of it yet.
         public static func start(executable: URL? = nil) async throws -> Login {
             Login(
                 session: try await ClaudeSession.start(
@@ -153,8 +126,6 @@ public enum ClaudeAuth {
 
         private init(session: ClaudeSession) { self.session = session }
 
-        /// The page to open: the CLI's `automaticUrl` (its localhost callback finishes the
-        /// sign-in by itself). `fields` are the method's (`loginWithClaudeAi`, …).
         public func begin(_ fields: [String: JSONValue]) async throws -> URL {
             let reply = try await session.authenticate(fields)
             guard let url = ClaudeAuth.automaticURL(reply) else { throw Failure.said("Claude Code sent no sign-in page.") }
@@ -165,7 +136,6 @@ public enum ClaudeAuth {
             return url
         }
 
-        /// Waits for the browser; the account it signed in to.
         public func wait() async throws -> JSONValue {
             try await session.waitForSignIn()["account"] ?? .null
         }
@@ -176,7 +146,6 @@ public enum ClaudeAuth {
             do {
                 code = try LoginCallback.code(input, authorizationURL: first)
             } catch {
-                // The manual page and automatic localhost listener have different redirects.
                 guard let alternate = authorizationURLs.dropFirst().compactMap({ try? LoginCallback.code(input, authorizationURL: $0) }).first else {
                     throw error
                 }
@@ -188,10 +157,6 @@ public enum ClaudeAuth {
         public func cancel() async { await session.close() }
     }
 
-    /// `claude auth login --sso` over pipes: the CLI opens the browser itself and prints the page
-    /// as "If the browser didn't open, visit: <url>" (plain, with `FORCE_HYPERLINK=0`). It ends
-    /// with exit 0 once signed in, or "Login failed: <reason>" on stderr. Nothing is ever written
-    /// to its input until the user submits a sign-in code. Cancelling ends the process.
     public final class SSOLogin: @unchecked Sendable {
         private let process = Process()
         private let lock = NSLock()
@@ -201,10 +166,8 @@ public enum ClaudeAuth {
         private var found: URL?
         private var ended: Int32?
         private var waiting: CheckedContinuation<Int32, Never>?
-        /// Held open and never written: a closed input would read as an empty pasted code.
         private let input = Pipe()
 
-        /// Starts it; the page it prints, once printed.
         public static func start(executable: URL? = nil) async throws -> (SSOLogin, URL) {
             let launch = try await CLIExecutable.resolve("claude", override: executable)
             let login = SSOLogin()
@@ -213,7 +176,7 @@ public enum ClaudeAuth {
         }
 
         private func run(_ launch: CLIExecutable.Launch) async throws -> URL {
-            // The CLI can finish between checking it and writing a pasted code.
+            // The CLI can exit between the check and the write; SIGPIPE must be ignored.
             signal(SIGPIPE, SIG_IGN)
             process.executableURL = launch.url
             process.arguments = ["auth", "login", "--sso"]
@@ -272,7 +235,6 @@ public enum ClaudeAuth {
             waiter?.resume(returning: status)
         }
 
-        /// Waits for the CLI to finish; throws its reason when it didn't sign in.
         public func wait() async throws {
             let status: Int32 = await withCheckedContinuation { continuation in
                 let done: Int32? = lock.withLock {
@@ -298,14 +260,10 @@ public enum ClaudeAuth {
         }
     }
 
-    /// The page in `auth login`'s output: the address after "visit:", any terminal hyperlink
-    /// around it taken off; nil until the line is whole, or when it isn't a web address.
     static func visitURL(_ output: String) -> URL? {
-        // Whole lines only: the last piece may still be arriving.
         for line in output.components(separatedBy: "\n").dropLast() {
             guard let range = line.range(of: "visit:") else { continue }
             let rest = String(line[range.upperBound...])
-            // OSC 8 hyperlinks: ESC ] 8 ; ; <url> BEL|ESC\ <text> ESC ] 8 ; ; BEL|ESC\
             let plain = rest.replacingOccurrences(of: "\u{1B}\\]8;[^;]*;[^\u{07}\u{1B}]*(\u{07}|\u{1B}\\\\)", with: " ", options: .regularExpression)
             for word in plain.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\r" }) {
                 guard let url = URL(string: String(word)), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
@@ -317,7 +275,6 @@ public enum ClaudeAuth {
         return nil
     }
 
-    /// The reason in `auth login`'s stderr: the text after "Login failed:", else its first line.
     static func loginReason(_ stderr: String) -> String? {
         let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if let failed = lines.first(where: { $0.hasPrefix("Login failed:") }) {
@@ -327,7 +284,6 @@ public enum ClaudeAuth {
         return lines.first
     }
 
-    /// `claude_authenticate`'s `automaticUrl`, when it's a web address.
     static func automaticURL(_ reply: JSONValue) -> URL? {
         guard let text = reply["automaticUrl"]?.string, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
             scheme == "https" || scheme == "http"

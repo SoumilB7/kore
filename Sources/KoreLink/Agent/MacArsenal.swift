@@ -5,8 +5,6 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// The Mac as an Arsenal host: the commands are `ArsenalCommands`, the same as kore-host's; the
-/// Mac gives its windows' chats, its reach (a window, a device) and its effects.
 @MainActor
 final class MacArsenal: ArsenalHost {
     typealias Call = AgentChannel.Client

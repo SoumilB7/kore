@@ -5,15 +5,8 @@ import LinkProtocol
 import src
 import SwiftUI
 
-// Chat reminders in the windows ("alert back", `ChatReminder`): the hourglass by the composer
-// opens one Kore popup; set, it and the tab show the time left, and its click says when, with
-// Clear; come, a red dot shows on it, on the chat's tab (the strip, `»N`'s row and `»N` itself, a
-// narrow window's name) and at the top of its right side, where a click clears it. A message sent
-// in the chat clears it too.
-
 @MainActor
 package enum ChatReminders {
-    /// The popup's quick picks, each a time from now.
     static let picks: [(title: String, at: (Date) -> Date)] = [
         ("15 min", { $0.addingTimeInterval(15 * 60) }),
         ("30 min", { $0.addingTimeInterval(30 * 60) }),
@@ -23,8 +16,6 @@ package enum ChatReminders {
         ("Tomorrow 9:00", { tomorrowNine(after: $0) }),
     ]
 
-    /// A wake or a clock set: every reminder is checked once (the wait's own clock goes on through
-    /// a sleep, not through a clock change).
     static func install() {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Reminders.shared.clockMoved() }
@@ -34,16 +25,11 @@ package enum ChatReminders {
         }
     }
 
-    /// The hourglass's one row while a reminder is set: when it comes (or, come, what it
-    /// says), and Clear.
     static func clearRow(_ chat: Chat) -> String? {
         guard let reminder = chat.reminder else { return nil }
         return chat.reminderDue ? "\(note(reminder)) · Clear" : "Back to this at \(when(reminder.at)) · Clear"
     }
 
-    /// The popup: a quick pick sets it at once, with the note typed so far; Set takes the field's
-    /// own time.
-    /// `above`: where it opens upward from (over the composer, from the hourglass); nil centres it.
     static func ask(_ chat: Chat, in window: NSWindow?, above: CGPoint? = nil) {
         Task { @MainActor in
             let question = AskQuestion(
@@ -62,8 +48,6 @@ package enum ChatReminders {
         }
     }
 
-    /// A typed time from now: "45m", "1h 30m", "1.5h", "2 hours", "90" (minutes), "20s"; nil for
-    /// anything else, or none.
     package static func duration(_ text: String) -> TimeInterval? {
         let typed = text.lowercased().trimmingCharacters(in: .whitespaces)
         if let minutes = Double(typed) { return minutes > 0 ? minutes * 60 : nil }
@@ -86,13 +70,11 @@ package enum ChatReminders {
         return total > 0 ? total : nil
     }
 
-    /// 9:00 the next morning.
     static func tomorrowNine(after now: Date, calendar: Calendar = .current) -> Date {
         let day = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
         return calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
     }
 
-    /// "5:30 PM" today, "tomorrow 9:00 AM", else with its day.
     package static func when(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let time = date.formatted(date: .omitted, time: .shortened)
         if calendar.isDate(date, inSameDayAs: now) { return time }
@@ -100,27 +82,23 @@ package enum ChatReminders {
         return date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)) + " " + time
     }
 
-    /// The tab's hover line: when it comes, or what it says once it has.
     package static func tip(_ chat: Chat?) -> String? {
         guard let chat, let reminder = chat.reminder else { return nil }
         guard chat.reminderDue else { return "Reminds you at \(when(reminder.at))" }
         return note(reminder)
     }
 
-    /// What a come reminder says on its dot: its note, and who set it when it was another chat.
     static func note(_ reminder: ChatReminder) -> String {
         let from: String? = if case .chat(let name) = reminder.setBy { "from \(name)" } else { nil }
         return [reminder.note ?? "Reminder", from].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// A tab whose chat (or one of its board's) has a reminder that came.
     static func due(_ tab: ChatTab) -> Bool {
         if tab.agent == nil, tab.chat?.reminderDue == true { return true }
         return tab.board?.orderedChats.contains { $0.reminderDue } == true
     }
 }
 
-/// A come reminder's red dot on a tab's mark, its name or `»N`: only seen, the tab takes the click.
 struct ReminderMark: View {
     let due: Bool
     let story: StoryID
@@ -137,8 +115,6 @@ struct ReminderMark: View {
     }
 }
 
-/// A reminder still to come in a tab's mark's place: its time left, in the mark's own width (the
-/// name beside it neither moves nor shortens).
 struct ReminderLeft: View {
     let text: String
     let story: StoryID
@@ -155,8 +131,6 @@ struct ReminderLeft: View {
     }
 }
 
-/// Over the top of a shown chat while its reminder is still to come: when to come back, and
-/// Clear. Only Clear takes a click; the rest lets clicks and scrolls through to the transcript.
 struct ReminderBanner: View {
     let chat: Chat
 
@@ -184,20 +158,10 @@ struct ReminderBanner: View {
     }
 }
 
-/// The hourglass in a square like the composer's `/` (its outline, stroke, radius, tone, target,
-/// hover and press): just left of the composer, outside it, level with + and /; a window too
-/// narrow for that has it in the bar before + (`Size.Reminder.outside`). None set, the hourglass
-/// opens Remind me…; still to come, its time left in a faint red, the square's outline a faint red
-/// ("10m" widens it to the left), a click shows when with Clear; come, the hourglass with a red
-/// dot on the square's corner until it's cleared. Its popups open upward from just above the
-/// composer, their left edge on it. It has no wait of its own: its time left reads
-/// `Reminders.labelsAt`, as the tab's does.
 struct ReminderButton: View {
     let chat: Chat
     let window: () -> NSWindow?
-    /// The composer's top (global): its popups open above it.
     let composerTop: () -> CGFloat
-    /// In the bar's slot before +: the square centred in the slot, which it never outgrows.
     var inBar = false
     @StateObject private var hovered = Local(false)
     @StateObject private var frame = Held<CGRect>(.zero)
@@ -205,7 +169,6 @@ struct ReminderButton: View {
     private func click() {
         let window = window()
         guard let window, let content = window.contentView else { return ChatReminders.ask(chat, in: window) }
-        // Upward from just above the composer, the left edge on the control's (kept in the window).
         let bottom = content.bounds.height - composerTop() + Size.Reminder.popupGap
         let left = max(0, min(frame.value.minX, content.bounds.width - Size.Ask.width))
         guard let row = ChatReminders.clearRow(chat) else { return ChatReminders.ask(chat, in: window, above: CGPoint(x: left, y: bottom)) }
@@ -246,8 +209,6 @@ struct ReminderButton: View {
                         .storyMark(StoryID.Composer.reminder.part(.reminder))
                 }
             }
-            // The square centred in its target, 6 pt in from the right as in `/`'s; outside, a
-            // wider one grows to the left (its gap to the composer kept).
             .padding(.trailing, inBar ? 0 : (Size.iconButton - Size.slashGlyph) / 2)
             .frame(minWidth: Size.iconButton, maxWidth: inBar ? Size.iconButton : nil, minHeight: Size.iconButton, maxHeight: Size.iconButton,
                    alignment: inBar ? .center : .trailing)
@@ -262,8 +223,6 @@ struct ReminderButton: View {
     }
 }
 
-/// At the top of a chat's right side, by the message rail, once its reminder comes: its note on
-/// hover, a click clears it.
 struct ReminderDot: View {
     let chat: Chat
 
@@ -285,11 +244,8 @@ struct ReminderDot: View {
     }
 }
 
-/// A box's chats' reminders, kept on this Mac by the box's chat id (`KeptReminders`).
 @MainActor
 enum BoxReminders {
-    /// The chat's reminder now, kept (or let go); said to its box instead once the box keeps
-    /// its chats' reminders (S6).
     static func keep(_ chat: Chat) {
         guard let services = chat.services as? BoxChatServices, !services.mirror, let id = services.chatId else { return }
         if BoxLayouts.active(services.connection.alias) {
@@ -301,19 +257,16 @@ enum BoxReminders {
         put(chat.reminder, alias: services.connection.alias, id: id)
     }
 
-    /// Every one kept for a box, by its chat id.
     static func everything(_ alias: String) -> [String: ChatReminder] {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return [:] }
         return KeptReminders.all(alias)
     }
 
-    /// The box's own, in place of what was kept (the box's layout written back).
     static func replace(_ alias: String, with kept: [String: ChatReminder]) {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return }
         KeptReminders.replace(alias, with: kept)
     }
 
-    /// One a chat brought to the box (F17), for its tab here before it shows; or none, let go.
     static func put(_ reminder: ChatReminder?, alias: String, id: String) {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return }
         KeptReminders.keep(reminder, id: id, alias: alias)
@@ -326,15 +279,10 @@ enum BoxReminders {
 }
 
 extension StoryID.Transcript {
-    /// A come reminder's dot at the top of the chat's right side.
     package static let reminder = StoryID(.transcript, "reminder")
-    /// A reminder still to come: its line over the transcript's top ("Back to this at …"), and
-    /// its Clear (`.cancel`).
     package static let reminderBanner = StoryID(.transcript, "reminder.pending")
 }
 
 extension StoryID.Composer {
-    /// The hourglass by the composer: its time left (`.remindsIn`) and its dot (`.reminder`).
     package static let reminder = StoryID(.composer, "reminder")
 }
-

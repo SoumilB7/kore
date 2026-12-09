@@ -5,7 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Provider receipts, through the transcript: a response alone never proves a queued input arrived.
 @MainActor
 @Suite("Queue receipts")
 struct QueueReceiptTests {
@@ -21,14 +20,12 @@ struct QueueReceiptTests {
         translator.pendingSteer.insert("queued")
         #expect(script.lines.contains("queued follow up"))
 
-        // The server may publish a user message only at completion, with no started notification.
         var item: JSONValue = ["type": "userMessage", "id": clientId ? "server-id" : "queued", "content": []]
         if clientId { item = ["type": "userMessage", "id": "server-id", "clientId": "queued", "content": []] }
         translator.translate(CodexEvent(notification: "item/completed", params: ["item": item]))
         translator.take().events.forEach(script.store.apply)
         #expect(!script.lines.contains("queued follow up"))
         #expect(script.lines.contains("user follow up"))
-        // Streaming rows publish settled paragraphs; an unfinished word has no visible row.
         translator.translate(.textDelta(itemId: "answer", "Received\n\n"))
         translator.take().events.forEach(script.store.apply)
         #expect(script.lines.contains("answer Received\n\n"))
@@ -43,7 +40,6 @@ struct QueueReceiptTests {
         translator.translate(.itemStarted(CodexItem(["type": "commandExecution", "id": "command", "command": "true"])))
         translator.take().events.forEach(script.store.apply)
         script.on(.messageQueued(id: "queued", text: "follow up", attachments: []))
-        // The fallback registers both: turn/start may open a new turn OR join this one.
         translator.queuedRequest("queued", startsTurn: true)
         translator.queuedAccepted("queued", turn: "active")
         #expect(translator.pendingSteer == ["queued"])
@@ -135,14 +131,12 @@ struct QueueReceiptTests {
     @Test func anUnrelatedTurnStartingBeforeTheWriteDoesNotAcknowledgeQueuedInput() {
         let translator = CodexTranslator(folder: Drive.folder)
         translator.queuedRequest("queued", startsTurn: true)
-        // Another client's turn starts while Kore is still waiting for the file snapshot.
         translator.translate(.turnStarted(turnId: "peer-turn"))
         let peer = CodexItem(["type": "userMessage", "id": "peer-input", "content": []])
         translator.translate(.itemStarted(peer))
         translator.translate(.itemCompleted(peer))
         #expect(!translator.take().events.contains { if case .queuedMessage = $0 { true } else { false } })
         #expect(translator.pendingSteer == ["queued"])
-        // Kore's turn/start joins that turn; its own receipt, the second user item, proves delivery.
         let own = CodexItem(["type": "userMessage", "id": "own-input", "clientId": "queued", "content": []])
         translator.translate(.itemStarted(own))
         translator.translate(.itemCompleted(own))
@@ -242,12 +236,6 @@ struct QueueReceiptTests {
         #expect(script.lines.contains("answer Received\n\n"))
     }
 
-    // MARK: Taken messages leave no "Queued" (the owner's Codex chat, 2026-10-27)
-
-    /// Two sent while one turn runs, taken one after the other: each sits where it went in, as a
-    /// plain message, its row a new view (sharing the waiting row's id, SwiftUI kept drawing it
-    /// with "Queued"); one sent after them waits until the turn ends without
-    /// taking it, and goes back to the composer (`dropped`).
     @Test func codexTwoTakenInOrderThenOneLeftWaiting() {
         let translator = CodexTranslator(folder: Drive.folder)
         let script = Script(.codex)

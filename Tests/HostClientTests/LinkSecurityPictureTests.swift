@@ -3,7 +3,6 @@ import Testing
 
 @testable import HostClient
 
-/// Link security (0.3.12) in Devices' words, from the picture alone.
 @Suite("Devices: link security words")
 struct LinkSecurityPictureTests {
     func row(_ facts: BoxFacts) -> DeviceRow? {
@@ -13,8 +12,6 @@ struct LinkSecurityPictureTests {
         ).devices.first
     }
 
-    /// RC7 (LS4-9): a box running a pushed build no release key signed says so, and who pushed
-    /// it, while it's linked; a release in its place (no `unsignedBy`) says nothing.
     @Test func aBoxOnAnUnsignedBuildSaysWhoPushedIt() throws {
         var facts = BoxFacts(key: "mybox", name: "mybox")
         facts.online = true

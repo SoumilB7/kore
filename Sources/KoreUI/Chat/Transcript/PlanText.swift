@@ -1,7 +1,6 @@
 import src
 import SwiftUI
 
-/// A plan, marked in the plan-mode color.
 struct PlanText: View {
     let text: String
 
@@ -23,7 +22,6 @@ struct PlanText: View {
     }
 }
 
-/// Parsed once per text (`MarkdownCache`), not on every body.
 @MainActor func planMarkdown(_ text: String) -> AttributedString {
     MarkdownCache.shared.inlineText(text)
 }

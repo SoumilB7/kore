@@ -5,68 +5,44 @@ import Observation
 import src
 import SwiftUI
 
-/// The Account popup's state in one chat: open or not, the Sign out question, and the field or
-/// form open in it. The account and any sign-in under way are the app's (`AccountStore`), shared
-/// by every chat of the CLI. A typed secret is never here: it lives in its field's view, and only
-/// whether a field holds one is (`filled`).
 @MainActor @Observable
 final class AccountState {
-    /// A field or form open in the popup.
     enum Editor: Equatable {
-        /// The key field, in the action row.
         case key
-        /// A browser login's pasted code or callback URL; text stays in the field's view.
         case login
-        /// A platform's form, in the whole card.
         case platform(ClaudeSettings.Platform)
     }
 
-    /// What unfolds above the account: the ⌄'s methods, Add account's, or a login's ⋯.
     enum Palette: Equatable {
         case methods
         case add
-        /// A login's (nil: main's).
         case login(String?)
     }
 
     private(set) var isOpen = false
-    /// Sign out asked; the row is the question until it's answered.
     private(set) var askingSignOut = false
-    /// Moving the only login here asked (that login, and where to): its row is the question.
     struct MoveAsk: Equatable {
         let login: String?
         let box: String
     }
     private(set) var askingMove: MoveAsk?
-    /// Copy link (or code) was just pressed: it reads "Copied" for a moment.
     private(set) var copied = false
-    /// The methods unfolded in the card, and the groups disclosed in them, by title.
     private(set) var palette: Palette?
     private(set) var disclosed: Set<String> = []
     private(set) var editor: Editor?
-    /// A form's picker unfolded in the card, by name ("credentials", "profile").
     private(set) var formPicker: String?
-    /// The platform forms' values that aren't secret, kept for this run of Kore.
     var form = PlatformForm()
-    /// A form's Save under way.
     private(set) var saving = false
-    /// Why a form couldn't save; editing anything takes it away.
     private(set) var formError: String?
-    /// The secret fields that hold text now, by name ("key", "apikey"…), for the lines.
     var filled: Set<String> = []
     @ObservationIgnored private(set) var provider = ""
     @ObservationIgnored private(set) var folder = FileManager.default.homeDirectoryForCurrentUser
-    /// The login the last sign-in or key was for: Try again goes there again.
     @ObservationIgnored private var aim = AccountStore.Aim.active
-    /// When Sign out asked (system uptime): a "Yes" within a double-click of it is the Sign out
-    /// click's second half, and is ignored.
     @ObservationIgnored private var askedAt: TimeInterval = 0
     @ObservationIgnored private var copiedTimer: Task<Void, Never>?
 
-    /// This Mac's logins, or a box's for a chat on a box (`BoxAccountStores`).
     @ObservationIgnored private(set) var store: AccountStore = .shared
 
-    /// Opens on what the store has, and reads the account again behind it.
     func open(provider: String, folder: URL, store: AccountStore = .shared) {
         self.provider = provider
         self.folder = folder
@@ -76,7 +52,6 @@ final class AccountState {
         askingMove = nil
         store.dismissOutcome(provider)
         if store.flow(provider)?.step.live != true { Task { await store.refresh(provider) } }
-        // A move's failed line clears; what a box is owed goes; one sign-in on two devices is looked for.
         if !store.onBox {
             LoginMoves.shared.clearFailures()
             LoginMoves.shared.settle()
@@ -85,8 +60,6 @@ final class AccountState {
         }
     }
 
-    /// Closing never stops a sign-in; an outcome goes, and the next open shows rest. A field or
-    /// form goes, its secrets with it.
     func close() {
         guard isOpen else { return }
         isOpen = false
@@ -94,8 +67,6 @@ final class AccountState {
         store.dismissOutcome(provider)
     }
 
-    /// Esc: the methods or a form's choices fold, then the field or form, then the question go
-    /// first. False when there's nothing to step back from, and the popup closes.
     func stepBack() -> Bool {
         if formPicker != nil {
             formPicker = nil
@@ -114,12 +85,10 @@ final class AccountState {
         return true
     }
 
-    /// A field or form has the keys (`ComposerPopup`'s `editing`).
     var isEditing: Bool {
         switch editor {
         case .platform: true
         case .login: store.acceptsSignInInput(provider)
-        // Through its sending too: a refused key brings the field back with the keys.
         case .key: showsKeyField || store.flow(provider)?.step == .signingIn
         case nil: false
         }
@@ -137,7 +106,6 @@ final class AccountState {
         Task { await store.useDeviceCode(provider, in: folder) }
     }
 
-    /// The key field shows: open, and no sign-in with it under way or done.
     var showsKeyField: Bool {
         guard editor == .key else { return false }
         switch store.flow(provider)?.step {
@@ -153,7 +121,6 @@ final class AccountState {
 
     func cancelSignOut() { askingSignOut = false }
 
-    /// Whether "Yes, sign out" would go: a double-click's time has passed since it asked.
     var confirmable: Bool { ProcessInfo.processInfo.systemUptime - askedAt >= NSEvent.doubleClickInterval }
 
     func signOut() {
@@ -162,10 +129,6 @@ final class AccountState {
         store.signOut(provider)
     }
 
-    /// Sign in, Switch account, or a method picked from what's unfolded: the current method, or
-    /// the one picked, for Add account's new login, a ⋯'s login, else the active one. A key or a
-    /// platform opens its field or form, filled in with what's saved (Claude's settings, one for
-    /// every login).
     func signIn(_ method: SignInMethod? = nil) {
         let aim: AccountStore.Aim =
             switch palette {
@@ -176,7 +139,6 @@ final class AccountState {
         start(method, aim: aim)
     }
 
-    /// Try again: the current method, for the login the last try was for.
     func tryAgain() { start(nil, aim: aim) }
 
     private func start(_ method: SignInMethod?, aim: AccountStore.Aim) {
@@ -193,15 +155,11 @@ final class AccountState {
         }
     }
 
-    /// Signed in, with logins Kore can keep side by side: the row's sign-in adds one.
     var addsLogins: Bool {
-        // A box adds Claude accounts there; its Codex keeps one login.
         guard !store.onBox || store.addsOnBox(provider), case .signedIn = store.status(provider) else { return false }
         return !store.logins(provider).isEmpty
     }
 
-    /// Add account: the methods that make a login of their own unfold (one alone starts at
-    /// once); again, they fold.
     func toggleAdd() {
         askingSignOut = false
         let items = store.addMenu(provider)
@@ -210,21 +168,17 @@ final class AccountState {
         if palette == .add { UILog.event("account-add-open", ["cli": provider]) }
     }
 
-    /// A login's ⋯: its methods unfold (and, for an added one not in use, Remove); again, they fold.
     func toggleLoginMenu(_ id: String?) {
         askingSignOut = false
         (palette, disclosed) = (palette == .login(id) ? nil : .login(id), [])
         if palette == .login(id) { UILog.event("account-login-menu", ["cli": provider, "login": AccountStore.loginKey(id)]) }
     }
 
-    /// The ⋯'s Remove, under its methods: an added login not in use, and whether it's a duplicate.
-    /// Not for one that lives on a box: it isn't this Mac's to remove.
     var removable: AccountStore.Login? {
         guard !store.onBox, case .login(let id?) = palette else { return nil }
         return store.logins(provider).first { $0.id == id && !$0.active && $0.onBox == nil }
     }
 
-    /// A login's ⋯ has something in it: its methods, a move, or Remove. Nothing while it moves.
     func hasLoginMenu(_ login: AccountStore.Login) -> Bool {
         if !store.onBox, case .moving = LoginMoves.shared.line(provider, login.id) { return false }
         if !store.onBox, login.onBox != nil || LoginMoves.shared.alsoOn(provider, login.id) != nil { return true }
@@ -257,14 +211,12 @@ final class AccountState {
         }
     }
 
-    /// Back to what was there: secrets go with the view, a refused key's words with the flow.
     func closeEditor() {
         guard editor != nil else { return }
         (editor, formPicker, formError, filled) = (nil, nil, nil, [])
         if case .keyFailed = store.flow(provider)?.step { store.dismissOutcome(provider) }
     }
 
-    /// The key, sent once; the field's view has already forgotten it.
     func submitKey(_ key: String) {
         let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
@@ -274,27 +226,21 @@ final class AccountState {
         }
     }
 
-    /// The key field was edited: a refusal's words give way to the caption.
     func editedKey(filled: Bool) {
         self.filled = filled ? ["key"] : []
         if filled, case .keyFailed = store.flow(provider)?.step { store.dismissOutcome(provider) }
     }
 
-    /// A form's field was edited: an error gives way to the caption.
     func editedForm() { formError = nil }
 
-    /// A form's picker: its choices unfold under it in the card, or fold.
     func toggleFormPicker(_ name: String) { formPicker = formPicker == name ? nil : name }
 
-    /// A choice picked: the choices fold.
     func foldFormPicker() { formPicker = nil }
 
-    /// What Save would write, or nil while a required field is missing.
     func setup(_ platform: ClaudeSettings.Platform, _ secrets: PlatformForm.Secrets) -> ClaudeSettings.Setup? {
         form.setup(platform, secrets: secrets, saved: ClaudeSettingsStore.read().object("env"))
     }
 
-    /// Save: Claude's settings written, the status read again, then the account with "Saved.".
     func save(_ platform: ClaudeSettings.Platform, _ secrets: PlatformForm.Secrets) {
         guard !saving, let setup = setup(platform, secrets) else { return }
         (saving, formError, filled) = (true, nil, [])
@@ -322,40 +268,30 @@ final class AccountState {
         }
     }
 
-    /// More than one method to pick from: the ⌄ shows.
     var hasMenu: Bool { store.methods(provider).count > 1 }
 
-    /// The ⌄'s methods are unfolded.
     var methodsOpen: Bool { palette == .methods }
 
-    /// The ⌄: the methods unfold above the account, every group closed; again, they fold.
     func toggleMethods() {
         askingSignOut = false
         (palette, disclosed) = (palette == .methods ? nil : .methods, [])
     }
 
-    /// A group's row: its methods show under it, or go.
     func toggleGroup(_ title: String) {
         if disclosed.contains(title) { disclosed.remove(title) } else { disclosed.insert(title) }
     }
 
-    /// The methods while they're unfolded: those the CLI's policy lists, in their groups; the
-    /// ⌄'s with the current one checked.
     var methodsShown: [MethodMenuItem]? {
         switch palette {
         case .methods: store.menu(provider)
         case .add: store.addMenu(provider)
         case .login(let id):
-            // A login on a box, or one held twice, holds only where it goes (`moveRows`).
             if !store.onBox, store.logins(provider).first(where: { $0.id == id })?.onBox != nil || LoginMoves.shared.alsoOn(provider, id) != nil { [] }
             else { store.loginMenu(provider, id) }
         case nil: nil
         }
     }
 
-    // MARK: Moving a login
-
-    /// One of a login's ⋯ rows for moving it: where, and why it can't now.
     struct MoveRow {
         let title: String
         var hint: String?
@@ -363,9 +299,6 @@ final class AccountState {
         let action: @MainActor () -> Void
     }
 
-    /// A login's ⋯ for moving it: "Move to {box}" per box (dimmed with the reason when it can't
-    /// take one now), "Move back here" for a login on a box, "Keep here" and "Keep on {box}" for
-    /// one held on both. Nothing while it moves; never on a box's own list.
     var moveRows: [MoveRow] {
         guard !store.onBox, case .login(let id) = palette, let login = store.logins(provider).first(where: { $0.id == id }) else { return [] }
         let moves = LoginMoves.shared
@@ -373,7 +306,6 @@ final class AccountState {
         case .moving?, .signingIn?: return []
         case .failed?, nil: break
         }
-        // A Claude login isn't copied: Claude signs in where it's wanted (`LoginMoves.copies`).
         let copies = LoginMoves.copies(provider)
         if login.onBox != nil { return [MoveRow(title: copies ? "Move back here" : "Sign in here") { [weak self] in self?.moveBack(id) }] }
         if let box = moves.alsoOn(provider, id) {
@@ -390,7 +322,6 @@ final class AccountState {
         }
     }
 
-    /// The logins this one's chats could go to: signed in here, not on a box, not itself.
     private func others(_ id: String?) -> [AccountStore.Login] {
         store.logins(provider).filter { $0.id != id && $0.onBox == nil && !$0.signedOut }
     }
@@ -398,13 +329,10 @@ final class AccountState {
     func move(_ id: String?, to box: String) {
         palette = nil
         let active = CLIProfiles.active(provider) == id
-        // The only login here: asked once, in the row, the way Sign out asks.
-        // A Claude sign-in on a box leaves this login as it is: nothing to ask.
         if active, others(id).isEmpty, LoginMoves.copies(provider) { return askingMove = MoveAsk(login: id, box: box) }
         LoginMoves.shared.move(provider, id, to: box, fallback: active ? .some(others(id).first?.id) : nil)
     }
 
-    /// "Move" answered for the only login: chats here sign in again.
     func confirmMove() {
         guard let ask = askingMove else { return }
         askingMove = nil
@@ -423,21 +351,15 @@ final class AccountState {
         LoginMoves.shared.keep(provider, id, here: here)
     }
 
-    /// The identity signed in now, when there is one.
     var identity: AccountIdentity? {
         if case .signedIn(let identity) = store.status(provider) { identity } else { nil }
     }
 
-    /// What Sign out asks about: a platform Kore set up by its name, else the CLI.
     func signOutSubject(product: String) -> String {
         guard let identity, identity.isKoreSetting, identity.platform != nil else { return product }
         return AccountText.header(identity)
     }
 
-    /// The popup's lines as they read, for a storyline's checks: the header, the caption, then
-    /// the action row's words ("you@example.com", "Claude Max · Claude.ai", "Waiting for the
-    /// browser…"). A form reads its title, its rows ("Region: us-east-1") and its footer. A
-    /// secret reads "••••", never what it is.
     func lines(product: String) -> [String] {
         if case .platform(let platform) = editor {
             let typed = filled.contains(PlatformForm.Secret.foundryKey.rawValue)
@@ -470,12 +392,6 @@ final class AccountState {
     }
 }
 
-/// The / menu's Account, in Usage's place and frame (account-popup.html §6, §7): this chat's
-/// CLI only. Signed in, the email (or the platform), a caption and one row with Switch account ⌄
-/// and Sign out at its trailing edge; signed out, one row, "Claude Code is signed out." with
-/// Sign in ⌄. The action row is the only line that changes: it runs the sign-in, the key field,
-/// the Sign out question and their outcomes. A platform's form takes the whole card. A login Kore
-/// can't change has one tertiary line in place of the row.
 struct AccountPopup: View {
     let chat: Chat
     let state: AccountState
@@ -493,7 +409,6 @@ struct AccountPopup: View {
                     .transition(.opacity.animation(Motion.fade))
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    // The methods, unfolded above the account (model-picker.html, "Account ⌄").
                     if let items = state.methodsShown {
                         MethodList(state: state, items: items)
                         Rectangle().fill(Theme.border).frame(height: Stroke.hairline).padding(.vertical, Space.sm)
@@ -516,20 +431,15 @@ struct AccountPopup: View {
     @ViewBuilder private var content: some View {
         let provider = chat.provider.id
         switch store.status(provider) {
-        // One login is a list of one too: its usage shows as each login's does.
         case .signedIn(let identity) where !store.logins(provider).isEmpty:
             loginList(identity)
         case .unknown where store.logins(provider).count > 1:
-            // Just switched: the list stays, the new login's caption to come.
             loginList(nil)
         case .signedOut where store.logins(provider).count > 1:
-            // Signed out (here or outside Kore): the other logins are still there to switch to.
             loginList(nil, signedIn: false)
         case .signedIn(let identity):
             VStack(alignment: .leading, spacing: 0) {
                 header(AccountText.header(identity), menu: identity.changeable && !store.logins(provider).isEmpty)
-                // Asked to sign out, the line under the header says what it reaches: the card
-                // keeps its height, so the row (and No, go back over Sign out) stays put.
                 let reach = state.askingSignOut ? signOutReach : nil
                 let caption = reach ?? AccountText.caption(identity)
                 Text(caption)
@@ -553,7 +463,6 @@ struct AccountPopup: View {
         case .signedOut:
             row(signedIn: false)
         case .unknown:
-            // The first read, with nothing kept: the three lines blank, the spinner in the header.
             VStack(alignment: .leading, spacing: 0) {
                 header(" ")
                 Text(" ").font(TextStyle.caption)
@@ -567,7 +476,6 @@ struct AccountPopup: View {
         }
     }
 
-    /// With more than main: the logins in the header's place, then the row.
     private func loginList(_ identity: AccountIdentity?, signedIn: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.sm) {
@@ -583,8 +491,6 @@ struct AccountPopup: View {
         }
     }
 
-    /// The email in the title style, truncated in the middle; the spinner while the first read
-    /// is under way. Where the CLI keeps several logins, its ⋯ (`menu`) as a listed login's.
     private func header(_ title: String, menu: Bool = false) -> some View {
         let email = state.identity?.email.map { $0 == title } ?? false
         let shown = email ? AccountPrivacy.shared.shown(title) : title
@@ -606,7 +512,6 @@ struct AccountPopup: View {
         .frame(minHeight: Size.MessageActions.button)
     }
 
-    /// The action row, and its caption when it has one.
     @ViewBuilder private func row(signedIn: Bool) -> some View {
         let flow = store.flow(chat.provider.id)
         VStack(alignment: .leading, spacing: 0) {
@@ -623,18 +528,13 @@ struct AccountPopup: View {
         }
     }
 
-    /// What a sign-out reaches, and the chats it stops.
     private var signOutReach: String {
         AccountText.signOutCaption(working: store.workingChats(chat.provider.id), setting: state.identity?.isKoreSetting == true)
     }
 
-    /// Under the question (signed out), what a sign-out reaches; under the key field, where the key goes (or
-    /// why it was refused); under a hand-off, what to do in Terminal; under a switch under way,
-    /// the working chats it stops when it lands.
     private func caption(_ flow: AccountStore.Flow?, signedIn: Bool) -> (words: String, danger: Bool)? {
         let provider = chat.provider.id
         if state.askingSignOut {
-            // Signed in, it's in the header's caption line instead (the list has none).
             return signedIn && store.logins(provider).count < 2 ? nil : (signOutReach, false)
         }
         if state.showsKeyField {
@@ -651,9 +551,6 @@ struct AccountPopup: View {
     }
 }
 
-/// The action row, 26 high: at rest, the CLI's buttons at its trailing edge, Sign out last; then
-/// the question (No, go back where Sign out was), the key field, the flow and its outcome, each
-/// fading in where the last was. Nothing in it moves.
 private struct AccountRow: View {
     let state: AccountState
     let flow: AccountStore.Flow?
@@ -661,7 +558,6 @@ private struct AccountRow: View {
     let product: String
     let provider: String
 
-    /// The row's words for a step, as `AccountState.lines` reports them.
     static func words(_ step: AccountStore.Step) -> String {
         switch step {
         case .starting: AccountText.starting
@@ -702,7 +598,6 @@ private struct AccountRow: View {
                     .smallButton(prominent: true)
                     .storyID(id.part(.allow))
                     .tabStop(id.part(.allow)) { state.signOut() }
-                // Asked from the keys, the ring lands here: a second Return goes back.
                 Button("No, go back") { state.cancelSignOut() }
                     .smallButton()
                     .storyID(id.part(.cancel))
@@ -713,10 +608,8 @@ private struct AccountRow: View {
                 flowLine(step, id: id)
             } else if signedIn {
                 Spacer(minLength: 0)
-                // Apart enough that each one's clicks stay its own.
                 HStack(spacing: Space.sm) {
                     if state.addsLogins {
-                        // Its palette holds the ways to sign in; each login's own are in its ⋯.
                         Button("Add account") { state.toggleAdd() }
                             .smallButton()
                             .storyID(id.part(.switch))
@@ -729,7 +622,6 @@ private struct AccountRow: View {
                         if state.hasMenu { MethodMenuButton(state: state).storyID(id.part(.method)) }
                     }
                 }
-                // Never on a box, nor for a login moved to one: the owner's rule.
                 if state.store.signOutOffered(provider) {
                     Button("Sign out") { state.askSignOut() }
                         .smallButton()
@@ -753,7 +645,6 @@ private struct AccountRow: View {
         .padding(.horizontal, state.askingSignOut ? Space.sm : 0)
         .frame(maxWidth: .infinity, minHeight: Size.usageResetRow, maxHeight: Size.usageResetRow, alignment: .leading)
         .hoverFill(state.askingSignOut, Theme.Row.selected(.surface))
-        // The question's fill reaches past the text's edge, the text staying on it.
         .padding(.horizontal, state.askingSignOut ? -Space.sm : 0)
         .accessibilityElement(children: .contain)
     }
@@ -824,7 +715,6 @@ private struct AccountRow: View {
             .tabStop(id.part(.cancel)) { state.cancel() }
     }
 
-    /// Sign in (or Try again) and, with more than one method, the ⌄ of methods.
     private func signInControl(_ title: String, id: StoryID, action: @escaping @MainActor () -> Void) -> some View {
         HStack(spacing: Space.sm) {
             Button(title, action: action)
@@ -836,8 +726,6 @@ private struct AccountRow: View {
     }
 }
 
-/// The key field in the action row: one masked line, then Sign in (off while it's empty) and
-/// Cancel. The key is this view's alone: cleared as it's sent, and gone when the field closes.
 private struct KeyField: View {
     let state: AccountState
     let provider: String
@@ -852,7 +740,6 @@ private struct KeyField: View {
             .storyID(StoryID.Composer.accountField("key"))
             .onSubmit(submit)
             .onChange(of: key.value) { _, new in
-                // A paste comes in with its line break; the key never has one.
                 let trimmed = new.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed != new { key.value = trimmed }
                 state.editedKey(filled: !trimmed.isEmpty)
@@ -878,7 +765,6 @@ private struct KeyField: View {
     }
 }
 
-/// The ⌄: unfolds the CLI's sign-in methods in the card, and folds them again.
 private struct MethodMenuButton: View {
     let state: AccountState
 
@@ -890,9 +776,6 @@ private struct MethodMenuButton: View {
     }
 }
 
-/// The CLI's sign-in methods, in the card: a 36pt row each with the CLI's hint under its title,
-/// the current one checked; a group discloses its methods under it, indented, never a submenu.
-/// A login's ⋯ ends with Remove (Remove duplicate for a duplicate) where it can go.
 private struct MethodList: View {
     let state: AccountState
     let items: [MethodMenuItem]
@@ -934,13 +817,10 @@ private struct MethodList: View {
     }
 }
 
-/// One method, or a group (⌄ open, › closed), or a login's Remove; the hover fill under the
-/// pointer.
 private struct MethodRow: View {
     let title: String
     var hint: String?
     var depth = 0
-    /// A group's ⌄ or ›; nil for a leaf.
     var open: Bool?
     var checked = false
     let action: () -> Void
@@ -982,8 +862,6 @@ private struct MethodRow: View {
     }
 }
 
-/// A login's ⋯: its methods unfold in the card, Remove under them where it can go; again, they
-/// fold.
 private struct LoginMenuButton: View {
     let state: AccountState
     let login: String?
@@ -999,24 +877,16 @@ private struct LoginMenuButton: View {
     }
 }
 
-/// With more than main, the CLI's logins in place of the header: a row each, the active one's
-/// caption its plan and method and a ✓, main's "Main"; a login last read signed out says so, and
-/// a duplicate says "Duplicate", quietly. A row switches to its login (its caption, under the
-/// pointer, the working chats that stops); its ⋯ (on hover) holds its methods and Remove. Only the
-/// active login's usage is read when the card opens; another's when its row is hovered. Every row
-/// sits on the card's ground: one fill, under the pointer.
 private struct LoginList: View {
     let state: AccountState
     let provider: String
     let identity: AccountIdentity?
-    /// The row under the pointer, by login key: one at a time, as a pointer is.
     @StateObject private var hovered = Local<String?>(nil)
     private var store: AccountStore { state.store }
 
     var body: some View {
         let logins = store.logins(provider)
         let keys = logins.map { LoginUsage.Key(provider, $0, generation: store.generation(provider)) }
-        // One visible-card clock updates every login's countdown; reads keep their own cache.
         TimelineView(.periodic(from: .now, by: 60)) { context in
             let usages = keys.map { store.loginUsage.state($0) }
             let labelWidth = LoginMeters.labelWidth(usages, now: context.date)
@@ -1038,9 +908,6 @@ private struct LoginList: View {
         .task(id: keys) { await store.loginUsage.show(keys) }
     }
 
-    /// The row's caption: one state at a time. A move under way or that didn't happen, and a
-    /// moved login's copy left on two devices (amber, with its point), come before what the login
-    /// is to Kore.
     private func caption(_ login: AccountStore.Login) -> (text: String?, warn: Bool, point: Bool) {
         if !store.onBox {
             switch LoginMoves.shared.line(provider, login.id) {
@@ -1053,7 +920,6 @@ private struct LoginList: View {
                 return ("Also on \(LoginMoves.shared.placeName(box)): one will be logged out", true, true)
             }
         }
-        // The plan is the row's pill: the caption keeps only what the login is to Kore.
         let main = login.id == nil ? (store.onBox ? "Default" : "Main") : nil
         let state =
             login.onBox.map { "On " + (store.onBox ? NodeNames.name($0) : LoginMoves.shared.placeName($0)) } ?? login.from.map { "from " + $0 }
@@ -1063,19 +929,13 @@ private struct LoginList: View {
     }
 }
 
-/// A login picked by hand: its row clicked, or pressed with Tab's ring on it. Only this file can
-/// make one, so a switch of login is never Kore's own doing.
 struct LoginPick {
     fileprivate init() {}
 }
 
 extension LoginPick {
-    /// A login picked by hand on a companion granted full control (link 1.2's `account.switch`):
-    /// still the user's own pick, made on another screen.
     static func byHandOnLink() -> LoginPick { LoginPick() }
 
-    /// The owner moved the active login to another device: its chats go to the one they picked
-    /// (or come back to it when it didn't move).
     static func byMove() -> LoginPick { LoginPick() }
 }
 
@@ -1083,24 +943,18 @@ struct LoginRow: View {
     let state: AccountState
     let login: AccountStore.Login
     let caption: String?
-    /// The caption is amber (a move that didn't happen, a login held twice), with a point.
     var warn = false
     var point = false
-    /// The active login's plan, as its account reads; a row's own usage reading says it first.
     let plan: String?
-    /// Its account being read, just switched to: the spinner in the ✓'s place.
     let reading: Bool
     let usage: LoginUsage.State
-    /// What a hover reads, for a login not in use.
     let usageKey: LoginUsage.Key
     let now: Date
     let labelWidth: CGFloat
-    /// Under the pointer: the list keeps one row hovered at a time.
     let hovered: Bool
     let hover: (Bool) -> Void
     @Environment(TabStops.self) private var stops: TabStops?
 
-    /// How long the pointer rests on a row before its login is read: passing over it reads nothing.
     static let hoverRead: Duration = .milliseconds(300)
 
     var body: some View {
@@ -1118,7 +972,6 @@ struct LoginRow: View {
                         .tip(title)
                     Spacer(minLength: Space.md)
                     if let pill = LoginRow.pill(usage, plan: plan) { PlanPill(text: pill) }
-                    // One trailing slot in every row, ✓ or (on hover) ⋯: the pills line up beside it.
                     ZStack {
                         if (hovered || menuOpen) && state.hasLoginMenu(login) {
                             LoginMenuButton(state: state, login: login.id)
@@ -1128,7 +981,6 @@ struct LoginRow: View {
                             Image(systemName: "checkmark").font(TextStyle.label).foregroundStyle(Theme.accent)
                         }
                     }
-                    // A fixed size: hovering never changes the row's.
                     .frame(width: Size.MessageActions.button, height: Size.MessageActions.button)
                 }
                 if let caption {
@@ -1137,9 +989,7 @@ struct LoginRow: View {
                         Text(caption).font(TextStyle.caption).foregroundStyle(warn ? Theme.warning : Theme.tertiary).lineLimit(1).truncationMode(.tail)
                     }
                 }
-                // Moving the only login here: the row asks once.
                 if state.askingMove?.login == login.id, state.askingMove != nil { MoveQuestion(state: state, id: id) }
-                // Under the slot too: the bars run to the card's edge.
                 LoginMeters(state: usage, signedOut: login.signedOut, now: now, labelWidth: labelWidth, onBox: login.onBox != nil)
                     .padding(.top, Space.xs)
             }
@@ -1164,7 +1014,6 @@ struct LoginRow: View {
         .accessibilityAddTraits(login.active ? .isSelected : [])
     }
 
-    /// The row's plan pill: its own usage reading's plan, else the active login's.
     static func pill(_ usage: LoginUsage.State, plan: String?) -> String? {
         if case .ready(let reading, _) = usage {
             let perToken = if case .perToken = reading.account.access { true } else { false }
@@ -1174,7 +1023,6 @@ struct LoginRow: View {
     }
 }
 
-/// A login's plan, small, on its row: "Max", "Team", "API".
 private struct PlanPill: View {
     let text: String
 
@@ -1191,8 +1039,6 @@ private struct PlanPill: View {
     }
 }
 
-/// Privacy mode's block beside the card's heading: a bare eye while emails show; a crossed eye
-/// and "Private" in the accent while they're masked. Kept across opens and launches.
 struct PrivacyButton: View {
     @StateObject private var hovered = Local(false)
 
@@ -1222,7 +1068,6 @@ struct PrivacyButton: View {
 }
 
 
-/// OAuth input exists only while this particular fallback field is on screen.
 private struct LoginFallback: View {
     let state: AccountState
     let provider: String
@@ -1238,7 +1083,6 @@ private struct LoginFallback: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             HStack(spacing: Space.sm) {
-                // The button turns into the field: its placeholder says what goes in.
                 if state.editor == .login {
                     SecureField("", text: $input.value, prompt: Text(callback ? "Callback URL" : "Sign-in code").foregroundStyle(Theme.tertiary))
                         .focused($focused)
@@ -1284,14 +1128,13 @@ private struct LoginFallback: View {
             } catch let reason as LoginCallback.Failure {
                 self.reason.value = reason.errorDescription
             } catch {
-                // A CLI/network error may echo a credential: the field uses fixed words.
+                // CLI and network errors can echo a credential; never show their text in this field.
                 self.reason.value = "Couldn't finish signing in. Try again or start a new sign-in."
             }
         }
     }
 }
 
-/// "It's the only login here": asked once in its row before it moves to a box.
 private struct MoveQuestion: View {
     let state: AccountState
     let id: StoryID

@@ -13,15 +13,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
-/** A link that never touches a socket: the test reads what the phone sent and pushes what the node says. */
 class FakeLink(
     record: Device,
     private val clock: () -> Long,
     override val binding: ByteArray = ByteArray(32) { 7 },
     abilities: List<String> = listOf("read", "ask"),
-    /** Answers a sent message, as the node would. */
     var respond: (JsonObject) -> JsonObject? = { null },
-    /** As a real link: once closed it has no peer (NetConnection's "not established"). */
     private val strict: Boolean = false,
 ) : LinkSession {
     val sent = mutableListOf<JsonObject>()
@@ -33,7 +30,6 @@ class FakeLink(
     override val peer get() = if (strict && end.isCompleted) error("not established") else established
     override var lastInbound: Long = clock()
 
-    /** The phone said it reads deflated bodies, so its own large ones go so ([LinkSession.deflateOut]). */
     var deflated = false
     override fun deflateOut() { deflated = true }
 
@@ -45,7 +41,6 @@ class FakeLink(
         return true
     }
 
-    /** Pings sent, in order; [pongs] says whether the node answers them. */
     val pings = mutableListOf<CompletableDeferred<Unit>>()
     var pongs = true
 
@@ -63,7 +58,6 @@ class FakeLink(
         channel.trySend(m.toString().toByteArray())
     }
 
-    /** The node's bye (or a drop with null). */
     fun drop(reason: String?) = close(reason?.let { "bye $it" } ?: "closed")
 
     fun types(): List<String> = sent.map { (it["t"] as kotlinx.serialization.json.JsonPrimitive).content }
@@ -78,10 +72,6 @@ fun mac(id: UUID = UUID.fromString("B3D9E1F0-7A2C-4E6B-8D41-5C0F9A3E2B02")) =
 fun node(name: String, os: String = "macOS", online: Boolean = true, user: Long? = 7, tags: List<String> = emptyList(), key: String = "nodekey:$name") =
     TailnetNode("$name.tail.ts.net.", name, os, online, user, "me@example.com", key, listOf("100.64.0.${name.length}"), tags)
 
-/**
- * A tailnet in memory: its state, its peers, and who answers a dial. Like tsnet, a stop mid
- * sign-in loses the pending node key: the next start shows a new sign-in URL.
- */
 class FakeTailnet(var state: String = Tailnet.NEEDS_LOGIN) : Tailnet {
     var url: String? = "https://login.tailscale.com/a/x"
     var me: TailnetNode? = null
@@ -90,11 +80,9 @@ class FakeTailnet(var state: String = Tailnet.NEEDS_LOGIN) : Tailnet {
     var started = 0
     var stops = 0
     var online = true
-    /** What the next start throws (once). */
     var startFails: Exception? = null
     var listening: (String) -> Boolean = { false }
     private var before: String? = null
-    /** The online peer sets the bus says next, in order ([waitPeers]); none left: no more events. */
     val peerSets = ArrayDeque<String>()
     var onlineNow = ""
     var peerWaits = 0
@@ -110,7 +98,6 @@ class FakeTailnet(var state: String = Tailnet.NEEDS_LOGIN) : Tailnet {
     override fun peers() = others
     override fun whois(ip: String) = others.firstOrNull { ip in it.ips }
     override fun online() = online
-    /** A connection for a dial to an address (a node serving the session), when it gives one. */
     var answer: (String) -> ByteConn? = { null }
     override fun dial(address: String, port: Int, timeoutMs: Long): ByteConn {
         dials += address

@@ -4,18 +4,12 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// A box's logins for a storyline (`BoxAccountPopup`): the Account popup's store made as a box
-/// chat's is (`BoxAccountStores`: the box's sign-in methods, its status words, its account list),
-/// answered here as kore-host answers `account.*`. A sign-in waits until the storyline finishes
-/// it; an account named that the box doesn't have is made, as `HostAccounts.signInFolder` does.
 @MainActor
 final class ScriptedBoxAccounts: StoryFinishing {
-    /// Each account's usage, as its row shows it.
     static let bars = ["Session · 52%", "Weekly · 18%"]
 
     private(set) var accounts = [LinkAccount(id: LinkAccount.main, email: "you@box.dev", plan: "Claude Max", signedIn: true)]
     private(set) var viewed = LinkAccount.main
-    /// The account each sign-in named (nil: none, as Codex's one login).
     private(set) var asked: [String?] = []
     private(set) var switched: [String?] = []
     private(set) var signOuts = 0
@@ -33,7 +27,6 @@ final class ScriptedBoxAccounts: StoryFinishing {
         waiting = nil
     }
 
-    /// The code typed back: the box's login lands on `email`.
     func finish(as email: String) {
         if let login = signingIn, let i = accounts.firstIndex(where: { $0.id == login }) {
             accounts[i].email = email
@@ -87,7 +80,6 @@ final class ScriptedBoxAccounts: StoryFinishing {
                 return nil
             },
             usage: { [weak self] _, login in
-                // Read for that account: its own email, as a box's reading says it.
                 let email = self?.accounts.first { $0.id == (login ?? LinkAccount.main) }?.email
                 return PlanReading(account: .init(plan: "Claude Max", email: email, access: .plan), limits: .init(bars: [
                     PlanLimit(title: "Session (5hr)", used: 52, resetsAt: Date().addingTimeInterval(2 * 3600)),

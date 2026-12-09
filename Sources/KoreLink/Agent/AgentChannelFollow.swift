@@ -9,10 +9,7 @@ import LinkProtocol
 import src
 import Tailnet
 
-/// `tx.follow` on the channel (`AgentTools` Reads): a chat's changes, sent as they come.
 extension AgentChannel {
-    // MARK: Following
-
     func follow(_ chat: Chat, _ id: String, _ args: AgentArgs, _ client: Client) {
         let chatId = chat.id.uuidString
         let entries = chat.transcript.entries
@@ -25,7 +22,6 @@ extension AgentChannel {
         followsChanged()
     }
 
-    /// The taps are on exactly while some caller follows a chat.
     func followsChanged() {
         let following = AgentChannel.current === self && clients.values.contains { !$0.follows.isEmpty || !$0.waits.isEmpty }
         AgentTaps.on = following
@@ -39,7 +35,6 @@ extension AgentChannel {
         dirty.insert(id)
         guard !flushDue else { return }
         flushDue = true
-        // Events come in bursts while a turn streams: one look per tenth of a second.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             MainActor.assumeIsolated {
                 self?.flushDue = false
@@ -48,12 +43,10 @@ extension AgentChannel {
         }
     }
 
-    /// Each followed chat that changed: its new and changed rows, and its status if it moved.
     private func flush() {
         guard AgentChannel.current === self, !dirty.isEmpty else { return }
         let ids = dirty
         dirty = []
-        // A wait ends when its chat's turn does, or a card asks.
         let open = AgentReads.chatsByID()
         for client in clients.values where !client.waits.isEmpty {
             for chatId in ids {
@@ -72,7 +65,6 @@ extension AgentChannel {
                     continue
                 }
                 let state = AgentReads.state(chat)
-                // The marks are what this caller was sent: a row still growing keeps its old one.
                 var marks: [UUID: Int] = [:]
                 for e in chat.transcript.entries.suffix(AgentReads.followWindow) {
                     let mark = AgentReads.mark(e)

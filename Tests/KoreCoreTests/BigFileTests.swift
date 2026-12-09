@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// A sparse file of `size` bytes (no disk used) with `head` at its start, in a folder of its own.
 func sparseFile(_ name: String, size: Int64 = 3 << 30, head: Data = Data("a line of text\n".utf8)) throws -> URL {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-big-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -15,7 +14,6 @@ func sparseFile(_ name: String, size: Int64 = 3 << 30, head: Data = Data("a line
     return url
 }
 
-/// The rise of this process's peak footprint (the kernel's own figure) across `work`.
 func peakRise<T>(_ work: () throws -> T) rethrows -> (T, UInt64) {
     let before = footprintPeak()
     let value = try work()
@@ -39,11 +37,8 @@ func footprintPeak() -> UInt64 {
     return result == KERN_SUCCESS ? UInt64(info.ledger_phys_footprint_peak) : 0
 }
 
-/// Flat: well under the file's size (3 GB), whatever else the process holds meanwhile.
 let flat: UInt64 = 100 << 20
 
-/// Every path that reads a file Kore didn't write keeps a 3 GB file out of memory (owner,
-/// 0.3.12: "any file bigger than a certain amount shouldn't be loaded inside memory").
 @Suite("a multi-GB file is never read whole", .serialized)
 struct BigFileTests {
     @Test func theEditorSaysTooLargeFromTheSizeAlone() throws {
@@ -61,7 +56,6 @@ struct BigFileTests {
         let (hash, rise) = peakRise { FileRestore.hash(url.path) }
         #expect(hash?.count == 64)
         #expect(rise < flat)
-        // The same hash as a whole read gives, on a small file.
         let small = url.deletingLastPathComponent().appendingPathComponent("small.txt")
         try Data("hello\n".utf8).write(to: small)
         #expect(FileRestore.hash(small.path) == FileRestore.sha256(Data("hello\n".utf8)))

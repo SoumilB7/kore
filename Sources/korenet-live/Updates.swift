@@ -1,9 +1,3 @@
-// korenet-live's update rows on a box that takes pushes (this Mac's build on it, `updatePush`):
-// a push whose bytes don't arrive whole, a build that doesn't run as itself, an older build not
-// picked (the box's refusal, and the Mac's own gate), this Mac's build pushed by Update, a hand
-// rollback from kore-host.prev; then the box's own restarts (kore-host killed, its tailnet child
-// killed) and this Mac's sleep and wake, each with its relink time. Every refusal leaves the box's
-// kore-host and kore-host.prev as they were (their hashes read by an admin step).
 #if os(macOS)
 import AppKit
 import Foundation
@@ -11,7 +5,6 @@ import HostClient
 import KoreCore
 import LinkProtocol
 
-/// The box's kore-host: its version line and the hashes of kore-host and kore-host.prev.
 @MainActor func boxBinaries(_ admin: Admin, _ name: String) async -> (version: String, kh: String, prev: String)? {
     let bin = "~/.local/bin"
     let ran = await admin.run(name, "look: the box's kore-host and kore-host.prev (read only)", [
@@ -24,8 +17,6 @@ import LinkProtocol
     return (version, kh, echoed("prev", ran.out) ?? "")
 }
 
-/// The link back for the rows after a fault that left it down: a status read (as Devices opening
-/// does), then kore-host restarted on the box (an admin step) if that isn't enough.
 @MainActor func recover(_ live: Live, _ admin: Admin, _ alias: String) async {
     if await until(20, {
         live.net.readStatus()
@@ -39,8 +30,6 @@ import LinkProtocol
     say("recovered: " + live.describe(alias))
 }
 
-/// This Mac's push of `file` as `version` to the box (`host.update.push`): the box's answer.
-/// `tamper`: done to the file a moment after the box asked for it (its SHA-256 already taken).
 @MainActor func pushed(
     _ live: Live, _ alias: String, _ file: URL, version: String, downgrade: Bool = false, tamper: (@Sendable (URL) -> Void)? = nil, within: Double = 90
 ) async -> UpdateWire.Result? {
@@ -50,7 +39,6 @@ import LinkProtocol
         if let tamper { Task.detached { try? await Task.sleep(for: .milliseconds(300)); tamper(file) } }
         return (file, false)
     }) else { return nil }
-    // Its last word: past `started` (the box took the ask), how it ended.
     _ = await until(within, every: 0.5) { updates.said[box.alias].map { $0.outcome != .started } ?? false }
     return updates.said[box.alias]
 }
@@ -64,10 +52,8 @@ func updateCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, ho
         }
         return
     }
-    // What the box has now, to see that a refusal changed nothing.
     let start = await boxBinaries(admin, "look-1")
 
-    /// A refusal: its line holds `want`, and kore-host and .prev are as they were.
     func refused(_ result: UpdateWire.Result?, _ want: String, look: String) async -> Verdict {
         guard let result else { return .fail("no answer from the box") }
         guard [.failed, .older].contains(result.outcome), result.line.contains(want) else { return .fail("\(result.outcome.rawValue): \(result.line)") }
@@ -76,15 +62,12 @@ func updateCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, ho
         return .pass("“\(result.line)” · nothing changed")
     }
 
-    // A copy of this Mac's build to push (a tampered one is never the build itself), unpacked:
-    // a pushed piece's name has no .xz, and the box runs what it gets.
     let copy = scratch.appendingPathComponent("push-copy")
     try? FileManager.default.removeItem(at: copy)
     try? FileManager.default.copyItem(at: hostBin, to: copy)
 
     await suite.run("U1", "upgrade", "checksum mismatch: a push whose bytes change on the way is refused, nothing changed", owner: "Remote", within: 150) {
         let result = await pushed(live, alias, copy, version: macVersion) { file in
-            // Its tail rewritten after the SHA-256 went: the box gets other bytes than it was told.
             guard let handle = try? FileHandle(forWritingTo: file), let end = try? handle.seekToEnd(), end > 4096 else { return }
             try? handle.seek(toOffset: end - 4096)
             handle.write(Data(repeating: 0x5A, count: 4096))
@@ -108,11 +91,9 @@ func updateCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, ho
         defer { BoxList.shared.appVersion = saved }
         await BoxList.shared.act(.updateAnyway, on: alias)
         let line = BoxList.shared.box(alias).map { "\($0.status)" } ?? "-"
-        // Said on its card, nothing sent: no push answer came.
         return line.contains("newer than this Mac") && line.contains("0.0.1") ? .pass(line) : .fail(line)
     }
 
-    // This Mac's build, as Update sends it: the box swaps itself in, keeps its old one, restarts.
     _ = await until(120, { busyChats(live, alias) == 0 })
     await suite.run("U5", "upgrade", "Update pushes this Mac's build: the box swaps, keeps .prev, restarts, relinks", owner: "Remote", within: 240) {
         guard busyChats(live, alias) == 0 else { return .skip("\(busyChats(live, alias)) chats working on the box: no restart") }
@@ -126,7 +107,6 @@ func updateCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, ho
         }
         let answer = BoxUpdates.shared.said[link()?.alias ?? alias].map { "\($0.outcome.rawValue) “\($0.line)”" } ?? "-"
         guard let after = await boxBinaries(admin, "look-u5"), let start else { return .fail("no look at the box") }
-        // The old one kept as .prev: the binary that ran before.
         guard after.prev == start.kh else { return .fail("kore-host.prev \(after.prev) isn't the one that ran (\(start.kh)) · \(answer)") }
         let said = String(format: "relinked %.1fs after it went (%.1fs in all) · %@ · %@", back, now() - begun, after.version, answer) + (went - begun > 59 ? " · it never went down" : "")
         return back < 30 ? .pass(said) : .fail("slow: " + said)
@@ -134,7 +114,6 @@ func updateCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, ho
     await suite.run("U6", "upgrade", "a hand rollback from kore-host.prev: the box runs it, relinks", owner: "Remote", within: 200) {
         guard busyChats(live, alias) == 0 else { return .skip("chats working on the box: no restart") }
         guard let before = await boxBinaries(admin, "look-u6a"), !before.prev.isEmpty else { return .fail("no kore-host.prev on the box") }
-        // Only a .prev that Update kept (this Mac's build, U5): never the box's own older one.
         guard let start, before.prev == start.kh else { return .skip("U5 kept no .prev of its own (it's still \(before.prev)): no rollback to the box's older one") }
         let bin = "~/.local/bin"
         let begun = now()
@@ -157,8 +136,6 @@ func updateCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, ho
         return line.contains("needs an update") ? .pass(line) : .fail("\(version) vs \(macVersion): " + line)
     }
 
-    // MARK: This Mac's sleep and wake (posted in this process; the Mac doesn't sleep)
-
     await suite.run("V1", "faults", "this Mac wakes: every link is probed, the box's stays on KoreNet", owner: "Remote", within: 40) {
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
@@ -180,7 +157,6 @@ func updateCases(_ suite: Suite, _ live: Live, _ admin: Admin, alias: String, ho
         })
         return .fail("not back by itself in 60 s (\(stuck))" + (read.map { String(format: "; back %.1fs after a status read", $0) } ?? "; not after a status read either"))
     }
-    // MARK: The box's own restarts
 
     for (id, what, line) in [
         ("R2", "kore-host killed (SIGKILL): systemd starts it again, the link comes back on KoreNet", "kill -9 $(systemctl --user show -p MainPID --value kore-host); echo killed=yes"),

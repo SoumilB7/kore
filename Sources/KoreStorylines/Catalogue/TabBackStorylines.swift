@@ -3,10 +3,6 @@ import Foundation
 import KoreUI
 import src
 
-/// Closing the tab you're on goes back to the one you were on just before it, as a browser does:
-/// in chat A, a file opened from A's transcript opens away from A, and its ⌘W selects A again,
-/// not the file's neighbour. With A closed meanwhile, the neighbour, as before. ⌘W twice goes back
-/// twice (B, then E). Each close is checked against today's neighbour rule, so it can't pass by accident.
 final class CloseGoesBackToThePreviousTab: ChatStoryline {
     static let file = "notes.md"
     override class var tags: Set<Tag> { [.chat, .files, .gate] }
@@ -31,15 +27,12 @@ final class CloseGoesBackToThePreviousTab: ChatStoryline {
         return id
     }
 
-    /// The selected tab noted as `name`.
     private static func note(_ name: String) -> Do {
         Do("the selected tab is \(name)") { story in kept(story).tabs[name] = try workspace(story).activeTab.id }
     }
 
-    /// The tabs noted, by name, for locators (which see the app, not the story).
     @MainActor private static var located: [String: UUID] = [:]
 
-    /// Tab `name`, by its id.
     private static func tab(_ name: String) -> Locator {
         Locator("tab \(name)") { _ in
             guard let id = located[name] else { return .failure(LocatorMiss("tab \(name) not noted")) }
@@ -47,7 +40,6 @@ final class CloseGoesBackToThePreviousTab: ChatStoryline {
         }
     }
 
-    /// A click on tab `name`, found by its id.
     private static func pick(_ name: String) -> [any Step] {
         [
             Do("tab \(name) found by its id") { story in located[name] = try id(story, name) },
@@ -62,7 +54,6 @@ final class CloseGoesBackToThePreviousTab: ChatStoryline {
         }
     }
 
-    /// Where today's rule would go once the selected tab closes: its neighbour.
     private static var noteNeighbour: Do {
         Do("its neighbour noted") { story in
             let w = try workspace(story)
@@ -76,7 +67,6 @@ final class CloseGoesBackToThePreviousTab: ChatStoryline {
         Expect("\(name) isn't the closing tab's neighbour") { story in kept(story).neighbour != (try id(story, name)) }
     }
 
-    /// A's file opened from its transcript's tool row, by its name.
     private static var openFile: [any Step] {
         [
             WaitForElement(.id(StoryID.Transcript.fileName(file))),
@@ -98,14 +88,12 @@ final class CloseGoesBackToThePreviousTab: ChatStoryline {
                 for (name, tab) in zip(["B", "C", "E"], others) { Self.kept(story).tabs[name] = tab.id }
             },
         ] + Self.pick("A") + Self.openFile + [
-            // Back to A, where its neighbour would have been another tab.
             Self.noteNeighbour, Self.notNeighbour("A"),
             Command(.closeTab),
             Expect.fileTabs("the file closed") { !$0.contains { $0.path == Self.file } },
             Self.selected("A"),
             Snapshot("back-to-chat"),
         ] + Self.openFile + [
-            // A closed meanwhile (not selected: the file stays): the file's close takes its neighbour.
             Do("A closed by its tab's ×") { story in
                 guard let press = StoryElement(StoryID.Tabs.tab(try Self.id(story, "A")).part(.close))?.press else { throw StoryFailure.modelMissing("tab A's ×") }
                 press()
@@ -119,7 +107,6 @@ final class CloseGoesBackToThePreviousTab: ChatStoryline {
                 return Self.kept(story).neighbour != nil && w.activeTab.id == Self.kept(story).neighbour
             },
         ] + Self.pick("E") + Self.pick("B") + [
-            // ⌘W twice: a new chat's close goes back to B, then B's to E.
             OpenTabs(1), Self.note("D"),
             Self.noteNeighbour, Self.notNeighbour("B"),
             Command(.closeTab),

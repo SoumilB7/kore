@@ -4,8 +4,6 @@ import Testing
 
 @testable import HostClient
 
-/// Tailnet Lock's kept-out nodes as Devices lists them (G16): "needs a signature", Sign only when
-/// this Mac holds a trusted lock key.
 @Suite("net lock")
 struct NetLockTests {
     static func lock(enabled: Bool = true, trusted: Bool) -> TailnetLock {

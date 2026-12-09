@@ -5,10 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import src
 
-/// kore-host guards its own box (owner 2026-12-03): a box chat's runaway command is ended by the
-/// box, the chat's turn stops with the ⚠ line (which goes in its log for the Mac to show), and a
-/// box terminal's runaway gets its line in the terminal. A process outside the box's chats and
-/// terminals is never ended. The Mac only shows: a box's stop line marks its box chat's tab.
 @MainActor
 @Suite("Box resource guard", .serialized)
 struct HostResourceGuardTests {
@@ -17,8 +13,6 @@ struct HostResourceGuardTests {
              modeMemory: ModeMemory(defaults: nil), compactMemory: AutoCompactMemory(defaults: nil), services: HostServices())
     }
 
-    /// Readings 2 s apart on a made-up clock; endings run in place (`ending: { $0() }`), so each
-    /// reading sees what the last one ended: no real time, no waits, the same under any load.
     func run(_ g: HostResourceGuard, _ system: MadeUpGuardSystem) -> [GuardAction] {
         var out: [GuardAction] = []
         for at in stride(from: 0.0, through: 240, by: 2) { out += g.decide(system.reading(at: at), processes: system.processes()) }
@@ -59,8 +53,6 @@ struct HostResourceGuardTests {
         #expect(system.ended.isEmpty)
     }
 
-    /// The Mac's side: the box's line arrives as the box chat's backend event; its tab shows ⚠
-    /// with the box's tip. The Mac's own guard never registers a box chat.
     @Test func theBoxsLineMarksTheBoxChatOnTheMac() throws {
         let c = try chat("claude")
         defer { c.close() }
@@ -68,7 +60,7 @@ struct HostResourceGuardTests {
         #expect(c.interruptedForResources && c.resourcesOn == "the box")
         let other = try chat("codex")
         defer { other.close() }
-        other.dispatch(.notice("⚠ Kore stopped `x`", isError: true), own: true)   // the chat's own word: not a box's
+        other.dispatch(.notice("⚠ Kore stopped `x`", isError: true), own: true)
         other.dispatch(.notice("Some other error", isError: true), own: false)
         #expect(!other.interruptedForResources)
     }

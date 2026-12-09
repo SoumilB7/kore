@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// Importing a chat's history: each format's sniff and read, the budget, both writers and the
-/// record, on tiny histories written in the test (the CLIs' own row shapes).
 @Suite("Chat import", .serialized)
 struct HandoffTests {
     let scratch: URL
@@ -24,8 +22,6 @@ struct HandoffTests {
     private func json(_ object: [String: Any]) -> String {
         String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
     }
-
-    // MARK: Fixtures
 
     private func claudeRow(_ uuid: String, _ parent: String?, _ type: String, _ content: Any, extra: [String: Any] = [:]) -> String {
         var row: [String: Any] = [
@@ -61,7 +57,6 @@ struct HandoffTests {
     private func rollout(_ items: [[String: Any]]) -> [String] {
         [json(["timestamp": "2026-10-20T09:00:00.000Z", "type": "session_meta", "payload": ["id": "thread-1", "cwd": scratch.path]])]
             + items.enumerated().map { index, item in
-                // As Codex writes them: time and type first, then the payload.
                 let time = String(format: "2026-10-20T09:%02d:%02d.000Z", (index + 1) / 60, (index + 1) % 60)
                 let payload = json(["p": item["payload"] ?? [:]]).dropFirst(5).dropLast()
                 return #"{"timestamp":"\#(time)","type":"\#(item["type"] as? String ?? "")","payload":\#(payload)}"#
@@ -94,8 +89,6 @@ struct HandoffTests {
         ])
     }
 
-    // MARK: Recognising files
-
     @Test func eachFormatKnowsOnlyItsOwnFiles() throws {
         let transcript = try file("t.jsonl", claude)
         let thread = try file("r.jsonl", codex)
@@ -103,7 +96,6 @@ struct HandoffTests {
         #expect(HandoffFormats.identify(transcript)?.title == "Build check")
         #expect(HandoffFormats.identify(thread)?.format == "codex")
         #expect(HandoffFormats.identify(thread)?.sessionId == "thread-1")
-        // JSON lines that aren't a chat, and a file that isn't JSON at all.
         #expect(HandoffFormats.identify(try file("n.jsonl", [#"{"type":"user","text":"hi"}"#, #"{"a":1}"#])) == nil)
         #expect(HandoffFormats.identify(try file("x.jsonl", ["hello", "world"])) == nil)
         #expect(HandoffFormats.read(try file("n2.jsonl", [#"{"note":1}"#])) == nil)
@@ -116,8 +108,6 @@ struct HandoffTests {
         #expect(HandoffFormats.read(try file("damaged.jsonl", damaged)) == nil)
     }
 
-    // MARK: Reading
-
     @Test func aClaudeTranscriptReadsAsTurnsAndSteps() throws {
         let segment = try #require(HandoffFormats.read(try file("t2.jsonl", claude)))
         #expect(segment.turns.map(\.prompt) == ["Check the build.", "Now run the tests."])
@@ -125,7 +115,6 @@ struct HandoffTests {
         #expect(first.steps.map(\.kind) == [.command, .edit])
         #expect(first.steps[0].output == "Build 7781")
         #expect(first.steps[1].detail == "file: VERSION\n@@ -1,1 +1,1 @@\n-1.4.0\n+1.4.1")
-        // The command's synthetic reply doesn't replace the turn's own.
         #expect(first.reply == "Build 7781, bumped to 1.4.1.")
         #expect(segment.turns[1].end == .interrupted)
         #expect(segment.turns[1].steps[0].status == .interrupted)
@@ -160,8 +149,6 @@ struct HandoffTests {
         #expect(segment.mode == "fullAccess")
     }
 
-    // MARK: Budget
-
     private func turn(_ n: Int, prompt: Int = 400, output: Int = 0) -> HandoffTurn {
         var turn = HandoffTurn(id: "t\(n)", prompt: "p\(n) " + String(repeating: "a", count: prompt))
         if output > 0 {
@@ -174,13 +161,11 @@ struct HandoffTests {
     @Test func newestTurnsGoInFullThenShorterThenNotAtAll() {
         var segment = HandoffSegment(source: "claude", product: "Claude Code", sessionId: "s")
         segment.turns = (1...40).map { turn($0, output: 2000) }
-        // A 10k window: a 4k budget.
         let plan = HandoffBudget.plan(segment, window: 10_000)
         let levels = plan.entries.map(\.level)
         #expect(plan.entries.last?.turn.id == "t40")
         #expect(levels.last == .full)
         #expect(levels.contains(.condensed) && levels.contains(.bare))
-        // Levels only step down going back.
         #expect(levels == levels.sorted { ["bare": 0, "condensed": 1, "full": 2][$0.rawValue]! < ["bare": 0, "condensed": 1, "full": 2][$1.rawValue]! })
         #expect(plan.notCarried == 40 - plan.carried && plan.notCarried > 0)
         #expect(plan.tokens <= plan.budget)
@@ -202,8 +187,6 @@ struct HandoffTests {
         #expect(cut.contains("lines cut …]"))
         #expect(cut.count < 3500)
     }
-
-    // MARK: Writers
 
     private var plan: HandoffPlan {
         get throws { try #require(HandoffImport.plan(try file("p.jsonl", claude), for: CodexHandoffWriter(), model: nil)?.plan) }
@@ -231,7 +214,6 @@ struct HandoffTests {
         #expect(replies.count == 2 && replies.allSatisfy { $0["message"]?["model"]?.string == "<synthetic>" })
         #expect(lines.contains { $0["type"]?.string == "custom-title" && $0["customTitle"]?.string == "Build check" })
         #expect(lines.last?["type"]?.string == "last-prompt" && lines.last?["leafUuid"]?.string == rows.last)
-        // Every text block has words in it (the API refuses empty ones).
         let blocks = replies.flatMap { $0["message"]?["content"]?.array ?? [] }
         #expect(blocks.allSatisfy { !($0["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
     }
@@ -242,8 +224,6 @@ struct HandoffTests {
         #expect(throws: HandoffError.self) { try ClaudeHandoffWriter.create(target, Data("new".utf8)) }
         #expect(try String(contentsOf: target, encoding: .utf8) == "kept")
     }
-
-    // MARK: Records
 
     @Test func theRecordAndItsTurnsComeBackBySession() throws {
         let plan = try plan
@@ -256,7 +236,6 @@ struct HandoffTests {
         #expect(HandoffRecords.history(target: "thread-new")?.map(\.prompt) == ["Check the build.", "Now run the tests."])
         #expect(HandoffRecords.record(target: "another") == nil)
         #expect(throws: HandoffError.self) { try HandoffRecords.save(record, history: []) }
-        // A fork of the chat it made gets the same record, history and summary under its own session.
         HandoffRecords.alias(record, session: "thread-fork")
         #expect(HandoffRecords.record(target: "thread-fork")?.written == ["w1"])
         #expect(HandoffRecords.record(target: "thread-fork")?.target.session == "thread-fork")
@@ -278,7 +257,6 @@ struct HandoffTests {
     }
 
     @Test func aThreadKoreMadeSkipsTheItemsItWasGiven() throws {
-        // As Codex writes it: its start-up context, Kore's injected history, then the first turn.
         let lines = rollout([
             message("user", "<environment_context>\n</environment_context>"),
             ["type": "turn_context", "payload": ["turn_id": "auto-compact-1"]],
@@ -314,7 +292,6 @@ struct HandoffTests {
         let read = try #require(HandoffFormats.read(rollout, window: 20_000))
         #expect(read.turns.count < 30)
         #expect(read.turns.last?.reply == "Reply 30")
-        // The turns not read are counted, and the plan says so.
         #expect(read.turns.count + (read.earlier ?? -1) == 30)
         let plan = HandoffBudget.plan(read, window: 20_000)
         #expect(plan.notCarriedKnown && plan.carried + plan.notCarried == 30)
@@ -342,7 +319,6 @@ struct HandoffTests {
             "All 20 hits are product wording.", "The landing check passed.", "The installed app is current.",
         ])
         #expect(turn.reply == "Installing now.")
-        // Codex gets one assistant message per text and per call, in order; shorter levels keep the last words.
         let blocks = HandoffRender.turn(turn, .full).assistant
         #expect(blocks.count == 6 && blocks[0] == "All 20 hits are product wording." && blocks[5] == "Installing now.")
         #expect(blocks[1].hasPrefix("[external_agent_tool_call: Bash]"))
@@ -364,7 +340,6 @@ struct HandoffTests {
     }
 
     @Test func theSourceIsNamedAsHistoryNamesIt() throws {
-        // An AI title from early on, then a rename: the rename is the name.
         let lines = [json(["type": "ai-title", "aiTitle": "An old summary", "sessionId": "s-1"])] + claude.dropLast()
             + [json(["type": "custom-title", "customTitle": "Kore (fork)", "sessionId": "s-1"])]
         let segment = try #require(HandoffFormats.read(try file("named.jsonl", lines)))
@@ -376,8 +351,6 @@ struct HandoffTests {
         #expect(CodexRolloutFormat.threadName("thread-1", index: index) == "Renamed")
         #expect(CodexRolloutFormat.threadName("thread-9", index: index) == nil)
     }
-
-    // MARK: Carrying what the target can take
 
     private func reply(_ uuid: String, _ parent: String, _ text: String) -> String {
         claudeRow(uuid, parent, "assistant", [["type": "text", "text": text]])
@@ -462,7 +435,6 @@ struct HandoffTests {
         #expect(plan.earlierRequests?.first == "Set up the repo")
         #expect(plan.earlierRequests?.contains("Add the parser") == true)
         #expect(CodexHandoffWriter.items(plan).contains { "\($0)".contains("Your earlier requests in this chat") })
-        // A summary already covers them.
         segment.summary = "All of it"
         #expect(HandoffBudget.plan(segment, window: 40_000).earlierRequests == nil)
     }

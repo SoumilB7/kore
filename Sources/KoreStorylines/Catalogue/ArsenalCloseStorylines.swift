@@ -5,21 +5,15 @@ import KoreLink
 import KoreUI
 import src
 
-/// Workspace closes a chat as its tab's close does (`kore_close`, the owner, 2026-11-17): a past
-/// chat opened, then closed by its short id, is gone from the tabs and back in History. A title
-/// never closes one, even the only chat with it: refused with the ids to pick from. A chat never
-/// closes itself.
 final class ArsenalClose: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
 
     @MainActor private final class Past {
         var session = ""
-        /// The opened chat's short id.
         var short = ""
     }
 
-    /// `kore <arguments>` as a, `{session}` and `{short}` filled in when it runs.
     private struct AsA: Step {
         let arguments: [String]
         let what: String
@@ -42,7 +36,6 @@ final class ArsenalClose: ChatStoryline {
         }
     }
 
-    /// The History popover's reread of the folder's chats.
     private struct Reread: Step {
         var label: String { "History reread" }
         @MainActor func run(_ story: StoryContext) async throws { await story.app.workspace?.storyRefreshHistory() }
@@ -50,7 +43,6 @@ final class ArsenalClose: ChatStoryline {
 
     private static let initialize = #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#
 
-    /// `kore_close` over `kore mcp`: its reply's text and whether it's an error.
     private static func close(_ chat: String, _ what: String, _ check: @escaping @MainActor (String, Bool, Past) -> Bool) -> AsA {
         let call = #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kore_close","arguments":{"chat":"\#(chat)"}}}"#
         return AsA(arguments: ["mcp"], what: what, mcp: [initialize, call]) { status, out, past in
@@ -78,12 +70,10 @@ final class ArsenalClose: ChatStoryline {
         ] + (codex ? [Do("a in Codex's Full access") { story in try AgentCast.of(story).chat("a").storySetMode("fullAccess") }] : []) + [
             Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
 
-            // b: a chat said something in, then closed by the user: a past chat of the folder.
             CastChat("b"), SendTo("b", "plans"), TurnsDone("b", 1),
             Do("b's session, and b closed") { story in
                 let b = try AgentCast.of(story).chat("b")
                 story.stash(Past.self) { Past() }.session = b.sessionId ?? ""
-                // The scripted CLI lists only forks: b's session, as the CLI's own list would have it.
                 ScriptedWorld.shared.list(b.sessionId ?? "", provider: b.provider.id, folder: b.folder, title: "plans")
                 guard let workspace = story.app.workspace, let tab = workspace.tabs.first(where: { $0.chat === b }) else { throw StoryFailure.modelMissing("b's tab") }
                 workspace.linkSelect(tab)
@@ -91,7 +81,6 @@ final class ArsenalClose: ChatStoryline {
             Command(.closeTab),
             Reread(),
 
-            // Opened again, in front: then closed by an agent.
             AsA(arguments: ["open", "{session}"], what: "opens b") { status, out, _ in status == 0 && out.contains("Opened") },
             Do("the opened chat's short id") { story in
                 let shown = try story.activeChat()
@@ -122,10 +111,6 @@ final class ArsenalClose: ChatStoryline {
     }
 }
 
-/// Codex's thread ids are UUIDv7s, so chats started in the same millisecond share their first 8
-/// letters (the owner via Kore-main, 2026-12-03): three Codex chats closed one after another are
-/// each given a short id of their own, and `kore open` with it brings back that chat. Their shared
-/// start names none of them: refused, with the three to pick from.
 final class ArsenalCloseTimeOrdered: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var variants: [Variant] { [.codex] }
@@ -133,11 +118,9 @@ final class ArsenalCloseTimeOrdered: ChatStoryline {
 
     @MainActor fileprivate final class Closed {
         var sessions: [String] = []
-        /// The short ids the closes gave, in order.
         var shorts: [String] = []
     }
 
-    /// `kore <arguments>` as a, its arguments made when it runs.
     private struct AsA: Step {
         let what: String
         let arguments: @MainActor (StoryContext, Closed) throws -> [String]
@@ -152,7 +135,6 @@ final class ArsenalCloseTimeOrdered: ChatStoryline {
         }
     }
 
-    /// The History popover's reread of the folder's chats.
     private struct Reread: Step {
         var label: String { "History reread" }
         @MainActor func run(_ story: StoryContext) async throws { await story.app.workspace?.storyRefreshHistory() }

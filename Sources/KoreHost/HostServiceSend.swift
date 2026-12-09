@@ -5,21 +5,9 @@ import KoreTrust
 import LinkProtocol
 import src
 
-/// A service's message into a chat (`BoxServiceSend`, `ServiceGrant`): answered by the box itself,
-/// Mac or no Mac. Its file decides at every send (a revoke takes effect at the next one), and
-/// only a file the owner allowed on an owner device's card, signed by that device's key in this
-/// box's device book and made for this box, sends (`ServicePasses`). A caller under a chat's CLI,
-/// or one whose parents can't be read, never sends as a service; a service with `--from` sends
-/// only from that program. The chat is named by its id, opened when it's closed, and the message
-/// carries the service's tag in the chat's record (`MessageSender.service`). Every attempt counts
-/// against the service's and the box's minute (`ServiceLimits`); each send is a journal line, a
-/// burst of refusals one.
 extension HostDaemon {
-    /// A service's messages a minute, as a chat's (`ArsenalRules.sendsPerMinute`).
     nonisolated static let serviceSendsPerMinute = ServiceLimits.perMinute
 
-    /// The refusal for a name with no grant here, a wrong secret, a revoked grant or one the owner
-    /// didn't allow: one line for all, so a guess learns nothing.
     nonisolated static let serviceDeniedLine = "This service has no grant here: kore-host allow <name> --service (you Allow it on your Mac or phone), then send with --as <name>."
     nonisolated static let serviceChatLine = "A chat sends with its own kore tools, never as a service."
     nonisolated static let serviceUnknownLine = "Kore can't tell which program this is (its parent processes can't be read): not sent."
@@ -27,12 +15,8 @@ extension HostDaemon {
 
     var serviceGrants: ServiceGrantStore { ServiceGrantStore(grants: paths.grants) }
 
-    /// This box's device id: what its services' approvals name.
     var serviceMachine: UUID? { net?.identity.device ?? (try? BoxIdentity.loadOrCreate(paths))?.device }
 
-    /// The key an owner device of this box's book signs approvals with. A phone's counts once
-    /// the Mac that added it vouched for it with that Mac's approval key, where this box holds
-    /// that key; before it holds one, as the book says (the Mac's first Allow brings it).
     func serviceKey(_ device: UUID) -> Data? {
         guard let record = try? devices.book.record(device) else { return nil }
         guard record.kind == .phone, let issuer = record.issuedBy, let mac = try? devices.book.record(issuer), let held = mac.approvalKey
@@ -40,7 +24,6 @@ extension HostDaemon {
         return ServiceApproval.key(of: record, vouchedBy: held)
     }
 
-    /// Where a process stands: under a chat's CLI, outside every chat, or unknown (fail closed).
     func serviceCaller(_ pid: Int32) -> String? {
         let lineage = GuardRoots.shared.lineage(under: pid, process: GuardHere.process)
         guard lineage.known else { return Self.serviceUnknownLine }
@@ -48,16 +31,12 @@ extension HostDaemon {
         return nil
     }
 
-    /// One service send, from the process `peer`.
     func serviceSent(_ ask: BoxServiceSend, peer: Int32) -> BoxToolResult {
         let name = String(ask.service.prefix(64))
         let at = now()
         let store = serviceGrants
-        // A try without a good pass counts against the process that tried; a service's send
-        // against the service and the box (`ServiceLimits`).
         var key = "pid:\(peer)"
         func said(_ line: Data, chat: String? = nil, bytes: Int? = nil) -> BoxToolResult {
-            // A refusal in its own words: the chats' answer would read "denied" as Arsenal off.
             let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:]
             let result = object["ok"] as? Bool == true
                 ? ArsenalRules.result(line, id: "")
@@ -89,7 +68,6 @@ extension HostDaemon {
             grant = found
         }
         if let refusal = serviceCaller(peer) { return failed(refusal) }
-        // The box's switch off (F9): nothing sends, and it isn't counted as a failed try.
         guard arsenalSwitch.on else { return said(Self.failed(.denied, Self.switchOffLine)) }
         if let from = grant.from, !ServiceCaller.here.runs(from, pid: peer) { return failed(Self.serviceFromLine(from)) }
         key = name
@@ -125,8 +103,6 @@ extension HostDaemon {
         return said(Self.done(outcome, target), chat: target.id, bytes: text.utf8.count)
     }
 
-    /// A file in the services folder that sends nothing (not allowed by the owner, another
-    /// machine's, unreadable): one journal line per file as it is.
     func serviceIgnored(_ name: String, _ why: String) {
         let file = serviceGrants.folder.appendingPathComponent(name + ".json")
         let stamp = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -135,14 +111,11 @@ extension HostDaemon {
         HostJournal.audit("service ignored", ["service": name, "reason": why])
     }
 
-    /// The chat a service names: by its id or its CLI session's (full or short), never a title; open
-    /// or closed, never archived.
     func serviceTarget(_ ref: String) -> Result<HostChat, Refused> {
         let ref = ref.trimmingCharacters(in: .whitespaces)
         guard !ref.isEmpty, ref.utf8.count <= 128 else { return .failure(Refused(Self.failed(.noChat, "Name the chat by its id."))) }
         let all = chats + closedChats.filter { $0.record.archived != true }
         let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        // Its CLI session's id, as the Mac and `kore history` give it.
         let wanted = ref.lowercased()
         let bySession = wanted.count >= 8 ? all.filter { $0.record.session?.lowercased().hasPrefix(wanted) == true } : []
         if bySession.count == 1, let found = bySession.first { return .success(found) }
@@ -162,9 +135,6 @@ extension HostDaemon {
     }
 }
 
-// MARK: Allowing one
-
-/// A service waiting for its owner's Allow: the `kore-host allow` that asked, and the devices asked.
 struct HostServiceAsk {
     let approval: ServiceApproval
     let pass: String
@@ -176,7 +146,6 @@ struct HostServiceAsk {
 }
 
 extension HostDaemon {
-    /// How long `kore-host allow` waits for the owner's card (the Mac's card waits 100 s).
     nonisolated static let serviceAskWait: TimeInterval = 110
 
     nonisolated static let serviceNoOwnerLine =
@@ -184,18 +153,13 @@ extension HostDaemon {
     nonisolated static let serviceTimeoutLine = "No answer on the card in time: nothing was allowed."
     nonisolated static let serviceTooManyLine = "This box keeps \(ServiceLimits.most) services at most: revoke one first."
 
-    /// The owner devices connected now: an owner Mac's full link, a phone's (its link acts, never
-    /// full) with its fingerprint key.
     var serviceApprovers: [LinkClient] {
         provenClients.filter { client in
             guard client.control == .full || client.isPhone, let id = client.deviceId, let record = try? devices.book.record(id) else { return false }
-            // An owner Mac is asked before the box knows its approval key: its first Allow brings it.
             return serviceKey(id) != nil || (record.kind == .mac && record.owner && !record.isPaused)
         }
     }
 
-    /// `kore-host allow <name> --service …` from `peer`: `--to` resolved to one chat, the card
-    /// asked of every owner device connected; answered on `socket` once one answers, or not.
     func serviceAllow(_ ask: BoxServiceAllow, peer: Int32, socket: HostSocket) {
         func refuse(_ text: String) {
             socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.denied.rawValue, text: text)))
@@ -240,7 +204,6 @@ extension HostDaemon {
             approval: made.approval, pass: made.pass, toTitle: to?.title, replaces: replaces, socket: socket, asked: approvers.map(ObjectIdentifier.init), timer: timer)
         let card = ServiceWire.Ask(id: id, approval: made.approval, toTitle: to?.title, machineName: deviceName, replaces: replaces)
         for client in approvers {
-            // An owner Mac this box holds no approval key for hears its Allow teaches it one.
             var asked = card
             if let device = client.deviceId, let record = try? devices.book.record(device), record.kind == .mac, record.approvalKey == nil { asked.learns = true }
             client.sendRaw(BoxTools.encode(asked))
@@ -249,8 +212,6 @@ extension HostDaemon {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.serviceAskWait, execute: timer)
     }
 
-    /// An owner device's answer (`ServiceWire.Answer`), from the link it was asked on: allowed,
-    /// signed by that device's key in the book, the pass is kept; anything else keeps nothing.
     func serviceAnswered(_ data: Data, from client: LinkClient) {
         guard let answer = try? JSONDecoder().decode(ServiceWire.Answer.self, from: data), let pending = boxArsenal.serviceAsks[answer.id],
             pending.asked.contains(ObjectIdentifier(client))
@@ -293,10 +254,6 @@ extension HostDaemon {
 
     struct ServiceKeyRefusal: Error { let line: String }
 
-    /// An owner Mac's approval key, with its answer: learned once (vouched by the Mac's Secure
-    /// Enclave identity key in the book, never a file key mid-handover, and the approval signed by
-    /// it), held after: its print, when learned now. Another key from the same Mac is refused
-    /// until the box's console forgets the one it holds.
     func serviceLearnKey(_ by: UUID, _ answer: ServiceWire.Answer, approval: ServiceApproval, signature: Data) -> Result<String?, ServiceKeyRefusal> {
         guard let record = try? devices.book.record(by), record.kind == .mac, record.owner,
             let offered = answer.approvalKey.flatMap({ Data(base64Encoded: $0) })
@@ -323,8 +280,6 @@ extension HostDaemon {
         return .success(print)
     }
 
-    /// The ask answered, timed out or its `kore-host allow` gone: the devices still showing the
-    /// card are told it's over.
     func serviceAskEnded(_ id: String, result: BoxToolResult?) {
         guard let pending = boxArsenal.serviceAsks.removeValue(forKey: id) else { return }
         pending.timer.cancel()
@@ -333,7 +288,6 @@ extension HostDaemon {
         for client in provenClients where pending.asked.contains(ObjectIdentifier(client)) { client.sendRaw(over) }
     }
 
-    /// `kore-host allow` went before an answer.
     func serviceAskerGone(_ socket: HostSocket) {
         for (id, pending) in boxArsenal.serviceAsks where pending.socket === socket { serviceAskEnded(id, result: nil) }
     }

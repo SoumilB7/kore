@@ -2,9 +2,6 @@ import AppKit
 import Quartz
 import SwiftUI
 
-/// Office and iWork documents (and RTF) through Quick Look, as Finder's preview shows them:
-/// spreadsheets with their sheets, documents and slides paged. Quick Look draws them out of
-/// process, so a large workbook costs this app little.
 struct QuickLookFileView: View {
     let file: FileInfo
     let context: RendererContext
@@ -17,7 +14,6 @@ struct QuickLookFileView: View {
             }
     }
 
-    /// What Quick Look opens here (the plan's Office and iWork list).
     static let extensions: Set<String> = ["xlsx", "xls", "docx", "doc", "pptx", "ppt", "numbers", "pages", "key", "rtf"]
 }
 
@@ -30,7 +26,6 @@ private struct QuickLookHost: NSViewRepresentable {
         view.shouldCloseWithWindow = true
         view.autostarts = false
         view.previewItem = url as NSURL
-        // Quick Look draws out of process; this times Kore's part.
         RenderTiming.ready(QuickLookRenderer.id)
         context.coordinator.token = reloadToken
         return view
@@ -47,7 +42,6 @@ private struct QuickLookHost: NSViewRepresentable {
         view.refreshPreviewItem()
     }
 
-    /// Leaving the screen ends the preview (and its helper's work).
     static func dismantleNSView(_ view: QLPreviewView, coordinator: Coordinator) {
         view.close()
     }

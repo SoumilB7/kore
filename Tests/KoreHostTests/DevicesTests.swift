@@ -8,8 +8,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// The box's device store, identity, ledger and the small pieces around them: files in a scratch
-/// folder, a hand-turned clock, no daemon.
 @Suite("devices")
 struct DevicesTests {
     let root: URL
@@ -27,7 +25,6 @@ struct DevicesTests {
             identityKey: key.publicKey, nodeKeys: [nodeKey], userId: 7, fqdn: "x.ts.net.", issuedBy: issuedBy, added: t0)
     }
 
-    /// A peer whose proof over a binding held: the only way KoreTrust makes one.
     func proven(_ record: DeviceRecord, _ key: SoftwareIdentity) throws -> VerifiedPeer {
         let binding = try Binding(
             route: "tailnet", nonceS: Data(repeating: 1, count: 32), nonceC: Data(repeating: 2, count: 32), deviceC: record.id, deviceS: UUID(),
@@ -49,7 +46,6 @@ struct DevicesTests {
         #expect(mode == 0o600)
         #expect(store.rev == 1)
         #expect(try store.book.record(mac.id) == mac)
-        // Read on each call: another process's change is seen at once.
         try FileManager.default.removeItem(at: file)
         #expect(try store.book.record(mac.id) == nil)
         #expect(store.all().isEmpty)
@@ -74,10 +70,8 @@ struct DevicesTests {
         #expect(store.pending().count == 1)
         #expect(store.notePending(entries[0], at: t0.addingTimeInterval(601)) == .seen)
         for entry in entries[1...7] { #expect(store.notePending(entry, at: t0.addingTimeInterval(601)) == .added) }
-        // Full of recent ones: a ninth isn't kept.
         #expect(store.notePending(entries[8], at: t0.addingTimeInterval(700)) == .full)
         #expect(store.pending().count == DeviceStore.pendingCap)
-        // A cool-down later the quietest one gives way.
         #expect(store.notePending(entries[8], at: t0.addingTimeInterval(1302)) == .added)
         #expect(store.pending().count == DeviceStore.pendingCap && !store.pending().contains { $0.nodeKey == "nk:1" })
     }
@@ -99,7 +93,6 @@ struct DevicesTests {
         let code = DeviceRecord.code(mac.device!)
         #expect(code.count == 9 && code.split(separator: " ").count == 2)
         let allowed = try store.allow(code.uppercased().replacingOccurrences(of: " ", with: "-"), at: t0)
-        // An owner Mac only with `--owner` (LinkSecurityTests): a code alone allows a Mac, not an owner.
         #expect(allowed.kind == .mac && !allowed.owner && allowed.abilities.allows(.run) && allowed.nodeKeys == ["nk:mac"])
         let phoneRecord = try store.allow(phone.device!.uuidString, at: t0)
         #expect(!phoneRecord.owner && phoneRecord.abilities == [.read, .ask])
@@ -109,8 +102,6 @@ struct DevicesTests {
         #expect(denied.nodeKey == "nk:keyless" && store.pending().isEmpty)
     }
 
-    /// `devices remove 0009` and `devices allow 0009`: the first 4 digits `status` shows name a
-    /// device when only one has them; two that share them are refused, each listed.
     @Test func aShortCodeNamesOneDeviceOrListsTheMatches() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         func id(_ hex: String) -> UUID { UUID(uuidString: hex + "-0000-4000-8000-000000000000")! }
@@ -136,7 +127,6 @@ struct DevicesTests {
         #expect(second.id == b.id && store.all().isEmpty)
         #expect(throws: DeviceStore.StoreError.noSuch("0009")) { try store.remove("0009") }
 
-        // Allow: the same, among the devices waiting.
         var one = pending("nk:one", kind: .phone)
         one.device = id("12ab0001")
         var two = pending("nk:two", kind: .phone)
@@ -154,23 +144,14 @@ struct DevicesTests {
         let other = record(.mac, key: otherKey, owner: false)
         let phone = record(.phone, key: phoneKey, issuedBy: other.id)
         try store.book.update { $0 += [mac, other, phone] }
-        // Not an owner, not a Mac: refused.
         #expect(throws: TrustError.refused("devices.set from a non-owner")) { try store.set(rev: 9, records: [mac], from: try proven(other, otherKey)) }
         #expect(throws: TrustError.refused("devices.set from a non-owner")) { try store.set(rev: 9, records: [mac], from: try proven(phone, phoneKey)) }
-        // An old rev: refused.
         #expect(throws: TrustError.staleRev) { try store.set(rev: 1, records: [mac], from: try proven(mac, macKey)) }
-        // The other Mac revoked: the phone it issued goes with it, though the set lists it.
         let next = try store.set(rev: 9, records: [mac, phone], from: try proven(mac, macKey))
         #expect(next.rev == 9 && next.devices.map(\.id) == [mac.id])
         #expect(store.rev == 9)
     }
 
-    /// H1, as S5 holds it (G8, G9): a device removed on the box itself (its console: a stolen
-    /// phone while the Mac is away) stays out though the owner Mac that issued it still pushes it,
-    /// merging or whole, whatever `added` its push says (0.3.13's "allowed again on the Mac" by a
-    /// later `added` no longer counts), and after that Mac removed it too and an older Mac pushes it
-    /// again. The box names it with the epoch of its removal. A phone's removal of a lost Mac holds
-    /// the same way.
     @Test func aRemovalOnTheBoxOutlastsTheMacsPushes() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let macKey = SoftwareIdentity()
@@ -189,17 +170,14 @@ struct DevicesTests {
         #expect(try store.book.revoked().first?.wire.epoch == 1)
         next = try store.set(rev: next.rev + 1, records: [mac, phone, other], from: peer)
         #expect(!next.devices.contains { $0.id == phone.id })
-        // A push saying it was added later (0.3.13's re-allow): still out.
         var again = phone
         again.added = t0.addingTimeInterval(60)
         next = try store.merge(records: [again, other], from: peer)
         #expect(!next.devices.contains { $0.id == phone.id })
-        // The Mac removed it too (it no longer sends it), then an older Mac pushes it whole: out.
         _ = try store.merge(records: [other], from: peer)
         #expect(try store.book.revoked().map(\.id) == [phone.id])
         next = try store.set(rev: try store.book.read().rev + 1, records: [mac, again, other], from: peer)
         #expect(!next.devices.contains { $0.id == phone.id })
-        // A lost Mac a phone removed: a whole set from the other owner Mac doesn't bring it back.
         let lostKey = SoftwareIdentity()
         let lost = record(.mac, key: lostKey, owner: true)
         var asker = record(.phone, issuedBy: lost.id)
@@ -211,11 +189,6 @@ struct DevicesTests {
         #expect(try store.book.revocations().epoch == 2 && store.book.revoked().first { $0.id == lost.id }?.epoch == 2)
     }
 
-    /// S5 (INV-15): only the owner lets a device removed on the box back. A re-allow signed by
-    /// an owner Mac's approval key, naming the box, the device and its removal's epoch, is taken
-    /// once and raises the epoch; one from an identity key, another box, an older removal (a replay
-    /// after a later removal) or a Mac with no approval key here is refused. The console's allow
-    /// lets one back too. 0.3.13's file (no epochs) is read with one per removal.
     @Test func onlyTheOwnersSignedReallowLetsARemovedDeviceBack() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let macKey = SoftwareIdentity(), approver = SoftwareIdentity()
@@ -229,7 +202,6 @@ struct DevicesTests {
         func signed(_ key: SoftwareIdentity, box: UUID = box, epoch: Int = 1) throws -> Data {
             try key.sign(Reallow.digest(box: box, device: phone.id, epoch: epoch))
         }
-        // No approval key held for this Mac yet: refused, whatever signs.
         #expect(throws: TrustError.refused("no approval key")) { try store.book.reallow(phone.id, epoch: 1, box: box, signature: try signed(approver), from: peer) }
         mac.approvalKey = approver.publicKey
         try store.book.update { devices in devices[0] = mac }
@@ -240,16 +212,13 @@ struct DevicesTests {
         #expect(try store.book.reallow(phone.id, epoch: 1, box: box, signature: first, from: peer).id == phone.id)
         #expect(try store.book.revoked().isEmpty && store.book.revocations().epoch == 2)
         #expect(try store.merge(records: [phone], from: peer).devices.contains { $0.id == phone.id })
-        // Removed again (epoch 3): the first re-allow replayed is refused; it stays out.
         _ = try store.remove(phone.id.uuidString)
         #expect(try store.book.revocations().epoch == 3)
         #expect(throws: TrustError.refused("an older removal")) { try store.book.reallow(phone.id, epoch: 1, box: box, signature: first, from: peer) }
         #expect(try !store.merge(records: [phone], from: peer).devices.contains { $0.id == phone.id })
-        // The owner at the box's console: back, a newer epoch.
         #expect(try store.reallow(DeviceRecord.code(phone.id)).id == phone.id)
         #expect(try store.book.revoked().isEmpty && store.book.revocations().epoch == 4)
         #expect(try store.merge(records: [phone], from: peer).devices.contains { $0.id == phone.id })
-        // 0.3.13's revoked.json (v1, no epochs): each removal gets one, in order.
         let file = root.appendingPathComponent("devices/revoked.json")
         let old = #"{"v":1,"devices":[{"id":"\#(phone.id.uuidString)","name":"p","kind":"phone","added":"2027-01-15T08:00:00Z","at":"2027-01-15T09:00:00Z"},{"id":"\#(UUID().uuidString)","name":"q","kind":"phone","added":"2027-01-15T08:00:00Z","at":"2027-01-15T09:00:00Z"}]}"#
         try PrivateFile.write(Data(old.utf8), to: file)
@@ -257,10 +226,6 @@ struct DevicesTests {
         #expect(try !store.merge(records: [phone], from: peer).devices.contains { $0.id == phone.id })
     }
 
-    /// M10 (S5): a push proposes each record; what the box holds of one it knows stays the box's:
-    /// a Mac's key the box took by handover, its enclave mark and approval key, a phone's node
-    /// keys seen here and its WhoIs owner, when each was last seen. What the Mac decides (a name,
-    /// paused) is taken. A whole set and a merge alike; a new device is taken less an approval key.
     @Test func aPushProposesAndWhatTheBoxHoldsStays() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let macKey = SoftwareIdentity(), moved = SoftwareIdentity(), approver = SoftwareIdentity()
@@ -268,15 +233,12 @@ struct DevicesTests {
         try store.book.update { $0.append(mac) }
         var phone = record(.phone, issuedBy: mac.id, nodeKey: "nk:first")
         _ = try store.merge(records: [phone], from: try proven(mac, macKey))
-        // Learned here: the Mac's key moved (its handover), its approval key; the phone's new node key.
         _ = try store.book.swapKey(mac.id, from: macKey.publicKey, to: moved.publicKey, enclave: true)
         try store.book.update { devices in
             for i in devices.indices where devices[i].id == mac.id { devices[i].approvalKey = approver.publicKey; devices[i].lastSeen = t0 }
             for i in devices.indices where devices[i].id == phone.id { devices[i].nodeKeys.append("nk:here") }
         }
         let peer = try proven({ var m = mac; m.identityKey = moved.publicKey; return m }(), moved)
-        // An older Mac's whole set: its old copy of itself (old key, no mark, another approval key),
-        // the phone renamed and paused there, without the node key seen here.
         mac.approvalKey = SoftwareIdentity().publicKey
         phone.name = "Pixel (work)"
         phone.paused = true
@@ -285,7 +247,6 @@ struct DevicesTests {
         var heldPhone = try #require(next.devices.first { $0.id == phone.id })
         #expect(heldMac.identityKey == moved.publicKey && heldMac.enclaveKey == true && heldMac.approvalKey == approver.publicKey && heldMac.lastSeen == t0)
         #expect(heldPhone.nodeKeys == ["nk:first", "nk:here"] && heldPhone.name == "Pixel (work)" && heldPhone.isPaused)
-        // A merge proposing another key for the phone and dropping the node key: the box's stay.
         var proposed = phone
         proposed.identityKey = SoftwareIdentity().publicKey
         proposed.nodeKeys = ["nk:first", "nk:mac"]
@@ -295,7 +256,6 @@ struct DevicesTests {
         #expect(heldPhone.identityKey == phone.identityKey && heldPhone.nodeKeys == ["nk:first", "nk:here", "nk:mac"] && !heldPhone.isPaused)
         heldMac = try #require(next.devices.first { $0.id == mac.id })
         #expect(heldMac.approvalKey == approver.publicKey)
-        // A new phone proposing an approval key: taken without it.
         var fresh = record(.phone, issuedBy: mac.id)
         fresh.approvalKey = SoftwareIdentity().publicKey
         next = try store.merge(records: [proposed, fresh], from: peer)
@@ -372,7 +332,6 @@ struct DevicesTests {
         #expect(throws: SocketError.self) { try HostNet.addresses(FakeTailnet.status(.running, ips: ["::"])) }
         #expect(throws: SocketError.self) { try HostNet.addresses(FakeTailnet.status(.running, ips: ["100.64.0.2", "*"])) }
         #expect(try HostNet.addresses(FakeTailnet.status(.running, ips: ["100.64.0.2", "fd7a:115c:a1e0::2"])) == ["100.64.0.2", "fd7a:115c:a1e0::2"])
-        // Tailscale stopped or signed out: nothing is bound.
         #expect(try HostNet.addresses(FakeTailnet.status(.stopped)) == [])
         #expect(try HostNet.addresses(FakeTailnet.status(.needsLogin)) == [])
     }
@@ -393,7 +352,6 @@ struct DevicesTests {
         var enrolling = base
         enrolling.enroll = enroll
         let bytes = try frame(enrolling) + Data([9, 9])
-        // Not whole yet: waits.
         #expect(NetAttach.inject(bytes.prefix(12), grant: grant) == nil)
         let out = try #require(NetAttach.inject(bytes, grant: grant))
         #expect(out.suffix(2) == Data([9, 9]))
@@ -403,7 +361,6 @@ struct DevicesTests {
             return
         }
         #expect(sent.legacyGrant == .init(name: "laptop", secret: "c2VjcmV0") && sent.enroll == enroll)
-        // A hello that doesn't enroll goes as it came.
         let plain = try frame(base)
         #expect(NetAttach.inject(plain, grant: grant) == plain)
     }
@@ -421,11 +378,9 @@ struct DevicesTests {
         #expect(page.lines.map(\.id) == ["r1", "r2", "r3"] && page.cursor == 3 && !page.more)
         page = ledger.since(2, id: "u2")
         #expect(page.lines.map(\.n) == [3] && page.lines.first?.provider == "codex")
-        // A new ledger object (a restart) numbers on.
         let restarted = UsageLedger(url: url, now: { now })
         restarted.append(chat: "c2", provider: "claude", RequestUsage(id: "r4", at: t0.addingTimeInterval(86400 * 7), model: nil, input: 1, output: 1))
         #expect(restarted.since(3, id: "u3").lines.map(\.n) == [4])
-        // Past a week: reads skip the old lines; past a week and a day the next write drops them.
         now = t0.addingTimeInterval(86400 * 7 + 60)
         #expect(restarted.since(nil, id: "u4").lines.map(\.id) == ["r4"])
         let lines = { (try? String(contentsOf: url, encoding: .utf8))?.split(separator: "\n").count ?? 0 }

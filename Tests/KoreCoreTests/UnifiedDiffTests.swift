@@ -96,7 +96,6 @@ struct UnifiedDiffEdgeTests {
         #expect((parsed.added, parsed.removed) == (1, 1))
     }
 
-    /// `-U0` hunks: lines numbered from each hunk's own start; a pure deletion's `+n,0`.
     @Test func zeroContextHunksNumberFromTheirStarts() {
         let parsed = UnifiedDiff.hunks("""
             @@ -5 +5 @@

@@ -5,24 +5,17 @@ import LinkProtocol
 import UniformTypeIdentifiers
 import src
 
-/// 0.3.14 (D5): a composer's pictures as a shared draft names them (`DraftFile`, by their bytes'
-/// SHA-256), and another device's list taken into a composer. Each attachment is hashed once, as
-/// it's first said (read a megabyte at a time); its other files (text, PDFs) stay on this Mac.
 @MainActor
 package enum DraftPictures {
     private static var known: [Attachment.ID: DraftFile] = [:]
-    /// Attachments looked at and found not to be pictures a draft carries (not looked at again).
     private static var others: Set<Attachment.ID> = []
 
-    /// A picture a shared draft carries: an image file on this Mac (not one only on a box).
     package static func carries(_ attachment: Attachment) -> Bool {
         attachment.kind == .image && attachment.url.map { BoxFileRef.path($0) == nil } == true
     }
 
-    /// The composer's pictures, in order, each once by its bytes, at most `DraftFile.most`.
     package static func files(_ attachments: [Attachment]) -> [DraftFile] { pictures(attachments).map(\.file) }
 
-    /// The same, with where each one is on this Mac (what an upload reads).
     package static func pictures(_ attachments: [Attachment]) -> [(file: DraftFile, url: URL)] {
         var seen = Set<String>()
         var made: [(file: DraftFile, url: URL)] = []
@@ -33,8 +26,6 @@ package enum DraftPictures {
         return made
     }
 
-    /// A picture another device sent, kept as its bytes came (not made again as a PNG): its own
-    /// folder under Kore's attachments, by its name.
     package static func save(_ data: Data, as file: DraftFile) -> URL? {
         let folder = Attachments.linkFolder.appendingPathComponent("draft-" + String(file.sha256.prefix(12)), isDirectory: true)
         let url = folder.appendingPathComponent(file.name)
@@ -47,7 +38,6 @@ package enum DraftPictures {
         }
     }
 
-    /// One picture's name: nil for one that isn't a picture's bytes, or is past 12 MB.
     package static func file(_ attachment: Attachment) -> DraftFile? {
         if let file = known[attachment.id] { return file }
         guard carries(attachment), !others.contains(attachment.id) else { return nil }
@@ -64,15 +54,11 @@ package enum DraftPictures {
         return file
     }
 
-    /// The composer's picture a `draft:<sha256>` ref names.
     package static func named(_ ref: String, in attachments: [Attachment]) -> Attachment? {
         guard let sha = DraftFile.sha(ofRef: ref) else { return nil }
         return attachments.first { carries($0) && file($0)?.sha256 == sha }
     }
 
-    /// Another device's list taken into a composer: its pictures become `files`, in order (one it
-    /// already holds kept as it is), its other files after them. `fetched`: a picture this Mac
-    /// didn't hold, now on disk (an upload, or read from the box), else nil: nothing changes then.
     package static func taken(_ files: [DraftFile], into attachments: [Attachment], fetched: (DraftFile) -> URL?) -> [Attachment]? {
         let held = Dictionary(attachments.compactMap { a in file(a).map { ($0.sha256, a) } }, uniquingKeysWith: { first, _ in first })
         var pictures: [Attachment] = []
@@ -81,7 +67,6 @@ package enum DraftPictures {
                 pictures.append(attachment)
             } else if let url = fetched(wanted) {
                 let attachment = Attachment(url: url)
-                // Named by the bytes that came, checked as they came (an upload's or a read's hash).
                 remember(wanted.shown, attachment.id)
                 pictures.append(attachment)
             } else {

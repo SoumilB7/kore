@@ -4,11 +4,6 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// A box chat's Account popup, as the owner met it: Kore's own card on the box's logins. One login
-/// lists with its usage. Claude: Add account makes an account on the box through Claude's own
-/// sign-in there (the chat moves to it), the rows show usage, a row moves the chat back, and an
-/// added account's ⋯ signs it in again in its own folder. Codex keeps its one login: no Add
-/// account, and its sign-in names no account. Nothing signs out.
 final class BoxAccountPopup: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -39,7 +34,6 @@ final class BoxAccountPopup: ChatStoryline {
         if codex {
             return steps + [
                 Snapshot("box-account-codex"),
-                // Its one login: Switch account signs it in again, naming no account.
                 Press(part(.switch)),
                 Expect("a sign-in waits on the box, for no named account") { story in
                     box(story).isWaiting && box(story).asked == [nil]
@@ -50,7 +44,6 @@ final class BoxAccountPopup: ChatStoryline {
             ]
         }
         steps += [
-            // Add account: a new account on the box, Claude's own sign-in run there.
             Press(part(.switch)),
             Expect("a sign-in waits on the box, for a new account") { story in
                 box(story).isWaiting && box(story).asked.count == 1 && (box(story).asked[0].map { $0 != LinkAccount.main } ?? false)
@@ -63,11 +56,9 @@ final class BoxAccountPopup: ChatStoryline {
                 return story.app.chat?.storyLoginUsage[id] == ScriptedBoxAccounts.bars
             },
             Snapshot("box-account-logins"),
-            // A row moves the chat back, signing nothing in.
             Press(.id(StoryID.Composer.accountLogin("main"))),
             logins("back on the default", ["✓ you@box.dev", "work@acme.dev"]),
             Expect("moved on the box alone") { story in box(story).switched.last == LinkAccount.main && box(story).asked.count == 1 },
-            // The added account signed in again where it is: its own folder there, no move.
             Do("Its ⋯'s sign-in") { story in
                 guard let chat = story.app.chat, let id = box(story).asked[0] else { throw StoryFailure.other("no added account") }
                 chat.storySignInLogin(id)

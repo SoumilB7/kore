@@ -3,12 +3,8 @@ import Testing
 
 @testable import KoreCore
 
-/// kore-host's reader of its own box (`GuardLinux`) on a made-up /proc: PSI, meminfo, the memory
-/// cgroup, and this user's processes with their memory, writes, start and arguments.
 @Suite("Resource guard: Linux reader")
 struct GuardLinuxTests {
-    /// A box: 8 GB, 1 GB available, 3 GB of 4 swapped, PSI under pressure; a cgroup at 6 of 7 GB;
-    /// pid 500 (ours, python3 train.py, 2 GB + 1 GB swapped), 600 (another user's), 700 (a zombie).
     func box(psi: String? = "some avg10=23.50 avg60=10.00 avg300=2.00 total=123\nfull avg10=4.00 avg60=1.00 avg300=0.10 total=45\n",
              cgroupMax: String = "7516192768") throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kore-guard-linux-\(UUID().uuidString)")
@@ -24,7 +20,6 @@ struct GuardLinuxTests {
         try put("sys/fs/cgroup/user.slice/kore-host.service/memory.max", cgroupMax + "\n")
         try put("sys/fs/cgroup/user.slice/kore-host.service/memory.current", "6442450944\n")
         let uid = getuid()
-        // stat: pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice threads itreal starttime …
         try put("proc/500/stat", "500 (python3 (x)) S 400 500 400 0 -1 0 0 0 0 0 10 5 0 0 20 0 4 0 12345 0 0\n")
         try put("proc/500/status", "Name:\tpython3\nUid:\t\(uid)\t\(uid)\t\(uid)\t\(uid)\nVmRSS:\t 2097152 kB\nVmSwap:\t 1048576 kB\n")
         try put("proc/500/io", "rchar: 1\nwchar: 2\nwrite_bytes: 5368709120\n")
@@ -41,12 +36,12 @@ struct GuardLinuxTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let linux = GuardLinux(root: root.path)
         let r = linux.reading(at: 7)
-        #expect(r.pressure == 2)            // some avg10 23.5
-        #expect(r.freePercent == 12)        // the cgroup: 1 GB of 7 left (meminfo says 12.5%)
+        #expect(r.pressure == 2)
+        #expect(r.freePercent == 12)
         #expect(r.swapUsed == 3 << 30)
         #expect(r.compressed == 0)
         #expect(r.pressured)
-        #expect(linux.ram == 7_516_192_768)  // the cgroup's limit, under RAM
+        #expect(linux.ram == 7_516_192_768)
     }
 
     @Test func pressureLevelsAndOldKernels() throws {
@@ -57,7 +52,7 @@ struct GuardLinuxTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let linux = GuardLinux(root: root.path)
         let r = linux.reading(at: 0)
-        #expect(r.pressure == 1 && r.freePercent == 12)  // no PSI, no limit: meminfo alone
+        #expect(r.pressure == 1 && r.freePercent == 12)
         #expect(linux.ram == 8 << 30)
     }
 
@@ -66,7 +61,7 @@ struct GuardLinuxTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let linux = GuardLinux(root: root.path)
         let table = linux.processes()
-        #expect(table.map(\.pid) == [500])  // not root's sshd, not the zombie
+        #expect(table.map(\.pid) == [500])
         let p = try #require(table.first)
         #expect(p.name == "python3 (x)" && p.ppid == 400)
         #expect(p.footprint == 3 << 30 && p.written == 5 << 30)

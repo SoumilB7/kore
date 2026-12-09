@@ -1,7 +1,5 @@
 import Foundation
 
-/// Drive's commands: `kore new`, `send`, `stop`, `tab`, `answer`, `close`, `archive`, on chats at or below this chat's mode;
-/// `kore window close`, a whole window; `kore group fold|open`, a tab group in this chat's window.
 enum Drive {
     typealias Object = AgentTools.Object
 
@@ -43,7 +41,6 @@ enum Drive {
             if let folder = o.folder { args["folder"] = folder }
             if o.silent { args["silent"] = true }
             if let text = p.first { args["text"] = text }
-            // Another folder's window may have to open first.
             client.timeout(AgentTools.answerWait("chat.new", args))
             data = try client.run("chat.new", args)
         case "fork":
@@ -52,7 +49,6 @@ enum Drive {
             if let provider = o.provider { args["provider"] = provider }
             if let model = o.model { args["model"] = model }
             if p.count > 1 { args["text"] = p[1] }
-            // The CLI makes the fork: it can take a moment.
             client.timeout(AgentTools.answerWait("chat.fork"))
             data = try client.run("chat.fork", args)
         case "wait":
@@ -76,7 +72,6 @@ enum Drive {
             if let folder = o.folder { args["folder"] = folder }
             if o.silent { args["silent"] = true }
             if let when = o.when { args["when"] = when }
-            // A chat that isn't open is woken first: its CLI starts before it has the message.
             client.timeout(AgentTools.answerWait("chat.send"))
             data = try client.run("chat.send", args)
         case "ask":

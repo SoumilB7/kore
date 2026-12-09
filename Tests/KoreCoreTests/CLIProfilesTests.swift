@@ -4,8 +4,6 @@ import Testing
 @testable import KoreCore
 
 @Suite(.serialized) struct CLIProfilesTests {
-    /// Kore started from one of its own chats inherits that login's folder: main stays the
-    /// CLI's default, while a folder of the owner's own choosing still counts.
     @Test func anInheritedLoginFolderIsNeverMain() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let inherited = CLIProfiles.folder("claude", "ab12cd34").path
@@ -14,8 +12,6 @@ import Testing
         #expect(CLIProfiles.mainFolder("claude", environment: ["CLAUDE_CONFIG_DIR": "/Users/someone/claude-work"]).path == "/Users/someone/claude-work")
     }
 
-    /// While a login moves to or from another device (two copies exist), no CLI starts on it;
-    /// one pinned to a folder of its own (a box's account) isn't held back.
     @Test func noCLIStartsOnALoginWhileItMoves() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         CLIProfiles.root.value = base.appendingPathComponent("accounts")
@@ -36,8 +32,6 @@ import Testing
         #expect(throws: Never.self) { try CLIProfiles.repairForLaunch("codex") }
     }
 
-    /// A login moved here from another device is listed, and the active login stays as it was:
-    /// only the owner's pick (or a sign-in landing) makes a login active.
     @Test func aPlacedLoginIsListedAndNeverMadeActive() throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let main = base.appendingPathComponent("main", isDirectory: true)
@@ -79,7 +73,6 @@ import Testing
         #expect(try files.destinationOfSymbolicLink(atPath: dir.appendingPathComponent("settings.json").path) == main.appendingPathComponent("settings.json").path)
         #expect(!files.fileExists(atPath: dir.appendingPathComponent(".credentials.json").path))
         #expect(!files.fileExists(atPath: dir.appendingPathComponent("config.json").path))
-        // Prepared, it's neither listed nor active; pinned, a task's CLIs run in it.
         #expect(CLIProfiles.added("claude").isEmpty)
         #expect(CLIProfiles.overrides("claude").isEmpty)
         CLIProfiles.$pinned.withValue(CLIProfiles.Pin(cli: "claude", id: id)) {
@@ -89,7 +82,6 @@ import Testing
 
         CLIProfiles.adopt("claude", id, email: "b@x.com")
         #expect(CLIProfiles.overrides("claude") == ["CLAUDE_CONFIG_DIR": dir.path])
-        // What main gains later is linked at the next switch.
         try files.createDirectory(at: main.appendingPathComponent("skills"), withIntermediateDirectories: true)
         CLIProfiles.activate("claude", nil)
         #expect(CLIProfiles.overrides("claude").isEmpty)
@@ -98,7 +90,6 @@ import Testing
         CLIProfiles.activate("claude", id)
         #expect(files.fileExists(atPath: dir.appendingPathComponent("skills").path))
 
-        // Kept on disk: a new read finds it.
         CLIProfiles.reload()
         #expect(CLIProfiles.added("claude").map(\.email) == ["b@x.com"])
         #expect(CLIProfiles.mainEmail("claude") == "a@x.com")
@@ -140,16 +131,12 @@ import Testing
         #expect(!files.fileExists(atPath: dir.appendingPathComponent("models_cache.json").path))
         CLIProfiles.adopt("codex", id, email: "b@x.com")
 
-        // A folder no longer listed goes; a listed one stays.
         let stray = try CLIProfiles.prepare("codex")
         CLIProfiles.sweep()
         #expect(!files.fileExists(atPath: CLIProfiles.folder("codex", stray).path))
         #expect(files.fileExists(atPath: dir.path))
     }
 
-    /// Each login keeps the organisation (or plan) it was read in beside its email, main's too; a
-    /// new email drops the old one's. Main can be pinned while another login is active, and each
-    /// login's files are found whichever is.
     @Test func eachLoginKeepsItsWorkspaceAndMainCanBePinned() throws {
         let files = FileManager.default
         let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -170,7 +157,6 @@ import Testing
         CLIProfiles.adopt("claude", id, email: "b@x.com", workspace: "Acme")
         #expect(CLIProfiles.added("claude").map(\.workspace) == ["Acme"])
         #expect(CLIProfiles.mainWorkspace("claude") == "Personal")
-        // Main read while another login is active, in its own folder.
         #expect(!CLIProfiles.note("claude", login: nil, email: "a@x.com", workspace: nil))
         #expect(CLIProfiles.mainWorkspace("claude") == "Personal")
         #expect(CLIProfiles.note("claude", login: nil, email: "c@x.com", workspace: nil))
@@ -187,7 +173,6 @@ import Testing
         #expect(CLIProfiles.added("claude").map(\.workspace) == ["Other"])
         #expect(CLIProfiles.mainEmail("claude") == "c@x.com")
 
-        // A list saved before workspaces still reads.
         let old = #"{"active":{},"added":{"claude":[{"id":"\#(id)","email":"b@x.com"}]},"mainEmail":{"claude":"a@x.com"}}"#
         try Data(old.utf8).write(to: base.appendingPathComponent("accounts/accounts.json"))
         CLIProfiles.reload()

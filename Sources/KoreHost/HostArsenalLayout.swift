@@ -3,14 +3,7 @@ import Foundation
 import LinkProtocol
 import src
 
-/// A box's own Arsenal once the box lays out its windows (0.3.14 S6c; F20, D3, D9, the parity
-/// table's rows 10, 11 and 33): what a box chat opens is placed in its box window by the Mac's
-/// rules (`ArsenalStrip`: beside its opener, past what it opened there, in the group it names,
-/// a user's group left as it is), `kore_arrange` arranges the caller's box window, and a box
-/// chat's reminder is set, cleared and listed here, in its record. Before the switch the Mac
-/// does all of it, as before.
 extension HostDaemon {
-    /// A window's tabs and groups as Arsenal arranges them: in the order its viewers see.
     func strip(_ windowId: String) -> ArsenalStrip? {
         guard let (_, window, kept) = shownLayout(windowId) else { return nil }
         var names: [String: String] = [:]
@@ -30,7 +23,6 @@ extension HostDaemon {
         return ArsenalStrip(tabs: window.tabs.map(\.id), groups: groups, member: member, front: window.activeTabId, names: names, ids: ids)
     }
 
-    /// A change to a window's strip, kept when it changed anything (made on the box: `edit`).
     func arranging<R>(_ windowId: String, _ change: (inout ArsenalStrip) -> R) -> R? {
         guard let before = strip(windowId) else { return nil }
         var strip = before
@@ -48,10 +40,6 @@ extension HostDaemon {
 
     static func newGroupID() -> String { "g_" + short() }
 
-    /// A chat an agent opened (`opened`; else one open already), placed in its box window: where
-    /// `to` says, or beside its opener; then in the group `group` names. What its answer adds.
-    /// (A window it needs that the box hadn't laid out was made on the box as it opened: D3,
-    /// `HostLayoutStore.noteWindows`.)
     func arsenalPlaced(_ chat: HostChat, opened: Bool, _ args: AgentArgs, by hc: HostChat) -> String {
         guard layoutActive else { return "" }
         let windowId = Self.windowID(chat.record.folder)
@@ -74,9 +62,6 @@ extension HostDaemon {
         }
     }
 
-    /// `kore_arrange` in the caller's own box window (`ArsenalStrip.arrange`); a tab another box
-    /// window has is refused with that reason. `show`: the tab comes forward on the Mac the
-    /// window is shown on, if one is.
     func arrangeTabs(_ hc: HostChat, _ args: AgentArgs) -> Data {
         let tabs = args.tabs ?? []
         guard tabs.allSatisfy({ $0.utf8.count <= 64 }), [args.group, args.to, args.name].allSatisfy({ ($0 ?? "").utf8.count <= 256 }) else {
@@ -101,8 +86,6 @@ extension HostDaemon {
         return Self.done(outcome, hc)
     }
 
-    /// The groups of a box window as `chats.list` gives a Mac's: those with a tab the caller may
-    /// see, its maker by its short id (or "user").
     func agentGroups(_ window: LinkWindow, shows: (String) -> Bool) -> [AgentWindow.Group]? {
         guard layoutActive, let groups = window.groups, !groups.isEmpty else { return nil }
         let listed = groups.compactMap { group -> AgentWindow.Group? in
@@ -114,10 +97,6 @@ extension HostDaemon {
         return listed.isEmpty ? nil : listed
     }
 
-    // MARK: Reminders (D9, D10; the parity table's row 11)
-
-    /// `chat.remind` and `chat.unremind` on a box chat, once the box keeps its reminders: the
-    /// caller's own at any tier, another it drives (`AgentChannel.remindable`).
     func remind(_ hc: HostChat, _ name: String, _ args: AgentArgs) -> Data {
         resolved(args.chat ?? ".", hc) { target in
             if target !== hc {
@@ -155,7 +134,6 @@ extension HostDaemon {
         }
     }
 
-    /// `reminders.list`: the box chats' reminders the caller may read (at Off, its own).
     func reminderList(_ hc: HostChat) -> Data {
         let now = HostChat.now()
         let shown = tier(hc) == .off ? [hc] : readable(hc)

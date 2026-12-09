@@ -1,8 +1,6 @@
 import AppKit
 import KoreUI
 
-/// Real pointer paths open themed menus; keyboard selection, control-click, native text and
-/// status pickers all use the same surface. No filesystem action leaves this run's folder.
 final class ThemedOptions: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .files, .gate] }
     override func steps() -> [any Step] {
@@ -20,7 +18,6 @@ final class ThemedOptions: ChatStoryline {
             ExpectElement(.id(StoryID.Options.panel), .absent),
             Click(.treeRow("menu.txt"), modifiers: .control), WaitForElement(.id(StoryID.Options.panel)),
             Key(.escape), ExpectElement(.id(StoryID.Options.panel), .absent),
-            // The editor's own native menu is presented using Kore's surface too.
             RightClick(.editor), WaitForElement(.id(StoryID.Options.panel)),
             Snapshot("editor-text-options"), Key(.escape),
             Press(.id(StoryID.Editor.Status.indent)), WaitForElement(.id(StoryID.Options.panel)),
@@ -37,7 +34,6 @@ final class ThemedOptions: ChatStoryline {
     }
 }
 
-/// A closed command's two-line header is selectable before its output box is expanded.
 final class SelectCommandHeader: ChatStoryline {
     static let command = "printf 'hello from the command'"
     override class var tags: Set<Tag> { [.chat, .gate] }
@@ -74,7 +70,6 @@ private struct ControlClickCommand: Step {
     }
 }
 
-/// The first menu covers the next row's centre; use its exposed leading edge.
 private struct LeadingContextClick: Step {
     let id: StoryID
     init(_ id: StoryID) { self.id = id }

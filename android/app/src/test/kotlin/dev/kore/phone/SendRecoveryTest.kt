@@ -5,12 +5,10 @@ import dev.kore.phone.ui.SendRecovery.Step
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** A message that didn't go is never lost: its files go up again once, else it's back in the composer. */
 class SendRecoveryTest {
     @Test fun lostUploadsGoUpAgainOnceThenTheMessageIsKept() {
         assertEquals(Step.Done, SendRecovery.step(true, null, hasFiles = true, retried = false))
         assertEquals(Step.Reupload, SendRecovery.step(false, "gone.blob", hasFiles = true, retried = false))
-        // Sent again with fresh uploads and lost again: kept, not a loop.
         assertEquals(Step.Restore, SendRecovery.step(false, "gone.blob", hasFiles = true, retried = true))
         assertEquals(Step.Restore, SendRecovery.step(false, "gone.blob", hasFiles = false, retried = false))
     }
@@ -25,9 +23,7 @@ class SendRecoveryTest {
         assertEquals("hello", SendRecovery.restored("hello", ""))
         assertEquals("hello", SendRecovery.restored("hello", "  "))
         assertEquals("hello\nand more", SendRecovery.restored("hello", "and more"))
-        // Already there (a retry tapped twice): not doubled.
         assertEquals("hello there", SendRecovery.restored("hello", "hello there"))
-        // Files only: what's typed stays as it is.
         assertEquals("next", SendRecovery.restored("", "next"))
     }
 

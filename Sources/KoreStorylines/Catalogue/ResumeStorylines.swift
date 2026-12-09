@@ -4,25 +4,16 @@ import KoreCore
 import KoreUI
 import src
 
-/// Resume after a close (the owner via Kore-main, 2026-11-24; a central popup, 2026-12-02): chats
-/// mid-turn, and one whose sub-agent runs on after its turn; the window closes under them.
-/// Reopened, one central Kore popup over the dimmed window offers them, once: a row per chat and
-/// what it was doing, ticked (one chat is just named), All · None, Not now and Resume ("Resume
-/// with sub-agents" while a ticked chat had them). Resume sends each ticked chat its note, as if
-/// typed. Not now, Esc or a click beside it sends nothing, and it doesn't come back.
 class WorkResumeStoryline: ChatStoryline {
     override class var isFamily: Bool { self == WorkResumeStoryline.self }
     override class var tags: Set<Tag> { [.chat, .gate] }
-    /// A chat's turn runs on until it's stopped.
     override class var script: CLIScript { working }
     static let working = CLIScript(turns: [[.startTurn, .stream(.answer, "Working on it."), .wait(.interrupt)]])
 
-    /// A chat's turn starts a helper in the background and ends; the helper runs on.
     static let helper = CLIScript(turns: [[
         .startTurn, AgentMapStories.spawn("scan", "Scan the logs", background: true), .stream(.answer, "A helper is scanning."), .finishTurn(.completed),
     ]])
 
-    /// What a chat says once it's going again.
     static let after = CLIScript(turns: [CLIScript.reply("On it.")])
 
     @MainActor static func workspace(_ story: StoryContext) throws -> Workspace {
@@ -30,7 +21,6 @@ class WorkResumeStoryline: ChatStoryline {
         return workspace
     }
 
-    /// The messages a chat's CLI was sent since the window reopened.
     @MainActor static func sent(_ story: StoryContext, tab index: Int) throws -> [String] {
         let workspace = try workspace(story)
         guard index < workspace.tabs.count, let session = workspace.tabs[index].chat?.sessionId else { return [] }
@@ -39,20 +29,16 @@ class WorkResumeStoryline: ChatStoryline {
         } ?? []
     }
 
-    /// The saved tabs' notes, as the window's save has them now (Kore could crash here).
     @MainActor static func notes(_ story: StoryContext) throws -> [[String: Any]?] {
         let data = try workspace(story).storySaved()
         let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         return (saved?["tabs"] as? [[String: Any]] ?? []).map { $0["working"] as? [String: Any] }
     }
 
-    /// The popup's rows, ticks and choices, for a failure's message.
     @MainActor static func popup() -> String {
         "\(KoreAsk.storyOpen ?? "none"): \(KoreAsk.storyTitle ?? "") | \(KoreAsk.storyDetail ?? "") | \(KoreAsk.storyRows) \(KoreAsk.storyTicks) \(KoreAsk.storyTitledChoices)"
     }
 
-    /// `chats` chats working as the window closes, the last of them (with `helper`) through a
-    /// sub-agent left running after its turn; reopened, the popup up.
     func setUp(chats: Int, helper: Bool) -> [any Step] {
         let plain = helper ? chats - 1 : chats
         var steps: [any Step] = [Do("Kore started by its installer (its windows are kept)") { _ in
@@ -96,11 +82,9 @@ class WorkResumeStoryline: ChatStoryline {
         ]
     }
 
-    /// The popup gone, and the window opened again: it doesn't come back.
     func notAgain() -> [any Step] {
         [
             ExpectElement(.id(StoryID.Ask.card), .absent),
-            // A chat not started again since the reopen still shows its last CLI's sends: none is the note.
             Expect("the offer gone, no chat sent the note", found: { story in
                 "offer \((try? Self.workspace(story).resumeOffer.map { "\($0.items.count)" }) ?? "?"), sent \((try? Self.workspace(story).tabs.indices.map { (try? Self.sent(story, tab: $0)) ?? [] }) ?? [])"
             }) { story in
@@ -120,8 +104,6 @@ class WorkResumeStoryline: ChatStoryline {
     }
 }
 
-/// Three chats, the last with a sub-agent: every row ticked, "Resume with sub-agents"; the
-/// sub-agent's chat unticked, it reads "Resume", and only the ticked two are sent their note.
 final class ResumeAfterClose: WorkResumeStoryline {
     override func steps() -> [any Step] {
         setUp(chats: 3, helper: true) + [
@@ -151,7 +133,6 @@ final class ResumeAfterClose: WorkResumeStoryline {
     }
 }
 
-/// One chat: its row just names it (no tick, no All · None), and Resume sends its note.
 final class ResumeOneChat: WorkResumeStoryline {
     override func steps() -> [any Step] {
         setUp(chats: 1, helper: false) + [
@@ -168,8 +149,6 @@ final class ResumeOneChat: WorkResumeStoryline {
     }
 }
 
-/// Twelve chats: about six rows show and the list scrolls inside the card; None leaves Resume
-/// off, All ticks them again, and Resume sends each its note.
 final class ResumeManyChats: WorkResumeStoryline {
     override func steps() -> [any Step] {
         setUp(chats: 12, helper: false) + [
@@ -180,7 +159,6 @@ final class ResumeManyChats: WorkResumeStoryline {
                 "card \(StoryElement(StoryID.Ask.card)?.frame.map { "\($0)" } ?? "none") window \(story.window.map { "\($0.frame)" } ?? "none")"
             }) { story in
                 guard let card = StoryElement(StoryID.Ask.card)?.frame, let window = story.window else { return false }
-                // Six 28 pt rows, the lines above and the foot: well under twelve rows' height.
                 return card.height < 28 * 9 + 160 && card.height < window.frame.height - 40
             },
             Snapshot("resume-popup-12"),
@@ -199,7 +177,6 @@ final class ResumeManyChats: WorkResumeStoryline {
     }
 }
 
-/// Not now: nothing sent, and the popup doesn't come back the next time the window opens.
 final class ResumeDismissed: WorkResumeStoryline {
     override func steps() -> [any Step] {
         setUp(chats: 1, helper: false) + [
@@ -208,7 +185,6 @@ final class ResumeDismissed: WorkResumeStoryline {
     }
 }
 
-/// Esc, its keys being the popup's: the same as Not now.
 final class ResumeEscaped: WorkResumeStoryline {
     override func steps() -> [any Step] {
         setUp(chats: 3, helper: true) + [
@@ -217,7 +193,6 @@ final class ResumeEscaped: WorkResumeStoryline {
     }
 }
 
-/// Presses the popup's row `index`, by its line (a chat's title, known once the popup's up).
 private struct PressAskRow: Step {
     let index: Int
     var label: String { "Press the popup's row \(index + 1)" }
@@ -232,9 +207,6 @@ private struct PressAskRow: Step {
     }
 }
 
-/// Quit asked with a chat working, through the app's own quit (`applicationShouldTerminate`),
-/// then Cancel on Kore's card: nothing is marked as ending, so the note goes on following the
-/// chat; only a confirmed Quit (or one with nothing to ask) keeps it as it was.
 final class ResumeQuitCancelled: WorkResumeStoryline {
     override func steps() -> [any Step] {
         [Do("Kore started by its installer (its windows are kept)") { _ in

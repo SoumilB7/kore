@@ -10,10 +10,6 @@ import KoreNet
 import LinkProtocol
 import Tailnet
 
-/// `kore-host attach --as <name>`: passes frames between stdin/stdout and the socket, so a
-/// client on another machine speaks the link through `ssh <box> kore-host attach`. It reads the
-/// grant itself: the client's hello goes out with the grant's name and the proof filled in, and
-/// the secret never leaves the box.
 @MainActor
 package final class Attach {
     private let socket: HostSocket
@@ -24,8 +20,6 @@ package final class Attach {
     private var stdinSource: DispatchSourceRead?
     private let done: (Int32) -> Void
 
-    /// Connects to the daemon's socket (`paths.socket`, where the running daemon listens, not the
-    /// one the grant was made beside); throws when no daemon answers there.
     package init(grant: Grant, socket path: URL, done: @escaping (Int32) -> Void) throws {
         self.grant = grant
         self.done = done
@@ -55,7 +49,6 @@ package final class Attach {
 
     private func fromHost(_ data: Data) {
         if nonce == nil, case .challenge(let n)? = try? LinkMessage.decode(data) { nonce = n }
-        // stdout gone (the SSH session ended): nothing more can reach the client.
         guard NetAttach.write(1, LinkFrame.frame(data)) else {
             socket.close()
             return done(AttachExit.ended.rawValue)
@@ -93,19 +86,11 @@ private enum Glue3 {
     }
 }
 
-/// `kore-host attach --proto 2 --as <name>`: link 2.0 over SSH. Passes bytes between
-/// stdin/stdout and the daemon's `net.sock`, where the session runs with route `ssh`. Like
-/// today's `attach` fills in the proof, it fills in the upgrade's `legacyGrant{name, secret}`
-/// when the client's hello enrolls, so the secret never crosses the wire from the Mac; the box
-/// honours it once.
-///
-/// It relays on a queue of its own, never the main thread: a write that waits for its reader
-/// (`write` blocks until the peer takes the bytes) then holds nothing else up.
+// Relays on its own queue, never main: write blocks until the peer reads, which would stall everything else.
 package final class NetAttach: @unchecked Sendable {
     private let queue = DispatchQueue(label: "kore.attach.relay")
     private let grant: Grant
     private let fd: Int32
-    /// The client's side: stdin and stdout under SSH (tests: a socket).
     private let input: Int32
     private let output: Int32
     private var helloSeen = false
@@ -122,24 +107,18 @@ package final class NetAttach: @unchecked Sendable {
         fd = try Sockets.connectUnix(path.path)
     }
 
-    /// Whether `attach --as <grant>` starts at all. An expired grant whose Mac enrolled (`device`)
-    /// still carries `--proto 2`: the session then admits only that device's identity proof
-    /// against its record (the expired secret is honoured for nothing, `upgrade` refuses it).
     nonisolated package static func admits(_ grant: Grant, proto2: Bool, at now: Date) -> Bool {
         !grant.expired(at: now) || (proto2 && grant.device != nil)
     }
 
     package func start() {
         queue.async { [self] in
-            // Each source watches and reads its own copy, closed as it's cancelled: the caller's
-            // `input` (a test's socket) may close as soon as this has ended.
             guard let hostSide = Sockets.duplicate(fd), let clientSide = Sockets.duplicate(input) else { return end(AttachExit.ended.rawValue) }
             let fromHost = DispatchSource.makeReadSource(fileDescriptor: hostSide, queue: queue)
             fromHost.setCancelHandler { Sockets.closeFD(hostSide) }
             fromHost.setEventHandler { [weak self] in
                 guard let self, !self.ended else { return }
                 guard let bytes = try? Sockets.read(hostSide, max: 64 << 10), !bytes.isEmpty else { return self.end(AttachExit.ended.rawValue) }
-                // A byte lost would leave the session's framing broken for good: the attach ends.
                 guard Self.write(self.output, Data(bytes)) else { return self.end(AttachExit.ended.rawValue) }
             }
             let fromClient = DispatchSource.makeReadSource(fileDescriptor: clientSide, queue: queue)
@@ -161,13 +140,11 @@ package final class NetAttach: @unchecked Sendable {
         }
     }
 
-    /// Once: the sources stop and `done` hears the code (on the relay's queue).
     private func end(_ code: Int32) {
         guard !ended else { return }
         ended = true
         for source in sources { source.cancel() }
         sources = []
-        // Its own connection to the daemon (the sources' copies close as they're cancelled).
         Sockets.closeFD(fd)
         done(code)
     }
@@ -181,8 +158,6 @@ package final class NetAttach: @unchecked Sendable {
         return Self.write(fd, out)
     }
 
-    /// The client's bytes with its first frame (the hello) given the grant when it enrolls; nil
-    /// while that frame isn't whole. Anything else goes as it came (the daemon judges it).
     nonisolated package static func inject(_ bytes: Data, grant: Grant) -> Data? {
         guard bytes.count >= NetFrame.headerSize else { return nil }
         let base = bytes.startIndex
@@ -200,8 +175,6 @@ package final class NetAttach: @unchecked Sendable {
         return NetFrame(queue: .interactive, stream: NetFrame.controlStream, payload: encoded).encoded + rest
     }
 
-    /// Every byte, or false: a descriptor that can't take them (the peer gone, an error) ends the
-    /// attach instead of dropping bytes mid-frame. One that would block is waited on.
     nonisolated static func write(_ fd: Int32, _ data: Data) -> Bool {
         data.withUnsafeBytes { raw in
             var offset = 0

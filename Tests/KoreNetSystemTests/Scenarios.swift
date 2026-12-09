@@ -9,20 +9,12 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// The known bugs on main (`z-docs/phases/phase-18-korenet/connection-procedure.md` §5), by the
-/// gap that fixes them. A scenario lists the ones it trips; its failures are then a known issue.
-/// A fix branch deletes its case here and from the scenarios' lists: a scenario that still lists
-/// a fixed bug fails ("known issue was not recorded"), so nothing stays wrapped by mistake.
 enum Known {
-    // None open. A gap's case here (`case g99Name`) lists it on the scenarios it trips.
 }
 
-/// Every scenario: one world, the owner's moves, the invariants after each, then the expected
-/// end on every device. Failures print the world as each device shows it.
 @MainActor
 @Suite("korenet whole system", .serialized, .timeLimit(.minutes(2)))
 struct KoreNetSystemTests {
-    /// Runs `body` in a fresh world; its failures are one issue, known when `known` isn't empty.
     func play(_ name: String, known: [Known] = [], windows: Bool = false, _ body: (World) async throws -> Void) async throws {
         let world = World(name, windows: windows)
         defer { world.finish() }
@@ -38,9 +30,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    // MARK: Orders
-
-    /// Phone first, then a box set up over SSH that joins KoreNet.
     @Test func phoneFirstThenBox() async throws {
         try await play("S2 phone first then box · I2 E1 E3") { w in
             await w.koreNetOn()
@@ -54,7 +43,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The box on KoreNet first, then a phone.
     @Test func boxFirstThenPhone() async throws {
         try await play("S1 box first then phone · I1 I2 I3") { w in
             await w.koreNetOn()
@@ -67,7 +55,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// Join KoreNet from Devices with no box window open.
     @Test func joinWithNoWindowOpen() async throws {
         try await play("S7 Join with no window · I1 I3") { w in
             await w.koreNetOn()
@@ -78,11 +65,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    // MARK: The owner's sequence (2026-11-14)
-
-    /// KoreNet on, the phone joins; removed; it rejoins with a new device id; the SSH box gets
-    /// KoreNet on and the Mac enrolls when a box window opens. The phone must reach the box, and
-    /// Devices must show one mybox.
     @Test func ownersSequence() async throws {
         try await play("owner's sequence 2026-11-14 · I1 I2") { w in
             await w.koreNetOn()
@@ -99,8 +81,6 @@ struct KoreNetSystemTests {
             await w.expectSettled(boxes: [box], phones: [pixel])
         }
     }
-
-    // MARK: Remove, re-add, rename, pause
 
     @Test func phoneRemovedThenReAddedSameDevice() async throws {
         try await play("S10 S12 remove then re-add · I4") { w in
@@ -150,9 +130,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The owner's 2026-11-15: mybox, enrolled and rekeyed, removed in Devices, then added again
-    /// over SSH with KoreNet on. Nothing of the old box is left to trip on: it ends on KoreNet
-    /// as one row, the phone reaches it, and no step is silent.
     @Test func forgetABoxThenAddItAgainOverSSH() async throws {
         try await play("forget mybox, add it again over SSH, KoreNet on · I1 I3 I4 I24") { w in
             await w.koreNetOn()
@@ -168,10 +145,8 @@ struct KoreNetSystemTests {
             await w.addAgain(box)
             await w.onKoreNet(box)
             await w.expectSettled(boxes: [box], phones: [pixel])
-            // Its first tailnet welcome moved its stores to its id again, as on a first add.
             let id = try #require(box.device).uuidString.lowercased()
             #expect(Array(w.mac.directory.all.keys) == [id] && w.mac.directory.all[id]?.rekeyed == true)
-            // (The world's rekeys post on a center of their own: the list reads what was kept.)
             BoxList.shared.reload()
             #expect(UserDefaults.standard.stringArray(forKey: "boxHosts") == [id] && BoxList.shared.boxes.map(\.alias) == [id])
         }
@@ -204,8 +179,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    // MARK: Restarts
-
     @Test func boxRestart() async throws {
         try await play("S18 box restart · I9") { w in
             await w.koreNetOn()
@@ -214,7 +187,6 @@ struct KoreNetSystemTests {
             await w.plus()
             let pixel = w.phone("Pixel 9")
             await w.joinPhone(pixel)
-            // Back within 10 s: the box says `restart`, the phone tries at 1, 2 and 5 s.
             try await w.step("mybox restarts", .event("box restart"), budget: .seconds(10), until: {
                 pixel.rows.allSatisfy { $0.glyph == "●" }
             }) { try box.restart() }
@@ -248,11 +220,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The owner's rule (2026-11-23): Tailscale quit on the Mac → Kore's own tailnet runs beside
-    /// it, so one app is enough. Its one sign-in, then the box link and the phone move to the
-    /// Mac's own node (each keeps its new key after the proof); Tailscale back on → the Mac moves
-    /// back to the app's node and Kore's own stops; quit again → Kore's own again, no sign-in.
-    /// No Allow card, no re-Join, one row each, and the Mac's node keys kept at both.
     @Test func tailscaleOffOnTheMacThenOn() async throws {
         try await play("S20 Tailscale quit, Kore's own beside it, then back · I11 ID2") { w in
             var opened: [URL] = []
@@ -287,7 +254,6 @@ struct KoreNetSystemTests {
             #expect(opened.count == 1, "\(opened)")
             #expect(w.mac.cards.count == cards, "an Allow card came back")
             #expect(pixel.step.isJoined && pixel.rows.count == 2, "\(pixel.rows)")
-            // Both of the Mac's nodes kept, at the box and the phone (three at most).
             let me = w.mac.identity.device
             let atBox = box.devices.first { $0.id == me }?.nodeKeys ?? []
             #expect(atBox.contains(w.mac.ownKey) && atBox.contains(w.mac.installedKey) && atBox.count <= 3, "\(atBox)")
@@ -296,10 +262,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// Kore's own is the default (2026-11-23): with Tailscale running, the Mac signs Kore's own in
-    /// first (one quiet line, one page), and it stops at once (one node at a time: Tailscale
-    /// overrides while it runs, "using Tailscale"). Tailscale quits: the Mac moves to Kore's own
-    /// with no second sign-in, the box and phone follow.
     @Test func koresOwnSignsInFirstWhileTailscaleRuns() async throws {
         try await play("S21 Kore's own signed in first beside running Tailscale, then Tailscale quits") { w in
             var opened: [URL] = []
@@ -335,10 +297,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The owner's log (0.3.8, 09:16): Sign in pressed while Kore's own is the Mac's node, then
-    /// Tailscale comes up before the browser's sign-in is done. Kore's own goes on running beside
-    /// it (the same node, its page the one opened), the line and the icon's needs-you dot stay
-    /// until it's signed in; then it stops, Tailscale carrying the Mac. One page, never a second.
     @Test func signInWhileTailscaleComesUpKeepsKoresOwnUntilSignedIn() async throws {
         try await play("S21b Sign in kept running across Tailscale coming up") { w in
             var opened: [URL] = []
@@ -370,10 +328,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// No Tailscale anywhere: the Mac's first run signs Kore's own in, the box's Kore's own
-    /// signs in from its row (its page opens on the Mac), and the box, the phone and the links
-    /// all run on it. Signed out later (logged out, removed in the admin console), on the box or
-    /// the Mac: the row says so at once ("Kore's tailnet signed out · Sign in"), and signs in again.
     @Test func noTailscaleAnywhereKoresOwnCarriesEverything() async throws {
         try await play("S22 no Tailscale on the Mac or the box, Kore's own everywhere; sign-outs shown") { w in
             var opened: [URL] = []
@@ -390,7 +344,6 @@ struct KoreNetSystemTests {
                 w.mac.signInOwnTailnet()
             }
             let box = try await w.sshBox("mybox", tailscale: .needsLogin, own: true)
-            // A mybox window open throughout: its link hears the box say each change.
             await w.step("a mybox window opens", .event("window"), until: { w.mac.link(box)?.isOnline == true }) { w.mac.openWindow(box) }
             @MainActor func row() -> DeviceRow? { Devices.shared.picture().devices.first { $0.kind == .box } }
             await w.step("mybox's row says Kore's tailnet isn't signed in there", .event("box first run"), until: {
@@ -409,14 +362,12 @@ struct KoreNetSystemTests {
             await w.step("mybox's link on Kore's own", .event("window"), until: { w.mac.link(box)?.route == .net }) {}
             await w.expectSettled(boxes: [box], phones: [pixel], "everything on Kore's own")
             #expect(!Devices.shared.picture().usingTailscale)
-            // Signed out on the box: its row says so at once, and signs in again.
             await w.step("mybox signed out", .event("box signed out"), until: {
                 row()?.own?.why == .loggedOut && row().map { DevicesWords.detail($0, now: Date()) } == DevicesWords.ownOut
             }) { box.signOutOwn() }
             await w.step("mybox signed in again", .event("box signed in"), until: { row()?.own?.signedIn == true && w.mac.link(box)?.route == .net }) {
                 box.signInOwn()
             }
-            // Signed out on the Mac: its row says so.
             await w.step("the Mac signed out", .event("mac signed out"), until: { Devices.shared.picture().own?.why == .loggedOut }) {
                 w.net.setState(w.mac.ownIP, .needsLogin)
             }
@@ -428,10 +379,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// Kore 0.3.7 on the Mac makes a new identity key (the Keychain's is never read again), and
-    /// the box still holds the old one; this Mac's book lost the box's pin too. The tailnet route
-    /// is refused (`bye unknown`): the link stays on SSH, which re-keys the Mac at the box on the
-    /// grant it enrolled with, and then moves to KoreNet. No Allow card, no Set up again.
     @Test func aNewMacKeyIsTakenOverSSHAndTheLinkComesBackOnKoreNet() async throws {
         for losePins in [false, true] {
             try await play("Mac key changed, the box re-keys it over SSH (pins lost: \(losePins))") { w in
@@ -443,9 +390,6 @@ struct KoreNetSystemTests {
                 w.mac.newIdentityKey(losePins: losePins)
                 w.mac.launch()
                 let me = w.mac.identity
-                // RC1: a new file key beside this Mac's enclave key is a Mac mid handover. The box
-                // takes the file key over SSH as before, then the handover moves it to the enclave
-                // key, and the link comes back on KoreNet proving that one.
                 let settledKey = me.handover?.new.publicKey ?? me.signer.publicKey
                 await w.step("a mybox window opens on the new key", .event("window"), until: {
                     w.mac.link(box)?.route == .net && box.devices.first { $0.id == me.device }?.identityKey == settledKey
@@ -457,11 +401,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The owner's plan: Tailscale quit and uninstalled on the Mac while Kore runs. Kore's own
-    /// tailnet takes over with one sign-in (one page opened, never a loop); the box link moves to
-    /// the Mac's new node (the box appends its node key after the proof and a same-user WhoIs),
-    /// the phone finds the Mac on its new node and keeps its key the same way: no Allow card, no
-    /// re-Join, no Removed, one row each.
     @Test func tailscaleUninstalledKoresOwnTailnetTakesOver() async throws {
         try await play("Tailscale uninstalled, Kore's own tailnet · I1 I11 ID2") { w in
             var opened: [URL] = []
@@ -475,14 +414,11 @@ struct KoreNetSystemTests {
             let pixel = w.phone("Pixel 9")
             await w.joinPhone(pixel)
             await w.expectSettled(boxes: [box], phones: [pixel], "on installed Tailscale")
-            // A mybox window is open throughout: its link is the one that moves.
             await w.step("a mybox window opens", .event("window"), until: { w.mac.link(box)?.route == .net }) { w.mac.openWindow(box) }
             let cards = w.mac.cards.count
-            // Quit: Kore's own runs beside it, waiting for its one sign-in.
             await w.step("Tailscale quit on the Mac", .event("Tailscale quit"), until: {
                 w.mac.switcher.state == .sidecar && Devices.shared.look().line == DevicesWords.signIn && w.mac.link(box)?.route != .net
             }) { w.net.setState(w.mac.installedIP, .stopped) }
-            // Uninstalled meanwhile: the same node goes on.
             await w.step("Tailscale uninstalled", .event("Tailscale uninstalled"), until: {
                 w.mac.switcher.state == .sidecar && Devices.shared.look().line == DevicesWords.signIn
             }) { w.mac.uninstallTailscale() }
@@ -498,20 +434,13 @@ struct KoreNetSystemTests {
             #expect(opened.count == 1, "\(opened)")
             #expect(w.mac.cards.count == cards, "an Allow card came back")
             #expect(pixel.step.isJoined && pixel.rows.count == 2, "\(pixel.rows)")
-            // The box took the Mac's new node key (kept with the old one), after its proof.
             let me = w.mac.identity.device
             let atBox = box.devices.first { $0.id == me }
             #expect(atBox?.nodeKeys.contains(w.mac.ownKey) == true && atBox?.nodeKeys.contains(w.mac.installedKey) == true, "\(String(describing: atBox?.nodeKeys))")
-            // The phone kept the Mac's new node key.
             #expect(pixel.record(of: me)?.nodeKeys.contains(w.mac.ownKey) == true)
         }
     }
 
-    // MARK: The listener heals (2026-11-15)
-
-    /// KoreNet off and on with a phone allowed (S35): the switch's choice and the bus's first
-    /// status each look (the two binds once refused each other and the Mac kept no port), and the
-    /// phone, told `bye off`, says so and comes back by itself (it used to stay "Not allowed").
     @Test func koreNetToggledWithAPhoneAllowedEndsListening() async throws {
         try await play("S35 KoreNet off and on, phone allowed · I3 I8 I11") { w in
             await w.koreNetOn()
@@ -528,15 +457,12 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// Kore restarts and its first bind is refused (Tailscale re-adding the address): the retry
-    /// a second later binds, and the phone comes back with no window and no click.
     @Test func aRefusedFirstBindHeals() async throws {
         try await play("Mac restart, first bind refused · I8 I5") { w in
             await w.koreNetOn()
             await w.plus()
             let pixel = w.phone("Pixel 9")
             await w.joinPhone(pixel)
-            // Refused at launch's looks and the first retries (Kore looks once or twice at launch).
             w.net.refuseListens(w.mac.ip, 3)
             await w.step("Kore restarts, its first bind refused", .event("Mac restart, bind refused"), until: {
                 w.mac.macNet.listening && pixel.rows.first?.glyph == "●"
@@ -547,8 +473,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// Binds refused past every retry: the listener waits (no poll), and the Mac waking, then a
-    /// network change, each bring it back.
     @Test func aListenerPastItsRetriesComesBackOnWakeAndNetworkChange() async throws {
         try await play("listener waits, wake and path change · I5 I15 I16") { w in
             await w.koreNetOn()
@@ -578,17 +502,12 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The owner's Mac this morning: the phone was allowed while mybox was SSH-only, an older Kore
-    /// enrolled mybox without catching it up, and Kore restarted with no window. The box is
-    /// dialled once for its push and the phone gets in there; a restart after that dials nothing.
     @Test func macRestartReachesABoxOwedAPushWithNoWindow() async throws {
         try await play("Mac restart, box owed a push, no window · I2 I8") { w in
             await w.koreNetOn()
             await w.plus()
             let pixel = w.phone("Pixel 9")
             await w.joinPhone(pixel)
-            // An older Kore: no catch-up on a box's link-up. Set up and enrolled with no invariant
-            // checks (the break is the state this scenario starts from).
             HostConnection.devicesCatchUp = nil
             let box = try w.box("mybox")
             w.mac.addSSHBox(box)
@@ -615,12 +534,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The owner's 2026-11-15 afternoon: mybox on KoreNet, a phone allowed; a Kore under other
-    /// settings (the storyline host) launched over the same folder, mybox's pin left this Mac's
-    /// book while its entry stayed enrolled, and after a restart every dial ended at the box's
-    /// challenge (`unknown`) with nothing re-enrolling. Now that launch leaves the pin; and a pin
-    /// lost anyway (a Remove cut short) heals by itself after the restart: re-enrolled over SSH,
-    /// back on the tailnet, the phone still in, with no click.
     @Test func aBoxWhosePinLeftTheBookReconnectsByItself() async throws {
         try await play("mybox's pin gone from the Mac's book, Kore restarts · I8 I22 ID1") { w in
             await w.koreNetOn()
@@ -632,12 +545,10 @@ struct KoreNetSystemTests {
             await w.expectSettled(boxes: [box], phones: [pixel], "before")
             let device = try #require(box.device)
             let id = device.uuidString.lowercased()
-            // Another Kore's launch over this folder, with settings of its own (emptied first).
             let other = UserDefaults(suiteName: "kns-other-\(UUID().uuidString)")!
             BoxForget(defaults: other, directory: NodeDirectory(defaults: other), hosts: w.mac.support.appendingPathComponent("hosts"), net: nil)
                 .dropOrphans(listed: [])
             #expect(w.mac.book.contains { $0.id == device }, "another Kore's launch dropped mybox's pin")
-            // The pin goes anyway; the entry stays enrolled, as the owner's did.
             let switcher = try #require(w.mac.switcher)
             try switcher.book(try #require(switcher.env)).update { $0.removeAll { $0.id == device } }
             #expect(w.mac.directory.all[id]?.enrolled == true)
@@ -651,8 +562,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    // MARK: More devices
-
     @Test func twoPhones() async throws {
         try await play("S26 two phones · I19") { w in
             await w.koreNetOn()
@@ -661,8 +570,6 @@ struct KoreNetSystemTests {
             await w.plus()
             let pixel = w.phone("Pixel 9"), galaxy = w.phone("Galaxy")
             await w.joinPhone(pixel)
-            // The Add device window closes itself once a phone joined (owner, 2026-12-05: "still
-            // searching after the phone joined"): "+" again for the next one.
             await w.plus()
             await w.joinPhone(galaxy)
             await w.expectSettled(boxes: [box], phones: [pixel, galaxy])
@@ -683,9 +590,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    // MARK: The automatic upgrade (owner rule 2026-11-14: no click, no window, no Join)
-
-    /// KoreNet on with an SSH box known: the box ends on KoreNet by itself.
     @Test func sshBoxUpgradesWhenKoreNetIsOn() async throws {
         try await play("S36 auto upgrade on KoreNet on · I24 I1") { w in
             let box = try await w.sshBox("mybox")
@@ -698,8 +602,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// KoreNet turned on while the box is known only by SSH and no window is open: it upgrades
-    /// the next time it's reachable.
     @Test func koreNetTurnedOnLaterUpgradesWhenReachable() async throws {
         try await play("S40 KoreNet on later, box reachable later · I24") { w in
             let box = try await w.sshBox("mybox")
@@ -713,7 +615,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The box's command run twice: the second does nothing and breaks nothing.
     @Test func upgradeCommandTwiceIsHarmless() async throws {
         try await play("S41 box command twice · I25") { w in
             await w.koreNetOn()
@@ -727,11 +628,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    // MARK: A box chat across the move
-
-    /// A box chat mid-conversation while its link moves from SSH to the tailnet (and its stores
-    /// are rekeyed to the box's id): each message reaches the box's CLI once, and the Mac shows
-    /// each row once, its own messages included.
     @Test func boxChatAcrossTheMoveToKoreNet() async throws {
         try await play("S42 box chat across SSH to KoreNet · each row once") { w in
             let box = try await w.sshBox("mybox")
@@ -759,7 +655,6 @@ struct KoreNetSystemTests {
         }
     }
 
-    /// The box's Tailscale is off: its row says so, and once it's on the upgrade finishes by itself.
     @Test func upgradeThatCantFinishSaysWhyAndRetries() async throws {
         try await play("S39 upgrade can't finish · I24 I5") { w in
             let box = try await w.sshBox("mybox", tailscale: .stopped)

@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// What every chat's CLI starts with for Kore (`KoreReach`): PATH with `kore` first, the
-/// instructions merged with an imported chat's, the note, and TOML strings for codex's overrides.
 @Suite("Kore reach")
 struct KoreReachTests {
     @Test func theFolderGoesFirstOnPathOnce() {
@@ -32,15 +30,12 @@ struct KoreReachTests {
         #expect(KoreReach.tomlString(#"a"b\c"#) == #""a\"b\\c""#)
     }
 
-    /// A Kore started from a chat's shell carries its pass and socket: still the owner's run.
     @Test func theAgentChannelsVariablesArentDevHooks() {
         #expect(!KoreReach.isDevRun(["KORE_AGENT_PASS": "p", "KORE_AGENT_SOCKET": "/s", "PATH": "/bin"]))
         #expect(KoreReach.isDevRun(["KORE_AGENT_PASS": "p", "KORE_OPEN": "/f"]))
         #expect(!KoreReach.isDevRun([:]))
     }
 
-    /// A Kore install.sh started after an install or update carries its build settings: still the
-    /// owner's run, so its windows' tabs and groups are saved.
     @Test func theInstallersVariablesArentDevHooks() {
         let installed = [
             "KORE_BUILD_SHA": "6d23295", "KORE_SOURCE_COMMIT": "6d2329533cc085e7967971d45a323009b7c03b6c",

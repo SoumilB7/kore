@@ -3,10 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// Opening a long history, in-process: resuming a chat of many turns, then opening its heavy
-/// sub-agent (hundreds of tool calls with long outputs) in its own tab, and scrolling each to its
-/// top. Nothing is asserted; the times and the rows built go to `history.notes` in the run's
-/// folder, so a change and the main it starts from are measured by the same code.
 final class HistoryCost: Storyline {
     override class var tags: Set<Tag> { [.agents] }
 
@@ -15,13 +11,10 @@ final class HistoryCost: Storyline {
     static let turns = 300
     static let agentTools = 400
 
-    /// A tool's output: long enough to stand for a real one.
     static func output(_ i: Int) -> String {
         (0..<60).map { "line \($0) of output \(i): the command printed something worth a row of its own" }.joined(separator: "\n")
     }
 
-    /// The resumed session: turns of a message, a few commands and an answer; the last one
-    /// spawned the agent.
     static var history: [ChatEvent] {
         var events: [ChatEvent] = []
         for t in 0..<turns {
@@ -45,7 +38,6 @@ final class HistoryCost: Storyline {
         return events
     }
 
-    /// The agent's own history: its commands, with a line of text every twenty.
     static var agentHistory: [ChatEvent] {
         var events: [ChatEvent] = []
         for i in 0..<agentTools {
@@ -73,10 +65,8 @@ struct MeasureHistory: Step {
         func f(_ v: Double) -> String { String(format: "%.1f", v) }
         func rows(_ prefix: String) -> Int { StoryRegistry.ids.count { $0.hasPrefix(prefix) } }
 
-        // A resumed tab the CLI's list doesn't have is closed once the list is read: read it first.
         try await story.until("the folder's chats listed") { DevNavProbe.chatsListed(workspace) }
 
-        // Resume: the chat's rows on screen, settled.
         let resumed = await DevNavProbe.open(workspace, ready: { rows("transcript.answer[") > 0 }) {
             workspace.open(SessionSummary(id: HistoryCost.session, agent: .claude, title: "Long", updated: .now))
         }
@@ -90,7 +80,6 @@ struct MeasureHistory: Step {
         lines.append("resume scroll up: \(Int(up.px)) px, frames \(up.frames), over 33 ms \(up.over33), worst \(f(up.worst)) ms; "
             + "\(DevNavProbe.modelRows(chat).rows) row models, \(rows("transcript.")) transcript rows built")
 
-        // The agent's tab: its rows on screen, settled.
         let agentRows = "transcript.tool[\(HistoryCost.agent)-"
         let opened = await DevNavProbe.open(workspace, ready: { rows(agentRows) > 0 }) {
             DevNavProbe.openAgent(HistoryCost.agent, of: chat, in: workspace)
@@ -108,10 +97,6 @@ struct MeasureHistory: Step {
         try text.write(to: story.outputs.appendingPathComponent("history.notes"), atomically: true, encoding: .utf8)
     }
 
-    /// Scrolls to 1.3 screens below the top, then up half a screen, which pages earlier turns in
-    /// above (in an agent's tab, builds the rows above): a row on screen should move down by
-    /// exactly what was scrolled, whatever went in above it (the lazy stack's height is partly
-    /// estimated, so the row is what's measured). "off by" is what it missed by.
     @MainActor private func pageIn(_ workspace: Workspace, rows prefix: String) async -> String {
         guard let place = DevNavProbe.scrollPlace(workspace) else { return "no scroll view" }
         _ = await DevNavProbe.scrollUp(workspace, by: max(0, place.offset - 1.3 * place.visible))
@@ -127,10 +112,6 @@ struct MeasureHistory: Step {
     }
 }
 
-/// Opening a very long Claude chat through the real backend: its transcript (KORE_LONG_CHAT, a
-/// path; else a synthetic one of some 60 MB) is put in the run's Claude store and resumed, with
-/// a CLI that never starts, so only reading the history counts. The time to its rows on screen,
-/// settled, goes to `history.notes`.
 final class LongChatOpen: Storyline {
     override class var tags: Set<Tag> { [.resume, .claude] }
 
@@ -138,8 +119,6 @@ final class LongChatOpen: Storyline {
 
     override func steps() -> [any Step] { [OpenFolder(), MeasureLongOpen()] }
 
-    /// Turns of a prompt, a command with a long output and an answer, with lines no page reads
-    /// (request bodies) between them, and a compaction `tail` turns before the end.
     static func synthetic(turns: Int, tail: Int) -> Data {
         var out = Data()
         var parent: String?
@@ -200,7 +179,6 @@ struct MeasureLongOpen: Step {
             source = "synthetic"
         }
         let bytes = ClaudeHistory.size(of: URL(fileURLWithPath: ClaudeTraces.realPath(file.path)))
-        // The real backend, with a CLI that exits at once: the history is all that's read.
         let seams = StorylineSeams.backend
         let standIns = CLIExecutable.standIns.value
         StorylineSeams.backend = nil

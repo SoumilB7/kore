@@ -5,7 +5,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// An import's settings in the target CLI's terms, and the picker's footer words.
 @MainActor
 @Suite("Import mapping and words")
 struct ImportWordsTests {
@@ -22,12 +21,10 @@ struct ImportWordsTests {
     }
 
     @Test func modesFollowTheirRung() {
-        // Edit automatically has no Codex rung: Ask for approval.
         #expect(ImportMapping.settings(preview(format: "claude", mode: "acceptEdits"), into: .codex, model: nil)?.mode == "askForApproval")
         #expect(ImportMapping.settings(preview(format: "claude", mode: "auto"), into: .codex, model: nil)?.mode == "approveForMe")
         let plan = ImportMapping.settings(preview(format: "claude", mode: "plan"), into: .codex, model: nil)
         #expect(plan?.planMode == true)
-        // Full access both ways: each CLI's own.
         #expect(ImportMapping.settings(preview(format: "codex", mode: "fullAccess"), into: .claude, model: nil)?.mode == "bypassPermissions")
         #expect(ImportMapping.settings(preview(format: "claude", mode: "bypassPermissions"), into: .codex, model: nil)?.mode == "fullAccess")
         #expect(ImportMapping.settings(preview(format: "codex", mode: "plan"), into: .claude, model: nil)?.mode == "plan")

@@ -5,18 +5,12 @@ import KoreUI
 import src
 import KoreModel
 
-/// Tab groups as an Arsenal ability (the owner via Kore-main, 2026-11-24), through `kore mcp` as a
-/// chat's agent calls it: two chats opened silently into one group stay behind the caller's tab;
-/// kore_list_chats shows the group in the window's view; kore_arrange's show takes one out of the
-/// group and puts it in front; ungroup leaves the tabs where they are.
 final class ArsenalTabGroups: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
 
-    /// The new chats' short ids, as kore_new_chat answered them.
     final class Made: @unchecked Sendable { var ids: [String] = [] }
 
-    /// `kore mcp` under chat a, its lines made when the step runs (they name chats made before it).
     struct MCP: Step {
         let what: String
         let lines: @MainActor () -> [String]
@@ -57,7 +51,6 @@ final class ArsenalTabGroups: ChatStoryline {
             },
             SendTo("a", "hello"), TurnsDone("a", 1),
 
-            // Two silent chats into one group: the caller's tab stays in front.
             MCP(what: "two silent chats in group Workers", lines: {
                 [ArsenalReach.call(2, "kore_new_chat", #"{"silent":true,"group":"Workers"}"#), ArsenalReach.call(3, "kore_new_chat", #"{"silent":true,"group":"Workers"}"#)]
             }) { replies, _ in
@@ -72,14 +65,12 @@ final class ArsenalTabGroups: ChatStoryline {
             },
             Snapshot("silent-in-group"),
 
-            // Listed: the window's view has the group, by a.
             MCP(what: "kore_list_chats shows the group", lines: { [ArsenalReach.call(2, "kore_list_chats", "{}")] }) { replies, _ in
                 let windows = Self.data(replies[2])["windows"] as? [[String: Any]] ?? []
                 guard let here = windows.first(where: { $0["here"] as? Bool == true }), let group = (here["groups"] as? [[String: Any]])?.first else { return false }
                 return group["name"] as? String == "Workers" && group["tabs"] as? [String] == made.ids && (here["tabs"] as? [String])?.count == 3
             },
 
-            // Shown: out of the group, in front; the answer is the strip's order.
             MCP(what: "show the second one", lines: { [ArsenalReach.call(2, "kore_arrange", #"{"tabs":["\#(made.ids[1])"],"show":true}"#)] }) { replies, _ in
                 let said = ArsenalReach.text(replies[2])
                 return !said.error && said.text.contains("*\(made.ids[1])") && said.text.contains("[Workers: \(made.ids[0])]")
@@ -90,7 +81,6 @@ final class ArsenalTabGroups: ChatStoryline {
             },
             Snapshot("shown-out-of-group"),
 
-            // Ungrouped: the tabs stay where they are, the chip goes.
             MCP(what: "ungroup Workers", lines: { [ArsenalReach.call(2, "kore_arrange", #"{"group":"Workers","ungroup":true}"#)] }) { replies, _ in
                 let said = ArsenalReach.text(replies[2])
                 return !said.error && !said.text.contains("[")

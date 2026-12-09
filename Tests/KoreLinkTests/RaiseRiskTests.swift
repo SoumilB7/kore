@@ -4,7 +4,6 @@ import KoreTrust
 import Synchronization
 import Testing
 
-/// A clock tests turn by hand.
 final class TurnedClock: Sendable {
     private let time = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
     var now: Date { time.withLock { $0 } }
@@ -12,8 +11,6 @@ final class TurnedClock: Sendable {
     var function: @Sendable () -> Date { { self.now } }
 }
 
-/// Phase 18 step 5b, shared by Kore's link and kore-host: the raise verifier (`LinkRaiseGate`),
-/// its wire, a card's Allow as a plain tap, ask's limits (`LinkAsk`) and resume cursors.
 @Suite("raise and risk")
 struct RaiseRiskTests {
     let binding = Data(repeating: 7, count: 32)
@@ -33,7 +30,6 @@ struct RaiseRiskTests {
         let gate = LinkRaiseGate(binding: binding)
         let raise = try signed(gate, key: key)
         #expect(gate.verify(raise, raiseKey: key.publicKey) == .ok)
-        // Replayed: the nonce was spent.
         if case .refused(let code, _) = gate.verify(raise, raiseKey: key.publicKey) { #expect(code == .raiseMode) } else { Issue.record("replay passed") }
     }
 
@@ -54,7 +50,6 @@ struct RaiseRiskTests {
         var other = try signed(gate, key: key, modeId: "manual")
         other.modeId = "bypassPermissions"
         if case .ok = gate.verify(other, raiseKey: key.publicKey) { Issue.record("another mode passed") }
-        // Another session's binding: the same signature fails there.
         let elsewhere = LinkRaiseGate(binding: Data(repeating: 9, count: 32))
         let raise = try signed(gate, key: key)
         if case .ok = elsewhere.verify(raise, raiseKey: key.publicKey) { Issue.record("another session passed") }
@@ -74,19 +69,12 @@ struct RaiseRiskTests {
         #expect(LinkRaiseWire.arsenalPrefix + "own" == "arsenal.own" && LinkRaiseGate.arsenalTier("arsenal.drive") == "drive" && LinkRaiseGate.arsenalTier("auto") == nil)
     }
 
-    // MARK: Cards
-
-    /// Owner, 2026-11-20: a phone allows any card with a tap, a shell command, a write outside the
-    /// folder or network access too; only raises take the fingerprint.
     @Test func everyAllowFromAPhoneIsAPlainTap() throws {
         let facts = LinkPolicy.ChatFacts(level: .manual, modes: [:], cards: ["k": .init(kind: .permission, digest: "D")])
-        // What a phone may do (ask): checked at standard, as `LinkPeer.perform` checks it.
         #expect(LinkPolicy.check(.answer(chatId: "c", cardId: "k", action: .allow, digest: "D", answers: nil), facts, control: .standard) == .allow)
         #expect(LinkPolicy.check(.answer(chatId: "c", cardId: "k", action: .deny, digest: "D", answers: nil), facts, control: .standard) == .allow)
-        // Always allow stays Kore's own.
         #expect(LinkPolicy.check(.answer(chatId: "c", cardId: "k", action: .allowAlways, digest: "D", answers: nil), facts, control: .standard)
             == .deny(.alwaysAllow, "Always allow can only be set in Kore."))
-        // A plain answer is the link's own message, never a raise; an older phone's signature on it is ignored.
         let nonce = Data(repeating: 1, count: 32).base64EncodedString()
         for extra in ["", #","nonce":"\#(nonce)","sig":"AAEC""#] {
             let answer = Data(#"{"t":"cmd","id":"y","cmd":{"type":"chat.answer","chatId":"c","cardId":"k","action":"allow","digest":"D"\#(extra)}}"#.utf8)
@@ -95,20 +83,14 @@ struct RaiseRiskTests {
         }
     }
 
-    // MARK: Ask
-
     @Test func askArrangesButNeverSignsInOrRaisesArsenalUnsigned() {
         #expect(LinkAsk.allows(.chatRename) && LinkAsk.allows(.chatNew) && LinkAsk.allows(.windowOpen))
         for kind in [ControlKind.accountSignIn, .accountSubmit, .accountSwitch, .accountRemove, .accountSignOut, .fsWrite, .folderAdd, .syncApply] {
             #expect(!LinkAsk.allows(kind), "\(kind)")
             #expect(LinkAsk.check(kind, ControlArgs(), nil, arsenal: nil) == .deny(.deniedControl, "A phone can't do that; do it in Kore."))
         }
-        // A phone asks the Mac to copy (cap "copyVia", owner 2026-11-24); the moves and copies themselves,
-        // and a cut, stay full grants'.
         #expect(LinkAsk.allows(.chatCopyVia))
         for kind in [ControlKind.chatCopy, .chatAdoptCopy, .chatRelease, .chatAdopt, .chatMirror] { #expect(!LinkAsk.allows(kind), "\(kind)") }
-        // What the Mac takes of one: one chat or past session from a window, to a window, a CLI Kore
-        // runs, a one-line title; a box's end by its device id.
         let box = UUID().uuidString
         func ask(_ from: CopyAsk.End, _ to: CopyAsk.End = .init(windowId: "w_1"), provider: String = "claude", title: String = "Repos", id: String = "ask-1") -> LinkPolicy.Verdict {
             var args = ControlArgs()
@@ -126,7 +108,6 @@ struct RaiseRiskTests {
         #expect(ask(.init(windowId: "../w", chatId: "c1")) == .deny(.invalid, "Name the windows and devices."))
         #expect(ask(.init(windowId: "w_1", chatId: "c1"), provider: "bash") == .deny(.invalid, "That isn't a CLI Kore runs."))
         #expect(ask(.init(windowId: "w_1", chatId: "c1"), title: "a\nb") == .deny(.invalid, "A title is one line, up to 200 characters."))
-        // A box doesn't take it: the Mac runs copies.
         var boxArgs = ControlArgs()
         boxArgs.copy = CopyAsk(id: "ask-1", from: .init(windowId: "w_1", chatId: "c1"), to: .init(windowId: "w_2"), provider: "claude", title: "Repos")
         #expect(LinkPolicy.checkBox(.chatCopyVia, boxArgs, nil, control: .full) == .deny(.invalid, LinkPolicy.notTaken))
@@ -136,8 +117,6 @@ struct RaiseRiskTests {
         #expect(LinkAsk.check(.chatSetArsenal, ControlArgs(chatId: "c", tier: "own"), facts, arsenal: "watch") == .deny(.raiseMode, "Raising Arsenal takes your fingerprint."))
         #expect(LinkAsk.check(.chatSetArsenal, ControlArgs(chatId: "c", tier: "off"), facts, arsenal: "own") == .allow)
     }
-
-    // MARK: Resume
 
     @Test func resumeCursorsReadBothWays() throws {
         let cursors = LinkResume.cursors(aid: 12, rev: 5)

@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
-/** The phone's tailnet name: one per install, so Tailscale never has to add "-1" (T-A8, the node pile-up). */
 class HostnameTest {
     @Test fun modelAndFourHexOfTheInstall() {
         assertEquals("kore-cph2381-7f3a", Mesh.hostnameFor("CPH2381", "7F3A91C2-0000-4000-8000-000000000000"))

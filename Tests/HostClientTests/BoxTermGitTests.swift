@@ -6,12 +6,9 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// A box window's terminal and git through a kore-host in this process, over the link as the
-/// window uses it: `BoxPty` and `BoxGitStatus`.
 @Suite("box terminals and git", .serialized)
 @MainActor
 struct BoxTermGitTests {
-    /// The rig's connection, its transports kept so a test can drop the link.
     @MainActor private final class Link {
         let connection: HostConnection
 
@@ -65,7 +62,6 @@ struct BoxTermGitTests {
         pty.opened = { shell = $0 }
         var text: String { String(decoding: screen, as: UTF8.self) }
         pty.resize(cols: 100, rows: 30)
-        // Typed before the shell is there: it goes once it is.
         pty.input(Data("echo h''i\r".utf8))
         pty.open()
         #expect(await until { text.contains("hi\r\n") })
@@ -76,7 +72,6 @@ struct BoxTermGitTests {
         pty.input(Data("stty size\r".utf8))
         #expect(await until { text.contains("20 90") })
 
-        // The link drops; the shell writes meanwhile; back, it shows that once, with no reset.
         pty.input(Data("sleep 0.3; echo la''ter\r".utf8))
         #expect(await until { text.contains("sleep 0.3") })
         link.transports.last?.close()
@@ -130,7 +125,6 @@ struct BoxTermGitTests {
         #expect(status.state(of: folder.path + "/new") == .untracked)
         let runs = rig.host.git.runs
 
-        // A change the box hears of comes as what changed; the rest of the map stays as it was.
         let before = status.status
         try Data("one\ntwo\n".utf8).write(to: folder.appendingPathComponent("a.txt"))
         rig.host.git.touched(folder.path + "/a.txt")
@@ -140,16 +134,13 @@ struct BoxTermGitTests {
         #expect(moved.last == [folder.path + "/a.txt"])
         #expect(rig.host.git.runs == runs + 1)
 
-        // The editor's bars: HEAD's text from the box, the diff here.
         try Data("one\nTWO\n".utf8).write(to: folder.appendingPathComponent("a.txt"))
         let bars = await status.lineChanges(of: folder.path + "/a.txt", text: "one\nTWO\n")
         #expect(bars.marks == [1: .modified])
-        // Kept: asked again, the box isn't.
         #expect(await status.base(of: folder.path + "/a.txt") == "one\ntwo\n")
         guard case .success(let changes) = await status.diff() else { Issue.record("no diff"); return }
         #expect(changes.map(\.path) == [folder.path + "/a.txt"])
 
-        // Hidden: the box stops watching.
         status.visible = false
         #expect(await until { !rig.host.git.watching(folder.path) })
         link.connection.release()

@@ -1,12 +1,7 @@
 import Foundation
 import KoreCore
 
-/// Approve for me's reviewer (Codex's auto-review) refused a call (the owner via Kore-main,
-/// 2026-11-19; z-docs/design/cli-wiring.md, "Auto asks"): `item/autoApprovalReview/completed`
-/// with `denied` or `timedOut`. Kore shows it as a card. Run once is Codex's own
-/// `thread/approveGuardianDeniedAction`: one retry of that action, which the model sees, and which
-/// still goes through the reviewer; a critical-risk denial is never overridden, so its card only
-/// says so. Nothing is written to Codex's settings.
+// approveGuardianDeniedAction retries once, still via the reviewer; critical-risk denials cannot be overridden.
 @MainActor
 package final class CodexAutoStops {
     nonisolated package static let idPrefix = "codexstop-"
@@ -16,9 +11,7 @@ package final class CodexAutoStops {
         package let id: String
         package let title: String
         package let command: String
-        /// The review as `thread/approveGuardianDeniedAction` takes it back.
         package let event: JSONValue
-        /// Why Run once can't: a critical-risk denial.
         package let refusal: String?
     }
 
@@ -26,7 +19,6 @@ package final class CodexAutoStops {
 
     package init() {}
 
-    /// A finished review: its card when it refused the call.
     package func reviewed(_ params: JSONValue) -> Card? {
         let review = params["review"] ?? .null
         guard let status = review["status"]?.string, ["denied", "timedOut"].contains(status), let reviewId = params["reviewId"]?.string,
@@ -42,10 +34,8 @@ package final class CodexAutoStops {
         return card
     }
 
-    /// The card answered (or gone): it's taken.
     package func take(_ id: String) -> Card? { cards.removeValue(forKey: id) }
 
-    /// The message that asks the agent to run it again, when the chat is idle by then.
     nonisolated package static func retry(_ command: String) -> String { "Run once: `\(oneLine(command, max: 200))`" }
 
     package func exited() -> [String] {
@@ -53,7 +43,6 @@ package final class CodexAutoStops {
         return cards.keys.sorted()
     }
 
-    /// The action's command as the person reads it: `/bin/zsh -lc '<command>'` unwrapped.
     nonisolated static func shown(_ action: JSONValue) -> String {
         if let command = action["command"]?.string {
             for shell in ["/bin/zsh -lc '", "/bin/zsh -c '", "/bin/bash -lc '", "/bin/bash -c '", "bash -lc '", "zsh -lc '"]
@@ -68,8 +57,7 @@ package final class CodexAutoStops {
         return action["type"]?.string ?? "an action"
     }
 
-    /// `item/autoApprovalReview/completed`'s params as the internal `GuardianAssessmentEvent`
-    /// (codex-cli 0.170.0 checks its variant names: `unified_exec`, not `unifiedExec`).
+    // codex-cli checks GuardianAssessmentEvent variant names in snake_case: unified_exec, not unifiedExec.
     nonisolated static func event(_ params: JSONValue) -> JSONValue {
         let review = params["review"] ?? .null
         var event: [String: JSONValue] = [
@@ -85,7 +73,6 @@ package final class CodexAutoStops {
         return .object(event)
     }
 
-    /// An object's keys and its `type`, `source` and `status` values in snake_case.
     nonisolated static func snaked(_ value: JSONValue) -> JSONValue {
         switch value {
         case .object(let fields):

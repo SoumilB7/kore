@@ -8,29 +8,14 @@ import Glibc
 import Musl
 #endif
 
-/// A pipe's own session (phase 18 §1 "Bulk"): a KoreNet session for the service "pipe", its
-/// identity proven as any session's, then the ticket the link's `pipe.open` gave, on stream 1:
-///
-///     client → {"t":"ticket","ticket":<base64>}
-///     server → {"t":"ready"}            (or `bye` with why it won't)
-///     client → {"t":"go"}               (once the bytes have their process: `kore pipe`)
-///
-/// then rsync's bytes both ways on stream 2, the stream queue, under the peer's credit: each
-/// message a kind byte, then its bytes (`data`), or `eof` (that side's input ended), or `exit`
-/// with the far end's status (after its `eof`). The link's own session is another connection,
-/// so nothing a pipe carries waits ahead of a command.
 package enum PipeWire {
     package static let control: UInt32 = 1
     package static let data: UInt32 = 2
-    /// The most a data message holds (one frame with its kind byte).
     package static let chunk = NetFrame.maxPayload - 1
 
     package enum Reason {
-        /// No live ticket for this device by that value (spent, expired, or never given).
         package static let ticket = "ticket"
-        /// The far end couldn't start its rsync.
         package static let spawn = "spawn"
-        /// Revoked or stopped on the far end mid-copy.
         package static let stopped = "stopped"
         package static let done = "done"
     }
@@ -65,8 +50,6 @@ package enum PipeWire {
         }
     }
 
-    /// Stream 1's few words: `ticket` (and, box to box, the sender's remote command, checked by
-    /// the receiver then), `ready`, `go`.
     package struct Control: Codable, Equatable, Sendable {
         package var t: String
         package var ticket: String?
@@ -86,31 +69,17 @@ package enum PipeWire {
     }
 }
 
-/// Moves a pipe's bytes between an established pipe session and two local descriptors until the
-/// copy ends, on the calling thread (it blocks; one thread per pipe). `input` is read and sent;
-/// what comes is written to `output`. A full `output` stops reads off the socket, so the peer's
-/// credit runs out rather than this side's memory; a full session stops reads of `input`.
-///
-/// The client (`kore pipe`, rsync's remote shell) ends with the far end's exit status once all of
-/// its output is written. The server (kore-host's rsync) sends its process's status once that
-/// process's output has ended and it has exited (`exited`), then ends.
 package final class PipeSplice: @unchecked Sendable {
     package enum Outcome: Equatable {
-        /// The far end's rsync exited with this (client), or this side's did (server).
         case exited(Int32)
-        /// The session ended first: the peer's `bye`, or the connection went.
         case broken(String)
-        /// `stop` was called (a revoke, a quit).
         case stopped(String)
     }
 
-    /// The session's unsent bytes past which `input` isn't read.
     static let sendHigh = 1 << 20
-    /// `output`'s unwritten bytes past which the socket isn't read.
     static let receiveHigh = 1 << 20
 
-    /// A peer silent this long is asked (`ping`), and one silent for `gone` has gone: a box that
-    /// vanished leaves no hang-up, and an rsync waits on its remote shell for good.
+    // A vanished box sends no hang-up and rsync waits on its remote shell forever; time out on silence.
     package struct Silence: Sendable {
         package var ask: TimeInterval
         package var gone: TimeInterval
@@ -131,16 +100,12 @@ package final class PipeSplice: @unchecked Sendable {
 
     private var first: [NetMessage]
     private var pending = Data()
-    /// Times round the loop (tests: a loop that only waits turns rarely).
     package private(set) var turns = 0
     private var peerEOF = false
     private var inputEOF = false
     private var farStatus: Int32?
     private var sentStatus: Int32?
 
-    /// `exited` (server): the local process's status once it has ended, else nil; asked after
-    /// `input` ends, and on each `poke`.
-    /// `first`: messages that came before the splice began (with the server's `go`).
     package init(session: NetSession, input: Int32?, output: Int32?, server: Bool, first: [NetMessage] = [], silence: Silence = Silence(), exited: (() -> Int32?)? = nil) {
         self.silence = silence
         self.session = session
@@ -161,13 +126,11 @@ package final class PipeSplice: @unchecked Sendable {
         for fd in [wake.read, wake.write] where fd >= 0 { _ = close(fd) }
     }
 
-    /// Ends the copy from any thread: the session says `bye reason`.
     package func stop(_ reason: String) {
         stopReason.set(reason)
         poke()
     }
 
-    /// Wakes the loop (any thread): a process ended, or `stop`.
     package func poke() {
         var byte: UInt8 = 1
         _ = write(wake.write, &byte, 1)
@@ -199,7 +162,6 @@ package final class PipeSplice: @unchecked Sendable {
             }
             if let outcome = settle() { return outcome }
             let now = Date()
-            // Not reading (this side's own output is full) says nothing about the peer.
             if session.heard != lastHeard.bytes || pending.count >= Self.receiveHigh {
                 lastHeard = (session.heard, now)
                 asked = now
@@ -216,7 +178,6 @@ package final class PipeSplice: @unchecked Sendable {
             var sockEvents: Int16 = 0
             if readSocket { sockEvents |= Int16(POLLIN) }
             if session.canWrite { sockEvents |= Int16(POLLOUT) }
-            // Left out while nothing is wanted of it: a hung-up socket would wake poll at once.
             fds.append(pollfd(fd: sockEvents == 0 ? -1 : sock, events: sockEvents, revents: 0))
             fds.append(pollfd(fd: wake.read, events: Int16(POLLIN), revents: 0))
             let inputIndex: Int? = {
@@ -229,8 +190,6 @@ package final class PipeSplice: @unchecked Sendable {
                 fds.append(pollfd(fd: output, events: Int16(POLLOUT), revents: 0))
                 return fds.count - 1
             }()
-            // The server looks for its process's end now and then too (a process that closed
-            // its output and lingers); else only the peer's silence is on a clock.
             let n = poll(&fds, nfds_t(fds.count), server && inputEOF ? 200 : Int32(min(silence.ask, 20) * 1000))
             if n < 0 {
                 if errno == EINTR { continue }
@@ -252,10 +211,8 @@ package final class PipeSplice: @unchecked Sendable {
         }
     }
 
-    /// What the loop has come to, if it's over.
     private func settle() -> Outcome? {
         if case .closed(let why) = session.state {
-            // The far end said its status and closed: what's written is all there was.
             if !server, let farStatus, pending.isEmpty { return .exited(farStatus) }
             if !server, let farStatus {
                 writeOutput(blocking: true)
@@ -333,7 +290,6 @@ package final class PipeSplice: @unchecked Sendable {
                 _ = poll(&fd, 1, 1000)
                 continue
             }
-            // Whoever reads it has gone: what's left goes nowhere.
             pending = Data()
             _ = close(output)
             self.output = nil
@@ -346,7 +302,6 @@ package final class PipeSplice: @unchecked Sendable {
     }
 }
 
-/// A reason set once, read from the loop.
 private final class StopFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var reason: String?
@@ -356,11 +311,8 @@ private final class StopFlag: @unchecked Sendable {
     func set(_ why: String) { lock.withLock { if reason == nil { reason = why } } }
 }
 
-/// The words before a pipe's bytes, driven to their end on the calling thread (blocking, within a
-/// time limit): the client's handshake, ticket and `ready`; the server's ticket, then `go`.
 package enum PipeHandshake {
     package enum Failure: Error, Equatable, CustomStringConvertible {
-        /// The session ended: the peer's `bye` reason, or how it went.
         case closed(String)
         case timedOut
         case protocolError
@@ -374,8 +326,6 @@ package enum PipeHandshake {
         }
     }
 
-    /// Client: `session` (a fresh client session for "pipe", its challenge to come) through its
-    /// welcome, then the ticket, until the server's `ready`.
     package static func open(_ session: NetSession, ticket: Data, argv: [String]? = nil, within seconds: TimeInterval) throws(Failure) {
         let end = Date().addingTimeInterval(seconds)
         var sent = false
@@ -396,8 +346,6 @@ package enum PipeHandshake {
         }
     }
 
-    /// Server: the client's ticket (and its remote command, box to box), once its session is
-    /// established; nothing else may come first.
     package static func ticket(_ session: NetSession, within seconds: TimeInterval) throws(Failure) -> PipeWire.Control {
         let end = Date().addingTimeInterval(seconds)
         while true {
@@ -410,8 +358,6 @@ package enum PipeHandshake {
         }
     }
 
-    /// Server: says `ready`, then waits for the client's `go`; data that came with it is
-    /// returned, for the splice to start with.
     package static func ready(_ session: NetSession, within seconds: TimeInterval) throws(Failure) -> [NetMessage] {
         do {
             try session.send(PipeWire.Control("ready").encoded, queue: .interactive, stream: PipeWire.control)
@@ -430,7 +376,6 @@ package enum PipeHandshake {
         }
     }
 
-    /// Client, after a hand-over (`kore pipe`): `go`.
     package static func go(_ session: NetSession) throws(Failure) {
         do {
             try session.send(PipeWire.Control("go").encoded, queue: .interactive, stream: PipeWire.control)
@@ -440,7 +385,6 @@ package enum PipeHandshake {
         _ = session.pump(reading: false)
     }
 
-    /// One wait for the socket and one pump.
     private static func step(_ session: NetSession, until end: Date) throws(Failure) -> [NetMessage] {
         if case .closed(let why) = session.state { throw .closed(why.hasPrefix("bye ") ? String(why.dropFirst(4)) : why) }
         let left = end.timeIntervalSinceNow

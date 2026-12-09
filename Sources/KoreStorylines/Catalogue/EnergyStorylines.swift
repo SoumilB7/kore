@@ -3,21 +3,10 @@ import Darwin
 import KoreUI
 import src
 
-// The energy bench (scripts/bench-energy.sh): what Kore's own process and its helpers spend in
-// each normal state, with the scripted CLI (in-process, so no CLI process is running). Each
-// `Energy…` storyline sets one state up, lets it settle, then reads the process's rusage over
-// `KORE_ENERGY_SECONDS` (60 by default) with the waits' 50 ms poll off. One JSON line per
-// reading goes to `<out>/energy.jsonl`; nothing is asserted except by `EnergyIdleBudget`.
-
 extension Tag {
-    /// The energy bench: long, measured, never part of the gate.
     package static let energy: Tag = "energy"
 }
 
-// MARK: Reading
-
-/// The process's counters at one instant: CPU time, wakeups, energy, GPU time and memory, plus
-/// the CPU and wakeups of its live child processes (Kore's helpers: git, shells, the tailnet).
 struct EnergyReading {
     var at: UInt64 = 0
     var cpuNs: UInt64 = 0
@@ -28,7 +17,6 @@ struct EnergyReading {
     var gpuNs: UInt64 = 0
     var footprint: UInt64 = 0
     var instructions: UInt64 = 0
-    /// Reaped children (`ri_child_*`), and the live ones by pid.
     var reapedCpuNs: UInt64 = 0
     var reapedWakeups: UInt64 = 0
     var children: [pid_t: (cpuNs: UInt64, wakeups: UInt64)] = [:]
@@ -39,7 +27,7 @@ struct EnergyReading {
         return (UInt64(info.numer), UInt64(info.denom))
     }()
 
-    /// `ri_*_time` are Mach absolute time units (24 MHz ticks on Apple silicon), not ns.
+    // rusage ri_*_time values are Mach absolute time ticks (24 MHz on Apple silicon), not nanoseconds.
     static func ns(_ ticks: UInt64) -> UInt64 { ticks * timebase.numer / timebase.denom }
 
     static func rusage(_ pid: pid_t) -> rusage_info_v6? {
@@ -84,7 +72,6 @@ struct EnergyReading {
     }
 }
 
-/// One measured interval: the difference of two readings, per second.
 struct EnergyResult {
     let scenario: String
     let seconds: Double
@@ -146,7 +133,6 @@ struct EnergyResult {
     }
 }
 
-/// Whether a reading here means anything: on AC power, with the Mac not busy.
 enum EnergyConditions {
     static var onAC: Bool {
         let pipe = Pipe()
@@ -165,7 +151,6 @@ enum EnergyConditions {
         return getloadavg(&loads, 3) == 3 ? loads[0] : 99
     }
 
-    /// The reason a budget can't be judged now, or nil.
     static func unfit(maxLoad: Double = 3) -> String? {
         if ProcessInfo.processInfo.environment["KORE_ENERGY_FORCE"] == "1" { return nil }
         if !onAC { return "not on AC power" }
@@ -174,20 +159,15 @@ enum EnergyConditions {
     }
 }
 
-// MARK: The window
-
-/// Where the folder window is while it's measured. Storyline windows live off every screen,
-/// where AppKit and Core Animation treat them as occluded (animations and spinners pause), so a
-/// "front" reading puts the window on the main screen: on top, fully transparent and letting
-/// every click through, so nobody at the Mac sees or hits it. Kore isn't activated.
+// AppKit and Core Animation treat off-screen windows as occluded and pause animations and spinners.
 @MainActor
 enum EnergyWindow {
     private static var behaviour: [ObjectIdentifier: NSWindow.CollectionBehavior] = [:]
 
     static func front(_ window: NSWindow) async {
-        window.alphaValue = 1.0 / 255  // the least that still counts as visible: at 0 AppKit reports it occluded
+        // At alphaValue 0 AppKit reports the window occluded; 1/255 is the least that still counts as visible.
+        window.alphaValue = 1.0 / 255
         window.ignoresMouseEvents = true
-        // Over a full-screen app's Space too (a desktop window there isn't composited at all).
         behaviour[ObjectIdentifier(window)] = window.collectionBehavior
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.level = .floating
@@ -196,8 +176,6 @@ enum EnergyWindow {
             let visible = screen.visibleFrame
             window.setFrameOrigin(NSPoint(x: visible.minX + 40, y: visible.minY + 40))
         }
-        // Ordered in again on screen to join the active Space (the bench runs the app as an
-        // accessory, `KORE_ENERGY_FRONT`: a regular app never made active gets no Space).
         for _ in 0..<10 {
             window.orderOut(nil)
             try? await Task.sleep(for: .milliseconds(300))
@@ -219,16 +197,11 @@ enum EnergyWindow {
     static func visible(_ window: NSWindow?) -> Bool { window?.occlusionState.contains(.visible) == true }
 }
 
-// MARK: Steps
-
-/// Settles, then reads the process over `seconds` while `during` runs (nothing: idle). The
-/// waits' poll is off while it reads. Appends a line to `<out>/energy.jsonl` and prints it.
 struct MeasureEnergy: Step {
     let scenario: String
     var seconds: Double = EnergyBench.seconds
     var settle: Double = EnergyBench.settle
     var front = true
-    /// Work done during the reading (a scroll, a tab burst); its numbers go in the line.
     var during: (@MainActor (StoryContext, Double) async -> [String: Any])?
 
     var label: String { "Measure \(scenario) for \(Int(seconds)) s" }
@@ -280,8 +253,6 @@ struct MeasureEnergy: Step {
     }
 }
 
-/// `sample <pid>` for ten seconds a third of the way into a reading (`KORE_ENERGY_SAMPLE=1`):
-/// the stacks behind a cost. Sampling costs the process CPU, so a sampled reading is marked.
 final class EnergySampler: @unchecked Sendable {
     private let task = Process()
 
@@ -299,7 +270,6 @@ final class EnergySampler: @unchecked Sendable {
     }
 }
 
-/// Fails the run as skipped when a budget can't be judged (battery, a busy Mac).
 struct EnergyPreflight: Step {
     var label: String { "Check the Mac is on AC and quiet" }
     func run(_ story: StoryContext) async throws {
@@ -316,7 +286,6 @@ enum EnergyBench {
     nonisolated static var run: String { environment["KORE_ENERGY_RUN"] ?? "" }
     @MainActor static var last: EnergyResult?
 
-    /// Budgets for an idle window (scenarios 1–2): CPU % of one core, and wakeups a second.
     nonisolated static let idleCPU = 0.2
     nonisolated static let idleWakeups = 2.0
 
@@ -332,9 +301,6 @@ enum EnergyBench {
         }
     }
 
-    // MARK: Scripts
-
-    /// A chat's earlier conversation: `turns` turns of a message and a markdown answer.
     static func history(_ chat: Int, turns: Int) -> [ChatEvent] {
         (0..<turns).flatMap { n -> [ChatEvent] in
             let turn = "e\(chat)-t\(n)"
@@ -347,7 +313,6 @@ enum EnergyBench {
         }
     }
 
-    /// A long answer: headings, paragraphs, lists, code and tables, about `characters` long.
     static func longAnswer(_ chat: Int, characters: Int) -> String {
         var parts: [String] = []
         var length = 0
@@ -361,22 +326,17 @@ enum EnergyBench {
         return parts.joined(separator: "\n\n")
     }
 
-    /// A chat resumed with `turns` of history; the first send is answered by `turn`.
     static func script(_ chat: Int, turns: Int = 20, turn: [Beat]) -> CLIScript {
         CLIScript(start: [.controls(), .event(.replayed(history(chat, turns: turns)))], turns: [turn])
     }
 
-    /// Text arrives at about a model's pace: 30 deltas a second of 10 characters (≈ 75 tokens/s).
     static let deltaRate = 30.0
     static let deltaChars = 10
 
-    /// A streamed answer that outlasts any reading (≈ 3 minutes at `deltaRate`).
     static func streamed(_ chat: Int) -> [Beat] {
         [.startTurn, .stream(.answer, longAnswer(chat, characters: Int(deltaRate) * deltaChars * 200), chunk: deltaChars), .finishTurn(.completed)]
     }
 
-    /// Opens the folder and `count` chats, each with history and its first turn answered (or
-    /// `turn(n)` sent and left going); the `show`th tab is the one shown.
     static func chats(_ count: Int, turns: Int = 20, show: Int? = nil, rate: Double? = deltaRate,
                       turn: @escaping (Int) -> [Beat] = { _ in CLIScript.reply("Done.") }, finished: @escaping (Int) -> Bool = { _ in true }) -> [any Step] {
         var steps: [any Step] = [OpenFolder(), Do("stream at a model's pace") { _ in ScriptedWorld.shared.rate = rate }]
@@ -392,21 +352,16 @@ enum EnergyBench {
     }
 }
 
-// MARK: Scenarios
-
-/// 1. One window, three chats with history, all idle, the window in front.
 final class EnergyIdleFront: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] { EnergyBench.chats(3) + [WaitIdle(), MeasureEnergy(scenario: "idle-front")] }
 }
 
-/// 2. The same, the window covered (off screen: occluded, as behind another app's window).
 final class EnergyIdleHidden: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] { EnergyBench.chats(3) + [WaitIdle(), MeasureEnergy(scenario: "idle-hidden", front: false)] }
 }
 
-/// 3. One chat streams a long markdown answer at a model's pace, shown; two others idle.
 final class EnergyStreamOne: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] {
@@ -415,7 +370,6 @@ final class EnergyStreamOne: Storyline {
     }
 }
 
-/// 4. Three chats stream at once; the last is shown.
 final class EnergyStreamThree: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] {
@@ -423,7 +377,6 @@ final class EnergyStreamThree: Storyline {
     }
 }
 
-/// 5. A long transcript (1,500 turns: 6,000 entries) idle, then scrolled up through it.
 final class EnergyLongTranscript: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] {
@@ -445,8 +398,6 @@ final class EnergyLongTranscript: Storyline {
     }
 }
 
-/// 6. A command left running in the background (">_" on its tab), and a turn working on a tool
-/// (the live working line and spinners), shown; then the same with the window covered.
 final class EnergyWorking: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     static let server = ActiveCommand(
@@ -470,7 +421,6 @@ final class EnergyWorking: Storyline {
     }
 }
 
-/// 7. A burst of tab switches (four a second through three chats), then the quiet after it.
 final class EnergyTabBurst: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] {
@@ -492,8 +442,6 @@ final class EnergyTabBurst: Storyline {
     }
 }
 
-/// 8. The ambient parts: a git repo folder (its status watcher), the Devices icon with KoreNet
-/// off then on (scripted), and the usage the CLI reports.
 final class EnergyAmbient: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] {
@@ -522,9 +470,6 @@ final class EnergyAmbient: Storyline {
     }
 }
 
-/// The idle budget, as a check: three idle chats in front cost at most `idleCPU` % of a core
-/// and `idleWakeups` wakeups a second. Skipped on battery or a busy Mac; a reading over budget
-/// is taken again once, so one noisy interval doesn't fail it.
 final class EnergyIdleBudget: Storyline {
     override class var tags: Set<Tag> { [.energy] }
     override func steps() -> [any Step] {

@@ -5,8 +5,6 @@ import Testing
 
 @Suite("account switch waits for the old process")
 struct AccountProcessStopTests {
-    /// Replies to initialize, then ignores EOF and SIGTERM. Only the transport's bounded
-    /// force kill can end it; no installed CLI, credentials or model is involved.
     @Test(arguments: ["claude", "codex"])
     func aDeafOldCLIActuallyEndsBeforeTheWaitSucceeds(_ provider: String) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("account-stop-\(UUID())")
@@ -90,9 +88,6 @@ struct AccountProcessStopTests {
     }
 
 
-    /// A chat's tab closing (or its CLI starting again) ends what the CLI started in a group of
-    /// its own too, as quitting does: a background shell that shrugs off SIGTERM doesn't
-    /// outlive it under launchd. Nothing else is touched.
     @Test func closingEndsADetachedJobItsCLILeft() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("close-tree-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -155,8 +150,6 @@ struct AccountProcessStopTests {
                 _ = try await CodexAppServer.start(cwd: folder, executable: fake, environment: ["START_PID": marker.path])
             }
         }
-        // Until the child has written its pid (a busy Mac can take seconds to start Python): the
-        // bound only ends a run that never starts.
         let deadline = ContinuousClock.now + .seconds(30)
         func written() -> Int32? { (try? String(contentsOf: marker, encoding: .utf8)).flatMap { Int32($0) } }
         while written() == nil, ContinuousClock.now < deadline {

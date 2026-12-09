@@ -1,17 +1,3 @@
-// korenet-e2e: the Mac end of `scripts/tests/korenet-e2e.sh`. Drives KoreNet's own code
-// (`TailnetLocal` over this Mac's installed Tailscale, `NetSession`, KoreTrust's identity proofs)
-// against an isolated kore-host on a box: enroll over SSH (`attach --proto 2`), dial over the
-// tailnet, WhoIs and both identity proofs, ping/pong, `fs.list`, a resume after a dropped TCP
-// connection, `chat.call` dedupe, and the box daemon idle. The identity is made for the run in a
-// temp folder: no secrets file of Kore's, no defaults domain. Prints a line per check; exits 1 on any ✘.
-//
-// `--embedded <kore-tailnet>`: this Mac's tailnet is Kore's own (the `kore-tailnet` helper, an
-// ephemeral node named for the run, its state in the temp folder under a random key), as when
-// installed Tailscale is gone. The one manual step is its browser sign-in: the page is printed.
-// When installed Tailscale also runs here, the box first meets this Mac on it, so the embedded
-// dial is a real node-key rotation. Then the Mac's own listener on the embedded node takes a
-// connection from the box. The node is signed out (and so deleted) at the end, pass, fail or ^C.
-// `--ssh-host <ip>` reaches the box at that address (its LAN one) without touching ~/.ssh/config.
 #if os(macOS)
 import CryptoKit
 import Darwin
@@ -54,8 +40,6 @@ let folder = need("folder")
 let daemonPid = need("pid")
 let idle = Double(options["idle"] ?? "30") ?? 30
 let embeddedHelper = options["embedded"]
-/// ssh's own options for the box: its LAN address when given (`-o HostName`), the alias's
-/// known-hosts entry kept (`HostKeyAlias`).
 let sshOptions: [String] = (options["ssh-config"].map { ["-F", $0] } ?? []) + ["-o", "BatchMode=yes"] + (options["ssh-host"].map { ["-o", "HostName=\($0)", "-o", "HostKeyAlias=\(alias)"] } ?? [])
 let boxState = options["state"]
 let signInWait = Double(options["sign-in-wait"] ?? "600") ?? 600
@@ -65,8 +49,6 @@ else {
     FileHandle.standardError.write(Data("korenet-e2e: a bad --port, --box-device or --box-key\n".utf8))
     exit(2)
 }
-
-// MARK: Checks and numbers
 
 var fails = 0
 var numbers: [(String, String)] = []
@@ -81,7 +63,6 @@ var numbers: [(String, String)] = []
     }
 }
 
-/// Stops the run: what follows needs this.
 @MainActor func stop(_ name: String, _ detail: String) -> Never {
     check(name, false, detail)
     finish()
@@ -97,11 +78,8 @@ func now() -> Double { Date().timeIntervalSinceReferenceDate }
 
 let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("korenet-e2e-\(getpid())", isDirectory: true)
 
-/// Kore's own tailnet for the run (embedded mode): signed out and stopped at every end.
 nonisolated(unsafe) var ownTailnet: NetSidecar?
 
-/// The run's node leaves the tailnet: signed out (an ephemeral node is deleted at once), then the
-/// helper stops. Safe to call twice.
 func leaveTailnet() {
     guard let own = ownTailnet else { return }
     ownTailnet = nil
@@ -118,14 +96,9 @@ func leaveTailnet() {
     exit(fails == 0 ? 0 : 1)
 }
 
-// MARK: A session, driven in place
-
-/// One `NetSession` pumped on this thread with `poll`: the link's messages (stream 1) kept as
-/// JSON objects, in order.
 final class Driver {
     let session: NetSession
     var inbox: [[String: Any]] = []
-    /// Messages that came while `counting` (the idle check).
     var heard = 0
 
     init(fd: Int32, setup: NetSession.Client) {
@@ -142,7 +115,6 @@ final class Driver {
         return nil
     }
 
-    /// Pumps until `done` holds, the session closes, or `timeout` passes; whether `done` held.
     @discardableResult
     func pump(_ timeout: Double, until done: () -> Bool) -> Bool {
         let deadline = now() + timeout
@@ -170,7 +142,6 @@ final class Driver {
 
     func send(_ data: Data) throws { try session.send(data, queue: .interactive, stream: 1) }
 
-    /// The first message `match` takes, removed from the inbox, waiting up to `timeout`.
     func next(_ timeout: Double, _ match: ([String: Any]) -> Bool) -> [String: Any]? {
         var found: [String: Any]?
         pump(timeout) {
@@ -184,14 +155,12 @@ final class Driver {
 
     func result(_ id: String, _ timeout: Double = 5) -> [String: Any]? { next(timeout) { $0["t"] as? String == "result" && $0["id"] as? String == id } }
 
-    /// Every result for `id` already in the inbox, removed.
     func results(_ id: String) -> [[String: Any]] {
         let found = inbox.filter { $0["t"] as? String == "result" && $0["id"] as? String == id }
         inbox.removeAll { $0["t"] as? String == "result" && $0["id"] as? String == id }
         return found
     }
 
-    /// Ping round trips (the session's own `ping`/`pong`), each in seconds.
     func pings(_ count: Int) -> [Double] {
         var times: [Double] = []
         for _ in 0..<count {
@@ -209,7 +178,6 @@ func percentile(_ values: [Double], _ p: Double) -> Double {
     return sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * p).rounded()))]
 }
 
-/// `ssh -o BatchMode=yes <alias> <command>`: its output and status.
 @MainActor func ssh(_ command: String) -> (out: String, status: Int32) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
@@ -223,8 +191,6 @@ func percentile(_ values: [Double], _ p: Double) -> Double {
     return (String(decoding: data, as: UTF8.self), process.terminationStatus)
 }
 
-// MARK: This Mac: a run's own identity and book
-
 try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 let me: SoftwareIdentity
 do {
@@ -235,7 +201,6 @@ do {
 let myDevice = UUID()
 let book = DeviceBook(url: scratch.appendingPathComponent("devices.json"))
 do {
-    // The box's key, pinned as the SSH route vouches for it (Kore pins it from `net.node`).
     _ = try book.update {
         $0.append(DeviceRecord(
             id: boxDevice, name: alias, kind: .box, abilities: [.read, .ask, .run], identityKey: boxKey, nodeKeys: [Binding.Route.sshNodeKey],
@@ -245,18 +210,13 @@ do {
     stop("the box pinned in the run's book", "\(error)")
 }
 
-// MARK: This Mac's tailnet: installed Tailscale, or Kore's own
-
-/// Installed Tailscale when it runs here (embedded mode: the node this Mac had before).
 let installed: (tailnet: TailnetLocal, status: TailnetStatus)? = {
     let local = TailnetLocal()
     guard let status = try? local.status(), status.backendState == .running, status.selfNode != nil else { return nil }
     return (local, status)
 }()
 
-/// Starts Kore's own tailnet for the run and waits for its one sign-in.
 @MainActor func startOwnTailnet(_ helper: String) -> NetSidecar {
-    // ^C: the node signs out before the run ends.
     signal(SIGINT, SIG_IGN)
     signal(SIGTERM, SIG_IGN)
     for number in [SIGINT, SIGTERM] {
@@ -314,7 +274,6 @@ do {
 note(embeddedHelper == nil ? "localapi status" : "kore-tailnet status", ms(now() - statusStart))
 guard status.backendState == .running, let selfNode = status.selfNode else { stop("this Mac's tailnet is Running", "\(status.backendState)") }
 check(embeddedHelper == nil ? "this Mac's Tailscale is Running" : "Kore's own tailnet is Running (\(selfNode.tailscaleIPs.first ?? "?"))", true)
-// A node just up lists its peers offline for a moment: looked at again for up to 20 s.
 var peerWait = now()
 while embeddedHelper != nil, now() - peerWait < 20, status.peers.first(where: { $0.tailscaleIPs.contains(boxIP) })?.online != true {
     usleep(500_000)
@@ -326,8 +285,6 @@ if embeddedHelper != nil {
     check("this Mac's node is a new one (its own node key)", installed.map { $0.status.selfNode?.publicKey != selfNode.publicKey } ?? true)
     check("the same Tailscale user as the box's", boxPeer.userID != nil && boxPeer.userID == selfNode.owner)
 }
-
-// MARK: 1. Enroll over SSH (`attach --proto 2`, the grant upgrade)
 
 var boxNodeKey: String?
 do {
@@ -366,8 +323,6 @@ do {
     stop("enrolled over SSH (attach --proto 2)", "\(error)")
 }
 
-// MARK: 2. WhoIs: the box's node key as this Mac's Tailscale sees it, and as the box says
-
 let who: TailnetWhoIs
 do {
     let start = now()
@@ -388,7 +343,6 @@ check("the box is this Mac's own user, untagged", who.userId != nil && who.userI
     return setup
 }
 
-/// Dials the box's KoreNet port and pumps the handshake: the driver and the seconds it took.
 @MainActor func dial(_ setup: NetSession.Client) -> (Driver, Double)? {
     let start = now()
     guard let fd = try? tailnet.dial(boxIP, port: port) else { return nil }
@@ -397,9 +351,6 @@ check("the box is this Mac's own user, untagged", who.userId != nil && who.userI
     return (driver, now() - start)
 }
 
-// MARK: 2b. Embedded: the box first meets this Mac on its old node (installed Tailscale)
-
-/// This Mac's node key on installed Tailscale, when the box took it before the embedded dial.
 var oldKey: String?
 if embeddedHelper != nil, let installed, let oldSelf = installed.status.selfNode {
     if let oldWho = try? installed.tailnet.whois(boxIP), let fd = try? installed.tailnet.dial(boxIP, port: port) {
@@ -419,8 +370,6 @@ if embeddedHelper != nil, let installed, let oldSelf = installed.status.selfNode
     print("  (installed Tailscale isn't running here: the box meets this Mac's own node first, after SSH)")
 }
 
-// MARK: 3. Over the tailnet: both identity proofs over B
-
 guard let dialled = dial(tailnetSetup(device: myDevice, signer: me, book: book)) else { stop("dialled the box on the tailnet", "connect to \(boxIP):\(port) failed") }
 let (link, handshake) = dialled
 note("tailnet handshake (connect → welcome)", ms(handshake))
@@ -433,8 +382,6 @@ if oldKey == nil {
     check("the box's node key was known already (from the old node's link)", link.session.nodeKeyAppend == nil, "\(String(describing: link.session.nodeKeyAppend))")
 }
 if embeddedHelper != nil, let boxState {
-    // The box's own book: this Mac's record took the new node key after its proof and the box's
-    // same-user WhoIs (ID2), beside the old one; no new enroll, no Allow.
     let said = ssh("cat \(boxState)/kore-host/devices/\(myDevice.uuidString.lowercased()).json")
     let keys = ((try? JSONSerialization.jsonObject(with: Data(said.out.utf8))) as? [String: Any])?["nodeKeys"] as? [String] ?? []
     check("the box kept this Mac's new node key", keys.contains(selfNode.publicKey), "\(keys)")
@@ -451,8 +398,6 @@ check("snapshot and attention follow", snapshot != nil && attn != nil)
 let rev = snapshot?["rev"] as? Int ?? 0
 let aid = attn?["aid"] as? Int ?? 0
 
-// MARK: 4. Round trips
-
 let pings = link.pings(20)
 check("20 pings, 20 pongs", pings.count == 20, "\(pings.count)")
 note("ping rtt p50/p95/max", "\(ms(percentile(pings, 0.5)))/\(ms(percentile(pings, 0.95)))/\(ms(pings.max() ?? .nan))")
@@ -463,13 +408,6 @@ let listing = link.result("ls1")
 note("fs.list rtt", ms(now() - start))
 let names = (listing?["entries"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
 check("fs.list \(folder) lists kore-host", listing?["ok"] as? Bool == true && names.contains("kore-host"), "\(listing.map { "\($0)" } ?? "no answer")")
-
-// MARK: 4b. A login moved (1.14), with a fake credential only: refused when its bytes are wrong,
-// staged 0600 where nothing runs it and no account lists it, placed on commit, fingerprinted
-// without the token, then sent back and deleted. Everything is under the test daemon's own HOME
-// in the scratch folder: never the box's real accounts. Then the same for Codex, the box's one
-// login in the test daemon's own `.codex`, and a second refused while it holds one. Opt in:
-// KORE_E2E_LOGINS=1.
 
 if ProcessInfo.processInfo.environment["KORE_E2E_LOGINS"] == "1" {
     let accounts = folder + "/home/.config/claude-accounts"
@@ -501,7 +439,6 @@ if ProcessInfo.processInfo.environment["KORE_E2E_LOGINS"] == "1" {
     let prints = move("lm3", ["type": "account.fingerprints", "provider": "claude", "key": key.base64EncodedString()])
     let want = String(hex(HMAC<SHA256>.authenticationCode(for: Data("e2e-fake-refresh".utf8), using: SymmetricKey(data: key))).prefix(16))
     let got = (prints?["prints"] as? [[String: Any]] ?? []).first { $0["login"] as? String == "e2e" }?["fingerprint"] as? String
-    // The CLI's read after placing may have refreshed or wiped the fake: then the print differs.
     check("login: fingerprints answer, without the token", prints?["ok"] as? Bool == true && !"\(prints ?? [:])".contains("e2e-fake-refresh"), "\(prints.map { "\($0)" } ?? "no answer")")
     note("login: fingerprint of e2e matches this Mac's HMAC of the fake", got == want ? "yes" : "no (the CLI changed the file after placing)")
     let back = move("lm4", ["type": "account.export", "provider": "claude", "phase": "prepare", "moveId": "e2emove-0002", "login": "e2e"])
@@ -511,7 +448,6 @@ if ProcessInfo.processInfo.environment["KORE_E2E_LOGINS"] == "1" {
     let goneOut = ssh("test -e \(accounts)/e2e && echo left || echo deleted; cat \(folder)/state/kore-host/login-moves.json 2>/dev/null").out
     check("login: deleted on the box after the move back, nothing paused", gone?["ok"] as? Bool == true && goneOut.contains("deleted") && !goneOut.contains("e2emove-0002"), goneOut)
 
-    // Codex: the box's one login, auth.json in the test daemon's own CODEX_HOME (its HOME's .codex).
     let codexHome = folder + "/home/.codex"
     let codexFake = Data(#"{"tokens":{"access_token":"e2e-codex-access","refresh_token":"e2e-codex-refresh","account_id":"e2e"},"last_refresh":"2026-11-18T10:00:00Z"}"#.utf8)
     let codexSha = hex(SHA256.hash(data: codexFake))
@@ -555,8 +491,6 @@ note("chat.new rtt", ms(now() - start))
 guard let chatId = made?["chatId"] as? String, made?["ok"] as? Bool == true else { stop("a chat made on the box (no CLI run)", "\(made.map { "\($0)" } ?? "no answer")") }
 check("a chat made on the box (no CLI run)", true)
 
-// `setDraft` answers whether the draft changed: a second run of the same text says false, the
-// first call's kept answer says true.
 let draft = "korenet-e2e \(UUID().uuidString.prefix(8))"
 let call1 = try JSONSerialization.data(
     withJSONObject: ["t": "chat.call", "id": "call-1", "chatId": chatId, "command": ["type": "setDraft", "text": draft]], options: [.sortedKeys])
@@ -571,8 +505,6 @@ var answers = [firstAnswer, secondAnswer].compactMap { $0 } + link.results("call
 check("chat.call sent twice at once: answered once per send", answers.count == 2, "\(answers.count) answers")
 check("…both with the first run's answer (it ran once)", answers.allSatisfy { $0["ok"] as? Bool == true && ($0["value"] as? [String: Any])?["bool"] as? Bool == true }, "\(answers)")
 
-// MARK: 5. An unknown device is refused (`bye unknown`), its proof notwithstanding
-
 let strangerBook = DeviceBook(url: scratch.appendingPathComponent("stranger.json"))
 _ = try? strangerBook.update { $0 = (try? book.read().devices) ?? [] }
 if let stranger = dial(tailnetSetup(device: UUID(), signer: SoftwareIdentity(), book: strangerBook)) {
@@ -582,8 +514,6 @@ if let stranger = dial(tailnetSetup(device: UUID(), signer: SoftwareIdentity(), 
 } else {
     check("an unknown device is refused", false, "connect failed")
 }
-
-// MARK: 6. Drop the TCP connection, resume with the ticket and cursors
 
 Sockets.shutdownBoth(link.session.descriptor)
 link.pump(2) { link.closed != nil }
@@ -603,8 +533,6 @@ let after = again.next(type: "snapshot")
 let chat = (after?["chats"] as? [[String: Any]])?.first { $0["id"] as? String == chatId }
 check("the snapshot has the chat, its draft changed once", (chat?["controls"] as? [String: Any])?["draftRev"] as? Int == 1, "\(chat.map { "\($0)" } ?? "no chat")")
 
-// MARK: 7. chat.call dedupe across the resume
-
 try? again.send(call1)
 let replay = again.result("call-1")
 again.pump(0.3) { false }
@@ -616,8 +544,6 @@ let call2 = try JSONSerialization.data(
 try? again.send(call2)
 let rerun = again.result("call-2")
 check("a new id runs again (false: the draft holds it)", rerun?["ok"] as? Bool == true && (rerun?["value"] as? [String: Any])?["bool"] as? Bool == false, "\(rerun.map { "\($0)" } ?? "none")")
-
-// MARK: 7b. Embedded: this Mac's own listener on its node (the phones' port) takes a connection
 
 if embeddedHelper != nil {
     do {
@@ -651,9 +577,6 @@ if embeddedHelper != nil {
     }
 }
 
-// MARK: 8. Idle: the box daemon's memory and CPU, nothing on the wire
-
-/// The daemon's CPU ticks (utime + stime), resident and peak KiB, and threads.
 @MainActor func sample() -> (ticks: Int, rss: Int, hwm: Int, threads: Int)? {
     let said = ssh("cat /proc/\(daemonPid)/stat && cat /proc/\(daemonPid)/status")
     guard said.status == 0, let close = said.out.range(of: ") ") else { return nil }

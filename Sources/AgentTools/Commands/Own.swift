@@ -1,11 +1,8 @@
 import Foundation
 
-/// Own's commands: the chat `kore` runs in, changed as its composer would. Each takes `.` (or no
-/// chat) and the value: `kore model haiku`, `kore mode plan`, `kore fast on`, `kore planallow on`.
 enum Own {
     typealias Object = AgentTools.Object
 
-    /// What each takes after its name, for its usage line.
     static let usage = [
         "rename": "<name>", "model": "<model>", "effort": "<level>", "fast": "on|off", "planallow": "on|off", "mode": "<mode>", "compact": "", "autocompact": "50|60|70|80|90|off", "options": "",
     ]
@@ -18,7 +15,6 @@ enum Own {
         }
     }
 
-    /// The chat (`.` unless two are given) and the value.
     private static func split(_ positional: [String], valued: Bool) -> (chat: String, value: String?) {
         guard valued else { return (positional.first ?? ".", nil) }
         return positional.count == 2 ? (positional[0], positional[1]) : (".", positional.first)

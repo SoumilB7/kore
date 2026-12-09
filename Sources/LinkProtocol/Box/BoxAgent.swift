@@ -1,25 +1,16 @@
 import Foundation
 import KoreCore
 
-/// A CLI Kore puts on a box itself, under the user's home and without sudo: claude through its
-/// own installer, codex through its npm package (a user prefix) or its standalone binary, and
-/// gh's release binary. Each lands where the box's service looks (`~/.local/bin`,
-/// `~/.npm-global/bin`). Nothing of this Mac's (no login, no key) goes with it: each signs in on
-/// the box.
 package enum BoxAgent: String, CaseIterable, Sendable, Codable {
     case claude, codex, gh
 
-    /// Its key among the box's logins (`BoxAccounts`: `claude`, `codex`, and `gh` for GitHub's).
     package var account: String { rawValue }
 
-    /// What its install there lacks: a tool to add first, or a build for the machine.
     package enum Lack: Error, Equatable, Sendable {
         case tool(String)
         case noBuild
     }
 
-    /// The script that installs (or updates) it there, run as `sh -s` (by SSH, or by the box
-    /// itself for `host.job`); or what it lacks.
     package func script(on machine: BoxMachine) -> Result<String, Lack> {
         let base = "set -e\nmkdir -p \"$HOME/.local/bin\"\nt=$(mktemp -d)\ntrap 'rm -rf \"$t\"' EXIT\n"
         let start = base + Self.fetch
@@ -30,7 +21,6 @@ package enum BoxAgent: String, CaseIterable, Sendable, Codable {
             return .success(start + "get https://claude.ai/install.sh \"$t/install.sh\" \(Self.small) claude.ai\nbash \"$t/install.sh\"\n")
         case .codex:
             if machine.has("npm") {
-                // npm's own bound on each fetch (5 min), tried once more at most.
                 return .success(base + "npm install -g --prefix \"$HOME/.npm-global\" --fetch-timeout=300000 --fetch-retries=1 @openai/codex\n")
             }
             guard let target = Self.codexTarget(machine.platform) else { return .failure(.noBuild) }
@@ -62,14 +52,9 @@ package enum BoxAgent: String, CaseIterable, Sendable, Codable {
         }
     }
 
-    /// The longest a small download (an installer script, a release's name) may take, in seconds.
     package static let small = 60
-    /// The longest a CLI's archive may take, in seconds.
     package static let large = 300
 
-    /// `get <url> <file> <seconds> <site>`: one download with a bound on connecting and on the
-    /// whole, its failure one line the card shows ("the download from github.com timed out after
-    /// 300 s"), never a hang.
     package static let fetch = #"""
         get() {
           curl -fsSL --connect-timeout 20 --max-time "$3" -o "$2" "$1" && return 0
@@ -85,7 +70,6 @@ package enum BoxAgent: String, CaseIterable, Sendable, Codable {
 
         """#
 
-    /// codex's standalone build for a platform.
     static func codexTarget(_ platform: String?) -> String? {
         switch platform {
         case "linux-x86_64": "x86_64-unknown-linux-musl"
@@ -98,18 +82,13 @@ package enum BoxAgent: String, CaseIterable, Sendable, Codable {
 }
 
 extension BoxMachine {
-    /// The tools Kore installs there itself when they need no password (Homebrew, or root):
-    /// what sync, git and the agents' installers use. Nothing else goes by `host.job`.
     package static let installable: Set<String> = ["rsync", "git", "node", "curl", "bash", "tar", "unzip"]
 
-    /// The script that installs `tool` there without a password, run as `sh -s`; nil when it
-    /// can't (not one Kore installs, or only with sudo).
     package func toolScript(_ tool: String) -> String? {
         guard Self.installable.contains(tool), installsWithoutPassword(tool), let command = installCommand(tool) else { return nil }
         return Self.path + "\n" + command + "\n"
     }
 
-    /// The git identity set there: `git config --global` for each, quoted.
     package static func gitScript(name: String?, email: String?) -> String {
         var lines = ["set -e"]
         if let name { lines.append("git config --global user.name " + ShellQuote.single(name)) }

@@ -6,13 +6,6 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// The local link end to end (`z-docs/link-protocol.md`): a ring shows Kore's card, Allow wakes a
-/// connection, a client on the socket proves itself (offering one command) and the title row's
-/// mark shows; it gets a snapshot holding the chat, a raise of the mode is refused, a message it
-/// sends is answered and the change comes back as a delta. The client drops: nothing stays awake
-/// and "/" offers "Open"; it rings again with its proof and reconnects with no card, its command
-/// is chosen in "/" and reaches it; Disconnect in the mark's popup ends the run with `bye`, and
-/// the same proof is refused after. The client is this process, pinned by its own requirement.
 final class LinkRingAndAct: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let reply = "Done, over the link."
@@ -59,7 +52,6 @@ final class LinkRingAndAct: ChatStoryline {
             },
             Expect("the chat's change came back as a delta") { _ in client.types.contains("delta") },
             Expect("the mark lists the send") { _ in LinkHost.current?.recent.first?.hasPrefix("Sent a message") == true },
-            // The client goes: the connection ends, the run stays allowed and asleep.
             Do("the client drops") { _ in client.drop() },
             Expect("no connection, no socket, no taps; still allowed") { _ in
                 LinkHost.current == nil && LinkRun.current != nil && !LinkTaps.on && !FileManager.default.fileExists(atPath: client.socket ?? "/")
@@ -70,7 +62,6 @@ final class LinkRingAndAct: ChatStoryline {
             ExpectElement(.id(StoryID.Composer.command("link-disconnect")), .exists),
             ExpectElement(.id(StoryID.Composer.command("link-cmd-qr")), .absent),
             Press(.id(StoryID.Composer.slash)),
-            // It rings again with its proof: a new socket and secret at once, no card.
             Do("ring again with the run's proof") { _ in try client.rering() },
             Expect("answered at once, no card") { _ in client.socket != nil && !LinkPanel.cardOpen && LinkHost.current != nil },
             Do("connect again") { _ in client.connect(commands: [.init(id: "qr", label: "Show code")]) },
@@ -94,8 +85,6 @@ final class LinkRingAndAct: ChatStoryline {
     }
 }
 
-/// A ring is denied: no socket, no link, and the same sender's next ring is answered `denied`
-/// without a card.
 final class LinkRingDenied: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude] }
@@ -116,10 +105,6 @@ final class LinkRingDenied: ChatStoryline {
     }
 }
 
-/// The storylines' companion: rings in-process, then talks to the socket from a thread of its own.
-/// The link opens a chat no tab has shown (one it made, as a restored tab would be): Kore starts
-/// it in the background and serves its page, and the tab the owner is on stays selected. It sends
-/// to a chat in a mode where tools don't ask, which the link may do in every mode.
 final class LinkOpensUnstartedChat: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Done.")]) }
@@ -138,7 +123,6 @@ final class LinkOpensUnstartedChat: ChatStoryline {
             Expect("welcomed, with a window") { _ in client.welcomed && !client.snapshotWindows.isEmpty },
             Do("make a chat over the link") { story in
                 active = story.app.workspace?.activeTab.id
-                // This storyline's window: others' may still be open in the same run.
                 let folder = story.app.workspace?.folder.lastPathComponent
                 guard let window = client.snapshotWindows.first(where: { $0.name == folder })?.id else { throw StoryFailure.other("no window") }
                 client.send(.cmd(id: "new", .new(windowId: window, provider: try story.activeChat().provider.id)))
@@ -168,8 +152,6 @@ final class LinkOpensUnstartedChat: ChatStoryline {
     }
 }
 
-/// Link 1.2: "Allow with full control" lets the link rename a chat and group its tab; a `!` line
-/// stays refused; a plain Allow answers the same rename `denied.control`.
 final class LinkFullControl: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Done.")]) }
@@ -226,11 +208,6 @@ final class LinkFullControl: ChatStoryline {
     }
 }
 
-/// Link 1.3: with full control, Arsenal over the link. The chat's tier and the built tiers are in
-/// the state; `chat.setArsenal` turns it on (the switch too, said once in the chat) and raises it,
-/// Full is refused, Codex outside Full access is refused with its reason, and `arsenal.stopAll`
-/// turns every chat off; the external caller's tier never moves. A plain Allow sees none of it and
-/// is answered `denied.control`.
 final class LinkArsenal: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Done.")]) }
@@ -264,7 +241,6 @@ final class LinkArsenal: ChatStoryline {
                 full.welcomed && full.meta(chatId)?.arsenal == "off" && full.mac?.arsenalTiers == ["watch", "own", "drive", "device"]
             },
         ] + (codex ? [
-            // Codex's default sandbox: the reason is in the state, and a tier is refused with it.
             Expect("the reason, over the link", found: { _ in full.meta(chatId)?.arsenalUnavailable }) { story in
                 full.meta(chatId)?.arsenalUnavailable == Arsenal.unavailable(try story.activeChat())
                     && full.meta(chatId)?.arsenalUnavailable != nil
@@ -326,14 +302,9 @@ final class LinkArsenal: ChatStoryline {
     }
 }
 
-/// Link 1.2 accounts: with full control, a Codex sign-in by device code started over the link shows
-/// the link its page and code and opens nothing on the Mac; Claude's sign-in shows its manual
-/// page and takes the pasted code back; a method only the Mac can finish is refused
-/// `denied.mac`; no message carries a key or a token.
 final class LinkAccounts: ChatStoryline {
     static let secrets = ["access_token", "refresh_token", "id_token", "sk-ant", "\"apiKey\":"]
 
-    /// Each secret-looking marker in `text`, with what precedes it; nil when there's none.
     static func leaks(_ text: String) -> String? {
         var found: [String] = []
         for marker in secrets {
@@ -411,17 +382,12 @@ final class LinkAccounts: ChatStoryline {
     }
 }
 
-/// Link 1.1: the chat's "/" commands in its meta and sendable, Kore's own entries and "!" refused;
-/// an image and a text file uploaded, checked and attached to a message; a bad hash and an
-/// oversize upload refused; the message's image read back as a thumbnail, and a ref the
-/// transcript doesn't hold refused.
 final class LinkFilesAndCommands: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let review = SlashCommand(name: "review", description: "Review a pull request", hint: "", kind: .command)
     override class var script: CLIScript {
         CLIScript(start: [.controls(commands: [review])], turns: [CLIScript.reply("Looked at both.")])
     }
-    /// A 1×1 PNG.
     static let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
     static let text = Data("total = round(sub * (1 + tax))\n".utf8)
 
@@ -500,8 +466,6 @@ final class LinkStoryClient: @unchecked Sendable {
     private(set) var runSecret: Data?
     private(set) var reringRefused = false
 
-    /// No link left from an earlier storyline in the same run (one that failed before its own
-    /// Disconnect): no run, connection, card or popup, and no refusals.
     @MainActor
     static func reset() {
         LinkRun.current?.revoke()
@@ -510,7 +474,6 @@ final class LinkStoryClient: @unchecked Sendable {
         LinkDoorbell.forgetRefusals()
     }
 
-    /// Rings with this process's own requirement, as a sender keyed `key`.
     @MainActor
     func ring(key: String = "storyline") throws {
         guard let own = LinkIdentity.ownRequirement() else { throw StoryFailure.other("no code identity for this process") }
@@ -527,7 +490,6 @@ final class LinkStoryClient: @unchecked Sendable {
         }
     }
 
-    /// Rings again as the allowed companion: the run's proof over its epoch and now.
     @MainActor
     func rering(expectRefused: Bool = false) throws {
         guard let runSecret else { throw StoryFailure.other("no run secret from the first Allow") }
@@ -545,7 +507,6 @@ final class LinkStoryClient: @unchecked Sendable {
         }
     }
 
-    /// The client goes away without `bye`.
     func drop() {
         let fd = lock.withLock { () -> Int32 in
             let fd = self.fd
@@ -555,7 +516,6 @@ final class LinkStoryClient: @unchecked Sendable {
         if fd >= 0 { shutdown(fd, SHUT_RDWR) }
     }
 
-    /// Connects and says hello, offering `commands`; reads every message after on its own thread.
     func connect(commands: [LinkMessage.CompanionCommand]? = nil) {
         guard let path = socket else { return }
         let secret = self.secret
@@ -607,10 +567,8 @@ final class LinkStoryClient: @unchecked Sendable {
 
     var welcomed: Bool { lock.withLock { messages.contains { if case .welcome = $0 { true } else { false } } } }
 
-    /// Every welcome's epoch, in order.
     var epochs: [String] { lock.withLock { messages.compactMap { if case .welcome(let w) = $0 { w.epoch } else { nil } } } }
 
-    /// The commands Kore told it the user chose.
     var commandsTold: [String] { lock.withLock { messages.compactMap { if case .command(let id) = $0 { id } else { nil } } } }
 
     var snapshotChats: [String] {
@@ -619,12 +577,10 @@ final class LinkStoryClient: @unchecked Sendable {
         }
     }
 
-    /// The windows of the first snapshot.
     var snapshotWindows: [LinkWindow] {
         lock.withLock { messages.lazy.compactMap { if case .snapshot(_, let windows, _, _) = $0 { windows } else { nil } }.first ?? [] }
     }
 
-    /// The chats a `tx.page` came for.
     var pagedChats: Set<String> {
         lock.withLock { Set(messages.compactMap { if case .txPage(let chatId, _, _, _, _) = $0 { chatId } else { nil } }) }
     }
@@ -633,10 +589,8 @@ final class LinkStoryClient: @unchecked Sendable {
         lock.withLock { messages.lazy.compactMap { if case .result(let r) = $0, r.id == id { r } else { nil } }.first }
     }
 
-    /// The welcome's capabilities.
     var caps: [String] { lock.withLock { messages.lazy.compactMap { if case .welcome(let w) = $0 { w.caps } else { nil } }.first ?? [] } }
 
-    /// A CLI's latest account, from snapshots and deltas.
     func account(_ provider: String) -> LinkAccountState? {
         lock.withLock {
             messages.reversed().lazy.compactMap { message -> LinkAccountState? in
@@ -648,7 +602,6 @@ final class LinkStoryClient: @unchecked Sendable {
         }
     }
 
-    /// The Mac's latest state, from snapshots and deltas (full control only).
     var mac: MacState? {
         lock.withLock {
             messages.reversed().lazy.compactMap { message -> MacState? in
@@ -660,12 +613,10 @@ final class LinkStoryClient: @unchecked Sendable {
         }
     }
 
-    /// Every message received, as its JSON.
     var rawText: String {
         lock.withLock { messages.compactMap { try? $0.encoded() }.map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n") }
     }
 
-    /// A chat's latest meta, from snapshots and deltas.
     func meta(_ chatId: String) -> ChatMeta? {
         lock.withLock {
             messages.reversed().lazy.compactMap { message -> ChatMeta? in
@@ -677,14 +628,12 @@ final class LinkStoryClient: @unchecked Sendable {
         }
     }
 
-    /// A `blob.get`'s first piece.
     func chunk(_ id: String) -> (mime: String, total: Int, data: String)? {
         lock.withLock {
             messages.lazy.compactMap { if case .blobChunk(let i, let mime, _, let total, let data) = $0, i == id { (mime, total, data) } else { nil } }.first
         }
     }
 
-    /// Uploads `data` whole: begin, 48 KB chunks, end. `sha` overrides its SHA-256.
     func upload(_ uploadId: String, name: String, mime: String, data: Data, sha: String? = nil) {
         let digest = sha ?? LinkUploads.hex(SHA256.hash(data: data))
         send(.blobPutBegin(uploadId: uploadId, name: name, mime: mime, size: data.count, sha256: digest))
@@ -704,10 +653,6 @@ final class LinkStoryClient: @unchecked Sendable {
     }
 }
 
-/// Navigation with a client linked and following all three chats: the same work as `NavCost`
-/// (switching, scrolling), then sends timed until the message is in the chat, and the link's
-/// tick times. `LinkedNavCostAsleep` runs the same steps with no ring, for the send's baseline.
-/// Nothing is asserted; the numbers go to `nav.notes`.
 class LinkedNavCost: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     class var linked: Bool { true }
@@ -749,8 +694,6 @@ final class LinkedNavCostAsleep: LinkedNavCost {
     override class var linked: Bool { false }
 }
 
-/// Five sends in the active chat, each timed from the send to the message in the chat, its turn
-/// left to finish before the next.
 struct MeasureSends: Step {
     var label: String { "Measure sends" }
     var timeout: Duration? { .seconds(120) }
@@ -775,7 +718,6 @@ struct MeasureSends: Step {
     }
 }
 
-/// The link's tick times while linked: median, p99 and max.
 struct RecordLinkTicks: Step {
     var label: String { "Record the link's ticks" }
 

@@ -5,19 +5,13 @@ import LinkProtocol
 import Observation
 import Tailnet
 
-/// KoreNet on this Mac as the Devices popup and the Welcome use it (Kore: `KoreNetSwitch`;
-/// storylines and tests: their own).
 @MainActor
 package protocol DevicesNet: AnyObject {
     var facts: NetFacts { get }
-    /// Kore's own tailnet's sign-in page while it isn't signed in.
     var authURL: String? { get }
     func set(_ on: Bool)
-    /// The IPN bus is held while something visible holds it (the Devices popup, the Welcome).
     func hold(_ key: String, _ held: Bool)
-    /// One status read, off the main actor; the popup draws from the cache meanwhile.
     func readStatus()
-    /// Kore's own helper started afresh (Devices' Restart, once it keeps stopping).
     func restartHelper()
 }
 
@@ -29,11 +23,6 @@ extension KoreNetSwitch: DevicesNet {
     package var authURL: String? { state == .installed ? ownSignIn : status?.authURL }
 }
 
-// MARK: SSH box → KoreNet (frame D2)
-
-/// The join sheet of an SSH box ("mybox joins KoreNet"): its rows tick in order, and it ends
-/// done (closing itself), relayed (waiting for Done), or on what the owner has to answer. Pure
-/// state: a runner (`BoxNetJoinRun` over the box's link, or a test's) tells it what happened.
 @MainActor @Observable
 package final class BoxNetJoin {
     package enum Mark: Equatable, Sendable {
@@ -44,7 +33,6 @@ package final class BoxNetJoin {
         package var title: String
         package var detail: String?
         package var mark: Mark
-        /// The detail says "it works, slower" ("relayed").
         package var warns = false
 
         package init(_ title: String, detail: String? = nil, mark: Mark, warns: Bool = false) {
@@ -56,24 +44,16 @@ package final class BoxNetJoin {
     }
 
     package enum Ending: Equatable, Sendable {
-        /// Under way: Cancel.
         case working
-        /// The box's Tailscale is down and starting it needs sudo: Copy sudo line, Use Kore's tailnet.
         case needsSudo
-        /// Kore's tailnet on the box waits for a sign-in, opened on this Mac: Use an auth key…, Sign in.
         case signIn
-        /// "Use an auth key…": the field.
         case authKey
         case signInCancelled
-        /// Done, over the relays: the one end that waits for Done.
         case relayed
-        /// Done: the sheet closes itself a second later.
         case done
-        /// The box can't reach Tailscale (or the join timed out): it stays on SSH.
         case unreachable
         case failed(String)
 
-        /// Over: nothing more happens by itself.
         package var over: Bool {
             switch self {
             case .done, .relayed, .unreachable, .failed, .signInCancelled: true
@@ -82,8 +62,6 @@ package final class BoxNetJoin {
         }
     }
 
-    /// Where the upgrade is while it works: the row's detail ("Upgrading mybox… · joining the
-    /// tailnet").
     package enum Step: String, Equatable, Sendable {
         case checking = "checking"
         case updating = "updating kore-host"
@@ -94,30 +72,21 @@ package final class BoxNetJoin {
 
     package let key: String
     package let name: String
-    /// What its row says it's doing: upgrading, or reconnecting a box whose pin this Mac lost.
     package var verb = "Upgrading"
     package private(set) var rows: [Row] = []
     package private(set) var ending = Ending.working
     package private(set) var step = Step.checking
-    /// The sheet's one sentence, under the rows.
     package private(set) var note: String?
-    /// A failure's one action (Try again, Update, Copy, Set up).
     package private(set) var fix: BoxFix?
-    /// The box's Tailscale sign-in page, opened on this Mac.
     private(set) var loginURL: String?
-    /// A catch to say once it's on (linger off), and its line to copy.
     package private(set) var warning: String?
-    /// The box runs Kore's own tailnet (no root).
     package private(set) var sidecar = false
-    /// A Mac box: its owner opens Tailscale there; never a Linux line (no curl, no sudo).
     package var macOS = false
-    /// The line that starts the box's Tailscale, as the box says it (Linux).
     package var offLine = BoxNetJoin.sudoLine
     private var enrolled = false
     private var onTailnet: Bool?
     private var sshAfterNet = 0
 
-    /// Why the last join of each box ended unreachable: its Welcome line says so after.
     package static var unreachable: Set<String> = []
 
     package init(key: String, name: String) {
@@ -125,32 +94,21 @@ package final class BoxNetJoin {
         self.name = name
     }
 
-    /// A join that couldn't start, with why.
     package static func failed(key: String, name: String, _ why: String, fix: BoxFix? = nil) -> BoxNetJoin {
         let join = BoxNetJoin(key: key, name: name)
         join.failed(why, fix: fix)
         return join
     }
 
-    /// The command that starts the box's own Tailscale, for "Copy sudo line".
     nonisolated package static let sudoLine = "sudo tailscale up"
-    /// The command that installs Tailscale on a box, for "Copy line".
     nonisolated package static let installLine = "curl -fsSL https://tailscale.com/install.sh | sh"
-    /// The command that keeps kore-host running after the last logout.
     nonisolated static let lingerLine = "sudo loginctl enable-linger $USER"
-    /// The command that signs a Linux box's Tailscale in with another account.
     nonisolated package static let loginLine = "sudo tailscale login"
 
-    /// What a Mac box's owner does when its Tailscale is stopped or signed out.
     nonisolated package static func openLine(_ name: String) -> String { "Open Tailscale on \(name) and sign in" }
-    /// A Mac box with no Tailscale and no Kore's own tailnet.
     nonisolated package static func installMacLine(_ name: String) -> String { "Install Tailscale on \(name) and sign in" }
-    /// A box whose tailnet is signed in as someone other than this Mac.
     nonisolated package static func accountLine(_ name: String) -> String { "\(name) is on a different Tailscale account" }
 
-    /// What a box's `kore-host upgrade` report means here, once for every run (Join, the
-    /// automatic one, storylines): the link moves; its tailnet waits for a sign-in; its Tailscale
-    /// is off (a Linux line to copy, or a Mac box's "Open Tailscale"); or the one line it stops on.
     package enum Outcome: Equatable, Sendable {
         case link
         case signIn(page: String, kore: Bool)
@@ -160,7 +118,6 @@ package final class BoxNetJoin {
 
     nonisolated package static func outcome(_ report: BoxUpgradeReport, name: String, macAccount: String?) -> Outcome {
         let mac = report.macOS
-        // D: signed in as someone else: it never reaches this Mac on KoreNet (SSH still works).
         if let account = report.account, let mine = macAccount, account.caseInsensitiveCompare(mine) != .orderedSame {
             let fix: BoxFix? = report.kore ? .relogin : (mac ? nil : .copy(loginLine))
             return .failed(accountLine(name), fix)
@@ -175,7 +132,6 @@ package final class BoxNetJoin {
             }
             if error.hasPrefix("port held") { return .failed("Port \(NetListener.port) on \(name) is held by another program", .tryAgain) }
             if error == "tailscale signed out", report.kore {
-                // Kore's own there, its page not out yet: the next look has it.
                 guard let page = report.login else { return .failed("Kore's tailnet on \(name) is starting", .tryAgain) }
                 return .signIn(page: page, kore: true)
             }
@@ -188,9 +144,6 @@ package final class BoxNetJoin {
         }
     }
 
-    // What happened, in order.
-
-    /// `kore-host upgrade` runs over SSH (U1–U3).
     package func checking() {
         rows = [Row("kore-host on \(name)", detail: "over SSH", mark: .working)]
         ending = .working
@@ -203,7 +156,6 @@ package final class BoxNetJoin {
         sshAfterNet = 0
     }
 
-    /// This Mac's kore-host goes to the box first (it's older, or not there).
     package func updating() {
         rows = [Row("Updating kore-host on \(name)…", detail: "over SSH", mark: .working)]
         step = .updating
@@ -224,13 +176,10 @@ package final class BoxNetJoin {
         if let i = rows.firstIndex(where: { $0.mark == .working }) { rows[i].mark = .attention }
     }
 
-    /// The box is on, with a catch to say (linger off).
     package func warn(_ line: String) { warning = line }
 
-    /// The box said how it's on KoreNet now: its node key while its Tailscale runs.
     package func node(on: Bool, nodeKey: String?, sidecar: Bool = false) {
         guard !ending.over else { return }
-        // Waiting for its sign-in: a node with no key yet is that, not a stopped Tailscale.
         if nodeKey == nil, ending == .signIn || ending == .authKey { return }
         self.sidecar = sidecar
         let tailscale = sidecar ? Row("Kore's tailnet on \(name)", detail: "no root", mark: .done) : Row("Tailscale on \(name)", detail: "running", mark: .done)
@@ -255,8 +204,6 @@ package final class BoxNetJoin {
         settle()
     }
 
-    /// Kore's tailnet on the box waits for a sign-in; or the box's own Tailscale does, its page
-    /// (`url`) opened on this Mac.
     package func needsSignIn(url: String? = nil, kore: Bool = false) {
         loginURL = url
         fix = url.map { .signIn($0) }
@@ -269,7 +216,6 @@ package final class BoxNetJoin {
 
     package func askAuthKey() { if ending == .signIn { ending = .authKey } }
 
-    /// A report's outcome on this sheet (all but `.link`, which the runner follows with the link).
     package func take(_ outcome: Outcome, report: BoxUpgradeReport) {
         macOS = report.macOS
         if report.kore { sidecar = true }
@@ -289,7 +235,6 @@ package final class BoxNetJoin {
         ending = .signInCancelled
     }
 
-    /// The box's SSH link vouched for this Mac (`attach --proto 2`).
     package func allowedBySSH() {
         enrolled = true
         if step == .allowing { step = .moving }
@@ -297,7 +242,6 @@ package final class BoxNetJoin {
         settle()
     }
 
-    /// The link came up: over the tailnet (direct or relayed), or over SSH again.
     package func linked(net: Bool, relayed: Bool = false) {
         guard !ending.over, ending == .working else { return }
         if net {
@@ -307,8 +251,6 @@ package final class BoxNetJoin {
             }
             settle()
         } else if rows.contains(where: { $0.title.hasPrefix("Reaching ") }) {
-            // Its tailnet route failed and the link fell back to SSH (`NetPaths`): once may be a
-            // blip while the box's node settles; twice, it can't reach Tailscale.
             sshAfterNet += 1
             if sshAfterNet >= 2 { unreachableNow() }
         }
@@ -323,15 +265,11 @@ package final class BoxNetJoin {
         Self.unreachable.insert(key)
     }
 
-    // What the box's row says.
-
-    /// Under way: "Upgrading mybox… · joining the tailnet".
     package var working: String? {
         guard ending == .working else { return nil }
         return "\(verb) \(name)… · \(step.rawValue)"
     }
 
-    /// Stopped, or on with a catch: the one line.
     package var line: String? {
         switch ending {
         case .working: return nil
@@ -344,7 +282,6 @@ package final class BoxNetJoin {
         }
     }
 
-    /// The Mac's own tailnet can't reach boxes now: why, in its words (G24).
     package static func macLine(_ state: NetState) -> String {
         switch state {
         case .unavailable: "Kore's tailnet couldn't start."
@@ -366,59 +303,38 @@ package final class BoxNetJoin {
     }
 }
 
-/// What a join sheet asks of the box and this Mac (Kore: `BoxNetJoinRun`; storylines: a script).
 @MainActor
 package protocol BoxNetJoinRunner: AnyObject {
     func start(_ join: BoxNetJoin)
     func cancel(_ join: BoxNetJoin)
-    /// "Use Kore's tailnet": the box runs `kore-tailnet` as its user.
     func useKoreTailnet(_ join: BoxNetJoin)
-    /// "Sign in ↗": the box's sign-in page, on this Mac.
     func signIn(_ join: BoxNetJoin)
     func authKey(_ join: BoxNetJoin, _ key: String)
-    /// "Stay on SSH": Kore's tailnet on the box stops.
     func stayOnSSH(_ join: BoxNetJoin)
-    /// Whether the box can run Kore's tailnet without root (its kore-host says so).
     func offersKoreTailnet(_ join: BoxNetJoin) -> Bool
 }
 
-/// The SSH → KoreNet upgrade of one box (phase 18 §2g), from "Join KoreNet" or by itself
-/// (`BoxUpgrades`, U0): this Mac's KoreNet on, then `kore-host upgrade` over the box's SSH
-/// (U1–U3: kore-host current, its service, `net on`, this Mac's grant), this Mac's own kore-host
-/// pushed first when the box's is older; then the box's link, held (dialled when no window holds
-/// it), says `net.node`, KoreNet's switch enrolls this Mac there over SSH (`attach --proto 2`, U4)
-/// and moves the link to the tailnet once the box's node key is known (U5). Nothing polls: every
-/// step waits on what the shell, the link or the tailnet says; the link's part is bounded.
 @MainActor
 package final class BoxNetJoinRun: BoxNetJoinRunner {
     private let connection: HostConnection
     private let net: KoreNetSwitch
     private let directory: NodeDirectory
     private let shell: BoxUpgradeShell
-    /// Started by itself (no sheet): it never turns KoreNet on, and lets go at a stop that needs
-    /// a person (the next reach looks again).
     private let auto: Bool
     private let openURL: @MainActor (URL) -> Void
     private let sleep: @Sendable (Duration) async -> Void
     private let want: String?
-    /// Told once when a start ends, however it ends (`BoxUpgrades`).
     package var ended: (@MainActor (BoxNetJoin) -> Void)?
     private var watching = false
-    /// The bus held (from `start` until it ends), and the link retained (from U4).
     private var holdingBus = false
     private var holdingLink = false
     private var cancelled = false
-    /// Each start's number: a step of an earlier one is dropped.
     private var run = 0
     private var told = 0
-    /// Sign-in pages opened, once each.
     private var opened: Set<String> = []
-    /// "Sign in again": the box's Kore tailnet signs out first, its new page opened here.
     package var relogin = false
 
-    /// How long the link may take to reach the tailnet once the box is on (U4–U5).
     static let linkLimit: Duration = .seconds(90)
-    /// How long a sign-in on the box is waited for.
     static let signInLimit: Duration = .seconds(600)
 
     package init(
@@ -464,15 +380,10 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
             case .link:
                 link(join, mine, limit: Self.linkLimit)
             case .signIn(let page, _):
-                // The box's own sign-in, opened here: the link waits for its node key. By itself
-                // it never opens a page: the row offers "Sign in ↗", and the next reach looks
-                // again. From Join (or Sign in again), the page opens here once and the link waits.
                 if auto { return finish(join) }
                 if opened.insert(page).inserted, let url = URL(string: page) { openURL(url) }
                 return link(join, mine, limit: Self.signInLimit)
             case .tailscaleOff:
-                // From Join, the sheet waits for the box's Tailscale (`followTailnet`); by
-                // itself, the next reach looks again.
                 return auto ? finish(join) : link(join, mine, limit: nil)
             case .failed:
                 finish(join)
@@ -480,7 +391,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         }
     }
 
-    /// The box's `kore-host upgrade`: over this join's own link (Kore), or the test's stand-in.
     private func ask(relogin: Bool) async -> BoxRan {
         if shell.linked { return await BoxUpgradeShell.overLink(connection, relogin: relogin) }
         let (alias, grant, command) = (connection.sshAlias, connection.grant, connection.sshCommand)
@@ -488,8 +398,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         return await run(alias, command, grant, want)
     }
 
-    /// U1–U3 asked over the box's link (SSH's route), this Mac's kore-host put there first when
-    /// the box's is older or takes no job: the box's report, or nil with the join failed.
     private func upgrade(_ join: BoxNetJoin, _ mine: Int) async -> BoxUpgradeReport? {
         if connection.isOnline, connection.route?.isNet == true { return await upgradeOverNet(join, mine) }
         var ran = await ask(relogin: relogin)
@@ -504,7 +412,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
             return nil
         }
         if let report = BoxUpgradeReport.parse(ran.output), !report.old(want: want) { return report }
-        // Updating restarts kore-host there, ending the turns running: asked first (Update).
         if connection.chats.values.contains(where: \.running) {
             failed(join, "\(join.name) needs an update", fix: .update)
             return nil
@@ -526,9 +433,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         return report
     }
 
-    /// U1–U3 on a box already linked on KoreNet ("Sign in again" on one whose Kore tailnet is on
-    /// another account, reached by Tailscale's): its own `kore-host upgrade` over the link
-    /// (`host.job`), never SSH. One older than this Mac is updated over KoreNet (Update).
     private func upgradeOverNet(_ join: BoxNetJoin, _ mine: Int) async -> BoxUpgradeReport? {
         guard connection.caps.contains(JobWire.cap) else {
             failed(join, "\(join.name) needs an update", fix: .update)
@@ -551,18 +455,14 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         return report
     }
 
-    /// U4–U5: the link held, `net.node` heard anew, enrolled, moved; given up after `limit`.
     private func link(_ join: BoxNetJoin, _ mine: Int, limit: Duration?) {
         if !holdingLink {
             holdingLink = true
             connection.retain()
         }
-        // Turned away before (the box had forgotten this Mac; the upgrade made its grant again).
         if case .refused(.auth) = connection.phase { connection.retry() }
-        // Or it held this Mac's old key (claimed again since).
         if case .refused(.oldKey) = connection.phase { connection.retry() }
         watch(join)
-        // Up already (a window holds it): dialled again, so the box's `net.node` is heard anew.
         if connection.isOnline, connection.route != .net { connection.relink("korenet on") }
         guard let limit else { return }
         let sleep = sleep
@@ -604,19 +504,15 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
             join.allowedBySSH()
             if join.ending.over { self.finish(join) }
         }
-        // The box's node key may have come before this watch (just ahead of the relink): what it
-        // said counts now, not only at the next `net.node`.
         if let entry = directory.entry(forKey: connection.alias), let key = entry.nodeKey {
             if entry.macOS { join.macOS = true }
             join.node(on: true, nodeKey: key, sidecar: entry.tailnet == "kore" || join.sidecar)
         }
         if directory.entry(forKey: connection.alias)?.enrolled == true { join.allowedBySSH() }
-        // And a link already up on the tailnet by now (its `onLink` came before this watch).
         if connection.isOnline, connection.route == .net {
             join.linked(net: true, relayed: relayed())
             if join.ending.over { finish(join) }
         }
-        // Waiting on sudo: the box's node coming online on the tailnet is the cue to look again.
         followTailnet(join)
     }
 
@@ -639,7 +535,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         return net.status?.peers.first { $0.publicKey == key }?.relayed ?? false
     }
 
-    /// Ended without joining: what `start` held goes, so "Try again" starts clean.
     private func failed(_ join: BoxNetJoin, _ why: String, fix: BoxFix? = nil) {
         join.failed(why, fix: fix)
         finish(join)
@@ -665,9 +560,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         ended?(join)
     }
 
-    /// What `start` held goes. Joined on the tailnet before the box said who it is there
-    /// (`net.node` comes just after the link is up): held until it does, a few seconds at most, so
-    /// its nodes (Kore's own among them) reach this Mac even when nothing else holds the link.
     private func releaseLink(joined: Bool) {
         let connection = connection
         guard joined, connection.route == .net, connection.isOnline, !connection.nodeHeardOnLink else { return connection.release() }
@@ -679,7 +571,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
             if released.watching { net?.watchNode(key, nil) }
             connection.release()
         }
-        // Only when nothing else follows this box's `net.node` here (one watcher per key).
         if !net.watchesNode(key) {
             released.watching = true
             net.watchNode(key) { _ in letGo() }
@@ -701,11 +592,8 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
         finish(join)
     }
 
-    // Kore's tailnet on a box (no root) needs kore-host's own `kore-tailnet`, which the box
-    // doesn't carry yet: the sheet offers it only once the box says it can.
     package func offersKoreTailnet(_ join: BoxNetJoin) -> Bool { connection.caps.contains("net.sidecar") }
     package func useKoreTailnet(_ join: BoxNetJoin) {}
-    /// "Sign in ↗": the box's sign-in page again.
     package func signIn(_ join: BoxNetJoin) {
         if let page = join.loginURL.flatMap(URL.init(string:)) { openURL(page) }
     }
@@ -713,8 +601,6 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
     package func stayOnSSH(_ join: BoxNetJoin) { cancel(join) }
 }
 
-/// Waits, without polling, until `condition` holds: it's checked now and after each change of
-/// what it read.
 package enum Observed {
     @MainActor
     package static func until(_ condition: @escaping @MainActor () -> Bool) async {
@@ -730,9 +616,6 @@ package enum Observed {
         }
     }
 
-    /// One wake, whichever comes first. Gone unopened, it ends the wait: what the condition
-    /// read is gone too (its object freed, or nothing it read is observable), so no change can
-    /// come, and a wait left suspended would never end. The caller reads its state again.
     @MainActor
     private final class Gate {
         private var wake: CheckedContinuation<Bool, Never>?
@@ -745,9 +628,6 @@ package enum Observed {
     }
 }
 
-// MARK: Boxes on the tailnet (the Welcome "+" list, New box…)
-
-/// A tailnet peer that answered on KoreNet's port.
 package struct TailnetBox: Equatable, Sendable {
     package var name: String
     package var address: String
@@ -756,7 +636,6 @@ package struct TailnetBox: Equatable, Sendable {
 }
 
 extension KoreNetSwitch {
-    /// Peers that could be this Mac's boxes: same user, untagged, online, Linux, not known here.
     package nonisolated static func candidates(_ status: TailnetStatus, known: Set<String>) -> [TailnetStatus.Peer] {
         guard let owner = status.selfNode?.owner else { return [] }
         return status.peers.filter {
@@ -765,17 +644,12 @@ extension KoreNetSwitch {
         }
     }
 
-    /// Node keys this Mac knows as boxes: each entry's now and last, and every key its book
-    /// keeps for a box (up to 3: installed Tailscale's node and Kore's own). A known box's other
-    /// node is never offered as a new box.
     package var knownNodeKeys: Set<String> {
         var keys = Set(directory.all.values.flatMap { [$0.nodeKey, $0.lastNodeKey].compactMap { $0 } })
         if let env, let devices = try? book(env).read().devices { keys.formUnion(devices.filter { $0.kind == .box }.flatMap(\.nodeKeys)) }
         return keys
     }
 
-    /// The candidates that answer on KoreNet's port, probed once each (a connect, closed at once),
-    /// off the main actor: when the Welcome "+" list opens, at no other time.
     package func koreHostPeers(among peers: [TailnetStatus.Peer]? = nil) async -> [TailnetBox] {
         guard let tailnet, let status = status else { return [] }
         let candidates = peers ?? Self.candidates(status, known: knownNodeKeys)

@@ -2,20 +2,11 @@ import AppKit
 import HostClient
 import SwiftUI
 
-/// What the Welcome's box view and the box popup share: a box's one line with its action, and the Add a
-/// box… field.
-
-/// A box's one line, and its action after a dot ("Stopped on mybox · Start"). Copy puts the
-/// command in the pasteboard; Set up agents and Fix open the agents popup under the line (and
-/// `opened` closes the popup it's in, one at a time); Show log opens a build's log; the rest are
-/// the list's.
 struct BoxNoteLine: View {
     let note: BoxList.Note
     let alias: String
     var opened: (() -> Void)?
-    /// The list's actions (Kore: the box list; Devices: whatever adds its boxes).
     var act: @MainActor (BoxList.Action, String) async -> Void = { await BoxList.shared.act($0, on: $1) }
-    /// Its action's storyline name, where a storyline presses it.
     var story: StoryID?
     @StateObject private var anchor = Held<NSView?>(nil)
     @StateObject private var copied = Local(false)
@@ -31,8 +22,6 @@ struct BoxNoteLine: View {
                     }
                 }
             } else {
-                // Several actions (Trust · Copy · Check again): the line whole (a fingerprint is
-                // never cut), its actions under it.
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(note.line).foregroundStyle(Theme.tertiary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
@@ -90,8 +79,6 @@ struct BoxNoteLine: View {
     }
 }
 
-/// The field of Add a box…: an SSH alias or `user@host[:port]`. Return adds what's typed when
-/// it's one (`BoxList.alias(_:)`), Esc gives up.
 struct BoxAliasField: View {
     @Binding var text: String
     let add: (String) -> Void
@@ -110,9 +97,6 @@ struct BoxAliasField: View {
     }
 }
 
-/// A box's status (frame F): connected (filled, green), offline (filled, dim), not set up or
-/// hasn't allowed this Mac (a ring), needs an update (filled accent: it needs you), not asked yet
-/// (a faint ring).
 struct StatusDot: View {
     enum State { case connected, offline, notSetUp, needsAllow, needsUpdate, unknown }
     let state: State
@@ -144,15 +128,11 @@ struct StatusDot: View {
     }
 }
 
-/// A folder's pairing with a Mac folder, while it's checked, asked or refused.
 struct BoxPairing: Equatable {
     enum State: Equatable {
-        /// The Mac folder, as shown.
         case checking(String)
         case ask(String, HostSync.Start, URL)
         case failed(String)
-        /// Another pair is in the way (the line names it): Unpair that first, then this Mac
-        /// folder is checked again.
         case blocked(String, SyncPair, URL)
     }
 
@@ -176,8 +156,6 @@ struct BoxPairing: Equatable {
 }
 
 extension BoxList.Box {
-    /// Its dot: connected while a window holds it online or it last answered, else what the last
-    /// probe found.
     @MainActor var dotState: StatusDot.State {
         if HostConnection.live(alias)?.isOnline == true { return older ? .needsUpdate : .connected }
         switch status {

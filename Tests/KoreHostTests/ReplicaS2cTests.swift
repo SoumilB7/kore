@@ -6,10 +6,7 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14, S2c (z-docs/kore-host-replica.md §8): devices by Kore's id.
 extension HostArsenalTests {
-    /// F13: a box chat's whoami, its chats and its windows name the box by its device id, never
-    /// by its alias or host name.
     @Test func aBoxNamesItsChatsAndWindowsByItsDeviceId() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
@@ -18,7 +15,6 @@ extension HostArsenalTests {
         let me = try caller(rig, hc)
         let device = try #require(rig.host.deviceId)
         #expect(UUID(uuidString: device) != nil && device == device.lowercased())
-        // Read again, the same.
         #expect(BoxIdentity.load(rig.paths)?.device.uuidString.lowercased() == device)
 
         let who = await ask("kore_whoami", me, socket: rig.paths.agentSocket.path)
@@ -36,9 +32,6 @@ extension HostArsenalTests {
 }
 
 extension HostArsenalTests {
-    /// INV-5, L5: a call only a Mac answers goes to the Mac that shows or follows the chat, or to
-    /// the one Mac linked; with several and none of them the chat's, it's refused with their
-    /// names, never sent to whichever linked last.
     @Test func aCallForAMacNeverGoesToTheLastOneLinked() async throws {
         let made = Made()
         let (rig, hc, _) = try rig(made)
@@ -60,15 +53,12 @@ extension HostArsenalTests {
         let desk = try GrantStore(rig.paths.grants).allow("desk", control: .full, socket: rig.paths.socket)
         let b = try await StreamClient(rig, grant: desk, caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.deviceIds])
         defer { b.close() }
-        // Two, neither the chat's: refused, both named; neither Mac is sent anything.
         #expect(route() == "desk,laptop")
         let shown = await ask("kore_show_tab", me, socket: socket, ["chat": AgentRefs.short(hc.id)])
         #expect(!shown.ok && shown.text == HostDaemon.severalMacsLine(["laptop", "desk"]), "\(shown.text)")
         #expect(![a, b].contains { $0.frames.contains { StreamWire.type($0) == BoxToolCall.type } })
-        // One follows it: that one.
         b.send(ChatFollow(chatId: hc.id, after: nil, log: nil))
         try await until { route() == "desk" }
-        // Both follow; the one whose window shows it (D1) is the one.
         a.send(ChatFollow(chatId: hc.id, after: nil, log: nil))
         try await until { route() == "desk,laptop" }
         var args = ControlArgs()

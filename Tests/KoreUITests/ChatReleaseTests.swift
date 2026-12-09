@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A closed tab gives its chat back: the chat, its transcript and what was drawn from it are
-/// freed, so Kore's memory follows the chats open, not every chat ever opened.
 @MainActor
 struct ChatReleaseTests {
     private func workspace(chats count: Int) -> Workspace {
@@ -15,7 +13,6 @@ struct ChatReleaseTests {
         return workspace
     }
 
-    /// A conversation of `turns` turns, as a resumed chat's history arrives.
     private func history(turns: Int) -> [ChatEvent] {
         var events: [ChatEvent] = []
         for turn in 0..<turns {
@@ -28,7 +25,6 @@ struct ChatReleaseTests {
         return events
     }
 
-    /// Waits for released objects: a chat's tasks end on their next turn of the run loop.
     private func settle(until done: () -> Bool) async {
         for _ in 0..<100 where !done() { try? await Task.sleep(for: .milliseconds(20)) }
     }

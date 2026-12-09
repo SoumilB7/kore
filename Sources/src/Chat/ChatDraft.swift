@@ -1,7 +1,5 @@
 import Foundation
 
-/// Only what the user has left in the composer. Sent/queued messages, scheduled sends and
-/// history are separate; restoring this value never starts a CLI or sends a message.
 package struct ChatDraft: Codable, Equatable, Sendable {
     package struct Command: Codable, Equatable, Sendable {
         package enum Kind: String, Codable, Sendable { case command, skill, kore }
@@ -48,6 +46,5 @@ package struct ChatDraft: Codable, Equatable, Sendable {
         self.attachmentURLs = attachmentURLs
     }
 
-    /// Whitespace is part of the draft, even when it is not currently sendable.
     package var isEmpty: Bool { text.isEmpty && command == nil && attachmentURLs.isEmpty }
 }

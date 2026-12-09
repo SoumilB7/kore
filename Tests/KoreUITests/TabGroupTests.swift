@@ -5,8 +5,6 @@ import Testing
 @testable import KoreUI
 @testable import KoreModel
 
-/// Browser-style tab groups: made by resting a tab on another, folded to a chip, moved, closed
-/// at once, and kept with the window.
 @MainActor
 struct TabGroupTests {
     private func workspace(tabs count: Int, folder: URL = FileManager.default.temporaryDirectory) -> Workspace {
@@ -56,10 +54,8 @@ struct TabGroupTests {
         let t = workspace.tabs
         let g = workspace.group(t[1], onto: t[0])!
         workspace.group(t[2], onto: t[1])
-        // [0 1 2] 3 4: 4 into the middle of the group.
         workspace.moveTab(t[4], to: 1)
         #expect(group(workspace, t[4]) == g)
-        // A member moved to the far end leaves.
         workspace.moveTab(t[0], to: 4)
         #expect(group(workspace, t[0]) == nil)
         #expect(workspace.members(of: g).map(\.id) == [t[4].id, t[1].id, t[2].id])
@@ -70,7 +66,6 @@ struct TabGroupTests {
         let t = workspace.tabs
         workspace.group(t[1], onto: t[0])
         workspace.group(t[2], onto: t[1])
-        // Let go in no group at a place inside the run: it goes to just past the run.
         workspace.moveTab(t[3], to: 1, group: nil)
         #expect(workspace.tabs.map(\.id) == [t[0].id, t[1].id, t[2].id, t[3].id])
         #expect(group(workspace, t[3]) == nil)
@@ -90,10 +85,8 @@ struct TabGroupTests {
         let t = workspace.tabs
         let a = workspace.group(t[1], onto: t[0])!
         workspace.group(t[4], onto: t[3])
-        // [0 1] 2 [3 4] 5: a after 2 (index among the other four tabs).
         workspace.moveGroup(a, to: 1)
         #expect(workspace.tabs.map(\.id) == [t[2].id, t[0].id, t[1].id, t[3].id, t[4].id, t[5].id])
-        // Into the other group's middle: just past it instead.
         workspace.moveGroup(a, to: 2)
         #expect(workspace.tabs.map(\.id) == [t[2].id, t[3].id, t[4].id, t[0].id, t[1].id, t[5].id])
     }
@@ -107,12 +100,10 @@ struct TabGroupTests {
         #expect(workspace.stripTabs.map(\.id) == [t[0].id, t[1].id, t[3].id])
         workspace.select(t[3])
         #expect(workspace.stripTabs.map(\.id) == [t[0].id, t[3].id])
-        // ⌃⇥ passes the folded tabs.
         workspace.selectAdjacent(1)
         #expect(workspace.activeID == t[0].id)
         workspace.selectAdjacent(-1)
         #expect(workspace.activeID == t[3].id)
-        // A folded tab picked from elsewhere opens its group.
         workspace.select(t[2])
         #expect(workspace.tabGroups.group(g)?.folded == false)
         #expect(workspace.stripTabs.count == 4)
@@ -207,14 +198,11 @@ struct TabGroupTests {
         #expect(strip.label == .name)
         #expect(strip.chipMinX(0) == strip.maxX(0) + Size.tabGap)
         #expect(strip.minX(1) == strip.chipMaxX(0) + Size.tabGap)
-        // Narrow: an open group's chip is its dot alone.
         let narrow = TabStrip(count: 3, width: 260, chips: [chip])
         #expect(narrow.label != .name)
         #expect(narrow.chipWidths == [Size.TabGroup.dotChip])
         let folded = TabStrip(count: 3, width: 260, chips: [TabStrip.Chip(id: UUID(), before: 1, named: 80, folded: true)])
         #expect(folded.chipWidths == [80])
-        // Many tabs, scrolling at letters (owner, 2026-12-09: an open group showed a bare dot):
-        // the open group keeps its name while tabs still fit beside it.
         let many = TabStrip(count: 30, width: 1000, chips: [chip])
         #expect(many.label == .letters && many.overflows)
         #expect(many.chipNames && many.chipWidths == [80])

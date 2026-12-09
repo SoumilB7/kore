@@ -1,11 +1,6 @@
 import KoreUI
 
-// Locators for the explorer and the editor (phase 12, §3). Paths are relative to the folder;
-// lines are counted from 1, as the editor shows them (the ids hold 0-based lines).
-
 extension Locator {
-    /// The explorer's row for a file or folder. Its folders open down to it when it isn't
-    /// built, as Reveal in Explorer does (which also selects it).
     static func treeRow(_ path: String) -> Locator {
         Locator(
             "the tree row “\(path)”",
@@ -18,7 +13,6 @@ extension Locator {
             reveal: { app in app.workspace?.storyRevealInTree(path) })
     }
 
-    /// The active file's text view.
     package static var editor: Locator {
         Locator("the editor") { app in
             guard let path = app.workspace?.storyActiveFile else { return .failure(LocatorMiss("the editor: the active tab isn't a file")) }
@@ -26,8 +20,6 @@ extension Locator {
         }
     }
 
-    /// The gutter's fold chevron on a line of the active file (registered whether it's drawn
-    /// or not: it only shows while the pointer is over the gutter).
     static func gutterChevron(line: Int) -> Locator {
         editorLine("the fold chevron on line \(line)", line) { workspace, index in
             if workspace.storyCanFold(line: index) { return .success(StoryID.Editor.gutterFold(index)) }
@@ -35,7 +27,6 @@ extension Locator {
         }
     }
 
-    /// The " ⋯ " chip after a folded line of the active file.
     package static func foldChip(line: Int) -> Locator {
         editorLine("the fold chip on line \(line)", line) { workspace, index in
             if workspace.storyIsFolded(line: index) { return .success(StoryID.Editor.foldChip(index)) }
@@ -61,7 +52,6 @@ extension Locator {
             reveal: { app in app.workspace?.storyScrollEditor(toLine: line - 1) })
     }
 
-    /// Quick open's row for a file (⌘P's list, as filtered by what's typed).
     static func quickOpenRow(_ path: String) -> Locator {
         Locator("the quick open row “\(path)”") { app in
             guard let workspace = app.workspace else { return .failure(LocatorMiss("no workspace")) }
@@ -70,7 +60,6 @@ extension Locator {
         }
     }
 
-    /// Search's row for a file that has results.
     static func searchFile(_ path: String) -> Locator {
         Locator("the search file row “\(path)”") { app in
             guard let workspace = app.workspace else { return .failure(LocatorMiss("no workspace")) }
@@ -82,8 +71,6 @@ extension Locator {
         }
     }
 
-    /// Search's result row for a line (1-based) of a file. Waits while the search runs; once it's
-    /// done, a missing hit fails with the hits there are.
     static func searchResult(_ path: String, line: Int) -> Locator {
         let description = "the search result “\(path):\(line)”"
         return Locator(
@@ -100,4 +87,3 @@ extension Locator {
             reveal: { app in app.workspace?.storyRevealSearchHit(path, line: line) })
     }
 }
-

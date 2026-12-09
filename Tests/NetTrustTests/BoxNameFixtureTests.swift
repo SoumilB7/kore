@@ -2,8 +2,6 @@ import Foundation
 import KoreTrust
 import Testing
 
-/// `box-named.json`, as the phone reads it too (S5): the Mac's push names the box, the box's word
-/// of a new name decodes, and a name the box wouldn't keep (blank, a control character) is none.
 @Suite("box name fixture")
 struct BoxNameFixtureTests {
     func frame(_ value: Any) throws -> Data { try JSONSerialization.data(withJSONObject: value) }

@@ -4,11 +4,6 @@ import KoreTrust
 import Observation
 import Tailnet
 
-// Scripted stand-ins for KoreNet's sides (storylines and snapshots): a switch that's on or off
-// as told, phones and a knocking phone, tailnet boxes to claim, and a join that goes as its
-// script says. No tailnet, no socket, no LocalAPI: nothing here leaves the process.
-
-/// KoreNet's switch as a script sets it.
 @MainActor @Observable
 package final class ScriptedNet: DevicesNet {
     package var facts: NetFacts
@@ -21,8 +16,6 @@ package final class ScriptedNet: DevicesNet {
         self.authURL = authURL
     }
 
-    /// What turning it on gives: installed Tailscale running, or (a storyline's) Kore's own
-    /// tailnet not signed in yet.
     package var onAs: (state: NetState, status: TailnetStatus) = (.installed, ScriptedNet.running)
 
     package func set(_ on: Bool) {
@@ -38,10 +31,8 @@ package final class ScriptedNet: DevicesNet {
 
     package func readStatus() { reads += 1 }
 
-    /// Restart pressed: the line goes, as Kore's does.
     package func restartHelper() { facts.helperStops = false }
 
-    /// The tailnet changes (Tailscale stopped, signed in, a key expiring).
     package func set(state: NetState, status: TailnetStatus?) {
         facts.state = state
         facts.status = status
@@ -51,7 +42,6 @@ package final class ScriptedNet: DevicesNet {
     package static let running = TailnetStatus(
         backendState: .running, selfNode: .init(publicKey: "nodekey:mac", tailscaleIPs: ["100.64.0.1"], userID: 7))
 
-    /// Running, with one peer online (a box's node): its key, name on the tailnet and address.
     package static func running(peer key: String, hostName: String, address: String) -> TailnetStatus {
         var status = running
         let json = #"{"PublicKey":"\#(key)","TailscaleIPs":["\#(address)","fd7a::1"],"Online":true,"HostName":"\#(hostName)","OS":"linux","CurAddr":"10.0.0.2:41641"}"#
@@ -60,7 +50,6 @@ package final class ScriptedNet: DevicesNet {
     }
 }
 
-/// Phones as a script has them, and a phone knocking in the Add device window.
 @MainActor
 package final class ScriptedPhones: PhoneDevices {
     package var phones: [PhoneFacts] = []
@@ -68,8 +57,6 @@ package final class ScriptedPhones: PhoneDevices {
     package var refusals: [DeviceRefusal] = []
     package private(set) var log: [String] = []
     var addLength: TimeInterval = 600
-    /// As Kore's: a phone let in from the window is said joined, and the window closes itself
-    /// after this long.
     package private(set) var joined: String?
     package var joinedFor: TimeInterval = 4
     private var joinedClose: Task<Void, Never>?
@@ -120,14 +107,12 @@ package final class ScriptedPhones: PhoneDevices {
         DeviceCardPanel.show(info) { [weak self] allow in self?.answered(allow, name: pending.name) }
     }
 
-    /// A phone joins from the Add device window: its card comes up (only while the window is open).
     package func knock(name: String) {
         guard let until = addUntil, Date() < until else { return }
         let info = DeviceCardInfo.phone(name: name, node: name.lowercased().replacingOccurrences(of: " ", with: "-"), address: "100.101.7.22", login: "you@example.com", firstSeen: Date())
         DeviceCardPanel.show(info) { [weak self] allow in self?.answered(allow, name: name) }
     }
 
-    /// It gave up before an answer.
     package func giveUp() { DeviceCardPanel.stopWaiting() }
 
     private func answered(_ allow: Bool, name: String) {
@@ -149,7 +134,6 @@ package final class ScriptedPhones: PhoneDevices {
     }
 }
 
-/// Tailnet boxes a script lists, and its claims.
 @MainActor
 package final class ScriptedClaims: BoxClaims {
     package var listed: [ClaimPeer] = []
@@ -167,7 +151,6 @@ package final class ScriptedClaims: BoxClaims {
         return await withCheckedContinuation { wake = $0 }
     }
 
-    /// The box ran `kore-host join`.
     package func arrive(_ peer: ClaimPeer) {
         arriving = peer
         wake?.resume(returning: peer)
@@ -186,8 +169,6 @@ package final class ScriptedClaims: BoxClaims {
             device: UUID(uuidString: "7F3A91C2-0000-4000-8000-000000000000"), key: Self.key, claim: true))
     }
 
-    /// The script's box key, and the code it printed (`kore-host join`): its secret, then the
-    /// check for that key.
     package static let key = Data("box-2 key".utf8)
     package static let code = ClaimCode.printed(secret: "482913", key: key)
 
@@ -198,7 +179,6 @@ package final class ScriptedClaims: BoxClaims {
     }
 }
 
-/// A join that goes as its script says, step by step.
 @MainActor
 package final class ScriptedJoin: BoxNetJoinRunner {
     package enum Path: Sendable { case usual, relayed, noSudo, signIn, unreachable }
@@ -213,7 +193,6 @@ package final class ScriptedJoin: BoxNetJoinRunner {
         join.started(version: "0.31")
     }
 
-    /// The next thing the box says.
     package func advance(_ join: BoxNetJoin) {
         switch (path, join.ending) {
         case (.noSudo, .working) where join.rows.count == 2:
@@ -250,13 +229,10 @@ package final class ScriptedJoin: BoxNetJoinRunner {
     package func offersKoreTailnet(_ join: BoxNetJoin) -> Bool { offersSidecar }
 }
 
-/// A box's SSH → KoreNet upgrade as its `kore-host upgrade` report says: read by the same
-/// `BoxNetJoin.outcome` the real run uses; on, its link moves to the tailnet at once.
 @MainActor
 package final class ScriptedUpgrade: BoxNetJoinRunner {
     package let report: String
     package let macAccount: String?
-    /// The link moved (the box list shows it on the tailnet).
     package var linked: (@MainActor () -> Void)?
 
     package init(report: String, macAccount: String?, linked: (@MainActor () -> Void)? = nil) {
@@ -286,18 +262,13 @@ package final class ScriptedUpgrade: BoxNetJoinRunner {
     package func offersKoreTailnet(_ join: BoxNetJoin) -> Bool { false }
 }
 
-/// The box list as a script has it (Devices' "Add a box", Use SSH…): SSH config hosts, boxes
-/// listed, each answering and setting up a step at a time as told. No ssh runs.
 @MainActor @Observable
 package final class ScriptedBoxes: BoxAdding {
     package var hosts: [String]
     package private(set) var boxes: [BoxList.Box] = []
     @ObservationIgnored package private(set) var log: [String] = []
-    /// Set up's steps, as the box list says them.
     @ObservationIgnored package var steps: [String]
-    /// The boxes' upgrades, for their rows' lines (storylines: their own).
     @ObservationIgnored package var upgrades: BoxUpgrades?
-    /// Boxes whose link moved to the tailnet, with the tailnet they said.
     package private(set) var onNet: [String: String] = [:]
 
     package init(hosts: [String] = ["mybox", "gpu-box", "pi"], steps: [String]? = nil) {
@@ -329,7 +300,6 @@ package final class ScriptedBoxes: BoxAdding {
         log.append([action.title, alias].joined(separator: " "))
         switch action {
         case .trust(let offer):
-            // Trusted: Set up goes on where the key stopped it.
             trusted.append(offer.fingerprints.first ?? "")
             guard offer.setUp, let first = steps.first else { return answer(alias) }
             update(alias) { $0.status = .working(first) }
@@ -344,44 +314,35 @@ package final class ScriptedBoxes: BoxAdding {
         }
     }
 
-    /// Fingerprints a Trust added (storylines check what was shown is what was trusted).
     @ObservationIgnored package private(set) var trusted: [String] = []
-    /// Host names the boxes have (the real list finds them over SSH): the row's name after Set up.
     @ObservationIgnored package var hostnames: [String: String] = [:]
-    /// Boxes whose Set up meets a new host key, its fingerprint as ssh prints it.
     @ObservationIgnored package var hostKeys: [String: String] = [:]
 
     private func meetKey(_ key: String) {
         guard let print = hostKeys.removeValue(forKey: key) else { return }
-        // The scripted boxes are plain aliases: the SSH name is the key.
         let ssh = key
         let offer = BoxHostKey.Offer(
             ssh: ssh, fingerprints: ["ED25519 " + print], lines: [ssh + " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStoryline"], command: "ssh " + ssh, setUp: true)
         update(key) { $0.status = .failed(offer.line, .trust(offer)) }
     }
 
-    /// The box's key changed since this Mac last saw it: said plainly, never a Trust.
     package func keyChanged(_ alias: String) {
         let why = BoxSetup.sshFailure(alias, "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!")
         update(alias) { $0.status = .unreachable(why.message, why.fix) }
     }
 
-    /// The box wants a key this Mac hasn't given it: a command for Terminal, Check again beside it.
     package func needsKey(_ alias: String) {
         let why = BoxSetup.sshFailure(alias, "Permission denied (publickey).")
         update(alias) { $0.status = .unreachable(why.message, why.fix) }
     }
 
-    /// The box's link went back to SSH (its tailnet node stopped).
     package func leaveNet(_ alias: String) {
         onNet[alias] = nil
         Devices.shared.changed()
     }
 
-    /// The box answers its first probe: SSH works, kore-host isn't there.
     package func answer(_ alias: String) { update(alias) { $0.status = .notSetUp } }
 
-    /// The set-up's next step, and after the last, the box ready.
     package func advance(_ alias: String) {
         guard case .working(let now)? = boxes.first(where: { $0.alias == alias })?.status else { return }
         if let at = steps.firstIndex(of: now), at + 1 < steps.count {
@@ -391,18 +352,15 @@ package final class ScriptedBoxes: BoxAdding {
                 $0.status = .ready
                 $0.fresh = true
             }
-            // Its own name, as Set up found it: the alias is its SSH route from now on.
             NodeDirectory.shared.noteFound(hostnames[alias], alias: alias)
         }
     }
 
-    /// The box's link moved to the tailnet (`tailnet`: what the box said it's on).
     package func joinNet(_ alias: String, tailnet: String) {
         onNet[alias] = tailnet
         Devices.shared.changed()
     }
 
-    /// Devices' rows for the boxes listed.
     package func facts() -> [BoxFacts] {
         boxes.map { box in
             var facts = BoxFacts(key: box.alias, name: NodeNames.name(box.alias))

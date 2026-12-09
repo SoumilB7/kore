@@ -3,14 +3,6 @@ import Foundation
 import HostClient
 import KoreUI
 
-// A box set up over SSH reaching KoreNet (the box's own tailnet): Linux or a Mac, reached over
-// Tailscale or another way, and a box signed in to another Tailscale account. Each goes from
-// Devices' "Add a box" → Use SSH… → Set up to the box on KoreNet, or to the one line its row
-// says. The box's `kore-host upgrade` report is scripted as kore-host prints it, and read by the
-// same `BoxNetJoin.outcome` the real upgrade uses: no ssh, no tailnet, no browser.
-
-/// 1: a Linux box reached over Tailscale: Set up, then the upgrade finds its Tailscale running
-/// and the link moves to the tailnet with nothing asked.
 final class BoxTailnetLinuxOverTailscale: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -23,9 +15,6 @@ final class BoxTailnetLinuxOverTailscale: ChatStoryline {
     }
 }
 
-/// 2: a Linux box reached another way, no Tailscale there: its own tailnet (kore-tailnet) waits
-/// for a sign-in. The row says so and offers "Sign in ↗", never opening a page by itself (no
-/// curl, no sudo); the owner's one click opens it here, and once signed in the next look joins.
 final class BoxTailnetLinuxOtherWay: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -36,9 +25,6 @@ final class BoxTailnetLinuxOtherWay: ChatStoryline {
     }
 }
 
-/// 3: a Mac box reached over Tailscale whose Tailscale kore-host can't read (the App Store build,
-/// a non-admin user): Kore's own tailnet there, never "absent" and never a Linux line; the same
-/// one sign-in, then on KoreNet.
 final class BoxTailnetMacOverTailscale: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -47,8 +33,6 @@ final class BoxTailnetMacOverTailscale: ChatStoryline {
     }
 }
 
-/// 4: a Mac box reached another way whose own Tailscale is signed out: "Open Tailscale on mybox
-/// and sign in", with nothing to copy (no curl, no sudo); once its owner did, the next look joins.
 final class BoxTailnetMacOtherWay: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -73,9 +57,6 @@ final class BoxTailnetMacOtherWay: ChatStoryline {
     }
 }
 
-/// D: a box whose tailnet is signed in to another Tailscale account: the row says so with one
-/// action, "Sign in again ↗" (it still works over SSH meanwhile); the owner's click signs the box's
-/// tailnet out and opens its new page here; signed in with the Mac's account, the next look joins.
 final class BoxTailnetOtherAccount: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -104,18 +85,14 @@ final class BoxTailnetOtherAccount: ChatStoryline {
     }
 }
 
-/// The steps and script the box-tailnet storylines share.
 @MainActor
 enum BoxTailnetStory {
     static let owner = "owner@example.com"
     static let page = "https://login.tailscale.com/a/k0re1"
     static let page2 = "https://login.tailscale.com/a/k0re2"
-    /// This storyline's own upgrades (never Kore's), and the "Sign in again" clicks.
     static var upgrades = BoxUpgrades()
     static var relogins = 0
 
-    /// Devices with KoreNet on (this Mac signed in as `owner`), then "Add a box" → Use SSH… →
-    /// mybox → Set up, to Ready.
     static func setUp() -> [any Step] {
         [
             DevicesSetUp(on: true, scriptedBoxes: true, release: false),
@@ -126,7 +103,6 @@ enum BoxTailnetStory {
                 DevicesStory.boxes?.upgrades = upgrades
                 Devices.shared.reloginBox = { key in
                     relogins += 1
-                    // The box's tailnet signs out and has a new page: asked for, so opened here.
                     let report = report(os: "linux", ["tailnet": "kore", "tailscale": "absent", "login": page2, "error": "tailscale signed out"])
                     upgrade(report)
                     if let url = URL(string: page2) { Devices.shared.openURL(url) }
@@ -140,7 +116,6 @@ enum BoxTailnetStory {
             WaitForElement(.id(StoryID.Net.useSSH)),
             Press(.id(StoryID.Net.useSSH)),
             WaitForElement(.id(StoryID.Net.boxField)),
-            // The field's editor, not the composer's text: the pane shares the chat's window.
             Expect("the field has the keys") { story in (story.window?.firstResponder as? NSTextView)?.isFieldEditor == true },
             TypeText("mybox\n"),
             WaitForElement(.id(StoryID.Net.boxLine)),
@@ -156,8 +131,6 @@ enum BoxTailnetStory {
         ]
     }
 
-    /// Kore's own tailnet on the box waits for its sign-in: the row's line and "Sign in ↗", the
-    /// page opened only by the click, then signed in and on KoreNet.
     static func signInAndJoin(os: String) -> [any Step] {
         [
             Do("the Mac upgrades mybox: Kore's tailnet there waits for a sign-in") { _ in
@@ -177,7 +150,6 @@ enum BoxTailnetStory {
         ]
     }
 
-    /// `kore-host upgrade`'s report as the box prints it (`HostUpgrade.Report`), with `fields`.
     static func report(os: String, _ fields: [String: String]) -> String {
         var lines = [
             "version: 0.2.3", "link: 1.12", "update: current", "service: running", "device: 7f3a91c2-0000-4000-8000-000000000000", "code: 7f3a 91c2",
@@ -190,7 +162,6 @@ enum BoxTailnetStory {
         return lines.joined(separator: "\n")
     }
 
-    /// The box's upgrade runs once with `report` (its row then says what it ended on).
     static func upgrade(_ report: String) {
         let join = BoxNetJoin(key: "mybox", name: "mybox")
         let runner = ScriptedUpgrade(report: report, macAccount: DevicesStory.net?.facts.status?.login) {
@@ -204,7 +175,6 @@ enum BoxTailnetStory {
     static func row() -> DeviceRow? { Devices.shared.picture().devices.first { $0.id == "mybox" } }
     static func rows() -> [String] { (upgrades.joins["mybox"]?.rows ?? []).map { $0.title + ($0.detail.map { " · " + $0 } ?? "") } }
 
-    /// The row's one line, and that it never carries a line for another system.
     static func line(_ expected: String) -> Expect {
         Expect("mybox's row: \(expected)", found: { _ in row().flatMap { DevicesWords.detail($0, now: Date()) } }) { _ in
             guard let row = row() else { return false }
@@ -212,7 +182,6 @@ enum BoxTailnetStory {
         }
     }
 
-    /// On KoreNet: the run ended done and the row is on the tailnet.
     static func joined() -> Expect {
         Expect("mybox on KoreNet", found: { _ in "\(String(describing: upgrades.joins["mybox"]?.ending)) \(String(describing: row()?.route))" }) { _ in
             upgrades.joins["mybox"]?.ending == .done && row()?.route == .tailnet && row().flatMap { DevicesWords.detail($0, now: Date()) } == "Tailscale"
@@ -223,7 +192,6 @@ enum BoxTailnetStory {
         Press(.id(StoryID.Net.more("mybox")))
     }
 
-    /// The row's ⋯ menu is open and its titles hold.
     static func menu(_ what: String, _ check: @escaping @MainActor ([String]) -> Bool) -> Expect {
         Expect("mybox's menu: \(what)", found: { _ in StoryID.Options.rows.map(\.title).joined(separator: ", ") }) { _ in
             let titles = StoryID.Options.rows.map(\.title)
@@ -231,7 +199,6 @@ enum BoxTailnetStory {
         }
     }
 
-    /// Presses the open popup's row titled `title`.
     struct PressRow: Step {
         let title: String
         var label: String { "press “\(title)”" }
@@ -245,7 +212,6 @@ enum BoxTailnetStory {
     }
 }
 
-/// Kore's own "Sign in again" put back after the storyline.
 private final class BoxTailnetReset: StoryFinishing {
     func finish() {
         Devices.shared.reloginBox = { BoxUpgrades.shared.relogin($0) }

@@ -6,8 +6,6 @@ import Glibc
 import Musl
 #endif
 
-/// The box's clocks no one sets (F25): the monotonic clock with suspend counted, and the boot it
-/// counts from.
 enum HostClock {
     static func mono() -> (boot: String, ms: Int64) {
         var spec = timespec()
@@ -22,7 +20,6 @@ enum HostClock {
     }
 
     #if !os(Linux)
-    /// A Mac's boot (dev runs and tests): when it booted.
     private static let bootTime: String = {
         var time = timeval()
         var size = MemoryLayout<timeval>.size

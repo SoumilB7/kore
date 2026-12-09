@@ -1,8 +1,5 @@
 import Foundation
 
-/// The hosts named in `~/.ssh/config`, read only (never written): each `Host` line's names, without
-/// patterns (`*`, `?`, `!`), Git hosts, and tunnels named `…-login` or `…-browser`, which aren't
-/// boxes. Read again only when the file changed.
 package enum SSHHosts {
     package static var config: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh/config")
@@ -32,7 +29,6 @@ package enum SSHHosts {
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.hasPrefix("#") else { continue }
-            // "Host a b", "Host=a", "host a # note"
             let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "=" }).map(String.init)
             guard let key = words.first, key.lowercased() == "host" else { continue }
             for name in words.dropFirst() {

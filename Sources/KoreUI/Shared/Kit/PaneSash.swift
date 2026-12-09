@@ -1,14 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The divider between a pane and the content beside it: a hairline that drags to resize the
-/// pane within `range`, lit after a moment under the pointer, with the resize cursor; a
-/// double-click gives the pane back its own width (`reset`). The pane is on the window's leading
-/// side (the explorer: dragging right widens it) or its trailing side (Devices: dragging left
-/// widens it), as `edge` says. `dragging` says when a drag starts and ends, however it ends: the
-/// content beside it holds still meanwhile (`heldBesideSash`) and wraps anew once, as it ends.
 struct PaneSash: View {
-    /// Which side of the window the pane is on.
     enum Edge { case leading, trailing }
 
     @Binding var width: CGFloat
@@ -25,8 +18,6 @@ struct PaneSash: View {
     @StateObject private var watch = SashDragWatch()
 
     var body: some View {
-        // The hit area is wider than the line, laid out as the line alone and drawn over the
-        // panes on either side, so the press is the sash's wherever it lands on it.
         let hit = Layout.Explorer.sashHit
         Color.clear
             .frame(width: hit)
@@ -34,7 +25,6 @@ struct PaneSash: View {
             .overlay { Rectangle().fill(hot.value || held.value ? Theme.accentLine : Theme.border).frame(width: Stroke.hairline) }
             .contentShape(Rectangle())
             .pointerStyle(.columnResize)
-            // Inside the hover: however far the pointer outruns the line, it never left the sash.
             .overlay { if held.value { SashDragCursor(style: .columnResize) } }
             .allowsWindowActivationEvents(true)
             .onHover { inside in
@@ -58,7 +48,7 @@ struct PaneSash: View {
                     }
                     .onEnded { _ in end() }
             )
-            // SwiftUI can drop a drag without `onEnded`: the pressed state still goes back.
+            // SwiftUI can drop a drag without calling onEnded; reset pressed state here.
             .onChange(of: pressed) { _, now in
                 guard !now else { return }
                 end()
@@ -74,14 +64,10 @@ struct PaneSash: View {
             .zIndex(2)
     }
 
-    /// The pane's width `moved` points into a drag that began at `base`: a leading pane follows
-    /// the pointer, a trailing one grows as it goes the other way. Within `range`.
     static func width(base: CGFloat, moved: CGFloat, edge: Edge, range: ClosedRange<CGFloat>) -> CGFloat {
         min(max(edge == .leading ? base + moved : base - moved, range.lowerBound), range.upperBound)
     }
 
-    /// The dev bench's `sash` step: the sash shown last, moved `moved` points into a drag as the
-    /// pointer moves it, and let go with nil.
     @MainActor static var benched: ((CGFloat?) -> Void)?
 
     private func drive(_ moved: CGFloat?) {
@@ -91,7 +77,6 @@ struct PaneSash: View {
     }
 
     private func begin(at moved: CGFloat) {
-        // A drag cut off (the window lost focus) that carries on goes on from the pointer.
         start.value = cut.value ? (edge == .leading ? width - moved : width + moved) : width
         cut.value = false
         held.value = true
@@ -112,18 +97,12 @@ struct PaneSash: View {
 }
 
 extension View {
-    /// The content beside a sash, held at `width` through its drag: it keeps its size and stays
-    /// put against its far edge while the pane beside it moves over it or away from it, so nothing
-    /// in it lays out. `pane`: the side the dragged pane is on (the content holds to the other).
-    /// With nil it's the room left, as any content.
     func heldBesideSash(_ width: CGFloat?, pane: PaneSash.Edge = .leading) -> some View {
         frame(width: width, alignment: .leading)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: width == nil || pane == .trailing ? .leading : .trailing)
     }
 }
 
-/// Far wider than anything, clear, over the sash while it drags: the resize cursor holds however
-/// far the pointer outruns the line. It takes no press: its drag has the pointer already.
 struct SashDragCursor: View {
     let style: PointerStyle
 
@@ -132,16 +111,11 @@ struct SashDragCursor: View {
     }
 }
 
-/// A sash under the pointer: a view under it that sets the cursor as the pointer moves leaves
-/// the cursor to the sash.
 @MainActor
 enum SashPointer {
     static var over = false
 }
 
-/// Tells a sash's drag it's over when what ends a drag never reached it: the pointer moving
-/// or pressing again with no release seen, or the window or the app losing focus. It listens only
-/// while the drag runs.
 @MainActor
 final class SashDragWatch: ObservableObject {
     private var monitor: Any?

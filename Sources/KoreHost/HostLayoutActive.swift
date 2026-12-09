@@ -1,16 +1,9 @@
 import Foundation
 import LinkProtocol
 
-/// A box that lays out its windows (0.3.14 S6, after the switch; D3, D4 C): each window's tab
-/// order, tab groups and boards are kept in `windows.json` and said in its `LinkWindow`, and every
-/// viewer, a Mac or a phone alike, changes them with the same intents a Mac's own windows take
-/// (`tab.move`, `group.*`, `board.*`, `window.reopen`). Before the switch these are refused, saying
-/// each Mac lays out box windows.
 extension HostDaemon {
-    /// The box lays out its windows.
     var layoutActive: Bool { layoutStore.authority.mode == .active }
 
-    /// Who lays out its windows, as snapshots and deltas say it.
     var layoutState: LayoutState {
         let authority = layoutStore.authority
         return LayoutState(
@@ -18,9 +11,6 @@ extension HostDaemon {
             forgotten: layoutStore.layout.forgotten.flatMap { $0.isEmpty ? nil : $0 })
     }
 
-    /// A window's tabs and groups as its layout keeps them: boards' chats in their sections, not
-    /// as tabs; tabs in the layout's order, then any new since (its chats in their order, then its
-    /// boards); each tab's group.
     static func arranged(_ kept: BoxLayout.Window, _ here: [HostChat]) -> ([LinkTab], [LinkGroup]?) {
         let open = Set(here.map(\.id))
         let boards = (kept.boards ?? []).map { board -> LayoutBoard in
@@ -63,7 +53,6 @@ extension HostDaemon {
         return (tabs, groups.isEmpty ? nil : groups.map(\.link))
     }
 
-    /// The window's layout entry as its viewers see it now (its tabs in their order).
     func shownLayout(_ windowId: String) -> (folder: String, window: LinkWindow, kept: BoxLayout.Window)? {
         guard let folder = folder(windowId: windowId), let window = windows.first(where: { $0.id == windowId }) else { return nil }
         let kept = layoutStore.layout.windows.first { $0.id == windowId }
@@ -71,19 +60,15 @@ extension HostDaemon {
         return (folder, window, kept)
     }
 
-    /// A tab's window, by the tab's id.
     private func windowOf(tab tabId: String) -> String? { windows.first { $0.tabs.contains { $0.id == tabId } }?.id }
 
-    /// A board's window, by the board's tab id.
     private func windowOf(board tabId: String) -> String? {
         layoutStore.layout.windows.first { ($0.boards ?? []).contains { $0.tabId == tabId } }?.id
     }
 
-    /// One change to a window's layout: made on the box now (`byBox`, `editedAt`), kept, and said.
     func edit(_ windowId: String, _ change: (inout BoxLayout.Window, LinkWindow) -> Void) {
         guard let (_, window, kept) = shownLayout(windowId) else { return }
         var next = kept
-        // The order as shown, so a change keeps every other tab where it was.
         next.order = window.tabs.map(\.id)
         next.chatIds = window.tabs.compactMap(\.chatId)
         change(&next, window)
@@ -98,7 +83,6 @@ extension HostDaemon {
 
     static func short() -> String { String(UUID().uuidString.lowercased().prefix(8)) }
 
-    /// `tab.move`, `group.*`, `board.*`, `window.reopen` on a box window. Refused before the switch.
     func layoutIntent(_ kind: LayoutIntent, _ args: ControlArgs, id: String) -> LinkMessage.Result {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         guard layoutActive else { return fail(.invalid, LayoutResult.notYet) }
@@ -133,7 +117,6 @@ extension HostDaemon {
                 }
                 switch args.groupId {
                 case nil:
-                    // Out of its group, after the group's last tab.
                     if let left {
                         var order = (kept.order ?? []).filter { $0 != tabId }
                         let last = order.lastIndex { left.tabIds.contains($0) } ?? (order.count - 1)
@@ -149,7 +132,6 @@ extension HostDaemon {
                 case let group?:
                     if let i = groups.firstIndex(where: { $0.id == group }) {
                         groups[i].tabIds.append(tabId)
-                        // After its last tab.
                         var order = (kept.order ?? []).filter { $0 != tabId }
                         let last = order.lastIndex { groups[i].tabIds.contains($0) } ?? (order.count - 1)
                         order.insert(tabId, at: min(last + 1, order.count))
@@ -180,7 +162,6 @@ extension HostDaemon {
                 if kind == .groupEdit {
                     if let name = args.name { kept.groups?[i].name = String(name.prefix(LinkPolicy.maxTitle)) }
                     if let color = args.color { kept.groups?[i].color = color }
-                    // Renamed or recoloured by the user: theirs from then on.
                     if args.name != nil || args.color != nil { kept.groups?[i].madeBy = nil }
                     if let folded = args.folded { kept.groups?[i].folded = folded }
                 } else {
@@ -189,7 +170,6 @@ extension HostDaemon {
             }
             if kind == .groupEdit, args.name != nil || args.color != nil { userTookOver(window.id, group: groupId) }
             if kind != .groupEdit {
-                // A deleted group is the box's tombstone: no import brings it back.
                 layoutStore.change { $0.deletedGroups = Array(Set(($0.deletedGroups ?? []) + [groupId])).sorted() }
             }
             return .init(id: id, ok: true)
@@ -222,10 +202,6 @@ extension HostDaemon {
         }
     }
 
-    /// One board change: a chat onto a section (a new one for "new", the first when none named),
-    /// off it to a tab after the board, a section renamed or removed (its chats to its
-    /// neighbour, or back to tabs when it's the only one), or the board closed (its chats back to
-    /// tabs where it was, as a Mac's).
     static func board(_ kept: inout BoxLayout.Window, _ op: LayoutIntent.Board, _ boardTab: String, _ args: ControlArgs) {
         guard let b = kept.boards?.firstIndex(where: { $0.tabId == boardTab }), var board = kept.boards?[b] else { return }
         var order = kept.order ?? []
@@ -245,7 +221,6 @@ extension HostDaemon {
             return
         case .attach:
             guard let chatId = args.chatId else { return }
-            // Off any other board of the window first.
             var boards = kept.boards ?? []
             for i in boards.indices {
                 for s in boards[i].board.sections.indices { boards[i].board.sections[s].chatIds.removeAll { $0 == chatId } }
@@ -290,7 +265,6 @@ extension HostDaemon {
         kept.order = order
     }
 
-    /// `chat.new`'s place in a box window that the box lays out: its group, or a board's section.
     func place(_ hc: HostChat, _ place: ChatPlace?) {
         guard layoutActive, let place else { return }
         let windowId = Self.windowID(hc.record.folder)
@@ -309,8 +283,6 @@ extension HostDaemon {
         }
     }
 
-    /// The user put tabs in a group of theirs, or made a group theirs: its chats are the user's
-    /// now, no agent's to tidy (`Workspace.userTookOver`).
     func userTookOver(_ windowId: String, tabs: [String]? = nil, group: String? = nil) {
         let groups = layoutStore.layout.windows.first { $0.id == windowId }?.groups ?? []
         let owned = Set(groups.filter { $0.madeBy == nil && (group == nil || $0.id == group) }.flatMap(\.tabIds).filter { tabs?.contains($0) ?? true })
@@ -319,8 +291,6 @@ extension HostDaemon {
         if !taken.isEmpty { broadcast(chats: taken) }
     }
 
-    /// A group's tabs sit side by side (as a Mac's): a tab moved out of its group's run leaves the
-    /// group; one dropped inside another group's run joins it.
     static func keepRuns(_ kept: inout BoxLayout.Window, moved tabId: String) {
         let order = kept.order ?? []
         let groups = kept.groups ?? []
@@ -343,7 +313,6 @@ extension HostDaemon {
     }
 }
 
-/// The layout intents the box takes once it lays out its windows.
 enum LayoutIntent: Equatable {
     enum Board { case attach, detach, section, close }
     case windowReopen, tabMove, groupSet, groupEdit, groupUngroup, groupClose, boardNew, board(Board)

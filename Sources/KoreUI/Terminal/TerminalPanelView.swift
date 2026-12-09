@@ -3,7 +3,6 @@ import KoreCore
 import SwiftUI
 import SwiftTerm
 
-/// The explorer is outside this column and therefore keeps its entire height.
 struct TerminalWorkspace: View {
     let workspace: Workspace
 
@@ -59,7 +58,6 @@ private struct TerminalPanelView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // The native view sits inside the inset, so its columns fit the inset width.
                     .padding(.horizontal, Layout.Terminal.side)
                     .padding(.top, Layout.Terminal.top)
                     .padding(.bottom, Space.xs)
@@ -124,7 +122,6 @@ private struct TerminalPanelView: View {
                 .storyID(StoryID.Terminal.maximize)
             IconButton(symbol: "chevron.down", help: "Hide terminal (⌃`)") { panel.hide() }
                 .storyID(StoryID.Terminal.hide)
-            // Closing ends the shell: last, past a rule, red only under the pointer.
             if let active = panel.active {
                 Rectangle().fill(Theme.border).frame(width: Size.divider.width, height: Size.divider.height)
                 IconButton(symbol: "trash", hoverTint: Theme.danger,
@@ -148,7 +145,6 @@ private struct TerminalListRow: View {
                 HStack(spacing: Space.sm) {
                     Image(systemName: entry.session == nil ? "doc.text" : "terminal").font(Chrome.label)
                     Text(panel.title(of: entry)).font(Chrome.label).lineLimit(1).truncationMode(.middle)
-                    // The header says it for the shown one; a row says it for the rest.
                     if let command = entry.command, command.isLive {
                         BlinkingDot().storyMark(StoryID.Terminal.running(command.id))
                     }
@@ -256,15 +252,12 @@ private struct TerminalSash: View {
 private struct TerminalHost: NSViewRepresentable {
     let entry: TerminalEntry
     let panel: TerminalPanel
-    /// The window's zoom: a change sets the shell's font once (`TerminalShell.follow`).
     let zoom: CGFloat
 
     func makeNSView(context: Context) -> Container { Container() }
     func updateNSView(_ host: Container, context: Context) {
         let serial = panel.focusSerial
         TerminalShell.follow(entry.view, scale: zoom)
-        // Read when the focus is about to be taken, not as of this update: a rename started since
-        // (its field holding the typing) keeps it.
         host.install(entry, focus: serial, allowsFocus: { [weak panel] in panel?.renaming == nil }) { panel.appliedFocus(serial) }
     }
 
@@ -310,8 +303,6 @@ private struct TerminalHost: NSViewRepresentable {
     }
 }
 
-/// Window-scoped shortcuts work even with a native terminal as first responder, and never
-/// act on another window's panel. The Terminal menu exposes the same actions.
 struct TerminalKeys: ViewModifier {
     let workspace: Workspace
     @StateObject private var monitor = Held<Any?>(nil)

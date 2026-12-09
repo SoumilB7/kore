@@ -6,9 +6,6 @@ import LinkProtocol
 import Synchronization
 import Testing
 
-/// How `kore-tailnet` gets to a box from this Mac: Set up puts it beside kore-host (unless the
-/// same one is there), and the binary comes from a dev folder, the cache, or the release, taken
-/// only when its signed SHA256SUMS checks out. No ssh (FakeSSH), no network (a fetch in memory).
 @Suite("box tailnet binary")
 struct BoxTailnetBinaryTests {
     @Test func setUpPutsItBesideKoreHost() async throws {
@@ -29,14 +26,11 @@ struct BoxTailnetBinaryTests {
         #expect(calls[at - 2] == "ssh mybox mv -f .local/bin/kore-host.new .local/bin/kore-host")
         #expect(calls[at - 1].hasPrefix("ssh mybox sha256sum .local/bin/kore-tailnet"))
         #expect(calls[at + 1].contains("usage: kore-tailnet") && calls[at + 1].contains("mv -f .local/bin/kore-tailnet.new .local/bin/kore-tailnet"))
-        // Before the daemon starts: it runs Kore's own tailnet when the box has no Tailscale.
         #expect(calls[at + 2] == "ssh mybox .local/bin/kore-host install-service")
         let said = await MainActor.run { steps.all }
         #expect(said.contains("Copying kore-tailnet to mybox…"))
     }
 
-    /// Set up's last step (KoreNet on here): Kore's tailnet there on and signed in. Its page
-    /// opens here once, the step waits for the sign-in, and the result is said with Ready.
     @Test func setUpSignsInKoresTailnetLast() async throws {
         let fake = try FakeSSH()
         defer { fake.finish() }
@@ -55,7 +49,6 @@ struct BoxTailnetBinaryTests {
         #expect(calls.last == "ssh mybox .local/bin/kore-host tailnet --until-in --within 300")
         let said = await MainActor.run { steps.all }
         #expect(said.contains("Kore's tailnet on mybox…") && said.contains("Kore's tailnet on mybox · finish signing in, it's open in your browser"))
-        // Signed in already: no page, no wait.
         try Data("own: in\nlogin: me@example.com\n".utf8).write(to: fake.root.appendingPathComponent("tailnet-first"))
         opened.urls.withLock { $0 = [] }
         let again = try await setup.run(allow: false) { _ in }
@@ -70,7 +63,6 @@ struct BoxTailnetBinaryTests {
         #expect(!fake.calls.contains { $0.contains("kore-tailnet") })
     }
 
-    /// The release's, only when its sums are signed by the key and its hash matches; kept after.
     @Test func theReleasesIsTakenOnlyWhenSigned() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ktb-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -87,7 +79,6 @@ struct BoxTailnetBinaryTests {
         let files = ["SHA256SUMS": good, "SHA256SUMS.sig": try key.signature(for: good), "kore-tailnet-linux-x86_64.xz": packed]
         let publicKey = key.publicKey.rawRepresentation.base64EncodedString()
 
-        // Another key's signature, or a file that isn't the one signed: nothing.
         let other = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
         #expect(await BoxTailnetBinary.local("linux-x86_64", override: nil, helper: nil, build: build, fetch: fetch(files), key: other) == nil)
         var swapped = files
@@ -96,13 +87,10 @@ struct BoxTailnetBinaryTests {
 
         let got = try #require(await BoxTailnetBinary.local("linux-x86_64", override: nil, helper: nil, build: build, fetch: fetch(files), key: publicKey))
         #expect(try Data(contentsOf: got.url) == plain && !got.temporary)
-        // Kept: the next box takes it without the network.
         let again = try #require(await BoxTailnetBinary.local("linux-x86_64", override: nil, helper: nil, build: build, fetch: fetch([:]), key: publicKey))
         #expect(again.url == got.url)
     }
 
-    /// This Kore's own release first; the latest only when that one has no kore-tailnet, and then
-    /// never kept under this Kore's (older) label.
     @Test func ownVersionFirstAndANewerOneIsNeverKept() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ktb-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -110,7 +98,6 @@ struct BoxTailnetBinaryTests {
         let kept = root.appendingPathComponent("kore-host/0.2.3-aaaaaaa-kore-tailnet-linux-x86_64")
         let key = Curve25519.Signing.PrivateKey()
         let publicKey = key.publicKey.rawRepresentation.base64EncodedString()
-        /// A release folder: its signed sums (version `version`), and the asset when it has one.
         func release(_ version: String, asset: Data?) throws -> [String: Data] {
             var lines = ["# kore \(version) \(String(repeating: "b", count: 40))"]
             if let asset { lines.append(SHA256.hash(data: asset).map { String(format: "%02x", $0) }.joined() + "  kore-tailnet-linux-x86_64.xz") }
@@ -130,7 +117,6 @@ struct BoxTailnetBinaryTests {
         }
         let mine = "https://github.com/SoumilB7/kore/releases/download/v0.2.3/", latest = "https://github.com/SoumilB7/kore/releases/latest/download/"
 
-        // Its own release has none: the latest's, used once and not kept as 0.2.3's.
         let fallback = try #require(await BoxTailnetBinary.local(
             "linux-x86_64", override: nil, helper: nil, build: build,
             fetch: fetch([mine: try release("0.2.3", asset: nil), latest: try release("0.2.4", asset: newer)]), key: publicKey))
@@ -139,7 +125,6 @@ struct BoxTailnetBinaryTests {
         #expect(asked.withLock { $0.first } == mine + "SHA256SUMS")
         try? FileManager.default.removeItem(at: fallback.url)
 
-        // Its own has one: that one, kept; the latest never asked.
         asked.withLock { $0 = [] }
         let got = try #require(await BoxTailnetBinary.local(
             "linux-x86_64", override: nil, helper: nil, build: build,
@@ -149,7 +134,6 @@ struct BoxTailnetBinaryTests {
         #expect(!asked.withLock { $0 }.contains { $0.hasPrefix(latest) })
     }
 
-    /// A Mac box gets Kore.app's own helper; a dev folder's comes first.
     @Test func aMacBoxGetsTheAppsHelper() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ktb-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -167,7 +151,6 @@ struct BoxTailnetBinaryTests {
     }
 }
 
-/// Pages Set up opened.
 final class Opened: Sendable {
     let urls = Mutex<[URL]>([])
 }

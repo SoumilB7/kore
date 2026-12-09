@@ -4,23 +4,15 @@ import LinkProtocol
 import Observation
 import SwiftUI
 
-/// The Welcome's Open Folder… on a box: its folders listed over the link (`fs.list`), as Kore's
-/// open-folder panel feels. It starts at the box's home; ↑ ↓ light a folder, Return goes into it,
-/// ⌫ or ← go up, ⌘⇧. shows dotfiles; a path typed or pasted goes there. New Folder makes one
-/// here; Open adds the lit folder (else this one, else the path typed) to what the box serves.
 @MainActor @Observable
 final class BoxFolderBrowserModel {
-    /// The folder shown, as the box normalised it; nil until the home is listed.
     private(set) var path: String?
     private(set) var entries: [FileEntry] = []
     private(set) var more = false
-    /// The lit folder, by name.
     var lit: String?
     private(set) var hidden = false
     private(set) var loading = false
-    /// Why the last move or New Folder didn't go.
     private(set) var problem: String?
-    /// The box's home, from the first listing: what `~` stands for.
     private(set) var home: String?
 
     @ObservationIgnored private let source: any BoxFileSource
@@ -30,10 +22,8 @@ final class BoxFolderBrowserModel {
 
     var alias: String { source.alias }
 
-    /// The folders, in order: what ↑ ↓ step through (files show greyed and don't light).
     var folders: [FileEntry] { entries.filter(\.isFolder) }
 
-    /// The path's parts, each with its folder: "home", "me", … (the box's name stands for `/`).
     var crumbs: [(name: String, path: String)] {
         guard let path else { return [] }
         var out: [(String, String)] = []
@@ -45,14 +35,11 @@ final class BoxFolderBrowserModel {
         return out
     }
 
-    /// The home first.
     func start() async {
         guard path == nil, !loading else { return }
         await go(nil)
     }
 
-    /// Lists `to` (nil: the home); on a refusal the folder shown stays and the line says why.
-    /// `lighting`: the entry to light once it's listed (where ⌫ came up from).
     func go(_ to: String?, lighting: String? = nil) async {
         asked += 1
         let ask = asked
@@ -73,7 +60,6 @@ final class BoxFolderBrowserModel {
         }
     }
 
-    /// `~` and `~/x` as the box's home.
     func expand(_ typed: String) -> String {
         let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let home, typed == "~" || typed.hasPrefix("~/") else { return typed }
@@ -85,7 +71,6 @@ final class BoxFolderBrowserModel {
         await go((path as NSString).deletingLastPathComponent, lighting: (path as NSString).lastPathComponent)
     }
 
-    /// Return: into the lit folder.
     func enter() async {
         guard let path, let lit else { return }
         await go(child(path, lit))
@@ -103,7 +88,6 @@ final class BoxFolderBrowserModel {
         if let path { await go(path, lighting: lit) }
     }
 
-    /// New Folder: made here, then lit.
     func newFolder(_ name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let path, !name.isEmpty, !name.contains("/"), name != ".", name != ".." else {
@@ -116,7 +100,6 @@ final class BoxFolderBrowserModel {
         }
     }
 
-    /// What Open adds: the path typed (when it differs), else the lit folder, else this one.
     func target(typed: String) -> String? {
         let typed = expand(typed)
         if !typed.isEmpty, typed != path { return typed }
@@ -124,14 +107,11 @@ final class BoxFolderBrowserModel {
         return lit.map { child(path, $0) } ?? path
     }
 
-    /// Open didn't go (the box refused the folder): why, in the browser's line.
     func failed(_ why: String) { problem = why }
 
     private func child(_ folder: String, _ name: String) -> String { folder == "/" ? "/" + name : folder + "/" + name }
 }
 
-/// The browser's card, over the Welcome: the crumbs, the list, the path field, New Folder,
-/// Cancel and Open. Its keys come from the Welcome's (`key`).
 struct BoxFolderBrowser: View {
     let model: BoxFolderBrowserModel
     let close: () -> Void
@@ -146,7 +126,6 @@ struct BoxFolderBrowser: View {
         VStack(alignment: .leading, spacing: Space.sm) {
             crumbs
             list
-            // One plain line, its room always kept: nothing below moves when it comes.
             Text(model.problem ?? " ").font(Chrome.caption).foregroundStyle(Theme.secondary).lineLimit(1).truncationMode(.tail)
                 .tip(model.problem ?? "")
             TextField("", text: $typed.value, prompt: Text(model.path ?? "Path on \(NodeNames.name(model.alias))").foregroundStyle(Theme.tertiary))
@@ -273,10 +252,8 @@ struct BoxFolderBrowser: View {
         open(target)
     }
 
-    /// The Welcome's keys while the browser shows; false when they aren't the browser's.
     static func key(_ event: NSEvent, model: BoxFolderBrowserModel, typing: Bool, close: () -> Void) -> Bool {
         if event.keyCode == 53 {
-            // Esc: a field's own first.
             guard !typing else { return false }
             close()
             return true
@@ -300,8 +277,6 @@ struct BoxFolderBrowser: View {
 }
 
 extension StoryID.Boxes {
-    /// The folder browser's path field, New Folder, its name field and Make, Cancel and Open, and
-    /// a crumb by its folder ("/" for the box's own name) (storylines).
     package static let browserPath = browser.part(.field)
     package static let browserNewFolder = browser.part(.add)
     package static let browserName = StoryID(.titlebar, "boxes.browser.name")
@@ -309,6 +284,5 @@ extension StoryID.Boxes {
     package static let browserCancel = browser.part(.cancel)
     package static let browserOpen = browser.part(.open)
     package static func browserCrumb(_ path: String) -> StoryID { StoryID(.titlebar, "boxes.browser.crumb", key: path) }
-    /// The Welcome's Open Folder… (storylines).
     package static let welcomeOpen = StoryID(.welcome, "openfolder")
 }

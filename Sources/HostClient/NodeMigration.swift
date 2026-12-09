@@ -1,33 +1,7 @@
 import Foundation
 import KoreCore
 
-// A box's stores on this Mac moved from one key to another: its SSH alias (or an earlier id) to
-// its `NodeID`. Journal first: `nodes/migrations/<old>.json` is written before anything changes,
-// each store is marked in it as it's done, and the journal is marked finished last. Each step can
-// run again with the same result, so a crash anywhere is finished by the next `rekey` or `resume`.
-// What's already kept under the new key stays; the old key's is added beside it.
-//
-// The stores keyed by a box's alias:
-// - UserDefaults: `boxHosts` (the list), `boxGrant.<alias>`, `boxKoreHost.<alias>`,
-//   `boxRecents.<alias>`, `syncPairs` (`SyncPair.alias`). `boxGrantsNamed` is one flag for all
-//   boxes: nothing in it to rekey.
-// - UserDefaults the box's chats leave on this Mac (`BoxChatStores`, T8): `boxReminders.<alias>`,
-//   `boxOpeners.<alias>`, `boxRecentsForgotten.<alias>`, `boxTabGroups.box:<alias>:<folder>`,
-//   and the entries keyed by the box in `arsenalTiers` (`box:<alias>:<chat>`),
-//   `arsenalDeviceUntil` (the same) and `syncChats` (`<alias>/<chat>`).
-// - `Kore/hosts/<alias>/` (state.json, chats/, outbox.json, machine.json, sync/, moves/) →
-//   `Kore/nodes/<node>/`.
-// - `Kore/hosts/moves.json` (`MovedChat.alias`), rewritten where it is.
-// - `Kore/transfers/*.json` (`FilePlace.box(alias:)`), under the transfers' `.lock`.
-// - `Kore/usage/forwarded.json` (`ForwardedRequest.chat` = "<box>/<chat id>").
-// - Scene restoration's `BoxPlace{alias}`: mapped as it's decoded (`NodeRenames`).
-// Only in memory, so nothing here: `Workspace` keys `box:<alias>:<folder>` (but for its kept
-// groups, above), `ChatClipboard`'s
-// `.box(alias:)`, `BoxBinding.pendingChat`, `ChatPlaces`, `KoreUsage.boxLogins`.
-
 package struct NodeMigration {
-    /// The stores, in the order they're moved: the one that can be refused (another Kore holding
-    /// the transfers) first, so a refusal changes nothing; the box's list last.
     package enum Step: String, Codable, CaseIterable, Sendable {
         case transfers, moves, usage, folder, defaults
     }
@@ -41,20 +15,15 @@ package struct NodeMigration {
     }
 
     package enum Outcome: Equatable, Sendable {
-        /// Nothing was kept under the old key.
         case nothing
         case done
-        /// Another Kore holds the transfers: nothing changed, ask again later.
         case waiting
     }
 
-    /// Kore's Application Support folder.
     package let root: URL
     package let defaults: UserDefaults
-    /// Told after each step's work, before the journal marks it (tests stop here, as a crash would).
     package var afterStep: (Step) throws -> Void = { _ in }
 
-    /// `~/Library/Application Support/Kore` (`KoreFolders`).
     package static func standardRoot() -> URL { KoreFolders.support }
 
     package init(root: URL = NodeMigration.standardRoot(), defaults: UserDefaults = .standard) {
@@ -67,20 +36,15 @@ package struct NodeMigration {
     var migrations: URL { Self.migrations(root) }
     var transfers: CarryJournals { CarryJournals(directory: root.appendingPathComponent("transfers", isDirectory: true)) }
     var forwarded: URL { root.appendingPathComponent("usage/forwarded.json") }
-    /// `moves.json` where it's kept now, and beside the nodes' folders.
     var movesFiles: [URL] { [hosts, nodes].map { $0.appendingPathComponent("moves.json") } }
 
     static func migrations(_ root: URL) -> URL { root.appendingPathComponent("nodes/migrations", isDirectory: true) }
 
-    // MARK: Rekey
-
-    /// Moves every store kept under `old` to `new`.
     @discardableResult
     package func rekey(from old: String, to new: NodeID) throws -> Outcome {
         guard old != new.raw else { return .nothing }
         var journal = journal(for: old)
         if let open = journal, open.to != new {
-            // Half done towards another id: that's finished first, then it moves on.
             if !open.finished {
                 guard try rekey(from: old, to: open.to) == .done else { return .waiting }
                 return try rekey(from: open.to.raw, to: new)
@@ -88,8 +52,6 @@ package struct NodeMigration {
             journal = nil
         }
         if journal?.finished == true {
-            // Done before; the old key holds something again (the box forgotten and added back
-            // under its alias, or a stale copy wrote it back): it moves again.
             guard holds(old) else { return .done }
             journal = nil
         }
@@ -111,16 +73,11 @@ package struct NodeMigration {
         return .done
     }
 
-    /// Finishes each rekey a crash left open (at launch).
     @discardableResult
     package func resume() throws -> [Outcome] {
         try openJournals().map { try rekey(from: $0.from, to: $0.to) }
     }
 
-    /// Finished rekeys whose old key holds something again run again (a copy still on the alias
-    /// wrote it back after the move: the list's second row for one box), and the box's entry is
-    /// marked rekeyed (a crash between the move and the mark). Only boxes still in `directory`: a
-    /// forgotten one keeps what's under its old key. At launch, after `resume`; twice is once.
     @discardableResult
     package func repair(directory: NodeDirectory) throws -> [String] {
         var repaired: [String] = []
@@ -177,9 +134,6 @@ package struct NodeMigration {
         }
     }
 
-    // MARK: What's kept under a key
-
-    /// Anything at all under `old`.
     func holds(_ old: String) -> Bool {
         let files = FileManager.default
         if folders(old).contains(where: { files.fileExists(atPath: $0.path) }) { return true }
@@ -192,8 +146,6 @@ package struct NodeMigration {
         return SyncPairs.all(defaults).contains { $0.alias == old }
     }
 
-    // MARK: Defaults
-
     static let listKey = "boxHosts"
     static let prefixes = ["boxGrant.", "boxKoreHost.", "boxRecents."]
 
@@ -205,7 +157,6 @@ package struct NodeMigration {
         for prefix in Self.prefixes {
             guard let value = defaults.object(forKey: prefix + old) else { continue }
             if let kept = defaults.stringArray(forKey: prefix + new.raw), let more = value as? [String] {
-                // Recent folders: the new key's first, then the old key's it lacks.
                 defaults.set(kept + more.filter { !kept.contains($0) }, forKey: prefix + new.raw)
             } else if defaults.object(forKey: prefix + new.raw) == nil {
                 defaults.set(value, forKey: prefix + new.raw)
@@ -225,9 +176,6 @@ package struct NodeMigration {
         BoxChatStores.move(defaults, from: old, to: new.raw)
     }
 
-    // MARK: The box's folder
-
-    /// Where `old`'s folder may be: under `hosts/` (an alias), or `nodes/` (an earlier id).
     func folders(_ old: String) -> [URL] {
         [hosts, nodes].map { $0.appendingPathComponent(HostCache.safe(old), isDirectory: true) }.filter { $0.standardizedFileURL != migrations.standardizedFileURL }
     }
@@ -247,7 +195,6 @@ package struct NodeMigration {
         }
     }
 
-    /// What `target` lacks moves in from `source`; `source` goes.
     private func merge(_ source: URL, into target: URL) throws {
         let files = FileManager.default
         for item in try files.contentsOfDirectory(at: source, includingPropertiesForKeys: nil) {
@@ -263,8 +210,6 @@ package struct NodeMigration {
         try files.removeItem(at: source)
     }
 
-    // MARK: Moved chats
-
     private func readMoves(_ url: URL) -> [MovedChat]? {
         (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([MovedChat].self, from: $0) }
     }
@@ -276,8 +221,6 @@ package struct NodeMigration {
             try JSONEncoder().encode(moved).write(to: url, options: .atomic)
         }
     }
-
-    // MARK: Transfers
 
     private func readTransfers() -> [CarryJournal] {
         let files = (try? FileManager.default.contentsOfDirectory(at: transfers.directory, includingPropertiesForKeys: nil)) ?? []
@@ -295,8 +238,6 @@ package struct NodeMigration {
         }
     }
 
-    // MARK: Usage
-
     private func readForwarded() -> [ForwardedRequest]? {
         (try? Data(contentsOf: forwarded)).flatMap { try? JSONDecoder().decode([ForwardedRequest].self, from: $0) }
     }
@@ -312,9 +253,6 @@ package struct NodeMigration {
         if changed { try JSONEncoder().encode(requests).write(to: forwarded, options: .atomic) }
     }
 
-    // MARK: Keys in memory
-
-    /// A box window's workspace key (`box:<alias>:<folder>`) under the new id.
     package static func workspaceKey(_ key: String, from old: String, to new: NodeID) -> String {
         let prefix = "box:" + old + ":"
         return key.hasPrefix(prefix) ? "box:" + new.raw + ":" + key.dropFirst(prefix.count) : key
@@ -338,8 +276,6 @@ extension CarryJournal {
     }
 }
 
-/// Each finished rekey, old key to id: what a key kept from before (a restored window's
-/// `BoxPlace`) is now.
 package struct NodeRenames: Sendable {
     package let renames: [String: String]
 
@@ -349,7 +285,6 @@ package struct NodeRenames: Sendable {
         self.renames = renames
     }
 
-    /// `key` as it's known now: followed through each rekey since.
     package func map(_ key: String) -> String {
         var key = key, hops = 0
         while let next = renames[key], hops < renames.count {
@@ -360,29 +295,17 @@ package struct NodeRenames: Sendable {
     }
 }
 
-/// What a box's chats leave in this Mac's UserDefaults, under the box's key (T8): rekeyed with the
-/// box (`NodeMigration`), dropped when it's forgotten (`BoxForget`), so a box added again starts
-/// with none of it. The names are the stores' own (KoreUI's `BoxReminders`, `BoxOpeners`,
-/// `BoxWelcome`, `Workspace`'s kept groups, `ArsenalMemory`, `HostSync`).
 enum BoxChatStores {
-    /// One value per box: `<prefix><key>`.
     static let prefixes = ["boxReminders.", "boxOpeners.", "boxRecentsForgotten."]
-    /// A box window's kept groups: `boxTabGroups.box:<key>:<folder>`.
     static let groupsPrefix = "boxTabGroups."
-    /// `[[key, tier]]`, a box chat's key `box:<key>:<chat>`.
     static let tiersKey = "arsenalTiers"
-    /// `[key: seconds]`, the same keys.
     static let deviceKey = "arsenalDeviceUntil"
-    /// `[<key>/<chat>: Bool]`.
     static let syncChatsKey = "syncChats"
-    /// The boxes owed a Stop all (`BoxStops.owedKey`): `[key]`.
     static let stopOwedKey = "arsenalStopOwed"
-    /// The switch turned off or on here, owed to boxes (`BoxStops.switchKey`): `[key: Bool]`.
     static let switchOwedKey = "arsenalSwitchOwed"
 
     static func chatPrefix(_ key: String) -> String { "box:" + key + ":" }
 
-    /// Anything kept under `key`.
     static func holds(_ defaults: UserDefaults, _ key: String) -> Bool {
         if prefixes.contains(where: { defaults.object(forKey: $0 + key) != nil }) { return true }
         let groups = groupsPrefix + chatPrefix(key)
@@ -398,9 +321,6 @@ enum BoxChatStores {
         (defaults.array(forKey: tiersKey) as? [[String]] ?? []).filter { $0.count == 2 }
     }
 
-    /// S8: what the box's layout switch made only copies of, under `names`: kept groups and when
-    /// they changed, reminders, openers, forgotten Recents, tiers. Device ends, sync toggles and
-    /// what's owed stay.
     static func retire(_ defaults: UserDefaults, names: Set<String>) {
         for name in names {
             for prefix in prefixes { defaults.removeObject(forKey: prefix + name) }
@@ -413,11 +333,8 @@ enum BoxChatStores {
         if kept.count != tiers.count { defaults.set(kept, forKey: tiersKey) }
     }
 
-    /// When this Mac last changed a box window's groups: `boxLayoutEdited.box:<key>:<folder>`.
     static let editedPrefix = "boxLayoutEdited."
 
-    /// `old`'s moved to `new`; nil drops them. What `new` holds already stays: its own value of a
-    /// store wins, and its entries stay newest.
     static func move(_ defaults: UserDefaults, from old: String, to new: String?) {
         for prefix in prefixes {
             guard let value = defaults.object(forKey: prefix + old) else { continue }
@@ -441,7 +358,6 @@ enum BoxChatStores {
         let from = chatPrefix(old)
         let tiers = tiers(defaults)
         if tiers.contains(where: { $0[0].hasPrefix(from) }) {
-            // Oldest first, as kept: the old key's entries, then everything else as it was.
             let renamed: [[String]] = new.map { new in
                 tiers.filter { $0[0].hasPrefix(from) }.map { [chatPrefix(new) + $0[0].dropFirst(from.count), $0[1]] }
             } ?? []
@@ -463,13 +379,11 @@ enum BoxChatStores {
             }
             defaults.set(chats, forKey: syncChatsKey)
         }
-        // An owed Stop all goes with the box (FC2-1): lost, its chats would keep Arsenal on.
         if var owed = defaults.stringArray(forKey: stopOwedKey), owed.contains(old) {
             owed.removeAll { $0 == old }
             if let new, !owed.contains(new) { owed.append(new) }
             if owed.isEmpty { defaults.removeObject(forKey: stopOwedKey) } else { defaults.set(owed.sorted(), forKey: stopOwedKey) }
         }
-        // So does the switch owed to it (F9).
         if var owing = defaults.dictionary(forKey: switchOwedKey), let on = owing.removeValue(forKey: old) {
             if let new, owing[new] == nil { owing[new] = on }
             if owing.isEmpty { defaults.removeObject(forKey: switchOwedKey) } else { defaults.set(owing, forKey: switchOwedKey) }

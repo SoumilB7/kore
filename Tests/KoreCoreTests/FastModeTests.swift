@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// Fast mode on the wire: Claude's `apply_flag_settings` and `fast_mode_state`, Codex's service
-/// tier. The messages are shaped as the CLIs send them, trimmed to the fields read.
 @Suite("Fast mode")
 struct FastModeTests {
     private func json(_ text: String) throws -> JSONValue { try JSONValue.parse(Data(text.utf8)) }
@@ -21,7 +19,6 @@ struct FastModeTests {
             let at = args.firstIndex(of: "--settings")
             #expect(at.map { args[$0 + 1] } == (on ? #"{"fastMode":true,"autoCompactEnabled":false,"idleCompaction":false,"autoCompactWindow":1000000}"# : #"{"fastMode":false,"autoCompactEnabled":false,"idleCompaction":false,"autoCompactWindow":1000000}"#))
         }
-        // Only Kore's compaction pin (`CompactionPin`) when fast mode isn't said.
         let plain = ClaudeSession.Options(cwd: folder).arguments
         #expect(plain.firstIndex(of: "--settings").map { plain[$0 + 1] } == #"{"autoCompactEnabled":false,"idleCompaction":false,"autoCompactWindow":1000000}"#)
     }
@@ -31,7 +28,6 @@ struct FastModeTests {
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: work) }
         let fake = work.appendingPathComponent("fake-cli")
-        // An older or restricted CLI can initialize but rejects apply_flag_settings.
         let script = """
             #!/usr/bin/python3
             import json, sys
@@ -58,15 +54,12 @@ struct FastModeTests {
     }
 
     @Test func initializeSaysWhetherTheAccountCanHaveIt() throws {
-        // Not opted in: the CLI names only that.
         let unasked = try #require(ClaudeFastMode(json(#"{"fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"}"#)))
         #expect(unasked.state == .off && unasked.offered == nil)
-        // Opted in: what really stops it, or nothing.
         let blocked = try #require(ClaudeFastMode(json(#"{"fast_mode_state":"off","fast_mode_disabled_reason":"extra_usage_disabled"}"#)))
         #expect(blocked.offered == false)
         let open = try #require(ClaudeFastMode(json(#"{"fast_mode_state":"on"}"#)))
         #expect(open.state == .on && open.offered == true)
-        // An older CLI says nothing of it.
         #expect(ClaudeFastMode(try json(#"{"models":[]}"#)) == nil)
         #expect(ClaudeFastMode(try json(#"{"fast_mode_state":"warp"}"#)) == nil)
     }

@@ -7,9 +7,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A Mac folder synced with a box folder: its window's one cue says how many chats the box has
-/// open there and opens the box's window; its History lists the box's chats, marked "on <box>",
-/// and opens them there. The box is a script over a pipe pair, or a saved state; nothing dials.
 @Suite("paired box cue and history", .serialized) @MainActor
 struct PairedBoxTests {
     @MainActor final class Script {
@@ -31,8 +28,6 @@ struct PairedBoxTests {
         func send(_ message: LinkMessage) { transport.send((try? message.encoded()) ?? Data()) }
         func send(json: [String: Any]) { transport.send((try? JSONSerialization.data(withJSONObject: json)) ?? Data()) }
 
-        /// The next frame that matches, as soon as it comes; the bound only ends a test whose frame
-        /// never comes (3 s ran out on a busy Mac with the frame on its way).
         func take(_ match: @escaping ([String: Any]) -> Bool) async -> [String: Any]? {
             let end = Date().addingTimeInterval(30)
             while Date() < end {
@@ -73,7 +68,6 @@ struct PairedBoxTests {
 
     func seams(_ pair: SyncPair?) -> () -> [(BoxPlace, String?)] {
         var opened: [(BoxPlace, String?)] = []
-        // Its own folder only: other suites' windows beside it aren't paired.
         PairedBox.pairFor = { folder in pair.flatMap { $0.mac == folder.standardizedFileURL.path ? $0 : nil } }
         PairedBox.openBox = { opened.append(($0, $1)) }
         return { opened }
@@ -94,14 +88,11 @@ struct PairedBoxTests {
         state.chats = [meta("c1", "Main-struc")]
         cache.save(state)
         #expect(await until { cache.state() != nil })
-        // Nothing holds the box's link: the saved state, and no link is made.
         let paired = PairedBox(alias: alias, folder: Self.boxFolder, cacheRoot: root)
         #expect(paired.line == "\(alias) · 1 chat here")
         #expect(HostConnection.existing(alias) == nil)
-        // Another folder of the box, with nothing open: no cue.
         #expect(PairedBox(alias: alias, folder: "/home/me/other", cacheRoot: root).line == nil)
 
-        // Only a paired Mac folder's window has one; Open brings the box folder's window.
         let opened = seams(SyncPair(mac: "/tmp/kore-paired-mac", alias: alias, box: Self.boxFolder))
         defer { restore() }
         let folderWindow = Workspace(folder: URL(fileURLWithPath: "/tmp/kore-paired-mac"), restore: false)
@@ -125,7 +116,6 @@ struct PairedBoxTests {
         let folderWindow = Workspace(folder: URL(fileURLWithPath: "/tmp/kore-paired-hist"), restore: false)
         let paired = try #require(folderWindow.paired)
 
-        // History opens: the link is dialed for it, and the box lists the folder's closed chats.
         folderWindow.historyOpened()
         script.send(.challenge(nonce: "bm9uY2U="))
         _ = try #require(await script.next("hello"))
@@ -141,19 +131,16 @@ struct PairedBoxTests {
         #expect(await until { Set(folderWindow.historyChats.map(\.id)) == ["c1", "s7"] })
         #expect(paired.line == "\(alias) · 1 chat here")
 
-        // Each row says where it is, and is renamed there, not here.
         for row in folderWindow.historyChats {
             #expect(folderWindow.boxRowPlace(row.id) == alias)
             #expect(folderWindow.historyLocked(row) != nil)
         }
 
-        // The open one: the box window, that chat in front.
         let open = try #require(folderWindow.historyChats.first { $0.id == "c1" })
         folderWindow.open(open)
         #expect(await until { opened().count == 1 })
         #expect(opened().first?.0 == paired.place && opened().first?.1 == "c1")
 
-        // The closed one: back on the box first, then its tab in front there.
         let past = try #require(folderWindow.historyChats.first { $0.id == "s7" })
         folderWindow.open(past)
         let reopen = try #require(await script.command("history.open"))
@@ -162,7 +149,6 @@ struct PairedBoxTests {
         #expect(await until { opened().count == 2 })
         #expect(opened().last?.1 == "c9")
 
-        // History closed: the link isn't held for it.
         folderWindow.historyClosed()
         #expect(await until { HostConnection.existing(alias) == nil })
     }

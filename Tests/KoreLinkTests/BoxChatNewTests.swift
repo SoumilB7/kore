@@ -11,8 +11,6 @@ import AgentTools
 @testable import LinkProtocol
 @testable import src
 
-/// A box CLI that keeps how it was launched and what it was sent: each message answered at once
-/// ("echo: …"), or, when it says "card", stopped on a permission card.
 @MainActor
 final class LaunchRecorder: ChatBackend {
     let options: BackendOptions
@@ -64,15 +62,9 @@ final class LaunchRecorder: ChatBackend {
     func close() async { sink.finish() }
 }
 
-/// `chat.new` with a box's folder, end to end (0.3.11, the box `chat.new` bug): a kore-host in this
-/// process, a real box window on this Mac opened through `ArsenalWindows.open`, and the CLI there a
-/// recorder. The chat it opens is answered with its id and is the caller's to list, read, wait on,
-/// send to, fetch beside, stop and close; it starts in the model and mode asked, or the caller's
-/// own mode capped; its card is listed and reported to the caller.
 extension AgentChannelTests.NewFolderSilentTests {
     @MainActor final class Launches { var made: [LaunchRecorder] = [] }
 
-    /// The links a box's connection made, the last one in use.
     final class Links: @unchecked Sendable {
         private let lock = NSLock()
         private var made: [Noting] = []
@@ -80,7 +72,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         var last: Noting? { lock.withLock { made.last } }
     }
 
-    /// hosts.log's lines while a test runs (`HostLog.tap`).
     final class HostNotes: @unchecked Sendable {
         private let lock = NSLock()
         private var said: [String] = []
@@ -90,7 +81,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         func stop() { HostLog.tap = tapped }
     }
 
-    /// ui.log's events while a test runs (`UILog.tap`).
     @MainActor final class UINotes {
         var events: [(name: String, fields: [String: String])] = []
         private let tapped = UILog.tap
@@ -99,8 +89,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         func stop() { UILog.tap = tapped }
     }
 
-    /// A kore-host in this process serving `root`, its user's home (`homeGone`: a home that isn't
-    /// there), its CLIs the recorder, listing `models`; linked as a box Kore has.
     @MainActor final class OpenBox {
         let root: URL
         let alias: String
@@ -147,8 +135,6 @@ extension AgentChannelTests.NewFolderSilentTests {
 
         var name: String { NodeNames.name(alias) }
 
-        /// The box's files carried through a stand-in ssh: what follows `--` and the alias runs
-        /// under `sh -c`, here (its paths are all under `root`).
         func ssh() throws -> SyncBox {
             let ssh = root.appendingPathComponent(".fake-ssh")
             try Data("""
@@ -178,7 +164,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         }
     }
 
-    /// One call as the caller's agent makes it, with its whole data.
     func said(_ rig: Rig, _ name: String, _ args: [String: Any]) async throws -> (ok: Bool, code: String?, message: String, data: [String: Any]) {
         let channel = try #require(AgentChannel.current)
         let line = await channel.boxCall(chat: rig.caller.id.uuidString, name, args)
@@ -187,8 +172,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         return (object["ok"] as? Bool == true, object["code"] as? String, (data["message"] ?? object["message"]) as? String ?? "", data)
     }
 
-    /// Box windows open through `ArsenalWindows.open` as the app opens them (`Workspace.forBox`),
-    /// each on screen as far as Kore can tell.
     func opensBoxWindows(_ rig: Rig, _ seen: Seen) {
         ArsenalWindows.open = { place, quiet in
             seen.opened.append((place, quiet))
@@ -198,8 +181,6 @@ extension AgentChannelTests.NewFolderSilentTests {
             rig.show(workspace)
         }
     }
-
-    // MARK: End to end
 
     @Test(arguments: ["claude", "codex"]) func aBoxChatChatNewOpensIsFoundAndDrivenLikeAnyOther(cli: String) async throws {
         let models = [ModelOption(id: "small-1", name: "Small", resolved: "small-1", efforts: ["low", "high"])]
@@ -218,14 +199,12 @@ extension AgentChannelTests.NewFolderSilentTests {
         ArsenalWindows.boxNames = { [name: box.alias] }
         opensBoxWindows(rig, seen)
         try #require(await OpenBox.soon { !box.connection.models(cli).isEmpty })
-        // The caller above Manual: a chat it opens on the box starts there too, not in Manual.
         let mode = cli == "claude" ? "acceptEdits" : "askForApproval"
         rig.caller.setMode(mode, remember: false)
         await rig.caller.modeSettled()
         try #require(rig.caller.controls.mode == mode)
         let provider = try #require(Registry.provider(cli))
 
-        // By its path there, with a model and a first message: answered once the chat exists.
         let first = try await said(rig, "chat.new", ["folder": "\(name):\(box.root.path)", "model": "small-1", "text": "hello"])
         let made = try #require(chat(first.data["chat"] as? String), "\(first)")
         let short = AgentReads.short(made.id.uuidString)
@@ -236,10 +215,7 @@ extension AgentChannelTests.NewFolderSilentTests {
             first.ok && first.message == "Opened a \(provider.name) chat in \(name) · ~ (\(AgentChannel.startsWith(made))). "
                 + "Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it).", "\(first)")
         #expect(AgentChannel.startsWith(made).contains("small-1") && made.controls.mode == mode, "\(AgentChannel.startsWith(made))")
-        // Its CLI on the box started on that model and in that mode.
         let waited = try await said(rig, "chat.wait", ["chat": short, "timeout": 10])
-        // The wait holds while its CLI starts, and ends with its turn. A helper this chat opened on the box: its CLI
-        // reads the ground rule first (the echo shows it).
         #expect(waited.ok && waited.data["timedOut"] as? Bool != true && waited.data["answer"] as? String == "echo: " + HelperRule.applied("hello"), "\(waited)")
         #expect(await OpenBox.soon { made.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: " + HelperRule.applied("hello") } })
         let launch = try #require(box.launches.made.first)
@@ -248,12 +224,10 @@ extension AgentChannelTests.NewFolderSilentTests {
         let record = try #require(box.host.chat(boxId)?.record)
         #expect(record.modelId == "small-1" && record.mode == mode && record.folder == box.root.path, "\(record)")
 
-        // By `~`: the same window, found without the box.
         let again = try await said(rig, "chat.new", ["folder": "\(name):~"])
         let second = try #require(chat(again.data["chat"] as? String), "\(again)")
         #expect(again.ok && seen.opened.count == 1 && AgentReads.workspace(of: second) === window, "\(again)")
 
-        // Listed with its window, by the window's name and by either folder spelling.
         for scope in ["\(name) · ~", "\(name):~", "\(name):\(box.root.path)"] {
             let listed = try await said(rig, "chats.list", ["window": scope])
             let chats = listed.data["chats"] as? [[String: Any]] ?? []
@@ -267,14 +241,12 @@ extension AgentChannelTests.NewFolderSilentTests {
         let read = try await said(rig, "tx.read", ["chat": short])
         #expect(read.ok && (read.data["rows"] as? [[String: Any]] ?? []).contains { $0["text"] as? String == "echo: " + HelperRule.applied("hello") }, "\(read)")
 
-        // Sent to and waited on.
         let sent = try await said(rig, "chat.send", ["chat": short, "text": "again"])
         #expect(sent.ok && (sent.message == "Sent." || sent.message.hasPrefix("Queued")), "\(sent)")
         #expect(await OpenBox.soon { made.transcript.entries.contains { $0.kind == .answer && $0.text == "echo: " + HelperRule.applied("again") } && !made.status.isRunning })
         let after = try await said(rig, "chat.wait", ["chat": short, "timeout": 5])
         #expect(after.ok && after.data["answer"] as? String == "echo: " + HelperRule.applied("again"), "\(after)")
 
-        // A file in that folder, by either spelling; a dotfile isn't refused for being one.
         #expect(Workspace.arsenalRoots(on: box.alias) == [box.root.path, "~"])
         let ssh = try box.ssh()
         let reach = FileCarries.shared.reach
@@ -289,7 +261,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         let secret = try await said(rig, "file.fetch", ["path": "\(name):~/.env"])
         #expect(!secret.ok && secret.message.hasSuffix(".env looks like a secret"), "\(secret)")
 
-        // Stopped on a card after the caller's message: listed, and the caller told.
         final class Reports { var lines: [String] = [] }
         let reports = Reports()
         let report = Chat.arsenalReportSend
@@ -306,14 +277,12 @@ extension AgentChannelTests.NewFolderSilentTests {
         #expect(await OpenBox.soon { !reports.lines.isEmpty })
         #expect(reports.lines.first?.contains("(\(short)) waiting on a card · ") == true, "\(reports.lines)")
 
-        // Stopped, then closed, by its id.
         let stopped = try await said(rig, "chat.stop", ["chat": short])
         #expect(stopped.ok, "\(stopped)")
         #expect(await OpenBox.soon { !made.status.isRunning && made.approvals.pending.isEmpty })
         let closed = try await said(rig, "chat.close", ["chat": short])
         #expect(closed.ok && chat(made.id.uuidString) == nil, "\(closed)")
 
-        // ui.log: each open pending at dispatch, then its outcome; the window's phases, no paths.
         let news = ui.named("agent-cmd").filter { $0["cmd"] == "chat.new" }
         #expect(news.count == 2 && news.allSatisfy { $0["result"] == "pending" }, "\(news)")
         let outcomes = ui.named("agent-cmd-done")
@@ -322,14 +291,9 @@ extension AgentChannelTests.NewFolderSilentTests {
         #expect(opens.map { $0["result"] } == ["opened", "found"] && opens.allSatisfy { $0["kind"] == "box" && $0["chat_ms"] != nil }, "\(opens)")
         #expect(opens.first?["dial_ms"] != nil && opens.first?["window_ms"] != nil)
         #expect(!(ui.events.flatMap { $0.fields.values }).contains { $0.contains(box.root.path) })
-        // hosts.log: the link used for the open, and the window.
         #expect(hosts.lines.contains("\(box.alias) arsenal open linked") && hosts.lines.contains("\(box.alias) arsenal window opened"), "\(hosts.lines)")
     }
 
-    // MARK: Its pieces
-
-    /// A box Kore has whose link isn't up is dialed for the open, `dialWait` at most, and hosts.log
-    /// says so; one Kore doesn't have is refused at once.
     @Test func aKnownBoxNotLinkedIsDialedForTheOpen() async throws {
         let box = try await OpenBox()
         let hosts = HostNotes()
@@ -346,7 +310,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         guard case .success(let folder) = ready else { return #expect(Bool(false), "\(ready)") }
         #expect(folder == box.root.path)
         #expect(hosts.lines.contains("\(box.alias) arsenal open dial") && hosts.lines.contains("\(box.alias) arsenal open dialed"), "\(hosts.lines)")
-        // Not reached within the wait: said so.
         try #require(await OpenBox.soon { !box.connection.inUse })
         box.host.stop()
         try #require(await OpenBox.soon { box.connection.phase != .online })
@@ -355,21 +318,17 @@ extension AgentChannelTests.NewFolderSilentTests {
         guard case .failure(let refusal) = down else { return #expect(Bool(false), "\(down)") }
         #expect(refusal.message == ArsenalWindows.notConnected(box.alias).message)
         #expect(hosts.lines.contains { $0.hasPrefix("\(box.alias) arsenal open dial failed") }, "\(hosts.lines)")
-        // A box Kore doesn't have: nothing dialed.
         let unknown = await ArsenalWindows.boxReady("nobox", "~")
         guard case .failure = unknown else { return #expect(Bool(false), "\(unknown)") }
         #expect(hosts.lines.contains { $0.hasPrefix("nobox arsenal open refused") }, "\(hosts.lines)")
     }
 
-    /// `~` on a box is its home: from its windows, with no listing, when a window shows a folder
-    /// under it; else from a listing of the home, whose refusal is said in the box's words.
     @Test func tildeIsTheBoxsHomeAndARefusalSaysTheBoxsReason() async throws {
         let home = try await OpenBox()
         let before = home.link?.homeListings ?? 0
         guard case .success(let folder) = await ArsenalWindows.boxReady(home.alias, "~") else { return #expect(Bool(false)) }
         #expect(folder == home.root.path && home.link?.homeListings == before)
         home.finish()
-        // Its folder not under its home (a home that isn't there): the box's own words.
         let other = try await OpenBox(homeGone: true)
         defer { other.finish() }
         let refused = await ArsenalWindows.boxReady(other.alias, "~")
@@ -378,8 +337,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         #expect(refusal.message.hasPrefix(lead) && refusal.message.count > lead.count + 1, "\(refusal.message)")
     }
 
-    /// The caller gone before its window was ready: the chat is made and kept all the same, and
-    /// the log says the caller went.
     @Test func aChatIsMadeAndKeptWhenItsCallerWentFirst() async throws {
         let (rig, seen, done) = try rig("claude")
         let ui = UINotes()
@@ -406,7 +363,6 @@ extension AgentChannelTests.NewFolderSilentTests {
             seen.made.append(workspace)
             rig.show(workspace)
         }
-        // No link dialed for it: the box's looks are the fake's.
         let known = ArsenalWindows.knownBox
         ArsenalWindows.knownBox = { _ in nil }
         defer { ArsenalWindows.knownBox = known }
@@ -428,7 +384,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         #expect(ui.named("agent-cmd-done").map { $0["result"] } == ["caller-gone"], "\(ui.events.map(\.name))")
     }
 
-    /// A Mac folder's open logs the same: pending at dispatch, then its outcome, ok or the code.
     @Test(arguments: ["claude", "codex"]) func aFolderOpenIsLoggedPendingThenAsItWent(cli: String) async throws {
         let (rig, _, done) = try rig(cli)
         let ui = UINotes()
@@ -446,8 +401,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         #expect(ui.named("arsenal-window").map { "\($0["kind"] ?? "-") \($0["result"] ?? "-")" } == ["mac found", "mac failed"])
     }
 
-    /// A window an agent opens doesn't take a full-screen space of its own; one it found open is
-    /// left as it was.
     @Test(arguments: ["claude", "codex"]) func aWindowAnAgentOpensIsNeverItsOwnFullScreenSpace(cli: String) async throws {
         let (rig, seen, done) = try rig(cli)
         defer { done() }
@@ -461,8 +414,6 @@ extension AgentChannelTests.NewFolderSilentTests {
         #expect(other.window?.collectionBehavior.contains(.fullScreenAuxiliary) == false)
     }
 
-    /// A folder's window opened again while its old workspace lingers: one window is Kore's, the
-    /// newest, and the chat goes there, so every read finds it.
     @Test(arguments: ["claude", "codex"]) func aStaleWorkspaceOfTheFolderNeverTakesTheChat(cli: String) async throws {
         let (rig, _, done) = try rig(cli)
         defer { done() }

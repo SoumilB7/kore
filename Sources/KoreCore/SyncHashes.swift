@@ -5,14 +5,9 @@ import CryptoKit
 import Crypto
 #endif
 
-/// 0.3.14 (the owner: "a comparison between hashes … even lower of a signature"): a synced file's
-/// content hash, and a folder's hash over what it holds, so two sides that agree say so in 32 bytes
-/// and a touched file that didn't change moves nothing.
 package enum SyncHash {
-    /// Files past this aren't read for a hash: they compare by size and time, as before.
     package static let cap: Int64 = 256 * 1024 * 1024
 
-    /// The file's SHA-256, base64; nil when it can't be read or is past `cap`.
     package static func file(_ url: URL, cap: Int64 = cap) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -29,8 +24,6 @@ package enum SyncHash {
     static func of(_ text: String) -> String { Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString() }
 }
 
-/// Content hashes read so far, by path: a file is read again only when its size, modification
-/// time (to the nanosecond) or inode moved. Read off the main thread; safe from any.
 package final class SyncHashCache: @unchecked Sendable {
     private struct Known {
         var size: Int64
@@ -45,11 +38,8 @@ package final class SyncHashCache: @unchecked Sendable {
 
     package init() {}
 
-    /// Files read for a hash so far (tests).
     package var hashed: Int { lock.withLock { reads } }
 
-    /// The file's stat with its hash (read now only if it moved); the stat alone when it can't be
-    /// hashed; nil when it isn't a regular file now.
     package func stat(_ tree: SyncTree, _ path: String) -> SyncStat? {
         guard let (stat, inode, nanos) = tree.identity(path) else {
             forget(path)
@@ -69,11 +59,6 @@ package final class SyncHashCache: @unchecked Sendable {
     package func forget(_ path: String) { _ = lock.withLock { known.removeValue(forKey: path) } }
 }
 
-/// A folder tree's hashes: each folder's covers its files (name, size, and the content hash, or
-/// the time where none is known) and its subfolders' hashes, sorted, so two trees that hold the same
-/// files have the same root. A folder holds at least one file under it, or isn't there. Kept as
-/// files change (`set`); a folder's hash is worked out again only when something under it moved.
-/// Built on one thread and then used on one at a time.
 package final class SyncFolders: @unchecked Sendable {
     private final class Folder {
         var files: [String: SyncStat] = [:]
@@ -81,7 +66,6 @@ package final class SyncFolders: @unchecked Sendable {
         var digest: String?
     }
 
-    /// One folder's own files (by name) and subfolders (by name, with their hashes).
     package struct Listing: Sendable, Equatable {
         package var files: [String: SyncStat]
         package var folders: [String: String]
@@ -93,7 +77,6 @@ package final class SyncFolders: @unchecked Sendable {
     }
 
     private var folders: [String: Folder] = ["": Folder()]
-    /// Files in the tree.
     package private(set) var count = 0
 
     package init() {}
@@ -103,7 +86,6 @@ package final class SyncFolders: @unchecked Sendable {
         for (path, stat) in entries { set(path, stat) }
     }
 
-    /// The root's hash: the whole tree in 44 characters.
     package var root: String { digest("")! }
 
     package static func parent(_ path: String) -> (folder: String, name: String) {
@@ -116,7 +98,6 @@ package final class SyncFolders: @unchecked Sendable {
         return folders[folder]?.files[name]
     }
 
-    /// A file now (nil: gone).
     package func set(_ path: String, _ stat: SyncStat?) {
         let (folder, name) = Self.parent(path)
         if let stat {
@@ -131,7 +112,6 @@ package final class SyncFolders: @unchecked Sendable {
         }
     }
 
-    /// A path gone: the file, or the folder and everything under it.
     package func remove(_ path: String) {
         if file(path) != nil { return set(path, nil) }
         guard !path.isEmpty, folders[path] != nil else { return }
@@ -146,7 +126,6 @@ package final class SyncFolders: @unchecked Sendable {
         prune(parent)
     }
 
-    /// The folder's hash; nil when there's no such folder (no file under it).
     package func digest(_ folder: String) -> String? {
         guard let node = folders[folder] else { return nil }
         if let digest = node.digest { return digest }
@@ -182,8 +161,6 @@ package final class SyncFolders: @unchecked Sendable {
         return node
     }
 
-    /// The folder and each above it hash again when next asked (a folder not known to hash means
-    /// none above it does either).
     private func dirty(_ folder: String) {
         var at: String? = folder
         while let path = at, let node = folders[path] {
@@ -193,7 +170,6 @@ package final class SyncFolders: @unchecked Sendable {
         }
     }
 
-    /// Folders left with nothing under them go, up to the root (which stays).
     private func prune(_ folder: String) {
         var path = folder
         while !path.isEmpty, let node = folders[path], node.files.isEmpty, node.subs.isEmpty {

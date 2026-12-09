@@ -8,8 +8,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// A Mac keeping a box current (phase 19): `host.keep` for `status`, `host.update` refused or run
-/// apart as `kore-host update --by` (a stand-in here), its failure answered.
 @Suite("box updates from a Mac", .serialized)
 @MainActor
 struct HostUpdatePushTests {
@@ -49,7 +47,6 @@ struct HostUpdatePushTests {
         try dialled.send(UpdateWire.Update(id: "u2", version: "99.0.0", by: "Soumil's MacBook Air"))
         try await dialled.until { results(dialled).count == 3 }
         #expect(spawned == [["update", "--by", "Soumil's MacBook Air"]])
-        // GitHub out of reach: the Mac hears which file to send instead.
         #expect(results(dialled).dropFirst().map(\.outcome) == [.started, .offline])
         #expect(results(dialled).last == UpdateWire.Result(id: "u2", outcome: .offline, line: "can't reach github.com", asset: "kore-host-linux-x86_64.xz"))
 
@@ -75,7 +72,6 @@ struct HostUpdatePushTests {
         let mac = Device("mac")
         try rig.allow(mac)
         let dialled = try await up(rig, mac)
-        // Three files, the last over two pieces.
         let files = [
             "SHA256SUMS": Data("# kore 99.0.0 sums\n".utf8), "SHA256SUMS.sig": Data(repeating: 7, count: 64),
             "kore-host-test.xz": Data((0..<(UpdateWire.pieceSize + 10)).map { UInt8($0 % 251) }),
@@ -94,7 +90,6 @@ struct HostUpdatePushTests {
         #expect(served == 4)
         #expect(spawned == [["update", "--file", inbox.appendingPathComponent("kore-host-test.xz").path, "--by", "Soumil's MacBook Air"]])
         #expect(landed == files)
-        // `update --file` refused them: the Mac hears it, and the files go.
         try await dialled.until { results(dialled).count == 2 }
         #expect(results(dialled).map(\.outcome) == [.started, .failed])
         #expect(results(dialled).last?.line == "kore-host-test.xz doesn't match its signed hash")
@@ -116,16 +111,11 @@ struct HostUpdatePushTests {
         try await dialled.until { results(dialled).count == 2 }
         #expect(results(dialled).last == UpdateWire.Result(id: "m1", outcome: .failed, line: "mac has no SHA256SUMS to send"))
         #expect(!FileManager.default.fileExists(atPath: host.updateInbox.path))
-        // A dev build as new as the release is never taken down.
         try dialled.send(UpdateWire.Update(id: "m2", version: HostVersion.string, by: "mac", from: UpdateWire.fromMac))
         try await dialled.until { results(dialled).count == 3 }
         #expect(results(dialled).last?.outcome == .current)
     }
 
-    // MARK: A Mac's own build (0.3.10, the owner's OK)
-
-    /// Serves `file` to every `host.update.get` for `id` until the box spawns its update (or
-    /// answers instead); the first piece carries `sha` unless `noSum`.
     func serve(_ dialled: Dialled, id: String, _ file: Data, sha: String, noSum: Bool = false, until done: () -> Bool) async throws -> Int {
         var served = 0
         while !done() {
@@ -190,7 +180,6 @@ struct HostUpdatePushTests {
         try dialled.send(UpdateWire.Push(id: "p2", version: "0.0.1", commit: nil, by: "mac", downgrade: true))
         try await dialled.until { dialled.types.contains(UpdateWire.get) }
         #expect(results(dialled).last == UpdateWire.Result(id: "p2", outcome: .started, line: "updating to 0.0.1 from mac"))
-        // Its first piece without a checksum: it stops, and the inbox goes.
         try dialled.send(UpdateWire.Piece(id: "p2", name: "kore-host-\(HostUpdate.platform)", offset: 0, total: 4, data: Data("abcd".utf8).base64EncodedString()))
         try await dialled.until { results(dialled).count == 3 }
         #expect(results(dialled).last == UpdateWire.Result(id: "p2", outcome: .failed, line: "mac sent no checksum for its build"))
@@ -201,7 +190,6 @@ struct HostUpdatePushTests {
         let rig = try await NetRig.make()
         defer { rig.finish() }
         rig.rig.host.updateSpawn = { _, _ in Issue.record("spawned"); return nil }
-        // A phone, and a Mac lowered to act after it linked (a Mac without run can't link at all).
         for device in [Device("pixel", kind: .phone), Device("other-mac")] {
             try rig.allow(device, owner: false)
             let dialled = try await up(rig, device)

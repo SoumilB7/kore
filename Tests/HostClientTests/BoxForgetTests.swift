@@ -5,15 +5,11 @@ import LinkProtocol
 import Tailnet
 import Testing
 
-/// Forgetting a box on this Mac leaves nothing of it, so a re-add is a first add (2026-11-15:
-/// mybox removed, re-added over SSH, and Set up did nothing). Scratch defaults, folders and a
-/// stand-in ssh; links over pipes; no clock.
 @MainActor
 @Suite("box forget", .serialized, .timeLimit(.minutes(1)))
 struct BoxForgetTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// A scratch Kore: its defaults, KoreNet's directory, and Application Support.
     @MainActor
     struct Kore {
         let defaults = suite()
@@ -40,12 +36,10 @@ struct BoxForgetTests {
             list.net = { nil }
             list.findMac = { nil }
             list.settle = .zero
-            // Listed ids resolve through this directory.
             list.reload()
             return list
         }
 
-        /// A box as KoreNet left it after its SSH → KoreNet move: enrolled, on, rekeyed to its id.
         func onKoreNet(_ alias: String, device: UUID = UUID()) -> NodeDirectory.Entry {
             var entry = NodeDirectory.Entry(
                 device: device, name: alias, ssh: alias, nodeKey: "nodekey:\(alias)", identityKey: Data([1]), enrolled: true, rekeyed: true, on: true)
@@ -76,11 +70,6 @@ struct BoxForgetTests {
         DeviceRecord(id: UUID(), name: "Pixel 9", kind: .phone, abilities: [.read, .ask], identityKey: Data([2]), nodeKeys: ["nodekey:p9"], userId: 7, fqdn: "", added: now)
     }
 
-    // MARK: Remove
-
-    /// Devices' Remove (by id) or the Welcome's (by alias) on a rekeyed, enrolled box: nothing of
-    /// it stays in the directory, the book, pending, pauses, names, settings, syncs, journals or
-    /// its link, and phones are told with a book that no longer holds it.
     @Test(arguments: [true, false])
     func removingARekeyedEnrolledBoxLeavesNoTrace(byId: Bool) async throws {
         let kore = Kore()
@@ -103,7 +92,6 @@ struct BoxForgetTests {
         kore.defaults.set([id, other.id.raw], forKey: "boxHosts")
         for prefix in ["boxGrant.", "boxKoreHost.", "boxRecents."] { kore.defaults.set("x", forKey: prefix + id) }
         kore.defaults.set("Soumils-MacBook-Air", forKey: "boxGrant.forgetbox")
-        // What its chats left (T8), by its id and by its old alias; the other box's and the Mac's stay.
         for name in [id, "forgetbox", other.id.raw] {
             for prefix in ["boxReminders.", "boxOpeners.", "boxRecentsForgotten."] { kore.defaults.set(["x"], forKey: prefix + name) }
             kore.defaults.set(Data([1]), forKey: "boxTabGroups.box:\(name):/home/me/p")
@@ -143,21 +131,17 @@ struct BoxForgetTests {
         #expect(kore.defaults.array(forKey: "arsenalTiers") as? [[String]] == [["box:\(other.id.raw):c3", "own"], ["claude:s1", "watch"]])
         #expect(kore.defaults.dictionary(forKey: "arsenalDeviceUntil") as? [String: Double] == ["box:\(other.id.raw):c3": 2.0])
         #expect(kore.defaults.dictionary(forKey: "syncChats") as? [String: Bool] == ["\(other.id.raw)/c3": true])
-        // Its owed Stop all stays, by its device id (FC2-1).
         #expect(kore.defaults.stringArray(forKey: "arsenalStopOwed") == [other.id.raw, "device:" + box.device.uuidString.lowercased()].sorted())
         #expect(!FileManager.default.fileExists(atPath: copy.path))
         #expect(!FileManager.default.fileExists(atPath: kore.support.appendingPathComponent("nodes/migrations/forgetbox.json").path))
         #expect(link.forgotten && HostConnection.live(id) == nil && HostConnection.existing(id) == nil)
-        // A window still holding the old link object can't bring it back.
         link.retain()
         #expect(HostConnection.live(id) == nil && link.phase == .idle)
         link.release()
-        // The same again: nothing left to do.
         list.remove(id)
         #expect(Array(kore.directory.all.keys) == [other.id.raw] && told == [false])
     }
 
-    /// A box's link as a Stop all sees it.
     @MainActor final class StopLink: BoxStopLink {
         let boxDevice: UUID?
         var asked = 0
@@ -169,9 +153,6 @@ struct BoxForgetTests {
         func switchArsenalOn(rev: Int?) async -> Bool { true }
     }
 
-    /// FC2-1: a Stop all owed to a box removed here is still owed once it's added again, under a
-    /// new key: kept by its device id and sent when a link to that device comes up (once); a box
-    /// known by SSH alone keeps it by its alias.
     @Test func anOwedStopAllOutlivesForgetAndReAdd() async throws {
         let kore = Kore()
         defer { kore.end() }
@@ -184,11 +165,9 @@ struct BoxForgetTests {
         #expect(kore.defaults.stringArray(forKey: "arsenalStopOwed") == [device, "otherbox", "sshbox"].sorted())
         let stops = BoxStops()
         stops.defaults = kore.defaults
-        // Another box, and the same one before its record is known: nothing.
         let stranger = StopLink(UUID()), unknown = StopLink(nil)
         stops.linkedUp("nodekey:new", stranger)
         stops.linkedUp("nodekey:new", unknown)
-        // Added again under a new key: its link knows the device.
         let again = StopLink(box.device)
         stops.linkedUp("nodekey:new", again)
         for _ in 0..<200 where again.asked == 0 || stops.owed.contains("nodekey:new") { try await Task.sleep(for: .milliseconds(5)) }
@@ -197,17 +176,12 @@ struct BoxForgetTests {
         stops.linkedUp("nodekey:new", again)
         try await Task.sleep(for: .milliseconds(20))
         #expect(again.asked == 1)
-        // By SSH alone, re-added by the same alias.
         let ssh = StopLink(nil)
         stops.linkedUp("sshbox", ssh)
         for _ in 0..<200 where stops.owed.contains("sshbox") { try await Task.sleep(for: .milliseconds(5)) }
         #expect(ssh.asked == 1 && stops.owed == ["otherbox"])
     }
 
-    // MARK: Re-add and Set up
-
-    /// The box's grant is gone (it was revoked there): re-added by its alias, its line says this
-    /// Mac isn't known, and Set up allows a fresh grant, named after this Mac, and the link comes up.
     @Test func reAddedByAliasSetUpAllowsAFreshGrantAndLinks() async throws {
         let kore = Kore()
         defer { kore.end() }
@@ -232,8 +206,6 @@ struct BoxForgetTests {
         #expect(list.box("readdbox")?.note?.line == "Ready")
     }
 
-    /// Listed by its alias while KoreNet keys it by id (the owner's state after the re-add):
-    /// Devices' Set up, which names the id, finds the box and runs.
     @Test func setUpByIdFindsTheBoxListedByItsAlias() async throws {
         let kore = Kore()
         defer { kore.end() }
@@ -250,8 +222,6 @@ struct BoxForgetTests {
         #expect(list.box("aliasbox")?.status == .ready)
     }
 
-    /// Set up pressed while one runs says so, with the step it's on, and a probe meanwhile
-    /// doesn't put the old line back over it.
     @Test func setUpWhileOneRunsSaysSo() async throws {
         let kore = Kore()
         defer { kore.end() }
@@ -282,8 +252,6 @@ struct BoxForgetTests {
         #expect(fake.calls.filter { $0.contains(" allow '") }.count == 1)
     }
 
-    /// A link that the box refuses (`exit 4`, no such grant) until `kore-host allow` ran, then
-    /// answers with one folder.
     static func grantedAfterAllow(_ fake: FakeSSH, root: URL) -> @MainActor (String) -> HostConnection {
         { alias in
             HostConnection(alias: alias, cache: HostCache(alias: alias, root: root)) {
@@ -305,11 +273,6 @@ struct BoxForgetTests {
         }
     }
 
-    // MARK: At launch
-
-    /// KoreNet entries, their book records and sync pairs of boxes no longer listed go; a box
-    /// listed by its alias while KoreNet keys it by id stays whole; a book record no entry names
-    /// stays (absence isn't a device leaving: `NetRepinTests`). Twice is once.
     @Test func launchRepairDropsOrphansAndKeepsListedBoxes() throws {
         let kore = Kore()
         defer { kore.end() }
@@ -321,7 +284,6 @@ struct BoxForgetTests {
         try book.update { $0 = [Self.record(kept), Self.record(orphan), strayRecord, phone] }
         kore.pairs([kept.id.raw, "orphanbox", stray.uuidString.lowercased()])
         kore.directory.rename(orphan.id.raw, to: "old box")
-        // The owner's list after the re-add: the alias, KoreNet's entry by id.
         kore.defaults.set(["keptbox"], forKey: "boxHosts")
         let list = kore.list()
 

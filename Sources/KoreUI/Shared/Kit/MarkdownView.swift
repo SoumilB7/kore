@@ -2,16 +2,10 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-/// An assistant reply's markdown, as blocks (look.md §13). While `streaming`, only settled blocks
-/// show, as in the Claude Code extension: the text up to its last blank line, and never a code
-/// fence that hasn't closed. Blocks are parsed once and kept; a growing reply parses only its
-/// last block again, so keep the view's identity stable for the life of the reply.
 struct MarkdownView: View {
     let text: String
     var streaming = false
-    /// What the parse is kept under (a reply's entry id); nil keys it by the text itself.
     var key: String?
-    /// A notebook's Markdown: `$…$` and `$$…$$` are typeset (`MarkdownMath`).
     var math = false
 
     var body: some View {
@@ -26,16 +20,12 @@ struct MarkdownView: View {
     }
 }
 
-/// A run of blocks with collapsed gaps between them (the larger of the two neighbours' margins).
 private struct MarkdownBlocks: View {
     let blocks: [MarkdownBlock]
-    /// How many lists this run sits inside (bullets change by depth; nested lists have no gap).
     let listDepth: Int
-    /// Where these blocks sit in the reply: a text's path for the transcript's selection.
     let path: [Int]
 
     var body: some View {
-        // One block (most list items) needs no stack around it.
         if blocks.count == 1 {
             MarkdownBlockView(block: blocks[0], listDepth: listDepth, path: path + [0])
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -95,7 +85,6 @@ private struct MarkdownBlockView: View {
                 .selectableText(path, text, .running)
                 .fixedSize(horizontal: false, vertical: true)
         case .code(let language, let text):
-            // Coloured once its fence closes; plain while it streams.
             MarkdownCodeBlock(text: text, language: block.isOpen ? .plain : Language.named(language), path: path)
         case .list(let list):
             MarkdownListView(list: list, depth: listDepth, path: path)
@@ -114,9 +103,6 @@ private struct MarkdownBlockView: View {
     }
 }
 
-/// A fenced code block: a well that scrolls sideways (no wrap), with Copy just below it at its
-/// right edge, faint until the pointer is over the block (`CopyBelow`). A fence that names its language is in the editor's colours
-/// (`SyntaxText`).
 private struct MarkdownCodeBlock: View {
     let text: String
     let language: Language
@@ -142,19 +128,13 @@ private struct MarkdownCodeBlock: View {
     }
 }
 
-/// Copy just below a block at its right edge, in a row kept for it as under a message, so it
-/// covers none of the block: a code block's. Always there, faint until the pointer is over the
-/// block (shown only on hover, it went unseen: owner, 0.3.10).
 private struct CopyBelow<Block: View>: View {
     let id: StoryID
     let text: () -> String
     @ViewBuilder let block: Block
     @StateObject private var hovered = Local(false)
     @StateObject private var copied = Local(false)
-    /// Copy's strength away from the block: there to find, quieter than the text.
     static var resting: Double { 0.45 }
-    /// How far the block's right edge runs past the visible page (pinched in and panned left):
-    /// the button comes in by that much, so it's where the eye is, not off to the right.
     @StateObject private var past = Local(CGFloat(0))
 
     var body: some View {
@@ -170,7 +150,6 @@ private struct CopyBelow<Block: View>: View {
             }
             .frame(height: Size.MessageActions.row)
         }
-        // Read only while the button shows: nothing per scroll or frame otherwise.
         .background(VisibleRightEdge(active: hovered.value, keep: Size.MessageActions.row * 2) { if past.value != $0 { past.value = $0 } })
         .contentShape(Rectangle())
         .onHover { hovered.value = $0 }
@@ -182,25 +161,15 @@ private struct CopyBelow<Block: View>: View {
     }
 }
 
-/// Copy by a block's top-right corner, outside it, shown on hover over it: beside the corner in
-/// the page's margin when there's room there, else just above the block's top edge, so it never
-/// covers the block's text (a short table's header was under it). It hangs outside the block and
-/// takes no room, so the block's height is the same with it or without (a row kept under a table
-/// moved the reader to a chat's end on a quick resize). Only the chip takes clicks: a press on it
-/// is the button's, not a selection; a drag from anywhere else still selects. Its reach meets the
-/// block's edge, so the pointer going onto it never leaves both. Zoomed in and panned, it comes
-/// in to the visible edge, above the block.
 private struct CopyByCorner<Block: View>: View {
     let id: StoryID
     let text: () -> String
     @ViewBuilder let block: Block
     @Environment(\.transcriptSelection) private var selection
     @StateObject private var hovered = Local(false)
-    /// The pointer on the chip itself.
     @StateObject private var held = Local(false)
     @StateObject private var copied = Local(false)
     @StateObject private var past = Local(CGFloat(0))
-    /// The visible page's room right of the block, read while the chip shows.
     @StateObject private var room = Local(CGFloat(0))
 
     var body: some View {
@@ -209,7 +178,6 @@ private struct CopyByCorner<Block: View>: View {
             .overlay(alignment: .topTrailing) {
                 if shown { chip }
             }
-            // Read only while the button shows: nothing per scroll or frame otherwise.
             .background(
                 VisibleRightEdge(active: shown, keep: Size.MessageActions.row * 2, room: { if room.value != $0 { room.value = $0 } }) {
                     if past.value != $0 { past.value = $0 }
@@ -223,7 +191,6 @@ private struct CopyByCorner<Block: View>: View {
 
     private var chip: some View {
         let size = Size.MessageActions.button
-        // Where the button's own reach ends: the gap between it and the block.
         let gap = HitTarget.reach(width: size, height: size).leading
         let beside = past.value == 0 && room.value >= size + gap
         return IconButton(symbol: copied.value ? "checkmark" : "doc.on.doc", kind: .mini, font: Chrome.label, help: "Copy") {
@@ -231,15 +198,11 @@ private struct CopyByCorner<Block: View>: View {
         }
         .background(Theme.background, in: RoundedRectangle(cornerRadius: Radius.chip))
         .storyID(id.part(.copy))
-        // Its frame is the selection's to leave alone: a press here copies.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TranscriptSelection.space)) } action: { [selection, raw = id.raw] in
             selection?.blocker(raw, $0)
         }
         .onDisappear { [selection, raw = id.raw] in selection?.blocker(raw, nil) }
         .onHover { held.value = $0 }
-        // Hung off the overlay's top-right point by frames of no size, so it lays out (and takes
-        // clicks) where it shows. Beside: its left edge past the block's right one, tops level.
-        // Above: its bottom over the block's top, right edges level (or in at the visible edge).
         .padding(beside ? .leading : .bottom, gap)
         .padding(.trailing, beside ? 0 : past.value)
         .frame(width: beside ? 0 : nil, alignment: .leading)
@@ -247,7 +210,6 @@ private struct CopyByCorner<Block: View>: View {
     }
 }
 
-/// The text on the pasteboard, and the button's tick for a moment.
 @MainActor
 private func copyToBoard(_ text: () -> String, _ copied: Local<Bool>) {
     let board = TranscriptSelection.pasteboard
@@ -260,14 +222,9 @@ private func copyToBoard(_ text: () -> String, _ copied: Local<Bool>) {
     }
 }
 
-/// How far a view's right edge runs past its scroll view's visible right edge, in the page's
-/// points: 0 at the natural size or when it's in view. While `active` it follows the clip's
-/// moves and the magnification (a pan or a pinch); otherwise it watches nothing. `keep`: the
-/// width at the view's right that never comes in (the button's own room inside the view).
 private struct VisibleRightEdge: NSViewRepresentable {
     let active: Bool
     let keep: CGFloat
-    /// The visible page right of the view's edge (0 when there's none), besides.
     var room: ((CGFloat) -> Void)? = nil
     let past: (CGFloat) -> Void
 
@@ -291,11 +248,9 @@ private struct VisibleRightEdge: NSViewRepresentable {
             }
         }
         private var observers: [NSObjectProtocol] = []
-        /// The clip posted no bounds changes until this turned them on: off again after.
         private weak var postingFor: NSClipView?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        // Out of the window (the row unloaded), its watching ends with it.
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             watch()
@@ -330,12 +285,9 @@ private struct VisibleRightEdge: NSViewRepresentable {
                 return
             }
             let edge = convert(bounds, to: document).maxX
-            // The message rail sits over the view's right edge at its own size (window points,
-            // not the page's): the button stops short of it.
             let rail = (Size.railWidth + Size.railInset) / max(scroll.magnification, 1)
             let visible = scroll.documentVisibleRect.maxX - (edge > scroll.documentVisibleRect.maxX - rail ? rail : 0)
             report(max(0, min(edge - visible, bounds.width - keep)).rounded())
-            // Room beside it stops short of the rail wherever the rail is.
             reportRoom?(max(0, scroll.documentVisibleRect.maxX - rail - edge).rounded(.down))
         }
 
@@ -343,18 +295,11 @@ private struct VisibleRightEdge: NSViewRepresentable {
 }
 
 extension MarkdownTable {
-    /// The whole table as its Copy takes it: cells split by tabs, a row a line, or as Markdown;
-    /// links as their text either way.
     func copyText(markdown: Bool) -> String {
         Clip(lo: nil, hi: nil, plainText: !markdown).block(MarkdownBlock(id: 0, kind: .table(self), isOpen: false), [0]) ?? ""
     }
 }
 
-/// Content at its own width, in a sideways scroll view only when it's wider than the column. A
-/// scroll view is most of what a short code block or a small table costs to build, and one that
-/// fits looks and scrolls the same as no scroll view. With `fade`, a wide one's trailing edge
-/// fades over `Size.tabFade` (the tab strip's "more this way"), and the content ends that much
-/// further in, so scrolled to its end nothing is faded.
 private struct SidewaysWhenWide<Content: View>: View {
     var fade = false
     @ViewBuilder let content: Content
@@ -380,7 +325,6 @@ private struct SidewaysWhenWide<Content: View>: View {
     }
 }
 
-/// A list: markers right-aligned in a fixed indent, items with no gap between them.
 private struct MarkdownListView: View {
     let list: MarkdownList
     let depth: Int
@@ -415,7 +359,6 @@ private struct MarkdownListView: View {
                         Text("✓").font(TextStyle.caption).foregroundStyle(Theme.text)
                     }
                 }
-                // Sits on the item's first line like a glyph would.
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - Stroke.emphasis }
         } else {
             Text(list.ordered ? "\(list.start + index)." : Self.bullets[min(depth, Self.bullets.count - 1)])
@@ -427,10 +370,6 @@ private struct MarkdownListView: View {
     private static let bullets = ["•", "◦", "▪"]
 }
 
-/// A table: 1pt rules around every cell (the grid's spacing over a rule-coloured ground), bold
-/// centred header, and sideways scrolling when wider than the column. Copy by its top-right
-/// corner on hover (`CopyByCorner`, outside it, no room kept) takes its cells split by tabs, a row a
-/// line, links as their text.
 private struct MarkdownTableView: View {
     let table: MarkdownTable
     let path: [Int]
@@ -439,7 +378,6 @@ private struct MarkdownTableView: View {
 
     var body: some View {
         CopyByCorner(id: StoryID.Transcript.table(path), text: { [table] in table.copyText(markdown: false) }) { grid }
-            // Rows as tall as their text: cells fill their row, not the height on offer.
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -478,12 +416,7 @@ private struct MarkdownTableView: View {
     }
 }
 
-/// A markdown text. In a selectable transcript row it's drawn without `.link`: Kore's selection
-/// opens a link on a click there (it keeps the links), and a SwiftUI link is a text responder of
-/// its own; an answer streaming under the transparent titlebar kept changing it, which can send
-/// AppKit round its window-regions pass until it throws ("more Update Structural Regions passes
-/// than there are views"). The words, colours and underline are the same; VoiceOver still finds
-/// links, with an action to open each.
+// A SwiftUI link is a text responder; changing under the transparent titlebar makes AppKit's region pass throw.
 private struct RunText: View {
     let text: AttributedString
     @Environment(\.transcriptSelection) private var selection

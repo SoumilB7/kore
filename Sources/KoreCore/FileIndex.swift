@@ -1,9 +1,6 @@
 import Foundation
 
-/// A folder's files for quick open: what git tracks plus untracked files it doesn't ignore,
-/// or, outside a work tree, a walk that skips hidden and build folders. Relative paths.
 public enum FileIndex {
-    /// Enough for any project people open by hand; a walk stops here.
     public static let limit = 50_000
 
     private static let skipped: Set<String> = [
@@ -38,12 +35,9 @@ public enum FileIndex {
     }
 }
 
-/// Fuzzy matching for quick open, in the editors' manner: the query's characters in order,
-/// any case, scored up for matches in the file name, at word starts and in runs.
 public enum FuzzyMatch {
     public struct Result: Sendable {
         public let score: Int
-        /// UTF-16 offsets of the matched characters in the path.
         public let positions: [Int]
     }
 
@@ -51,7 +45,6 @@ public enum FuzzyMatch {
         if query.isEmpty { return Result(score: 0, positions: []) }
         let text = Array(path.utf16)
         let nameStart = (text.lastIndex(of: .slash) ?? -1) + 1
-        // The name alone first: "views" should find Views.swift before src/views/a.swift.
         if let inName = greedy(query, text, from: nameStart) {
             return Result(score: score(inName, text, nameStart: nameStart) + 1000, positions: inName)
         }
@@ -59,7 +52,6 @@ public enum FuzzyMatch {
         return Result(score: score(anywhere, text, nameStart: nameStart), positions: anywhere)
     }
 
-    /// Prefers each character at a word start, else the first place it occurs.
     private static func greedy(_ query: [UInt16], _ text: [UInt16], from start: Int) -> [Int]? {
         var positions: [Int] = []
         positions.reserveCapacity(query.count)
@@ -94,7 +86,6 @@ public enum FuzzyMatch {
             if at >= nameStart { score += 5 }
             previous = at
         }
-        // Shorter paths first among equals.
         return score * 4 - text.count
     }
 
@@ -104,7 +95,6 @@ public enum FuzzyMatch {
         if previous == .slash || previous == .dash || previous == .underscore || previous == .dot || previous == .space {
             return true
         }
-        // camelCase
         return text[i] >= 0x41 && text[i] <= 0x5A && previous >= 0x61 && previous <= 0x7A
     }
 

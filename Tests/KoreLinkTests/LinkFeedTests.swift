@@ -8,7 +8,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// What a test feed reads: its own chats and windows, each read counted.
 @MainActor
 final class CountingSource: LinkFeedSource {
     var all: [String: Chat] = [:]
@@ -21,8 +20,6 @@ final class CountingSource: LinkFeedSource {
         windowReads += 1
         return windowsList
     }
-    /// A field that changes with no event and nothing Observation sees (as elapsed time or
-    /// context % do): the meta's title, by chat id.
     var unobserved: [String: String] = [:]
 
     func meta(_ chat: Chat, view: LinkFeed.View) -> ChatMeta {
@@ -31,7 +28,6 @@ final class CountingSource: LinkFeedSource {
         if let title = unobserved[chat.id.uuidString] { made.title = title }
         return made
     }
-    /// What the Mac adds for full control and a phone's ask (its recents, the CLIs).
     var extrasMade = LinkExtras(mac: nil, clis: nil)
     func extras(_ chats: [Chat]) -> LinkExtras { extrasMade }
 
@@ -42,7 +38,6 @@ final class CountingSource: LinkFeedSource {
     }
 }
 
-/// A feed client whose sink keeps what it was sent (decoded), and where each batch was diffed.
 final class KeptClient: Sendable {
     let queue = DispatchQueue(label: "test.sink")
     private let kept = Mutex<[LinkMessage]>([])
@@ -50,7 +45,6 @@ final class KeptClient: Sendable {
 
     var messages: [LinkMessage] { queue.sync {}; return kept.withLock { $0 } }
     var types: [String] { messages.map(\.type) }
-    /// Whether each batch was diffed and encoded on the main thread.
     var onMain: [Bool] { queue.sync {}; return threads.withLock { $0 } }
 
     @MainActor
@@ -68,7 +62,6 @@ final class KeptClient: Sendable {
     }
 }
 
-/// A feed whose scheduled ticks are fed to `scheduled`, from now on.
 @MainActor
 func watched(_ feed: LinkFeed) -> Feed<Int> {
     let scheduled = Feed<Int>()
@@ -76,9 +69,6 @@ func watched(_ feed: LinkFeed) -> Feed<Int> {
     return scheduled
 }
 
-/// Step 5b: one feed for every client. Kore's state is read once per tick on the main actor for
-/// all of them; each client's projector diffs, encodes and sends on its own queue; snapshots go
-/// only to clients on screen; nothing ticks while nothing changes.
 @MainActor
 @Suite("link feed", .serialized, .timeLimit(.minutes(1)))
 struct LinkFeedTests {
@@ -91,14 +81,11 @@ struct LinkFeedTests {
         feed.attach(ca)
         feed.attach(cb)
         feed.tick()
-        // Three chats read once each, whatever the number of clients.
         #expect(source.metaReads == 3 && source.windowReads == 1)
         #expect(a.types == ["snapshot"] && b.types == ["snapshot"])
         if case .snapshot(let rev, _, let chats, _)? = a.messages.first { #expect(rev == 1 && chats.count == 3) }
-        // Nothing changed: nothing read, nothing sent.
         feed.tick()
         #expect(source.metaReads == 3 && a.types == ["snapshot"] && !feed.due)
-        // Diffed and encoded off the main thread.
         #expect(a.onMain == [false, false] || a.onMain == [false])
         #expect(!b.onMain.contains(true))
         feed.detach(ca)
@@ -137,7 +124,6 @@ struct LinkFeedTests {
         let reads = source.metaReads
         let scheduled = watched(feed)
         chat.controls.mode = "plan"
-        // Observation marks it dirty and a tick is due.
         await scheduled.next()
         feed.tick()
         #expect(source.metaReads == reads + 1)
@@ -161,10 +147,8 @@ struct LinkFeedTests {
         await scheduled.next()
         feed.tick()
         #expect(a.types == ["snapshot", "delta"] && b.types == ["snapshot"])
-        // A turn's end is attention: both hear it.
         feed.noted(chat, .turnFinished("t1", .completed, duration: nil))
         #expect(a.types.last == "attn.event" && b.types.last == "attn.event")
-        // Back on screen: what it missed, diffed (no second snapshot).
         feed.presence(cb, onScreen: true)
         feed.tick()
         #expect(b.types == ["snapshot", "attn.event", "delta"])
@@ -182,10 +166,8 @@ struct LinkFeedTests {
         feed.tick()
         feed.presence(client, onScreen: false)
         chat.controls.mode = "plan"
-        // Observation's hop has run by the time this one does.
         await drainMain()
         #expect(!feed.due)
-        // A transcript's mark doesn't wake it either; a chat event does (attention).
         feed.transcriptMarked()
         #expect(!feed.due)
         feed.noted(chat, .approvalRequested(Approval(id: "k", title: "Allow Bash?", detail: nil, body: "ls", canAlwaysAllow: false, questions: [])))
@@ -193,9 +175,6 @@ struct LinkFeedTests {
         feed.detach(client)
     }
 
-    /// The doorbell's companion is served as it always was: once a second every chat is read
-    /// again, so a field that changes with no event still reaches it within that second. A phone
-    /// beside it gets only what was marked.
     @Test func theDoorbellsCompanionStillGetsAnUnobservedChangeWithinASecond() throws {
         let source = CountingSource()
         let feed = LinkFeed(source: source, taps: false)
@@ -207,10 +186,8 @@ struct LinkFeedTests {
         feed.tick()
         #expect(door.types == ["snapshot"] && phone.types == ["snapshot"])
         source.unobserved[chat.id.uuidString] = "elapsed 2m"
-        // Three quarter-second ticks: nothing marked it.
         for _ in 0..<3 { feed.sweepTick() }
         #expect(door.types == ["snapshot"])
-        // The fourth is the companion's second: it reads everything again.
         feed.sweepTick()
         #expect(door.types == ["snapshot", "delta"])
         if case .delta(_, _, let chats?, _, _, _)? = door.messages.last { #expect(chats.map(\.title) == ["elapsed 2m"]) }
@@ -235,9 +212,6 @@ struct LinkFeedTests {
         feed.detach(client)
     }
 
-    /// The navigation budget with two phones: the main actor's share of a tick doesn't grow with
-    /// clients (the same reads, once), and the diffing and encoding happen off it. Prints the
-    /// measured main-thread tick times.
     @Test func twoPhonesCostTheMainThreadWhatOneDoes() async throws {
         let source = CountingSource()
         var chats: [Chat] = []
@@ -251,7 +225,6 @@ struct LinkFeedTests {
             let scheduled = watched(feed)
             let before = source.metaReads
             for round in 0..<30 {
-                // A value it didn't have (Observation skips an equal one).
                 chats[round % chats.count].controls.mode = "mode-\(count)-\(round)"
                 await scheduled.next()
                 feed.tick()
@@ -268,9 +241,6 @@ struct LinkFeedTests {
         #expect(one.offMain && two.offMain)
     }
 
-    /// A phone over KoreNet asks: it gets the controls it may change (model, effort, the draft,
-    /// Arsenal), the Mac's recents and the CLIs' models without their accounts, and its modes as
-    /// ask allows them. The doorbell's standard grant gets none of it.
     @Test func aPhoneGetsTheControlsItMayChangeAndTheMacsRecents() throws {
         let source = CountingSource()
         let feed = LinkFeed(source: source, taps: false)
@@ -292,7 +262,6 @@ struct LinkFeedTests {
         let a = try #require(asked.first), d = try #require(standard.first), f = try #require(fully.first)
         #expect(a.controls != nil && a.arsenal == "off" && a.can.rename == true)
         #expect(d.controls == nil && d.arsenal == nil)
-        // Modes: a phone's as ask allows (a raise is signed), not full control's.
         #expect(a.allowedModeIds == d.allowedModeIds)
         #expect(f.controls != nil)
         #expect(askedExtras?.mac?.recents.map(\.id) == ["r_1"] && askedExtras?.mac?.canReopenWindow == true)
@@ -303,8 +272,6 @@ struct LinkFeedTests {
         for c in [cp, cd, cf] { feed.detach(c) }
     }
 
-    /// The Mac's draft reaches a phone once typing rests, with a count that moves per kept change;
-    /// typing alone sends nothing, and a draft past the link's cap isn't sent at all.
     @Test func theMacsDraftReachesAPhoneOnceTypingRests() async throws {
         let source = CountingSource()
         let feed = LinkFeed(source: source, taps: false)
@@ -319,9 +286,7 @@ struct LinkFeedTests {
             default: (nil, nil)
             }
         }
-        // Opening: the composer as it is, before any count.
         #expect(draft(phone.messages.first) == ("", nil))
-        // Typed on the Mac and kept: one delta, the text and count 1.
         chat.draft = "half a thou"
         feed.draftTyped(chat)
         chat.draft = "half a thought"
@@ -330,18 +295,15 @@ struct LinkFeedTests {
         feed.tick()
         #expect(draft(phone.messages.last) == ("half a thought", 1))
         let sent = phone.messages.count
-        // Kept again with nothing new: nothing goes.
         feed.draftTyped(chat)
         feed.keepDrafts()
         feed.tick()
         #expect(phone.messages.count == sent)
-        // Sent on the Mac: the draft clears there, and on the phone.
         chat.draft = ""
         feed.draftTyped(chat)
         feed.keepDrafts()
         feed.tick()
         #expect(draft(phone.messages.last) == ("", 2))
-        // Past the cap: the count moves, the text stays off the link.
         chat.draft = String(repeating: "x", count: LinkPolicy.maxText + 1)
         feed.draftTyped(chat)
         feed.keepDrafts()
@@ -350,8 +312,6 @@ struct LinkFeedTests {
         feed.detach(client)
     }
 
-    /// A phone's `chat.setDraft` shows in the Mac's composer at once (its command in the chip), and
-    /// says the change as typing would, so the window keeps it and the link sends it on.
     @Test func aPhonesDraftShowsInTheMacsComposer() throws {
         let source = CountingSource()
         let chat = try source.add()
@@ -360,17 +320,13 @@ struct LinkFeedTests {
         chat.linkSetDraft("left half typed on the phone")
         #expect(chat.draft == "left half typed on the phone" && chat.linkDraft == "left half typed on the phone")
         #expect(changes > 0)
-        // The same text again changes nothing.
         let before = changes
         chat.linkSetDraft("left half typed on the phone")
         #expect(changes == before)
-        // Cleared from the phone (it sent the message).
         chat.linkSetDraft("")
         #expect(chat.draft.isEmpty && chat.command == nil)
     }
 
-    /** A phone's list orders and labels rows by when a chat last did something and its last
-     * word: moved by a message or a turn's edge, sent to a phone, not to the doorbell's grant. */
     @Test func aPhoneSeesWhenAChatLastDidSomethingAndItsLastWord() throws {
         let source = CountingSource()
         let feed = LinkFeed(source: source, taps: false)
@@ -386,7 +342,6 @@ struct LinkFeedTests {
             default: nil
             }
         }
-        // A new chat: nothing yet.
         #expect(meta(phone)?.lastAt == nil && meta(phone)?.last == nil)
         let before = Int64(Date().timeIntervalSince1970 * 1000)
         feed.noted(chat, .userMessage(text: "\n  land the drafts branch  \nthen rebase", attachments: []))
@@ -406,4 +361,3 @@ struct LinkFeedTests {
         #expect(long?.count == ChatMeta.lastCap && long?.hasPrefix("You: ") == true && long?.hasSuffix("…") == true)
     }
 }
-

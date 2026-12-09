@@ -6,21 +6,12 @@ import Testing
 
 @testable import KoreUI
 
-/// The resource guard in the app: on a made-up Mac about to run out of memory, the chat's (or
-/// terminal's) runaway command is ended and nothing else, the chat's turn stops with ⚠, and a
-/// report-only guard only logs. One gated live check (KORE_GUARD_LIVE=1) ends a real, capped
-/// allocator (1 GB) on made-up readings: nowhere near the Mac's real memory.
 @MainActor @Suite("Resource guard in the app", .serialized)
 struct ResourceGuardAppTests {
     func makeChat(_ provider: String) throws -> Chat {
         Chat(provider: try #require(Registry.provider(provider)), folder: URL(fileURLWithPath: "/tmp/resource-guard-tests"))
     }
 
-    /// Ticks every 2 s of made-up time until `until` or `stop`. A stop's end runs off the main
-    /// actor (`Task.detached`), long done by a real tick 2 s later; made-up ticks come at once, so
-    /// each waits for the stop before it to land (a pool thread late under load made a second):
-    /// for as long as it takes, the cap only against a stop that never lands (it took over 10 s
-    /// at load 92).
     @discardableResult
     func run(_ app: ResourceGuardApp, _ system: MadeUpGuardSystem, seconds: Double = 240) -> [GuardAction] {
         var actions: [GuardAction] = []
@@ -49,7 +40,6 @@ struct ResourceGuardAppTests {
         let stops = actions.compactMap { if case .stop(let unit, _) = $0 { unit } else { nil } }
         #expect(stops.count == 1)
         #expect(stops.first?.top.pid == system.shell.pid && stops.first?.named.name == "Python")
-        // The command's tree, once; never the CLI or its other work.
         #expect(Set(system.ended.map(\.pid)) == [system.shell.pid, system.runaway.pid])
         #expect(chat.interruptedForResources)
         #expect(!chat.interruptedByAccount)
@@ -64,12 +54,11 @@ struct ResourceGuardAppTests {
         defer { GuardRoots.shared.ended(system.root.pid) }
         let app = ResourceGuardApp(system: system, ram: 16 << 30, reportOnly: true)
         let actions = run(app, system, seconds: 160)
-        #expect(actions.contains { if case .stop = $0 { true } else { false } })  // decided
-        #expect(system.ended.isEmpty && !chat.interruptedForResources)          // and did nothing
+        #expect(actions.contains { if case .stop = $0 { true } else { false } })
+        #expect(system.ended.isEmpty && !chat.interruptedForResources)
     }
 
     @Test func aStrangersProcessIsNeverEnded() throws {
-        // The same runaway, but its root isn't a chat of this Kore's (another Kore's, or none).
         let system = MadeUpGuardSystem(rootPID: 990_401)
         GuardRoots.shared.register(system.root.pid, start: system.root.start, owner: .chat("not-a-chat-here"))
         defer { GuardRoots.shared.ended(system.root.pid) }
@@ -122,9 +111,6 @@ struct ResourceGuardAppTests {
         #expect(app.lastActions.isEmpty)
     }
 
-    // MARK: Live (KORE_GUARD_LIVE=1): a real allocator, capped at 1 GB, made-up readings
-
-    /// Real processes and signals; the Mac's readings made up (memory short, swap's room falling).
     final class LiveProcesses: GuardSystem, @unchecked Sendable {
         let readings = MadeUpGuardSystem(room: 3.5, perMinute: 0.6)
         func reading(at: Double) -> GuardReading { readings.reading(at: at) }
@@ -139,8 +125,6 @@ struct ResourceGuardAppTests {
         let chat = try makeChat("claude")
         defer { chat.close() }
         ResourceGuardApp.register(chat)
-        // The "CLI": a shell running a Python that takes 50 MB every 0.1 s (each page touched) up to
-        // 1 GB, then holds. Started with the chat's variable, as Kore starts a chat's CLI.
         let alloc = "import time\nb=[]\nfor _ in range(20):\n x=bytearray(50<<20)\n x[::4096]=b'\\x01'*((50<<20)//4096)\n b.append(x)\n time.sleep(0.1)\ntime.sleep(60)\n"
         let shell = Process()
         shell.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -171,7 +155,6 @@ struct ResourceGuardAppTests {
         }
         let unit = try #require(stopped)
         #expect(unit.top.pid == allocator.pid && unit.owner == .chat(chat.id.uuidString))
-        // Ended within its grace (SIGTERM ends Python); its shell, the "CLI", is left running.
         var gone = false
         for _ in 0..<50 where !gone {
             gone = GuardDarwin.start(allocator.pid) != allocator.start
@@ -180,7 +163,7 @@ struct ResourceGuardAppTests {
         #expect(gone)
         #expect(shell.isRunning)
         #expect(chat.interruptedForResources)
-        #expect(peak <= 1100 << 20)  // capped: never near the Mac's real memory
+        #expect(peak <= 1100 << 20)
         print("live guard: allocator peak \(peak >> 20) MB, stopped after \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     }
 }

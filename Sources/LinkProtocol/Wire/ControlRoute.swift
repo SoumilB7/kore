@@ -138,7 +138,6 @@ package enum FileControl: Sendable, Equatable, CaseIterable {
     case fsList, fsRead, fsMkdir, fsWrite, fsCreate, fsRename, fsDelete, fsSearch, fsWatch, fsCopy, fsCount, fsCancel, fsStat, fsFind, fsUsage, fsWork, syncApply
 }
 
-/// 0.3.14 (S6): who lays out a box's windows, and what moved to the box with it.
 package enum LayoutControl: Sendable, Equatable, CaseIterable {
     case layoutImport, layoutRollback, chatReminder, attnAck
 }

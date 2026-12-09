@@ -7,14 +7,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// Auto stops (the owner via Kore-main, 2026-11-22): a Claude chat in Auto, driven end to end
-/// through Kore's own `ClaudeBackend` and `Chat` by a scripted Claude (a stand-in CLI speaking
-/// claude 2.1.318's stream-json). The stand-in plays the CLI's side as its code reads: Kore's
-/// PreToolUse hook (the real `kore hook pretool`, built beside the tests) runs before each Bash
-/// call, and an "ask" becomes `can_use_tool` in place; a `Bash(…)` allow rule in the project's
-/// `.claude/settings.local.json` runs the call (Auto honours narrow rules); else the script says
-/// whether Auto's check refuses it (`system/permission_denied` and the refused `tool_result`).
-/// What the person sees: the chat's cards, and what reached Claude.
 extension HostOverrideTests {
 @MainActor
 @Suite("Auto stops: a scripted Claude", .serialized)
@@ -108,7 +100,6 @@ struct AutoStopTests {
 
     final class Marker {}
 
-    /// The real hook, `kore hook pretool`, built beside the test bundle.
     static let helper: URL? = {
         let url = Bundle(for: Marker.self).bundleURL.deletingLastPathComponent().appendingPathComponent("kore-command")
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
@@ -149,11 +140,9 @@ struct AutoStopTests {
         var messages: [String] { all("message") }
         var results: Int { lines.filter { $0["result"] != nil }.count }
         var cards: [Approval] { chat.approvals.pending }
-        /// The chat's own `ClaudeBackend`, as Kore makes it.
         var backend: ClaudeBackend?
         let savedHook = ClaudeBackend.askHook
 
-        /// The Auto chat, the person's first message sent, its turn over.
         func start(_ text: String = "go") async throws -> Chat {
             chat = Chat(provider: .claude, folder: folder)
             chat.setMode("auto", remember: false)
@@ -161,7 +150,6 @@ struct AutoStopTests {
             return chat
         }
 
-        /// The person's message, and the turn it starts played to its end.
         func send(_ text: String) async throws {
             let before = results
             #expect(chat.sendFromLink(text))
@@ -201,15 +189,12 @@ struct AutoStopTests {
 
     static let refusedApt: [[String: String]] = [["bash": "sudo apt install ffmpeg", "refuse": "classifier"]]
 
-    /// The one card, as the person sees it on this Mac and on the phone.
     private func stopCard(_ rig: Rig, _ command: String) throws -> Approval {
         #expect(rig.cards.count == 1)
         let card = try #require(rig.cards.first)
         #expect(card.title == "Claude stopped: it needs `\(command)`" && card.id.hasPrefix(ClaudeAutoStops.idPrefix))
         return card
     }
-
-    // MARK: A, I: Claude went another way
 
     @Test func aRefusalThenAnotherCommandIsNoCard() async throws {
         let rig = try rig([[["bash": #"rm -rf "$OUT""#, "refuse": "classifier"], ["bash": "rm -rf build/out"], ["text": "Cleared build/out instead."]]])
@@ -226,15 +211,12 @@ struct AutoStopTests {
         #expect(rig.cards.isEmpty && rig.ran == ["ls", "brew --version"])
     }
 
-    // MARK: B, F, H: Claude stopped
-
     @Test func aRefusedLastCallIsOneCardWithRunOnceAlwaysAllowAndDismiss() async throws {
         let rig = try rig([Self.refusedApt])
         defer { rig.finish() }
         let chat = try await rig.start()
         let card = try stopCard(rig, "sudo apt install ffmpeg")
         #expect(card.allowNote == nil && card.canAlwaysAllow && card.alwaysHelp == "Always allow `sudo apt install …`" && card.denyLabel == "Dismiss")
-        // No hook while no pass is open: Kore keeps no list.
         #expect(rig.lines.first?["hook"] is NSNull && !rig.lines.contains { $0["asked"] != nil })
         _ = chat
     }
@@ -255,8 +237,6 @@ struct AutoStopTests {
         _ = try stopCard(rig, "sudo apt install b")
     }
 
-    // MARK: C, C2: Run once
-
     @Test func runOnceSendsContinueRunsThatCommandOnceAndThePassIsSpent() async throws {
         let rig = try rig([Self.refusedApt, Self.refusedApt, Self.refusedApt])
         defer { rig.finish() }
@@ -268,7 +248,6 @@ struct AutoStopTests {
         #expect(rig.messages.last == "You may run `sudo apt install ffmpeg` once now; continue.")
         #expect(rig.all("asked") == ["sudo apt install ffmpeg"] && rig.ran == ["sudo apt install ffmpeg"])
         #expect(rig.cards.isEmpty, "ran: no card")
-        // Spent: the hook is gone, and the same command is refused again.
         try await Self.until("the hook off") { rig.lines.last { $0.keys.contains("hook") }?["hook"] is NSNull }
         try await rig.send("again")
         #expect(rig.ran.count == 1 && rig.refused.count == 2 && rig.all("asked").count == 1)
@@ -304,8 +283,6 @@ struct AutoStopTests {
         #expect(rig.lines.last { $0.keys.contains("hook") }?["hook"] is NSNull, "the hook went with the pass")
     }
 
-    // MARK: D: Always allow
-
     @Test func alwaysAllowWritesTheRuleSendsContinueAndTheKindRunsLater() async throws {
         let rig = try rig([Self.refusedApt, Self.refusedApt, [["bash": "sudo apt install x", "refuse": "classifier"]]])
         defer { rig.finish() }
@@ -320,8 +297,6 @@ struct AutoStopTests {
         try await rig.send("and x")
         #expect(rig.ran == ["sudo apt install ffmpeg", "sudo apt install x"] && rig.refused.count == 1 && rig.cards.isEmpty)
     }
-
-    // MARK: E: Dismiss, or a new message
 
     @Test func dismissClearsTheCardAndNothingRuns() async throws {
         let rig = try rig([Self.refusedApt])
@@ -342,19 +317,15 @@ struct AutoStopTests {
         #expect(rig.cards.isEmpty && rig.ran.isEmpty && rig.backend?.stops.openPass == nil)
     }
 
-    // MARK: G: critical
-
     @Test func aCriticalRemovalIsOnlyYoursInManual() async throws {
         let rig = try rig([[["bash": "placeholder"]]])
         defer { rig.finish() }
-        // Above the working folder.
         let command = "rm -rf " + rig.folder.deletingLastPathComponent().path
         try JSONSerialization.data(withJSONObject: [[["bash": command, "refuse": "safety"]]]).write(to: rig.script)
         let chat = try await rig.start()
         let card = try stopCard(rig, command)
         #expect(card.detail == "Only you, in Manual mode." && card.allowNote == "Only you, in Manual mode." && !card.canAlwaysAllow)
         #expect(card.retryMessage == nil && card.alwaysRule == nil, "no Run once, no Always allow")
-        // Run once can't be pressed: nothing happens, the card stays.
         chat.answer(card, .allow)
         #expect(rig.cards.count == 1 && rig.backend?.stops.openPass == nil)
         let caller = Chat(provider: .claude, folder: rig.folder)
@@ -367,8 +338,6 @@ struct AutoStopTests {
         #expect(rig.cards.isEmpty)
     }
 
-    // MARK: L: Arsenal
-
     @Test func arsenalRunsOnceForAnotherChatOneItStartedToo() async throws {
         let rig = try rig([Self.refusedApt, Self.refusedApt])
         defer { rig.finish() }
@@ -376,21 +345,16 @@ struct AutoStopTests {
         let card = try stopCard(rig, "sudo apt install ffmpeg")
         let caller = Chat(provider: .claude, folder: rig.folder)
         chat.arsenalOrigins = Chat.origins(madeBy: caller)
-        // Below Window: no.
         guard case .failure = chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .watch) else {
             Issue.record("ran below Window")
             return
         }
-        // A chat it started, from any mode, at Workspace (Window alike): Run once, as the person's
-        // (the owner, 2026-12-08).
         let before = rig.results
         #expect((try? chat.arsenalAnswer(card.id, [], deny: false, allow: true, by: caller, tier: .drive).get()) == "Ran once.")
         try await rig.turnEnds(after: before)
         #expect(rig.messages.last == ClaudeAutoStops.continueMessage("sudo apt install ffmpeg") && rig.ran == ["sudo apt install ffmpeg"])
     }
 
-    /// Its kind is `sudo apt install *`: wider than the line, so the agent's Always is refused and
-    /// nothing is kept; its Run once still runs it (Edge Cases FC1-1).
     @Test func arsenalNeverKeepsAWildcardForAnotherChat() async throws {
         let rig = try rig([Self.refusedApt, Self.refusedApt])
         defer { rig.finish() }
@@ -409,8 +373,6 @@ struct AutoStopTests {
         #expect(KoreAlwaysRule.bashRules(in: rig.folder.appendingPathComponent(".claude/settings.local.json").path).isEmpty)
         #expect(rig.messages.last == ClaudeAutoStops.continueMessage("sudo apt install ffmpeg") && rig.ran == ["sudo apt install ffmpeg"])
     }
-
-    // MARK: Other modes
 
     @Test func outsideAutoNoCard() async throws {
         let rig = try rig([[["bash": "sudo apt install ffmpeg", "refuse": "classifier"]]])

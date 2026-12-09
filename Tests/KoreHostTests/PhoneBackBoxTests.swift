@@ -6,10 +6,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 (§7b, bandwidth RCA #7): a phone back on screen with 10 chats followed takes what it
-/// missed of the chats' metas (a catch-up, S4a) and the page of the chat it looks at (`lookingAt`); each other chat that
-/// changed comes when it looks at it, as one `tx.delta` on its tx cursor, never a page per
-/// followed chat. Off screen it hears attention only. The box's link; bytes printed.
 @Suite("phone back on a box", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct PhoneBackBoxTests {
@@ -67,7 +63,6 @@ struct PhoneBackBoxTests {
         try await until { tx(client.got[...]).pages.count == 10 }
         func isPage(_ data: Data) -> Bool { if case .txPage? = try? LinkMessage.decode(data) { true } else { false } }
         let onePage = client.raws.filter(isPage).map(\.count).max() ?? 0
-        // Away: every chat says one more thing; it hears none of it.
         client.socket.send(.presence(onScreen: false, chatId: nil))
         try await roundTrip(client, "p")
         let away = client.got.count
@@ -75,17 +70,14 @@ struct PhoneBackBoxTests {
         for hc in chats { try await until { hc.entries.contains { $0.text?.contains("one more line") == true } } }
         try await roundTrip(client, "q")
         #expect(tx(client.got[away...]) == ([], []))
-        // Back, looking at the first chat: the snapshot and its page, no other chat's.
         let mark = client.got.count, rawMark = client.raws.count
         client.socket.send(.presence(onScreen: true, chatId: chats[0].id))
         try await roundTrip(client, "r")
         let bytes = client.raws[rawMark...].map(\.count).reduce(0, +)
         print("phone back, 10 followed (box): \(bytes) B (one page \(onePage) B)")
         #expect(tx(client.got[mark...]) == ([chats[0].id], []), "\(tx(client.got[mark...]))")
-        // What it missed of the chats' metas: a catch-up from the revision it was last sent (S4a).
         #expect(client.got[mark...].contains { if case .delta(_, _, _, _, _, _?) = $0 { true } else { false } })
         #expect(!client.got[mark...].contains { if case .snapshot = $0 { true } else { false } })
-        // Looking at another: one delta of what it changed meanwhile, on its cursor.
         let looked = client.got.count, rawLooked = client.raws.count
         client.socket.send(.presence(onScreen: true, chatId: chats[3].id))
         try await roundTrip(client, "s")
@@ -95,7 +87,6 @@ struct PhoneBackBoxTests {
         let caught = client.raws[rawLooked...].map(\.count).reduce(0, +)
         print("then chat 3 looked at (box): \(caught) B")
         #expect(caught < onePage / 4)
-        // Looked at again: nothing more.
         let again = client.got.count
         client.socket.send(.presence(onScreen: true, chatId: chats[3].id))
         try await roundTrip(client, "t")

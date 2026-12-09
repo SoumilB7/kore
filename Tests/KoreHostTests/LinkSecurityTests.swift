@@ -6,8 +6,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// Link security (0.3.12, Edge Cases' link-security.md) on the box's side: each finding's
-/// refusal, over the link as a device would meet it.
 @Suite("kore-host link security", .serialized)
 @MainActor
 struct LinkSecurityTests {
@@ -18,18 +16,12 @@ struct LinkSecurityTests {
         return dialled
     }
 
-    /// A record as an older box or Mac left it in the book: `abilities` past its kind's cap.
     func allowGreedy(_ rig: NetRig, _ device: Device, _ abilities: Ability) throws {
         var record = rig.record(device, owner: false)
         record.abilities = abilities
         try rig.store.book.update { $0.append(record) }
     }
 
-    // MARK: RC2, kind caps
-
-    /// LS1-2: whatever a record says, a box's abilities are its kind's cap (read), and a phone's
-    /// read+ask: what `LinkClient` checks on every command. (A box can't open a link at all,
-    /// PolicyTable's row; this holds if that ever changes.)
     @Test func aRecordsAbilitiesStopAtItsKindsCap() {
         var record = DeviceRecord(
             id: UUID(), name: "box-2", kind: .box, abilities: [.read, .ask, .run], identityKey: SoftwareIdentity().publicKey, nodeKeys: ["nodekey:b"],
@@ -41,7 +33,6 @@ struct LinkSecurityTests {
         #expect(GrantControl(record.allowed) == .full)
     }
 
-    /// LS3-5: a phone whose record says run stops at read+ask: a full-control verb is refused.
     @Test func aPhoneWithRunInItsRecordStopsAtAsk() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -50,14 +41,11 @@ struct LinkSecurityTests {
         try allowGreedy(rig, phone, [.read, .ask, .run])
         let dialled = try await up(rig, phone)
         try dialled.send(UsageWire.Since(id: "u1", cursor: 0))
-        // Answered either way (a refusal is an empty page): the journal says which.
         try await dialled.until { dialled.decoded(UsageWire.Page.self).contains { $0.id == "u1" } }
         let me = phone.id.uuidString.lowercased()
         #expect(journal.audit("denied").contains { $0.contains(me) && $0.contains("kind=usage.since") })
     }
 
-    /// LS3-10: a Mac that isn't an owner (one `kore-host devices allow` let in without `--owner`)
-    /// keeps `run`, which its link needs, but only reads and asks: no build pushed, no Full access.
     @Test func aMacThatIsntAnOwnerOnlyReadsAndAsks() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -76,8 +64,6 @@ struct LinkSecurityTests {
         #expect(!dialled.types.contains(UpdateWire.get))
     }
 
-    /// LS3-6: a device book the box can't read lets nothing through on a guess: the link ends
-    /// with `unreadable`, said in the journal.
     @Test func anUnreadableBookEndsTheLink() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -94,8 +80,6 @@ struct LinkSecurityTests {
         #expect(chmod(file.path, 0o600) == 0)
     }
 
-    /// LS1-7: `kore-host devices allow` refuses a device that never said its kind, and never
-    /// makes an owner Mac (a Mac owns a box by claiming it).
     @Test func theCLIsAllowRefusesAnUnknownKindAndMakesNoOwner() throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -115,15 +99,10 @@ struct LinkSecurityTests {
         let allowed = try store.allow(macId.uuidString, at: now)
         #expect(allowed.kind == .mac && allowed.owner == false)
         #expect(!store.claimed)
-        // `--owner`, typed on the box on purpose: a declared Mac only.
         store.notePending(mac, at: now)
         #expect(try store.allow(macId.uuidString, owner: true, at: now).owner && store.claimed)
     }
 
-    // MARK: RC7, pushed builds
-
-    /// LS4-9: the unsigned build a Mac pushed is in the welcome (Devices says so), and once that
-    /// Mac is removed from the box the latest signed release replaces it, at once.
     @Test func aRemovedMacsUnsignedBuildGivesWayToTheRelease() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -141,10 +120,8 @@ struct LinkSecurityTests {
             from: "0.0.1", to: HostVersion.string, by: "mac-2", at: rig.clock.now, unsigned: true, device: second.id.uuidString.lowercased())
         state.save(rig.rig.paths)
         #expect(host.welcome(control: .full).host.unsignedBy == "mac-2")
-        // Still allowed: it stays.
         host.dropRevokedBuild()
         #expect(spawned.isEmpty)
-        // Its Mac removes it here: the release goes in.
         let dialled = try await up(rig, owner)
         try dialled.sendRaw(DevicesWire.encode(DevicesWire.Set(id: "s1", rev: 9, records: [rig.record(owner)])))
         try await dialled.until { !dialled.decoded(DevicesWire.Result.self).isEmpty }
@@ -152,14 +129,10 @@ struct LinkSecurityTests {
         #expect(try rig.store.book.record(second.id) == nil)
         try await dialled.until { !spawned.isEmpty }
         #expect(spawned == [["update", "--force", "--now", "--by", "a release (mac-2 was removed)"]])
-        // Once per daemon.
         host.dropRevokedBuild()
         #expect(spawned.count == 1)
     }
 
-    // MARK: RC3, removals that reach
-
-    /// The owner Mac's merge, as a 0.3.12 Mac sends it to a `devices.vouch` box.
     func merge(_ owner: Dialled, _ id: String, rev: Int, records: [DeviceRecord], removed: [DevicesWire.Removed] = []) async throws -> DevicesWire.Result {
         let before = owner.decoded(DevicesWire.Result.self).count
         try owner.sendRaw(DevicesWire.encode(DevicesWire.Set(id: id, rev: rev, records: records, merge: true, removed: removed)))
@@ -167,9 +140,6 @@ struct LinkSecurityTests {
         return try #require(owner.decoded(DevicesWire.Result.self).last)
     }
 
-    /// LS4-2: a second Mac removed on the owner Mac leaves every box that hears it (a merge's
-    /// `removed`), with the phones it allowed; its live link ends at once. A device allowed again
-    /// after its removal stays.
     @Test func aSecondMacRemovedOnTheOwnerMacLeavesTheBox() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -184,18 +154,14 @@ struct LinkSecurityTests {
         #expect(result.ok)
         #expect(try rig.store.book.record(second.id) == nil && rig.store.book.record(its.id) == nil)
         try await secondLink.until { secondLink.closed != nil }
-        // Allowed again after that removal (a later `added`): the same note doesn't take it.
         rig.clock.advance(60)
         try rig.allow(second)
         _ = try await merge(ownerLink, "m2", rev: 5, records: [], removed: [.init(id: second.id, at: rig.clock.now.addingTimeInterval(-60))])
         #expect(try rig.store.book.record(second.id) != nil)
-        // Never the Mac sending it.
         _ = try await merge(ownerLink, "m3", rev: 6, records: [], removed: [.init(id: owner.id, at: rig.clock.now)])
         #expect(try rig.store.book.record(owner.id) != nil)
     }
 
-    /// LS4-5: a merge carries the Mac's book rev: an older one landing late (another route, a
-    /// redial) is refused and changes nothing; an older Mac's (rev 0) isn't compared.
     @Test func aLateOlderMergeIsRefused() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -211,8 +177,6 @@ struct LinkSecurityTests {
         #expect(try rig.store.book.record(phone.id) != nil)
     }
 
-    /// LS4-6: `kore-host devices remove` pokes the daemon: the removed device's live link ends
-    /// now, not at its next command (a phone following a chat sends none).
     @Test func aRemovalAtTheBoxEndsTheLiveLinkAtOnce() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -226,8 +190,6 @@ struct LinkSecurityTests {
         #expect(link.closed?.contains("revoked") == true)
     }
 
-    /// The one key swap (an SSH re-key, Tokens' handover): only from the key held now, never to a
-    /// key another device holds, the rev raised; a replay of the same swap is refused.
     @Test func aKeySwapIsComparedAndNeverReplays() throws {
         let rig = try HostRig()
         defer { rig.finish() }

@@ -1,28 +1,21 @@
 import SwiftUI
 
-/// A window bound to one folder, holding that folder's chat tabs.
 struct FolderWindow: View {
     let folder: URL
-    /// The scene's value: it follows the folder when it's renamed, so restore finds it.
     var moved: (URL) -> Void = { _ in }
     @StateObject private var workspace: Local<Workspace>
     @StateObject private var fullScreen = Local(false)
     @StateObject private var historyOpen = Local(false)
-    /// The clock's frame, kept without redrawing the window as it moves (each step of a resize);
-    /// `clockFrame` redraws only while History is open and hangs from it.
     @StateObject private var clockSpot = Held(CGRect.zero)
     @StateObject private var clockFrame = Local(CGRect.zero)
-    /// The content's width while a leading pane's sash drags: it lays out once, as the drag ends.
     @StateObject private var heldContent = Local<CGFloat?>(nil)
 
     init(folder: URL, moved: @escaping (URL) -> Void = { _ in }) {
         self.folder = folder
         self.moved = moved
-        // Dev runs that start or resume a chat begin from a single clean tab.
         _workspace = StateObject(wrappedValue: Local(Workspace.forWindow(folder, restore: !DevSnapshot.singleTab)))
     }
 
-    /// A folder on a box: the same window, its chats run through the link.
     init(box: BoxBinding) {
         folder = box.folderURL
         _workspace = StateObject(wrappedValue: Local(Workspace.forBox(box)))
@@ -39,13 +32,9 @@ struct FolderWindow: View {
             let held = heldContent.value
             let column = ChatColumn.fitting(held ?? content)
             VStack(spacing: 0) {
-                // Above the chat: its scroll view extends up under the title bar and would
-                // otherwise take the tab bar's clicks.
                 TitleRow(onFullScreenChange: { fullScreen.value = $0 }) {
                     TabBar(
                         workspace: workspace,
-                        // Full screen has no title bar inset; keep the same 40pt row. Zoomed in, the
-                        // row grows with its tabs.
                         height: Zoom.titleRow(bar: fullScreen.value ? 40 : max(geometry.safeAreaInsets.top, 28), scale: Zoom.shared.scale),
                         leadingInset: fullScreen.value ? 10 : 82,
                         explorerDock: docked ? workspace.explorerWidth : devicesDocked ? workspace.devicesWidth : nil,
@@ -59,7 +48,6 @@ struct FolderWindow: View {
                 .zIndex(1)
                 HStack(spacing: 0) {
                     if docked, let box = workspace.box {
-                        // The box folder's files, read over the link (never the Mac's disk for it).
                         BoxExplorer(workspace: workspace, box: box, floating: false).frame(width: workspace.explorerWidth)
                             .boxGitShown(box, in: workspace)
                         ExplorerSash(width: Binding(get: { workspace.explorerWidth }, set: { workspace.explorerWidth = $0 })) { held in
@@ -69,17 +57,14 @@ struct FolderWindow: View {
                     } else if docked, let store = workspace.files {
                         ExplorerSidebar(workspace: workspace, store: store, floating: false)
                             .frame(width: workspace.explorerWidth)
-                            // Over the held content, which reaches under it as it widens.
                             .zIndex(heldContent.value == nil ? 0 : 1)
                         ExplorerSash(width: Binding(get: { workspace.explorerWidth }, set: { workspace.explorerWidth = $0 })) { held in
                             heldContent.value = held ? content : nil
                             workspace.paneDragging = held
                         }
                     } else if devicesDocked {
-                        // Devices takes the explorer's place: one leading pane at a time.
                         DevicesSidebar(holdKey: DevicesSidebar.key(workspace), floating: false)
                             .frame(width: workspace.devicesWidth)
-                            // Over the held content, which reaches under it as it widens.
                             .zIndex(heldContent.value == nil ? 0 : 1)
                         DevicesSash(width: Binding(get: { workspace.devicesWidth }, set: { workspace.devicesWidth = $0 })) { dragging in
                             heldContent.value = dragging ? content : nil
@@ -87,20 +72,13 @@ struct FolderWindow: View {
                         }
                     }
                     TerminalWorkspace(workspace: workspace)
-                        // A box that can't be reached: one card over the window's chats.
                         .overlay { if let box = workspace.box { BoxOfflineDialog(box: box) } }
-                        // A chat move's sheet (Bring to this Mac, Send back).
                         .overlay { MoveSheetLayer(workspace: workspace) }
-                        // A chat paste's one line (copying, its ask, or why it failed).
                         .overlay(alignment: .top) { ChatPasteLineView(workspace: workspace) }
-                        // The columns follow the content's width: the window less a docked sidebar.
                         .environment(\.chatColumn, column)
-                        // Widths follow the drag frame by frame; nothing animates them.
                         .animation(nil, value: column)
                         .heldBesideSash(held)
-                        // History hangs under the clock, inside the window whatever its size. It
-                        // sits on the content, below the title bar (a text field in an overlay
-                        // reaching into the title bar took no typing).
+                        // A text field in an overlay that reaches into the title bar gets no typing; keep it below.
                         .overlay(alignment: .topTrailing) {
                             HistoryPanel(workspace: workspace, isOpen: historyOpen.value, anchor: clockSpot.value) {
                                 historyOpen.value = false
@@ -111,7 +89,6 @@ struct FolderWindow: View {
                             .padding(.bottom, Space.xl)
                         }
                 }
-                // Below 700 wide the sidebar floats over the content; a click outside closes it.
                 .overlay(alignment: .leading) {
                     if workspace.explorerOpen, floating, let box = workspace.box {
                         ZStack(alignment: .leading) {
@@ -143,7 +120,6 @@ struct FolderWindow: View {
                         }
                     }
                 }
-                // Devices, the same from the leading edge; Esc or a click outside closes it.
                 .overlay(alignment: .leading) {
                     if workspace.devicesOpen, floating {
                         ZStack(alignment: .leading) {
@@ -186,7 +162,6 @@ struct FolderWindow: View {
                 workspace.value.window = window
             }
         })
-        // Small minimum: every part has to work as a tile, not just as a full window.
         .frame(minWidth: Layout.Window.minWidth, minHeight: Layout.Window.minHeight)
         .navigationTitle(workspace.value.windowName)
         .focusedSceneValue(\.workspace, workspace.value)
@@ -198,7 +173,6 @@ struct FolderWindow: View {
                 workspace.value.start(provider, in: workspace.value.activeTab)
                 workspace.value.activeTab.chat?.launchModel = DevSnapshot.model
                 if let mode = DevSnapshot.mode, let chat = workspace.value.activeTab.chat {
-                    // Codex's Plan is a toggle beside its permission modes.
                     if chat.provider == .codex && mode == "plan" { chat.setPlanMode(true) } else { chat.setMode(mode) }
                 }
                 if let urls = DevSnapshot.attach { workspace.value.activeTab.chat?.attach(urls) }
@@ -246,17 +220,12 @@ struct FolderWindow: View {
             DevSnapshot.dumpIfRequested { workspace.value.activeTab.chat }
             if let chat = workspace.value.activeTab.chat { DevSnapshot.drive(chat) }
         }
-        // The folder's chats, for history, and to check the restored tabs against them.
         .task { if !DevSnapshot.singleTab { await workspace.value.refresh() } }
         .onChange(of: workspace.value.saved) { workspace.value.save() }
-        // The chats end with the window (`Workspace.window`), not with this view: SwiftUI may
-        // build it again while the window stays.
+    // SwiftUI may rebuild this view while the window stays, so chats must end with the window, not the view.
     }
 }
 
-/// The tab row, holding the title bar's hook. In full screen it moves down while the title bar
-/// slides over the top of the window (the pointer at the top of the screen), so the bar never
-/// covers it; an offset, so nothing below it lays out again.
 private struct TitleRow<Content: View>: View {
     let onFullScreenChange: (Bool) -> Void
     @ViewBuilder let content: Content
@@ -278,9 +247,6 @@ extension FocusedValues {
     }
 }
 
-/// Behind a pane floating over a narrow window: a press anywhere else closes it, as one outside a
-/// popup does. On the press, not a tap: a drag that starts there (a sash, a selection) would
-/// otherwise do nothing and leave the pane open.
 private struct OutsidePress: View {
     let close: () -> Void
 
@@ -291,12 +257,9 @@ private struct OutsidePress: View {
 }
 
 extension StoryID.Explorer {
-    /// The space beside the explorer floating over a narrow window: a press there closes it.
     package static let outside = StoryID(.explorer, "outside")
 }
 
 extension StoryID.QuickOpen {
-    /// The space around Go to File or Go to Line: a click there closes it.
     package static let outside = StoryID(.quickopen, "outside")
 }
-

@@ -1,8 +1,6 @@
 import KoreCore
 import KoreUI
 
-/// A pasted OAuth result reaches only the flow that opened its field. A device code is a
-/// code shown by Codex for entry on its web page, never a pasted OAuth credential.
 final class LoginInput: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -30,7 +28,6 @@ final class LoginInput: ChatStoryline {
                 ScriptedAccounts.shared.log.filter { $0 == .loginInput(provider) }.count == 1
             },
             ExpectElement(.id(field), .absent),
-            // Reopening a field never recovers the previous credential.
             Key(.escape), Press(.id(StoryID.Composer.slash)), Press(.id(StoryID.Composer.command("account"))),
             WaitForElement(.id(account)), Press(.id(account.part(.switch))),
             WaitForElement(.id(field.part(.open))), Press(.id(field.part(.open))),

@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// What Kore changes in Claude's settings for a chat (Take Kore's old ask list out) goes to the
-/// file that chat's CLI reads: its login's CLAUDE_CONFIG_DIR, not always ~/.claude. Scratch only.
 @Suite("A chat's Claude settings file") @MainActor
 struct ChatSettingsFileTests {
     @Test func aChatOnALoginOfItsOwnUsesThatLoginsSettings() throws {

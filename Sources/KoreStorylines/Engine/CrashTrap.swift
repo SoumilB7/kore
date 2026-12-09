@@ -1,19 +1,8 @@
 import Darwin
 
-/// A host that crashes (a Swift trap, an abort, a bad access) says so and exits, instead of
-/// dying on the signal: macOS writes a crash report and shows its "quit unexpectedly" dialog
-/// only for a process a signal ended, and a run's crash is the harness's to report, not a
-/// dialog on the owner's screen. Its line goes to stdout as a FAIL of the storyline running
-/// then (the gate lists those) and to stderr with the stack; the exit code is 128 + the signal,
-/// as a shell gives for a process a signal ended.
-///
-/// The handler only writes buffers made at install and calls `_exit`: nothing it touches
-/// allocates or takes a lock.
 enum CrashTrap {
     private static let signals: [Int32] = [SIGTRAP, SIGABRT, SIGILL, SIGSEGV, SIGBUS, SIGFPE]
-    /// The storyline running, NUL-ended, written before each starts.
     private nonisolated(unsafe) static let current = UnsafeMutablePointer<CChar>.allocate(capacity: 256)
-    /// Each signal's words, by number.
     private nonisolated(unsafe) static let words = UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>.allocate(capacity: 32)
     private nonisolated(unsafe) static let frames = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: 128)
     private nonisolated(unsafe) static var installed = false
@@ -28,7 +17,6 @@ enum CrashTrap {
             SIGSEGV: "SIGSEGV, a bad access", SIGBUS: "SIGBUS, a bad access", SIGFPE: "SIGFPE",
         ]
         for (number, name) in names { words[Int(number)] = strdup(name) }
-        // Its own stack, so a stack overflow's handler has room to run.
         let size = Int(SIGSTKSZ) * 4
         var stack = stack_t(ss_sp: malloc(size), ss_size: size, ss_flags: 0)
         sigaltstack(&stack, nil)
@@ -41,14 +29,12 @@ enum CrashTrap {
         }
     }
 
-    /// The storyline (and variant) starting now.
     static func running(_ name: String) {
         guard installed else { return }
         _ = name.withCString { strlcpy(current, $0, 256) }
     }
 
     fileprivate static func report(_ number: Int32) {
-        // Only static text and buffers made at install: no String, no array, no allocation.
         func put(_ fd: Int32, _ text: StaticString) { _ = write(fd, text.utf8Start, text.utf8CodeUnitCount) }
         func put(_ fd: Int32, _ text: UnsafePointer<CChar>) { _ = write(fd, text, strlen(text)) }
         func line(_ fd: Int32) {

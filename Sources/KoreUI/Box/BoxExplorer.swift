@@ -5,14 +5,6 @@ import LinkProtocol
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// A box window's left panel: the box folder's files, with the Files explorer's buttons, keys and
-/// menus, over the link. New File, New Folder, Reload and Collapse all on the header while the
-/// pointer is over it, Search always. A folder's click opens or closes it; a file's opens it in a
-/// preview tab (a double click keeps it), editable. Return renames, ⌘⌫ moves to the box's trash,
-/// ⌘C ⌘X ⌘V copy and move to and from any explorer (this Mac's, another box's), ⌘ and ⇧ choose
-/// several; a drag within the box moves (⌥ copies), one from this Mac or another box copies (⌘
-/// moves).
-/// The folder's sync is the title row's Sync button.
 struct BoxExplorer: View {
     let workspace: Workspace
     let box: BoxBinding
@@ -22,7 +14,6 @@ struct BoxExplorer: View {
     @StateObject private var typed = Local("")
     @StateObject private var typedAt = Held(Date.distantPast)
     @StateObject private var treeHeight = Local<CGFloat>(0)
-    /// The tree's top visible row, for its sticky folders. Held, so a scroll redraws only them.
     @StateObject private var scrollTop = Held(Local(0))
 
     private var store: BoxExplorerStore { box.files }
@@ -36,7 +27,6 @@ struct BoxExplorer: View {
         .background(floating ? Theme.surface : Theme.background)
         .environment(\.listGround, floating ? .surface : .window)
         .onHover { hovered.value = $0 }
-        // The link back after a drop lists the open folders again (`HostConnection`'s watches).
         .task { await store.start() }
         .onChange(of: FileCarries.shared.revision) { store.carriesChanged() }
     }
@@ -51,7 +41,6 @@ struct BoxExplorer: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .tip(searching ? "Search in \(workspace.folder.lastPathComponent)" : box.label)
-                // The folder's name clears the selection: New File then goes in the folder itself.
                 .contentShape(Rectangle())
                 .onTapGesture { if !searching { store.pickOnly(nil) } }
                 .storyID(StoryID.Explorer.title, press: { if !searching { store.pickOnly(nil) } })
@@ -88,7 +77,6 @@ struct BoxExplorer: View {
         if searching {
             BoxSearchView(workspace: workspace, search: box.search)
         } else if !store.rootLoaded {
-            // Quiet, in place: never a blank panel or a spinner over it.
             Text("Loading…").font(Chrome.label).foregroundStyle(Theme.tertiary)
                 .frame(maxWidth: .infinity).padding(.top, Layout.Explorer.stateTop)
         } else if let why = store.rootError {
@@ -109,7 +97,6 @@ struct BoxExplorer: View {
             tree
         }
         if let problem = store.problem, !searching {
-            // What the box refused, put back: one plain line, gone after a while.
             Text(problem).font(Chrome.caption).foregroundStyle(Theme.secondary).lineLimit(2)
                 .padding(.horizontal, Layout.Explorer.headerInset).padding(.vertical, Space.xs)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,7 +123,6 @@ struct BoxExplorer: View {
                         .id(row.id)
                     }
                 }
-                // The drop's badge at the pointer, over the row (or the space) it's on.
                 .overlay(alignment: .topLeading) {
                     if let badge = store.dropping.badge {
                         let index = badge.row.flatMap { path in store.rows.firstIndex { $0.id == path } } ?? store.rows.count
@@ -144,7 +130,6 @@ struct BoxExplorer: View {
                     }
                 }
                 .animation(Motion.fade, value: store.dropping.badge?.text)
-                // One right-click target for every row, the row's own menu by where it lands.
                 .koreRowsMenu("explorer") { [store, workspace] point in
                     let rows = store.rows
                     let i = Int((point.local.y / Size.Tree.row).rounded(.down))
@@ -157,12 +142,9 @@ struct BoxExplorer: View {
                     }
                 }
                 .padding(.bottom, Space.md)
-                // The empty part below the rows: the keys come to the tree; a drop there goes
-                // into the folder itself.
                 Color.clear
                     .frame(height: max(treeHeight.value - CGFloat(store.rows.count) * Size.Tree.row - Space.md, 0))
                     .contentShape(Rectangle())
-                    // As in VS Code: the keys come to the tree and the selection clears.
                     .onTapGesture {
                         focused = true
                         store.pickOnly(nil)
@@ -171,7 +153,6 @@ struct BoxExplorer: View {
                     .onDrop(of: BoxDrop.types, delegate: BoxDrop(folder: store.root, store: store, workspace: workspace))
             }
             .onAppear {
-                // Under a drag, a row at an edge brings its neighbour into view: the tree scrolls.
                 store.dropping.nudge = { [store] path in
                     let rows = store.rows
                     guard let i = rows.firstIndex(where: { $0.id == path }) else { return }
@@ -210,8 +191,6 @@ struct BoxExplorer: View {
             }
         }
     }
-
-    // MARK: Acts
 
     private func click(_ row: BoxExplorerStore.Row, count: Int, flags: NSEvent.ModifierFlags) {
         guard row.kind == .node else { return }
@@ -261,14 +240,11 @@ struct BoxExplorer: View {
             let row = rows[index]
             if row.isFolder { store.toggle(row.id) } else { workspace.openBoxFile(row.id, preview: true) }
         case .return, KeyEquivalent(Character(UnicodeScalar(NSF2FunctionKey)!)):
-            // VS Code: Return (or F2) renames.
             if index != nil, store.picked.isEmpty, let selection = store.selection { store.edit = .rename(selection) }
         case "n" where press.modifiers.contains(.command):
-            // ⌘N a file, ⇧⌘N a folder, in the tree.
             store.startNew(folder: press.modifiers.contains(.shift))
         case _ where (press.key == .delete || press.key.character == "\u{7F}") && press.modifiers.contains(.command):
             if index != nil { BoxTreeMenu.trash(store.chosenTops, store: store) }
-        // Esc steps back: what's typed, then several chosen, then the selection itself (VS Code).
         case .escape where !typed.value.isEmpty:
             typed.value = ""
         case .escape:
@@ -279,7 +255,6 @@ struct BoxExplorer: View {
         return .handled
     }
 
-    /// Typing jumps to the next row whose name starts with what's typed; a pause starts over.
     private func find(_ press: KeyPress, rows: [BoxExplorerStore.Row], from index: Int?) -> Bool {
         guard press.modifiers.isDisjoint(with: [.command, .control, .option]), !press.characters.isEmpty,
             press.characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
@@ -296,7 +271,6 @@ struct BoxExplorer: View {
     }
 }
 
-/// The box tree's sticky folders, from its rows and top row.
 private struct BoxSticky: View {
     let store: BoxExplorerStore
     @ObservedObject var top: Local<Int>
@@ -311,17 +285,12 @@ private struct BoxSticky: View {
     }
 }
 
-/// One row, drawn as the Files explorer's: guides, chevron, icon, name (or its name field). A
-/// link carries a small arrow; a note (a folder that couldn't be listed, a capped listing) is a
-/// dim line.
 private struct BoxTreeRow: View {
     let row: BoxExplorerStore.Row
     let store: BoxExplorerStore
     let workspace: Workspace
-    /// From the folder, for storylines.
     let relative: String
     let selected: Bool
-    /// The box's git state (link 1.8, `BoxGitStatus`), as the Files explorer colours a row.
     let state: GitStatus.State?
     let focused: Bool
     let typed: String
@@ -357,7 +326,6 @@ private struct BoxTreeRow: View {
         }
         .padding(.trailing, Size.Tree.trailing)
         .frame(height: Size.Tree.row)
-        // On its way here (a carry): dimmed, with its bar.
         .opacity(carrying == nil ? 1 : 0.5)
         .overlay(alignment: .bottom) { if let carrying { CarryBar(fraction: carrying).padding(.horizontal, Space.sm) } }
         .background(fill, in: RoundedRectangle(cornerRadius: Radius.chip))
@@ -377,10 +345,7 @@ private struct BoxTreeRow: View {
         .accessibilityAction { click(1, []) }
         .storyID(StoryID.Explorer.row(relative), press: { click(1, []) })
         .onDrag {
-            // A chosen row carries the whole choice; the others only themselves.
             BoxDrag.start(store.isChosen(row.id) && !store.picked.isEmpty ? store.chosenTops : [row.id], alias: store.alias)
-            // As text, the box paths (a terminal or another app takes them so); and as box files,
-            // which a box chat's composer attaches as chips, sent by their paths.
             let provider = NSItemProvider(object: BoxDrag.paths.joined(separator: " ") as NSString)
             let lines = Data(BoxDrag.paths.joined(separator: "\n").utf8)
             provider.registerDataRepresentation(forTypeIdentifier: BoxFileRef.dragType, visibility: .ownProcess) { done in
@@ -411,7 +376,6 @@ private struct BoxTreeRow: View {
         return text
     }
 
-    /// The Files explorer's git mark: a folder's dot, a file's letter; none for ignored.
     @ViewBuilder private var gitMark: some View {
         if let state, state != .ignored {
             if row.isFolder {
@@ -453,8 +417,6 @@ private struct BoxTreeRow: View {
     }
 }
 
-/// The name field for a new file or folder, or a rename: Return makes it on the box, Esc or an
-/// empty name gives up, a taken or bad name says why under it.
 private struct BoxNameField: View {
     let row: BoxExplorerStore.Row
     let store: BoxExplorerStore
@@ -463,7 +425,6 @@ private struct BoxNameField: View {
     @StateObject private var done = Held(false)
     @FocusState private var focused: Bool
 
-    /// The name being renamed, as it was: none for a new file or folder.
     private var renamed: String {
         if case .rename(let path) = store.edit { (path as NSString).lastPathComponent } else { "" }
     }
@@ -525,7 +486,6 @@ private struct BoxNameField: View {
                     workspace.activeFile?.editor.focus()
                 }
             case .newFolder(let parent):
-                // A refusal is the store's line; what was shown goes back.
                 _ = await store.create(value, in: parent, folder: true)
             case .rename(let path):
                 _ = await store.rename(path, to: value)
@@ -534,10 +494,6 @@ private struct BoxNameField: View {
     }
 }
 
-// MARK: - Menu and actions
-
-/// The tree's right-click menu, as the Files explorer's, less what a box's files can't do from
-/// this Mac (Open with Default App, Reveal in Finder, Open in Terminal, Compress).
 @MainActor struct BoxTreeMenu {
     let path: String
     let isFolder: Bool
@@ -561,12 +517,10 @@ private struct BoxNameField: View {
             OptionItem("New File…") { store.pickOnly(path); store.startNew(folder: false) },
             OptionItem("New Folder…") { store.pickOnly(path); store.startNew(folder: true) }, .rule,
         ]
-        // The box chat that last edited in it, atop: the box keeps it (`fs.work`), this Mac asks.
         if isFolder { items = LastWork.shared.boxRow(path, box: store.source, workspace: workspace) { [self] in self.items } + items }
         if !isFolder { items.append(OptionItem("Open") { workspace.openBoxFile(path, preview: false) }) }
         if isFolder {
             items.append(OptionItem("Find in Folder…") { workspace.box?.search.scope(path); workspace.showSearch() })
-            // Counted by the box (`fs.usage`): this Mac only asks and shows.
             items.append(OptionItem("Info") { [source = store.source] in FolderInfo.show(.box(source, path)) })
         }
         items += [
@@ -587,14 +541,10 @@ private struct BoxNameField: View {
 
     static func copy(_ text: String) { TreeActions.copy(text) }
 
-    /// ⌘C / ⌘X: on Kore's file clipboard (the paths as text on the pasteboard), for ⌘V in any
-    /// explorer, in any window.
     static func put(_ paths: [String], cut: Bool, store: BoxExplorerStore) {
         FileClipboard.shared.put(paths.map { .box(alias: store.alias, path: $0) }, cut: cut)
     }
 
-    /// ⌘V into `folder`: a cut in this tree moves at once (`fs.rename`); anything else (a copy,
-    /// another window's, this Mac's, another box's) goes by `FilePaste`.
     static func paste(into folder: String, store: BoxExplorerStore) {
         guard let clip = FileClipboard.shared.current() else { return }
         let here = clip.items.compactMap { place -> String? in
@@ -612,7 +562,6 @@ private struct BoxNameField: View {
         }
     }
 
-    /// Duplicate: a copy beside each, named " copy" (`fs.copy`).
     static func duplicate(_ paths: [String], store: BoxExplorerStore) {
         for (parent, group) in Dictionary(grouping: paths, by: store.parent(of:)) {
             FilePaste.carry(group.map { .box(alias: store.alias, path: $0) }, into: .box(alias: store.alias, path: parent), move: false) { outcome in
@@ -621,7 +570,6 @@ private struct BoxNameField: View {
         }
     }
 
-    /// One question for all of them (as the Files explorer asks), then the box's trash.
     static func trash(_ paths: [String], store: BoxExplorerStore) {
         guard !paths.isEmpty else { return }
         let window = NSApp.keyWindow
@@ -639,10 +587,6 @@ private struct BoxNameField: View {
     }
 }
 
-// MARK: - Dragging and dropping
-
-/// The rows a drag in a box tree carries, and the box they're on (the provider holds their paths
-/// as text, which a drop checks against these).
 @MainActor enum BoxDrag {
     static var paths: [String] = []
     static var alias: String?
@@ -654,10 +598,8 @@ private struct BoxNameField: View {
         started = Date()
     }
 
-    /// A box drag may be over a drop now.
     static var active: Bool { !paths.isEmpty && Date().timeIntervalSince(started) < 600 }
 
-    /// The rows a drop's text carries, when it's this drag's.
     static func places(_ providers: [NSItemProvider]) async -> [FilePlace]? {
         guard active, let alias, let provider = providers.first else { return nil }
         let text: String? = await withCheckedContinuation { continuation in
@@ -669,9 +611,6 @@ private struct BoxNameField: View {
     }
 }
 
-/// A drop on a folder (a file row: its folder; the space under the rows: the root), its row lit
-/// and a badge at the pointer saying what a drop does (`DropRules`): rows of this box move (⌥
-/// copies); this Mac's files and another box's rows copy (⌘ moves), by `FilePaste`.
 private struct BoxDrop: DropDelegate {
     static let types: [UTType] = [.fileURL, .plainText]
     let folder: String
@@ -707,7 +646,6 @@ private struct BoxDrop: DropDelegate {
             Task {
                 guard let places = await BoxDrag.places(texts) else { return }
                 let paths = places.map(\.path)
-                // Rows this tree shows move at once (`fs.rename`); the rest go by `FilePaste`.
                 guard act == .move, places.allSatisfy({ $0.alias == store.alias }), paths.allSatisfy(store.shows) else {
                     return FilePaste.carry(places, into: into, move: act == .move, done: landed)
                 }
@@ -726,9 +664,7 @@ private struct BoxDrop: DropDelegate {
             for provider in urls {
                 if let url = await Self.url(provider) { dropped.append(url) }
             }
-            // A local tree's drag carries its whole choice.
             let places = TreeDrag.expand(dropped).map { FilePlace.mac(realPath($0.path)) }
-            // A carry goes over a pipe (the link on KoreNet) or SSH; with neither, an upload.
             guard SyncBox.box(BoxBinding.connection(store.alias)) == nil else {
                 return FilePaste.carry(places, into: into, move: act == .move, done: landed)
             }
@@ -737,13 +673,10 @@ private struct BoxDrop: DropDelegate {
         return true
     }
 
-    /// Without an SSH alias to rsync over: files (12 MB each at most; not folders) uploaded over
-    /// the link.
     private static func upload(_ urls: [URL], into folder: String, store: BoxExplorerStore) async {
         var files: [(name: String, data: Data)] = []
         var skipped: [String] = []
         for url in urls {
-            // The opened file's own size (a link's target's), read on Kore's I/O queue.
             guard let data = await FileBytes.off({ FileBytes.read(url, cap: LinkUploads.maxSize) }) else {
                 skipped.append(url.lastPathComponent)
                 continue
@@ -765,20 +698,14 @@ private struct BoxDrop: DropDelegate {
     }
 }
 
-// MARK: - Search
-
-/// Search in a box folder: lines holding the query (`fs.search` text), in the folder or the one
-/// Find in Folder… picked, files first then their lines; a line's click opens it there.
 @MainActor @Observable
 final class BoxSearchStore {
     var query = ""
-    /// Find in Folder…: under this folder; nil: the whole folder.
     private(set) var within: String?
     private(set) var hits: [FileHit] = []
     private(set) var more = false
     private(set) var running = false
     private(set) var problem: String?
-    /// Asks the field for the keys.
     var focusToken = 0
     @ObservationIgnored private let root: String
     @ObservationIgnored private let source: any BoxFileSource
@@ -803,7 +730,6 @@ final class BoxSearchStore {
         problem = nil
     }
 
-    /// The hits by file, in the order they came.
     var files: [(path: String, lines: [FileHit])] {
         var order: [String] = []
         var lines: [String: [FileHit]] = [:]
@@ -822,7 +748,6 @@ final class BoxSearchStore {
         generation += 1
         let root = within ?? root, source = source, asked = generation
         task = Task { [weak self] in
-            // Typing settles first; the box stops the search before when this one starts.
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
             self?.hits = []
@@ -921,11 +846,7 @@ private struct BoxSearchView: View {
     }
 }
 
-// MARK: - The window's box files
-
 extension FileDocument {
-    /// A box file, read and saved through `source`; one a renderer needs whole comes to `cache`
-    /// for the box window `window`.
     convenience init(box path: String, source: any BoxFileSource, standIn: URL, window: String? = nil, cache: BoxFileCache = .shared) {
         var copy: (@MainActor (String) async -> Result<BoxFileCache.Copy, BoxFetchFailure>)?
         if let window {
@@ -941,9 +862,6 @@ extension FileDocument {
 }
 
 extension Workspace {
-    /// Opens a box file: its tab if open, else the preview tab (a single click) or a new tab after
-    /// the active one. Its text or image comes over the link (`fs.read`) and saves back
-    /// (`fs.write`).
     func openBoxFile(_ path: String, preview: Bool) {
         guard let box else { return }
         let standIn = box.standIn(path)
@@ -971,15 +889,12 @@ extension Workspace {
         select(tab)
     }
 
-    /// A turn in this box window ended: where the box can't watch the open folders, they and the
-    /// open box files are read again (the agent may have changed them).
     func boxTurnEnded() {
         guard let box, box.filesMade, !box.files.watching else { return }
         Task { await box.files.refresh() }
         for tab in tabs { tab.file?.reloadFromBox() }
     }
 
-    /// The box's explorer moved or renamed an entry: its open files follow.
     func boxMoved(_ old: String, to new: String) {
         guard let box else { return }
         for tab in tabs {
@@ -993,8 +908,6 @@ extension Workspace {
         }
     }
 
-    /// Files in these box folders changed: the open tabs it names read again (all of a folder
-    /// said without names; one whose file didn't change costs the box a stat).
     func boxFoldersChanged(_ change: BoxChange) {
         let named = change.paths
         for tab in tabs {
@@ -1006,16 +919,10 @@ extension Workspace {
     }
 }
 
-// MARK: - Storylines
-
 extension StoryID.Explorer {
-    /// A box folder's empty state: its New File and New Folder.
     package static let boxEmptyNewFile = StoryID(.explorer, "box.empty.newfile")
     package static let boxEmptyNewFolder = StoryID(.explorer, "box.empty.newfolder")
-    /// The space under a box tree's rows.
     package static let boxBelow = StoryID(.explorer, "box.below")
-    /// A box window's Search: its field, its Find in Folder… scope's ×, and a hit by its relative
-    /// path and line.
     package static let boxSearchField = StoryID(.explorer, "box.search.field")
     package static let boxSearchScope = StoryID(.explorer, "box.search.scope")
     package static func boxHit(_ relativePath: String, line: Int?) -> StoryID {
@@ -1024,13 +931,11 @@ extension StoryID.Explorer {
 }
 
 extension Workspace {
-    /// The box tree's selected row, relative to the box folder (storylines).
     package var storyBoxTreeSelection: String? {
         guard let box, box.filesMade else { return nil }
         return box.files.selection.map(box.files.relative)
     }
 
-    /// The box tree's rows, relative to the box folder (storylines).
     package var storyBoxTreeRows: [String] {
         guard let box, box.filesMade else { return [] }
         return box.files.rows.compactMap { row -> String? in
@@ -1039,9 +944,7 @@ extension Workspace {
         }
     }
 
-    /// The active file tab's path on the box (storylines).
     package var storyBoxActivePath: String? { activeFile?.box?.path }
 
-    /// The box Search's folder from Find in Folder…, nil for the whole folder (storylines).
     package var storyBoxSearchWithin: String? { box?.search.within }
 }

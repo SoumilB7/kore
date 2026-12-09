@@ -1,16 +1,9 @@
 import Foundation
 
-// What a device is and what it may do on another (phase 18 §1 "Trust"). The node model
-// (`HostClient/Node.swift`) and the device book share these.
-
 package enum NodeKind: String, Codable, Sendable, CaseIterable {
     case mac, box, phone
 }
 
-/// What a node may do on this one: **read** (snapshot, tx, attention, history, files, diff, git
-/// status), **ask** (read + sends within mode, plain answers, stop, drafts, rename, create in known
-/// folders), **run** (everything). Written as names (`["read","ask"]`), the form the app capability
-/// and the Kotlin side use.
 package struct Ability: OptionSet, Hashable, Sendable {
     package let rawValue: Int
     package init(rawValue: Int) { self.rawValue = rawValue }
@@ -23,7 +16,6 @@ package struct Ability: OptionSet, Hashable, Sendable {
 
     package var names: [String] { Self.named.filter { contains($0.1) }.map(\.0) }
 
-    /// The set the names spell; nil for an unknown or repeated name.
     package init?(names: [String]) {
         var out: Ability = []
         for name in names {
@@ -33,15 +25,12 @@ package struct Ability: OptionSet, Hashable, Sendable {
         self = out
     }
 
-    /// What the set allows once each ability's lower ones are counted: run holds ask and read,
-    /// ask holds read.
     package var effective: Ability {
         if contains(.run) { return [.read, .ask, .run] }
         if contains(.ask) { return [.read, .ask] }
         return self
     }
 
-    /// Whether the set allows everything `needed` names.
     package func allows(_ needed: Ability) -> Bool { effective.isSuperset(of: needed) }
 }
 

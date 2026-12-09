@@ -5,7 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The menu bar reads a window's `menu`, written only when an item it shows changes.
 @MainActor
 struct MenuStateTests {
     private final class Count: @unchecked Sendable { var value = 0 }
@@ -27,7 +26,6 @@ struct MenuStateTests {
         workspace.select(workspace.tabs[1])
         await settled { false }
         #expect(writes.value == 0)
-        // Stop turns on with the shown chat's turn.
         workspace.activeTab.chat?.status.setRunning(true)
         await settled { workspace.menu.stop }
         #expect(workspace.menu.stop && writes.value == 1)

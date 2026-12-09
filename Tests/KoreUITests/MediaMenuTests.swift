@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// An image's or a file's right-click menu in a chat: what it offers, and what its copies leave
-/// on a pasteboard (a named one, never the owner's clipboard). On a temp folder.
 @MainActor
 @Suite("Media menu")
 final class MediaMenuTests {

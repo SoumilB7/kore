@@ -3,16 +3,10 @@ import KoreCore
 import LinkProtocol
 import src
 
-/// `usage/ledger.jsonl`: a line per model request the box's chats made, with the login it ran
-/// on, and a line per plan reading the box heard (`UsageLine.plan`), a week of them, numbered
-/// so the Mac asks for what follows its cursor. Append-only; nothing runs on a timer: a write
-/// whose oldest line is past a week and a day rewrites the file without the lines past a week
-/// (so at most about once a day), and reads skip lines past a week.
 @MainActor
 package final class UsageLedger {
     package let url: URL
     private let now: () -> Date
-    /// The next line's number and the oldest line's time, read from the file on first use.
     private var next: Int?
     private var oldest: Date?
 
@@ -25,7 +19,6 @@ package final class UsageLedger {
         self.now = now
     }
 
-    /// A request, counted for `account` (the login it ran on; nil when the box doesn't know).
     package func append(chat: String, provider: String, _ usage: RequestUsage, account: String? = nil) {
         let lines = loadIfNeeded()
         let n = next ?? 1
@@ -37,9 +30,6 @@ package final class UsageLedger {
         write(line, lines)
     }
 
-    /// The plan's windows as a turn reported them (or a quiet read), for `account`: a line of their
-    /// own, naming the box chat whose request the report came before (`chat`, as the request
-    /// lines name it; nil for a read). A report that doesn't name its login isn't kept.
     func appendPlan(provider: String, account: String?, chat: String? = nil, _ snapshot: PlanSnapshot) {
         guard let account, !account.hasPrefix("plan:"), !snapshot.windows.isEmpty else { return }
         let lines = loadIfNeeded()
@@ -75,22 +65,17 @@ package final class UsageLedger {
         }
     }
 
-    /// The lines after `cursor` within the week, at most `pageMax`; plan lines only for an asker
-    /// that takes them (`plan`). Reads the whole file (a week of lines, asked once per link-up
-    /// and when the Mac's usage card opens): left so, a seek index would cost more than it saves.
     package func since(_ cursor: Int?, id: String, plan: Bool = false) -> UsageWire.Page {
         let time = now()
         let after = read().filter { $0.n > (cursor ?? 0) && !old($0, at: time) }
         let all = plan ? after : after.filter { !$0.isPlan }
         let page = Array(all.prefix(Self.pageMax))
-        // Past the last line read, plan lines skipped included: the next ask starts after them.
         let end = page.count < all.count ? page.last?.n : after.last?.n
         return UsageWire.Page(id: id, lines: page, cursor: end ?? cursor ?? 0, more: all.count > page.count)
     }
 
     private func old(_ line: UsageLine, at time: Date) -> Bool { time.timeIntervalSince1970 * 1000 - Double(line.at) > Self.keep * 1000 }
 
-    /// Reads the file once to learn the next number and the oldest time; the lines when it read them.
     private func loadIfNeeded() -> [UsageLine]? {
         guard next == nil else { return nil }
         let lines = read()

@@ -3,10 +3,6 @@ import KoreLink
 import KoreUI
 import src
 
-/// A fork at a message counted from the end (the owner, 2026-11-15): the message scroller's card
-/// shows each one's count ("-3") while the pointer is over it, and `kore fork --at -2` forks at the
-/// one that card says -2 on, as its menu's Fork does: the conversation before it, it in the fork's
-/// composer. Past the first, refused with how many there are.
 final class ArsenalForkBack: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -37,7 +33,6 @@ final class ArsenalForkBack: ChatStoryline {
             SendTo("a", "one"), TurnsDone("a", 1),
             SendTo("a", "two"), TurnsDone("a", 2),
             SendTo("a", "three"), TurnsDone("a", 3),
-            // A Codex chat has Arsenal only in Full access.
             Do("a in Full access, on Codex") { story in if codex { try AgentCast.of(story).chat("a").storySetMode("fullAccess") } },
             Do("a at Workspace") { story in Arsenal.shared.choose(.drive, try AgentCast.of(story).chat("a")) },
             WaitForElement(.id(StoryID.Transcript.rail)),

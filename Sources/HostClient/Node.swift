@@ -1,22 +1,15 @@
 import Foundation
 import KoreTrust
 
-// KoreNet's devices (phase 18): this Mac, a box, a phone. Each is a node with a stable id; a box
-// set up over SSH before KoreNet keeps an id made from its alias (`ssh-<alias>`) until its first
-// KoreNet welcome rekeys its stores (`NodeMigration`).
-
-/// A node's id: one path part, never holding "/" (stores key "<node>/<chat id>").
 package struct NodeID: Codable, Hashable, Sendable, Comparable, CustomStringConvertible {
     package let raw: String
 
     package init(_ raw: String) { self.raw = raw }
 
-    /// A box known only by its SSH alias.
     package init(legacyAlias alias: String) { raw = Self.legacyPrefix + alias }
 
     static let legacyPrefix = "ssh-"
 
-    /// The SSH alias of a box known only by it; nil for a KoreNet node.
     package var legacyAlias: String? { raw.hasPrefix(Self.legacyPrefix) ? String(raw.dropFirst(Self.legacyPrefix.count)) : nil }
 
     package var description: String { raw }
@@ -36,7 +29,6 @@ package struct Node: Codable, Hashable, Sendable, Identifiable {
     package var name: String
     package var kind: NodeKind
     package var abilities: Ability
-    /// The SSH alias it's reached by when KoreNet can't (a box set up over SSH).
     package var ssh: String?
     package var lastSeen: Date?
 
@@ -49,7 +41,6 @@ package struct Node: Codable, Hashable, Sendable, Identifiable {
         self.lastSeen = lastSeen
     }
 
-    /// A box from before KoreNet, as its SSH alias.
     package static func legacy(alias: String) -> Node {
         Node(id: NodeID(legacyAlias: alias), name: alias, kind: .box, abilities: [.read, .ask, .run], ssh: alias)
     }

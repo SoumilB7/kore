@@ -4,15 +4,11 @@ import KoreCore
 import src
 import UniformTypeIdentifiers
 
-/// The right-click menu of an image or a file in a chat (a message's chip, a tool's file, a
-/// link to one, the viewer's SVG or video), in Kore's own popup: copy it or its path, save a
-/// picture or a video, open it in Kore or in its app, show it in Finder. "Open" is Kore's, as in the explorer. Copies go where the transcript's do (`TranscriptSelection.pasteboard`).
 @MainActor
 enum MediaMenu {
     struct Target {
         var name: String
         var url: URL?
-        /// A picture known only from history: the bytes it was sent as, never decoded here.
         var data: Data?
 
         init(name: String? = nil, url: URL?, data: Data? = nil) {
@@ -21,8 +17,6 @@ enum MediaMenu {
             self.data = data
         }
 
-        /// The picture itself only when its file is gone (one known from history): a file is read
-        /// when it's copied, off the main actor, never when the menu is made.
         init(_ attachment: Attachment) {
             let gone = attachment.url.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
             self.init(name: attachment.name, url: attachment.url, data: attachment.kind == .image && gone ? attachment.imageData : nil)
@@ -30,11 +24,9 @@ enum MediaMenu {
 
         var isImage: Bool { data != nil || url.map { Attachments.kind(of: $0) == .image } == true }
         var isVideo: Bool { url.map { AttachedMedia.kind(of: $0).video } == true }
-        /// Its file, when it's still there.
         var file: URL? { url.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil } }
     }
 
-    /// `openInKore`: a Kore tab for it (or the image viewer, for a picture with no file).
     static func items(_ target: Target, openInKore: (() -> Void)?) -> [OptionItem] {
         let file = target.file
         let image = target.isImage
@@ -63,18 +55,11 @@ enum MediaMenu {
         return items
     }
 
-    /// A link that names a file that's there (`ChatLink`): its menu; nil for anything else.
     static func items(link url: URL, folder: URL?, openLink: @escaping (URL) -> Void) -> [OptionItem]? {
         guard case .file(let file, _) = ChatLink(url, folder: folder) else { return nil }
         return items(Target(url: file)) { openLink(file) }
     }
 
-    // MARK: Actions
-
-    /// The picture as the file holds it (when it's an image type) plus TIFF and PNG, as Preview
-    /// copies one; false when there's no picture to read. A file is read and decoded on Kore's I/O
-    /// queue, up to `FileCap.image`; a picture past `ImageDecode.maxPixels` goes as its own bytes
-    /// only (it's never decoded whole: a small file can say 20000 × 20000).
     @discardableResult
     static func copyImage(_ target: Target, to board: NSPasteboard) async -> Bool {
         let types: [(NSPasteboard.PasteboardType, Data)]
@@ -94,11 +79,9 @@ enum MediaMenu {
         return board.writeObjects([item])
     }
 
-    /// A picture file's pasteboard data, made off the main actor.
     private struct CopiedPicture: Sendable {
         let types: [(NSPasteboard.PasteboardType, Data)]
 
-        /// The most pixels a side an SVG's picture on the pasteboard is drawn at.
         static let svgSide = 2048
 
         static func of(_ file: URL) -> CopiedPicture? {
@@ -106,8 +89,6 @@ enum MediaMenu {
             return of(bytes, type: UTType(filenameExtension: file.pathExtension))
         }
 
-        /// Its own bytes under its type, then TIFF and PNG decoded within `ImageDecode.maxPixels`
-        /// (an SVG drawn by the system, within `svgSide`).
         static func of(_ bytes: Data, type declared: UTType?) -> CopiedPicture? {
             let source = ImageDecode.source(bytes)
             let type = declared.flatMap { $0.conforms(to: .image) ? $0 : nil }
@@ -115,7 +96,6 @@ enum MediaMenu {
             var types: [(NSPasteboard.PasteboardType, Data)] = type.map { [(NSPasteboard.PasteboardType($0.identifier), bytes)] } ?? []
             var tiff: Data?
             if type?.conforms(to: .svg) == true {
-                // Drawn at most `svgSide` a side, whatever size it declares.
                 tiff = ImageDecode.svg(bytes, side: svgSide)?.tiffRepresentation
             } else if let source, let pixels = ImageDecode.pixels(source), pixels.width * pixels.height <= CGFloat(ImageDecode.maxPixels),
                 let whole = ImageDecode.decode(source, pixels: pixels, side: Int(max(pixels.width, pixels.height)))
@@ -130,7 +110,6 @@ enum MediaMenu {
         }
     }
 
-    /// A file URL, so Finder (and any app taking files) pastes the file itself.
     @discardableResult
     static func copyFile(_ url: URL, to board: NSPasteboard) -> Bool {
         board.clearContents()
@@ -142,18 +121,14 @@ enum MediaMenu {
         board.setString(url.path, forType: .string)
     }
 
-    /// Asked first when it would run (`SafeOpen.openWithDefaultApp`). Under storylines the system
-    /// gets nothing: the link is noted, as a clicked one is.
     private static func open(_ url: URL) {
         SafeOpen.openWithDefaultApp(url, in: nil) { url in
             if StoryHost.installed { TranscriptSelection.opened.append(url) } else { NSWorkspace.shared.open(url) }
         }
     }
 
-    /// Under storylines it's recorded (`StoryHost.revealed`), as Finder isn't asked.
     private static func reveal(_ url: URL) { StoryHost.reveal([url]) }
 
-    /// Under storylines no panel shows: the host's pick (`StoryHost.pickedSave`) is where it saves.
     private static func saveAs(_ target: Target) {
         let name = target.name.contains(".") ? target.name : target.name + ".png"
         if StoryHost.installed {
@@ -176,7 +151,6 @@ enum MediaMenu {
                 if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
                 try FileManager.default.copyItem(at: file, to: destination)
             } else if let data = target.data {
-                // As sent when it's a PNG; else made one, decoded within `ImageDecode.maxPixels`.
                 if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
                     try data.write(to: destination, options: .atomic)
                 } else if let png = ImageDecode.png(data) {

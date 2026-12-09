@@ -33,7 +33,6 @@ package enum SocketError: Error, Equatable, CustomStringConvertible {
     }
 }
 
-/// An IPv4 or IPv6 address as its bytes.
 package struct IPAddress: Hashable, Sendable, CustomStringConvertible {
     package let bytes: [UInt8]
 
@@ -44,17 +43,14 @@ package struct IPAddress: Hashable, Sendable, CustomStringConvertible {
             return
         }
         var v6 = in6_addr()
-        // A zone (`%en0`) has no place on a tailnet.
         guard !text.contains("%"), inet_pton(AF_INET6, text, &v6) == 1 else { return nil }
         bytes = withUnsafeBytes(of: &v6) { Array($0) }
     }
 
     package var isV4: Bool { bytes.count == 4 }
 
-    /// 0.0.0.0 or :: in any spelling.
     package var isUnspecified: Bool { bytes.allSatisfy { $0 == 0 } }
 
-    /// Tailscale's ranges: 100.64.0.0/10 (CGNAT) and fd7a:115c:a1e0::/48.
     package var isTailnet: Bool {
         if isV4 { return bytes[0] == 100 && bytes[1] & 0xC0 == 64 }
         return Array(bytes.prefix(6)) == [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]
@@ -74,10 +70,7 @@ package struct IPAddress: Hashable, Sendable, CustomStringConvertible {
     }
 }
 
-/// The POSIX socket calls KoreNet and the tailnet clients share: blocking or not, Darwin, glibc
-/// and musl alike.
 package enum Sockets {
-    /// A connected pair of Unix stream sockets (tests' in-memory links, the sidecar's handoffs).
     package static func pair() throws -> (Int32, Int32) {
         var fds: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, streamType, 0, &fds) == 0 else { throw SocketError.failed("socketpair", errno) }
@@ -92,7 +85,6 @@ package enum Sockets {
         let fd = socket(AF_UNIX, streamType, 0)
         guard fd >= 0 else { throw SocketError.failed("socket", errno) }
         closeOnExec(fd)
-        // Before connecting: it can't be set once a peer that answered has gone.
         noSigPipe(fd)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -116,7 +108,6 @@ package enum Sockets {
         return fd
     }
 
-    /// A listening socket at `path` (any file there replaced), 0600, for one connection at a time.
     package static func listenUnix(_ path: String, backlog: Int32 = 1) throws -> Int32 {
         let fd = socket(AF_UNIX, streamType, 0)
         guard fd >= 0 else { throw SocketError.failed("socket", errno) }
@@ -144,16 +135,13 @@ package enum Sockets {
         return fd
     }
 
-    /// How long a TCP connect waits before giving up (a peer the tailnet calls online whose port
-    /// is filtered would otherwise hold the caller for the kernel's ~75 s).
+    // Without a timeout, a TCP connect to a filtered port blocks for the kernel's ~75 s.
     static let connectTimeoutMs: Int32 = 5000
 
-    /// A blocking TCP connection, given up after `timeoutMs`.
     package static func connectTCP(_ host: IPAddress, port: UInt16, timeoutMs: Int32 = connectTimeoutMs) throws -> Int32 {
         let fd = socket(host.isV4 ? AF_INET : AF_INET6, streamType, 0)
         guard fd >= 0 else { throw SocketError.failed("socket", errno) }
         closeOnExec(fd)
-        // Before connecting: it can't be set once a peer that answered has gone.
         noSigPipe(fd)
         let flags = fcntl(fd, F_GETFL, 0)
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
@@ -179,8 +167,6 @@ package enum Sockets {
         return fd
     }
 
-    /// A listening TCP socket on exactly `address`: never the wildcard (0.0.0.0, ::), so nothing
-    /// off the given interface reaches it.
     package static func listenTCP(_ address: String, port: UInt16, backlog: Int32 = 16) throws -> Int32 {
         guard let ip = IPAddress(address) else {
             if address.isEmpty || address == "*" { throw SocketError.wildcard(address) }
@@ -202,8 +188,6 @@ package enum Sockets {
         return fd
     }
 
-    /// The next connection on a listening socket (close-on-exec), or -1. One whose peer already
-    /// left (it connected and went before it was taken) is closed and the next one taken.
     package static func accept(_ fd: Int32) -> Int32 {
         while true {
             let client = Glue.accept(fd)
@@ -217,7 +201,6 @@ package enum Sockets {
         }
     }
 
-    /// The local port a socket got (for port 0 in tests).
     package static func localPort(_ fd: Int32) -> UInt16? {
         var storage = sockaddr_storage()
         var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
@@ -234,7 +217,6 @@ package enum Sockets {
         }
     }
 
-    /// The peer's address of an accepted TCP connection, as `ip`.
     package static func peerAddress(_ fd: Int32) -> IPAddress? {
         var storage = sockaddr_storage()
         var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
@@ -261,15 +243,12 @@ package enum Sockets {
         }
     }
 
-    /// The peer's uid is this user's: getpeereid on macOS, SO_PEERCRED on Linux (as
-    /// `HostListener.peerIsUser`).
     package static func peerIsUser(_ fd: Int32) -> Bool {
         #if canImport(Darwin)
         var uid = uid_t(0), gid = gid_t(0)
         guard getpeereid(fd, &uid, &gid) == 0 else { return false }
         return uid == getuid()
         #else
-        // struct ucred { pid_t pid; uid_t uid; gid_t gid; }, SO_PEERCRED being 17 on Linux.
         var cred: (pid: Int32, uid: UInt32, gid: UInt32) = (0, 0, 0)
         var length = socklen_t(MemoryLayout.size(ofValue: cred))
         guard getsockopt(fd, SOL_SOCKET, 17, &cred, &length) == 0 else { return false }
@@ -282,16 +261,13 @@ package enum Sockets {
         _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
     }
 
-    /// A blocking read's give-up time.
     package static func setReadTimeout(_ fd: Int32, seconds: Int) { setReadTimeout(fd, milliseconds: seconds * 1000) }
 
-    /// A blocking read's give-up time in milliseconds; 0 waits without end.
     package static func setReadTimeout(_ fd: Int32, milliseconds: Int) {
         var tv = timeval(tv_sec: milliseconds / 1000, tv_usec: .init((milliseconds % 1000) * 1000))
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     }
 
-    /// Up to `max` bytes; empty at the end. Throws on errors (EAGAIN included for blocking use).
     package static func read(_ fd: Int32, max: Int) throws -> [UInt8] {
         var buffer = [UInt8](repeating: 0, count: max)
         while true {
@@ -303,7 +279,6 @@ package enum Sockets {
         }
     }
 
-    /// One write; the bytes taken (0 when the socket would block).
     package static func writeSome(_ fd: Int32, _ bytes: UnsafeRawBufferPointer) throws -> Int {
         while true {
             let n = Glue.write(fd, bytes.baseAddress!, bytes.count)
@@ -315,7 +290,6 @@ package enum Sockets {
         }
     }
 
-    /// Every byte, blocking.
     package static func writeAll(_ fd: Int32, _ data: Data) throws {
         try data.withUnsafeBytes { raw in
             var done = 0
@@ -330,7 +304,6 @@ package enum Sockets {
         }
     }
 
-    /// Whether `fd` became readable (or writable) within the timeout; -1 waits without end.
     package static func wait(_ fd: Int32, write: Bool, timeoutMs: Int32) -> Bool {
         var p = pollfd(fd: fd, events: Int16(write ? POLLOUT : POLLIN), revents: 0)
         while true {
@@ -340,7 +313,6 @@ package enum Sockets {
         }
     }
 
-    /// Readiness of one descriptor now, without waiting.
     package static func ready(_ fd: Int32) -> (readable: Bool, writable: Bool, hangup: Bool) {
         var p = pollfd(fd: fd, events: Int16(POLLIN | POLLOUT), revents: 0)
         guard poll(&p, 1, 0) > 0 else { return (false, false, false) }
@@ -350,14 +322,10 @@ package enum Sockets {
 
     package static func shutdownBoth(_ fd: Int32) { _ = shutdown(fd, Int32(SHUT_RDWR)) }
 
-    /// Never inherited by a child process (`gh`, `git`, a CLI): the descriptor closes at exec.
     package static func closeOnExec(_ fd: Int32) { _ = fcntl(fd, F_SETFD, fcntl(fd, F_GETFD) | FD_CLOEXEC) }
 
-    /// Whether `fd` closes at exec.
     package static func closesOnExec(_ fd: Int32) -> Bool { fcntl(fd, F_GETFD) & FD_CLOEXEC != 0 }
 
-    /// A second descriptor for the same socket (a dispatch source's own), close-on-exec like the
-    /// first; nil when none is left.
     package static func duplicate(_ fd: Int32) -> Int32? {
         let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)
         return copy >= 0 ? copy : nil
@@ -365,8 +333,6 @@ package enum Sockets {
 
     package static func closeFD(_ fd: Int32) { _ = close(fd) }
 
-    /// What `fd` is open on (device, inode), nil when it's closed: a number taken over by
-    /// another file says so. Sockets' device is -1, kept as its bits.
     package static func identity(_ fd: Int32) -> Identity? {
         var info = stat()
         guard fstat(fd, &info) == 0 else { return nil }
@@ -378,9 +344,7 @@ package enum Sockets {
         let inode: UInt64
     }
 
-    /// A closed peer is an error, not SIGPIPE (Linux writes pass MSG_NOSIGNAL instead). False when
-    /// it couldn't be set: macOS refuses (EINVAL) once the peer has gone, so a socket taken after
-    /// its peer left has none, and its first write was SIGPIPE. Such a socket is closed, never used.
+    // macOS refuses SO_NOSIGPIPE (EINVAL) once the peer is gone; such a socket must be closed unused.
     @discardableResult
     package static func noSigPipe(_ fd: Int32) -> Bool {
         #if canImport(Darwin)
@@ -413,12 +377,10 @@ package enum Sockets {
     }
 }
 
-/// A NUL-terminated C buffer as text.
 private func cText(_ buffer: [CChar]) -> String {
     String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
 }
 
-/// The C calls whose names the types above shadow.
 private enum Glue {
     static func bind(_ fd: Int32, _ address: UnsafePointer<sockaddr>, _ length: socklen_t) -> Int32 {
         #if canImport(Darwin)
@@ -460,7 +422,6 @@ private enum Glue {
         #endif
     }
 
-    /// Sockets only: on Linux `send` with MSG_NOSIGNAL, so a closed peer is an error, not SIGPIPE.
     static func write(_ fd: Int32, _ buf: UnsafeRawPointer, _ count: Int) -> Int {
         #if canImport(Darwin)
         Darwin.write(fd, buf, count)

@@ -10,9 +10,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// Tab groups and the window view over the agent channel (the owner via Kore-main, 2026-11-24):
-/// `group` on new chats, `chats.list`'s windows, `tabs.arrange` at Window, from a Claude
-/// chat and a Codex one alike; and what they cost an agent's context.
 extension AgentChannelTests {
     @MainActor
     @Suite("tab groups over the channel", .serialized)
@@ -54,7 +51,6 @@ extension AgentChannelTests {
             #expect(group["name"] as? String == "Workers" && group["tabs"] as? [String] == made)
             #expect(group["by"] as? String == AgentReads.short(rig.caller.id.uuidString))
             #expect(window["selected"] as? String == AgentReads.short(rig.caller.id.uuidString))
-            // Shown: out of the group, in front; the answer is the order.
             let shown = try await call(rig, "tabs.arrange", ["tabs": [made[1]], "show": true])
             #expect(shown.ok && shown.message.contains("*\(made[1])") && shown.message.contains("[Workers: \(made[0])]"), "\(shown.message)")
             #expect(rig.home.activeTab.chat.map { AgentReads.short($0.id.uuidString) } == made[1])
@@ -74,14 +70,11 @@ extension AgentChannelTests {
             let new = try await call(rig, "chat.new", ["group": "Mine"])
             #expect(new.ok, "\(new.message)")
             #expect(rig.home.tabGroups.groups.first { $0.name == "Mine" }.map { rig.home.members(of: $0.id).count } == 2)
-            // Showing a tab of its window: Window's too.
             let shown = try await call(rig, "tabs.arrange", ["tabs": [AgentReads.short(rig.caller.id.uuidString)], "show": true])
             #expect(shown.ok, "\(shown.message)")
             #expect(AgentTools.tierNeeded("tabs.arrange") == "own" && AgentCommand.arrange.tier == .own)
         }
 
-        /// The user's own group folds and opens at Window with no ask (the owner, 2026-12-04),
-        /// through the call a box chat makes too; renaming it still needs one.
         @Test(arguments: ["claude", "codex"]) func theUsersGroupFoldsAndOpensWithNoAsk(cli: String) async throws {
             let (rig, done) = try rig(cli, tier: .own)
             defer { done() }
@@ -108,7 +101,6 @@ extension AgentChannelTests {
             #expect(!none.ok && none.message == "No Kore window is called nowhere.")
         }
 
-        /// What it costs: the tool list an agent loads, and a list of 11 tabs with two groups.
         @Test func theToolsAndTheWindowViewStaySmall() throws {
             func bytes(_ object: Any) -> Int { (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]))?.count ?? 0 }
             let after = AgentTools.tools().map(AgentTools.describe)
@@ -122,7 +114,6 @@ extension AgentChannelTests {
             let arrange = try #require(AgentTools.tool("kore_arrange")).args
             print("tools/list bytes: before \(bytes(before)), after \(bytes(after)), +\(bytes(after) - bytes(before))")
             #expect(bytes(after) - bytes(before) < 2_000)
-            // One line each.
             #expect(arrange.allSatisfy { !$0.2.contains("\n") && $0.2.count <= 160 })
 
             let chats = (0..<11).map { n in

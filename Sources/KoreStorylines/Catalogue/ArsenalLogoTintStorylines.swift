@@ -4,16 +4,10 @@ import KoreLink
 import KoreUI
 import src
 
-/// Arsenal on a chat: its tab's CLI logo turns its tier's blue, and nothing else of the tab does
-/// (no corner marks); off, the logo keeps its own colours. Read off the window's picture at the
-/// tab's own frame. History's rows the same: the open chat's, a closed one's kept tier
-/// (`ArsenalMemory`), and none for a chat without it.
 final class ArsenalLogoTint: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
 
-    /// The first chat's tab logo in Arsenal's blue (`on`) and no blue elsewhere on the tab, or no
-    /// blue on the tab at all.
     private struct Pixels: Step {
         let on: Bool
         var label: String { "the first tab's logo \(on ? "in Arsenal's blue, nothing else" : "in its own colours")" }
@@ -26,7 +20,6 @@ final class ArsenalLogoTint: ChatStoryline {
             try await ExpectElement(.id(part), on ? .exists : .absent).run(story)
             guard let tab = StoryElement(StoryID.Tabs.tab(id))?.frame else { throw StoryFailure.modelMissing("the first tab's frame") }
             let logo = on ? StoryElement(part)?.frame : nil
-            // Read again until it settles: the tab redraws on the next pass.
             var found = ""
             do {
                 try await story.until(label, timeout: .seconds(3)) {
@@ -40,10 +33,6 @@ final class ArsenalLogoTint: ChatStoryline {
             }
         }
 
-        /// Pixels in one of Arsenal's tier blues (`ArsenalTierBlues.tiers`, allowing for
-        /// antialiasing) in `rect` (window base coordinates). Only `rect` is drawn: a PNG of the
-        /// whole window at every read held the main thread over 3 s in a large window, so the wait
-        /// ran out on one stale read.
         @MainActor static func blue(in rect: CGRect, _ story: StoryContext) -> Int? {
             var n = 0
             for (_, rgb) in ArsenalTierBlues.tiers {
@@ -54,7 +43,6 @@ final class ArsenalLogoTint: ChatStoryline {
         }
     }
 
-    /// A History row's logo in Arsenal's blue (`on`), or without its `.arsenal` mark.
     private struct HistoryLogo: Step {
         let what: String
         let session: @MainActor (StoryContext) throws -> String

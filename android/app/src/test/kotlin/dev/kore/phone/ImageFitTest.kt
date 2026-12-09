@@ -4,7 +4,6 @@ import dev.kore.phone.ui.ImageActivity
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** The viewer decodes at the screen's size: the longer edge down to it, never up, the shape kept. */
 class ImageFitTest {
     @Test fun aLargePhotoComesDownToTheScreen() {
         assertEquals(2400 to 1800, ImageActivity.fit(4032, 3024, 2400))

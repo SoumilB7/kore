@@ -5,7 +5,6 @@ import Testing
 import Darwin
 #endif
 
-/// The binding, identity proofs and their refusals.
 @Suite("binding and proofs")
 struct BindingTests {
     let client = SoftwareIdentity()
@@ -24,15 +23,12 @@ struct BindingTests {
         let clientRecord = TestKit.record(id: deviceC, kind: .phone, abilities: [.read, .ask], key: client)
         let peer = try #require(IdentityProof.verify(sig, binding: b, side: .client, record: clientRecord))
         #expect(peer.device == deviceC && peer.nodeKey == "nodekey:c")
-        // The same signature claimed by the server side, or checked against another key, fails.
         #expect(IdentityProof.verify(sig, binding: b, side: .server, record: clientRecord) == nil)
         let impostor = TestKit.record(id: deviceC, kind: .phone, abilities: [.read], key: server)
         #expect(IdentityProof.verify(sig, binding: b, side: .client, record: impostor) == nil)
         #expect(IdentityProof.verify(Data("junk".utf8), binding: b, side: .client, record: clientRecord) == nil)
     }
 
-    /// Each field of B, changed alone, breaks the proof (a MITM with another node key, a replayed
-    /// nonce, a swapped device, another route).
     @Test(arguments: ["route", "nonceS", "nonceC", "deviceC", "deviceS", "nodeKeyC", "nodeKeyS"])
     func tamperedFieldIsRefused(_ field: String) throws {
         let good = try binding()
@@ -49,7 +45,6 @@ struct BindingTests {
         default: tampered = try binding(nodeKeyS: "nodekey:mitm")
         }
         #expect(tampered.digest != good.digest)
-        // A changed client id means the record looked up is the impostor's own id, same key.
         let record = TestKit.record(id: tampered.deviceC, kind: .phone, abilities: [.read], key: client)
         #expect(IdentityProof.verify(sig, binding: tampered, side: .client, record: record) == nil)
     }
@@ -62,7 +57,6 @@ struct BindingTests {
         #expect(throws: TrustError.badField("nodeKey")) { try binding(nodeKeyS: "") }
     }
 
-    /// Length prefixes keep field boundaries: moving bytes between fields changes B.
     @Test func fieldBoundariesMatter() throws {
         let a = try binding(nodeKeyC: "nodekey:ab", nodeKeyS: "c")
         let b = try binding(nodeKeyC: "nodekey:a", nodeKeyS: "bc")
@@ -85,7 +79,6 @@ struct BindingTests {
     }
 }
 
-/// Mode raises: single-use nonces, 60 s, the right key over the right digest.
 @Suite("raise check")
 struct RaiseCheckTests {
     let phone = SoftwareIdentity()
@@ -135,7 +128,6 @@ struct RaiseCheckTests {
     }
 }
 
-/// The device book: private, atomic, rev'd, and node keys kept only after a proof.
 @Suite("device book")
 struct DeviceBookTests {
     let folder: URL
@@ -158,10 +150,8 @@ struct DeviceBookTests {
         #expect(try book.record(nodeKey: "nodekey:aa") == record)
         let mode = try FileManager.default.attributesOfItem(atPath: book.url.path)[.posixPermissions] as? Int
         #expect(mode == 0o600)
-        // No change, no new rev; a change, one more.
         #expect(try book.update { _ in }.rev == 1)
         #expect(try book.update { $0[0].name = "pixel" }.rev == 2)
-        // Nothing but the book and its lock is left behind (no temp files).
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
         #expect(names == ["devices.json", "devices.json.lock"])
     }
@@ -220,7 +210,6 @@ struct DeviceBookTests {
         #expect(throws: TrustError.staleRev) { try book.apply(rev: 1, devices: [macRecord], from: macProof) }
         let next = try book.apply(rev: 5, devices: [macRecord], from: macProof)
         #expect(next.rev == 5 && next.devices == [macRecord])
-        // FG1-2: the approval key the box holds is its own: a set never sets, changes or clears it.
         var pushed = macRecord
         pushed.approvalKey = SoftwareIdentity().publicKey
         #expect(try book.apply(rev: 6, devices: [pushed], from: macProof).devices.first?.approvalKey == nil)
@@ -253,7 +242,6 @@ struct DeviceBookTests {
         #expect(try book.appendNodeKey(verified(phone, record: record, nodeKey: "nodekey:3"), whoisUserId: 42, whoisTags: []) == .appended(dropped: nil))
         #expect(try book.appendNodeKey(verified(phone, record: record, nodeKey: "nodekey:4"), whoisUserId: 42, whoisTags: []) == .appended(dropped: "nodekey:1"))
         #expect(try book.record(record.id)?.nodeKeys == ["nodekey:2", "nodekey:3", "nodekey:4"])
-        // Another user's WhoIs, a failed WhoIs, a tagged answer: refused, nothing kept.
         #expect(throws: TrustError.refused("whois")) { try book.appendNodeKey(verified(phone, record: record, nodeKey: "nodekey:5"), whoisUserId: 43, whoisTags: []) }
         #expect(throws: TrustError.refused("whois")) { try book.appendNodeKey(verified(phone, record: record, nodeKey: "nodekey:5"), whoisUserId: nil, whoisTags: []) }
         #expect(throws: TrustError.refused("whois")) { try book.appendNodeKey(verified(phone, record: record, nodeKey: "nodekey:5"), whoisUserId: 42, whoisTags: ["tag:x"]) }
@@ -278,7 +266,6 @@ struct DeviceBookTests {
         let b = try Binding(route: "ssh", nonceS: Data(count: 32), nonceC: Data(count: 32), deviceC: record.id, deviceS: UUID(), nodeKeyC: "ssh", nodeKeyS: "ssh")
         let sshPeer = try #require(IdentityProof.verify(try IdentityProof.sign(b, with: phone), binding: b, side: .client, record: record))
         #expect(throws: TrustError.refused("node key off the tailnet")) { try book.appendNodeKey(sshPeer, whoisUserId: 42, whoisTags: []) }
-        // The proof was made against an older record whose key has since been replaced.
         let proof = try verified(phone, record: record)
         try book.update { $0[0].identityKey = SoftwareIdentity().publicKey }
         #expect(throws: TrustError.refused("identity key differs")) { try book.appendNodeKey(proof, whoisUserId: 42, whoisTags: []) }
@@ -301,13 +288,11 @@ struct DeviceBookTests {
         for bad in [json.replacingOccurrences(of: "\"ask\"", with: "\"admin\""), json.replacingOccurrences(of: "\"ask\"", with: "\"read\"")] {
             #expect(throws: DecodingError.self) { try TrustJSON.decoder().decode(DeviceRecord.self, from: Data(bad.utf8)) }
         }
-        // A book in an unknown version is refused, not guessed at.
         try PrivateFile.write(Data(#"{"v":2,"rev":1,"devices":[]}"#.utf8), to: book.url)
         #expect(throws: TrustError.self) { try book.read() }
     }
 }
 
-/// The app capability: strict shape, tagged nodes capped at read+ask.
 @Suite("app capability")
 struct AppCapTests {
     func cap(_ json: String) throws -> [String: [JSONValue]] {

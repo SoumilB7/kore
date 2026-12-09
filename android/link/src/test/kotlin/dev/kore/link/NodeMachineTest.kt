@@ -12,7 +12,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NodeMachineTest {
-    /** No jitter: nextDouble() is 0.5, so a delay is exactly its base. */
     private fun machine(box: Boolean = false) = NodeMachine(object : Random() {
         override fun nextBits(bitCount: Int) = 0
         override fun nextDouble() = 0.5
@@ -43,7 +42,6 @@ class NodeMachineTest {
             delays += s.at!! - delays.sum()
         }
         assertEquals(listOf(1_000L, 2_000, 5_000, 1_000, 2_000), delays)
-        // Up again: a later restart starts from one second again; a stop still waits long.
         m.on(Event.Tick, s.at!!)
         m.on(Event.Connected, 20_000)
         assertEquals(21_000L, (m.on(Event.Ended("restart"), 20_000) as State.Away).at)
@@ -52,20 +50,17 @@ class NodeMachineTest {
         assertEquals(AwayWhy.UNREACHABLE, (m.on(Event.Ended("quit"), 21_000) as State.Away).why)
         m.on(Event.Trigger, 22_000)
         m.on(Event.Connected, 22_000)
-        // Only a Mac's `bye sleep` is asleep, and it's tried again on the cap.
         val asleep = m.on(Event.Ended("sleep"), 22_000) as State.Away
         assertEquals(AwayWhy.ASLEEP, asleep.why)
         assertNotNull(asleep.at)
     }
 
-    /** S35: the Mac's KoreNet switched off is not a refusal: the phone says so and comes back by itself. */
     @Test fun aMacWhoseKoreNetWentOffIsTriedAgainUpToAMinuteAndComesBack() {
         val m = machine()
         m.on(Event.Start, 0)
         m.on(Event.Connected, 0)
         var s = m.on(Event.Ended("off"), 0) as State.Away
         assertEquals(AwayWhy.NET_OFF, s.why)
-        // Its dials refused meanwhile (no port) stay "KoreNet is off", capped at a minute.
         val delays = mutableListOf(s.at!!)
         repeat(8) {
             m.on(Event.Tick, s.at!!)
@@ -74,7 +69,6 @@ class NodeMachineTest {
             delays += s.at!! - delays.sum()
         }
         assertEquals(listOf(1_000L, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000), delays)
-        // Switched on: the next dial is up, and a later unreachable Mac backs off as before.
         m.on(Event.Tick, s.at!!)
         assertEquals(State.Up, m.on(Event.Connected, s.at!!))
         m.on(Event.Ended(null), s.at!!)
@@ -91,9 +85,7 @@ class NodeMachineTest {
         assertEquals(AwayWhy.NET_OFF, s.why)
         assertNull(s.at)
         assertNull(m.wakeAt)
-        // The app opening or a network change (a trigger) dials it.
         assertEquals(State.Connecting, m.on(Event.Trigger, 5))
-        // Gone off screen while waiting: its timer goes.
         m.on(Event.Screen(true), 6)
         assertEquals(1_000L + 6, (m.on(Event.Failed, 6) as State.Away).at)
         assertNull((m.on(Event.Screen(false), 7) as State.Away).at)
@@ -167,7 +159,6 @@ class NodeMachineTest {
         assertEquals(State.Connecting, m.on(Event.PeerOnline, 6))
     }
 
-    /** The live bug: a box the tailnet listed offline was "Asleep" with no timer, and never dialed again. */
     @Test fun offlinePeersAreTriedAgainByBackoffNeverLeftAsleep() {
         val m = machine()
         m.on(Event.Start, 0)
@@ -179,7 +170,6 @@ class NodeMachineTest {
         assertEquals(50L, s.lastSeen)
         assertNotNull(m.wakeAt)
         assertEquals(State.Connecting, m.on(Event.Tick, m.wakeAt!!))
-        // Each further offline backs off, capped, never without a timer.
         var at = m.wakeAt ?: 0L
         repeat(20) { m.on(Event.PeerOffline, at); at = m.wakeAt!!; m.on(Event.Tick, at) }
         val last = m.on(Event.PeerOffline, at) as State.Away
@@ -192,8 +182,6 @@ class NodeMachineTest {
         assertEquals(State.Removed, after("unknown"))
         assertEquals(State.Denied("refused"), after("refused"))
         assertEquals(AwayWhy.OFF, (after("paused") as State.Away).why)
-        // 0.3.12: a box whose vouch went stale (or came back) welcomes again, read only or not:
-        // straight back. One that can't read its device list: away, tried by backoff.
         assertEquals(State.Connecting, after("stale"))
         assertEquals(AwayWhy.UNREADABLE, (after("unreadable") as State.Away).why)
         assertEquals(1_000L, (after("unreadable") as State.Away).at)

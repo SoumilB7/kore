@@ -1,9 +1,6 @@
 import AppKit
 import KoreUI
 
-/// An answer whose second section numbers on from its first ("**B. The rule checker**" then
-/// "5.", "6."): both sections draw as numbered lists, the second from 5 (the owner's case,
-/// chat 90abea89).
 final class ListNumberedOn: ChatStoryline {
     static let reply = """
         Two parts to it.

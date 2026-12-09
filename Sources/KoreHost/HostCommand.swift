@@ -3,10 +3,6 @@ import Foundation
 import KoreCore
 import LinkProtocol
 
-/// `kore` on a box (the owner, 2026-11-19): the Mac's `kore` commands for a box chat's shell, with
-/// the same tiers and words. kore-host puts a link named `kore` to itself at the front of each
-/// chat's PATH (`HostDaemon.koreFolder`), and `kore-host kore …` is the same. Each command is one
-/// tool call on the daemon's `agent.sock`, as `kore-host mcp` makes it, decided by Kore on the Mac.
 package enum HostCommand {
     package static func run(_ arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
         let rest = Array(arguments.dropFirst())
@@ -17,7 +13,6 @@ package enum HostCommand {
         case "mcp":
             return HostToolServer.run(environment: environment)
         case "send" where rest.contains("--as"):
-            // A service's message: its own grant, no chat (`kore-host allow <name> --service`).
             guard let at = rest.firstIndex(of: "--as"), at + 1 < rest.count else { return Reads.fail("--as names the service's grant", code: 2) }
             let name = rest[at + 1]
             var args = rest
@@ -31,13 +26,10 @@ package enum HostCommand {
         }
     }
 
-    /// No chat of kore-host's, or no daemon to ask.
     static let unreachableLine = "kore here runs in a chat kore-host started, while kore-host runs."
 
-    /// A service's send with no daemon to ask.
     static let serviceUnreachableLine = "kore send --as needs kore-host running on this box."
 
-    /// `kore log -f` follows a chat's rows as they come, which the box's one-call tools can't.
     static let followLine = "kore log -f follows a chat from the Mac only: here, kore wait <chat>, then kore log <chat>."
 
     static let usage = """
@@ -53,8 +45,6 @@ package enum HostCommand {
         """
 }
 
-/// A service's sends (`kore send --as`): each a `BoxServiceSend` to kore-host's `agent.sock` with
-/// its grant's name and the secret its file holds; nothing but `chat.send`.
 final class HostServiceClient: AgentCalls {
     let socket: String
     let grant: ServiceGrant
@@ -68,7 +58,6 @@ final class HostServiceClient: AgentCalls {
 
     func run(_ command: String, _ args: AgentTools.Object) throws(AgentFailure) -> AgentTools.Object {
         guard command == AgentCommand.send.name else { throw .refused(code: AgentCode.invalid.rawValue, message: "A service sends messages only.") }
-        // `--folder` (the Mac's, for a past chat) isn't needed here: the box knows its closed chats.
         let send = BoxServiceSend(
             service: grant.name, pass: grant.secret, chat: args["chat"] as? String ?? "", text: args["text"] as? String ?? "", when: args["when"] as? String)
         guard let data = HostToolServer.exchange(BoxTools.encode(send), at: socket, wait: TimeInterval(AgentTools.answerWait("chat.send") + 5)) else {
@@ -85,7 +74,6 @@ final class HostServiceClient: AgentCalls {
     func nextRaw() throws(AgentFailure) -> Data? { nil }
 }
 
-/// One box chat's calls, each a frame to kore-host's `agent.sock` with the chat's id and secret.
 final class HostCommandClient: AgentCalls {
     let socket: String
     let chat: String
@@ -113,7 +101,6 @@ final class HostCommandClient: AgentCalls {
 
     private(set) var reports: [String] = []
 
-    /// Each call waits as long as its command does (`HostToolServer.wait`).
     func timeout(_ seconds: Int) {}
 
     func nextRaw() throws(AgentFailure) -> Data? { nil }

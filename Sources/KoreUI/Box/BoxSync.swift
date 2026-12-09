@@ -2,12 +2,6 @@ import AppKit
 import HostClient
 import SwiftUI
 
-/// A box window's title-row button, beside the panel button: the folder's two-way sync with a Mac
-/// folder (the window is the box folder already). Not synced, a click picks a Mac folder, then one
-/// card asks the level (Files, or Files + chats) and pairs them; synced, one quiet point says how
-/// it stands (accent in sync, pulsing while files move, grey while paused) and a click opens the
-/// option list: its one line, the level, Keep syncing when closed, Open on this Mac, Show in
-/// Finder and Stop syncing.
 struct BoxSyncButton: View {
     let workspace: Workspace
     let box: BoxBinding
@@ -15,7 +9,6 @@ struct BoxSyncButton: View {
     @StateObject private var hovered = Local(false)
     @StateObject private var open = Local(false)
     @StateObject private var frame = Held(CGRect.zero)
-    /// The pairing while it's checked, asked or refused: the popup shows it.
     @StateObject private var pairing = Local<BoxPairing?>(nil)
     @StateObject private var checking = Held<Task<Void, Never>?>(nil)
 
@@ -46,7 +39,6 @@ struct BoxSyncButton: View {
         open.value.toggle()
     }
 
-    /// The synced folder's option list, under the button.
     private func showOptions(_ pair: SyncPair) {
         guard let window = workspace.window, let content = window.contentView else { return }
         let below = CGPoint(x: frame.value.minX, y: content.bounds.height - frame.value.maxY - Space.xs)
@@ -60,12 +52,10 @@ struct BoxSyncButton: View {
             .frame(width: size, height: size)
             .background(lit ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
             .overlay(alignment: .topTrailing) { point(state) }
-            // In sync ⇄ syncing ⇄ paused: the point changes colour softly.
             .animation(Motion.fade, value: state)
             .contentShape(RoundedRectangle(cornerRadius: Radius.control))
     }
 
-    /// The sync's one quiet point: accent in sync, pulsing while files move, grey while paused.
     @ViewBuilder private func point(_ state: BoxSyncState) -> some View {
         if let tint = state.point {
             let dot = Circle().fill(tint).frame(width: Size.statusPoint, height: Size.statusPoint)
@@ -78,8 +68,6 @@ struct BoxSyncButton: View {
             .transition(.opacity)
         }
     }
-
-    // MARK: The popup
 
     private var popup: some View {
         BoxSyncPopup(anchor: { frame.value }, close: close) {
@@ -94,7 +82,6 @@ struct BoxSyncButton: View {
 
     private func pairingCard(_ pairing: BoxPairing) -> some View {
         VStack(alignment: .leading, spacing: Space.sm) {
-            // Whole: a refusal names the folder and the box in the way.
             Text(pairing.line)
                 .font(Chrome.label)
                 .foregroundStyle(pairing.failed ? Theme.danger : Theme.secondary)
@@ -106,7 +93,6 @@ struct BoxSyncButton: View {
                     Button("Cancel") { close() }.smallButton()
                         .storyID(StoryID.Boxes.pairing("checking.cancel"))
                 case .ask(_, _, let mac):
-                    // The level is the button: Files, or Files + chats.
                     Button("Cancel") { close() }.smallButton()
                         .storyID(StoryID.Boxes.pairing("ask.cancel"))
                     Button("Files") { finishPairing(mac) }.smallButton()
@@ -140,10 +126,6 @@ struct BoxSyncButton: View {
         open.value = false
     }
 
-    // MARK: Pairing
-
-    /// Sync with a Mac folder…: the open-folder panel, then the pair checked, asked once when
-    /// both have files or it's big, and kept.
     private func startPairing() {
         checking.value?.cancel()
         guard let mac = AppModel.shared?.chooseFolder(
@@ -152,8 +134,6 @@ struct BoxSyncButton: View {
         check(mac)
     }
 
-    /// The Mac folder against the box folder: refused (another pair in the way offers Unpair
-    /// that first), asked, or paired.
     private func check(_ mac: URL) {
         let place = BoxPlace(alias: box.alias, folder: box.folder)
         let pairs = SyncPairList.shared
@@ -189,8 +169,6 @@ struct BoxSyncButton: View {
     }
 }
 
-/// The synced folder's option list (the same frame as a tab's menu): its one line (or why it's
-/// paused), the bulk delete it waits on, the level, Keep syncing when closed, then its actions.
 @MainActor
 enum BoxSyncOptions {
     static func items(_ pair: SyncPair, box: BoxBinding) -> [OptionItem] {
@@ -220,15 +198,11 @@ enum BoxSyncOptions {
     }
 }
 
-/// How the sync stands, as the button's point says it.
 enum BoxSyncState: Equatable {
-    /// No pair, and not inside one.
     case off
     case inSync
     case moving
-    /// It has something to say: paused, or the box not watching.
     case paused
-    /// Inside a folder that syncs.
     case inside
 
     @MainActor static func of(_ box: BoxBinding) -> BoxSyncState {
@@ -260,8 +234,6 @@ enum BoxSyncState: Equatable {
     }
 }
 
-/// A small popup under a title-row button: opaque, accent corners, closed by a click outside it
-/// or Esc.
 struct BoxSyncPopup<Content: View>: View {
     let anchor: () -> CGRect
     let close: () -> Void
@@ -299,13 +271,6 @@ struct BoxSyncPopup<Content: View>: View {
     }
 }
 
-// MARK: - The link down
-
-/// Over a box window while its box can't be reached (after 2 s, so a blip shows nothing): one
-/// card in the middle, the chats dimmed but readable under it, the composer still taking
-/// messages ("Sends when mybox is back"). Reconnecting… with Try again while it dials; the
-/// box's own action (Start, Set up, Update) when it's set up wrong. It stays through a link that
-/// comes and goes, and goes once the link has stayed back (`LinkDownCard`).
 struct BoxOfflineDialog: View {
     let box: BoxBinding
 
@@ -319,8 +284,6 @@ struct BoxOfflineDialog: View {
             }
         }
         .animation(Motion.fade, value: model.shown)
-        // The link's each change, then a sleep to the card's next change: nothing runs while it's
-        // hidden and the link is up.
         .task(id: down) {
             model.stableAfter = box.connection.stableAfter
             model.linked(!down, at: .now, heard: box.connection.lastHeard)
@@ -340,7 +303,6 @@ struct BoxOfflineDialog: View {
             if let note, let action = note.action, action != .tryAgain {
                 BoxNoteLine(note: note, alias: box.alias)
             } else if connection.phase == .refused(.paused) {
-                // Taken offline here on purpose: nothing dials, so the one action is to bring it back.
                 HStack(spacing: Space.sm) {
                     Circle().fill(Theme.tertiary).frame(width: Size.statusPoint, height: Size.statusPoint)
                     Text(Self.status(box, note: note)).font(Chrome.label).foregroundStyle(Theme.secondary).lineLimit(2)
@@ -354,7 +316,6 @@ struct BoxOfflineDialog: View {
                 }
             } else {
                 HStack(spacing: Space.sm) {
-                    // Trying: the dot pulses. Given up: it stays still (nothing runs until an event or Try again).
                     if connection.gaveUp {
                         Circle().fill(Theme.tertiary).frame(width: Size.statusPoint, height: Size.statusPoint)
                     } else {
@@ -375,13 +336,10 @@ struct BoxOfflineDialog: View {
         .shadow(color: Elevation.floating.color, radius: Elevation.floating.radius, y: Elevation.floating.y)  // lint:allow the one shadow (Elevation.floating)
     }
 
-    /// "mybox disconnected · last update 14:32".
     @MainActor static func line(_ box: BoxBinding) -> String {
         NodeNames.name(box.alias) + " disconnected" + ((box.connection.lastHeard ?? box.linkCard.lastHeard).map { " · last update " + BoxBinding.when($0) } ?? "")
     }
 
-    /// The line by the dot: which way it's trying ("Reconnecting over Kore's tailnet · mybox-kore"),
-    /// that the box keeps dropping, or, given up, what it tried (`ReconnectWords`).
     @MainActor static func status(_ box: BoxBinding, note: BoxList.Note?) -> String {
         let connection = box.connection
         if box.linkCard.keepsDropping, !connection.gaveUp { return NodeNames.name(box.alias) + " keeps dropping · Reconnecting…" }
@@ -389,7 +347,6 @@ struct BoxOfflineDialog: View {
         return note.line
     }
 
-    /// What the box's state says to do, from how the link ended; nil while it only dials again.
     @MainActor static func note(_ box: BoxBinding) -> BoxList.Note? {
         let connection = box.connection
         var state = BoxList.Box(alias: box.alias)
@@ -402,11 +359,7 @@ struct BoxOfflineDialog: View {
 }
 
 extension StoryID.Boxes {
-    /// The link-down card's Try again and Bring online (storylines).
     package static let offlineRetry = offline.part(.retry)
     package static let offlineBringOnline = offline.part(.open)
-    /// The Sync button's pairing card: a button by its state and role ("checking.cancel",
-    /// "ask.cancel", "files", "chats", "failed.close", "failed.pick", "blocked.pick",
-    /// "blocked.unpair") (storylines).
     package static func pairing(_ role: String) -> StoryID { StoryID(.titlebar, "boxsync.pairing", key: role) }
 }

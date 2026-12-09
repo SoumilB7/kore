@@ -3,9 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// The scroller on a long chat's right: a mark for every user message, plain for those built,
-/// the rest dim, a click on any brings its message to the top of the view, reading it in first if
-/// it has to, and the marks say so after.
 final class MessageRailMarks: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let session = "scripted-rail"
@@ -22,13 +19,11 @@ final class MessageRailMarks: ChatStoryline {
                 world.earlier[session] = (0..<3).flatMap { Self.turn($0, session) }
                 world.sessions[session] = [.compacted(at: Date()), .compactionSummary("What the chat did so far.")]
                     + (3..<33).flatMap { n -> [ChatEvent] in
-                        // Another session's messages between the user's, as a busy chat has: no marks.
                         Self.turn(n, session) + (n % 3 == 0 ? [.peerMessage(from: "scout", text: "Hand-back \(n)", turn: nil, id: "\(session)-peer-\(n)")] : [])
                     }
                 workspace.open(SessionSummary(id: session, agent: SessionSummary.Agent(rawValue: provider) ?? .claude, title: "Long", updated: .now))
             },
             WaitForElement(.id(StoryID.Transcript.rail)),
-            // On disk: the 3 before the compaction and all but the newest 15 kept in memory.
             Expect("a mark per message: 18 on disk, the rest held or built", found: { marks($0).description }) { story in
                 count("earlier", story) == 18 && marks(story).count == 33 && count("held", story) > 0 && count("built", story) > 0
                     && marks(story).first == "earlier" && marks(story).last == "built"
@@ -38,24 +33,19 @@ final class MessageRailMarks: ChatStoryline {
             Do("The pointer on a built mark") { $0.app.chat?.storyTranscript.railHover(30) },
             WaitIdle(), Snapshot("rail-hover-built"),
             Do("The pointer leaves") { $0.app.chat?.storyTranscript.railHover(nil) },
-            // Built: there, nothing loaded.
             Do("Click a built mark") { $0.app.chat?.storyTranscript.railJump(marks($0).count - 4) },
             Self.inView(29),
-            // Held: built, then there.
             Do("Click a held mark") { story in
                 guard let held = marks(story).firstIndex(of: "held") else { throw StoryFailure.modelMissing("a held mark") }
                 story.app.chat?.storyTranscript.railJump(held + 1)
             },
         ] + Self.atTop(19) + [
-            // On disk (unless nearing the top already read it in, as scrolling there does): read
-            // in, there, and plain from then on.
             Do("Click the first mark") { $0.app.chat?.storyTranscript.railJump(0) },
             Expect("the page read in", found: { marks($0).description }) { count("earlier", $0) == 0 && marks($0).count == 33 },
         ] + Self.atTop(0) + [
             Snapshot("rail-after-load"),
             Expect("the first mark lit", found: { "\($0.app.chat?.storyTranscript.railCurrent ?? -1)" }) { $0.app.chat?.storyTranscript.railCurrent == 0 },
         ] + [20, 19, 18, 17].flatMap { n -> [any Step] in
-            // One up is one up: that message at the top, its mark lit, nothing else moved.
             [Do("Click mark \(n)") { $0.app.chat?.storyTranscript.railJump(n) } as any Step] + Self.atTop(n) + [
                 Expect("mark \(n) lit", found: { "\($0.app.chat?.storyTranscript.railCurrent ?? -1)" }) { $0.app.chat?.storyTranscript.railCurrent == n },
             ]
@@ -64,7 +54,6 @@ final class MessageRailMarks: ChatStoryline {
         ]
     }
 
-    /// Message `n`'s row drawn in the window.
     static func inView(_ n: Int) -> Expect {
         Expect("message \(n) drawn in view", timeout: .seconds(8)) { story in
             guard let window = story.window, let chat = story.app.chat,
@@ -75,8 +64,6 @@ final class MessageRailMarks: ChatStoryline {
         }
     }
 
-    /// Message `n`'s row where a jump puts it: in the top part of the window (whose origin is at
-    /// its bottom), once the landing's over.
     static func atTop(_ n: Int) -> [any Step] {
         [
             inView(n), Landing(),
@@ -90,7 +77,6 @@ final class MessageRailMarks: ChatStoryline {
         ]
     }
 
-    /// The landing's second aim and what follows it.
     private struct Landing: Step {
         var label: String { "Let the jump land" }
         var timeout: Duration? { .seconds(5) }
@@ -109,15 +95,12 @@ final class MessageRailMarks: ChatStoryline {
     }
 }
 
-/// The history's search reads what chats say: a chat named nothing like the query is listed with
-/// the words around it; another that doesn't hold it isn't. Picked, it opens at that message.
 final class HistorySearchesWords: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
     override func steps() -> [any Step] {
         let provider = variant.provider ?? "claude"
         let (found, other) = ("searched-\(provider)", "unrelated-\(provider)")
-        // Before the folder opens: a list read as it opens would be the one the panel gets.
         let seed: [any Step] = [
             Do("Two chats in the folder's history") { story in
                 let world = ScriptedWorld.shared
@@ -145,7 +128,6 @@ final class HistorySearchesWords: ChatStoryline {
         ]
     }
 
-    /// The chat's file, as each CLI writes it.
     private static func history(_ provider: String, session: String, folder: URL, zebra: Bool) -> String {
         (0..<30).flatMap { n -> [String] in
             let (ask, answer) = (MessageRailMarks.text(n), zebra && n == 4 ? "It was the zebra crossing." : "The answer to number \(n).")

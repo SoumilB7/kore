@@ -1,21 +1,9 @@
 import Foundation
 
-/// Link 1.16: rsync over KoreNet's own connections, no SSH (phase 18 §1 "Bulk"). The Mac's
-/// rsync runs `kore pipe` as its remote shell; `kore pipe` asks Kore, Kore asks the box
-/// (`pipe.open {argv}`), and the box checks the remote command (`PipeArgv`) and where its paths
-/// lead, then answers with a ticket for one pipe session (KoreNet service "pipe") within
-/// `ticketSeconds`. Box to box: the Mac gives the receiving box a ticket to expect
-/// (`pipe.expect {ticket, device, path}`), then asks the sending box to copy over a pipe with it
-/// (`pipe.send {ticket, device, from, to}`); the sender's remote command comes on the pipe's own
-/// session with the ticket, and the receiver checks it then, its paths inside `path`.
 package enum LinkPipe {
-    /// The welcome's cap a box says when it serves pipes.
     package static let cap = "pipe"
-    /// A ticket is spent by its session's hello within this long, once.
     package static let ticketSeconds: TimeInterval = 60
-    /// Pipes a device holds at once on a box, tickets not yet spent included.
     package static let perDevice = 2
-    /// The words of a remote command, and the bytes of one.
     static let argvMax = 64
     static let wordMax = 4096
 
@@ -24,8 +12,6 @@ package enum LinkPipe {
         case .pipeOpen:
             return plainArgv(args.argv) ? .allow : .deny(.invalid, "Name the remote command.")
         case .pipeExpect:
-            // The sending box's remote command comes with the ticket on its pipe session, checked
-            // then: its paths inside `path`, received here.
             guard plainTicket(args.ticket), plainDevice(args.device) else { return .deny(.invalid, "Name the ticket and the box.") }
             return LinkFiles.plainPath(args.path) ? .allow : .deny(.invalid, "An absolute path.")
         case .pipeSend:

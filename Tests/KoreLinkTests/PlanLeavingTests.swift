@@ -4,8 +4,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// Leaving plan is the same raise whichever way it's asked: `chat.planReady`, `chat.setPlan` off,
-/// or answering a plan card or the "Implement this plan?" card.
 @Suite("leaving plan")
 struct PlanLeavingTests {
     func facts(_ level: ModeLevel, card kind: LinkCard.Kind) -> LinkPolicy.ChatFacts {
@@ -27,7 +25,6 @@ struct PlanLeavingTests {
         #expect(implement(.danger, .full) == .deny(.raiseMode, "Leaving plan raises the mode; do it in Kore."))
         #expect(implement(.auto, .full) == .allow)
         #expect(implement(.manual, .standard) == .allow)
-        // Staying in plan is never a raise.
         let stay = LinkPolicy.check(.answer(chatId: "x", cardId: "c1", action: .stay, digest: "d", answers: nil), facts(.danger, card: .planReady))
         #expect(stay == .allow)
     }
@@ -37,7 +34,6 @@ struct PlanLeavingTests {
         #expect(approve(.danger, .full) == .deny(.raiseMode, "Leaving plan raises the mode; do it in Kore."))
         #expect(approve(.auto, .full) == .allow)
         #expect(approve(.manual, .standard) == .allow)
-        // Into Accept edits: under Auto, so full control may whatever the chat's own mode.
         #expect(approve(.danger, .full, .approvePlanAcceptEdits) == .allow)
         #expect(approve(.manual, .standard, .approvePlanAcceptEdits) != .allow)
     }
@@ -64,14 +60,10 @@ struct PlanLeavingTests {
         #expect(new("auto", .full) == .allow)
         #expect(new("default", .standard) == .allow)
         #expect(new("unheard", .full) != .allow)
-        // Box sign-ins are the browserless ones only; models and efforts are plain ids.
         #expect(LinkPolicy.checkBox(.accountSignIn, ControlArgs(provider: "claude", method: "awsRefresh"), nil, control: .full) != .allow)
         #expect(LinkPolicy.checkBox(.accountSignIn, ControlArgs(provider: "claude", method: "claudeai"), nil, control: .full) == .allow)
         #expect(LinkPolicy.checkBox(.accountSignIn, ControlArgs(provider: "claude", method: "claudeai"), nil, control: .standard) != .allow)
         #expect(LinkPolicy.checkBox(.chatNew, ControlArgs(modelId: "--dangerous model", provider: "claude", folder: "/w"), nil, control: .full) != .allow)
-        // 1.9: a chat's own operations are taken (act for the ordinary ones); what stays refused:
-        // a raise or a plan's-limit action without full control, `!` lines, Full Arsenal, bad
-        // titles, and kinds that are a Mac's layout.
         let facts = LinkPolicy.ChatFacts(level: .manual, modes: [:])
         func box(_ kind: ControlKind, _ args: ControlArgs, _ control: LinkControlLevel) -> LinkPolicy.Verdict {
             LinkPolicy.checkBox(kind, args, facts, control: control)
@@ -90,7 +82,6 @@ struct PlanLeavingTests {
         for layout: ControlKind in [.tabMove, .groupSet, .boardNew, .windowOpen, .accountSwitch] {
             #expect(LinkPolicy.checkBox(layout, ControlArgs(chatId: "x"), facts, control: .full) != .allow, "\(layout)")
         }
-        // D1: a box window's tab is selected as a Mac window's is (the box brings it forward on the Mac showing it).
         #expect(LinkPolicy.checkBox(.chatSelect, ControlArgs(chatId: "x"), facts, control: .standard) == .allow)
     }
 }

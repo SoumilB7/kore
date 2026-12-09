@@ -1,28 +1,16 @@
 import Foundation
 
-/// Forks Kore made, so each shows in the folder's history the moment it's made, titled
-/// "<title> (fork)", whether or not its CLI lists it yet. Claude makes a fork's session on its
-/// first message (`--fork-session`); Codex makes the thread when the fork opens (`thread/fork`)
-/// but only once the fork's tab starts it. A record stands in for the CLI's entry until the CLI
-/// lists the fork under the record's title, then it's dropped: one entry either way.
-///
-/// JSON in Kore's Application Support (`usage/forks.json`), next to `sessions.jsonl`.
 public final class KoreForks: @unchecked Sendable {
     public struct Fork: Sendable, Equatable, Codable {
         public var cli: String
         public var folder: String
-        /// Kore's id for the fork, fixed when it's made: Claude's session takes it (`--session-id`).
         public var key: String
-        /// The id it's listed under: `key`, or the CLI's own once it says another (Codex's thread).
         public var id: String
         public var title: String
-        /// The session it was forked from, and the message or turn its history runs through.
         public var from: String
         public var at: String
-        /// The original chat's title, for the fork's "Forked from" line.
         public var source: String?
         public var t: Double
-        /// The CLI has the fork's session: it resumes as itself, not as a fork made again.
         public var made: Bool
 
         public init(
@@ -46,14 +34,12 @@ public final class KoreForks: @unchecked Sendable {
 
     public let url: URL?
     private let queue = DispatchQueue(label: "Kore.forks", qos: .utility)
-    // Touched on `queue` only.
     private var loaded: [Fork]?
 
     public init(url: URL?) { self.url = url }
 
     public static let shared = KoreForks(url: UsagePaths.current.support?.appendingPathComponent("forks.json"))
 
-    /// A fork just made.
     public func add(_ fork: Fork) {
         change { forks in
             forks.removeAll { $0.cli == fork.cli && $0.key == fork.key }
@@ -62,8 +48,6 @@ public final class KoreForks: @unchecked Sendable {
         }
     }
 
-    /// The fork's CLI named its session: listed under that id from now on. An id other than
-    /// Kore's means the CLI made it (Codex's thread); Claude's takes Kore's own.
     public func identified(cli: String, key: String, as id: String) {
         change { forks in
             guard let i = forks.firstIndex(where: { $0.cli == cli && $0.key == key }), forks[i].id != id else { return false }
@@ -73,7 +57,6 @@ public final class KoreForks: @unchecked Sendable {
         }
     }
 
-    /// A message went out in the fork: its CLI has the session now.
     public func sent(cli: String, key: String) {
         change { forks in
             guard let i = forks.firstIndex(where: { $0.cli == cli && $0.key == key }), !forks[i].made else { return false }
@@ -98,20 +81,15 @@ public final class KoreForks: @unchecked Sendable {
         }
     }
 
-    /// The fork listed (or once listed) as `id`. Blocking, but from memory after the first read.
     public func find(cli: String, id: String) -> Fork? {
         queue.sync { load().last { $0.matches(cli, id) } }
     }
 
-    /// The folder's forks Kore keeps a record of, oldest first.
     public func forks(cli: String, folder: URL) -> [Fork] {
         let path = folder.standardizedFileURL.path
         return queue.sync { load().filter { $0.cli == cli && $0.folder == path } }
     }
 
-    /// `cli`'s list for `folder` with Kore's forks in it: each one the CLI doesn't list yet is
-    /// added; one it lists under another title keeps the fork's; one it lists under the fork's
-    /// title is the CLI's from now on, and its record goes.
     public func merged(_ listed: [SessionSummary], cli: String, agent: SessionSummary.Agent, folder: URL) -> [SessionSummary] {
         let forks = forks(cli: cli, folder: folder)
         guard !forks.isEmpty else { return listed }
@@ -126,8 +104,6 @@ public final class KoreForks: @unchecked Sendable {
         return sessions
     }
 
-    /// The merge itself: the sessions shown, the records the CLI's list has taken over (by key),
-    /// and those it lists that weren't known to be made.
     public static func merge(_ listed: [SessionSummary], forks: [Fork], agent: SessionSummary.Agent)
         -> (sessions: [SessionSummary], settled: Set<String>, made: Set<String>)
     {
@@ -151,17 +127,12 @@ public final class KoreForks: @unchecked Sendable {
         return (sessions, settled, made)
     }
 
-    /// Waits until every change so far is written.
     public func sync() { queue.sync {} }
 
-    // MARK: - The file
-
-    /// `edit` says whether it changed anything: only then is the file written.
     private func change(_ edit: @escaping @Sendable (inout [Fork]) -> Bool) {
         queue.async { [self] in
             var forks = load()
             guard edit(&forks) else { return }
-            // A record this old is let go: its fork was never sent, or its CLI kept another title.
             let cutoff = Date().addingTimeInterval(-Self.keep).timeIntervalSince1970
             forks.removeAll { $0.t < cutoff }
             loaded = forks
@@ -169,7 +140,6 @@ public final class KoreForks: @unchecked Sendable {
         }
     }
 
-    /// How long a record is kept.
     static let keep: TimeInterval = 90 * 24 * 3600
 
     private func load() -> [Fork] {

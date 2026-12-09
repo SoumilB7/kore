@@ -4,7 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// One popup over the composer at a time: whatever opens closes the rest.
 @MainActor
 struct OnePopupTests {
     private func chat() throws -> Chat {

@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// ⇥ through a popup's buttons: the ring's order, its way round the ends, and where it goes when
-/// the ringed button does.
 @Suite("Tab stops")
 @MainActor
 struct TabStopsTests {
@@ -52,7 +50,6 @@ struct TabStopsTests {
         #expect(focus.handle(key(36)))
         #expect(focus.handle(key(49)))
         #expect(focus.presses == 2)
-        // A shortcut isn't the popup's.
         #expect(!focus.handle(key(48, command: true)))
     }
 
@@ -60,10 +57,8 @@ struct TabStopsTests {
         let focus = TabStops()
         focus.update(stops("use", "other"))
         focus.move(1)
-        // Use reset asks: Yes and No where it was, No taking its place.
         focus.update(stops("allow", "cancel", "other", after: ["cancel": "use"]))
         #expect(focus.current == "cancel")
-        // A stop that goes with nothing in its place takes the ring with it.
         focus.update(stops("other"))
         #expect(focus.current == nil)
     }

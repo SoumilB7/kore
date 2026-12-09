@@ -5,30 +5,21 @@ import KoreCore
 import LinkProtocol
 import Testing
 
-/// Sync rounds over one held connection, gathers that widen while changes keep coming, the noisy
-/// files left out by default, and syncs that keep running with no window. No network: the box is
-/// a scratch folder behind a stand-in ssh that keeps a master's socket the way ssh does, and
-/// counts each connection it makes. Gathers run on a clock of their own.
 @Suite("sync efficiency")
 @MainActor
 struct SyncEfficiencyTests {
-    // MARK: Gathers
-
     @Test func gatherWidensWhileChangesKeepComingAndReturnsWhenQuiet() {
         var gather = SyncGather()
         #expect(gather.delay(at: 0) == 0.3)
         gather.sent(at: 0.3)
-        // The next change lands before 0.3 s passed: 2 s, then 5 s, and 5 s stays the widest.
         #expect(gather.delay(at: 0.4) == 2)
         gather.sent(at: 2.4)
         #expect(gather.delay(at: 2.5) == 5)
         gather.sent(at: 7.5)
         #expect(gather.delay(at: 7.6) == 5)
         gather.sent(at: 12.6)
-        // Quiet for as long as the gather: back to 0.3 s.
         #expect(gather.delay(at: 17.6) == 0.3)
         gather.sent(at: 17.9)
-        // A gap of 2 s or more after a 2 s gather is quiet too.
         #expect(gather.delay(at: 18.0) == 2)
         gather.sent(at: 20.0)
         #expect(gather.delay(at: 22.0) == 0.3)
@@ -39,8 +30,6 @@ struct SyncEfficiencyTests {
         #expect(watch.gather.steps == [0.05, 2, 5])
         #expect(watch.gather.current == 0.05)
     }
-
-    // MARK: Default skips
 
     @Test func noisyFilesAreLeftOutAndAFolderTakesThemBack() throws {
         let root = scratch("kse")
@@ -54,13 +43,11 @@ struct SyncEfficiencyTests {
         try write(root, "scripts/build", "#!/bin/sh")
         let tree = SyncTree(root: root)
         #expect(Set(tree.list().keys) == ["a.swift", "notes.md", "scripts/build"])
-        // The root's .koresync takes build output and logs back, for this folder only.
         try write(root, ".koresync", "!build/\n!*.log\n")
         tree.forget(".koresync")
         #expect(Set(tree.list().keys) == ["a.swift", "notes.md", "scripts/build", ".koresync", "build/out.o", "src/build/keep.txt", "debug.log"])
     }
 
-    /// An older box lists its noisy files: none comes here, and none is deleted there.
     @Test func olderBoxNoisyFilesNeverPulled() throws {
         let root = scratch("ksp")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -76,9 +63,6 @@ struct SyncEfficiencyTests {
         #expect(plan.deleteBox.isEmpty)
     }
 
-    // MARK: One connection
-
-    /// Rounds through the held connection: one connection for all of them; without it, one each.
     @Test func roundsShareOneConnection() async throws {
         for held in [true, false] {
             let rig = try Rig()
@@ -94,7 +78,6 @@ struct SyncEfficiencyTests {
             #expect(log.filter { $0 == "connect" }.count == (held ? 1 : 4), "held \(held): \(log)")
             #expect(log.filter { $0 == "mux" }.count == (held ? 4 : 0))
             if held {
-                // Stopping ends the master: its remote cat reads Kore's pipe closing.
                 let socket = try #require(rig.sync.channel?.socket)
                 #expect(FileManager.default.fileExists(atPath: socket))
                 rig.sync.stop()
@@ -103,7 +86,6 @@ struct SyncEfficiencyTests {
         }
     }
 
-    /// The link came back: the next round dials a new master; one dropped meanwhile is redialed.
     @Test func linkBackRenewsTheMaster() async throws {
         let rig = try Rig()
         defer { rig.end() }
@@ -120,17 +102,12 @@ struct SyncEfficiencyTests {
         #expect(rig.log().filter { $0 == "connect" }.count == 2)
     }
 
-    /// `-e` reaches rsync as words: a socket path with a space stays one.
     @Test func sshCommandQuotesSpacedWords() {
         let box = SyncBox.via("/usr/bin/ssh", alias: "mybox", base: nil).through(socket: "/Users/me/Library/Application Support/Kore/ssh/m1.sock")
         #expect(box.sshCommand == "/usr/bin/ssh -o ControlMaster=no -o 'ControlPath=/Users/me/Library/Application Support/Kore/ssh/m1.sock' --")
         #expect(box.masterArgv(socket: "/s").suffix(6) == ["ControlPath=/s", "-o", "ControlPersist=no", "--", "mybox", "cat >/dev/null"])
     }
 
-    // MARK: Keeps syncing
-
-    /// From launch, a pair that keeps syncing runs with no window, holding its box's link; a
-    /// window shares that sync; turning it off, unpairing or forgetting the box stops it.
     @Test func keepsSyncingWithNoWindow() throws {
         let root = scratch("ksk")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -154,25 +131,21 @@ struct SyncEfficiencyTests {
         let kept = try #require(HostSync.live[path])
         #expect(kept.isRunning && connection.inUse && list.keptPairs == [path])
 
-        // A window's sync is the same one; its closing leaves it running.
         let pair = try #require(list.pairs.first)
         let window = list.acquire(pair, connection: connection)
         #expect(window === kept)
         list.relinquish(kept)
         #expect(kept.isRunning)
 
-        // Off: stopped, the link let go. On again: running.
         list.setKeepsSyncing(false, mac: path)
         #expect(!kept.isRunning && !connection.inUse && list.keptPairs.isEmpty)
         list.setKeepsSyncing(true, mac: path)
         let again = try #require(HostSync.live[path])
         #expect(again.isRunning && connection.inUse)
 
-        // Unpaired: stopped.
         list.unpair(alias: "testbox", box: "/home/me/Onfinance")
         #expect(!again.isRunning && !connection.inUse && list.keptPairs.isEmpty)
 
-        // Paired again, then the box forgotten: stopped.
         list.pair(mac: mac, alias: "testbox", box: "/home/me/Onfinance")
         let third = try #require(HostSync.live[path])
         #expect(third.isRunning && connection.inUse)
@@ -181,11 +154,6 @@ struct SyncEfficiencyTests {
         #expect(!third.isRunning && !connection.inUse && list.keptPairs.isEmpty)
     }
 
-    // MARK: Measured
-
-    /// Bytes on the wire and time per round, each round its own ssh against one held connection,
-    /// over real ssh to a user sshd on loopback (scratch keys and config; ~/.ssh untouched). Run
-    /// on purpose only: `KORE_SYNC_LOOPBACK=1`.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KORE_SYNC_LOOPBACK"] != nil))
     func measuredOverLoopback() async throws {
         let dir = scratch("ksl")
@@ -213,7 +181,6 @@ struct SyncEfficiencyTests {
         sshd.standardError = FileHandle.nullDevice
         try sshd.run()
         defer { sshd.terminate() }
-        // Every byte either way passes the proxy's tees.
         let proxy = dir.appendingPathComponent("proxy"), ssh = dir.appendingPathComponent("ssh-loop")
         try Data("#!/bin/sh\ntee -a '\(dir.path)/up' | /usr/bin/nc 127.0.0.1 \(port) | tee -a '\(dir.path)/down'\n".utf8).write(to: proxy)
         try Data("""
@@ -245,7 +212,6 @@ struct SyncEfficiencyTests {
                 try Data(SyncTree(root: box).list().map { "\($0.key)\t\($0.value.size)\t\($0.value.mtime)\n" }.joined().utf8).write(to: url)
                 return url
             }
-            // The first round dials (both ways); the rest are what a sync pays per change.
             try write(mac, "seed.txt", "seed")
             await sync.whole(try list())
             let bytes0 = wire(), start = Date()
@@ -259,11 +225,6 @@ struct SyncEfficiencyTests {
         }
     }
 
-    // MARK: Rig
-
-    /// A pair whose box is a scratch folder behind a stand-in ssh that acts as a ControlMaster
-    /// would: `-M` makes its socket (a file here) and holds it while its command runs; a later
-    /// ssh with that `ControlPath` rides it (`mux`), else connects (`connect`).
     @MainActor
     final class Rig {
         let root: URL
@@ -304,7 +265,6 @@ struct SyncEfficiencyTests {
             sync = HostSync(pair: pair, connection: connection, box: SyncBox.via(ssh.path, alias: "testbox", base: nil), root: cache, defaults: defaults)!
         }
 
-        /// The box folder's list as kore-host would send it.
         func boxList() throws -> URL {
             let url = root.appendingPathComponent("box-\(UUID().uuidString).tsv")
             let lines = SyncTree(root: box).list().map { "\($0.key)\t\($0.value.size)\t\($0.value.mtime)\n" }

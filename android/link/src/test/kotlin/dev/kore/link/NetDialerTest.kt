@@ -31,11 +31,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The Mac moved to a new tailnet node (installed Tailscale uninstalled, Kore's own tailnet in its
- * place): the phone finds it among its user's Macs, its proof over the pinned identity key holds,
- * the new node key is appended, and no Join or Allow is needed. Real sessions over in-memory pipes.
- */
 class NetDialerTest {
     private class Pipe : ByteConn {
         val toClient = object : PipedOutputStream() {
@@ -47,7 +42,6 @@ class NetDialerTest {
         override fun close() { runCatching { output.close() }; runCatching { toClient.close() } }
     }
 
-    /** A Mac running Kore on a node: challenges as [id], welcomes a hello (or says [bye]). */
     private class Mac(val id: UUID, val key: SoftwareIdentity, val nodeKey: String, val bye: String? = null) {
         @Volatile var hellos = 0
 
@@ -102,7 +96,6 @@ class NetDialerTest {
         answer = { address -> macs[address]?.serve(phone.nodeKey) }
     }
 
-    /** The owner's switch: the old node lingers offline, another Kore Mac answers first and is passed by. */
     @Test fun aMacOnANewNodeIsFoundAndItsNewKeyKept() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val studio = Mac(UUID.randomUUID(), SoftwareIdentity.fresh(), "nodekey:studio")
@@ -114,19 +107,16 @@ class NetDialerTest {
         val link = withTimeout(10_000) { dialer(net, scope).dial(record, null) {} }
         assertEquals(listOf("nodekey:mac", "nodekey:kore-mac"), link.peer.record.nodeKeys)
         assertEquals(listOf("100.64.0.5", "100.64.0.9"), net.dials)
-        // The other Mac heard no hello: this phone stopped at its challenge.
         assertEquals(0, studio.hellos)
         link.close("quit")
         scope.cancel()
     }
 
-    /** A Mac that kept its name (`macbook-1` beside the old `macbook`) is tried first. */
     @Test fun itsOldNameGoesFirst() {
         val peers = listOf(peer("aaa", "100.64.0.2"), peer("macbook-1", "100.64.0.3"), peer("macbook", "100.64.0.1", "nodekey:mac", online = false))
         assertEquals(listOf("macbook-1", "aaa"), NetDialer.movedMacs(record, peers, phone).map { it.hostName })
     }
 
-    /** A box that moved to Kore's own (`mybox-kore`) or back: nodes named after it, of this user. */
     @Test fun aMovedBoxIsLookedForByItsName() {
         val box = Device(UUID.randomUUID(), "mybox", NodeKind.BOX, macKey.publicKey, listOf("nodekey:mybox"), "")
         val peers = listOf(
@@ -142,7 +132,6 @@ class NetDialerTest {
         assertEquals(emptyList<TailnetNode>(), NetDialer.movedBoxes(box.copy(name = ""), peers, phone))
     }
 
-    /** Only this phone's user's online, untagged Macs, never a node the record holds or itself. */
     @Test fun onlyThisUsersMacsAreTried() {
         val peers = listOf(
             peer("other-user", "100.64.0.2", user = 9),
@@ -159,7 +148,6 @@ class NetDialerTest {
         assertEquals(NetDialer.MOVED_TRIES, NetDialer.movedMacs(record, many, phone).size)
     }
 
-    /** The moved Mac answers as itself and says no (removed there): that's the answer, no more tries. */
     @Test fun theMovedMacsByeIsTheAnswer() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val moved = Mac(macId, macKey, "nodekey:kore-mac", bye = "revoked")
@@ -174,18 +162,12 @@ class NetDialerTest {
         scope.cancel()
     }
 
-    /**
-     * Kore 0.3.7 gave the Mac a new identity key: its welcome fails this phone's pinned proof, the
-     * handshake ends `key-changed`, and the node's row says Key changed · Pair again (never the
-     * endless "retrying"). Through the real dialer and session, on its node and on a moved one.
-     */
     @Test fun aMacWithANewKeyIsKeyChangedNotRetried() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val rekeyed = Mac(macId, SoftwareIdentity.fresh(), "nodekey:mac")
         val net = tailnet(listOf(peer("macbook", "100.64.0.1", "nodekey:mac")), mapOf("100.64.0.1" to rekeyed))
         val failure = runCatching { withTimeout(10_000) { dialer(net, scope).dial(record, null) {} } }.exceptionOrNull()
         assertEquals(NetControl.Companion.Reason.KEY_CHANGED, (failure as NetFailure).reason)
-        // The node client over the same dialer: Denied("key-changed"), and no dial after it.
         val client = NodeClient(record, scope, dialer(net, scope))
         client.start()
         val state = withTimeout(10_000) { client.state.first { it is NodeMachine.State.Denied } }
@@ -195,7 +177,6 @@ class NetDialerTest {
         scope.cancel()
     }
 
-    /** The Mac on a new node with a new key: that's its answer too, no other Mac tried after it. */
     @Test fun aMovedMacWithANewKeyIsTheAnswer() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val moved = Mac(macId, SoftwareIdentity.fresh(), "nodekey:kore-mac")
@@ -210,7 +191,6 @@ class NetDialerTest {
         scope.cancel()
     }
 
-    /** Nowhere to be found (the Mac asleep, no other Mac): offline, as before. */
     @Test fun noMacAnywhereIsOffline() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val net = tailnet(listOf(peer("macbook", "100.64.0.1", "nodekey:mac", online = false)), emptyMap())
@@ -221,7 +201,6 @@ class NetDialerTest {
     }
 }
 
-/** A box offline on its node is never looked for on other nodes (its key comes from the Mac's directory). */
 class NetDialerBoxTest {
     @Test fun aBoxIsNotLookedForElsewhere() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -239,7 +218,6 @@ class NetDialerBoxTest {
         scope.cancel()
     }
 
-    /** A Mac that moved back keeps both keys; the online one is dialed, not the first listed. */
     @Test fun anOnlineKnownNodeWinsOverAnOfflineOne() {
         val both = Device(UUID.randomUUID(), "MacBook", NodeKind.MAC, SoftwareIdentity.fresh().publicKey, listOf("nodekey:mac", "nodekey:own"), "macbook.tail.ts.net.")
         val peers = listOf(

@@ -3,9 +3,6 @@ import Foundation
 import KoreTrust
 import Testing
 
-/// Link 2.0's contract (`Tests/Fixtures/link/v2`, written by an independent generator): the
-/// binding and raise digests come out byte for byte, the fixed signatures verify, every frame
-/// encodes and decodes as shown, every bad frame is refused, and control messages round-trip.
 @Suite("link v2 fixtures")
 struct FixtureTests {
     @Test func manifestListsEveryFile() throws {
@@ -42,7 +39,6 @@ struct FixtureTests {
             #expect(identity.publicKey.base64EncodedString() == keys["publicKey"])
             let record = TestKit.record(id: UUID(uuidString: keys["device"]!)!, kind: .mac, abilities: .run, key: identity)
             #expect(IdentityProof.verify(Data(base64Encoded: v[sig]!)!, binding: b, side: side, record: record) != nil)
-            // And this side's own signature verifies the way Kotlin will check it.
             let own = try IdentityProof.sign(b, with: identity)
             #expect(IdentityProof.verify(own, over: b.digest, key: identity.publicKey))
         }
@@ -57,7 +53,6 @@ struct FixtureTests {
         #expect(digest.hex == fixture["digest"] as? String)
         let key = fixture["raiseKey"] as! [String: String]
         #expect(try SoftwareIdentity(raw: Data(hex: key["privateKey"]!)).publicKey.base64EncodedString() == key["publicKey"])
-        // The node's check, with the fixture's nonce as the one it handed out.
         let check = RaiseCheck(random: { _ in nonce })
         #expect(check.challenge() == nonce)
         let outcome = check.verify(
@@ -131,8 +126,6 @@ struct FixtureTests {
         }
     }
 
-    /// 0.3.12's merge (`rev`, `removed`) beside 0.3.11's: both decode and encode back byte for
-    /// byte, and a 0.3.11 box's reading of the new one is the old one (it ignores what it lacks).
     @Test func devicesMergesOfBothVersionsRoundTrip() throws {
         let messages = try TestKit.fixture("devices.json")["messages"] as! [[String: String]]
         var sets: [String: DevicesWire.Set] = [:]

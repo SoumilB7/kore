@@ -6,9 +6,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// The Always rules agents keep, at a chat on this Mac (Edge Cases FC1-3, 0.3.14): recorded with
-/// who, at what tier and when; Codex's kept by Kore, its later cards allowed only after the checks;
-/// listed in Arsenal's popup with Revoke; Claude's hook told the folder.
 @MainActor
 @Suite("Arsenal: agents' Always rules at a chat", .serialized)
 struct AgentRulesChatTests {
@@ -42,8 +39,6 @@ struct AgentRulesChatTests {
         for _ in 0..<400 where !check() { await Task.yield() }
     }
 
-    /// Claude: the CLI keeps the rule (Always allow as the person's); Kore's record beside its
-    /// settings says who, at what tier, when; the folder is noted so a lower tier finds it.
     @Test func aClaudeAlwaysIsRecorded() async throws {
         let place = try Place()
         let backend = Backend()
@@ -57,14 +52,10 @@ struct AgentRulesChatTests {
         let kept = try #require(AgentRules.claude(folder: place.folder.path).first)
         #expect(kept.rule == "make test" && kept.byChat == caller.arsenalKey && kept.tier == "drive" && kept.by.contains("(\(caller.shortID))"))
         #expect(kept.existed == false && kept.at > 0)
-        // Its agent lowered: the rule lapses (the folder was noted in Kore's state).
         AgentRules.lapse(byChat: caller.arsenalKey, tier: "own", home: target.services.agentRulesHome)
         #expect(AgentRules.claude(folder: place.folder.path).first?.lapsed == true)
     }
 
-    /// Codex: Kore answers the card once and keeps the rule for that chat; its later card for the
-    /// line is allowed by Kore, saying by which rule. Run from the home folder (critical there),
-    /// or after the agent's tier dropped, the card stays with why.
     @Test func aCodexAlwaysIsKoresAndEachLaterCardIsChecked() async throws {
         let place = try Place()
         let backend = Backend()
@@ -82,17 +73,14 @@ struct AgentRulesChatTests {
         await until { backend.answered.count == 2 }
         #expect(backend.answered.last == "c2 allow" && target.approvals.pending.isEmpty)
         #expect(target.transcript.entries.contains { $0.text.hasPrefix("Allowed by the Always rule \u{201C}") })
-        // Another line: the card, as ever.
         backend.sink.yield(.approvalRequested(Self.card("c3", "rm -rf dist", codex: true, cwd: place.folder.path)))
         await until { target.approvals.pending.count == 1 }
         #expect(target.approvals.pending.map(\.id) == ["c3"] && backend.answered.count == 2)
-        // The same line from the home folder: a removal at its top.
         let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
         backend.sink.yield(.approvalRequested(Self.card("c4", "rm -rf build", codex: true, cwd: home)))
         await until { target.approvals.pending.count == 2 }
         #expect(target.approvals.pending.map(\.id) == ["c3", "c4"] && backend.answered.count == 2)
         #expect(target.transcript.entries.contains { $0.text.contains("removes or overwrites") })
-        // The agent's tier dropped: asked again.
         AgentRules.lapse(byChat: caller.arsenalKey, tier: "watch", home: target.services.agentRulesHome)
         backend.sink.yield(.approvalRequested(Self.card("c5", "rm -rf build", codex: true, cwd: place.folder.path)))
         await until { target.approvals.pending.count == 3 }
@@ -100,8 +88,6 @@ struct AgentRulesChatTests {
         #expect(target.transcript.entries.contains { $0.text.contains("no longer has") })
     }
 
-    /// Arsenal's popup lists the chat's agents' rules with who and Revoke; Revoke takes it back
-    /// and the settings lose the entry the Always put there.
     @Test func thePopupListsThemAndRevokes() async throws {
         let place = try Place()
         let backend = Backend()
@@ -110,7 +96,6 @@ struct AgentRulesChatTests {
         let caller = Chat(provider: .claude, folder: place.folder)
         target.approvals.apply(.approvalRequested(Self.card("a1", "make test", codex: false)))
         _ = target.arsenalAnswer("a1", [], deny: false, always: true, by: caller, tier: .own)
-        // What the CLI writes for the Always.
         try KoreAlwaysRule.keep("make test", project: place.folder.path)
         try KoreAlwaysRule.keep("ls", project: place.folder.path)
 
@@ -125,7 +110,6 @@ struct AgentRulesChatTests {
         #expect(KoreAlwaysRule.bashRules(in: place.folder.appendingPathComponent(".claude/settings.local.json").path) == ["ls"])
     }
 
-    /// Claude's hook carries the folder whose agents' rules it checks; a folder with none adds nothing.
     @Test func theHookLineCarriesTheFolder() {
         let kept = ClaudeBackend.askHook
         defer { ClaudeBackend.askHook = kept }

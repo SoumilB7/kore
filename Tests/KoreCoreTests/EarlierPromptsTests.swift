@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// A compacted chat's earlier prompts, read for its message rail each time it shows: read from
-/// the file once while nothing is written to it.
 @Suite("Earlier prompts")
 struct EarlierPromptsTests {
     private func line(_ entry: [String: Any]) throws -> String {
@@ -27,11 +25,9 @@ struct EarlierPromptsTests {
         let reader = ClaudeTranscript(file: url)
         let first = reader.prompts(before: "u3").map(\.text)
         #expect(first.contains("alpha") && first.contains("bravo"))
-        // The same bytes' length, other words: what was read stands, nothing was read again.
         let changed = try String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "alpha", with: "ALPHA")
         try Data(changed.utf8).write(to: url)
         #expect(reader.prompts(before: "u3").map(\.text) == first)
-        // Written to since: read again.
         let handle = try FileHandle(forWritingTo: url)
         try handle.seekToEnd()
         try handle.write(contentsOf: Data(try line(answer("a3", "u3")).utf8))

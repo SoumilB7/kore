@@ -1,16 +1,10 @@
 import Foundation
 
-/// The carried history into a new Codex thread: `thread/start`, its name, then the history as
-/// Responses items (`thread/inject_items`), which Codex writes to the rollout at once and the
-/// model sees from the next turn. No turn runs until the user sends one. Only plain messages
-/// are written: a reasoning or compaction item would need encrypted content, and a forged one
-/// fails the thread's next turn.
+// Codex reasoning/compaction items need encrypted content; a forged one fails the thread's next turn.
 public struct CodexHandoffWriter: HandoffWriter {
     public let id = "codex"
     public let product = "Codex"
     public let company = "OpenAI"
-    /// Measured: an imported thread's first gpt-6-luna turn read 81,174 tokens over a 57,621
-    /// estimate (2026-10-24).
     public let overhead = 23_000
     public let instructionFiles = ["AGENTS.md"]
 
@@ -27,8 +21,6 @@ public struct CodexHandoffWriter: HandoffWriter {
         return HandoffWritten(session: try await Self.open(plan, options: options, title: target.title))
     }
 
-    /// One developer note, the source's summary as a user message, then per turn the user's
-    /// message and one assistant message per step, then the reply.
     public static func items(_ plan: HandoffPlan, folder: URL? = nil) -> [JSONValue] {
         var items: [JSONValue] = [message("developer", [text(HandoffRender.note(plan, folder: folder), output: false)])]
         if let summary = plan.summary {
@@ -46,8 +38,7 @@ public struct CodexHandoffWriter: HandoffWriter {
         return items
     }
 
-    /// Makes the thread on an app-server of its own, closed after, so the chat that continues
-    /// it can resume it (a thread has one writer at a time). Returns its id.
+    // A Codex thread has one writer at a time: close this app-server before a chat resumes the thread.
     static func open(_ plan: HandoffPlan, options: CodexSession.Options, title: String) async throws -> String {
         let session = try await CodexSession.start(options)
         do {

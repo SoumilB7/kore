@@ -3,10 +3,7 @@ import Testing
 
 @testable import KoreCore
 
-/// kore-host on a box died with SIGILL at a CLI's end (2026-11-11): each pipe's read end was
-/// closed from its own readability handler, and on Linux `FileHandle.close()` waits on the queue
-/// that handler runs on, which libdispatch traps. Here: CLIs that end, a few at once, and a read
-/// end closed from its handler at EOF; the process lives on and the descriptors still close.
+// On Linux, FileHandle.close() from its own readabilityHandler waits on that queue; libdispatch traps (SIGILL).
 @Suite("cli end")
 struct CLIEndTests {
     private func openDescriptors() -> Int {
@@ -34,8 +31,6 @@ struct CLIEndTests {
             return all
         }
         #expect(processes.count == 8)
-        // Each one's two read ends close at EOF, off their handlers' queue; counted per process,
-        // so files other suites open meanwhile can't move the number.
         var waited = 0
         while processes.contains(where: { $0.readEndsClosed < 2 }), waited < 3000 {
             try await Task.sleep(for: .milliseconds(50))
@@ -56,7 +51,6 @@ struct CLIEndTests {
         try pipe.fileHandleForWriting.write(contentsOf: Data("x\n".utf8))
         try pipe.fileHandleForWriting.close()
         for await _ in ended {}
-        // The close lands once the handler has returned, off its queue.
         try await Task.sleep(for: .milliseconds(100))
     }
 }

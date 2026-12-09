@@ -1,8 +1,6 @@
 import Foundation
 
-/// Work a backend does one at a time, in the order it was asked: each waits for the one before
-/// it to end (done or failed). A rollback's cut point and the history it adopts are one step: two
-/// interleaved at their awaits would leave the CLI cut at one message and the history at another.
+// Rollback cut and history adoption must not interleave, or the CLI and history disagree on the cut point.
 @MainActor
 final class OneAtATime {
     private var last: Task<Void, Never>?

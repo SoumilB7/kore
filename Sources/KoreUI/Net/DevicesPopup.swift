@@ -3,14 +3,8 @@ import HostClient
 import LinkProtocol
 import SwiftUI
 
-/// The title row's network icon (frame A1), in the slot left of the clock. Quiet (secondary, no
-/// dot) while every device is connected; at most one dot (pending → Tailscale off → offline);
-/// dimmed while KoreNet is off, Tailscale is off, or this Mac isn't on a tailnet yet. Hover is the
-/// one line behind the dot; a click opens or closes the window's Devices pane (`DevicesSidebar`),
-/// or Devices under it where there's no pane (the Welcome).
 struct NetworkButton: View {
     let size: CGFloat
-    /// The window's Devices pane: open (the icon stays lit) and its toggle. Nil: the popup.
     var pane: (open: Bool, toggle: @MainActor () -> Void)?
     @StateObject private var hovered = Local(false)
     @StateObject private var anchor = Held<NSView?>(nil)
@@ -51,8 +45,6 @@ struct NetworkButton: View {
     }
 }
 
-/// Storylines: each window's title icon line as that window last drew it, so a storyline checks
-/// every window's icon, not the one model behind them.
 @MainActor package enum NetIconStory {
     private static var drawn: [ObjectIdentifier: String] = [:]
 
@@ -74,26 +66,14 @@ extension NetIconLook.Dot {
     }
 }
 
-/// Devices (devices-agents-2026-11-24, option B): this Mac, then each box and phone with its
-/// glyph, name and, under it, one detail; a green dot only on a box reachable now. The devices
-/// waiting at a box; at most one line with at most one action. Under a rule, two settings of one
-/// kind: "Kore's tailnet" (who's signed in, its switch KoreNet's) and "Update boxes
-/// automatically"; last, the SSH route's quiet hint. "+" adds a box or a phone; ⋯ (in the dot's
-/// place on hover) renames, takes offline or brings online, joins an SSH box to KoreNet, and
-/// removes. A folder window shows the same list as its pane (`DevicesSidebar`); the Welcome, and
-/// Kore ▸ Devices… with no folder window, the popup.
 struct DevicesPopup: View {
-    /// As a window's trailing pane (`DevicesSidebar`) rather than a popup.
     var pane = false
-    /// The KoreNet bus hold's key while it shows.
     var holdKey = "devices"
     @StateObject private var hoveredRow = Local<String?>(nil)
     @StateObject private var renaming = Local<String?>(nil)
     @StateObject private var draft = Local("")
     @StateObject private var menuFor = Local<String?>(nil)
     @StateObject private var anchors = Held<[String: NSView]>([:])
-    /// "Add a box", one step at a time: its choices, the alias field, New box…, or the box just
-    /// added (its set-up line). Nil: just the row.
     @StateObject private var addingBox = Local<AddBoxStep?>(nil)
     @FocusState private var renameFocused: Bool
 
@@ -124,8 +104,6 @@ struct DevicesPopup: View {
         .storyID(pane ? StoryID.Net.panel : StoryID.Net.popup)
     }
 
-    /// The popup: as tall as its rows; taller than the room under the icon, they scroll. The pane
-    /// fills its column on the window's ground, its rows scrolling under the header.
     @ViewBuilder
     private func devicesFrame(_ picture: DevicesPicture, now: Date) -> some View {
         if pane {
@@ -162,21 +140,16 @@ struct DevicesPopup: View {
         }
     }
 
-    // MARK: Header
-
     private func header(_ picture: DevicesPicture, now: Date) -> some View {
         let adding = picture.addOpen(at: now)
         return HStack(spacing: Space.md) {
             Text(adding ? "Adding devices" : "Devices").font(Theme.Net.line).fontWeight(.medium).foregroundStyle(Theme.text)
             if adding, let until = picture.addUntil { Countdown(until: until) }
             Spacer(minLength: Space.md)
-            // While adding, the header is the window's (mockup C): its countdown and ×. Else the + only.
             if adding {
                 NetHeaderButton(glyph: .close, lit: true, help: "Stop adding") { devices.closeAddWindow() }
                     .storyID(StoryID.Net.closeAdd, press: { devices.closeAddWindow() })
             } else {
-                // The one add (devices-plus.html): a box or a phone. Lit while its popup or the
-                // box choices are open; with the choices open it closes them.
                 NetHeaderButton(glyph: .plus, lit: OptionsMenu.shared.openSource == Self.addMenu || addingBox.value != nil, help: "Add device") {
                     plusPressed(picture)
                 }
@@ -190,11 +163,6 @@ struct DevicesPopup: View {
         .frame(minHeight: pane ? Layout.Explorer.header : Size.Net.header)
     }
 
-    // MARK: Rows
-
-    // MARK: Settings
-
-    /// The foot, under a rule: two settings of the same kind, then the SSH route's hint.
     private func settings(_ picture: DevicesPicture) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             NetRule()
@@ -202,7 +170,6 @@ struct DevicesPopup: View {
             if picture.devices.contains(where: { $0.kind == .box }) { updatesRow }
             ForEach(picture.devices.filter { DevicesWords.sshNotNeeded($0) != nil }) { row in
                 let hint = DevicesWords.sshNotNeeded(row) ?? ""
-                // Two lines at most where the pane is narrow, never cut in the middle.
                 NetLine { Text(hint).lineLimit(2).fixedSize(horizontal: false, vertical: true) }
                     .tip(hint)
                     .storyID(StoryID.Net.sshHint(row.id))
@@ -210,7 +177,6 @@ struct DevicesPopup: View {
         }
     }
 
-    /// "Kore's tailnet": who's signed in (or its one action), and KoreNet's switch.
     private func tailnetRow(_ picture: DevicesPicture) -> some View {
         let setting = DevicesWords.tailnetSetting(picture)
         return NetSettingRow(
@@ -238,15 +204,12 @@ struct DevicesPopup: View {
         }
     }
 
-    /// "Update boxes automatically", while there are boxes.
     private var updatesRow: some View {
         @Bindable var updates = BoxUpdates.shared
         return NetSettingRow(title: "Update boxes automatically", on: $updates.keep, story: StoryID.Net.keepBoxes, press: { updates.keep.toggle() }) {
             EmptyView()
         }
     }
-
-    // MARK: Rows
 
     private func macRow(_ picture: DevicesPicture) -> some View {
         NetRowFrame(lit: false) {
@@ -259,7 +222,6 @@ struct DevicesPopup: View {
     }
 
     private func deviceRow(_ row: DeviceRow, now: Date) -> some View {
-        // Dimmed when it can't be reached; one that only needs an update is still there.
         let dimmed = row.paused || row.needsTailscale || row.status != .connected && row.status != .unknown && row.status != .needsUpdate
         let lit = hoveredRow.value == row.id || menuFor.value == row.id
         let detail = DevicesWords.detail(row, now: now)
@@ -299,9 +261,7 @@ struct DevicesPopup: View {
         .background(BoxAnchor { [anchors] view in anchors.value["row:" + row.id] = view })
         .storyID(StoryID.Net.row(row.id))
         .background {
-            // ⋯ shows on hover only: storylines open its menu without one.
             Color.clear.storyAction(StoryID.Net.more(row.id)) { openMenu(row) }
-            // ⋯'s items, for storylines (a Kore menu's rows are found by index otherwise).
             Color.clear.storyAction(StoryID.Net.row(row.id).part(.field)) { startRename(row) }
             Color.clear.storyAction(StoryID.Net.row(row.id).part(.stop)) { devices.setPaused(row, true) }
             Color.clear.storyAction(StoryID.Net.row(row.id).part(.reload)) { devices.setPaused(row, false) }
@@ -311,34 +271,27 @@ struct DevicesPopup: View {
         }
     }
 
-    /// One meaning: green, a box reachable now. A phone or a Mac has none; what else a row is,
-    /// its detail says.
     private func rowDot(_ row: DeviceRow) -> NetDot.Fill? {
         guard row.kind == .box, !row.paused, !row.needsTailscale, row.status == .connected || row.status == .needsUpdate else { return nil }
         return .connected
     }
 
     private func openMenu(_ row: DeviceRow) {
-        // Under ⋯, or (opened without the pointer) at the row's trailing end.
         let more = anchors.value[row.id].flatMap { $0.window == nil ? nil : $0 }
         guard let view = more ?? anchors.value["row:" + row.id], let window = view.window else { return }
         let x = more == nil ? view.bounds.maxX - Size.Net.more : view.bounds.minX
         let point = view.convert(CGPoint(x: x, y: view.isFlipped ? view.bounds.maxY : view.bounds.minY), to: nil)
-        // Another of the owner's Macs: Remove only (it pairs again from its Add device window).
         var items = row.kind == .mac ? [] : [OptionItem("Rename") { startRename(row) }]
         if row.kind != .mac {
             items.append(row.paused ? OptionItem("Bring online") { devices.setPaused(row, false) } : OptionItem("Take offline") { devices.setPaused(row, true) })
         }
-        // A linked phone's own log, to debug it without a cable.
         if row.kind == .phone, row.status == .connected { items.append(OptionItem("Get logs") { devices.fetchLogs(row) }) }
         if row.canJoin { items.append(OptionItem(row.upgradeNote == nil ? "Join KoreNet" : "Try again") { join(row) }) }
-        // Kore's tailnet there signed out: its page opens here (the box's own, for this account).
         if let page = row.ownPage, let url = URL(string: page) {
             items.append(OptionItem("Sign in ↗") { devices.openURL(url) })
         } else if let own = row.own, !own.signedIn, row.koreTailnet, row.upgradeFix != .relogin {
             items.append(OptionItem("Sign in ↗") { devices.relogin(row) })
         }
-        // A stopped upgrade's one action (its line is the row's detail).
         switch row.upgradeFix {
         case .copy(let line)?:
             items.append(OptionItem(line == BoxNetJoin.sudoLine ? "Copy sudo line" : "Copy line") {
@@ -357,14 +310,12 @@ struct DevicesPopup: View {
         default:
             break
         }
-        // Who lays out the box's windows (S6): flipped here, per box.
         if row.kind == .box, let connection = HostConnection.existing(row.id), connection.isOnline, connection.caps.contains(LayoutExport.authorityCap) {
             items.append(
                 BoxLayouts.of(connection).active
                     ? OptionItem("Back to Mac layout") { Task { await BoxLayouts.back(connection, in: window) } }
                     : OptionItem("Lay out windows on \(row.name)") { Task { await BoxLayouts.flip(connection, in: window) } })
         }
-        // The SSH route it was set up by, while the tailnet carries it: only when asked.
         if devices.canForgetSSH(row), let ssh = row.ssh {
             items.append(OptionItem("Forget this SSH route", children: [OptionItem("Forget \(NodeDirectory.sshRoute(ssh))") { devices.forgetSSH(row) }]))
         }
@@ -391,8 +342,6 @@ struct DevicesPopup: View {
         NetJoinSheet.show(row.id, under: anchor, in: window)
     }
 
-    // MARK: Lines
-
     @ViewBuilder private func lines(_ picture: DevicesPicture, now: Date) -> some View {
         let signatures = picture.net == .running ? devices.signatures : []
         if !picture.pending.isEmpty || !signatures.isEmpty {
@@ -403,7 +352,6 @@ struct DevicesPopup: View {
             ForEach(picture.pending) { row in pendingRow(row, now: now) }
             ForEach(signatures) { row in signatureRow(row) }
         }
-        // Kore's own helper ended again and again (it's still started again on its own).
         if picture.helperStops {
             NetRule()
             NetLine {
@@ -414,7 +362,6 @@ struct DevicesPopup: View {
             }
             .storyID(StoryID.Net.line)
         }
-        // Off, starting and Kore's tailnet's sign-in are the "Kore's tailnet" row's (`settings`).
         switch picture.net {
         case .off, .starting, .notJoined:
             EmptyView()
@@ -452,13 +399,10 @@ struct DevicesPopup: View {
     @ViewBuilder private func runningLines(_ picture: DevicesPicture, now: Date) -> some View {
         if let note = devices.logsNote { NetLine { Text(note) } }
         if let note = devices.claimNote { NetLine { Text(note) } }
-        // A Mac's key changed at a box, or this Mac's enclave failed: one plain line each.
         ForEach(picture.keyLines, id: \.self) { line in NetLine { Text(line) } }
-        // A removal a box hasn't heard yet: said until it has (Devices never claims more).
         ForEach(picture.untold, id: \.self) { line in
             NetLine { Text(line) }.tip("Removed on this Mac. The box drops it the next time it hears from this Mac.")
         }
-        // Removed on a box itself, still held here (S5): the box keeps it out until it's allowed again.
         ForEach(picture.keptOut, id: \.self) { kept in
             NetLine {
                 Text(kept.note.map { kept.line + " · " + $0 } ?? kept.line).lineLimit(2)
@@ -471,7 +415,6 @@ struct DevicesPopup: View {
         if picture.addOpen(at: now) {
             NetRule()
             if let joined = picture.joined {
-                // Let in and up: said once, and the window closes itself in a moment (Done: now).
                 NetLine {
                     Text(DevicesWords.joined(joined)).lineLimit(1).truncationMode(.middle)
                     Text("·")
@@ -502,19 +445,12 @@ struct DevicesPopup: View {
             }
             .storyID(StoryID.Net.line)
         } else if picture.devices.isEmpty && picture.pending.isEmpty {
-            // The header + is the one add (devices-plus.html): no add here.
             NetLine { Text("No other devices yet") }.storyID(StoryID.Net.line)
         }
     }
 
-    // MARK: Add a box
-
-    /// The header +'s menu: its anchor's key and its menu's source (the + lit while it shows).
     private static let addMenu = "devices-add"
 
-    /// The +: with the box choices open, it closes them; else its two rows, right-aligned under
-    /// it: Add a box (whatever KoreNet's state: an SSH box needs none of it) and Add a phone (the
-    /// Add device window, KoreNet turned on first when it's off: `Devices.addPhone`).
     private func plusPressed(_ picture: DevicesPicture) {
         if addingBox.value != nil { return addingBox.value = nil }
         guard let view = anchors.value[Self.addMenu], let window = view.window else { return }
@@ -527,8 +463,6 @@ struct DevicesPopup: View {
         OptionsMenu.shared.show(items, at: point, in: window, source: Self.addMenu, width: width)
     }
 
-    /// "Add a box"'s steps, at the bottom of the list (the + opens them): its choices
-    /// (`BoxAddChoicesList`, the Welcome "+"'s too), the alias field, New box…, the box's line.
     @ViewBuilder private func addBox(_ picture: DevicesPicture) -> some View {
         switch addingBox.value {
         case nil:
@@ -547,7 +481,6 @@ struct DevicesPopup: View {
         case .newBox:
             NewBoxBody(ready: boxReady) { addingBox.value = nil }
         case .added(let alias):
-            // The box's own line while it's asked about and set up: Set up, each step, Ready.
             if let note = devices.adder.note(alias) {
                 BoxNoteLine(note: note, alias: alias, opened: { NetPopupHost.shared.close() }, act: { await Devices.shared.adder.act($0, on: $1) }, story: StoryID.Net.boxLineAction)
                     .padding(.horizontal, Space.xl)
@@ -558,8 +491,6 @@ struct DevicesPopup: View {
         }
     }
 
-    /// Use SSH…'s alias: listed now (its row above, its Welcome chip), asked once; its line
-    /// shows here in the field's place.
     private func addAlias(_ typed: String) {
         guard let alias = BoxList.alias(typed) else { return }
         addingBox.value = .added(alias)
@@ -567,7 +498,6 @@ struct DevicesPopup: View {
         devices.changed()
     }
 
-    /// A box claimed (a tailnet box, or New box…'s): listed like any other.
     private func boxReady(_ key: String) {
         devices.adder.addBox(key)
         devices.changed()
@@ -592,7 +522,6 @@ struct DevicesPopup: View {
         .storyID(StoryID.Net.pending(row.id), press: { devices.ask(row) })
     }
 
-    /// A node Tailnet Lock keeps out: "needs a signature", and Sign when this Mac may sign it.
     private func signatureRow(_ row: SignatureRow) -> some View {
         let signing = devices.signing.contains(row.nodeKey)
         let failed = devices.signFailed.contains(row.nodeKey)
@@ -612,9 +541,6 @@ struct DevicesPopup: View {
         .storyID(StoryID.Net.pending(row.nodeKey))
     }
 
-    // MARK: Showing
-
-    /// Opens Devices under `anchor` (the icon), or closes it when it's open there.
     static func toggle(under anchor: NSView?) {
         if NetPopupHost.shared.isShowing("devices") {
             NetPopupHost.shared.close()
@@ -624,7 +550,6 @@ struct DevicesPopup: View {
         show(in: window, under: anchor)
     }
 
-    /// Kore ▸ Devices…: under the front window's icon, else at its top right.
     static func showFromMenu() {
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
         if NetPopupHost.shared.isShowing("devices") { return }
@@ -636,9 +561,6 @@ struct DevicesPopup: View {
         NetPopupHost.shared.show("devices", DevicesPopup(), in: window, under: anchor, edge: edge(of: anchor, in: window)) { Devices.shared.closedPopup() }
     }
 
-    /// Which of the icon's edges the popup lines up with: its leading one where the icon sits in
-    /// the window's left half (the Welcome's, after the traffic lights), else its trailing one (a
-    /// folder window's, by the clock), so the popup opens into the window.
     static func edge(of anchor: NSView?, in window: NSWindow) -> NetPopupHost.Edge {
         guard let anchor, anchor.window === window, let content = window.contentView else { return .trailing }
         return content.convert(anchor.bounds, from: anchor).midX < content.bounds.midX ? .leading : .trailing
@@ -646,12 +568,10 @@ struct DevicesPopup: View {
 
     static func openIn(_ window: NSWindow?) -> Bool {
         _ = Devices.shared.popupOpen
-        // Lit in the window it shows in only (the Welcome and a folder window each have an icon).
         return window != nil && NetPopupHost.shared.isShowing("devices") && NetPopupHost.shared.window === window
     }
 }
 
-/// A row's name, and its one detail under it.
 private struct NetNameAndDetail: View {
     let name: String
     let detail: String?
@@ -666,7 +586,6 @@ private struct NetNameAndDetail: View {
     }
 }
 
-/// A setting at the foot: its name, what it is now under it, and its switch.
 private struct NetSettingRow<Detail: View>: View {
     let title: String
     @Binding var on: Bool
@@ -695,7 +614,6 @@ private struct NetSettingRow<Detail: View>: View {
     }
 }
 
-/// The popup's row: glyph, name over its detail, then its dot or ⋯.
 private struct NetRowFrame<Content: View>: View {
     let lit: Bool
     @ViewBuilder let content: Content
@@ -710,7 +628,6 @@ private struct NetRowFrame<Content: View>: View {
     }
 }
 
-/// One tertiary line ("status · action").
 private struct NetLine<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -725,7 +642,6 @@ private struct NetLine<Content: View>: View {
     }
 }
 
-/// An accent action row ("Get the phone app ↗", "Sign in to Kore's tailnet ↗").
 private struct NetAction: View {
     let title: String
     let glyph: NetGlyph.Kind
@@ -753,7 +669,6 @@ private struct NetRule: View {
     var body: some View { Rectangle().fill(Theme.border).frame(height: Stroke.hairline).padding(.vertical, Space.xs + 1) }
 }
 
-/// The header's "+" and ×: 24pt, lit while it stands for something under way.
 private struct NetHeaderButton: View {
     let glyph: NetGlyph.Kind
     let lit: Bool
@@ -776,7 +691,6 @@ private struct NetHeaderButton: View {
     }
 }
 
-/// A row's ⋯, in the dot's place on hover.
 private struct NetMoreButton: View {
     let lit: Bool
     let name: String
@@ -796,7 +710,6 @@ private struct NetMoreButton: View {
     }
 }
 
-/// The Add device window's countdown, "9:42": the one clock, drawn only while it shows.
 struct Countdown: View {
     let until: Date
 
@@ -814,11 +727,8 @@ struct Countdown: View {
     }
 }
 
-/// Where the Devices popup hangs (storylines).
 @MainActor
 package enum DevicesPopupPlace {
-    /// Storylines: the popup shows in `window`, hanging under that window's icon (below it, one of
-    /// its edges lined up with the icon's).
     package static func showsUnderIcon(in window: NSWindow) -> Bool {
         guard NetPopupHost.shared.isShowing("devices"), NetPopupHost.shared.window === window, let popup = NetPopupHost.shared.frame,
               let icon = NetAnchors.icon(in: window), let content = window.contentView
@@ -831,6 +741,5 @@ package enum DevicesPopupPlace {
 }
 
 extension View {
-    /// An inline text action's hit area: the line's height, with nothing drawn bigger.
     func netHit() -> some View { frame(minHeight: Size.Net.line).contentShape(Rectangle()) }
 }

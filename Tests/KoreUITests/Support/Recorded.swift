@@ -3,7 +3,6 @@ import Foundation
 @testable import KoreUI
 @testable import src
 
-/// The recorded runs as `ChatEvent` streams, each through its own CLI's translator.
 @MainActor
 enum Recorded {
     nonisolated static let claude = ["claude-tool", "claude-stop", "claude-plan", "claude-compact", "claude-queued-inturn", "claude-queued-nextturn"]
@@ -13,13 +12,11 @@ enum Recorded {
         name.hasPrefix("codex") ? try Drive.codex(name) : try Drive.claude(name)
     }
 
-    /// Every run one after another, as one long chat (their ids don't overlap).
     static func all() throws -> [ChatEvent] {
         try (claude + codex).flatMap(events)
     }
 }
 
-/// A small seeded generator (SplitMix64), so a failing random run can be run again.
 struct Seeded: RandomNumberGenerator {
     private var state: UInt64
     init(_ seed: UInt64) { state = seed }

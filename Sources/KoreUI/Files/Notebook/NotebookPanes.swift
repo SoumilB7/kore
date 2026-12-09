@@ -2,15 +2,11 @@ import AppKit
 import SwiftUI
 import src
 
-/// The Outline (design §4g): the Markdown headings down the right, the one being read lit; a
-/// click scrolls there.
 struct NotebookOutline: View {
     let editor: NotebookEditor
-    /// The reader's place: which cell is at the top.
     @ObservedObject var place: NotebookPlace
     let close: @MainActor () -> Void
 
-    /// The heading the reader is under: the last one at or above the cell at the top.
     private var reading: String? {
         let headed = Set(editor.headings.map(\.cell))
         guard let top = place.top, let at = editor.index(top) else { return editor.headings.first?.cell }
@@ -74,8 +70,6 @@ private struct NotebookOutlineRow: View {
     }
 }
 
-/// VS Code's Jupyter Variables panel along the bottom (design §4g): name, type, size and value,
-/// read from the kernel after each run. A DataFrame row offers "Open in the grid" on hover.
 struct NotebookVariables: View {
     let editor: NotebookEditor
     let open: (URL) -> Void
@@ -143,7 +137,6 @@ private struct NotebookVariableRow: View {
         .storyID(StoryID.Notebook.variable(variable.name))
     }
 
-    /// The DataFrame in Kore's CSV grid (Kore's Data Viewer).
     private func grid() {
         guard let kernel = editor.runner.kernel else { return }
         let name = variable.name
@@ -158,7 +151,6 @@ private struct NotebookVariableRow: View {
     }
 }
 
-/// One cell of the Variables table: its column's width, so the row's rule and hover run across.
 private struct NotebookVariableCell: View {
     let text: String
     let font: Font
@@ -197,10 +189,6 @@ struct NotebookPaneHeader: View {
     }
 }
 
-// MARK: - Find
-
-/// ⌘F (design §4f): the editor's find bar at the notebook's top right, with case, word and regex
-/// toggles, where to look, "2 of 7", previous and next.
 struct NotebookFindBar: View {
     let find: NotebookFind
     let done: @MainActor () -> Void

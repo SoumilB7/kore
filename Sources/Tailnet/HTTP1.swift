@@ -1,8 +1,6 @@
 import Foundation
 
-/// Just enough HTTP/1.1 for Tailscale's LocalAPI over a socket descriptor: one GET per connection
-/// (`Connection: close`), bodies by length, chunks or close, and a streamed body read line by
-/// line (the IPN bus). No URLSession: it isn't there on static musl.
+// URLSession isn't available on static musl builds.
 struct HTTP1 {
     static let maxHead = 64 << 10
     static let maxBody = 16 << 20
@@ -15,7 +13,6 @@ struct HTTP1 {
         return Data(text.utf8) + (body ?? Data())
     }
 
-    /// Basic auth with an empty user and the `sameuserproof` token.
     static func basic(token: String) -> String { "Basic " + Data(":\(token)".utf8).base64EncodedString() }
 
     struct Head: Equatable {
@@ -23,7 +20,6 @@ struct HTTP1 {
         var headers: [String: String]
     }
 
-    /// Reads one response from a connected descriptor.
     struct Reader {
         private let fd: Int32
         private var buffer: [UInt8] = []
@@ -40,7 +36,6 @@ struct HTTP1 {
 
         private var available: Int { buffer.count - position }
 
-        /// More bytes from the socket; false at its end.
         private mutating func fill() throws -> Bool {
             if position > 0 && position == buffer.count {
                 buffer.removeAll(keepingCapacity: true)
@@ -55,10 +50,7 @@ struct HTTP1 {
             return true
         }
 
-        /// The bytes up to a CRLF (not included), at most `limit`.
         private mutating func crlfLine(limit: Int) throws -> [UInt8] {
-            // How far past `position` is already searched. Relative, because `fill()` may move the
-            // unread bytes to the front of the buffer (an absolute index would point past its end).
             var scanned = 0
             while true {
                 let start = position + scanned
@@ -99,7 +91,6 @@ struct HTTP1 {
             return Head(status: code, headers: headers)
         }
 
-        /// The next body bytes; nil at the body's end.
         mutating func next() throws -> [UInt8]? {
             guard !finished else { return nil }
             switch mode {
@@ -154,7 +145,6 @@ struct HTTP1 {
             return out
         }
 
-        /// The body's next line (without its newline); nil at the body's end.
         mutating func line(limit: Int = HTTP1.maxBody) throws -> [UInt8]? {
             while true {
                 if let i = lineBuffer.firstIndex(of: 0x0A) {

@@ -5,7 +5,6 @@ import KoreUI
 import src
 import KoreModel
 
-/// The user's group "Mine" of two tabs: what no agent moves, regroups or closes.
 @MainActor
 func usersGroup(_ story: StoryContext) throws -> UUID {
     guard let w = story.app.workspace else { throw StoryFailure.other("no window") }
@@ -17,7 +16,6 @@ func usersGroup(_ story: StoryContext) throws -> UUID {
     return group
 }
 
-/// a's chat at a socket of this run's, Arsenal at Workspace, in a mode that opens chats of its CLI.
 @MainActor
 private func arsenalCast(_ story: StoryContext, directory: URL, codex: Bool) throws {
     let cast = AgentCast.of(story)
@@ -31,25 +29,19 @@ private func arsenalCast(_ story: StoryContext, directory: URL, codex: Bool) thr
     Arsenal.shared.choose(.drive, a)
 }
 
-/// A chat's short id, as an agent reads it.
 @MainActor
 private func short(_ chat: Chat) -> String { chat.shortID }
 
-/// The chat in the window with that short id.
 @MainActor
 private func chat(_ story: StoryContext, _ id: String) -> Chat? {
     story.app.workspace?.tabs.compactMap(\.chat).first { short($0) == id }
 }
 
-/// Kore's reports a has had: its whispers (each one a chip, however they came).
 @MainActor
 private func doneNotes(_ story: StoryContext) throws -> Int {
     try AgentCast.of(story).chat("a").storyReportChips.count
 }
 
-/// Tabs an agent opens kept tidy, like its sub-agents (the owner via Kore-main, 2026-11-30): a chat
-/// opens three helpers for one task, grouped and beside it; their done notes come; it closes
-/// them. The user's own group stays as it was throughout.
 final class ArsenalTabsTidy: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
@@ -74,7 +66,6 @@ final class ArsenalTabsTidy: ChatStoryline {
                 users.line = mine(story)
             },
 
-            // Three helpers for one task: one group named for it, beside a, before the user's.
             ArsenalTabGroups.MCP(what: "three helpers for one task", lines: {
                 (2...4).map { ArsenalReach.call($0, "kore_new_chat", #"{"silent":true,"group":"\#(task)","text":"part \#($0 - 1)"}"#) }
             }) { replies, _ in
@@ -89,7 +80,6 @@ final class ArsenalTabsTidy: ChatStoryline {
                 return line.contains(first) && mine(story) == users.line
             },
             Snapshot("helpers-beside-it"),
-            // Listed as a's own.
             ArsenalTabGroups.MCP(what: "kore_list_chats: opened by a, mine", lines: { [ArsenalReach.call(2, "kore_list_chats", "{}")] }) { replies, story in
                 let a = try AgentCast.of(story).chat("a")
                 let rows = ArsenalTabGroups.data(replies[2])["chats"] as? [[String: Any]] ?? []
@@ -98,11 +88,9 @@ final class ArsenalTabsTidy: ChatStoryline {
                     && !rows.contains { $0["mine"] != nil && !made.ids.contains($0["short"] as? String ?? "") }
             },
 
-            // Their work done: Kore's done note for each, in a.
             Expect("three done notes in a", timeout: .seconds(30), found: { story in "\((try? doneNotes(story)) ?? -1)" }) { story in try doneNotes(story) == 3 },
             role("helpers idle") { story in made.ids.allSatisfy { chat(story, $0)?.isBusy == false } },
 
-            // Closed, as their work is taken in.
             ArsenalTabGroups.MCP(what: "close the three", lines: {
                 made.ids.enumerated().map { ArsenalReach.call($0.offset + 2, "kore_close", #"{"chat":"\#($0.element)"}"#) }
             }) { replies, _ in (2...4).allSatisfy { !ArsenalReach.text(replies[$0]).error } },
@@ -119,10 +107,6 @@ final class ArsenalTabsTidy: ChatStoryline {
     }
 }
 
-/// A rollback past the turn that opened them (the owner via Kore-main, 2026-11-30): a opens two
-/// helpers in its third turn, where it also commits and messages another chat; one helper still
-/// works. Rolled back to before that turn, a's notice says what stays done, offers to Stop the one
-/// still working, and no done note reaches a after.
 final class ArsenalRollbackHelpers: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {
@@ -133,7 +117,6 @@ final class ArsenalRollbackHelpers: ChatStoryline {
         ])
     }
 
-    /// A helper's script: `hold`, a turn that works until stopped; else one that ends at once.
     private static func helper(hold: Bool) -> CLIScript {
         CLIScript(turns: [hold ? [.startTurn, .wait(.interrupt), .finishTurn(.interrupted)] : CLIScript.reply("Done.")])
     }
@@ -147,7 +130,6 @@ final class ArsenalRollbackHelpers: ChatStoryline {
         return super.steps() + [
             Do("a's chat, at a socket of this run's, Arsenal at Workspace") { story in try arsenalCast(story, directory: directory, codex: codex) },
             SendTo("a", "one"), TurnsDone("a", 1),
-            // b: another chat of the user's, that a messages in its third turn.
             ArsenalTabGroups.MCP(what: "b, a chat a messages later", lines: { [ArsenalReach.call(2, "kore_new_chat", #"{"silent":true}"#)] }) { replies, _ in
                 made.ids = [ArsenalTabGroups.data(replies[2])["short"] as? String ?? "?"]
                 return made.ids[0] != "?"
@@ -155,7 +137,6 @@ final class ArsenalRollbackHelpers: ChatStoryline {
             SendTo("a", "two"), TurnsDone("a", 2),
             SendTo("a", "three"), TurnsDone("a", 3),
 
-            // In turn 3: a message to b, and two helpers, the first still working.
             UseScript(Self.helper(hold: false), for: provider),
             ArsenalTabGroups.MCP(what: "a message to b", lines: { [ArsenalReach.call(2, "kore_send", #"{"chat":"\#(made.ids[0])","text":"note this"}"#)] }) { replies, _ in
                 !ArsenalReach.text(replies[2]).error
@@ -175,7 +156,6 @@ final class ArsenalRollbackHelpers: ChatStoryline {
             }) { story in try chat(story, made.ids[1])?.isBusy == true && chat(story, made.ids[2])?.isBusy == false && doneNotes(story) == 2 },
             Expect("a idle") { story in try !AgentCast.of(story).chat("a").isBusy },
 
-            // Back to before turn 3.
             Do("a rolled back to before “three”") { story in
                 let a = try AgentCast.of(story).chat("a")
                 guard let three = a.transcript.entries.first(where: { $0.kind == .user && $0.text == "three" }) else { throw StoryFailure.other("no “three”") }
@@ -198,7 +178,6 @@ final class ArsenalRollbackHelpers: ChatStoryline {
                 try chat(story, made.ids[1])?.isBusy == false && AgentCast.of(story).chat("a").rollbackOrphansLine == nil
             },
             ExpectElement(.id(StoryID.Composer.rollbackStop), .absent),
-            // Its turn ended (stopped), and no done note reached a.
             MinuteWait(seconds: 2),
             Expect("no done note in a since", found: { story in "\((try? doneNotes(story)) ?? -1)" }) { story in try doneNotes(story) == 0 },
         ]

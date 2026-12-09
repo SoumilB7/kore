@@ -4,14 +4,6 @@ import src
 import SwiftUI
 import KoreUI
 
-// The board (dynamic-tab.html §7's storylines): made from the + menu's New Board, sections
-// split and merged, gutters dragged and snapped, chats attached by a drag from the strip and by
-// Attach to…, densities stepped, tiles moved and detached, every step undone, the layout back
-// after a relaunch, an approval answered from a card, and at most four full tiles streaming.
-// Each is told by Claude and Codex both; tiles, gutters and sections are found by their ids.
-
-/// A board story's start: the folder, and `chats` chats of the variant's provider, each with a
-/// turn behind it, in the strip.
 class BoardStoryline: Storyline {
     override class var isFamily: Bool { self == BoardStoryline.self }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -26,7 +18,6 @@ class BoardStoryline: Storyline {
     }
 }
 
-/// The board as a storyline reads it.
 @MainActor
 enum BoardProbe {
     static func tab(_ story: StoryContext) throws -> ChatTab {
@@ -43,34 +34,27 @@ enum BoardProbe {
         story.app.workspace?.stripChats ?? []
     }
 
-    /// The tiles' densities as the view draws them (its story marks).
     static func density(_ tile: UUID) -> Density? {
         Density.allCases.first { StoryElement(StoryID.Board.density(tile, $0)) != nil }
     }
 
-    /// A board point (its own space, top-left) in the window's AppKit space, for in-process
-    /// pointer events.
     static func windowPoint(_ point: CGPoint, _ story: StoryContext) throws -> CGPoint {
         let model = try model(story)
         guard let content = story.window?.contentView else { throw StoryFailure.other("no window") }
         return CGPoint(x: model.origin.x + point.x, y: content.bounds.height - (model.origin.y + point.y))
     }
 
-    /// The frames the board lays out now.
     static func frames(_ story: StoryContext) throws -> BoardFrames {
         let model = try model(story)
         return model.board.solve(in: model.size)
     }
 }
 
-/// Presses an element and drags it by as much as from `from` to `to` (board points), the
-/// pointer moved in steps, as a drag by hand does: a gutter, a tile's header.
 struct BoardDrag: Step {
     let what: String
     let element: @MainActor (StoryContext) throws -> StoryID
     let from: @MainActor (StoryContext) throws -> CGPoint
     let to: @MainActor (StoryContext) throws -> CGPoint
-    /// Where in the element the press lands: off a divider's middle, it's the line, not its grip.
     var grab = UnitPoint.center
     var label: String { "Drag \(what)" }
 
@@ -78,19 +62,15 @@ struct BoardDrag: Step {
         let found = try await story.element(.id(try element(story)))
         guard let window = story.window, let frame = found.frame else { throw StoryFailure.other("no \(what)") }
         let a = try from(story), b = try to(story)
-        // The window's space runs up.
         let start = CGPoint(x: frame.minX + frame.width * grab.x, y: frame.maxY - frame.height * grab.y)
-        // The board's space runs down, the window's up.
         let end = CGPoint(x: start.x + b.x - a.x, y: start.y - (b.y - a.y))
         await story.input.drag(from: start, to: end, in: window, steps: 16)
         try await story.idle()
     }
 }
 
-/// Makes a board from the + menu's New Board, names its section, and fills it from the strip.
 struct MakeBoard: Step {
     let name: String
-    /// How many of the strip's chats go onto it, by the slot's list then ＋ (auto placement).
     let take: Int
     var label: String { "Make a board, name its section “\(name)”, and move \(take) chats onto it" }
     var timeout: Duration? { .seconds(20) }
@@ -106,11 +86,9 @@ struct MakeBoard: Step {
         try await story.input.key(.returnKey)
         try await story.until("the section named “\(name)”") { model.board.sections.first?.name == name }
         guard take > 0 else { return }
-        // The first by the slot's picker, in place.
         guard let first = BoardProbe.chatTabs(story).first else { throw StoryFailure.modelMissing("a chat in the strip") }
         try await Press(.id(StoryID.Board.slotChat(section, first.id))).run(story)
         try await story.until("its chat on the board") { model.chats.count == 1 }
-        // The rest by ＋, into the section by auto placement.
         for _ in 1..<take {
             guard let next = BoardProbe.chatTabs(story).first, let workspace = story.app.workspace else { break }
             let before = model.chats.count
@@ -121,7 +99,6 @@ struct MakeBoard: Step {
     }
 }
 
-/// Presses an element whose id the board gives at the time (a tile's Allow, the board's tab).
 struct BoardPress: Step {
     let what: String
     let id: @MainActor (StoryContext) throws -> StoryID
@@ -134,7 +111,6 @@ struct BoardPress: Step {
     func run(_ story: StoryContext) async throws { try await Press(.id(id(story))).run(story) }
 }
 
-/// Undoes the last layout step, as ⌘Z does with the keys outside a text field.
 struct UndoLayout: Step {
     var label: String { "⌘Z the layout" }
 
@@ -145,8 +121,6 @@ struct UndoLayout: Step {
     }
 }
 
-/// Saves the window as a relaunch would (its saved form, through JSON), closes it, and opens the
-/// folder again from that: what comes back is what was saved.
 struct Relaunch: Step {
     var label: String { "Close the window and open it again from what it saved" }
     var timeout: Duration? { .seconds(20) }
@@ -163,10 +137,6 @@ struct Relaunch: Step {
     }
 }
 
-// MARK: - The stories
-
-/// New Board → name the section "Backend" → pick a chat in its slot: one section, one full
-/// tile, the chat's strip tab gone; the same after a relaunch.
 final class BoardCreate: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
     override class var chats: Int { 1 }
@@ -190,8 +160,6 @@ final class BoardCreate: BoardStoryline {
     }
 }
 
-/// Backend's gutter dragged near ⅔ snaps there; a tile's gutter dragged up to under 64pt pins
-/// it as a chip; each is one undo step.
 final class BoardResize: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
 
@@ -205,7 +173,6 @@ final class BoardResize: BoardStoryline {
                 model.renaming = nil
                 story.app.workspace?.attach(third, to: tab, section: model.board.sections.last?.id)
             },
-            // By a person's mouse: the window key, the press AppKit's to route.
             ExpectHittable(Self.sectionGutterLocator),
             Expect("a section line's grab 12 pt wide", found: { story in
                 (try? Self.sectionGutter(story)).flatMap { StoryElement(StoryID.Board.gutter($0.id))?.frame }.map { "\($0.width) wide" }
@@ -281,9 +248,6 @@ final class BoardResize: BoardStoryline {
     }
 }
 
-/// A divider's grip pulled apart (board-resize-2.html, option A): the left edge stays, the room
-/// becomes a slot; a strip tab dropped on it fills it; a second slot pulled the other way and
-/// closed by its ×; ⌘Z brings it back.
 final class BoardSlot: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
 
@@ -363,7 +327,6 @@ final class BoardSlot: BoardStoryline {
         ]
     }
 
-    /// The `index`th divider between Backend's tiles in a row.
     @MainActor static func divider(_ story: StoryContext, _ index: Int) throws -> BoardGutter {
         let model = try BoardProbe.model(story)
         guard let gutter = try BoardProbe.frames(story).gutters.first(where: { $0.id.section == model.board.sections.first?.id && $0.axis == .row && $0.id.index == index }) else {
@@ -381,8 +344,6 @@ final class BoardSlot: BoardStoryline {
     }
 }
 
-/// A tile dropped on another's right edge splits it there; Reviews merged into Backend by its
-/// popup; ⌘Z twice: the tree is the start's again.
 final class BoardSplitMergeUndo: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
 
@@ -397,8 +358,6 @@ final class BoardSplitMergeUndo: BoardStoryline {
                 story.app.workspace?.attach(third, to: tab, section: model.board.sections.last?.id)
             },
             Do("Remember the start") { story in story.stash(Start.self) { Start() }.board = try BoardProbe.model(story).board },
-            // The header's drag gesture takes no first mouse in the storylines' inactive window:
-            // the drop it computes at the review's right edge, then the move it makes on release.
             Do("Drop Backend's first tile on the review's right edge") { story in
                 let model = try BoardProbe.model(story), frames = try BoardProbe.frames(story)
                 guard let tile = model.board.sections[0].tiles.first?.id, let review = model.board.sections[1].tiles.first?.id,
@@ -431,9 +390,6 @@ final class BoardSplitMergeUndo: BoardStoryline {
     final class Start { var board: Board? }
 }
 
-/// A chat's strip tab dragged down onto the board moves it there; Attach to… moves another;
-/// ⌥⌘T puts one back as its own tab; closing the board gives the rest back. The chats are the
-/// same objects throughout, their drafts kept.
 final class BoardAttachDetach: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
 
@@ -497,8 +453,6 @@ final class BoardAttachDetach: BoardStoryline {
     final class Chats { var all: Set<ObjectIdentifier> = [] }
 }
 
-/// ⌃⌘− and ⌃⌘= step the focused tile down and up a density; the tile's ⋯ popup's Chip makes
-/// it a chip; zoom fills the tab and Esc gives the layout back.
 final class BoardDensity: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
 
@@ -542,8 +496,6 @@ final class BoardDensity: BoardStoryline {
     }
 }
 
-/// A turn asks for Bash; the chat is a card on the board: its approval has the corner marks,
-/// and Allow on the card answers the chat.
 final class BoardApprove: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .approvals, .gate] }
     override class var chats: Int { 3 }
@@ -587,7 +539,6 @@ final class BoardApprove: BoardStoryline {
     final class Picked { var tile: UUID? }
 }
 
-/// Six full tiles on a big display: four stream live, the rest show their card until focused.
 final class BoardLiveCap: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .gate] }
     override class var chats: Int { 6 }
@@ -617,7 +568,6 @@ final class BoardLiveCap: BoardStoryline {
     }
 }
 
-/// The board at the default window and the mockup's wide one, for comparing with the design.
 final class BoardSnapshots: BoardStoryline {
     override class var chats: Int { 6 }
     override class var needs: Needs { Needs(window: CGSize(width: 1296, height: 760)) }
@@ -643,19 +593,12 @@ final class BoardSnapshots: BoardStoryline {
     }
 }
 
-// MARK: - Splits both ways (board-tiling-add.html part 1, option A)
-
-/// A strip tab held over a tile's top, bottom, left and right shows the ghost of the result
-/// (its place filled, the tile's place after outlined, nothing laid out again) and lands there;
-/// over the middle it takes the tile and the tile's chat's ghost tab holds its strip place. A
-/// tile's header held over another's bottom shows the same, and its ⋯ leads with the splits.
 final class BoardDropPreview: BoardStoryline {
     override class var tags: Set<Tag> { ["board"] }
 
     override class var chats: Int { 2 }
 
     override func steps() -> [any Step] {
-        // The third chat's tab made after the board, so the strip has just laid it out.
         var steps = super.steps() + [
             MakeBoard(name: "Backend", take: 2), StartChat(), Send("chat 3"), TurnFinished(1),
             Command(.previousTab),
@@ -668,7 +611,6 @@ final class BoardDropPreview: BoardStoryline {
                 }, check: { story in try Self.shows(edge, story) }, snapshot: "board-drop-\(edge.rawValue)"),
                 Expect("the chat beside the second tile, on its \(edge.rawValue)") { story in
                     let frames = try BoardProbe.frames(story), model = try BoardProbe.model(story)
-                    // The dropped chat's tile takes focus.
                     guard model.chats.count == 3, let held = story.stash(Kept.self, make: { Kept() }).target, let target = frames.tiles[held],
                         let landed = model.focused.flatMap({ frames.tiles[$0] })
                     else { return false }
@@ -728,11 +670,9 @@ final class BoardDropPreview: BoardStoryline {
     final class Kept {
         var dragged: Chat?
         var displaced: Chat?
-        /// The tile the last drop was held over.
         var target: UUID?
     }
 
-    /// The tile drops land on: the second.
     @MainActor static func target(_ story: StoryContext) throws -> UUID {
         let model = try BoardProbe.model(story)
         guard model.board.tiles.count >= 2 else { throw StoryFailure.modelMissing("a second tile") }
@@ -752,7 +692,6 @@ final class BoardDropPreview: BoardStoryline {
         return CGPoint(x: frame.midX - model.origin.x, y: content.bounds.height - frame.midY - model.origin.y)
     }
 
-    /// A board point in a tile's zone: a tenth in from that side, or its middle.
     @MainActor static func point(_ edge: DropEdge?, in tile: UUID, _ story: StoryContext) throws -> CGPoint {
         guard let r = try BoardProbe.frames(story).tiles[tile] else { throw StoryFailure.modelMissing("the tile") }
         switch edge {
@@ -764,9 +703,6 @@ final class BoardDropPreview: BoardStoryline {
         }
     }
 
-    /// While held: the layout as it was, the incoming place drawn on that side of the target's
-    /// outlined place after (window space runs up); in the middle, the incoming place over the
-    /// tile with no outline and the tile's chat's ghost tab in the strip.
     @MainActor static func shows(_ edge: DropEdge?, _ story: StoryContext) throws -> Bool {
         let model = try BoardProbe.model(story)
         guard let zone = StoryElement(StoryID.Board.dropZone)?.frame else { return false }
@@ -788,8 +724,6 @@ final class BoardDropPreview: BoardStoryline {
     }
 }
 
-/// A full tile's pinned prompt has its own height: once the message scrolls above, its pinned
-/// copy sits over the transcript, which starts under it, so no reply line runs beneath it.
 final class BoardPinnedPrompt: BoardStoryline {
     override class var tags: Set<Tag> { ["board"] }
     override class var chats: Int { 1 }
@@ -820,14 +754,12 @@ final class BoardPinnedPrompt: BoardStoryline {
                 guard case .found(let element) = pinned.resolve(story.app), let frame = element.frame,
                     let scroll = Self.transcript(under: element, story)
                 else { return false }
-                // Window space runs up: the scroll view's visible top is its frame's top.
                 let top = scroll.convert(scroll.bounds, to: nil).maxY - scroll.contentInsets.top
                 return frame.minY >= top - 0.5
             },
         ]
     }
 
-    /// The tile's transcript: the scroll view under the tile's middle.
     @MainActor static func transcript(under element: StoryElement, _ story: StoryContext) -> NSScrollView? {
         guard let window = story.window, let tile = try? BoardProbe.frames(story).tiles.values.first, let model = try? BoardProbe.model(story),
             let content = window.contentView
@@ -842,15 +774,12 @@ final class BoardPinnedPrompt: BoardStoryline {
     }
 }
 
-/// Presses an element and moves it by `to - from` (board points) in steps, holding the button
-/// until `check` holds (or 3s), then lets go: the check sees what shows mid-drag.
 struct HeldDrag: Step {
     let what: String
     let element: @MainActor (StoryContext) throws -> StoryID
     let from: @MainActor (StoryContext) throws -> CGPoint
     let to: @MainActor (StoryContext) throws -> CGPoint
     let check: @MainActor (StoryContext) throws -> Bool
-    /// The window as the preview shows, saved under this name.
     var snapshot: String?
     var label: String { "Hold \(what), its preview shown, and let go" }
     var timeout: Duration? { .seconds(15) }

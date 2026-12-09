@@ -6,13 +6,11 @@ import Testing
 
 @testable import KoreUI
 
-/// The usage popup's wording, and its / menu entry.
 @Suite("Usage popup")
 @MainActor
 struct UsagePopupTests {
     static let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// Claude's Reset ↗ goes to the CLI's own page, for a plan's sign-in only; Codex has none.
     @Test func theResetLinkIsAPlansAlone() throws {
         let claude = ProviderDescriptor.claude.usage
         let page = try #require(URL(string: "https://claude.ai/settings/usage"))
@@ -30,7 +28,6 @@ struct UsagePopupTests {
         #expect(ProviderDescriptor.codex.usage.limitReset(for: id("ChatGPT Pro", "ChatGPT", nil)) == nil)
     }
 
-    /// The notice links only when its words name the plan's limit, never the API's rate limit.
     @Test func theNoticeLinksOnAPlanLimit() {
         #expect(OutcomeLine.limitReset("You've hit your session limit · resets 3pm", .claude) != nil)
         #expect(OutcomeLine.limitReset("Claude AI usage limit reached|1792615200", .claude) != nil)
@@ -59,12 +56,9 @@ struct UsagePopupTests {
     }
 
     @Test func theHatchIsKoresPartOfTheFillTwoBandsAtLeast() {
-        // A 200pt fill, Kore a quarter of what's used.
         #expect(UsageHatch.width(fill: 200, kore: 0.1, used: 0.4) == 50)
-        // A sliver still shows two bands, never past the fill.
         #expect(UsageHatch.width(fill: 200, kore: 0.001, used: 0.4) == Size.usageHatchMin)
         #expect(UsageHatch.width(fill: 4, kore: 0.01, used: 0.02) == 4)
-        // All of it, or none.
         #expect(UsageHatch.width(fill: 200, kore: 0.5, used: 0.4) == 200)
         #expect(UsageHatch.width(fill: 200, kore: 0, used: 0.4) == 0)
         #expect(UsageHatch.fill(0, in: CGSize(width: 100, height: 4)) == 4)
@@ -91,12 +85,9 @@ struct UsagePopupTests {
         #expect(state.share(session)?.kore == 9)
         #expect(state.share(session)?.chats.first?.points == 9)
         #expect(state.barHelp(session, now: Self.now) == "~9% in Kore")
-        // A share worked out for another reading of the limit (12%) isn't shown against this one
-        // (9%): the bar waits for its own, and never reads what rose between as outside Kore.
         let olderSession = PlanLimit(title: "Session (5hr)", used: 12, resetsAt: reset, window: 5 * 3600)
         #expect(state.share(olderSession) == nil)
         #expect(state.barHelp(olderSession, now: Self.now).hasPrefix("Resets "))
-        // Nothing from Kore: the reset, as before.
         let week = try #require(reading.limits?.bars.last)
         #expect(state.barHelp(week, now: Self.now).hasPrefix("Resets "))
         #expect(state.lines.first?.hasSuffix(" · ~9% in Kore") == true)
@@ -122,12 +113,10 @@ struct UsagePopupTests {
         state.open(provider: "test-\(UUID())", read: { reading }, useReset: { _, _ in .reset }, shares: { _ in shares })
         for _ in 0..<100 where state.shares == nil { try await Task.sleep(for: .milliseconds(10)) }
         state.openExtended()
-        // The popup closes; the card opens on the first limit.
         #expect(!state.isOpen && state.extended)
         #expect(state.pickedLimit?.title == "Session (5hr)")
         state.named(["a": "Fix the race"])
         #expect(state.ledger(current: "me") == ["In Kore · ~12%", "Fix the race · ~9%", "This chat · ~3%", "Outside Kore · ~18%"])
-        // ↓ past the last limit stays on it; nothing of Kore's there.
         state.step(1)
         state.step(1)
         #expect(state.pickedLimit?.title == "Weekly (7 day)")
@@ -135,15 +124,12 @@ struct UsagePopupTests {
         state.step(-1)
         #expect(state.picked == "Session (5hr)")
         state.closeExtended()
-        // Next time it opens on the limit picked last.
         state.pick("Weekly (7 day)")
         state.openExtended()
         #expect(state.picked == "Weekly (7 day)")
         state.closeExtended()
     }
 
-    /// A limit Kore can't place in a window (Claude's session not begun, a Codex window with no
-    /// reset or length) gets no share: the ledger says so in a line, never a spinner for good.
     @Test(arguments: ["claude", "codex"]) func aLimitWithNoShareSaysWhyOnceWorkedOut(_ shape: String) async throws {
         let state = UsageState()
         let reset = Self.now.addingTimeInterval(86400)
@@ -156,12 +142,9 @@ struct UsagePopupTests {
                 PlanLimit(title: second, used: 18, resetsAt: shape == "claude" ? reset : nil, window: shape == "claude" ? nil : 7 * 86400),
                 PlanLimit(title: week, used: 77, resetsAt: reset, window: 7 * 86400),
             ]))
-        // As `KoreUsage` works it out: only the limit with a window and a reset.
         let shares = KoreShares(at: Self.now, limits: [week: KoreShare(used: 77, kore: 47, chats: [ChatShare(id: "a", points: 47)])])
         state.open(provider: "test-\(UUID())", read: { reading }, useReset: { _, _ in .reset }, shares: { _ in shares })
         for _ in 0..<100 where state.shares == nil { try await Task.sleep(for: .milliseconds(10)) }
-        // The limit picked last is shared by the suite's tests: this one's picks run without a
-        // pause and end on the first limit, as the others expect.
         state.openExtended()
         state.pick(week)
         #expect(state.ledger(current: nil).first == "In Kore · ~47%")
@@ -172,8 +155,6 @@ struct UsagePopupTests {
         state.closeExtended()
     }
 
-    /// An open whose read fails shows the reading kept from before ("as of"): its breakdown is
-    /// worked out again from this Mac's files, and when none can be, the ledger says so.
     @Test(arguments: [true, false]) func aKeptReadingGetsItsBreakdownOrALine(_ found: Bool) async throws {
         let state = UsageState()
         let reset = Self.now.addingTimeInterval(86400)
@@ -182,7 +163,6 @@ struct UsagePopupTests {
             limits: PlanLimits(bars: [PlanLimit(title: "Weekly (7 day)", used: 77, resetsAt: reset, window: 7 * 86400)]))
         let shares = KoreShares(at: Self.now, limits: ["Weekly (7 day)": KoreShare(used: 77, kore: 47, chats: [ChatShare(id: "a", points: 47)])])
         let provider = "test-\(UUID())"
-        // The first open's working-out finds nothing (another login's records, then).
         var asked = 0
         let share: @MainActor (PlanReading) async -> KoreShares? = { _ in
             asked += 1
@@ -200,8 +180,6 @@ struct UsagePopupTests {
         state.closeExtended()
     }
 
-    /// Between an open and its read landing, a kept reading's ledger spins: its share may still
-    /// come (worked out after the read). It never reads "No breakdown" first and then flips.
     @Test(arguments: [true, false]) func theLedgerWaitsForTheReadBeforeSayingThereIsNone(_ readWorks: Bool) async throws {
         let state = UsageState()
         let reset = Self.now.addingTimeInterval(86400)
@@ -215,13 +193,11 @@ struct UsagePopupTests {
             asked += 1
             return asked > 1 ? shares : nil
         }
-        // A first open keeps the reading, with no share for it.
         state.open(provider: provider, read: { reading }, useReset: { _, _ in .reset }, shares: share)
         for _ in 0..<100 where asked == 0 { try await Task.sleep(for: .milliseconds(10)) }
         for _ in 0..<10 { await Task.yield() }
         #expect(!state.sharing)
         state.close()
-        // The next open's read is held; the extended view opens on the kept reading meanwhile.
         let (gate, release) = AsyncStream<Void>.makeStream()
         let held: @MainActor () async throws -> PlanReading = {
             for await _ in gate { break }
@@ -240,8 +216,6 @@ struct UsagePopupTests {
         state.closeExtended()
     }
 
-    /// A box's chats are their own rows, the box named where a folder goes, and under In Kore a
-    /// line for what came through each box; this chat's row, on a box, reads "This chat".
     @Test func theLedgerNamesBoxChatsAndSumsEachBox() async throws {
         let state = UsageState()
         let reading = PlanReading(
@@ -301,7 +275,6 @@ struct UsagePopupTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let locale = Locale(identifier: "en_US")
-        // 2027-01-15 08:00 UTC, a Friday.
         let at = { (seconds: Double) in
             UsageText.resetsAt(Self.now.addingTimeInterval(seconds), now: Self.now, calendar: calendar, locale: locale)
                 .replacingOccurrences(of: "\u{202F}", with: " ")
@@ -350,7 +323,6 @@ struct UsagePopupTests {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let locale = Locale(identifier: "en_US")
-        // 2027-01-15 08:00 UTC, a Friday.
         let plain = { (text: String) in text.replacingOccurrences(of: "\u{202F}", with: " ") }
         let expires = { (seconds: Double) in
             plain(UsageText.expires(Self.now.addingTimeInterval(seconds), now: Self.now, calendar: calendar, locale: locale))
@@ -388,8 +360,6 @@ struct UsagePopupTests {
         #expect(ProviderDescriptor.codex.usage.resetsCaption == "Reset your current usage limits")
         #expect(ProviderDescriptor.claude.usage.resetsCaption == nil)
     }
-
-    // MARK: The / menu entry
 
     static let compact = SlashCommand(name: "compact", description: "", hint: "", kind: .command)
     static let cliUsage = SlashCommand(name: "usage", description: "the CLI's own", hint: "", kind: .command)

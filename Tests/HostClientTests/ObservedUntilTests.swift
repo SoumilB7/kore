@@ -7,8 +7,6 @@ import Testing
     var on = false
 }
 
-/// `Observed.until`: it wakes on a change, and a wait whose object is gone ends rather than
-/// staying suspended (Swift reported its continuation leaked).
 @MainActor
 @Suite("Observed until", .timeLimit(.minutes(1)))
 struct ObservedUntilTests {
@@ -26,7 +24,6 @@ struct ObservedUntilTests {
         let waiting = Task { @MainActor [weak flag] in await Observed.until { flag?.on ?? false } }
         await Task.yield()
         flag = nil
-        // Without the gate ending it, this waits until the suite's time limit.
         await waiting.value
         #expect(flag == nil)
     }

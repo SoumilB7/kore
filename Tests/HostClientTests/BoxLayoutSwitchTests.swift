@@ -7,10 +7,6 @@ import Testing
 
 @testable import src
 
-/// S6 from the Mac's side: the owner flips a box, this Mac's layout, reminders and held messages
-/// go in one export, the receipt lets go here what the box holds now; a second Mac is asked which
-/// layout to keep (D15); the box's layout is written back into this Mac's keys for 30 days and on
-/// the way back; and a box window's order and groups changed here are said to the box.
 @Suite("The layout switch from the Mac", .serialized)
 @MainActor
 struct BoxLayoutSwitchTests {
@@ -63,27 +59,20 @@ struct BoxLayoutSwitchTests {
         #expect(made.tabs.prefix(2).map(\.chatId) == [chats[1].id, chats[0].id])
         #expect(made.groups?.map(\.name) == ["Ops"] && made.tabs.first?.groupId == made.groups?.first?.id)
 
-        // D15: the box lays out its windows already: asked, then this Mac's kept.
         #expect(await layouts.flip() == .choose(LayoutResult.choose(layouts.connection.layout?.by)))
         guard case .switched = await layouts.flip(keep: .mac) else { Issue.record("not kept"); return }
 
-        // The shadow: the box's layout into this Mac's keys, for 30 days only.
         layouts.shadow()
         #expect(held.legacy.last?.windows.first { $0.folder == rig.folder.path }?.groups?.first?.name == "Ops")
         let count = held.legacy.count
         layouts.shadow(now: Date().addingTimeInterval(31 * 86400))
         #expect(held.legacy.count == count && layouts.cutover?.retired == true)
 
-        // Back to this Mac's layout: the box's into this Mac's keys, the box no longer laying out.
         #expect(await layouts.rollback() == nil)
         #expect(held.legacy.count == count + 1 && held.legacy.last?.windows.isEmpty == false)
         #expect(await until { !layouts.active })
     }
 
-    /// S8: 30 days after the latest switch, with no rollback since and the box laying out over a
-    /// current link, this Mac's keys for it go under every name it went by, its layout kept in
-    /// `layout-backup.json`; nothing writes them again until a rollback, and a new switch starts
-    /// the 30 days again.
     @Test func thirtyDaysOnTheMacsCopiesGoAndABackupStays() async throws {
         let rig = try BoxRig()
         defer { rig.finish() }
@@ -92,7 +81,6 @@ struct BoxLayoutSwitchTests {
         let layouts = setUp(rig, held, chats: chats)
         defer { layouts.connection.release() }
         let defaults = layouts.defaults
-        // The box went by "oldest", then "mybox", before "local": each rekey journaled.
         let rekeys = UserDefaults(suiteName: "kore-s8-rekeys-" + UUID().uuidString)!
         let migration = NodeMigration(root: layouts.connection.cache.root.deletingLastPathComponent(), defaults: rekeys)
         for (old, new) in [("oldest", "mybox"), ("mybox", "local")] {
@@ -115,12 +103,10 @@ struct BoxLayoutSwitchTests {
         let start = try #require(layouts.cutover).at
         #expect(layouts.cutover?.generation == layouts.connection.layout?.generation)
 
-        // Inside the 30 days: shadowed, nothing goes.
         layouts.shadow(now: start.addingTimeInterval(29 * 86400))
         #expect(layouts.cutover?.retired == false && !held.legacy.isEmpty)
         #expect(gone.allSatisfy { defaults.object(forKey: $0) != nil })
 
-        // Past them: the backup first, then the keys under every name; the rest stays.
         let count = held.legacy.count
         layouts.shadow(now: start.addingTimeInterval(30 * 86400))
         #expect(layouts.cutover?.retired == true && held.legacy.count == count)
@@ -132,18 +118,15 @@ struct BoxLayoutSwitchTests {
         #expect(defaults.array(forKey: "arsenalTiers") as? [[String]] == [["claude:s1", "drive"], ["box:other:c3", "own"]])
         #expect(defaults.dictionary(forKey: "arsenalDeviceUntil")?.isEmpty == false && defaults.dictionary(forKey: "syncChats")?.isEmpty == false)
 
-        // Done once: no shadow writes after it.
         layouts.shadow(now: start.addingTimeInterval(40 * 86400))
         #expect(held.legacy.count == count)
 
-        // A new switch: its own 30 days, shadowed again.
         guard case .switched = await layouts.flip(keep: .mac) else { Issue.record("not switched again"); return }
         #expect(await until { layouts.connection.layout?.generation == layouts.cutover?.generation })
         #expect(layouts.cutover?.retired == false && layouts.cutover.map { $0.at > start } == true)
         layouts.shadow(now: Date())
         #expect(held.legacy.count == count + 1 && layouts.cutover?.retired == false)
 
-        // A switch another Mac made after the one counted here: its 30 days, from when it's seen.
         let generation = try #require(layouts.connection.layout?.generation)
         layouts.cutover = BoxLayoutSwitch.Cutover(generation: generation - 1, at: start.addingTimeInterval(-90 * 86400))
         let seen = Date()
@@ -151,20 +134,16 @@ struct BoxLayoutSwitchTests {
         #expect(layouts.cutover?.generation == generation && layouts.cutover.map { abs($0.at.timeIntervalSince(seen)) < 0.01 } == true)
         #expect(held.legacy.count == count + 2)
 
-        // A rollback since: no 30 days run, nothing retires.
         defaults.set(Data("x".utf8), forKey: "boxReminders.mybox")
         #expect(await layouts.rollback() == nil)
         #expect(await until { !layouts.active })
         layouts.shadow(now: start.addingTimeInterval(80 * 86400))
         #expect(layouts.cutover == nil && defaults.object(forKey: "boxReminders.mybox") != nil)
-        // Another Mac's rollback: what this Mac counted ends once it sees the box's layout `legacy`.
         layouts.cutover = BoxLayoutSwitch.Cutover(generation: generation, at: start)
         layouts.shadow(now: start.addingTimeInterval(80 * 86400))
         #expect(layouts.cutover == nil && defaults.object(forKey: "boxReminders.mybox") != nil)
     }
 
-    /// The box away, or asking to fill from this Mac's keys (D16), or laying out under a switch
-    /// newer than the one counted: they stay past the 30 days.
     @Test func theKeysStayWhileTheBoxIsAwayOrAsksToFill() async throws {
         let at = Date(timeIntervalSince1970: 2_000_000_000)
         let made = BoxLayoutSwitch.Cutover(generation: 3, at: at)
@@ -178,7 +157,6 @@ struct BoxLayoutSwitchTests {
         #expect(!BoxLayoutSwitch.retires(made, LayoutState(mode: "frozen", generation: 3), linked: true, now: later))
         #expect(!BoxLayoutSwitch.retires(BoxLayoutSwitch.Cutover(generation: 3, at: at, retired: true), state, linked: true, now: later))
 
-        // Away over a real link: nothing goes.
         let rig = try BoxRig()
         defer { rig.finish() }
         let chats = try ["a", "b"].map { _ in try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil)) }
@@ -193,7 +171,6 @@ struct BoxLayoutSwitchTests {
         #expect(await until { !layouts.connection.isOnline })
         layouts.shadow(now: start.addingTimeInterval(31 * 86400))
         #expect(layouts.cutover?.retired == false && layouts.defaults.object(forKey: "boxReminders.mybox") != nil)
-        // Past the 30 days: shadowed no more.
         #expect(held.legacy.isEmpty)
     }
 
@@ -207,7 +184,6 @@ struct BoxLayoutSwitchTests {
         guard case .switched = await layouts.flip() else { Issue.record("not switched"); return }
         #expect(await until { layouts.active && window(rig, layouts)?.tabs.count == 3 })
 
-        // c, a, b here; a and c in a new group "Fix", rose; the box's "Ops" gone.
         let (a, b, c) = (LayoutWindow.chatTab(chats[0].id), LayoutWindow.chatTab(chats[1].id), LayoutWindow.chatTab(chats[2].id))
         let wanted = BoxLayoutPlan.Wanted(
             order: [c, a, b], member: [c: "k", a: "k"], groups: [BoxLayoutPlan.Group(key: "k", boxId: nil, name: "Fix", color: "rose", folded: false)])
@@ -219,14 +195,11 @@ struct BoxLayoutSwitchTests {
         #expect(now.groups?.map(\.id) == [id] && now.groups?.first?.name == "Fix" && now.groups?.first?.color == "rose")
         #expect(now.tabs.map(\.groupId) == [id, id, nil])
 
-        // Away (D7): nothing said, the box's window stands.
         layouts.connection.release()
         #expect(await until { !layouts.connection.isOnline })
         #expect(!(await layouts.sync(folder: rig.folder.path, .init(order: [b, a, c], member: [:], groups: []), made: &made)))
     }
 
-    /// The commands worked out against the box's window: looks, groups gone, each tab's group, then
-    /// the order with the box's other tabs left where they are.
     @Test func thePlanSaysOnlyWhatDiffers() {
         func tab(_ id: String, _ group: String? = nil) -> LinkTab {
             var made = LinkTab(id: id, kind: id.hasPrefix("b") ? .board : .chat, title: id, chatId: id.hasPrefix("b") ? nil : id)
@@ -250,13 +223,9 @@ struct BoxLayoutSwitchTests {
             .set(tabId: "t2", groupId: nil, newKey: nil),
             .move(tabId: "t3", index: 0),
         ])
-        // A group the box made for this Mac is named by its id from then on.
         #expect(BoxLayoutPlan.steps(changed, box: box, made: ["n": "g9"]).contains(.set(tabId: "t3", groupId: "g9", newKey: nil)))
     }
 
-    /// Boards: a new one made, a section matched by its chats or as the box's empty one, a chat
-    /// onto a board from a tab or across from another, one back to a tab, a section removed here.
-    /// Chats this Mac doesn't show are left where the box has them; the order waits for the boards.
     @Test func theBoardsSayWhatDiffers() {
         func chat(_ id: String) -> LinkTab { LinkTab(id: LayoutWindow.chatTab(id), kind: .chat, title: id, chatId: id) }
         func board(_ id: String, _ sections: [LinkTab.Section]) -> LinkTab {
@@ -270,8 +239,6 @@ struct BoxLayoutSwitchTests {
         let none = BoxLayoutPlan.Wanted(order: [], member: [:], groups: [], boards: [.init(key: "k", boxId: nil, sections: [])])
         #expect(BoxLayoutPlan.steps(none, box: box, made: [:]) == [.boardNew(key: "k")])
 
-        // c1 onto the new board's first section (the box's empty one, named here), c3 across
-        // from b2; s2 removed here and c4 back to a tab; c5 (closed here only) stays on b2.
         let wanted = BoxLayoutPlan.Wanted(
             order: [LayoutWindow.chatTab("c2"), "k", LayoutWindow.chatTab("c4")], member: [:], groups: [],
             boards: [
@@ -287,7 +254,6 @@ struct BoxLayoutSwitchTests {
             .attach(boardTabId: "b1", chatId: "c3", sectionId: "s1"),
         ])
 
-        // A new section's first chat goes on with the box making it; the rest once it has.
         var split = wanted
         split.boards[0].sections = [.init(key: "m1", boxId: "s1", name: "", chatIds: []), .init(key: "m2", boxId: nil, name: "", chatIds: ["c1", "c2"])]
         split.boards[0].seen = ["s1"]
@@ -295,14 +261,12 @@ struct BoxLayoutSwitchTests {
         let box2 = LinkWindow(id: "w", name: "w", path: "/w", tabs: [chat("c1"), chat("c2"), board("b1", [.init(id: "s1", name: "", chatIds: [])]), box.tabs[3]], activeTabId: nil)
         #expect(BoxLayoutPlan.steps(split, box: box2, made: ["k": "b1"]) == [.attach(boardTabId: "b1", chatId: "c1", sectionId: nil)])
 
-        // Nothing left on the boards: the order's turn (the board by the id the box gave it).
         var settled = split
         settled.order = ["k", LayoutWindow.chatTab("c2")]
         settled.boards[0].sections = [.init(key: "m1", boxId: "s1", name: "", chatIds: [])]
         #expect(BoxLayoutPlan.steps(settled, box: box2, made: ["k": "b1"]) == [.move(tabId: "b1", index: 1)])
     }
 
-    /// A layout command's result carries its receipt or the box's layout to this Mac.
     @Test func theResultCarriesTheReceiptAndTheLayout() throws {
         var result = LinkMessage.Result(id: "1", ok: true)
         result.receipt = LayoutReceipt(export: "e", dryRun: false, items: [.init(kind: "held", ref: "h1", outcome: .take)])

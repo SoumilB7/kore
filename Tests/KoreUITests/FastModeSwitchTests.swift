@@ -5,8 +5,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// The model picker's fast mode switch: shown only where the CLI says the account and the model
-/// can have it, and on or off as the CLI last said.
 @MainActor
 @Suite("Fast mode switch")
 struct FastModeSwitchTests {
@@ -42,7 +40,6 @@ struct FastModeSwitchTests {
         controls.apply(.fastModeChanged(FastModeReport(on: true, offered: true)))
         controls.apply(.fastModeChanged(FastModeReport(on: false, offered: nil)))
         #expect(controls.fastModeShown && !controls.fastMode)
-        // The account lost it (extra usage turned off): visible, disabled and off.
         controls.apply(.fastModeChanged(FastModeReport(on: false, offered: false)))
         #expect(controls.fastModeShown && !controls.fastModeEnabled && !controls.fastMode)
         #expect(controls.fastUnavailable == "Unavailable for this account")

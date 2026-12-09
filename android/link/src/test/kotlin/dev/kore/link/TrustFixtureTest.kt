@@ -15,7 +15,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** bind.json and raise.json: the preimages and digests byte for byte, the signatures verified. */
 class TrustFixtureTest {
     private val bind = Fixtures.json("bind.json")
     private val raise = Fixtures.json("raise.json")
@@ -44,7 +43,6 @@ class TrustFixtureTest {
             val r = bind.o(route)
             assertTrue(IdentityProof.verify(b64(r.s("sigC")), b.digest, b64(client.s("publicKey"))))
             assertTrue(IdentityProof.verify(b64(r.s("sigS")), b.digest, b64(server.s("publicKey"))))
-            // Never by the other side's key, never over the other route's B.
             assertFalse(IdentityProof.verify(b64(r.s("sigC")), b.digest, b64(server.s("publicKey"))))
             assertFalse(IdentityProof.verify(b64(r.s("sigC")), binding(if (route == "ssh") "tailnet" else "ssh").digest, b64(client.s("publicKey"))))
         }
@@ -55,7 +53,6 @@ class TrustFixtureTest {
         assertArrayEquals(b64(client.s("publicKey")), c.publicKey)
         assertArrayEquals(b64(server.s("publicKey")), SoftwareIdentity.fromScalar(hex(server.s("privateKey"))).publicKey)
         val b = binding("tailnet")
-        // ECDSA here is randomised: this side's signature differs from the fixture's, and verifies.
         assertTrue(IdentityProof.verify(IdentityProof.sign(b, c), b.digest, b64(client.s("publicKey"))))
     }
 

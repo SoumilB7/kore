@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The Welcome's Recent: Remove from Recent forgets a row only, and a box's Recent is its
-/// folders, one row each (old recents moved into their folders, newest first).
 @MainActor
 struct WelcomeRecentTests {
     private func defaults() -> UserDefaults {
@@ -24,7 +22,6 @@ struct WelcomeRecentTests {
         let folders = ["/srv/onfinance", "/srv/kore", "/srv/kore/app"]
         let old = ["/srv/onfinance/slack", "/srv/kore/app/src", "/srv/onfinance", "/srv/kore/x", "/tmp/gone", "/srv/onfinance/ncdex"]
         #expect(BoxBinding.migrated(old, into: folders) == ["/srv/onfinance", "/srv/kore/app", "/srv/kore"])
-        // "/srv/korea" isn't inside "/srv/kore".
         #expect(BoxBinding.migrated(["/srv/korea"], into: ["/srv/kore"]) == [])
 
         let store = defaults()

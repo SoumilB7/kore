@@ -2,8 +2,6 @@ import KoreCore
 import src
 import SwiftUI
 
-/// ">_ 2" after an agent's meter (the root's included): its live commands, running or armed.
-/// Nothing at 0.
 struct CommandCue: View {
     let count: Int
     var dot = true
@@ -22,15 +20,9 @@ struct CommandCue: View {
     }
 }
 
-/// "BACKGROUND" in a pane, above the agent's prompt: the live commands first, newest start
-/// first, each with its age and its actions; then "Done N", folded at first, over the finished
-/// ones, most recently ended first, one muted line each. More than 50 finished show their newest
-/// 20, then "Show N more". A row
-/// opens in place on its click. Present only while the owner has any.
 struct CommandsSection: View {
     let chat: Chat
     let rows: (live: [ActiveCommand], finished: [ActiveCommand])
-    /// Each row says which agent it came from (the Still running pane), and selects it.
     var showsOwner = false
 
     private var map: AgentMapState { chat.agentMap }
@@ -67,7 +59,6 @@ struct CommandsSection: View {
         }
     }
 
-    /// "Done N" with its chevron: opens and folds the finished rows.
     private func doneFold(_ count: Int) -> some View {
         Button {
             map.finishedOpen.toggle()
@@ -84,7 +75,6 @@ struct CommandsSection: View {
         .storyID(StoryID.AgentMap.doneCommands, press: { map.finishedOpen.toggle() })
     }
 
-    /// The eyebrow, and Stop all at its right for two or more that can stop.
     private func header(_ stoppable: [ActiveCommand]) -> some View {
         let id = StoryID.AgentMap.stopAll
         return HStack(spacing: Space.md) {
@@ -116,14 +106,11 @@ struct CommandsSection: View {
     private func row(_ command: ActiveCommand) -> some View {
         CommandRow(
             chat: chat, command: command, open: map.openCommand == command.id,
-            // A confirm whose command ended meanwhile goes away.
             asking: map.askingStop == command.id && command.canStop,
             owner: showsOwner ? command.owner.sub.flatMap { chat.transcript.agent($0) } : nil)
     }
 }
 
-/// One command: a point (live), its title, its age or how it ended, and its actions; opened, its
-/// command, kind, folder and start, and the end of its output, read while open.
 private struct CommandRow: View {
     let chat: Chat
     let command: ActiveCommand
@@ -139,7 +126,6 @@ private struct CommandRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.lg) {
-                // A button of its own, so the keyboard (Full Keyboard Access, VoiceOver) opens it too.
                 Button(action: toggle) {
                     HStack(spacing: Space.lg) {
                         point.frame(width: Space.xxl)
@@ -195,7 +181,6 @@ private struct CommandRow: View {
     }
 
     private var title: some View {
-        // Codex has no description: its command, in mono.
         let mono = command.title == command.command && command.kind != .scheduled
         return Text(command.title)
             .font(mono ? TextStyle.code : (command.isLive ? TextStyle.body : TextStyle.label))
@@ -204,7 +189,6 @@ private struct CommandRow: View {
             .truncationMode(.tail)
     }
 
-    /// "· from ▲ Watch the logs" in the Still running pane: selects that agent.
     @ViewBuilder private var ownerLink: some View {
         if let owner {
             Button {
@@ -258,8 +242,6 @@ private struct CommandRow: View {
     }
 }
 
-/// Live: its age, two units ("29h 39m"), ticking; a job, when it fires. Finished: a word only if
-/// it didn't simply succeed ("exit 1" in red, "stopped", "ended"…), and how long it ran.
 private struct CommandTime: View {
     let command: ActiveCommand
 
@@ -289,8 +271,6 @@ private struct CommandTime: View {
     }
 }
 
-/// An opened row: the command in a well, what it is, where and since when, and the end of its
-/// output, read every second while it's open and runs (once when it has ended).
 private struct CommandDetail: View {
     let chat: Chat
     let command: ActiveCommand
@@ -330,13 +310,11 @@ private struct CommandDetail: View {
 }
 
 extension View {
-    /// `QuietSmallButtonStyle`, taking clicks across 24 points as `smallButton()` does.
     fileprivate func quietSmallButton() -> some View {
         buttonStyle(QuietSmallButtonStyle()).hitTargetRoom(QuietSmallButton.reach)
     }
 }
 
-/// A small button with no fill until the pointer is over it ("Run in background", "Stop all").
 private struct QuietSmallButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         QuietSmallButton(configuration: configuration)
@@ -361,9 +339,7 @@ private struct QuietSmallButton: View {
     }
 }
 
-/// The words of a command's row.
 enum CommandText {
-    /// "12s", "8m 12s", "29h 39m", "3d 4h": two units at most.
     static func age(_ seconds: TimeInterval) -> String {
         let s = max(0, Int(seconds))
         let (d, h, m) = (s / 86_400, s % 86_400 / 3600, s % 3600 / 60)
@@ -373,7 +349,6 @@ enum CommandText {
         return "\(s)s"
     }
 
-    /// How a finished row ended, when it didn't simply succeed; nil for a success.
     static func word(_ state: ActiveCommand.State) -> String? {
         switch state {
         case .running, .completed: nil
@@ -389,7 +364,6 @@ enum CommandText {
         }
     }
 
-    /// "every 30 minutes · next 2:37 PM"; one-shot "at 2:37 PM".
     static func schedule(_ command: ActiveCommand) -> String {
         guard let schedule = command.schedule else { return "" }
         let next = schedule.next.map { time($0) }
@@ -398,8 +372,6 @@ enum CommandText {
         return command.isLive ? ([every] + [next.map { "next \($0)" }].compactMap { $0 }).joined(separator: " · ") : every
     }
 
-    /// "shell, moved to the background at 2m · stopped by the agent · ~/work/cm · started 1:14 PM
-    /// · pid 48211 · CPU 3% · 40 MB · no output for 2h".
     static func facts(_ command: ActiveCommand, quietSince: Date?, now: Date) -> String {
         var kind: String
         switch command.kind {
@@ -433,7 +405,6 @@ enum CommandText {
         return parts.joined(separator: " · ")
     }
 
-    /// Escape sequences (colours, cursor moves) left out: the output shows as plain text.
     static func plain(_ line: String) -> String {
         line.replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
             .replacingOccurrences(of: "\u{1B}\\][^\u{07}]*\u{07}", with: "", options: .regularExpression)
@@ -447,7 +418,6 @@ enum CommandText {
         date.formatted(date: .omitted, time: .shortened)
     }
 
-    /// "1:14 PM"; "yesterday 8:02 AM"; "Oct 21, 8:02 AM".
     private static func day(_ date: Date, now: Date) -> String {
         let calendar = Calendar.current
         if calendar.isDate(date, inSameDayAs: now) { return time(date) }
@@ -459,15 +429,12 @@ enum CommandText {
 }
 
 extension ActiveCommand.State {
-    /// Exited non-zero: the one end in red.
     var isFailure: Bool {
         if case .failed = self { return true }
         return false
     }
 }
 
-/// ">_ 2 still running after their agents ›" at the tree's foot: the one row commands add to
-/// the map, only while some outlive their agents. Its click opens the Still running pane.
 struct OutlivedLine: View {
     let count: Int
     let selected: Bool
@@ -500,8 +467,6 @@ struct OutlivedLine: View {
     }
 }
 
-/// The map's pane for the chat's own commands (its root row), or for those still running after
-/// their agents (the foot line), each of those saying which agent it came from.
 struct CommandsPane: View {
     let chat: Chat
     let pane: AgentMapState.Pane
@@ -535,7 +500,6 @@ struct CommandsPane: View {
                 Spacer(minLength: 0)
             }
             .padding(.vertical, Space.lg)
-            // Room for the map's close button.
             .padding(.trailing, Size.iconButton + Space.md)
             Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
         }

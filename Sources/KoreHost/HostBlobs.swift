@@ -6,22 +6,15 @@ import ImageIO
 import UniformTypeIdentifiers
 #endif
 
-/// A box chat's attachments for `blob.get`, with a Mac's limits (`LinkFiles`): a file at most
-/// 12 MB, sent 512 KB a piece, an image's thumbnail 320 px on its long side. A box without
-/// ImageIO (Linux) sends a small image itself as its thumbnail.
 enum HostBlobs {
     static let fullMax = 12 * 1024 * 1024
     static let piece = 512 * 1024
     static let thumbSide = 320
-    /// The largest image sent whole for a thumbnail where none can be made.
     static let thumbWholeMax = 4 * 1024 * 1024
 
     static func read(path: String?, bytes: Data?, kind: LinkAttachment.Kind, variant: LinkMessage.Variant) -> Result<(mime: String, data: Data), LinkUploads.Failure> {
         let data: Data
         if let path {
-            // Never more than the answer can use: a thumbnail's picture up to `FileCap.image` where
-            // one can be made, else only what's sent whole; the file at most `fullMax`. The size is
-            // the opened file's own (a link's target's), looked at before any read.
             let cap = variant == .thumb ? (canThumbnail ? FileCap.image : thumbWholeMax) : fullMax
             switch FileBytes.whole(URL(fileURLWithPath: path), cap: cap) {
             case .success(let read): data = read
@@ -39,8 +32,6 @@ enum HostBlobs {
         case .thumb:
             guard image else { return .failure(.init(.badType, "No thumbnail for that file.")) }
             if let thumb = thumbnail(data) { return .success(("image/jpeg", thumb)) }
-            // Sent whole only where no thumbnail can be made (Linux): one ImageIO refused (too many
-            // pixels, or not a picture it reads) isn't sent for the phone to decode instead.
             guard !canThumbnail, data.count <= thumbWholeMax else { return .failure(.init(.badType, "No thumbnail for that file.")) }
             return .success((mime(path: path, data), data))
         case .full, .unknown:
@@ -49,7 +40,6 @@ enum HostBlobs {
         }
     }
 
-    /// Its type by its name, else by its bytes.
     static func mime(path: String?, _ data: Data) -> String {
         let ext = ((path ?? "") as NSString).pathExtension.lowercased()
         let known: [String: String] = [
@@ -65,7 +55,6 @@ enum HostBlobs {
         }
     }
 
-    /// ImageIO is there to make thumbnails (not on Linux).
     static var canThumbnail: Bool {
         #if canImport(ImageIO)
         true

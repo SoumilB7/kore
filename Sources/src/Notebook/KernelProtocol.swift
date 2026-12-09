@@ -1,17 +1,11 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Foundation
 
-/// Jupyter's kernel messaging protocol (5.3) as jupyter_server's WebSocket carries it: one JSON
-/// object per frame with `channel` (shell, iopub, stdin, control), `header`, `parent_header`,
-/// `metadata`, `content`, `buffers`. Pure: frames in, `KernelEvent`s and state out, so tests run on
-/// recorded frames with no kernel.
 enum KernelProtocol {
-    /// One frame from the socket.
     package struct Frame: Sendable, Hashable {
         package let channel: String
         let msgType: String
         let msgID: String
-        /// The request this answers (`parent_header.msg_id`); nil for unsolicited messages.
         let parentID: String?
         package let content: [String: NotebookJSON]
         package let metadata: [String: NotebookJSON]
@@ -30,7 +24,6 @@ enum KernelProtocol {
         }
     }
 
-    /// A request frame for the socket.
     package static func request(_ msgType: String, content: [String: NotebookJSON], channel: String = "shell",
                                 session: String, msgID: String = UUID().uuidString.lowercased(),
                                 parentID: String? = nil, date: Date = Date()) -> (id: String, data: Data) {
@@ -48,7 +41,6 @@ enum KernelProtocol {
         return (msgID, Data(frame.pythonJSON().utf8))
     }
 
-    /// `execute_request` for a cell: stdin allowed (input()), stop on error (Run All stops at a failure).
     package static func execute(_ code: String, session: String, silent: Bool = false,
                                 userExpressions: [String: String] = [:]) -> (id: String, data: Data) {
         request("execute_request", content: [
@@ -58,8 +50,6 @@ enum KernelProtocol {
         ], session: session)
     }
 
-    /// The `KernelEvent`s one frame gives the execution `parentID`. Widget and state frames give
-    /// none (see `widgetChange`, `state`).
     package static func events(_ f: Frame, for parentID: String) -> [KernelEvent] {
         guard f.parentID == parentID else { return [] }
         let c = f.content
@@ -83,7 +73,6 @@ enum KernelProtocol {
         }
     }
 
-    /// `execute_reply`'s status and count; nil for any other frame.
     package static func reply(_ f: Frame, for parentID: String) -> (ExecutionStatus, Int?)? {
         guard f.parentID == parentID, f.msgType == "execute_reply" else { return nil }
         let status: ExecutionStatus = switch f.content["status"]?.string {
@@ -94,12 +83,10 @@ enum KernelProtocol {
         return (status, f.content["execution_count"]?.int)
     }
 
-    /// Whether this frame is the kernel going idle after `parentID` (the end of its outputs).
     static func isIdle(_ f: Frame, after parentID: String) -> Bool {
         f.msgType == "status" && f.parentID == parentID && f.content["execution_state"]?.string == "idle"
     }
 
-    /// The kernel's own state, from iopub `status` frames.
     package static func state(_ f: Frame) -> KernelState? {
         guard f.msgType == "status" else { return nil }
         switch f.content["execution_state"]?.string {
@@ -112,7 +99,6 @@ enum KernelProtocol {
         }
     }
 
-    /// A widget comm change, for `WidgetStore`.
     package enum WidgetChange: Hashable, Sendable {
         case open(commID: String, modelName: String, state: [String: NotebookJSON])
         case update(commID: String, state: [String: NotebookJSON])
@@ -136,7 +122,6 @@ enum KernelProtocol {
         }
     }
 
-    /// Applies a widget change to the store.
     @MainActor
     package static func apply(_ change: WidgetChange, to store: WidgetStore) {
         switch change {
@@ -146,8 +131,6 @@ enum KernelProtocol {
         }
     }
 
-    /// Code that defines the Variables pane's reader in the kernel (Python only), and the
-    /// expression that returns its rows as JSON.
     static let variablesSetup = """
         def __kore_variables():
             import json
@@ -173,7 +156,6 @@ enum KernelProtocol {
         """
     static let variablesExpression = "__kore_variables()"
 
-    /// Code defining the CSV reader for "Open in the grid", and the expression for one variable.
     static let csvSetup = """
         def __kore_csv(name, limit=10000):
             value = get_ipython().user_ns[name]
@@ -185,7 +167,6 @@ enum KernelProtocol {
         "__kore_csv(\(NotebookJSON.string(name).pythonJSON()))"
     }
 
-    /// A `user_expressions` answer's string value, or its error in one line.
     static func expressionString(_ f: Frame, key: String) -> Result<String, NotebookEngineError>? {
         guard f.msgType == "execute_reply", let v = f.content["user_expressions"]?[key] else { return nil }
         if v["status"]?.string != "ok" {
@@ -195,11 +176,9 @@ enum KernelProtocol {
         return .success(s)
     }
 
-    /// The Variables pane's rows from the `user_expressions` answer in `execute_reply`.
     package static func variables(_ f: Frame) -> [KernelVariable]? {
         guard f.msgType == "execute_reply", let v = f.content["user_expressions"]?["rows"],
               v["status"]?.string == "ok", let repr = v["data"]?["text/plain"]?.text else { return nil }
-        // text/plain is the repr of the JSON string: '...' with Python's escapes.
         guard let json = pythonStringLiteral(repr), let rows = (try? NotebookJSON.parse(Data(json.utf8)))?.array else { return nil }
         return rows.compactMap { row in
             guard let r = row.array, r.count == 4, let name = r[0].string, let type = r[1].string else { return nil }
@@ -207,7 +186,6 @@ enum KernelProtocol {
         }
     }
 
-    /// The value of a Python string literal (`'…'` or `"…"`), as `repr(str)` writes it.
     static func pythonStringLiteral(_ s: String) -> String? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.count >= 2, let q = t.first, q == "'" || q == "\"", t.last == q else { return nil }

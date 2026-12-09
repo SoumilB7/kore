@@ -4,18 +4,12 @@ import KoreCore
 import KoreUI
 import src
 
-/// The rail on a long chat whose first messages are on disk (before a compaction): the chat's
-/// first and last message and a run of eighteen around the one being read, 8 pt apart, the run
-/// one message a tick. A click on a tick brings its message up, one on disk read in first. Read
-/// mid-chat, scrolled or with an answer streaming in, the lit tick is the message read, never the
-/// last one.
 final class MessageRailMaps: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
         let long = (1...8).map { NavCost.answer($0 % 5, turn: $0 % 4 + 1) }.joined(separator: "\n\n")
         return CLIScript(turns: [[.startTurn, .stream(.answer, long, chunk: 40), .finishTurn(.completed)]])
     }
-    /// On disk, then in the CLI's history.
     static let (earlier, turns) = (10, 46)
 
     override func steps() -> [any Step] {
@@ -63,8 +57,6 @@ final class MessageRailMaps: ChatStoryline {
 
     static func turn(_ n: Int, _ session: String) -> [ChatEvent] { MessageRailFixedSize.turn(n, session) }
 
-    /// A click on a drawn tick of a message in memory, in the run, the one read and the ends
-    /// aside, brings its message to the top.
     static func clickBuilt() -> any Step { ClickTick() }
 
     private struct ClickTick: Step {
@@ -81,7 +73,6 @@ final class MessageRailMaps: ChatStoryline {
         }
     }
 
-    /// Message `index` (the nth mark: every user message here is one) brought to the top.
     @MainActor static func lands(_ story: StoryContext, _ index: Int, _ kind: String) async throws {
         guard let transcript = story.app.chat?.storyTranscript else { throw StoryFailure.modelMissing("the chat") }
         let row = { @MainActor () -> CGRect? in
@@ -100,8 +91,6 @@ final class MessageRailMaps: ChatStoryline {
         }
     }
 
-    /// A click on a tick in the middle of what's on disk lands on that message, not the first of
-    /// what its page reads in. The run's first tick is clicked until the run reaches the disk's.
     private struct ClickOnDisk: Step {
         var label: String { "Click a tick on disk, past the first: its message at the top" }
         var timeout: Duration? { .seconds(40) }
@@ -126,8 +115,6 @@ final class MessageRailMaps: ChatStoryline {
         }
     }
 
-    /// 0.3.6's rail: twenty ticks 8 pt apart, the first and last message at the ends and the rest
-    /// a run, one message a tick, with the lit one in it.
     static func run(_ label: String) -> Expect {
         Expect("the rail's run (\(label))", found: describe) { story in
             guard let transcript = story.app.chat?.storyTranscript, let window = story.window,
@@ -143,9 +130,6 @@ final class MessageRailMaps: ChatStoryline {
         }
     }
 
-    /// The lit tick is the message being read, from where the rows are: the last whose top has
-    /// reached the read line (40 pt down), or the one before the first below it; at the end, the
-    /// last. A row within a few points of the line may count either way.
     static func reads(_ label: String, end: Bool = false) -> Expect {
         Expect("the lit tick is the message read (\(label))", timeout: .seconds(4), found: describe) { story in
             guard let transcript = story.app.chat?.storyTranscript, let current = transcript.railCurrent,
@@ -161,8 +145,6 @@ final class MessageRailMaps: ChatStoryline {
         }
     }
 
-    /// Each user message row drawn: its mark, and its top from the transcript's top (the rail is
-    /// centred in the transcript, its room 16 pt short of each end).
     @MainActor static func rowTops(_ story: StoryContext) -> [(index: Int, top: CGFloat)] {
         guard let window = story.window, let transcript = story.app.chat?.storyTranscript,
             let rail = StoryElement(StoryID.Transcript.rail, in: window)?.frame ?? nil
@@ -176,7 +158,6 @@ final class MessageRailMaps: ChatStoryline {
         }
     }
 
-    /// The last message's row on screen.
     @MainActor static func lastOnScreen(_ story: StoryContext) -> Bool {
         guard let transcript = story.app.chat?.storyTranscript, let scroll = transcript.scrollView else { return true }
         let count = transcript.railMarks.count
@@ -197,9 +178,6 @@ final class MessageRailMaps: ChatStoryline {
         return "rail \(rail.map { "\($0)" } ?? "none"), marks \(transcript.railMarks.count) \(transcript.railMarks.prefix(3)), lit \(transcript.railCurrent ?? -1), ticks [\(ticks)], rows [\(rows)]"
     }
 
-    /// Mid-chat, the lit tick never the last message while the last message's row is off screen:
-    /// sampled every frame while the reader scrolls up a screen at a time, or (`streaming`) while
-    /// a message sent from the end is answered with the reader scrolled away from it.
     private struct NeverLast: Step {
         let label: String
         let streaming: Bool
@@ -209,8 +187,6 @@ final class MessageRailMaps: ChatStoryline {
             let chat = try story.activeChat()
             let transcript = { chat.storyTranscript }
             var samples = 0
-            // To the middle message: from there on up the reader is above the last message,
-            // whatever the view's following flag says.
             func midChat() async throws {
                 let count = transcript().railMarks.count
                 transcript().railJump(count / 2)
@@ -231,7 +207,6 @@ final class MessageRailMaps: ChatStoryline {
             if streaming {
                 let finished = { story.chatEvents(chat).count { if case .turnFinished = $0 { true } else { false } } }
                 let before = finished()
-                // Paced, so it's still streaming once the send's glide (two seconds) is over.
                 ScriptedWorld.shared.rate = 60
                 for backend in ScriptedWorld.shared.backends { backend.rate = 60 }
                 defer {
@@ -265,10 +240,6 @@ final class MessageRailMaps: ChatStoryline {
     }
 }
 
-/// The rail looks the same whatever the window's size: a long chat's rail is as tall, its ticks as
-/// far apart, in a window 250 pt shorter. It never draws over what the transcript shows: at the
-/// natural size no code block, table or tool box reaches under it, and with the page pinched in
-/// to 2× (a column-wide block running past the right edge) its column between the ticks is plain.
 final class MessageRailFixedSize: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -307,8 +278,6 @@ final class MessageRailFixedSize: ChatStoryline {
         ]
     }
 
-    /// A turn with a long answer (a heading, paragraphs, a list, code, a table), and every other
-    /// one with work above it.
     static func turn(_ n: Int, _ session: String) -> [ChatEvent] {
         let id = "\(session)-turn-\(n)"
         var events: [ChatEvent] = [
@@ -330,7 +299,6 @@ final class MessageRailFixedSize: ChatStoryline {
         var ticks: [CGFloat] = []
     }
 
-    /// The rail's height and its ticks' places down it.
     @MainActor static func rail(_ story: StoryContext) throws -> (height: CGFloat, ticks: [CGFloat]) {
         guard let window = story.window, let transcript = story.app.chat?.storyTranscript,
             let frame = StoryElement(StoryID.Transcript.rail, in: window)?.frame ?? nil
@@ -338,14 +306,11 @@ final class MessageRailFixedSize: ChatStoryline {
         return (frame.height, transcript.railTicks.map(\.y))
     }
 
-    /// Where the ticks reach: in from the rail's inset from the scroll bar (`Size.railInset`) by
-    /// the longest, under the pointer (`railTickHover` and half a stroke).
     @MainActor static func column(_ story: StoryContext) -> CGRect? {
         guard let window = story.window, let rail = StoryElement(StoryID.Transcript.rail, in: window)?.frame ?? nil else { return nil }
         return CGRect(x: rail.maxX - 12 - 23, y: rail.minY, width: 23, height: rail.height)
     }
 
-    /// The code blocks, tables and tool boxes drawn in the window.
     @MainActor static func boxes(_ story: StoryContext) -> [CGRect] {
         guard let window = story.window else { return [] }
         let kinds = ["transcript.code[", "transcript.table[", "transcript.tool["]
@@ -353,7 +318,6 @@ final class MessageRailFixedSize: ChatStoryline {
             .compactMap { StoryRegistry.entry($0, in: window)?.frame }
     }
 
-    /// No box reaches under the rail's column.
     static func clear(_ label: String) -> Expect {
         Expect("no box under the rail (\(label))", found: { story in
             "column \(column(story).map { "\($0)" } ?? "none"), boxes \(boxes(story).map { "\(Int($0.minX))…\(Int($0.maxX))" })"
@@ -363,8 +327,6 @@ final class MessageRailFixedSize: ChatStoryline {
         }
     }
 
-    /// Pinched in to 2× on a code block's left, and scrolled until a box runs under the rail: the
-    /// rail's column halfway between its ticks, past its inner edge's fade, is one colour.
     private struct PinchOverBlock: Step {
         var label: String { "Pinched in to 2×, the rail clear over a box running under it" }
         var timeout: Duration? { .seconds(30) }
@@ -380,7 +342,6 @@ final class MessageRailFixedSize: ChatStoryline {
             let at = CGPoint(x: (local.x - clip.bounds.minX) / clip.bounds.width, y: (local.y - clip.bounds.minY) / clip.bounds.height)
             try await PinchZoomNewLineHolds.pinch(story, scroll, at: at, amount: (2 - scroll.magnification) / scroll.magnification)
             guard abs(scroll.magnification - 2) < 0.05 else { throw StoryFailure.other("the pinch left \(scroll.magnification)×") }
-            // Down the chat until a box runs under the rail's column.
             var under = false
             for _ in 0..<40 {
                 try await story.idle()
@@ -396,8 +357,6 @@ final class MessageRailFixedSize: ChatStoryline {
             else { throw StoryFailure.expectation("no box ran under the rail at 2×") }
             frame.cacheDisplay(in: frame.bounds, to: rep)
             let scale = CGFloat(rep.pixelsWide) / frame.bounds.width
-            // Past the backing's fade (the inner 30 % of the rail's 26 pt) to the ticks' edge;
-            // halfway between ticks.
             let xs = stride(from: column.maxX - 26 * 0.65, through: column.maxX - 1, by: 2)
             var seen: [String: Int] = [:]
             for (a, b) in zip(ticks, ticks.dropFirst()) {

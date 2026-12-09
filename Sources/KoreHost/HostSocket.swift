@@ -15,15 +15,12 @@ private let streamType = Int32(SOCK_STREAM.rawValue)
 private let streamType = SOCK_STREAM
 #endif
 
-/// The Unix socket the host listens on: its folder 0700, the socket 0600, made before the
-/// service says it's ready. Woken only by a connecting client.
 @MainActor
 package final class HostListener {
     package let path: URL
     private let fd: Int32
     private let source: DispatchSourceRead
 
-    /// `accepted`: a connected client whose peer is this user.
     package init(path: URL, accepted: @escaping @MainActor (HostSocket) -> Void) throws {
         self.path = path
         try HostPaths.privateFolder(path.deletingLastPathComponent())
@@ -40,7 +37,6 @@ package final class HostListener {
             MainActor.assumeIsolated {
                 let client = accept(fd, nil, nil)
                 guard client >= 0 else { return }
-                // No SO_NOSIGPIPE once its peer has gone (`Sockets.noSigPipe`): closed, not used.
                 guard Self.peerIsUser(client), Sockets.noSigPipe(client) else {
                     close(client)
                     return
@@ -72,10 +68,8 @@ package final class HostListener {
         }
     }
 
-    /// The peer's uid is this user's: getpeereid on macOS, SO_PEERCRED on Linux.
     static func peerProcess(_ fd: Int32) -> Int32 {
         #if canImport(Darwin)
-        // LOCAL_PEERPID (2) at SOL_LOCAL (0).
         var pid: Int32 = 0
         var length = socklen_t(MemoryLayout<Int32>.size)
         return getsockopt(fd, 0, 2, &pid, &length) == 0 ? pid : 0
@@ -92,7 +86,7 @@ package final class HostListener {
         guard getpeereid(fd, &uid, &gid) == 0 else { return false }
         return uid == getuid()
         #else
-        // struct ucred { pid_t pid; uid_t uid; gid_t gid; }, SO_PEERCRED being 17 on Linux.
+        // Linux struct ucred is {pid, uid, gid}; SO_PEERCRED is 17.
         var cred: (pid: Int32, uid: UInt32, gid: UInt32) = (0, 0, 0)
         var length = socklen_t(MemoryLayout.size(ofValue: cred))
         guard getsockopt(fd, SOL_SOCKET, 17, &cred, &length) == 0 else { return false }
@@ -100,11 +94,9 @@ package final class HostListener {
         #endif
     }
 
-    /// A client's connection to a path: what `attach` and tests use.
     package static func connect(to path: String) throws -> HostSocket {
         let fd = socket(AF_UNIX, streamType, 0)
         guard fd >= 0 else { throw HostSocketError.failed("socket") }
-        // Before connecting: it can't be set once a peer that answered has gone.
         Sockets.noSigPipe(fd)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -125,7 +117,6 @@ package final class HostListener {
     }
 }
 
-/// The C calls whose names the types above shadow.
 private enum Glue {
     static func bind(_ fd: Int32, _ address: UnsafePointer<sockaddr>, _ length: socklen_t) -> Int32 {
         #if canImport(Darwin)
@@ -157,9 +148,6 @@ enum HostSocketError: Error, CustomStringConvertible {
     }
 }
 
-/// What a client's link runs over: the box's Unix socket (`attach`, link 1.x frames) or a KoreNet
-/// session (`HostNet`, link 2.0 frames). Whole messages in and out; `backlog` is what waits for
-/// the peer, `drained` says it fell below `HostSocket.lowWater`.
 @MainActor
 package protocol LinkWire: AnyObject {
     var drained: (@MainActor () -> Void)? { get set }
@@ -178,26 +166,18 @@ extension LinkWire {
 
 extension HostSocket: LinkWire {}
 
-/// One connected socket: whole frames in, whole frames out. Reads are woken by the socket;
-/// writes never block: what the peer hasn't taken yet waits in this socket's own queue, drained
-/// as the peer reads. A peer that falls `outboundCap` behind is dropped (a client catches up by
-/// seq when it's back). Nothing runs while it's quiet.
 @MainActor
 package final class HostSocket {
     package let fd: Int32
-    /// The process at the other end when it connected (a Unix socket's peer), 0 when unknown.
     let peerPid: Int32
-    /// What `fd` is open on: a number something else closed and the system gave out again is
-    /// never read or written as this socket (a blocking read there would hold the main thread).
+    // fd numbers are reused after close: check identity before I/O, or a blocking read may hang the main thread.
     private let identity: Sockets.Identity?
     private var source: DispatchSourceRead?
     private var writer: DispatchSourceWrite?
     private var buffer = Data()
-    /// Bytes written but not yet taken by the peer.
     private var pending = Data()
     private var ended: (@MainActor () -> Void)?
     private(set) var closed = false
-    /// The queue drained below `lowWater`: a client paging a catch-up sends its next part.
     package var drained: (@MainActor () -> Void)?
     private let cue = DrainCue()
 
@@ -215,23 +195,16 @@ package final class HostSocket {
         #endif
     }
 
-    /// Bytes waiting for the peer.
     package var backlog: Int { pending.count }
 
-    /// `frame`: each whole frame read (at most `max`); `ended`: the peer went, sent too much, or
-    /// fell too far behind.
     package func start(max: Int, frame: @escaping @MainActor (Data) -> Void, ended: @escaping @MainActor () -> Void) {
         self.ended = ended
-        // Its source watches a copy of the descriptor, closed by its cancel handler: the socket's
-        // own closes at once (`close`), and a new connection given that number is never the one
-        // this source still watches while its cancel is under way.
         let watched = dup(fd)
         guard watched >= 0 else { return end() }
         let source = DispatchSource.makeReadSource(fileDescriptor: watched, queue: .main)
         source.setCancelHandler { _ = Glue2.close(watched) }
         source.setEventHandler { [weak self] in
             MainActor.assumeIsolated {
-                // A read queued as it closed: its number may be another socket's by now.
                 guard let self, !self.closed else { return }
                 guard self.ours else { return self.lost() }
                 var chunk = [UInt8](repeating: 0, count: 64 * 1024)
@@ -253,7 +226,6 @@ package final class HostSocket {
         source.resume()
     }
 
-    /// Queues one frame; false once the socket is gone.
     @discardableResult
     package func send(_ payload: Data) -> Bool {
         guard !closed else { return false }
@@ -270,7 +242,6 @@ package final class HostSocket {
         return !closed
     }
 
-    /// Writes what the peer takes now; the rest waits for it to be writable again.
     private func flush() {
         guard closed || pending.isEmpty || ours else { return lost() }
         while !pending.isEmpty, !closed {
@@ -305,8 +276,6 @@ package final class HostSocket {
         }
     }
 
-    /// This side is done: what's queued (its `bye`) still goes, and the client reads to its end
-    /// (`SocketEnd`), while nothing more reaches the link.
     package func close() { close(ending: true) }
 
     private func close(ending: Bool) {
@@ -318,7 +287,6 @@ package final class HostSocket {
         writer = nil
         let owed = pending
         pending = Data()
-        // A number no longer this socket's is someone else's to close.
         guard ours else { return }
         if ending { SocketEnd.start(copying: fd, owed: owed) }
         _ = Glue2.close(fd)
@@ -326,7 +294,6 @@ package final class HostSocket {
 
     private var ours: Bool { identity != nil && Sockets.identity(fd) == identity }
 
-    /// Its descriptor was closed under it (somewhere else): it ends without touching it again.
     private func lost() {
         guard !closed else { return }
         HostJournal.note("socket fd lost", [:])
@@ -339,7 +306,6 @@ package final class HostSocket {
         ended?()
     }
 
-    /// The peer went, sent too much, or fell too far behind: closed now.
     private func end() {
         guard !closed else { return }
         close(ending: false)

@@ -8,10 +8,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// 0.3.14 S2b, a box window on the Mac against a kore-host in this process: the tab it shows is
-/// the box window's active tab, and a phone's "Show on the Mac" selects it here, as in a Mac's own
-/// window (D1); "Close on <box>" closes it on the box, where closing the window only hides it here
-/// (D2). No CLI runs.
 @MainActor
 @Suite("box window shown and closed", .serialized)
 struct BoxWindowShownTests {
@@ -58,25 +54,21 @@ struct BoxWindowShownTests {
         let windowId = HostDaemon.windowID(app.path)
         func boxWindow() -> LinkWindow? { host.windows.first { $0.id == windowId } }
 
-        // D1: the tab shown here is the box window's active one, named for this Mac.
         let firstTab = try #require(window.tabs.first { chatId($0) == first.id })
         window.select(firstTab)
         #expect(await until { boxWindow()?.activeTabId == "t_" + first.id && boxWindow()?.shownOn == "laptop" })
-        // A phone's "Show on the Mac": the tab comes forward here.
         var args = ControlArgs()
         args.chatId = second.id
         #expect(host.apply(.control(.chatSelect, args), id: "s1", control: .act) { _ in }?.ok == true)
         #expect(await until { chatId(window.activeTab) == second.id })
         #expect(await until { boxWindow()?.activeTabId == "t_" + second.id })
 
-        // D2: closed on the box, by the box's rules: its chats close there, and the window goes.
         #expect(window.boxName == NodeNames.name(alias))
         #expect(await window.closeOnBox(force: false) == .closed)
         #expect(host.isClosed(app.path) && host.chat(first.id) == nil && host.chat(second.id) == nil)
         #expect(boxWindow() == nil)
     }
 
-    /// D2: a window on this Mac has no box to close on.
     @Test func aMacWindowHasNoBoxClose() async {
         let mac = Workspace(folder: URL(fileURLWithPath: "/tmp/kbs-mac-\(UUID().uuidString.prefix(6))"), restore: false)
         #expect(mac.boxName == nil)

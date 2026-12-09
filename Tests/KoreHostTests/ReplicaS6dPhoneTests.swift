@@ -7,9 +7,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 S6d on the box: a phone says `layout-authority` in its KoreNet hello, and lays out a
-/// box's windows as a Mac does once the box keeps its own layout (D4 C), its chats' reminders
-/// too (D9); a phone that doesn't say it is told to update (D17).
 extension NetPhoneHostTests {
     @Test func aPhoneThatSaysItLaysOutABoxsWindowsAndSetsItsReminders() async throws {
         let rig = try await NetRig.make()
@@ -39,7 +36,6 @@ extension NetPhoneHostTests {
         d.send(#"{"t":"cmd","id":"r2","cmd":{"type":"chat.reminder","chatId":"\#(a.id)"}}"#)
         #expect(try await d.next("result", id: "r2")["ok"] as? Bool == true && a.record.reminder == nil)
 
-        // A phone that doesn't say it: told to update, the layout as it was.
         let older = Device("old pixel", kind: .phone)
         try rig.store.book.update { $0.append(phoneRecord(rig, older, raise: SoftwareIdentity())) }
         let o = try dial(rig, older, linkCaps: ["deflate"])

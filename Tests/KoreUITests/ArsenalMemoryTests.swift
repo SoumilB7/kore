@@ -5,14 +5,11 @@ import Testing
 import src
 @testable import KoreUI
 
-/// This clone's own domains (`testDomain`): another clone's test run can't clear them.
 private let arsenalMemoryTestsDomain = testDomain("arsenal-memory-tests")
 
 @MainActor
 @Suite("Arsenal tiers kept across restarts", .serialized)
 struct ArsenalMemoryTests {
-    /// Set in each test's own body: another suite may swap the shared defaults between a suite's
-    /// init and its test, but not within a synchronous main-actor body.
     static func fresh() {
         ArsenalMemory.defaults = UserDefaults(suiteName: arsenalMemoryTestsDomain)!
         ArsenalMemory.clear()
@@ -42,12 +39,10 @@ struct ArsenalMemoryTests {
     @Test func survivesANewProcessReadingTheSameDefaults() {
         Self.fresh()
         ArsenalMemory.keep(.own, under: "claude:s2")
-        // What a restarted Kore reads: the same domain, read afresh.
         let reread = UserDefaults(suiteName: arsenalMemoryTestsDomain)!
         #expect((reread.array(forKey: ArsenalMemory.defaultsKey) as? [[String]])?.contains(["claude:s2", "own"]) == true)
     }
 
-    /// Device, the top tier, is kept and read back as itself, by its wire id.
     @Test func deviceIsKeptAsItself() {
         Self.fresh()
         ArsenalMemory.keep(.device, under: "codex:s3")
@@ -73,7 +68,6 @@ struct ArsenalMemoryTests {
         #expect(ArsenalMemory.tier(key: "claude:\(ArsenalMemory.limit)") == .watch)
     }
 
-    /// S8: once a box's copies here are gone, its chats' tiers and openers aren't kept here again.
     @Test func aRetiredBoxsChatsKeepNothingHere() throws {
         Self.fresh()
         let defaults = ArsenalMemory.defaults
@@ -91,8 +85,6 @@ struct ArsenalMemoryTests {
         #expect(BoxOpeners.all("mybox", defaults: defaults).isEmpty && BoxOpeners.all("other", defaults: defaults).count == 1)
     }
 
-    /// The note is a text block of its own before the user's, and where blocks are read as one text
-    /// it ends its own line: it can't run into what the user typed.
     @Test func claudesNoteEndsItsOwnLine() {
         Self.fresh()
         let note = KoreReach.note(tier: "Workspace", chat: "1a2b3c4d")

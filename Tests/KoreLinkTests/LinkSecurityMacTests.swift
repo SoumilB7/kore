@@ -9,11 +9,7 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// Link security (0.3.12) on the Mac's side. In `MacNetTests`' suite: its rigs share
-/// `NetAudit.watch`, so they run one at a time.
 extension MacNetTests {
-    /// RC2 (LS1-2): Allow on a box waiting at a box makes a record that only reads, the box's own
-    /// cap, never run (which a box turns into terminals, raw calls and pushed builds).
     @Test func allowingABoxWaitingAtABoxGivesItReadOnly() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
@@ -31,8 +27,6 @@ extension MacNetTests {
     }
 }
 
-/// RC3 on the Mac: a removal is noted in the book and travels to every box, a Mac's too; Devices
-/// says which box hasn't taken it yet, or can't (an older kore-host).
 extension MacNetCatchUpTests {
     func secondMac(_ rig: MacRig) throws -> DeviceRecord {
         let record = DeviceRecord(
@@ -50,7 +44,6 @@ extension MacNetCatchUpTests {
         devices.remove(studio.id)
         #expect(try rig.host.book.read().removed.map(\.id) == [studio.id])
         #expect(devices.untold == ["Studio removed · mybox not told yet"])
-        // A 0.3.12 box: the push names it, at this book's rev.
         let link = FakeBoxLink(box: box, rev: 2)
         link.takesVouch = true
         rig.net.catchUp(link)
@@ -61,8 +54,6 @@ extension MacNetCatchUpTests {
         #expect(devices.untold.isEmpty)
     }
 
-    /// H1 on the Mac: a box that keeps out a phone this Mac still holds (removed on its console)
-    /// says so, and Devices shows it until this Mac removes it too.
     @Test func aPhoneRemovedOnTheBoxShowsInDevices() throws {
         let (rig, box) = try rig()
         defer { rig.finish() }
@@ -78,11 +69,6 @@ extension MacNetCatchUpTests {
         #expect(!devices.untold.contains { $0.contains("removed on") })
     }
 
-    /// S5: a box whose book is its own names a device removed there with its removal's epoch.
-    /// Devices shows it with Allow again: Touch ID signs a re-allow with this Mac's approval key
-    /// over the box, the device and that epoch, sent to that box; taken, the line goes and the next
-    /// push carries the record back; refused, the line says why. A box that isn't linked, or this
-    /// Mac with no approval key, says so on the line and sends nothing.
     @Test func aPhoneRemovedOnABoxIsAllowedAgainWithTouchID() async throws {
         let (rig, box) = try rig()
         defer { rig.finish() }
@@ -100,25 +86,20 @@ extension MacNetCatchUpTests {
         let approver = SoftwareIdentity()
         let saved = MacNet.reallowSigner
         defer { MacNet.reallowSigner = saved }
-        // An older box (no `box-trust`): nothing sent, the line says why.
         MacNet.reallowSigner = { approver }
         await rig.net.allowAgain(kept)
         #expect(link.reallows.isEmpty && devices.keptOut.first?.note == "mybox isn't connected now")
-        // No approval key on this Mac: nothing sent.
         link.takesReallow = true
         MacNet.reallowSigner = { nil }
         await rig.net.allowAgain(kept)
         #expect(link.reallows.isEmpty && devices.keptOut.first?.note?.contains("console") == true)
-        // Signed with the approval key, over this box, the device and the epoch.
         MacNet.reallowSigner = { approver }
         await rig.net.allowAgain(kept)
         let ask = try #require(link.reallows.last)
         #expect(ask.device == pixel.id && ask.epoch == 4)
         #expect(IdentityProof.verify(try #require(Data(base64Encoded: ask.sig)), over: Reallow.digest(box: box.id, device: pixel.id, epoch: 4), key: approver.publicKey))
-        // Refused: the line says the box's word.
         rig.net.took(DevicesWire.Result(id: ask.id, ok: false, rev: 3, message: "It was removed here again since: allow it again from its newest removal."))
         #expect(devices.keptOut.first?.note == "It was removed here again since: allow it again from its newest removal.")
-        // Taken: the line goes, and a push goes at once with the phone.
         await rig.net.allowAgain(kept)
         let again = try #require(link.reallows.last)
         let pushes = link.posted.count
@@ -133,7 +114,6 @@ extension MacNetCatchUpTests {
         let studio = try secondMac(rig)
         let devices = MacNetDevices { rig.net }
         devices.remove(studio.id)
-        // 0.3.11: no `devices.vouch`, so no `removed` and no rev on the wire (it'd ignore them).
         let link = FakeBoxLink(box: box, rev: 2)
         rig.net.catchUp(link)
         let set = try #require(link.posted.last)
@@ -143,8 +123,6 @@ extension MacNetCatchUpTests {
     }
 }
 
-/// RC4 on the Mac: Allow cards show the device's key print, and a name that reads like another
-/// device's, or hides characters, gets no card at all.
 extension MacNetTests {
     @Test func aPhonesCardShowsItsKeyPrint() async throws {
         let rig = try MacRig()
@@ -169,7 +147,6 @@ extension MacNetTests {
             var fake = Phone(nodeKey: "nodekey:fake-\(i)")
             fake.name = name
             let end = try rig.dial(fake, enroll: true)
-            // Bounded: a refusal or a card, whichever comes (a card would wait for its answer).
             for _ in 0..<2000 where rig.net.refusals.count <= i && rig.shown.isEmpty && rig.asks.showing == nil {
                 await drainMain()
                 try await Task.sleep(for: .milliseconds(5))
@@ -181,8 +158,6 @@ extension MacNetTests {
         #expect(rig.shown.isEmpty)
         #expect(rig.net.refusals.count == 2 && rig.net.refusals.allSatisfy { $0.why != nil })
         #expect(rig.net.refusals.first?.line == "Pixe1 9 can't join · its name looks like Pixel 9")
-        // Hidden characters never reach a card here: the name is cleaned first (`MacNet.clean`),
-        // so this reads "Pixel 9" exactly, a reinstall's name, and its card shows its own key.
         var hidden = Phone(nodeKey: "nodekey:fake-2")
         hidden.name = "Pixel\u{202E} 9"
         let end = try rig.dial(hidden, enroll: true)
@@ -193,7 +168,6 @@ extension MacNetTests {
     }
 }
 
-/// RC4 (LS1-4): names as an Allow card reads them.
 @Suite("name check")
 struct NameCheckTests {
     @Test func hiddenMixedAndLookalikeNamesAreRefusedTheSameNameIsnt() {
@@ -208,7 +182,6 @@ struct NameCheckTests {
         #expect(NameCheck.refusal("Галина", others: []) == nil)
     }
 
-    /// The phone's Join screen prints the same digits (`KeyPrintTest` on Android: "abc").
     @Test func keyPrintsAreTheSHA256sFirstDigits() {
         #expect(KeyPrint.groups(Data("abc".utf8)) == "ba78 16bf 8f01" && KeyPrint.short(Data("abc".utf8)) == "ba7816bf")
     }

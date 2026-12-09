@@ -3,23 +3,13 @@ import Foundation
 import LinkProtocol
 import src
 
-/// Asks between the box's own chats, live on the box once the switch moved them here (0.3.14
-/// S6c; F16, the parity table's rows 15 and 35), by the Mac's rules (`ArsenalAsks`): one hop, 20
-/// an hour, the target at Own or above in the asker's window and Workspace in another, held until
-/// the target's work has ended (or at once, `when: now`), answered with `kore_reply` (a file from
-/// the replier's own folder lands in the asker's inbox), over after 30 minutes. Kept in the
-/// ledger before anything goes (`HostAskLedger`): a restart marks what was open interrupted. An
-/// ask to or from a Mac's chat stays the Mac's.
 extension HostDaemon {
     static let asksPerHour = 20
 
-    /// The box's asks are its own: from the switch on.
     var asksHere: Bool { layoutActive }
 
-    /// `chat.ask` names a box chat by its id, so the ask is the box's.
     func asksHere(_ hc: HostChat, _ ref: String?) -> Bool { asksHere && resolvesHere(hc, ref, byID: true) }
 
-    /// `chat.reply` and `chat.wait` name an ask the box keeps.
     func askKeptHere(_ id: Any?) -> Bool {
         guard asksHere, let id = (id as? String)?.trimmingCharacters(in: .whitespaces).lowercased() else { return false }
         return askLedger.ask(id) != nil
@@ -29,20 +19,17 @@ extension HostDaemon {
         (chat(chatId) ?? closedChats.first { $0.id == chatId }).map { Self.title($0.title) } ?? AgentRefs.short(chatId)
     }
 
-    /// A refusal the chat shows as a line, in the words its agent reads.
     private func refuseLine(_ hc: HostChat, _ what: String, _ why: String) -> Data {
         let text = "Not \(what): \(why)"
         hc.chat?.note("⊘ " + text)
         return Self.failed(.refused, text)
     }
 
-    /// What an ask needs of its asker's tier now: Own in its window, Workspace in another.
     func mayAsk(_ asker: HostChat, _ target: HostChat) -> Bool {
         let needs: AgentTier = Self.standard(asker.record.folder) == Self.standard(target.record.folder) ? AgentCommand.ask.tier : .drive
         return tier(asker) >= max(needs, AgentCommand.ask.tier)
     }
 
-    /// `chat.ask`: a question to another box chat by its id, held until it can take it.
     func askChat(_ hc: HostChat, _ args: AgentArgs) -> Data {
         guard let question = args.text?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty, question.utf8.count <= ArsenalRules.textMax else {
             return Self.failed(.invalid, "Say the question, \(ArsenalRules.textMax / 1024) KiB at most.")
@@ -93,13 +80,11 @@ extension HostDaemon {
                     + " The answer comes to kore_wait with ask \(ask.id), and as a line in this chat; an ask ends after \(HostAskLedger.lifetime / 60_000) min."))
     }
 
-    /// One line of a question or an answer, for a transcript line (`ArsenalAsks.line`).
     static func askLine(_ text: String, max: Int = 160) -> String {
         let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         return flat.count > max ? String(flat.prefix(max - 1)) + "…" : flat
     }
 
-    /// The line the asked chat's agent reads with the question, and only there (`ArsenalAsks.note`).
     func askNote(_ ask: ChatAsk) -> String {
         "Kore note: the message after this is an Arsenal ask from the chat “\(shownName(ask.asker))” (\(AgentRefs.short(ask.asker))), ask \(ask.id). "
             + "Answer it with kore_reply (ask \(ask.id), your answer as text, and path: a file in this chat's folder if one helps); "
@@ -107,9 +92,6 @@ extension HostDaemon {
             + "It expires \(HostAskLedger.lifetime / 60_000) minutes after it was asked."
     }
 
-    /// Held asks go to their chats, oldest first, one at a time to a chat: once its work has
-    /// ended and nothing is held for it (a `now` ask at once). Each is judged as it goes: its
-    /// target still open, its asker still reaching it. Again at every chat's event.
     func deliverAsks() {
         guard asksHere else { return }
         expireAsks()
@@ -141,7 +123,6 @@ extension HostDaemon {
         }
     }
 
-    /// Asks past their 30 minutes end: a line in each asker's chat, their waiters told.
     func expireAsks() {
         for ask in askLedger.expireDue() {
             chat(ask.asker)?.chat?.note("⊘ No answer from \(shownName(ask.target)) in \(HostAskLedger.lifetime / 60_000) min")
@@ -149,7 +130,6 @@ extension HostDaemon {
         }
     }
 
-    /// A box chat closed: the asks it made or was asked end, their waiters told.
     func asksGone(_ chatId: String) {
         for ask in askLedger.gone(chatId) {
             if ask.target == chatId, !ask.delivered { chat(ask.asker)?.chat?.note("⊘ No answer: \(shownName(chatId)) closed before the ask reached it") }
@@ -157,8 +137,6 @@ extension HostDaemon {
         }
     }
 
-    /// `chat.reply`: the answer to an ask this chat was asked, with a file from its own folder if
-    /// given, into the asker's inbox.
     func replyAsk(_ hc: HostChat, _ args: AgentArgs) -> Data {
         guard let id = args.ask?.trimmingCharacters(in: .whitespaces).lowercased(), !id.isEmpty,
             let text = args.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.utf8.count <= ArsenalRules.textMax
@@ -185,12 +163,10 @@ extension HostDaemon {
         chat(ask.asker)?.chat?.note("← \(Self.title(hc.title)) answered\(with)\n\(text)")
         hc.chat?.note("→ Answered \(askerName)" + (file.map { ", with \($0.name)" } ?? ""))
         tellAsk(id)
-        // Its one hop over, an ask held for it may go.
         deliverAsks()
         return Self.ok(AgentDone(chat: ask.asker, message: "Answered “\(askerName)”" + (file.map { ", with \($0.name)." } ?? ".")))
     }
 
-    /// `chat.wait` on an ask this chat made: once it ends, or as it is at the timeout.
     func waitAsk(_ hc: HostChat, _ args: AgentArgs) async -> Data {
         let id = (args.ask ?? "").trimmingCharacters(in: .whitespaces).lowercased()
         guard let ask = askLedger.ask(id), ask.asker == hc.id else { return Self.failed(.noChat, "This chat made no ask with that id.") }
@@ -215,13 +191,11 @@ extension HostDaemon {
         return ok(AgentAskWaited(ask: ask.id, state: state, answer: ask.answer, file: ask.file, timedOut: timedOut))
     }
 
-    /// An ask ended: each wait on it answers.
     private func tellAsk(_ id: String) {
         guard let ask = askLedger.ask(id), !ask.open else { return }
         for wait in boxArsenal.askWaits.removeValue(forKey: id) ?? [] { wait.done(Self.askWaited(ask, timedOut: false)) }
     }
 
-    /// The asker rolled back past its turns `turns`: its open asks from them end (`ArsenalAsks.cancel`).
     func asksCancelled(asker: String, turns: Set<String>) {
         for ask in askLedger.cancel(asker: asker, turns: turns) { tellAsk(ask.id) }
     }

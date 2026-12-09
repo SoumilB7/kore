@@ -8,8 +8,6 @@ import Testing
 
 @testable import KoreUI
 
-/// KoreNet's surfaces against korenet-first-connect.html, drawn in-process from scripted sides, as
-/// PNGs to look at: set `KORE_NET_SNAPSHOTS` to a folder. No keys, no pointer, no tailnet.
 @MainActor
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["KORE_NET_SNAPSHOTS"] != nil))
 struct NetSnapshotTests {
@@ -32,7 +30,6 @@ struct NetSnapshotTests {
         window.contentView = nil
     }
 
-    /// Devices as the window's pane, as tall as a window's column.
     static let pane = CGSize(width: 290, height: 600)
 
     static func status(_ state: BackendState = .running, peers: String = "", selfExtra: String = "", health: String = "[]") -> TailnetStatus {
@@ -49,7 +46,6 @@ struct NetSnapshotTests {
         return facts
     }
 
-    /// Devices over scripted sides; restored after.
     func with(_ net: ScriptedNet, phones: ScriptedPhones = ScriptedPhones(), boxes: [BoxFacts] = [], _ body: () async throws -> Void) async rethrows {
         let devices = Devices.shared
         devices.net = net
@@ -66,7 +62,6 @@ struct NetSnapshotTests {
         try await body()
     }
 
-    /// The title row's end: the network icon left of the clock.
     struct Bar: View {
         var body: some View {
             HStack(spacing: Size.tabGap) {

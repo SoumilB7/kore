@@ -5,13 +5,9 @@ import Testing
 
 @testable import KoreUI
 
-/// A grip pulled apart (board-resize-2.html, option A): the room becomes an empty leaf in the
-/// split tree with the other edge kept; under a tile's least it closes again; a slot closed
-/// gives its room back in proportion; a tile dropped in fills it; each is one undo step.
 struct BoardSlotTests {
     static let size = CGSize(width: 1296, height: 720)
 
-    /// One section of two tiles in a row, or a column.
     static func pair(_ axis: SplitAxis = .row) -> (Board, UUID, UUID) {
         let a = UUID(), b = UUID()
         let body = Split<BoardTile>.split(axis, [.init(.fraction(0.5), .leaf(BoardTile(id: a))), .init(.fraction(0.5), .leaf(BoardTile(id: b)))])

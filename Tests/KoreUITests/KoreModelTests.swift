@@ -5,15 +5,12 @@ import Testing
 @testable import KoreModel
 @testable import src
 
-/// The window model without UI (`KoreModel`, replica S3a): a folder's History and a window's tab
-/// groups, on their own as kore-host holds them, by tab ids.
 @MainActor
 struct KoreModelTests {
     private static func row(_ id: String, _ agent: SessionSummary.Agent = .claude, at seconds: TimeInterval, title: String = "t") -> SessionSummary {
         SessionSummary(id: id, agent: agent, title: title, updated: Date(timeIntervalSince1970: seconds))
     }
 
-    /// A history over scripted lists only (no CLI's own store read).
     private static func history(_ lists: @escaping (String) -> [SessionSummary], earlier: [URL] = []) -> FolderHistory {
         let folder = URL(fileURLWithPath: "/tmp/kore-model-\(UUID().uuidString)")
         return FolderHistory(place: { (folder, earlier) }, scripted: { { cli, path in (own: false, extra: path == folder ? lists(cli) : []) } })
@@ -78,27 +75,21 @@ struct KoreModelTests {
     @Test func groupsPlaceTabsByIdAndStayWhole() {
         let t = (0..<6).map { _ in UUID() }
         var groups = TabGroups()
-        // Resting 3 on 1: grouped, 3 right after 1.
         let (order, g, made) = groups.group(t[3], onto: t[1], order: t)
         #expect(made == g && order == [t[0], t[1], t[3], t[2], t[4], t[5]])
         groups.normalize(order: order)
-        // A new tab from inside the group goes past its end; between two of its tabs too.
         #expect(groups.newTabIndex(0, from: t[1], order: order) == 3)
         #expect(groups.newTabIndex(2, from: nil, order: order) == 3)
-        // Added after the group's last tab.
         let added = groups.add(t[5], to: g, order: order)!
         #expect(added == [t[0], t[1], t[3], t[5], t[2], t[4]])
         groups.normalize(order: added)
         #expect(groups.add(t[5], to: g, order: added) == nil)
-        // The middle one out, to just past the group's end.
         let out = groups.takeOut(t[3], order: added)
         #expect(out.left && out.order == [t[0], t[1], t[5], t[3], t[2], t[4]])
         groups.normalize(order: out.order!)
-        // Dropped inside the group's run without a group: past the run, in none.
         let moved = groups.move(t[4], to: 2, group: nil, order: out.order!)!
         #expect(moved == [t[0], t[1], t[5], t[4], t[3], t[2]] && groups.member[t[4]] == nil)
         groups.normalize(order: moved)
-        // The group's chip dragged to the end.
         #expect(groups.moving(g, to: 9, order: moved) == [t[0], t[4], t[3], t[2], t[1], t[5]])
         groups.rename(g, to: "work")
         groups.recolor(g, .rose)
@@ -127,7 +118,6 @@ struct KoreModelTests {
     }
 
     @Test func savedTabsReadAsTheyWereWritten() throws {
-        // As an older Kore wrote them: no group, reminder, opener or work.
         let old = #"{"tabs":[{"provider":"claude","session":"s1","title":"t"},{"file":"/a.txt"}],"active":1,"closed":[{"id":"5E550001-0000-4000-8000-000000000000","tab":{"provider":"codex"},"index":0}]}"#
         let saved = try JSONDecoder().decode(SavedTabs.self, from: Data(old.utf8))
         #expect(saved.tabs == [SavedTabs.Tab(provider: "claude", session: "s1", title: "t"), SavedTabs.Tab(file: "/a.txt")])
@@ -152,4 +142,3 @@ struct KoreModelTests {
         #expect(KeptOpeners.all("box", defaults: defaults).map(\.id) == ["a", "c"], "the oldest closed one went, never the open one")
     }
 }
-

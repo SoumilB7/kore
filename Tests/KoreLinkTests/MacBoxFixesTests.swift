@@ -11,10 +11,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// The Mac's side of today's box bugs (replica-eval SYNTHESIS §2): a box window against a
-/// kore-host in this process, its chats' CLIs stand-ins (`LaunchRecorder`). Inside the agent
-/// channel's suite: Stop all and the switch close the one channel and its grants, so these take
-/// turns with its tests (a pass's check once failed with the socket closed under it).
 extension AgentChannelTests {
     @MainActor
     @Suite("mac and box, today's fixes", .serialized)
@@ -42,7 +38,6 @@ extension AgentChannelTests {
                 host.sessionEnv["HOME"] = root.path
                 host.pastSessions = { _, _ in [] }
                 host.services.backend = { _, options in LaunchRecorder(options) }
-                // A chat's tool call from this process, known by its pass (its CLI's process stands in).
                 host.callerChat = { [weak host] _, ask in
                     guard let chat = host?.chat(ask.chatId)?.chat, HostDaemon.same(chat.agentPass, ask.pass) else { return nil }
                     return chat.id.uuidString
@@ -81,9 +76,6 @@ extension AgentChannelTests {
             }
         }
 
-        // MARK: T2
-
-        /// A box's link as a Stop all sees it: answers as told.
         @MainActor final class FakeStop: BoxStopLink {
             var answers: [Bool]
             var asked = 0
@@ -98,8 +90,6 @@ extension AgentChannelTests {
             func switchArsenalOn(rev: Int?) async -> Bool { true }
         }
 
-        /// T2: Stop all goes to every box; one not linked (or lost before it answered) is owed it, kept
-        /// across a quit, and sent it when it links; a box owed nothing hears nothing.
         @Test func aStopAllIsOwedToABoxAwayUntilItLinks() async throws {
             let suite = "kore-stops-\(UUID().uuidString.prefix(6))"
             let defaults = try #require(UserDefaults(suiteName: suite))
@@ -111,12 +101,9 @@ extension AgentChannelTests {
             stops.linked = { key in key == "here" ? here : key == "lost" ? lost : nil }
             stops.stopAll()
             #expect(await Rig.soon { here.asked == 1 && lost.asked == 1 && stops.owed == ["lost", "away"] })
-            // Kept across a quit.
             let again = BoxStops()
             again.defaults = defaults
             #expect(again.owed == ["lost", "away"])
-            // Turned on here while away (after the Stop all): spared; one turned off again isn't, nor
-            // one at a box owed nothing (FC2-2: no clocks).
             again.raised("away", chat: "c1", on: true)
             again.raised("away", chat: "c2", on: true)
             again.raised("away", chat: "c2", on: false)
@@ -129,7 +116,6 @@ extension AgentChannelTests {
             try await Task.sleep(for: .milliseconds(50))
             #expect(here.asked == 1 && away.asked == 1 && lost.asked == 2)
             #expect(away.spare == [["c1"]] && lost.spare.last == [] && again.raisedAway.isEmpty)
-            // A raise before a Stop all is stopped by it.
             again.owed = ["away"]
             again.raised("away", chat: "c4", on: true)
             again.linked = { _ in nil }
@@ -138,8 +124,6 @@ extension AgentChannelTests {
             #expect(again.raisedAway["away"] == nil)
         }
 
-        /// FC2-1: a Stop all owed to a box away still reaches it after it's rekeyed to its KoreNet id
-        /// (its stores moved, the link known by the new key); a forgotten box is owed nothing.
         @Test func anOwedStopAllFollowsTheBoxThroughARekey() async throws {
             let suite = "kore-stops-\(UUID().uuidString.prefix(6))"
             let defaults = try #require(UserDefaults(suiteName: suite))
@@ -151,7 +135,6 @@ extension AgentChannelTests {
             stops.stopAll()
             #expect(stops.owed == ["mine", "other", "gone"])
             #expect(BoxChatStores.holds(defaults, "mine"))
-            // The rekey moves the box's stores; forgetting one drops them.
             BoxChatStores.move(defaults, from: "mine", to: "n1")
             BoxChatStores.move(defaults, from: "gone", to: nil)
             #expect(stops.owed == ["n1", "other"])
@@ -160,8 +143,6 @@ extension AgentChannelTests {
             #expect(await Rig.soon { rekeyed.asked == 1 && stops.owed == ["other"] })
         }
 
-        /// T2: the Mac's Stop all, and its switch turned off, turn off Arsenal on a box chat this Mac
-        /// has no tab for (in a folder no window here shows).
         @Test func stopAllAndTheSwitchReachABoxChatWithNoTabHere() async throws {
             let rig = try await Rig()
             defer { rig.finish() }
@@ -187,17 +168,12 @@ extension AgentChannelTests {
             #expect(home.arsenal == "drive")
             Arsenal.shared.stopAll()
             #expect(await Rig.soon { home.arsenal == nil && stops.owed.isEmpty })
-            // The switch turned off does the same.
             Arsenal.shared.adopt(allowed: true)
             rig.host.arsenalSaid("own", home)
             Arsenal.shared.setAllowed(false)
             #expect(await Rig.soon { home.arsenal == nil })
         }
 
-        // MARK: T11
-
-        /// T11: a chat closed (or archived) on the box, by a phone, another Mac or its own Arsenal,
-        /// leaves its tab here too; nothing is closed back, and the others stay.
         @Test func aChatClosedOnTheBoxLeavesItsTabHere() async throws {
             let rig = try await Rig()
             defer { rig.finish() }
@@ -207,16 +183,11 @@ extension AgentChannelTests {
             rig.host.close(second)
             #expect(await Rig.soon { rig.ids() == [first.id] }, "\(rig.ids())")
             #expect(rig.host.chat(first.id) != nil)
-            // Archived on the box: the same.
             rig.host.close(first)
             #expect(await Rig.soon { rig.ids().isEmpty })
             #expect(!rig.box.canReopen)
         }
 
-        // MARK: T20
-
-        /// T20, the way production goes: a box chat's new chat, unplaced, is the box's own (the Mac
-        /// never sees the call); this Mac's window takes it from the box's delta, as a tab at the end.
         @Test func aBoxChatsNewChatComesFromTheBoxAsATabAtTheEnd() async throws {
             let rig = try await Rig()
             defer { rig.finish() }

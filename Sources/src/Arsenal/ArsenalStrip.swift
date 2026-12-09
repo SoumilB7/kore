@@ -1,9 +1,5 @@
 import Foundation
 
-/// A window's tabs as Arsenal keeps them tidy, by the Mac's rules (`Workspace`'s tab groups and
-/// `ArsenalTabs`), for a window the box lays out (0.3.14 S6; F20): its tabs in order, each in at
-/// most one group, a group's tabs side by side. A group a chat made has its key (`madeBy`); the
-/// user's (none) keep their tabs, name and place unless the user asked for it in that chat.
 package struct ArsenalStrip: Equatable, Sendable {
     package struct Group: Equatable, Sendable {
         package var id: String
@@ -21,10 +17,8 @@ package struct ArsenalStrip: Equatable, Sendable {
         }
     }
 
-    /// `kore_arrange`'s ask, as the Mac's `ArsenalArrange`.
     package struct Ask: Equatable, Sendable {
         package var tabs: [String] = []
-        /// A group's name or `@<tab id>`; "" takes the tabs out of their groups.
         package var group: String?
         package var to: String?
         package var fold: Bool?
@@ -42,7 +36,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         }
     }
 
-    /// A group's colours, as a Mac's tab groups have them (`TabGroupColor`).
     package static let colors = ["blue", "teal", "green", "sand", "orange", "rose", "violet", "grey"]
     package static let tabsMax = 64
     package static let nameMax = 60
@@ -50,17 +43,13 @@ package struct ArsenalStrip: Equatable, Sendable {
     package var tabs: [String]
     package var groups: [Group]
     package var member: [String: String]
-    /// The tab in front.
     package var front: String?
-    /// Each tab's id as an agent names it (a chat's short id), and a chat tab's full chat id.
     package var names: [String: String]
     package var ids: [String: String]
 
     package init(tabs: [String], groups: [Group] = [], member: [String: String] = [:], front: String? = nil, names: [String: String] = [:], ids: [String: String] = [:]) {
         (self.tabs, self.groups, self.member, self.front, self.names, self.ids) = (tabs, groups, member, front, names, ids)
     }
-
-    // MARK: Lookups
 
     package func name(_ tab: String) -> String { names[tab] ?? tab }
 
@@ -70,17 +59,14 @@ package struct ArsenalStrip: Equatable, Sendable {
 
     package func members(of group: String) -> [String] { tabs.filter { member[$0] == group } }
 
-    /// A group's name for an agent: its own, or `@` and its first tab's id.
     package func groupName(_ group: Group) -> String { group.name.isEmpty ? "@" + (members(of: group.id).first.map(name) ?? "") : group.name }
 
-    /// The tab a ref names: a chat's short or full id, or a tab's id.
     package func tab(_ ref: String) -> String? {
         let ref = ref.trimmingCharacters(in: .whitespaces).lowercased()
         guard !ref.isEmpty else { return nil }
         return tabs.first { ids[$0]?.lowercased() == ref || name($0).lowercased() == ref }
     }
 
-    /// The group a name names (any case), or `@<tab id>` that tab's.
     package func group(named ref: String) -> Group? {
         let ref = ref.trimmingCharacters(in: .whitespaces)
         if ref.hasPrefix("@") { return tab(String(ref.dropFirst())).flatMap { group(of: $0) } }
@@ -96,10 +82,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         if let i = groups.firstIndex(where: { $0.id == id }) { change(&groups[i]) }
     }
 
-    // MARK: The strip's rules (`TabGroups`)
-
-    /// Kept true to the tabs: members that left are dropped, a group's tabs past its first run
-    /// leave it, and a group with no tabs goes. Never moves a tab.
     package mutating func normalize() {
         let present = Set(tabs)
         let known = Set(groups.map(\.id))
@@ -120,7 +102,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         groups.removeAll { !used.contains($0.id) }
     }
 
-    /// Into a group, after its last tab.
     package mutating func add(_ tab: String, to group: String) {
         guard self.group(group) != nil, member[tab] != group else { return }
         var order = tabs.filter { $0 != tab }
@@ -131,7 +112,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         normalize()
     }
 
-    /// Out of its group, to just past the group's end (or where it is, at either end).
     package mutating func removeFromGroup(_ tab: String) {
         guard let group = member[tab] else { return }
         let run = tabs.indices.filter { member[tabs[$0]] == group }
@@ -143,14 +123,11 @@ package struct ArsenalStrip: Equatable, Sendable {
         normalize()
     }
 
-    /// The group's tabs stay where they are, without the group.
     package mutating func ungroup(_ group: String) {
         groups.removeAll { $0.id == group }
         member = member.filter { $0.value != group }
     }
 
-    /// A tab dropped at `index` among the others, in `group` or none: a tab in a group lands
-    /// inside its run, one in none never inside another group's.
     package mutating func moveTab(_ tab: String, to index: Int, group: String?) {
         guard let from = tabs.firstIndex(of: tab) else { return }
         var order = tabs
@@ -168,7 +145,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         normalize()
     }
 
-    /// The whole group at `index` among the others, never inside another group.
     package mutating func moveGroup(_ group: String, to index: Int) {
         let moving = members(of: group)
         guard !moving.isEmpty else { return }
@@ -190,11 +166,8 @@ package struct ArsenalStrip: Equatable, Sendable {
         return id
     }
 
-    // MARK: Arsenal
-
     private static let placeLine = "to is start, end, before:<tab or group> or after:<tab or group>."
 
-    /// Why `place` isn't one of kore_arrange's places.
     package static func placeRefusal(_ place: String) -> String? {
         let lower = place.lowercased()
         if ["start", "end"].contains(lower) || lower.hasPrefix("before:") || lower.hasPrefix("after:") { return nil }
@@ -206,10 +179,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         return "\(name) is the user's group: change it only when the user asked for it in this chat (asked: true); folding or opening it needs no ask."
     }
 
-    /// A tab an agent opened: where `to` says; else just after the caller's tab (after its group),
-    /// past the tabs and groups it opened there already (`made`: a group's maker is the caller;
-    /// `helper`: a tab's chat is its helper). A caller in another window: it stays where it
-    /// opened. Why not, when `to` names nothing here.
     package mutating func settle(_ tab: String, to place: String?, caller: String?, made: (String) -> Bool, helper: (String) -> Bool) -> String? {
         guard tabs.contains(tab) else { return nil }
         if let place = place?.trimmingCharacters(in: .whitespaces), !place.isEmpty {
@@ -235,8 +204,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         return nil
     }
 
-    /// A tab an agent opened, put in the group `name` names (joined, or made by `key` as `id`). A
-    /// user's group may take a tab: nothing of theirs moves. `front`: its group opens.
     package mutating func join(_ tab: String, group name: String, by key: String, front: Bool, id: String) -> Result<String, ArsenalRefusal> {
         guard tabs.contains(tab) else { return .failure(.init("Its tab isn't in this window.")) }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -255,9 +222,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         return .success("In group “\(group(joined).map(groupName) ?? trimmed)”.")
     }
 
-    /// `kore_arrange`, as the Mac's `arsenalArrange`: the tabs join or leave a group, then they
-    /// (or else the group) move, the group folds, opens, is renamed or dissolved, and a tab is
-    /// shown. `elsewhere`: a tab another window has. Answers with the strip's new order.
     package mutating func arrange(_ ask: Ask, by key: String, window: String, id: String, elsewhere: (String) -> Bool = { _ in false }) -> Result<String, ArsenalRefusal> {
         func no(_ line: String) -> Result<String, ArsenalRefusal> { .failure(.init(line)) }
         guard ask.tabs.count <= Self.tabsMax else { return no("\(Self.tabsMax) tabs at most.") }
@@ -290,19 +254,16 @@ package struct ArsenalStrip: Equatable, Sendable {
             if let taken = group(named: trimmed), taken.id != subject?.id { return no("A group here is called “\(taken.name)” already.") }
         }
 
-        // The user's groups: what of theirs would change.
         let owned = { (group: Group?) in group != nil && group?.madeBy == nil }
         if !ask.asked {
             let joining = subject?.id
             for tab in moving {
                 let from = group(of: tab)
-                // Leaving (or moving out of, or within) a user's group changes it; joining one doesn't.
                 if owned(from), leaving || (joining != nil && joining != from?.id) || place != nil { return no(ownedLine(from!)) }
             }
             if let subject, owned(subject), ask.name != nil || ask.ungroup || (moving.isEmpty && place != nil) { return no(ownedLine(subject)) }
         }
 
-        // 1. Into a group, or out of theirs.
         if leaving {
             for tab in moving { removeFromGroup(tab) }
         } else if let groupRef, !groupRef.isEmpty, !moving.isEmpty {
@@ -311,17 +272,13 @@ package struct ArsenalStrip: Equatable, Sendable {
                 for tab in moving where member[tab] != group { add(tab, to: group) }
             }
         }
-        // 2. Its name, or its end.
         if let name = ask.name, let id = subject?.id { update(id) { $0.name = name.trimmingCharacters(in: .whitespacesAndNewlines) } }
         if ask.ungroup, let id = subject?.id {
             ungroup(id)
             subject = nil
         }
-        // 3. Where they go.
         if let place, let refusal = self.place(place, moving: moving, group: moving.isEmpty ? subject?.id : nil) { return no(refusal) }
-        // 4. Folded or open.
         if let fold = ask.fold, let id = subject?.id { update(id) { $0.folded = fold } }
-        // 5. Shown: the tab out of a group a chat made (a user's opens), in front.
         if ask.show {
             if let tab = moving.first {
                 if let group = group(of: tab) {
@@ -336,8 +293,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         return .success(orderLine(window))
     }
 
-    /// The tabs (or else the group) moved to `place`; why not, when it names nothing here. A tab
-    /// keeps its group beside one of its tabs, joins one it lands inside, else leaves its own.
     package mutating func place(_ place: String, moving: [String], group: String?) -> String? {
         let lower = place.lowercased()
         let leaving = Set(group.map(members) ?? moving)
@@ -377,8 +332,6 @@ package struct ArsenalStrip: Equatable, Sendable {
         return nil
     }
 
-    /// The strip in one line: `[Group: a b]` a group's tabs, `…, folded` a folded one, `*` the tab
-    /// in front.
     package func orderLine(_ window: String) -> String {
         var parts: [String] = []
         var index = 0

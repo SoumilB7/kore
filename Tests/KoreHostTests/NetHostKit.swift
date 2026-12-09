@@ -8,7 +8,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// A tailnet that answers from what a test set: no LocalAPI, no sockets.
 final class FakeTailnet: Tailnet {
     let state = Mutex<(status: TailnetStatus, whois: [String: TailnetWhoIs])>((TailnetStatus(backendState: .stopped, selfNode: nil), [:]))
 
@@ -19,7 +18,6 @@ final class FakeTailnet: Tailnet {
         guard let who = state.withLock({ $0.whois[address] }) else { throw TailnetError.notTailnet(address) }
         return who
     }
-    /// Bus subscriptions held now (a real bus stays open until its reader lets go).
     let buses = Mutex(0)
     func events() -> AsyncStream<TailnetEvent> {
         buses.withLock { $0 += 1 }
@@ -42,14 +40,12 @@ final class FakeTailnet: Tailnet {
     }
 }
 
-/// A clock tests move by hand.
 final class HandClock: Sendable {
     private let time = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
     var now: Date { time.withLock { $0 } }
     func advance(_ seconds: TimeInterval) { time.withLock { $0 = $0.addingTimeInterval(seconds) } }
 }
 
-/// Journal lines one test saw (its own watcher: suites run side by side).
 final class Journal: Sendable {
     private let seen = Mutex<[String]>([])
     private let id = Mutex<UUID?>(nil)
@@ -59,8 +55,6 @@ final class Journal: Sendable {
     func audit(_ event: String) -> [String] { lines.filter { $0.hasPrefix("audit \(event)") } }
 }
 
-/// A box daemon in a scratch folder with KoreNet in front of it (a fake tailnet; no port bound),
-/// and Macs, phones and boxes dialling it over socketpairs.
 @MainActor
 final class NetRig {
     let rig: HostRig
@@ -75,7 +69,6 @@ final class NetRig {
         rig.host.now = { [clock] in clock.now }
         try rig.host.start()
         identity = try BoxIdentity.loadOrCreate(rig.paths)
-        // `kore-host join` just ran: the claim window is open.
         try NetJoin.mark(rig.paths, at: clock.now)
         tailnet = FakeTailnet(status: status)
         let made = tailnet
@@ -84,7 +77,6 @@ final class NetRig {
         net.join(tailnet)
     }
 
-    /// A rig whose first look at the tailnet (off the main thread) has been applied.
     static func make(status: TailnetStatus = FakeTailnet.status()) async throws -> NetRig {
         let made = try NetRig(status: status)
         await made.net.settled()
@@ -93,14 +85,12 @@ final class NetRig {
 
     func finish() { rig.finish() }
 
-    /// The box as a device's own book holds it.
     var boxRecord: DeviceRecord {
         DeviceRecord(
             id: identity.device, name: "box-1", kind: .box, abilities: [.read], identityKey: identity.signer.publicKey, nodeKeys: ["nodekey:box"],
             userId: 7, fqdn: "box-1.tail.ts.net.", added: clock.now)
     }
 
-    /// A device's record as the box would hold it.
     func record(_ device: Device, owner: Bool? = nil, nodeKeys: [String]? = nil, issuedBy: UUID? = nil) -> DeviceRecord {
         DeviceRecord(
             id: device.id, name: device.name, kind: device.kind, abilities: DeviceStore.abilities(device.kind), owner: owner ?? (device.kind == .mac),
@@ -113,9 +103,6 @@ final class NetRig {
         try store.book.update { $0.append(made) }
     }
 
-    /// A device dialling the box: the box's half goes through `HostNet.greet` as an accepted
-    /// connection would (WhoIs `whois`, or the SSH route).
-    /// `pinned` false: the device's own book doesn't hold the box (it hangs up at the challenge).
     func dial(
         _ device: Device, route: Binding.Route = .tailnet, whois: TailnetWhoIs? = nil, enroll: NetControl.Enroll? = nil, pinned: Bool = true,
         linkCaps: [String]? = nil
@@ -128,7 +115,6 @@ final class NetRig {
         return session
     }
 
-    /// The device's end of a link on `fd` (connected however the test likes: a real port).
     func client(
         _ device: Device, fd a: Int32, route: Binding.Route = .tailnet, enroll: NetControl.Enroll? = nil, pinned: Bool = true, linkCaps: [String]? = nil
     ) throws -> Dialled {
@@ -146,7 +132,6 @@ final class NetRig {
     }
 }
 
-/// One device's identity.
 struct Device {
     var id = UUID()
     var name: String
@@ -161,13 +146,11 @@ struct Device {
     }
 }
 
-/// The device's end of a session: what came, decoded as link bodies.
 @MainActor
 final class Dialled {
     let session: NetSession
     var got: [Data] = []
 
-    /// Pumped along with the session (an attach relay).
     var also: (() -> Void)?
 
     init(_ session: NetSession) { self.session = session }
@@ -184,7 +167,6 @@ final class Dialled {
         got += session.pump().map(\.payload)
     }
 
-    /// Waits (yielding to the main queue, never sleeping) until `check` holds.
     func until(_ check: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         let end = ContinuousClock.now + .seconds(30)
         while !check() {
@@ -200,11 +182,8 @@ final class Dialled {
     func decoded<T: Decodable>(_ type: T.Type) -> [T] { got.compactMap { try? JSONDecoder().decode(T.self, from: $0) } }
 }
 
-/// The far side of a hello rewrite: frames from the client go through `NetAttach.inject`.
 extension NetRig {
-    /// Dials over SSH with the hello rewritten as `attach --proto 2` would.
     func dialAttach(_ device: Device, grant: Grant, enroll: NetControl.Enroll?) throws -> Dialled {
-        // client ↔ [a b] attach-side relay [c d] ↔ greet
         let (clientFd, relayIn) = try Sockets.pair()
         let (relayOut, boxFd) = try Sockets.pair()
         let book = DeviceBook(url: rig.root.appendingPathComponent("macs/\(device.id.uuidString).json"))
@@ -222,7 +201,6 @@ extension NetRig {
     }
 }
 
-/// Moves bytes between two descriptors (the attach relay in a test), rewriting the client's hello.
 @MainActor
 final class Relay {
     let fromClient: Int32

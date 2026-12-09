@@ -25,7 +25,6 @@ struct CronScheduleTests {
         #expect(CronSchedule("0 9-17/4 * * *")?.next(after: Self.date(2026, 10, 25, 9, 1), calendar: Self.calendar) == Self.date(2026, 10, 25, 13, 0))
     }
 
-    /// 2026-10-25 is a Sunday: a Monday job fires the next day; both day fields restricted fire on either.
     @Test func daysOfTheWeekAndMonth() {
         #expect(CronSchedule("0 9 * * 1")?.next(after: Self.date(2026, 10, 25, 10, 0), calendar: Self.calendar) == Self.date(2026, 10, 26, 9, 0))
         #expect(CronSchedule("0 9 * * 7")?.next(after: Self.date(2026, 10, 25, 8, 0), calendar: Self.calendar) == Self.date(2026, 10, 25, 9, 0))

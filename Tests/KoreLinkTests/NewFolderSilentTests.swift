@@ -10,26 +10,19 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// `kore new --folder` (Device) and `--silent` on new, open and a send's wake (the owner, for
-/// 0.3.7): another folder's window, the open one or one opened for it; the tab in front kept, the
-/// window left where it is. Windows open and come forward through `ArsenalWindows`' seams.
 extension AgentChannelTests {
     @MainActor
     @Suite("new chats in another folder, and silent ones", .serialized)
     struct NewFolderSilentTests {
         typealias Rig = SendWakeTests.Rig
 
-        /// What the seams were asked: windows opened (place, quiet) and windows brought forward.
         final class Seen {
             var opened: [(FilePlace, Bool)] = []
             var fronted: [Workspace] = []
             var checked: [String] = []
-            /// The windows the fake opened, held as the app's open list holds them.
             var made: [Workspace] = []
         }
 
-        /// The rig, its caller at `tier`, and windows opened as a fake: a Mac folder's at once, a
-        /// box's never (no box here).
         func rig(_ cli: String, tier: AgentTier = .device, past: [SessionSummary] = []) throws -> (Rig, Seen, () -> Void) {
             let rig = try Rig(past, callerCLI: cli)
             AgentGrants.set(tier, chat: rig.caller.id.uuidString)
@@ -60,7 +53,6 @@ extension AgentChannelTests {
             return (object["ok"] as? Bool == true, object["code"] as? String, (data["message"] ?? object["message"]) as? String ?? "", data["chat"] as? String)
         }
 
-        /// A window's tabs and the opens seen, for a failure's message.
         static func state(_ window: Workspace, _ seen: Seen?) -> String {
             let tabs = window.tabs.map { $0.chat.map { "\($0.provider.id) \(AgentReads.short($0.id.uuidString))\($0.status.isRunning ? " running" : "") “\($0.title)” in \($0.folder.path)" } ?? "empty" }
             return "tabs \(tabs), opened \(seen.map { "\($0.opened.map(\.0))" } ?? "-")"
@@ -73,8 +65,6 @@ extension AgentChannelTests {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return url
         }
-
-        // MARK: Tiers
 
         @Test(arguments: ["claude", "codex"]) func onlyDeviceOpensAChatInAnotherFolder(cli: String) async throws {
             for tier in [AgentTier.watch, .own, .drive] {
@@ -97,8 +87,6 @@ extension AgentChannelTests {
             }
         }
 
-        // MARK: Paths
-
         @Test func thePathMustBeAFolderWithTildeAndLinksResolved() async throws {
             let (rig, seen, done) = try rig("claude")
             defer { done() }
@@ -110,11 +98,9 @@ extension AgentChannelTests {
             #expect(!notFolder.ok && notFolder.message.hasSuffix("notes.txt is a file, not a folder."), "\(notFolder)")
             let empty = try await call(rig, "chat.new", ["folder": " "])
             #expect(!empty.ok && empty.code == "invalid")
-            // With place mac, a folder names an open Mac window: none open is this one.
             let both = try await call(rig, "chat.new", ["folder": rig.root.path, "place": "mac"])
             #expect(!both.ok && both.code == "no_window" && both.message.hasPrefix("No Mac window for \(rig.root.path) · name a folder"), "\(both)")
             #expect(seen.opened.isEmpty)
-            // A link to an open window's folder is that window; a relative path is under the caller's.
             let other = try rig.other("b", [])
             let link = rig.root.appendingPathComponent("b-link")
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: other.folder)
@@ -124,11 +110,8 @@ extension AgentChannelTests {
             let relative = try await call(rig, "chat.new", ["folder": "inner"])
             #expect(relative.ok, "\(relative)")
             #expect(seen.opened.count == 1 && seen.opened[0].0 == .mac(ArsenalFetch.real(inner.path)))
-            // ~ is the home folder, links followed.
             #expect(ArsenalFetch.real("~") == FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().standardizedFileURL.path)
         }
-
-        // MARK: Windows
 
         @Test(arguments: ["claude", "codex"]) func anOpenWindowTakesTheTabAndANewOneOpens(cli: String) async throws {
             let (rig, seen, done) = try rig(cli)
@@ -136,16 +119,13 @@ extension AgentChannelTests {
             let other = try rig.other("b", [])
             let said = try await call(rig, "chat.new", ["folder": other.folder.path, "text": "hello"])
             let made = try #require(chat(said.chat), "\(said)")
-            // Answered once the chat exists: its message goes once its CLI is up.
             let short = AgentReads.short(made.id.uuidString)
             #expect(
                 said.ok && said.message == "Opened a \(rig.caller.provider.name) chat in b (\(AgentChannel.startsWith(made))). "
                     + "Its CLI is starting: the message goes once it's up (kore_wait \(short) waits for it).", "\(said)")
             #expect(await OpenBox.soon { WakeBackend.made.contains { $0.sent.contains(HelperRule.applied("hello")) } })
-            // In that window, its tab in front, the window brought forward; the caller's untouched.
             #expect(other.activeTab.chat === made && rig.home.activeTab.chat === rig.caller)
             #expect(seen.opened.isEmpty && seen.fronted.count == 1 && seen.fronted[0] === other)
-            // No window has c: one opens (not quietly), and the chat is its.
             let c = try folder(rig, "c")
             let fresh = try await call(rig, "chat.new", ["folder": c.path])
             let freshChat = try #require(chat(fresh.chat), "\(fresh)")
@@ -153,17 +133,11 @@ extension AgentChannelTests {
             #expect(seen.opened.count == 1 && seen.opened[0].0 == .mac(ArsenalFetch.real(c.path)) && seen.opened[0].1 == false)
             let window = try #require(ArsenalWindows.shown(.mac(ArsenalFetch.real(c.path))))
             #expect(window.activeTab.chat?.id.uuidString == fresh.chat)
-            // Opened, it came forward as it opened: not again.
             #expect(seen.fronted.count == 1)
-            // A second for c: its window now, none opened.
             let again = try await call(rig, "chat.new", ["folder": c.path])
             #expect(again.ok && seen.opened.count == 1 && window.tabs.count == 2, "\(again) \(Self.state(window, seen))")
         }
 
-        /// A chat it opened in another folder's window (its Arsenal off) is the caller's to follow:
-        /// listed, read, waited on and sent to, as one in its own folder; below Device another
-        /// folder's chat it didn't open stays out (a box's, 2026-11-29: chats opened there were in
-        /// no list), at Device it's seen too (the owner, 2026-12-06: Device sees all).
         @Test(arguments: ["claude", "codex"]) func aChatItOpenedInAnotherFolderIsListedReadAndWaitedOn(cli: String) async throws {
             let (rig, _, done) = try rig(cli)
             defer { done() }
@@ -172,12 +146,10 @@ extension AgentChannelTests {
             let made = try #require(chat(said.chat), "\(said)")
             let short = AgentReads.short(made.id.uuidString)
             #expect(AgentGrants.tier(chat: made.id.uuidString) == .off)
-            // Someone else's chat in that window: not the caller's.
             let theirs = Chat(provider: try #require(Registry.provider(cli)), folder: other.folder)
             let tab = ChatTab()
             tab.chat = theirs
             other.tabs.append(tab)
-            // At Device: theirs too.
             let all = AgentReads.chats(own: rig.caller.id.uuidString).map(\.short)
             #expect(all.contains(short) && all.contains(AgentReads.short(theirs.id.uuidString)), "\(all)")
             let seen = try await call(rig, "tx.read", ["chat": AgentReads.short(theirs.id.uuidString)])
@@ -192,13 +164,10 @@ extension AgentChannelTests {
             let waited = try await call(rig, "chat.wait", ["chat": short, "timeout": 1])
             #expect(waited.ok, "\(waited)")
             let sent = try await call(rig, "chat.send", ["chat": short, "text": "again"])
-            // Its first turn may still run: queued then.
             #expect(sent.ok && (sent.message == "Sent." || sent.message.hasPrefix("Queued")), "\(sent)")
             let refused = try await call(rig, "tx.read", ["chat": AgentReads.short(theirs.id.uuidString)])
             #expect(!refused.ok, "\(refused)")
         }
-
-        // MARK: The new chat
 
         @Test(arguments: ["claude", "codex"]) func itStartsWithArsenalOffCappedAndMadeByTheCaller(cli: String) async throws {
             FullAccessReachTests.rememberFullAccess()
@@ -214,7 +183,6 @@ extension AgentChannelTests {
             #expect(AgentGrants.tier(chat: made.id.uuidString) == .off)
             #expect(made.controls.mode != remembered && made.noFreer(than: rig.caller), "\(made.controls.mode)")
             #expect(made.arsenalStarted(by: rig.caller) && made.arsenalOrigins == Chat.origins(madeBy: rig.caller))
-            // A mode above the caller's is refused, as in its own window.
             let higher = try await call(rig, "chat.new", ["folder": other.folder.path, "mode": remembered])
             #expect(!higher.ok && higher.message == "Only you can start a chat above your own mode.", "\(higher)")
         }
@@ -231,24 +199,19 @@ extension AgentChannelTests {
             #expect(!over.ok && over.code == "limit", "\(over)")
         }
 
-        // MARK: Silent
-
         @Test(arguments: ["claude", "codex"]) func silentKeepsTheTabInFrontAndNothingComesForward(cli: String) async throws {
             let (rig, seen, done) = try rig(cli)
             defer { done() }
             let key = NSApp.keyWindow
-            // In the caller's own window: the caller's tab stays in front.
             let own = try await call(rig, "chat.new", ["silent": true])
             #expect(own.ok && rig.home.activeTab.chat === rig.caller, "\(own)")
             #expect(rig.home.tabs.compactMap(\.chat).contains { $0.id.uuidString == own.chat })
-            // In another open window, with a tab of its own in front.
             let other = try rig.other("b", [])
             let shown = try #require(other.start(provider: "claude", model: nil, select: true))
             let front = other.activeID
             let said = try await call(rig, "chat.new", ["folder": other.folder.path, "silent": true])
             #expect(said.ok && other.activeID == front && other.activeTab.chat === shown, "\(said)")
             #expect(other.tabs.last?.chat?.id.uuidString == said.chat)
-            // A window that has to open opens quietly.
             let c = try folder(rig, "c")
             let fresh = try await call(rig, "chat.new", ["folder": c.path, "silent": true])
             #expect(fresh.ok && seen.opened.count == 1 && seen.opened[0].1 == true, "\(fresh)")
@@ -256,8 +219,6 @@ extension AgentChannelTests {
             #expect(NSApp.keyWindow === key && other.activeID == front)
         }
 
-        /// Five silent opens in a row: each a few milliseconds of the main thread, the tab in front
-        /// never changed, and none of them shown (so none builds its view or starts its CLI).
         @Test(arguments: ["claude", "codex"]) func fiveSilentOpensStayLight(cli: String) async throws {
             let (rig, _, done) = try rig(cli)
             defer { done() }
@@ -276,7 +237,6 @@ extension AgentChannelTests {
             }
             let total = each.reduce(.zero, +)
             print("silent opens (\(cli)): each \(each.map { String(format: "%.2f", Double($0.components.attoseconds) / 1e15 + Double($0.components.seconds) * 1e3) }) ms; main thread for five: \(total)")
-            // Made, not started: no CLI runs for a tab no one has shown and nothing was sent to.
             let made = other.tabs.dropFirst().compactMap(\.chat)
             #expect(made.count == 5 && made.allSatisfy { !$0.status.isRunning }, "\(Self.state(other, nil))")
             #expect(total < .milliseconds(500), "\(total)")
@@ -289,7 +249,6 @@ extension AgentChannelTests {
             let opened = try await call(rig, "chat.open", ["session": SendWakeTests.login.id, "silent": true])
             #expect(opened.ok && rig.home.activeTab.chat === rig.caller, "\(opened)")
             #expect(rig.tabs.contains { $0.listedId == SendWakeTests.login.id })
-            // Open already: it stays where it is.
             let again = try await call(rig, "chat.open", ["session": SendWakeTests.login.id, "silent": true])
             #expect(again.ok && again.message == "It was open." && rig.home.activeTab.chat === rig.caller, "\(again)")
             let woken = try await call(rig, "chat.send", ["chat": "login button", "text": "hi", "silent": true])
@@ -313,8 +272,6 @@ extension AgentChannelTests {
             #expect(seen.opened.isEmpty && seen.fronted.isEmpty)
         }
 
-        // MARK: A box's folder
-
         @Test func aBoxFolderNeedsABoxKoreHasConnected() async throws {
             let (rig, seen, done) = try rig("claude")
             defer { done() }
@@ -325,7 +282,6 @@ extension AgentChannelTests {
             let down = try await call(rig, "chat.new", ["folder": "mybox:~/x"])
             #expect(!down.ok && down.message == ArsenalWindows.notConnected("mybox").message && down.message.hasPrefix("Kore isn't connected to "), "\(down)")
             #expect(seen.opened.isEmpty)
-            // Connected, the folder there: its window opens, quietly when asked.
             ArsenalWindows.boxReady = { _, path in
                 seen.checked.append(path)
                 return .success(path)

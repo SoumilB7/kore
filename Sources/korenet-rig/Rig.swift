@@ -1,14 +1,9 @@
-// The rig's machinery for `korenet-rig`: processes, Docker boxes, the Mac's userspace tailscaled
-// (its "installed Tailscale"), and the "browser" that finishes a sign-in page in Headscale.
-// Everything it makes is labelled com.kore.rig=1 and goes at the end (scripts/tests/korenet-real).
 #if os(macOS)
 import Darwin
 import Foundation
 import KoreTrust
 import Synchronization
 import Tailnet
-
-// MARK: Processes
 
 struct Ran: Sendable {
     var status: Int32
@@ -20,8 +15,6 @@ final class Collected: @unchecked Sendable {
     var data = Data()
 }
 
-/// Every command the rig ran, for the proof folder: when (seconds into the run), the line, and
-/// how many times in a row (a poll is one line).
 let ranCommands = Mutex<[(at: Double, line: String, count: Int)]>([])
 let rigStart = Date().timeIntervalSinceReferenceDate
 
@@ -33,7 +26,6 @@ func noteCommand(_ exe: String, _ args: [String]) {
     }
 }
 
-/// Runs a program to its end, killed after `timeout`; stdout and stderr together.
 func runSync(_ exe: String, _ args: [String], input: String? = nil, timeout: Double = 120, env: [String: String]? = nil) -> Ran {
     noteCommand(exe, args)
     let process = Process()
@@ -74,17 +66,11 @@ func docker(_ args: String..., input: String? = nil, timeout: Double = 120) asyn
 
 func now() -> Double { Date().timeIntervalSinceReferenceDate }
 
-// MARK: The rig's places
-
 struct RigPlaces: Sendable {
-    /// RIG_RUN: ssh config and keys, certs, this run's folders.
     let run: URL
-    /// RIG_BIN: tailscaled-darwin, tailscale-darwin, kore-tailnet-darwin (koretest).
     let bin: URL
-    /// RIG_HOSTBIN: kore-host-linux-aarch64, kore-tailnet-linux-aarch64 (Set up's binaries).
     let hostBin: URL
     let authKey: String
-    /// Short scratch (Unix socket paths are ≤104 bytes): /tmp/kr-<pid>.
     let scratch: URL
     let scenario: String
 
@@ -115,8 +101,6 @@ struct RigPlaces: Sendable {
     var tailscaled: URL { bin.appendingPathComponent("tailscaled-darwin") }
 }
 
-// MARK: Headscale
-
 enum Headscale {
     static let container = "kore-rig-headscale-1"
     static let controlInBoxes = "http://headscale:8080"
@@ -124,7 +108,6 @@ enum Headscale {
 
     static func cli(_ args: [String]) async -> Ran { await run(dockerPath, ["exec", container, "headscale"] + args) }
 
-    /// Every node, as Headscale lists them: name → (id, online, ips).
     static func nodes() async -> [(id: Int, name: String, online: Bool, ips: [String], nodeKey: String, expired: Bool)] {
         let ran = await cli(["nodes", "list", "-o", "json"])
         guard ran.ok, let data = ran.out.data(using: .utf8), let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
@@ -137,7 +120,6 @@ enum Headscale {
         }
     }
 
-    /// Every node goes (between scenarios: the rig's own control server).
     static func deleteAll() async {
         for node in await nodes() { _ = await cli(["nodes", "delete", "--identifier", "\(node.id)", "--force"]) }
     }
@@ -151,12 +133,9 @@ enum Headscale {
     }
 }
 
-/// The owner's browser: a sign-in page Kore opens is finished as the owner (its auth id
-/// registered for user "owner" in Headscale). Each page opened is counted.
 @MainActor
 final class Browser {
     private(set) var opened: [String] = []
-    /// Off: pages are counted, never finished (a scenario where the owner doesn't sign in).
     var signsIn = true
 
     func open(_ url: URL) {
@@ -171,13 +150,9 @@ final class Browser {
     }
 }
 
-// MARK: Boxes
-
-/// One Linux box: a systemd container on the rig network, sshd published on the Mac's loopback.
 struct BoxSpec: Sendable {
     var name: String
     var sshPort: Int
-    /// System tailscaled, signed in to Headscale.
     var tailscale = false
     var tailscaleSSH = false
     var sshd = true
@@ -237,14 +212,6 @@ enum Boxes {
     }
 }
 
-// MARK: The Mac's installed Tailscale
-
-/// Installed Tailscale on this Mac, as the rig has it: open-source tailscaled in userspace
-/// networking (no utun: the owner's own Tailscale keeps this Mac's routes), its own socket and
-/// state, signed in to Headscale. Kore finds it by its socket (`LocalAPIClient`), as it finds
-/// open-source tailscaled; it dials through its LocalAPI (`/localapi/v0/dial`) where a real one's
-/// kernel route would carry the connect. Quitting it is what the app quitting is to Kore: the
-/// socket goes, and `changed` (the app's launch/quit notice) is called.
 final class MacTailscale: @unchecked Sendable {
     let socket: String
     let state: URL
@@ -252,7 +219,6 @@ final class MacTailscale: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var changed: (@Sendable () -> Void)?
-    /// Installed at all (an uninstall reads absent; a quit app reads not running).
     var installed = true
 
     init(places: RigPlaces) {
@@ -270,7 +236,6 @@ final class MacTailscale: @unchecked Sendable {
 
     private func told() { lock.withLock { changed }?() }
 
-    /// Starts tailscaled and signs it in (the first time) as `rig-mac`.
     func start() -> String? {
         let p = Process()
         p.executableURL = places.tailscaled
@@ -287,14 +252,12 @@ final class MacTailscale: @unchecked Sendable {
         return up.ok ? nil : "tailscale up: \(up.out)"
     }
 
-    /// Quits (the app quit): its daemon and socket go.
     func stop() {
         let p = lock.withLock { () -> Process? in
             defer { process = nil }
             return process
         }
         if let p, p.isRunning {
-            // Bounded: a userspace tailscaled that doesn't end on SIGTERM is killed after 5 s.
             p.terminate()
             let end = Date().addingTimeInterval(5)
             while p.isRunning, Date() < end { usleep(100_000) }
@@ -305,7 +268,6 @@ final class MacTailscale: @unchecked Sendable {
         told()
     }
 
-    /// `tailscale down` (stopped, still running): Kore's own takes over beside it.
     func down() -> Ran {
         let ran = runSync(places.tailscale.path, ["--socket=\(socket)", "down"])
         return ran
@@ -313,15 +275,12 @@ final class MacTailscale: @unchecked Sendable {
 
     func up() -> Ran { runSync(places.tailscale.path, ["--socket=\(socket)", "up", "--login-server", Headscale.controlOnMac, "--hostname", "rig-mac", "--accept-dns=false"], timeout: 60) }
 
-    /// As `LocalAPIDiscovery` finds open-source tailscaled on a Mac: its socket answering; its
-    /// launch daemon there but not running is "not running"; uninstalled is absent.
     func endpoint() -> LocalAPIEndpoint {
         if LocalAPIDiscovery.socketAnswers(socket) { return .unix(socket) }
         return installed ? .unavailable(.notRunning) : .unavailable(.absent)
     }
 }
 
-/// Installed Tailscale's LocalAPI, dialling through the daemon (userspace: no kernel route).
 final class RigInstalled: Tailnet {
     let local: TailnetLocal
     let socket: String
@@ -342,7 +301,6 @@ final class RigInstalled: Tailnet {
         let request = "POST /localapi/v0/dial HTTP/1.1\r\nHost: local-tailscaled.sock\r\nConnection: upgrade\r\nUpgrade: ts-dial\r\nDial-Host: \(address)\r\nDial-Port: \(port)\r\nDial-Network: tcp\r\nContent-Length: 0\r\n\r\n"
         do {
             try Sockets.writeAll(fd, Data(request.utf8))
-            // The head byte by byte: the stream starts right after it.
             var head = [UInt8]()
             var byte: UInt8 = 0
             while !(head.count >= 4 && head.suffix(4) == [13, 10, 13, 10]) {
@@ -359,9 +317,6 @@ final class RigInstalled: Tailnet {
     }
 }
 
-// MARK: SSH
-
-/// The run's own ssh config (never ~/.ssh/config) and the wrappers Kore runs as ssh and scp.
 enum RigSSH {
     struct Host {
         var alias: String
@@ -385,14 +340,12 @@ enum RigSSH {
             """
         try? text.write(to: places.sshConfig, atomically: true, encoding: .utf8)
         for (wrapper, program) in [(places.sshWrapper, "/usr/bin/ssh"), (places.scpWrapper, "/usr/bin/scp")] {
-            // Each ssh and scp Kore runs, logged for the proof folder, then run with the rig's config.
             let log = places.scratch.appendingPathComponent("kore-ssh.log").path
             try? "#!/bin/sh\necho \"$(date +%H:%M:%S) \(URL(fileURLWithPath: program).lastPathComponent) $*\" >> '\(log)'\nexec \(program) -F '\(places.sshConfig.path)' \"$@\"\n".write(to: wrapper, atomically: true, encoding: .utf8)
             chmod(wrapper.path, 0o755)
         }
     }
 
-    /// `ssh <alias> <command>` with the run's config.
     static func exec(_ alias: String, _ command: String, places: RigPlaces, timeout: Double = 30) async -> Ran {
         await run(places.sshWrapper.path, ["-o", "BatchMode=yes", alias, command], timeout: timeout)
     }
@@ -408,7 +361,6 @@ enum RigSSH {
 @MainActor enum Log {
     static var lines: [String] = []
     static let start = now()
-    /// The same lines, for the watchdog's thread.
     nonisolated static let shared = Mutex<[String]>([])
 }
 #endif

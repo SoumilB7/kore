@@ -3,16 +3,12 @@ import Testing
 
 @testable import KoreCore
 
-/// "Restore files too": the copies a chat keeps of its turns' files (bounded), and a restore after
-/// a rollback, which puts back only what no one changed since, inside the chat's folder, with what
-/// it replaces or removes in the Trash. All in a scratch folder with a Trash of its own.
 @Suite("File restore", .serialized)
 struct FileRestoreTests {
     final class Scratch: @unchecked Sendable {
         let base: URL
         let folder: URL
         let trash: URL
-        /// What went to the Trash, by its name there.
         var trashed: [URL] = []
 
         init() throws {
@@ -23,10 +19,8 @@ struct FileRestoreTests {
             try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
         }
 
-        /// A chat's kept turns, in this scratch folder.
         func history() -> FileHistory { FileHistory(session: "s-" + UUID().uuidString, base: base.appendingPathComponent("history", isDirectory: true)) }
 
-        /// The Trash, here.
         var toTrash: @Sendable (URL) throws -> Void {
             { [self] url in
                 let to = trash.appendingPathComponent("\(trashed.count)-" + url.lastPathComponent)
@@ -45,7 +39,6 @@ struct FileRestoreTests {
         func read(_ name: String) -> String? { FileManager.default.contents(atPath: path(name)).map { String(decoding: $0, as: UTF8.self) } }
     }
 
-    /// A turn that sets each file to its new text (nil: removes it), kept as a backend keeps it.
     @discardableResult
     private func turn(_ history: FileHistory, _ scratch: Scratch, key: String, message: String? = nil, _ edits: [String: String?]) throws
         -> TurnFileRecord
@@ -71,7 +64,6 @@ struct FileRestoreTests {
         try turn(history, scratch, key: "t0", message: "m0", ["a.txt": "alpha 0\n"])
         try turn(history, scratch, key: "t1", message: "m1", ["a.txt": "beta\n", "new/b.txt": "made\n"])
         try turn(history, scratch, key: "t2", message: "m2", ["a.txt": "gamma\n", "gone.txt": nil])
-        // Back to before m1: t1 and t2 are cut, t0 stays.
         #expect(history.cut(message: "m1"))
         #expect(history.records.map(\.key) == ["t0"])
         let plan = await history.plan(in: scratch.folder)
@@ -82,14 +74,11 @@ struct FileRestoreTests {
         #expect(plan.skipped.isEmpty)
         let done = await history.restore(in: scratch.folder, trash: scratch.toTrash)
         #expect(done.items.count == 3 && done.skipped.isEmpty)
-        // As they were before m1, exactly.
         #expect(scratch.read("a.txt") == "alpha 0\n")
         #expect(scratch.read("new/b.txt") == nil)
         #expect(scratch.read("gone.txt") == "kept words\n")
-        // Nothing deleted: what it replaced or removed is in the Trash.
         let inTrash = Set(scratch.trashed.compactMap { FileManager.default.contents(atPath: $0.path).map { String(decoding: $0, as: UTF8.self) } })
         #expect(inTrash == ["gamma\n", "made\n"])
-        // Used up.
         #expect(!history.hasCut)
         #expect(await history.plan(in: scratch.folder).isEmpty)
     }
@@ -101,13 +90,11 @@ struct FileRestoreTests {
         try scratch.write("a.txt", "one\n")
         try scratch.write("b.txt", "two\n")
         try turn(history, scratch, key: "t1", message: "m1", ["a.txt": "one edited\n", "b.txt": "two edited\n"])
-        // The owner edits b.txt after the turn.
         try scratch.write("b.txt", "the owner's words\n")
         history.cut(message: "m1")
         let plan = await history.plan(in: scratch.folder)
         #expect(plan.items == [.init(path: scratch.path("a.txt"), kind: .changed)])
         #expect(plan.skipped == [.init(path: scratch.path("b.txt"), why: .changedSince)])
-        // And between the plan and the restore: checked again just before.
         try scratch.write("a.txt", "changed meanwhile\n")
         let done = await history.restore(in: scratch.folder, trash: scratch.toTrash)
         #expect(done.items.isEmpty)
@@ -135,19 +122,15 @@ struct FileRestoreTests {
         let scratch = try Scratch()
         defer { scratch.finish() }
         let history = scratch.history()
-        // 25 turns that each change a file: the last 20 stay, the oldest go with their copies.
         try scratch.write("a.txt", "v0\n")
         for n in 1...25 { try turn(history, scratch, key: "t\(n)", ["a.txt": "v\(n)\n"]) }
         #expect(history.records.map(\.key) == (6...25).map { "t\($0)" })
         let blobs = try FileManager.default.contentsOfDirectory(atPath: history.blobs.path)
         #expect(blobs.count == 20)
-        // Turns with no files are kept as places only: they don't use up the 20.
         for n in 26...30 { history.append(.init(key: "t\(n)", message: nil, at: .now, files: [])) }
         #expect(history.records.filter { !$0.files.isEmpty }.count == 20)
-        // A file over 10 MB has no copy: a restore lists it.
         let big = Data(repeating: 0x61, count: FileRestore.maxFile + 1)
         #expect(history.keep(big) == nil)
-        // 50 MB of copies at most: six 9 MB files in six turns keep the newest five.
         let other = scratch.history()
         for n in 1...6 {
             try scratch.write("big\(n).bin", String(repeating: Character(UnicodeScalar(UInt8(64 + n))), count: 9 << 20))
@@ -163,13 +146,10 @@ struct FileRestoreTests {
         let history = scratch.history()
         try turn(history, scratch, key: "t1", message: "m1", ["a.txt": "1\n"])
         try turn(history, scratch, key: "t2", message: "m2", ["a.txt": "2\n"])
-        // Unknown (older than what's kept): nothing offered.
         #expect(!history.cut(message: "m0"))
         #expect(history.records.count == 2)
-        // By Codex's turn id.
         #expect(history.cut(key: "t2"))
         #expect(history.records.map(\.key) == ["t1"])
-        // The chat closed: its copies go.
         history.drop()
         #expect(!FileManager.default.fileExists(atPath: history.folder.path))
     }
@@ -189,8 +169,6 @@ struct FileRestoreTests {
         #expect(info.hasPrefix("[Trash Info]\nPath=") && info.contains("/work/a.txt") && info.contains("DeletionDate="))
     }
 
-    /// A file the restore can't make (a read-only folder) is listed with why, never claimed:
-    /// a copy that couldn't be kept, and a Linux Trash entry that couldn't be written.
     @Test func aFileThatCantBeMadeIsListedNotClaimed() async throws {
         let scratch = try Scratch()
         let history = scratch.history()
@@ -202,11 +180,9 @@ struct FileRestoreTests {
             for folder in [history.blobs, infoFolder] { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
             scratch.finish()
         }
-        // The copy: none made, so none claimed; the turn says so and a restore lists it.
         try scratch.write("a.txt", "alpha\n")
         try turn(history, scratch, key: "t1", message: "m1", ["a.txt": "alpha edited\n"])
         #expect(history.records.first?.files.first?.before == TurnFileRecord.Before.none)
-        // The Trash entry: no entry, so the file it would replace stays and isn't restored.
         let other = scratch.history()
         try scratch.write("b.txt", "bravo\n")
         try turn(other, scratch, key: "t2", message: "m2", ["b.txt": "bravo edited\n"])
@@ -220,17 +196,13 @@ struct FileRestoreTests {
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: trash.appendingPathComponent("files").path)) ?? []).isEmpty)
     }
 
-    // MARK: Codex's patches turned back
-
     @Test func aDiffTurnsBackExactly() throws {
         let after = Data("one\nTWO\nthree\nfour\nfive\nsix\n".utf8)
         let diff = "@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n@@ -5,2 +5,2 @@\n five\n-6\n+six\n"
         #expect(ReverseDiff.before(after, diff: diff).map { String(decoding: $0, as: UTF8.self) } == "one\ntwo\nthree\nfour\nfive\n6\n")
-        // Lines removed (no new ones), and "\ No newline at end of file".
         #expect(ReverseDiff.before(Data("a\nc\n".utf8), diff: "@@ -1,3 +1,2 @@\n a\n-b\n c\n").map { String(decoding: $0, as: UTF8.self) } == "a\nb\nc\n")
         #expect(ReverseDiff.before(Data("a\nb\n".utf8), diff: "@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b\n").map { String(decoding: $0, as: UTF8.self) } == "a\nb")
         #expect(ReverseDiff.before(Data("x\n".utf8), diff: "@@ -0,0 +1 @@\n+x\n").map { String(decoding: $0, as: UTF8.self) } == "")
-        // A file that changed again since: the diff doesn't fit.
         #expect(ReverseDiff.before(Data("other\n".utf8), diff: "@@ -1 +1 @@\n-one\n+uno\n") == nil)
     }
 

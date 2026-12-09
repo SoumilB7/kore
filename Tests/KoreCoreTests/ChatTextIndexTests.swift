@@ -15,7 +15,6 @@ import Testing
         return #"{"parentUuid":null,"isSidechain":\#(side),"type":"user","message":{"role":"user","content":\#(body)},"uuid":"u"}"#
     }
 
-    /// As the CLI writes them: the message before the entry's own type.
     private func answer(_ text: String) -> String {
         #"{"parentUuid":"u","isSidechain":false,"message":{"model":"m","id":"i","type":"message","role":"assistant","content":[{"type":"text","text":"\#(text)"}]},"type":"assistant","uuid":"a"}"#
     }
@@ -30,7 +29,6 @@ import Testing
         let url = try file([
             user("Fix the Checkout totals"),
             answer("The ROUNDING was wrong"),
-            // Tool traffic, thinking, API bodies and sub-agents aren't the chat's words.
             #"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t","type":"tool_result","content":"zebra output"}]},"uuid":"r"}"#,
             #"{"message":{"type":"message","role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"zebra"}}]},"type":"assistant","uuid":"b"}"#,
             #"{"message":{"type":"message","role":"assistant","content":[{"type":"thinking","thinking":"zebra"}]},"type":"assistant","uuid":"th"}"#,
@@ -81,7 +79,6 @@ import Testing
         try handle.seekToEnd()
         try handle.write(contentsOf: Data((answer("second words") + "\n").utf8))
         try handle.close()
-        // The stamp's time can't be trusted to move within a test: the size says it grew.
         final class Changed: @unchecked Sendable {
             let lock = NSLock()
             var ids: [String] = []

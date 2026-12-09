@@ -11,30 +11,20 @@ import Glibc
 import Musl
 #endif
 
-/// Link 1.8's terminals on the box (`LinkTerminal.swift`): each a shell on a pseudo-terminal,
-/// held by its grant, so it outlives the link that opened it. Woken only by the shell's output,
-/// its exit, or the client: nothing runs while a shell is quiet.
 @MainActor
 final class HostTerminals {
     private var ptys: [String: HostPty] = [:]
-    /// A command was run in a terminal under this folder and its output has settled: git may see
-    /// changes there.
     var ran: ((String) -> Void)?
-    /// The environment shells start from: the daemon's own unless a test sets another.
     var base: [String: String]?
 
-    /// Whether a shell started in `folder` (or under it) runs a command now: what a window's close
-    /// from an agent holds on (`closeWindow`, CX2-6).
     func busy(in folder: String) -> Bool {
         ptys.values.contains { $0.busy && ($0.cwd == folder || $0.cwd.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")) }
     }
 
-    /// The upgrade: a grant's shells are its device's from now on.
     func rehome(_ grant: String, to holder: String) {
         for pty in ptys.values where pty.grant == grant { pty.grant = holder }
     }
 
-    /// A new shell for `grant`, attached to `client`; or why not.
     func open(_ ask: PtyOpen, grant: String, client: LinkClient, served: [String]) -> PtyResult {
         guard let cwd = ServedPath.inside(ask.cwd, served: served, folder: true) else {
             return .refused(ask.id, .deniedPath, "Only folders this box serves.")
@@ -42,7 +32,6 @@ final class HostTerminals {
         guard let shell = Self.shell(ask.shell) else { return .refused(ask.id, .invalid, "That shell isn't one this box lists.") }
         let live = ptys.values.filter { $0.grant == grant && $0.exitCode == nil }
         if live.count >= PtyWire.maxPerGrant {
-            // A shell no client shows gives way to the new one; else the cap holds.
             guard let oldest = live.filter({ $0.client == nil }).min(by: { $0.detachedAt ?? .distantFuture < $1.detachedAt ?? .distantFuture }) else {
                 return .refused(ask.id, .busy, "\(PtyWire.maxPerGrant) terminals are open on this box already.")
             }
@@ -55,7 +44,6 @@ final class HostTerminals {
         pty.onExit = { [weak self] pty in self?.exited(pty) }
         pty.onRan = { [weak self] folder in self?.ran?(folder) }
         ptys[id] = pty
-        // The box's guard's root: a command run in this terminal is this terminal's.
         GuardRoots.shared.register(pty.pid, start: GuardHere.start(pty.pid), owner: .terminal(id))
         HostResourceGuard.current?.track()
         pty.attach(client, after: 0)
@@ -63,7 +51,6 @@ final class HostTerminals {
         return PtyResult(id: ask.id, ok: true, ptyId: id, shell: pty.shellName)
     }
 
-    /// `client` shows the pty again: the answer, then what it missed.
     func attach(_ ask: PtyAttach, grant: String, client: LinkClient) -> PtyResult {
         guard let pty = ptys[ask.ptyId], pty.grant == grant else {
             return .refused(ask.id, .invalid, "That terminal isn't on the box any more.", gone: true)
@@ -72,7 +59,6 @@ final class HostTerminals {
         let result = PtyResult(id: ask.id, ok: true, ptyId: pty.id, shell: pty.shellName, exited: pty.exitCode)
         client.sendRaw(StreamWire.encode(result))
         pty.attach(client, after: ask.after)
-        // An ended shell, once its last output is shown again, is done with.
         if pty.exitCode != nil { ptys[pty.id] = nil }
         return result
     }
@@ -95,7 +81,6 @@ final class HostTerminals {
     private func close(_ id: String) {
         guard let pty = ptys.removeValue(forKey: id) else { return }
         HostJournal.note("pty close", ["grant": pty.grant, "pty": id])
-        // Held until its shell is reaped.
         if pty.exitCode == nil {
             closing[id] = pty
             pty.onExit = { [weak self] pty in self?.closing[pty.id] = nil }
@@ -103,10 +88,8 @@ final class HostTerminals {
         pty.hangUp()
     }
 
-    /// Hung up, not yet reaped.
     private var closing: [String: HostPty] = [:]
 
-    /// The link went: its shells keep running, held for the next one.
     func detach(_ client: LinkClient) {
         for pty in ptys.values where pty.client === client {
             pty.detach()
@@ -114,17 +97,12 @@ final class HostTerminals {
         }
     }
 
-    /// The link drained: shells held back for it read on.
     func drained(_ client: LinkClient) {
         for pty in ptys.values where pty.client === client { pty.resume() }
     }
 
-    /// The client said goodbye (Kore quitting, its last window closed): its shells wait for the
-    /// next link, as after a drop (T18): a Mac closes the shells it means to end one by one
-    /// (`pty.close`), and lists those left (`pty.list`) to attach to them again.
     func closeAll(of client: LinkClient) { detach(client) }
 
-    /// `grant`'s live shells no link shows, oldest left first (`pty.list`).
     func left(grant: String) -> [PtyListed.Entry] {
         ptys.values.filter { $0.grant == grant && $0.client == nil && $0.exitCode == nil }
             .sorted { ($0.detachedAt ?? .distantPast) < ($1.detachedAt ?? .distantPast) }
@@ -135,10 +113,6 @@ final class HostTerminals {
         for id in Array(ptys.keys) { close(id) }
     }
 
-    /// Shells held by a device that's gone from the book, or paused, end now, shown or left: a
-    /// removed device's processes don't wait out the day a dropped link's do (FC2-4). So do those
-    /// a grant holds by its name (one never upgraded to a device) once `grantGone` says it was
-    /// revoked.
     func end(heldBy gone: (UUID) -> Bool, grantGone: (String) -> Bool = { _ in false }) {
         for pty in Array(ptys.values) {
             if let device = UUID(uuidString: pty.grant) {
@@ -150,28 +124,20 @@ final class HostTerminals {
         }
     }
 
-    /// Kept while no client shows it, so its end is shown on the next attach; dropped then.
     private func exited(_ pty: HostPty) {
         GuardRoots.shared.ended(pty.pid)
         HostJournal.note("pty exit", ["grant": pty.grant, "pty": pty.id, "code": "\(pty.exitCode ?? -1)"])
         if pty.client != nil { ptys[pty.id] = nil }
     }
 
-    /// The open terminals (the box's guard's owners).
     var ids: [String] { ptys.values.filter { $0.exitCode == nil }.map(\.id) }
 
-    /// The box's guard's line in a terminal: yellow, on a line of its own.
     func showGuardLine(_ id: String, _ line: String) { ptys[id]?.showGuardLine(line) }
 
-    /// Ptys held now, and those hung up but not yet reaped (tests).
     var count: Int { ptys.count }
-    /// What a shell wrote that's still kept for a reattach (tests).
     func kept(_ id: String) -> String { ptys[id].map { String(decoding: $0.keptBytes, as: UTF8.self) } ?? "" }
     var reaping: Int { closing.count }
 
-    // MARK: The shell
-
-    /// The asked shell when `/etc/shells` lists it, else the user's own (or bash, or sh).
     static func shell(_ asked: String?) -> String? {
         let listed = (try? String(contentsOfFile: "/etc/shells", encoding: .utf8))?
             .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.hasPrefix("/") } ?? []
@@ -185,8 +151,6 @@ final class HostTerminals {
         return ["/bin/bash", "/bin/sh"].first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// The daemon's environment as a login would see it: without the service's own variables or
-    /// a CLI session's, with a terminal's.
     static func environment(shell: String, cwd: String, base: [String: String]) -> [String: String] {
         var env = CLIExecutable.withoutHostSession(base)
         for name in ["CODEX_THREAD_ID", "INVOCATION_ID", "JOURNAL_STREAM", "NOTIFY_SOCKET", "LISTEN_FDS", "LISTEN_PID", "LISTEN_FDNAMES", "MANAGERPID", "SYSTEMD_EXEC_PID"] {
@@ -206,22 +170,14 @@ final class HostTerminals {
     }
 }
 
-/// One shell on a pseudo-terminal. Its output goes to the client showing it the moment the
-/// shell was quiet, else at most one frame each `PtyWire.coalesce`; the last
-/// `PtyWire.scrollback` bytes stay for a client attaching again. Reading stops while the link is
-/// behind, so a flood waits in the shell, not in memory.
 @MainActor
 final class HostPty {
     let id: String
-    /// Who holds it: a device's id, or a grant's name before its Mac enrolled.
     var grant: String
     let cwd: String
     let shellName: String
     let pid: pid_t
     private var fd: Int32
-    /// The terminal's descriptor as it was made (device, inode): a number that no longer is it
-    /// (closed by something else and given to another file) is never read, which could take
-    /// that file's bytes or, blocking, hold the main thread.
     private var identity: Sockets.Identity?
     private var reader: DispatchSourceRead?
     private var reading = false
@@ -234,22 +190,16 @@ final class HostPty {
     private var expiry: DispatchWorkItem?
     private var killLater: DispatchWorkItem?
 
-    /// What the shell wrote, the last `scrollback` bytes; `kept` is the stream position of its first.
     private var ring = Data()
     var keptBytes: Data { ring }
     private var kept: Int64 = 0
-    /// Bytes the shell has written in all.
     private var written: Int64 = 0
-    /// The client's: where it stands, and what waits for the next frame.
     private var sentTo: Int64 = 0
     private var flush: DispatchWorkItem?
     private var lastFlush = DispatchTime(uptimeNanoseconds: 0)
-    /// Typed input that the pty hasn't taken yet.
     private var unwritten = Data()
-    /// A line was entered: once output settles, git may look again.
     private var ranCommand = false
     private var settle: DispatchWorkItem?
-    /// Whether the client was last told a job runs in the foreground.
     private var saidBusy: Bool?
 
     var onExit: ((HostPty) -> Void)?
@@ -260,7 +210,6 @@ final class HostPty {
         self.grant = grant
         self.cwd = cwd
         shellName = (shell as NSString).lastPathComponent
-        // A login shell, by the leading "-" every shell reads.
         let argv = ["-" + shellName]
         let envp = environment.map { "\($0.key)=\($0.value)" }.sorted()
         var master: Int32 = -1
@@ -277,14 +226,11 @@ final class HostPty {
         watchExit()
     }
 
-    // MARK: Clients
-
     func attach(_ client: LinkClient, after: Int64?) {
         self.client = client
         detachedAt = nil
         expiry?.cancel()
         expiry = nil
-        // From where the client stands when the box still has it, else afresh from what it kept.
         if let after, after >= kept, after <= written {
             sentTo = after
             send(reset: false)
@@ -298,15 +244,12 @@ final class HostPty {
         resume()
     }
 
-    /// A job runs in the foreground now.
     var busy: Bool {
         guard exitCode == nil, fd >= 0 else { return false }
         let group = tcgetpgrp(fd)
         return group > 0 && group != pid
     }
 
-    /// Tells the client when a foreground job starts or ends: sampled as output goes and when a
-    /// command's output settles, never on a timer.
     private func tellBusy() {
         guard let client, exitCode == nil, fd >= 0 else { return }
         let group = tcgetpgrp(fd)
@@ -324,15 +267,12 @@ final class HostPty {
         resume()
     }
 
-    /// Hung up after `PtyWire.detachedLife` with no client: one timer, only while detached.
     func armExpiry(_ expired: @escaping @MainActor () -> Void) {
         expiry?.cancel()
         let work = DispatchWorkItem { MainActor.assumeIsolated { expired() } }
         expiry = work
         DispatchQueue.main.asyncAfter(deadline: .now() + PtyWire.detachedLife, execute: work)
     }
-
-    // MARK: Input
 
     func write(_ bytes: Data) {
         guard exitCode == nil, fd >= 0, !bytes.isEmpty else { return }
@@ -356,8 +296,6 @@ final class HostPty {
             writer?.cancel()
             writer = nil
         } else if writer == nil {
-            // A copy of its own, closed as its watch ends: the reader's cancel closes the terminal's
-            // descriptor, maybe before this one's cancel is done with it.
             let watched = dup(fd)
             guard watched >= 0 else { return }
             let source = DispatchSource.makeWriteSource(fileDescriptor: watched, queue: .main)
@@ -373,12 +311,9 @@ final class HostPty {
         _ = kore_pty_resize(fd, UInt16(cols), UInt16(rows))
     }
 
-    // MARK: Output
-
     private func startReading() {
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
         source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.read() } }
-        // The terminal's end closes once nothing watches it any more.
         let fd = fd
         source.setCancelHandler { _ = sysClose(fd) }
         reader = source
@@ -386,7 +321,6 @@ final class HostPty {
         source.resume()
     }
 
-    /// Stops reading while the client's link is behind, or a frame's worth waits already.
     private func pause() {
         guard reading else { return }
         reading = false
@@ -417,7 +351,6 @@ final class HostPty {
             }
             if count < 0, errno == EINTR { continue }
             if count < 0, errno == EAGAIN || errno == EWOULDBLOCK { break }
-            // EOF or EIO: every holder of the terminal has gone. Its exit says the rest.
             endReading()
             return
         }
@@ -427,7 +360,6 @@ final class HostPty {
         schedule()
     }
 
-    /// Lines the box's guard showed here (tests).
     private(set) var guardLines: [String] = []
 
     func showGuardLine(_ line: String) {
@@ -439,7 +371,6 @@ final class HostPty {
     private func keep(_ bytes: ArraySlice<UInt8>) {
         ring.append(contentsOf: bytes)
         written += Int64(bytes.count)
-        // Trimmed a slice at a time, not per read.
         if ring.count > PtyWire.scrollback + 64 * 1024 {
             let drop = ring.count - PtyWire.scrollback
             ring.dropFront(drop)
@@ -447,7 +378,6 @@ final class HostPty {
         }
     }
 
-    /// The first output after a quiet spell goes now (a key's echo); more within the frame waits.
     private func schedule() {
         guard client != nil, written > sentTo, flush == nil else { return }
         let next = lastFlush.uptimeNanoseconds + UInt64(PtyWire.coalesce * 1_000_000_000)
@@ -463,7 +393,6 @@ final class HostPty {
         DispatchQueue.main.asyncAfter(deadline: DispatchTime(uptimeNanoseconds: next), execute: work)
     }
 
-    /// Sends what the client hasn't had, in frames of `PtyWire.chunkMax`.
     private func send(reset: Bool) {
         flush?.cancel()
         flush = nil
@@ -499,7 +428,6 @@ final class HostPty {
         DispatchQueue.main.asyncAfter(deadline: .now() + GitWire.settle, execute: work)
     }
 
-    /// Done with the terminal's end: no more reads or writes; it closes as its watch ends.
     private func endReading() {
         writer?.cancel()
         writer = nil
@@ -509,8 +437,6 @@ final class HostPty {
         reader = nil
         fd = -1
     }
-
-    // MARK: Exit
 
     private func watchExit() {
         let pid = pid
@@ -529,7 +455,6 @@ final class HostPty {
             exitWatch = source
             source.resume()
         } else {
-            // No pidfd (an old kernel): one thread waits on the shell.
             Thread.detachNewThread { [weak self] in
                 var status: Int32 = 0
                 while waitpid(pid, &status, 0) < 0, errno == EINTR {}
@@ -552,7 +477,6 @@ final class HostPty {
         exitWatch?.cancel()
         exitWatch = nil
         killLater?.cancel()
-        // What the shell wrote last, before its end.
         if fd >= 0, reader != nil { read() }
         exitCode = code
         endReading()
@@ -565,13 +489,11 @@ final class HostPty {
         onExit?(self)
     }
 
-    /// 128 + the signal for a shell a signal ended, as a shell says it.
     nonisolated static func code(_ status: Int32) -> Int32 {
         let signal = status & 0x7f
         return signal == 0 ? (status >> 8) & 0xff : 128 + signal
     }
 
-    /// Closed: SIGHUP to the shell's group, SIGKILL 3 s later if it's still there.
     func hangUp() {
         flush?.cancel()
         settle?.cancel()
@@ -594,8 +516,6 @@ final class HostPty {
     }
 }
 
-/// A served folder's path, checked: normalised, inside a served folder, and really there (its
-/// links resolved) without leaving it.
 enum ServedPath {
     static func inside(_ path: String, served: [String], folder: Bool = false) -> String? {
         guard LinkFiles.plainPath(path) else { return nil }

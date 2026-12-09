@@ -6,14 +6,11 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A CLI that records each start's environment (as the real backend reads it at launch) and its
-/// relaunches, on one session.
 @MainActor
 final class AccountStandIn: ChatBackend {
     let events: AsyncStream<ChatEvent>
     let sink: AsyncStream<ChatEvent>.Continuation
     var options: BackendOptions?
-    /// Each start's `CLAUDE_CONFIG_DIR` ("" for none), in order.
     var starts: [String] = []
     var relaunches = 0
     var failures: [String] = []
@@ -58,7 +55,6 @@ final class AccountStandIn: ChatBackend {
     func close() async { sink.finish() }
 }
 
-/// What the fake `claude auth status` was asked, by folder ("" for the default's).
 final class StatusCalls: @unchecked Sendable {
     private let lock = NSLock()
     private var asked: [String] = []
@@ -66,13 +62,9 @@ final class StatusCalls: @unchecked Sendable {
     func add(_ folder: URL?) { lock.withLock { asked.append(folder?.lastPathComponent ?? "") } }
 }
 
-/// The box's Claude accounts (phase 17): listed from the default and `~/.config/claude-accounts`,
-/// a chat's CLI started with its account's folder, a switch resuming the chat's session there,
-/// and no sign-out ever run. No real CLI, login or token: the folders are a test's, the status a fake.
 @Suite("kore-host, Claude accounts", .serialized)
 @MainActor
 struct HostAccountsTests {
-    /// A rig whose home holds a default `.claude` and two account folders; `ajinkya` signed in.
     func rig(_ calls: StatusCalls = StatusCalls()) throws -> HostRig {
         let rig = try HostRig()
         let home = rig.root
@@ -109,9 +101,6 @@ struct HostAccountsTests {
 
     var accountsRoot: (HostRig) -> URL { { $0.root.appendingPathComponent(".config/claude-accounts") } }
 
-    /// "Sign in on mybox" from a Mac: Claude's own sign-in runs with `CLAUDE_CONFIG_DIR` at an
-    /// added account named for the login (made when missing), never the box's default; "main" or
-    /// a bad name is refused, Codex and the box's own Sign in are as before.
     @Test func aMacsSignInGoesToItsOwnAccountFolderNeverTheDefault() async throws {
         let rig = try rig()
         defer { rig.finish() }
@@ -123,10 +112,8 @@ struct HostAccountsTests {
         #expect(accounts.ids().contains("me") && dir.path.hasPrefix(rig.root.path))
         let mode = (try FileManager.default.attributesOfItem(atPath: dir.path)[.posixPermissions] as? Int) ?? -1
         #expect(mode == 0o700)
-        // The CLI the sign-in starts reads that folder, never the default's.
         let pinned = try await HostAccounts.pinned(dir) { CLIProfiles.overrides("claude") }
         #expect(pinned == ["CLAUDE_CONFIG_DIR": dir.path])
-        // An existing account is signed in again in its own folder.
         #expect(try HostDaemon.signInFolder(cli: "claude", login: "ajinkya", accounts: accounts)?.lastPathComponent == "ajinkya")
         for bad in ["main", ".hidden", "bad name", "../x"] {
             #expect(throws: HostAccounts.Failure.self) { _ = try HostDaemon.signInFolder(cli: "claude", login: bad, accounts: accounts) }
@@ -144,24 +131,17 @@ struct HostAccountsTests {
         let result = try await apply(rig, .accountList, ControlArgs(provider: "claude"))
         #expect(result.ok)
         let accounts = try #require(result.accounts)
-        // The default first, then each folder by name; a dotfolder, "main", a name the link can't
-        // carry and a loose file aren't accounts.
         #expect(accounts.map(\.id) == ["main", "ajinkya", "work"])
         #expect(accounts[0] == LinkAccount(id: "main", email: "me@example.com", plan: "Claude Max", signedIn: true))
         #expect(accounts[1] == LinkAccount(id: "ajinkya", email: "ajinkya@onfinance.in", organization: "OnFinance", plan: "Claude Team", signedIn: true))
         #expect(accounts[2] == LinkAccount(id: "work", signedIn: false))
         #expect(Set(calls.all) == ["", "ajinkya", "work"] && calls.all.count == 3)
-        // Read again within the half minute: answered as it was, no CLI run.
         _ = try await apply(rig, .accountList, ControlArgs(provider: "claude"))
         #expect(calls.all.count == 3)
-        // A status that can't be read says so (nil), not signed out.
         rig.host.accounts.status = { _ in throw CocoaError(.fileReadUnknown) }
         #expect(await rig.host.accounts.list(fresh: true).allSatisfy { $0.signedIn == nil && $0.email == nil })
-        // A read writes nothing in an account's folder.
         #expect(try FileManager.default.contentsOfDirectory(atPath: accountsRoot(rig).appendingPathComponent("ajinkya").path).sorted() == [".claude.json", ".credentials.json"])
-        // Claude only: Codex keeps its one login on a box.
         #expect(try await apply(rig, .accountList, ControlArgs(provider: "codex")).message == LinkPolicy.boxAccountsClaudeOnly)
-        // Accounts are a full grant's.
         #expect(try await apply(rig, .accountList, ControlArgs(provider: "claude"), .act).code == .deniedControl)
     }
 
@@ -174,13 +154,11 @@ struct HostAccountsTests {
             return backend
         }
         let folder = rig.folder.path
-        // The folder's default is the default account: a new chat runs as kore-host does.
         let plain = try #require(rig.host.newChat(folder: folder, provider: "claude", modelId: nil))
         #expect(plain.record.account == nil)
         await plain.live(services: rig.host.services).start()
         #expect(backend.starts == [""])
 
-        // The folder's default set: its new chats start on that account, in its folder.
         #expect(try await apply(rig, .accountSwitch, ControlArgs(provider: "claude", login: "ajinkya", folder: folder)).ok)
         let chat = try #require(rig.host.newChat(folder: folder, provider: "claude", modelId: nil))
         #expect(chat.record.account == "ajinkya")
@@ -188,16 +166,12 @@ struct HostAccountsTests {
         let env = try #require(rig.host.services.accountEnvironment)
         #expect(try env("ajinkya") == ["CLAUDE_CONFIG_DIR": account.path])
         #expect(try env(nil).isEmpty && env("main").isEmpty)
-        // The default's chats and settings are linked in; its own files are never touched, and
-        // the default's login isn't linked.
         let files = FileManager.default
         #expect(try files.destinationOfSymbolicLink(atPath: account.appendingPathComponent("projects").path) == rig.root.appendingPathComponent(".claude/projects").path)
         #expect(try String(contentsOf: account.appendingPathComponent(".credentials.json"), encoding: .utf8) == "placeholder")
         #expect((try? files.destinationOfSymbolicLink(atPath: account.appendingPathComponent(".credentials.json").path)) == nil)
-        // Codex chats take no account.
         let codex = try #require(rig.host.newChat(folder: folder, provider: "codex", modelId: nil))
         #expect(codex.record.account == nil)
-        // An account folder that's gone: the CLI doesn't start, and nothing falls back to another.
         try files.removeItem(at: account)
         #expect(throws: HostAccounts.Failure.self) { try env("ajinkya") }
         let lone = AccountStandIn()
@@ -228,28 +202,23 @@ struct HostAccountsTests {
 
         let result = try await apply(rig, .accountSwitch, ControlArgs(chatId: hc.id, provider: "claude", login: "ajinkya"))
         #expect(result.ok && result.login == "ajinkya" && result.folderLogin == "ajinkya")
-        // Its CLI ended and started again: the same backend on the same session, as the new account.
         try await until { backend.starts.count == 2 }
         let account = accountsRoot(rig).appendingPathComponent("ajinkya").path
         #expect(backend.starts == ["", account] && backend.relaunches == 1 && made == 1)
         #expect(backend.sessionId == "s1" && hc.record.account == "ajinkya")
-        // Its list now says so, and the folder's new chats start on it.
         let list = try await apply(rig, .accountList, ControlArgs(chatId: hc.id, provider: "claude"))
         #expect(list.login == "ajinkya" && list.folderLogin == "ajinkya")
-        // The same account again does nothing; back to the default resumes there.
         _ = try await apply(rig, .accountSwitch, ControlArgs(chatId: hc.id, provider: "claude", login: "ajinkya"))
         #expect(backend.relaunches == 1)
         #expect(try await apply(rig, .accountSwitch, ControlArgs(chatId: hc.id, provider: "claude", login: "main")).ok)
         try await until { backend.starts.count == 3 }
         #expect(backend.starts.last == "" && hc.record.account == nil)
-        // Kept across a restart.
         _ = try await apply(rig, .accountSwitch, ControlArgs(chatId: hc.id, provider: "claude", login: "ajinkya"))
         let id = hc.id
         rig.restart()
         rig.host.sessionEnv = ["HOME": rig.root.path]
         #expect(rig.host.chat(id)?.record.account == "ajinkya")
         #expect(rig.host.accounts.folderDefault(rig.folder.path) == "ajinkya")
-        // Refused: an account that isn't there, a Codex chat.
         #expect(try await apply(rig, .accountSwitch, ControlArgs(chatId: id, provider: "claude", login: "nobody")).code == .goneLogin)
         #expect(try await apply(rig, .accountSwitch, ControlArgs(chatId: id, provider: "codex", login: "main")).code == .invalid)
     }
@@ -268,7 +237,6 @@ struct HostAccountsTests {
     @Test func noSignOutEverRunsOnABox() async throws {
         let rig = try rig()
         defer { rig.finish() }
-        // Refused whatever the grant and the CLI, before anything runs.
         for provider in ["claude", "codex"] {
             for control in [GrantControl.full, .act] {
                 let result = try await apply(rig, .accountSignOut, ControlArgs(provider: provider), control)
@@ -276,7 +244,6 @@ struct HostAccountsTests {
             }
         }
         #expect(LinkPolicy.checkBox(.accountSignOut, ControlArgs(provider: "claude"), nil, control: .full) == .deny(.invalid, LinkPolicy.boxSignOutRefused))
-        // Nothing in kore-host or the Mac's box client can run a CLI's sign-out or ask a box for one.
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")
         for target in ["KoreHost", "HostClient", "kore-host"] {
@@ -291,8 +258,6 @@ struct HostAccountsTests {
     }
 }
 
-/// A box's codex account that can't be read says why, in one line: the CLI being updated (not
-/// found), never a bare "Couldn't read".
 @Suite struct BoxAccountReadTests {
     @Test @MainActor func anAccountReadThatFailsSaysWhy() async {
         let missing = await HostDaemon.readAccount { throw CLIExecutable.Failure.notFound(name: "codex", searched: ["/usr/bin"]) }
@@ -301,13 +266,11 @@ struct HostAccountsTests {
         #expect(line == "Couldn't read codex's account: the codex CLI wasn't found (not installed, or being updated)")
         let ended = await HostDaemon.readAccount { throw CLIExecutable.ExitedAtStart(name: "codex", status: 1, output: "Error: missing optional dependency @openai/codex-linux-x64\n") }
         #expect(HostDaemon.told(id: "a2", provider: "codex", reading: nil, why: ended.why).message?.hasPrefix("Couldn't read codex's account: the codex CLI exited as it started") == true)
-        // Read: signed in, as the box's line has it.
         let read = await HostDaemon.readAccount { ["account": ["type": "chatgpt", "email": "me@example.com"]] }
         #expect(read.why == nil && read.reply != nil)
         #expect(HostDaemon.told(id: "a3", provider: "codex", reading: .signedIn(AccountIdentity(email: "me@example.com", method: "ChatGPT", changeable: true)), why: nil).message == "Signed in as me@example.com.")
     }
 
-    /// A box's codex whose refresh was revoked is signed out there, never the CLI's sentence.
     @Test @MainActor func aLapsedLoginIsSignedOut() async {
         let revoked = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
         let read = await HostDaemon.readAccount { throw CodexAppServer.Failure.rpc(code: -32603, message: revoked) }

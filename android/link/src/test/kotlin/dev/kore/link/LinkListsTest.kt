@@ -14,10 +14,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 
-/**
- * 0.3.13 (the owner: flaky wifi, few bytes): a box sends each "/" list once per link and names
- * it by hash after; the phone says in its hello which it holds, and fills each chat's list in.
- */
 class LinkListsTest {
     private val list = buildJsonArray { add(buildJsonObject { put("name", "review"); put("kind", "command") }) }
 
@@ -35,7 +31,6 @@ class LinkListsTest {
         assertEquals(list, kept["h1"])
         val b = (first["chats"] as JsonArray)[1] as JsonObject
         assertEquals(list, b["commands"])
-        // A later delta naming it only.
         val delta = NodeClient.withLists(snapshot(chat("c", "h1", null)), kept)
         assertEquals(list, ((delta["chats"] as JsonArray)[0] as JsonObject)["commands"])
     }

@@ -6,20 +6,11 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// A phone asks this Mac to copy an open chat into another window here (cap "copyVia", owner
-/// 2026-11-24). A long chat: the other window's bar says it's being copied, then that it was; its
-/// tab opens there behind the one shown, under its own session and no higher than Manual; the
-/// source keeps its tab, chat and mode. The same ask heard again (its answer lost with the phone's
-/// link) makes no second tab. One whose transcript is gone is refused in the line the phone
-/// shows, which the bar says too; a window closed meanwhile and a box this Mac doesn't know are
-/// refused with nothing on the bar and no tab.
 final class PhoneAskedCopy: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
-    /// The asks' answers, as the phone hears them.
     @MainActor final class Asked {
         var answers: [String: String] = [:]
-        /// What the other window's bar said while a copy ran (a short one is over before a step looks).
         var said: Set<String> = []
         var shown: UUID?
         var mode: String?
@@ -27,7 +18,6 @@ final class PhoneAskedCopy: OpenEndStoryline {
 
     private static func asked(_ story: StoryContext) -> Asked { story.stash(Asked.self) { Asked() } }
 
-    /// The phone's ask: the chat's end as its Device list names it, to window `to`.
     private func ask(_ id: String, again: Bool = false, device: String? = nil, to: @escaping @MainActor @Sendable (StoryContext) throws -> String) -> Do {
         let session = session
         return Do("The phone asks (\(id)\(again ? ", heard again" : ""))") { story in
@@ -52,7 +42,6 @@ final class PhoneAskedCopy: OpenEndStoryline {
         Expect("the phone hears “\(line)”", timeout: .seconds(20), found: { Self.asked($0).answers[key] ?? "nothing yet" }) { Self.asked($0).answers[key] == line }
     }
 
-    /// Rows enough that the copy takes a moment, as a long chat's does.
     private func long() -> Do {
         let (session, provider) = (session, variant.provider ?? "claude")
         return Do("The chat is long on disk") { story in
@@ -118,21 +107,16 @@ final class PhoneAskedCopy: OpenEndStoryline {
             Expect("the chat itself in its own mode still") { story in try source(story).chat?.controls.mode == Self.asked(story).mode },
             TabPaste.sourceKept(session),
             SnapshotOf("phone-copy-landed") { story in try other(story).window },
-            // The phone's link went before it heard: it asks again by the same id.
             ask("ask-1", again: true, to: otherId),
             answered("ask-1 again", "done"),
             Expect("no second tab") { story in try other(story).tabs.count == TabPaste.windows(story).tabs + 1 },
-            // Asked again of a Kore that never had it (it quit meanwhile): not run.
             ask("ask-lost", again: true, to: otherId),
             answered("ask-lost again", "Kore doesn't know if that was copied · look there before copying again"),
-            // Refused: a window closed meanwhile, a box this Mac doesn't know.
             ask("ask-window") { _ in "w_gone" },
             answered("ask-window", "That window isn't open in Kore any more."),
             ask("ask-box", device: "7c1f0a55-0000-4000-8000-00000000b0c5") { _ in "w_box" },
             answered("ask-box", "That box isn't one of this Mac's"),
-            // The one that went well has gone from the bar.
             Do("The bar clear") { story in ChatPasteStory.dismissBar(in: try other(story)) },
-            // Its transcript gone: the line, on the bar too.
             Do("The chat's transcript gone") { story in
                 for case let file as URL in FileManager.default.enumerator(at: story.outputs, includingPropertiesForKeys: nil) ?? .init() where file.lastPathComponent == "\(session).jsonl" {
                     try FileManager.default.removeItem(at: file)

@@ -1,18 +1,11 @@
 import AppKit
 
-/// A key as a storyline names it: what is pressed and which modifiers are held, never a key code.
-/// The driver builds the event from it the same on every machine and keyboard layout: the
-/// characters are the chord's own, and the key code is the US layout's, for handlers that read it.
-///
-/// Modifiers are flags on a real key (`.cmd("z")`). There is no chord for a bare modifier: a
-/// modifier's key code read as a key crashes AppKit, so `InputDriver.flags(_:)` sends those as
-/// flags-changed events instead.
+// Reading a modifier's key code as a key-down crashes AppKit; send modifiers as flags-changed events.
 package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
     package enum Key: Sendable, Equatable {
         case character(Character)
         case returnKey, escape, tab, backspace, forwardDelete, space
         case up, down, left, right, home, end, pageUp, pageDown
-        /// A key no handler uses, for a step that needs a key press with no effect.
         case f13
     }
 
@@ -37,10 +30,8 @@ package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
     package static let left = KeyChord(.left)
     package static let right = KeyChord(.right)
 
-    /// A key equivalent: what menus and `.keyboardShortcut` answer, not the focused field.
     var isEquivalent: Bool { !modifiers.isDisjoint(with: [.command, .control]) }
 
-    /// ⌃⌥⇧⌘, in the order menus show them.
     package static func symbols(_ modifiers: NSEvent.ModifierFlags) -> String {
         var s = ""
         if modifiers.contains(.control) { s += "⌃" }
@@ -73,11 +64,9 @@ package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
         return s
     }
 
-    /// The key down or up event, aimed at `window`.
     @MainActor func event(_ type: NSEvent.EventType, in window: NSWindow) -> NSEvent? {
         let (code, typed, extra) = parts
         let flags = modifiers.union(extra)
-        // ⌃ turns a letter into its control character, as the keyboard does; ⌘ leaves it alone.
         var characters = typed
         if modifiers.contains(.control), case .character(let c) = key, let a = c.lowercased().unicodeScalars.first,
             ("a"..."z").contains(Character(a))
@@ -90,10 +79,8 @@ package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
             charactersIgnoringModifiers: typed, isARepeat: false, keyCode: code)
     }
 
-    /// The key's code on a US layout, for posting it as a real key.
     var keyCode: UInt16 { parts.0 }
 
-    /// Key code (US layout), the characters typed, and the flags the keyboard adds itself.
     private var parts: (UInt16, String, NSEvent.ModifierFlags) {
         func function(_ k: Int) -> String { String(UnicodeScalar(UInt16(k)).map(Character.init) ?? " ") }
         switch key {
@@ -102,7 +89,6 @@ package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
             return (Self.shifted[c] ?? 0, String(c), Self.shifted[c] == nil ? [] : .shift)
         case .returnKey: return (36, "\r", [])
         case .escape: return (53, "\u{1b}", [])
-        // ⇧Tab types the back-tab character, as the keyboard does: the text view's insertBacktab.
         case .tab: return (48, modifiers.contains(.shift) ? "\u{19}" : "\t", [])
         case .backspace: return (51, "\u{7f}", [])
         case .space: return (49, " ", [])
@@ -126,7 +112,6 @@ package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
         "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, " ": 49, "`": 50,
     ]
 
-    /// Shifted punctuation, on its unshifted key.
     private static let shifted: [Character: UInt16] = [
         "!": 18, "@": 19, "#": 20, "$": 21, "^": 22, "%": 23, "+": 24, "(": 25, "&": 26, "_": 27, "*": 28, ")": 29,
         "}": 30, "{": 33, "\"": 39, ":": 41, "|": 42, "<": 43, "?": 44, ">": 47, "~": 50,

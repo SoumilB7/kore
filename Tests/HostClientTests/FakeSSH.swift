@@ -1,11 +1,7 @@
 import Foundation
 import HostClient
 
-/// ssh and scp stand-ins for one box: a folder for its home, each call logged (`calls`: the
-/// options before `--`, then the host and command, and for `sh -s` the script's first line), and
-/// answers by machine kind. `status` other than 0 is ssh failing with `said` on stderr.
 struct FakeSSH {
-    /// What `uname`, os-release and `command -v` say on each kind of box.
     enum Kind {
         case linuxSystemd, linuxNoSystemd, macOS, aarch64, oldMac
 
@@ -137,7 +133,6 @@ struct FakeSSH {
     var calls: [String] { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
     func finish() { try? FileManager.default.removeItem(at: root) }
 
-    /// A binary per platform, written as "binary for <platform>".
     func binary() -> @Sendable (BoxBinary.Request) throws -> (url: URL, temporary: Bool) {
         let root = root
         return { request in

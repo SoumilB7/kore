@@ -9,12 +9,9 @@ import src
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// Kore's own `HostConnection` against a real kore-host in this process: KoreNet first, SSH
-/// (`attach`, played in-process) when it's gone, and a call resent across the two answered once.
 @Suite("mac over korenet", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct MacNetTests {
-    /// Routes the Mac's link to the rig's tailnet port while `up`.
     final class Router: NetRouter {
         var make: (@MainActor () -> (any HostTransport)?)?
         func transport(for connection: HostConnection) -> (any HostTransport)? { make?() }
@@ -27,14 +24,11 @@ struct MacNetTests {
         let told = Events<NetNodeWire.Node>()
     }
 
-    /// A transport that stops hearing call results while `deaf` (the link dying with an answer
-    /// on its way).
     final class Deaf: HostTransport, @unchecked Sendable {
         let inner: any HostTransport
         let events: AsyncStream<TransportEvent>
         private let continuation: AsyncStream<TransportEvent>.Continuation
         var deaf = false
-        /// Each result kept from the link while deaf.
         let dropped = Events<Int>()
 
         init(_ inner: any HostTransport) {
@@ -57,8 +51,6 @@ struct MacNetTests {
         func close() { inner.close() }
     }
 
-    /// The Mac's end of `ssh <box> kore-host attach`: frames relayed to the daemon's socket with
-    /// the grant's proof filled in, as `attach` does.
     @MainActor
     final class AttachRelay {
         let socket: HostSocket
@@ -79,9 +71,6 @@ struct MacNetTests {
                     if case .challenge(let n)? = try? LinkMessage.decode(data) { self?.nonce = n }
                     try? Sockets.writeAll(relay, LinkFrame.frame(data))
                 }, ended: {})
-            // Its own copy of the descriptor, read and closed by the source alone: `close` frees
-            // `relay`'s number at once, and a read still queued then never takes another
-            // socket's bytes under it.
             guard let watched = Sockets.duplicate(relay) else { throw SocketError.closed }
             let source = DispatchSource.makeReadSource(fileDescriptor: watched, queue: .main)
             source.setCancelHandler { Sockets.closeFD(watched) }
@@ -96,7 +85,6 @@ struct MacNetTests {
                     } catch {
                         return self.endRead()
                     }
-                    // The Mac's end went: read no more (an end left watched fires without end).
                     guard !bytes.isEmpty else { return self.endRead() }
                     self.input.append(contentsOf: bytes)
                     for frame in (try? LinkFrame.take(&self.input, max: LinkFrame.inboundMax)) ?? [] { self.fromMac(frame, grant: grant) }
@@ -142,7 +130,6 @@ struct MacNetTests {
         let grants = GrantStore(rig.rig.paths.grants)
         var grant = try grants.allow("laptop", control: .full, socket: rig.rig.paths.socket)
         let mac = Device("mac")
-        // Upgraded already: the box holds the Mac, and the grant counts as its device.
         try rig.allow(mac)
         grant.device = mac.id
         try grants.save(grant)
@@ -178,7 +165,6 @@ struct MacNetTests {
             return relay.transport
         }
         connection.router = router
-        // The redial after the drop waits nothing; every other wait never ends (no clock here).
         connection.backoff = [.milliseconds(1)]
         connection.sleep = { wait in
             guard wait != .milliseconds(1) else { return }
@@ -187,7 +173,6 @@ struct MacNetTests {
         let ups = Events<Bool>()
         connection.onLink("test") { ups.send($0) }
         connection.retain()
-        // Let go however the test ends: a link still held would dial the rig after it's gone.
         defer {
             connection.release()
             relays.forEach { $0.close() }
@@ -195,31 +180,22 @@ struct MacNetTests {
         #expect(try await ups.next())
         #expect(connection.route == .net)
 
-        // The call reaches the box on the tailnet; its answer never makes it back.
         net?.deaf = true
         let answer = Task { await connection.call(hc.id, .send(text: "hello", files: [], queued: nil, id: "m1")) }
-        // The box answered (and the answer was lost on the way).
         try await (try #require(net)).dropped.next()
         #expect(hc.answered.count == 1)
         router.make = nil
         net?.inner.close()
-        // Resent over SSH: the box's kept answer, the CLI asked once.
-        // The call's own task, ended with the test's (its time limit): a resend that waits on a
-        // backoff (an hour, here) would otherwise hold the run.
         let result = await withTaskCancellationHandler { await answer.value } onCancel: { answer.cancel() }
         #expect(result.ok)
         #expect(connection.route == .ssh(alias: "e2e-\(provider)", grant: "laptop"))
         #expect(backend.calls.filter { $0.hasPrefix("send hello") }.count == 1)
-        // On both routes the box said who it is after its welcome (a full link): its id and key,
-        // and that this Mac enrolled there.
         try await router.told.next()
         try await router.told.next()
         #expect(router.nodes.allSatisfy { $0.device == rig.identity.device && $0.enrolled == mac.id && $0.identityKey == rig.identity.signer.publicKey })
     }
 }
 
-/// Things that happen, awaited as they happen (no polling, no clock). A wait the test's time
-/// limit cancels ends there (throwing), so a hang fails its test instead of holding the run.
 final class Events<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var items: [T] = []

@@ -4,7 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Storyline names (phase 12 plan §3): one grammar, every fixed name unique.
 struct StoryIDTests {
     @Test func everyNameFollowsTheGrammar() {
         let grammar = /^[a-z]+(\.[a-z]+)*(\[[^\]]*\])?(\.[a-z]+)*$/

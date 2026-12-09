@@ -1,19 +1,3 @@
-// Terminal harness for KoreCore: exercises the CLI wiring without any UI.
-//
-//   swift run kore-cli [--codex] [--cwd DIR] [--model M] [--effort E] [--mode MODE] [--resume ID] [--debug]
-//   swift run kore-cli --history [--cwd DIR]     list both CLIs' past sessions for the folder
-//   swift run kore-cli --archive|--unarchive ID [--cwd DIR]   archive a Codex thread (Codex's own archive)
-//   swift run kore-cli [--codex] --import FILE [--cwd DIR] [--model M]   import a chat's history file into a new
-//                                    chat of this CLI, print what was carried, then continue it
-//   swift run kore-cli [--codex] --preview FILE [--model M]   what an import would carry, its time and peak
-//                                    memory; nothing is written
-//
-// Claude modes: default, acceptEdits, plan, auto, dontAsk, bypassPermissions
-// Codex modes:  readOnly, askForApproval, approveForMe, fullAccess (+ /plan, /default)
-//
-// Type a message to send it. /interrupt, /mode <mode>, /model <name>, /models (codex), /compact (codex), /quit.
-// While a permission prompt is open, the next line answers it.
-
 import Foundation
 import KoreCore
 

@@ -8,9 +8,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 S4a on the box (§7b "Deltas only, by cursor"): one revision for every client, and a
-/// client back after a drop, or back on screen, takes what changed since the revision it holds,
-/// not a snapshot. Another run's revision, one off the ring, or a grant changed since: a snapshot.
 @Suite("replica S4a on the box", .serialized, .timeLimit(.minutes(1)))
 @MainActor
 struct ReplicaS4aTests {
@@ -25,7 +22,6 @@ struct ReplicaS4aTests {
         _ = try #require(rig.host.newChat(folder: rig.folder.path, provider: "codex", modelId: nil))
         let grant = try GrantStore(rig.paths.grants).allow("laptop", control: .full, socket: rig.paths.socket)
 
-        /// A link: the challenge, the welcome, its state (a snapshot or a catch-up), the attention.
         func link(_ at: LinkMessage.Cursor?, grant: Grant = grant) async throws -> Client {
             let client = try Client(rig.paths.socket)
             try await until { !client.got.isEmpty }
@@ -39,7 +35,6 @@ struct ReplicaS4aTests {
         #expect(all.count == 3 && rev == rig.host.revs.rev)
         first.socket.close()
 
-        // Meanwhile: one renamed, one closed.
         a.setTitle("Renamed")
         rig.host.broadcast(chats: [a])
         rig.host.close(b)
@@ -55,7 +50,6 @@ struct ReplicaS4aTests {
         #expect(!back.got.contains(where: isSnapshot))
         back.socket.close()
 
-        // Nothing changed since: the whole reconnect is a few bytes (§7b: ≤ 4 KB).
         let quiet = try await link(.init(epoch: welcome.epoch, rev: now))
         guard case .delta(let same, nil, nil, nil, nil, let from) = quiet.got[2] else {
             Issue.record("not an empty catch-up: \(quiet.got[2])")
@@ -66,22 +60,18 @@ struct ReplicaS4aTests {
         #expect(quiet.raws[2].count < 100 && bytes <= 4096, "catch-up \(quiet.raws[2].count) B, reconnect \(bytes) B")
         quiet.socket.close()
 
-        // Another run's revision, or one this run never reached: a snapshot.
         let other = try await link(.init(epoch: "another-run", rev: now))
         #expect(isSnapshot(other.got[2]))
         other.socket.close()
         let ahead = try await link(.init(epoch: welcome.epoch, rev: now + 50))
         #expect(isSnapshot(ahead.got[2]))
         ahead.socket.close()
-        // Its grant changed since: what it holds was made for the other, so a snapshot.
         let lowered = try GrantStore(rig.paths.grants).allow("laptop", control: .act, socket: rig.paths.socket)
         let act = try await link(.init(epoch: welcome.epoch, rev: rig.host.revs.rev), grant: lowered)
         #expect(isSnapshot(act.got[2]))
         act.socket.close()
     }
 
-    /// Off screen it's sent nothing; back on screen, what it missed since the revision it was
-    /// last sent, not a snapshot (§7b "A phone back on screen").
     @Test func backOnScreenItTakesWhatItMissed() async throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -110,9 +100,6 @@ struct ReplicaS4aTests {
         #expect(!client.got[before...].contains(where: isSnapshot))
     }
 
-    /// §7b "One chat streaming, on screen" (`LinkPace`): a streaming answer reaches a client
-    /// following it at its link's pace, every piece in it, the first frame at once. `said`: the
-    /// round trip its Mac says (nil: none); `backlog`: the queue the box sees to it.
     func streamAtPace(said: Duration?, backlog: Int? = nil) async throws -> (pace: LinkPace, frames: Int, items: Int, took: Double, first: Double) {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -157,8 +144,6 @@ struct ReplicaS4aTests {
         return (pace, deltas().count, hc.stream.seq - seq, seconds(ContinuousClock.now - start), first)
     }
 
-    /// The chat streams at `pace`: at most its frames a second (a busy machine only makes fewer),
-    /// and the first piece at once, not after a gap (the slow bands' gaps are 250 and 500 ms).
     func expectPace(_ got: (pace: LinkPace, frames: Int, items: Int, took: Double, first: Double), _ pace: LinkPace) {
         #expect(got.pace == pace)
         let most = Int(got.took * pace.perSecond) + 2
@@ -166,27 +151,22 @@ struct ReplicaS4aTests {
         if pace != .quick { #expect(got.first < 0.2, "the first piece waited \(got.first) s") }
     }
 
-    /// A quick link (the Mac says 20 ms): full rate, as streaming was before S4a.
     @Test func onAQuickLinkAStreamingAnswerGoesAtFullRate() async throws {
         let got = try await streamAtPace(said: .milliseconds(20))
         expectPace(got, .quick)
-        // Well past a slow link's few: a hundred pieces 10 ms apart go in many frames.
         let slow = Int(got.took * LinkPace.slow.perSecond) + 2
         #expect(got.frames > slow && got.items > slow, "\(got.frames) frames, \(got.items) items in \(got.took) s")
     }
 
-    /// A slow link (300 ms), or one whose Mac says nothing: a few frames a second.
     @Test func onASlowLinkAStreamingAnswerGoesAFewFramesASecond() async throws {
         expectPace(try await streamAtPace(said: .milliseconds(300)), .slow)
         expectPace(try await streamAtPace(said: nil), .slow)
     }
 
-    /// The box's queue to the client backing up, on a quick link: fewer frames still.
     @Test func withItsQueueBackedUpAStreamingAnswerGoesTwoFramesASecond() async throws {
         expectPace(try await streamAtPace(said: .milliseconds(20), backlog: LinkPace.backedAt), .backed)
     }
 
-    /// The bands as the box reads them: a quick round trip with no queue building, and nothing else, is quick.
     @Test func aLinksPaceFollowsItsRoundTripAndQueue() {
         #expect(LinkPace.of(roundTrip: .milliseconds(79), flaky: false, backlog: 0) == .quick)
         #expect(LinkPace.of(roundTrip: .milliseconds(80), flaky: false, backlog: 0) == .slow)
@@ -198,11 +178,6 @@ struct ReplicaS4aTests {
         #expect(said?.roundTrip == .milliseconds(42) && said?.flaky == true)
     }
 
-    // MARK: F14
-
-    /// A call runs once per id: asked again while its answer is kept, that answer; after it's let
-    /// go, fenced (`gone.answer`), never run again. A chat the box never had is unknown (a client
-    /// ahead of it asks again); one it closed is gone.
     @Test func aCallRunOnceIsFencedAfterItsAnswerGoes() async throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -228,17 +203,12 @@ struct ReplicaS4aTests {
         for i in 2...(HostChat.answersKept + 1) { _ = try await answer("c\(i).t", hc.id) }
         let fenced = try await answer("c1.t", hc.id)
         #expect(!fenced.ok && fenced.code == .goneAnswer)
-        // A fresh id still runs.
         #expect(try await answer("c999.t", hc.id).code != .goneAnswer)
         #expect(try await answer("u1.t", "no-such-chat").code == .unknownRef)
         rig.host.close(other)
         #expect(try await answer("g1.t", other.id).code == .goneChat)
     }
 
-    // MARK: KoreNet
-
-    /// A device dialling the box over a socketpair (the box's half through `HostNet.greet`),
-    /// naming in its hello what it holds of the box (a Mac), or resuming (a phone).
     func dial(_ rig: NetRig, _ device: Device, at: (String, Int)? = nil, resume: NetControl.Resume? = nil) throws -> LiveEnd {
         let (a, b) = try Sockets.pair()
         let book = DeviceBook(url: rig.rig.root.appendingPathComponent("devices-\(device.id.uuidString)-\(UUID().uuidString).json"))
@@ -266,7 +236,6 @@ struct ReplicaS4aTests {
         try await first.next("attn.state")
         host.broadcast(windows: true, chats: [])
 
-        // A Mac's hello names it: what changed since (the windows), before the attention.
         let back = try dial(rig, mac, at: (epoch, rev))
         let caught = try await back.next("delta")
         try await back.next("attn.state")
@@ -274,7 +243,6 @@ struct ReplicaS4aTests {
         #expect(caught["since"] as? Int == rev && caught["windows"] != nil && caught["chats"] == nil)
         let now = try #require(caught["rev"] as? Int)
 
-        // A phone's resume (its ticket honoured: this run's) names only the revision.
         let ticket = try #require(back.peer?.ticket)
         let phone = try dial(rig, mac, resume: .init(ticket: ticket, cursors: LinkResume.cursors(aid: 0, rev: now)))
         let quiet = try await phone.next("delta")
@@ -282,25 +250,20 @@ struct ReplicaS4aTests {
         #expect(phone.peer?.resumed == true && Array(phone.types.prefix(3)) == ["welcome", "delta", "attn.state"])
         #expect(quiet["since"] as? Int == now && quiet["windows"] == nil && quiet["chats"] == nil)
 
-        // Its ticket spent (a resume that can't be this run's): a snapshot.
         let stale = try dial(rig, mac, resume: .init(ticket: ticket, cursors: LinkResume.cursors(aid: 0, rev: now)))
         try await stale.next("attn.state")
         #expect(stale.peer?.resumed == false && Array(stale.types.prefix(3)) == ["welcome", "snapshot", "attn.state"])
     }
-
-    // MARK: The ring
 
     @Test func theRingMergesWhatChangedAndForgetsThePast() {
         var revs = HostRevs(capacity: 3)
         let one = revs.note(chats: ["a"])
         revs.note(removed: ["b"], windows: true)
         revs.note(chats: ["b"])
-        // b closed then back: a change, not a removal; the windows changed on the way.
         #expect(revs.since(one) == .init(chats: ["b"], removed: [], windows: true, extras: false))
         #expect(revs.since(revs.rev) == HostRevs.Changes())
         #expect(revs.since(revs.rev + 1) == nil)
         revs.note(extras: true)
-        // The ring holds three: revision 1 went, so a client at 0 takes a snapshot; one at 1 doesn't.
         #expect(revs.floor == 1 && revs.since(0) == nil)
         #expect(revs.since(1) == .init(chats: ["b"], removed: [], windows: true, extras: true))
     }

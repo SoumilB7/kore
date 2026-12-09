@@ -3,48 +3,36 @@ import Observation
 import src
 import SwiftUI
 
-/// One text a transcript row shows, as find reads it: its path among its entry's texts (the
-/// selection's `TextPoint.path`) and the text as shown. Offsets are UTF-16 into it, as the
-/// selection's are, so a match is drawn and revealed with the selection's own layout.
 struct FindText: Sendable, Equatable {
     let path: [Int]
     let text: String
 }
 
-/// A match: its entry, its text and the range in it.
 struct FindHit: Sendable, Hashable {
     let entry: UUID
     let path: [Int]
     let range: Range<Int>
 }
 
-/// What find reads of one entry, taken on the main actor; its texts are worked out off it.
 struct FindSource: Sendable {
     enum Kind: Sendable {
-        /// A user's or peer's message, a notice, thinking, a summary: one text at [0].
         case plain(String)
-        /// An answer's markdown: its blocks' texts, as `MarkdownView` shows them.
         case answer(String, done: Bool)
-        /// A tool: a shell's header line at [-1], its IN and OUT at [0], [1].
         case tool(header: String?, parts: [String])
-        /// Worked out on the main actor already (a plan's inline markdown).
         case texts([FindText])
     }
 
     let entry: UUID
     let kind: Kind
-    /// Changes when what it shows does: its texts are read again then.
     let signature: Int
 }
 
-/// The search, as the bar sets it.
 struct FindQuery: Sendable, Equatable {
     var text = ""
     var caseSensitive = false
     var wholeWord = false
     var regex = false
 
-    /// The expression, or why it doesn't compile; nil for an empty query.
     func expression() -> Result<NSRegularExpression, FindError>? {
         guard !text.isEmpty else { return nil }
         var pattern = regex ? text : NSRegularExpression.escapedPattern(for: text)
@@ -57,12 +45,10 @@ struct FindQuery: Sendable, Equatable {
     }
 }
 
-/// A pattern that isn't a regular expression (VS Code's words under the field).
 struct FindError: Error, Equatable {
     var message = "Invalid regular expression"
 }
 
-/// The texts of entries, worked out off the main actor (`MarkdownParser` touches nothing shared).
 enum FindIndex {
     static func texts(_ source: FindSource) -> [FindText] {
         switch source.kind {
@@ -73,7 +59,6 @@ enum FindIndex {
         case .tool(let header, let parts):
             return (header.map { [FindText(path: [-1], text: $0)] } ?? []) + parts.enumerated().map { FindText(path: [$0.offset], text: $0.element) }
         case .answer(let text, let done):
-            // As the row shows it: while it streams, only its settled blocks (`SelectionCopy`).
             var blocks = MarkdownParser.parse(done ? Substring(text) : MarkdownParser.settled(text), base: 0, zoom: 1)
             if !done, blocks.last?.isOpen == true { blocks.removeLast() }
             var out: [FindText] = []
@@ -82,7 +67,6 @@ enum FindIndex {
         }
     }
 
-    /// Each block's text at its path, as `SelectionCopy.shown` reads a path back.
     private static func walk(_ blocks: [MarkdownBlock], _ prefix: [Int], _ out: inout [FindText]) {
         for (i, block) in blocks.enumerated() {
             let path = prefix + [i]
@@ -102,7 +86,6 @@ enum FindIndex {
         }
     }
 
-    /// Every match in order, up to `cap`; whether it stopped there.
     static func search(_ texts: [(entry: UUID, texts: [FindText])], _ expression: NSRegularExpression, cap: Int) -> (hits: [FindHit], capped: Bool) {
         var hits: [FindHit] = []
         for (entry, list) in texts {
@@ -125,13 +108,10 @@ enum FindIndex {
     }
 }
 
-/// A row's matches, observed by that row's highlight alone: a search touches only the rows
-/// whose matches changed.
 @MainActor @Observable
 final class FindRowMarks {
     var ranges: [[Int]: [Range<Int>]] = [:]
     var current: Current?
-    /// Bumped when the row's texts are laid out again: the fills are worked out afresh.
     var laidOut = 0
 
     struct Current: Equatable {
@@ -140,19 +120,11 @@ final class FindRowMarks {
     }
 }
 
-/// A match in the conversation's order: one the chat holds (`hits`), or one in a page of history
-/// not loaded (`historyPages`), the `ordinal`th of that page's.
 enum FindMatch: Equatable {
     case loaded(Int)
     case unloaded(page: Int, ordinal: Int)
 }
 
-/// ⌘F over a chat's transcript (VS Code's find widget): every match of the whole conversation,
-/// counted and filled, the current one stronger and scrolled to, folds and boxes opened on the
-/// way. The texts are read and searched off the main actor, so typing never waits on a long
-/// transcript; each entry's texts are read once until it changes. What isn't loaded is searched
-/// too (`FindHistory`); going to a match there reads its page in (`TranscriptStore.loadFindPage`),
-/// never the whole chat. Typing never reads a page in: it goes to the first match the chat holds.
 @MainActor @Observable
 final class TranscriptFind {
     var isOpen = false
@@ -168,23 +140,15 @@ final class TranscriptFind {
     var regex = false {
         didSet { if regex != oldValue { searchSoon(reveal: true) } }
     }
-    /// The matches the chat holds, in order.
     private(set) var hits: [FindHit] = []
-    /// The pages of history not loaded with matches, oldest first.
     private(set) var historyPages: [HistoryHits] = []
-    /// All of them, in the conversation's order: `current` is one of these.
     private(set) var matches: [FindMatch] = []
     private(set) var current: Int?
-    /// The search of what isn't loaded is on its way.
     private(set) var historySearching = false
     private(set) var invalid: FindError?
-    /// Stopped counting at `cap`.
     private(set) var capped = false
-    /// Bumped to put the caret in the field, its text selected.
     private(set) var focusRequest = 0
-    /// The field has the keys (the bar says so): the chat's keys are the bar's then.
     @ObservationIgnored var fieldFocused = false
-    /// Where the keys go once it closes (the chat's composer).
     @ObservationIgnored var onClose: (() -> Void)?
 
     @ObservationIgnored weak var store: TranscriptStore?
@@ -194,37 +158,27 @@ final class TranscriptFind {
     @ObservationIgnored private var marks: [UUID: FindRowMarks] = [:]
     @ObservationIgnored private var marked: Set<UUID> = []
     @ObservationIgnored private var changeQueued = false
-    /// Where a search's first match is looked for from: the reader's place as the bar opened,
-    /// then the match last gone to (VS Code's cursor), so typing on doesn't move it.
     @ObservationIgnored private var searchFrom: TextPoint?
-    /// Searches run, and one is on its way, for tests and the nav probe.
     @ObservationIgnored private(set) var searches = 0
     @ObservationIgnored private(set) var searching = false
 
     @ObservationIgnored private let history = FindHistory()
     @ObservationIgnored private var historyTask: Task<Void, Never>?
     @ObservationIgnored private var historyRun = 0
-    /// The query and what's held the pages were found for.
     @ObservationIgnored private var historyKey: String?
     @ObservationIgnored private var historyBase: String?
     @ObservationIgnored private var historyCapped = false
-    /// The match being gone to while its page is read in, then found among what came in.
     @ObservationIgnored private var going: Held?
     @ObservationIgnored private var goingTo = 0
     @ObservationIgnored private var revealLanded = false
 
-    /// What the current match is, kept across searches.
     enum Held: Equatable {
         case hit(FindHit)
-        /// The `ordinal`th match of the page read before `before`.
         case page(before: String?, ordinal: Int)
-        /// The `ordinal`th match of the rows a page put in.
         case landed(Set<UUID>, ordinal: Int)
     }
 
-    /// More than this many matches stop counting ("10000+"), as the editor's.
     static let cap = FindModel.cap
-    /// How long the transcript changing waits before it's searched again (a streaming reply).
     static var settle: Duration = .milliseconds(250)
 
     init(store: TranscriptStore?) { self.store = store }
@@ -241,10 +195,6 @@ final class TranscriptFind {
         return hits[i]
     }
 
-    // MARK: Open and close
-
-    /// ⌘F: opens with `selected` (one line of it) as the query, the field's text selected; again,
-    /// selects the field.
     func open(selected: String? = nil) {
         if let selected, !selected.isEmpty, !selected.contains("\n") { query = selected }
         let opening = !isOpen
@@ -281,8 +231,6 @@ final class TranscriptFind {
     func next() { step(1) }
     func previous() { step(-1) }
 
-    /// ⌘G and ⇧⌘G: the next or previous match, round from the last to the first; the bar opens
-    /// with the last query when it's closed.
     private func step(_ delta: Int) {
         if !isOpen {
             open()
@@ -294,7 +242,6 @@ final class TranscriptFind {
         if let current {
             next = (current + delta + count) % count
         } else if let from = searchFrom {
-            // "?": the first after where the reader is, or the last before it.
             next = delta > 0
                 ? matches.indices.first { !precedes(position(matches[$0]), from) } ?? 0
                 : matches.indices.last { precedes(position(matches[$0]), from) } ?? count - 1
@@ -304,8 +251,6 @@ final class TranscriptFind {
         go(next)
     }
 
-    /// To a match: one the chat holds is shown; one not loaded has its page read in first, then
-    /// shown once it's among the rows.
     private func go(_ index: Int) {
         current = index
         goingTo += 1
@@ -330,8 +275,6 @@ final class TranscriptFind {
         }
     }
 
-    /// Where a match is, as the selection's points compare: a page above what's held (or above
-    /// the section) before every row, one in the gap at the gap's row.
     private func position(_ match: FindMatch) -> (index: Int, path: [Int], offset: Int) {
         switch match {
         case .loaded(let i):
@@ -352,10 +295,6 @@ final class TranscriptFind {
         return a.offset < point.offset
     }
 
-    // MARK: Searching
-
-    /// The transcript changed (a reply streaming in, a row opened): searched again once it settles,
-    /// the current match kept, nothing scrolled.
     func contentChanged() {
         guard isOpen, !query.isEmpty, !changeQueued else { return }
         changeQueued = true
@@ -367,7 +306,6 @@ final class TranscriptFind {
         }
     }
 
-    /// Reads what changed and searches off the main actor; the newest search's answer is taken.
     func searchSoon(reveal: Bool) {
         guard isOpen, let store else { return }
         generation += 1
@@ -417,13 +355,11 @@ final class TranscriptFind {
                 guard let self, run == generation, isOpen else { return }
                 cache.merge(read) { $1 }
                 if cache.count > alive.count { cache = cache.filter { alive.contains($0.key) } }
-                // The match current as it lands, not as it set out: a ⌘G meanwhile stays.
                 take(hits, capped: capped, keep: reveal ? nil : held, start: start, reveal: reveal)
             }
         }
     }
 
-    /// The current match as it is, to keep through a search.
     private var held: Held? {
         if let going { return going }
         guard let current, current < matches.count else { return nil }
@@ -433,8 +369,6 @@ final class TranscriptFind {
         }
     }
 
-    /// The search's answer: the match kept where it was (a change), or the first the chat holds
-    /// at or after where the reader is (`start`), as VS Code starts from the cursor.
     private func take(_ found: [FindHit], capped: Bool, keep: Held?, start: TextPoint? = nil, reveal: Bool) {
         searching = false
         hits = found
@@ -442,12 +376,9 @@ final class TranscriptFind {
         merge(keep: keep, start: start, reveal: reveal)
     }
 
-    /// Puts the matches the chat holds among the pages of history not loaded: the pages above
-    /// the section (or above what's held), the section's, the gap's pages, then the end's.
     private func merge(keep: Held?, start: TextPoint?, reveal: Bool) {
         let section = store?.findSection
         let gapAt = store?.findGapIndex
-        // The top page read in since the pages were found isn't counted twice.
         let stale = historyBase != store?.findHistoryBase
         var above: [FindMatch] = []
         var end: [FindMatch] = []
@@ -483,14 +414,12 @@ final class TranscriptFind {
         }
     }
 
-    /// The kept match among the matches now, or the first held one from `start`.
     private func resolve(_ keep: Held?, start: TextPoint?) -> Int? {
         guard !matches.isEmpty else { return nil }
         let loaded = matches.indices.filter { if case .loaded = matches[$0] { true } else { false } }
         switch keep {
         case .hit(let hit)?:
             if let at = loaded.first(where: { currentIs(hit, $0) }) { return at }
-            // Gone (the text changed): the next one the chat holds.
             guard let store, let from = store.index(of: hit.entry) else { return loaded.first }
             return loaded.first { position(matches[$0]).index >= from } ?? loaded.last
         case .page(let before, let ordinal)?:
@@ -505,7 +434,6 @@ final class TranscriptFind {
             }
             return came.isEmpty ? current : came[min(ordinal, came.count - 1)]
         case nil:
-            // Typing reads no page in: the first the chat holds after the reader, round to its first.
             guard let start else { return loaded.first }
             return loaded.first { !precedes(position(matches[$0]), start) } ?? loaded.first
         }
@@ -516,11 +444,6 @@ final class TranscriptFind {
         return hits[i] == hit
     }
 
-    // MARK: What isn't loaded
-
-    /// Searches the history not loaded for the query when it or what's held changed; nil: none.
-    /// A new query's pages come in as they're read; the same query's, after what's held moved,
-    /// replace the old ones once all are read (the count doesn't jump meanwhile).
     private func searchHistory(_ query: (options: FindQuery, expression: NSRegularExpression)?, _ store: TranscriptStore) {
         let base = store.findHistoryBase
         guard let query, let base, let read = store.findHistory else {
@@ -566,9 +489,6 @@ final class TranscriptFind {
     }
 
 
-    // MARK: Fills
-
-    /// The marks a row's highlight reads, made the first time the row is built.
     func marks(_ entry: UUID) -> FindRowMarks {
         if let known = marks[entry] { return known }
         let made = FindRowMarks()
@@ -576,7 +496,6 @@ final class TranscriptFind {
         return made
     }
 
-    /// A row's texts were laid out again: its fills are worked out afresh.
     func laidOut(_ entry: UUID) {
         guard marked.contains(entry), let row = marks[entry] else { return }
         row.laidOut &+= 1
@@ -584,8 +503,6 @@ final class TranscriptFind {
 
     private func paint() { apply(hits, current: currentHit) }
 
-    /// Puts the matches in their rows' marks, touching only rows whose matches changed, and in
-    /// the opened text views (a long message, a tool's box) that show them.
     private func apply(_ found: [FindHit], current: FindHit?) {
         var byEntry: [UUID: [[Int]: [Range<Int>]]] = [:]
         for hit in found.prefix(FindModel.highlightCap) { byEntry[hit.entry, default: [:]][hit.path, default: []].append(hit.range) }
@@ -601,7 +518,6 @@ final class TranscriptFind {
         for view in OpenedTexts.all { paint(view) }
     }
 
-    /// An opened text view's fills: the editor's, as temporary attributes on its text.
     func paint(_ view: OpenedMessageView) {
         guard let (entry, path) = OpenedTexts.place(view.key), let layout = view.textView.layoutManager else { return }
         let length = view.textView.string.utf16.count
@@ -615,21 +531,13 @@ final class TranscriptFind {
         }
     }
 
-    // MARK: Going to a match
-
-    /// Shows the current match: what hides it opens (its turn's fold, its group, its box, a long
-    /// message), then the transcript scrolls to it as a scroll of Kore's (the end isn't followed
-    /// after it), only as far as it must.
     func reveal() {
         guard let hit = currentHit, let store else { return }
         store.revealForFind(hit.entry, path: hit.path)
         place(hit, tries: 0, inputs: store.findReaderInputs?())
     }
 
-    /// The row may not be built yet, or built at an estimate: looked at again a few passes on,
-    /// until the match is on screen.
     private func place(_ hit: FindHit, tries: Int, inputs: Int?) {
-        // The reader scrolled since: where they went wins.
         guard isOpen, currentHit == hit, let store, store.findReaderInputs?() == inputs else { return }
         switch store.placeFindMatch(hit) {
         case .shown:
@@ -646,17 +554,11 @@ final class TranscriptFind {
         }
     }
 
-    /// The open bar's frame, global: a press on it isn't a press outside an opened box.
     static var barFrame = CGRect.zero
 
-    // MARK: Open finds
-
-    /// The finds open now: an opened text view coming on screen is filled by them.
     static let openFinds = NSHashTable<TranscriptFind>.weakObjects()
 }
 
-/// The opened text views on screen (a long message opened, a tool's open box), by their key, so
-/// find can fill and scroll them.
 @MainActor
 enum OpenedTexts {
     private static let views = NSMapTable<NSString, OpenedMessageView>.strongToWeakObjects()
@@ -677,8 +579,6 @@ enum OpenedTexts {
         all.first { view in place(view.key).map { $0.entry == entry && $0.path == path } ?? false }
     }
 
-    /// A key's entry and text: a message's "<id>/all" is its [0]; a tool box's "tool-<id>/<row>"
-    /// its row. A pinned copy's ("…/pinned") is none.
     static func place(_ key: String) -> (entry: UUID, path: [Int])? {
         if key.hasPrefix("tool-") {
             let rest = key.dropFirst(5)
@@ -692,7 +592,6 @@ enum OpenedTexts {
     }
 }
 
-/// Escape's key code (`ChatView.watchFindKeys`); the letters go by character.
 enum FindKeyCode {
     static let escape: UInt16 = 53
 }

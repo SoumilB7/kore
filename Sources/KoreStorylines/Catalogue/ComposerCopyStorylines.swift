@@ -1,10 +1,6 @@
 import AppKit
 import KoreUI
 
-/// ⌘A in the composer takes the whole draft, the chips with the text; ⌘C copies all of it,
-/// Backspace clears all of it (⌘Z brings it back), and ⌘V in a new chat's composer puts it
-/// back as it was: the text, then the image and the file in their order. The files come in
-/// as a Finder copy does (⌘V with their URLs). Keys go in-process, on the storylines' board.
 final class ComposerCopyWholeDraft: ChatStoryline {
     static let text = "what changed here"
     static let names = ["shot.png", "notes.md"]
@@ -76,8 +72,6 @@ final class ComposerCopyWholeDraft: ChatStoryline {
         try story.activeChat().attachments.map(\.name)
     }
 
-    /// The composer text view with the keys (a hidden tab keeps its own), in the storyline's own
-    /// window: one an earlier storyline closed still holds its composer as first responder.
     @MainActor static func focusedView(_ story: StoryContext) -> ComposerTextView? {
         story.window?.firstResponder as? ComposerTextView
     }

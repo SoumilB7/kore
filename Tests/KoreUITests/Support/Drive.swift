@@ -4,14 +4,10 @@ import Foundation
 @testable import KoreUI
 @testable import src
 
-/// Plays a cassette through a translator the way Kore does: each line Kore sent makes the calls
-/// `Chat.send` and the backend make (the user's message shown, a turn opened, a stamped message
-/// queued, `/compact` asked for), and each stdout line goes through the session's own mapping.
 @MainActor
 enum Drive {
     static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-tests-work")
 
-    /// Claude: every `ChatEvent` the cassette's run gives, in order.
     static func claude(_ name: String) throws -> [ChatEvent] {
         let cassette = try Cassette(name)
         let translator = ClaudeTranslator(folder: folder, sessionId: nil)
@@ -47,7 +43,6 @@ enum Drive {
         return events
     }
 
-    /// Codex: the same through the app-server's mapping (`CodexSession`, `CodexBackend.send`).
     static func codex(_ name: String) throws -> [ChatEvent] {
         let cassette = try Cassette(name)
         let translator = CodexTranslator(folder: folder)

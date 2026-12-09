@@ -2,11 +2,6 @@ import Foundation
 import KoreCore
 import KoreUI
 
-/// The Stay awake cup: a click turns it on in While Agents Work, and it holds while a turn runs,
-/// then lets go after the idle grace (shortened here to a second). The right-click menu's modes
-/// turn it on in Always and for an hour, and Turn Off; a timer isn't kept as the mode. Every
-/// state's hover line. The hold under a storyline host only records, so nothing keeps the Mac
-/// awake.
 final class StayAwakeCup: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -20,31 +15,25 @@ final class StayAwakeCup: ChatStoryline {
             AwakeSetUp(grace: 1),
             ExpectElement(cup),
             Self.shows("off", "Stay awake", held: nil),
-            // A click: on in While Agents Work, waiting with nothing running.
             Self.draws("cup.and.saucer"),
             Click(cup),
             Self.shows("waiting", "Awake while agents work", held: nil),
             Expect("While Agents Work", found: { _ in StoryAwake.mode }) { _ in StoryAwake.mode == "agents" },
-            // Waiting looks on, not off: the filled cup.
             Self.draws("cup.and.saucer.fill"),
             Snapshot("stay-awake-waiting"),
-            // A running turn holds.
             Send("Work for a while"),
             Self.shows("holding", "Keeping awake · 1 agent", held: "Kore: 1 agent working"),
             Snapshot("stay-awake-holding"),
             Release(),
             TurnFinished(1),
-            // The grace after the last one ends, then it lets go.
             Self.shows("holding", "Keeping awake · ends in 1m", held: "Kore: agents just finished"),
             Self.shows("waiting", "Awake while agents work", held: nil, timeout: .seconds(5)),
-            // The menu's modes.
             Press(mode("always")),
             Self.shows("holding", "Awake until turned off", held: "Kore: Stay awake is on"),
             Press(mode("1h")),
             Self.shows("holding", "Awake · 1h left", held: "Kore: Stay awake for 1 hour"),
             Press(mode("off")),
             Self.shows("off", "Stay awake", held: nil),
-            // A timer isn't kept: the next click is While Agents Work again.
             Click(cup),
             Self.shows("waiting", "Awake while agents work", held: nil),
             Expect("While Agents Work", found: { _ in StoryAwake.mode }) { _ in StoryAwake.mode == "agents" },
@@ -55,12 +44,10 @@ final class StayAwakeCup: ChatStoryline {
         ]
     }
 
-    /// The cup's symbol.
     static func draws(_ symbol: String) -> Expect {
         Expect("the cup draws \(symbol)", found: { _ in StoryAwake.symbol ?? "nothing" }) { _ in StoryAwake.symbol == symbol }
     }
 
-    /// Its state, hover line, and what the recorded hold holds.
     static func shows(_ state: String, _ line: String, held: String?, timeout: Duration? = nil) -> Expect {
         Expect(
             "\(state): “\(line)”", timeout: timeout,
@@ -71,13 +58,9 @@ final class StayAwakeCup: ChatStoryline {
     }
 }
 
-/// A turn that ends on the plan's limit, while Stay awake is on: its notice says "Continues at
-/// …" and the cup holds for it; the × cancels it. The next limit resets in a few seconds: at the
-/// reset Kore reads the plan's limits again, finds them clear, and sends "Continue" once.
 final class LimitContinue: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
-    /// The near reset: a few seconds after the script is made.
     static func resets(in seconds: Double) -> Date { Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + seconds).rounded(.down)) }
 
     static func script(_ provider: String) -> CLIScript {
@@ -129,11 +112,9 @@ final class LimitContinue: ChatStoryline {
             },
         ] + Self.resetLink(provider) + [
             Snapshot("limit-continues"),
-            // The × cancels it.
             Press(line.action(.cancel)),
             ExpectElement(line, .absent),
             Expect("no continuation left") { $0.app.chat?.storyContinuesLine == nil },
-            // The owner tries again; this limit resets in a few seconds.
             Send("Try once more"),
             TurnFinished(2),
             ExpectElement(line),
@@ -155,8 +136,6 @@ final class LimitContinue: ChatStoryline {
         ]
     }
 
-    /// Claude's limit notice links to the CLI's own limit resets (Kore can't use one); Codex's
-    /// has none, its resets being the usage popup's.
     static func resetLink(_ provider: String) -> [any Step] {
         let link = Locator("the limit notice's Reset ↗") { app in
             guard let turn = app.chat?.storyContinuesTurn else { return .failure(LocatorMiss("no limit notice", pending: true)) }
@@ -172,10 +151,6 @@ final class LimitContinue: ChatStoryline {
     }
 }
 
-/// At the plan's limit, with Stay awake off: typing shows the ring beside Send; a click sets the
-/// draft to go at the reset, turns Stay awake on and says so after the notice; a click takes it
-/// back to the draft and Stay awake off. Set again, it goes once at the reset, after the limits
-/// were read again, in place of Continue, and Stay awake goes off when its turn ends.
 final class SendAtReset: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let waiting = "carry on with the corner list"
@@ -216,7 +191,6 @@ final class SendAtReset: ChatStoryline {
             ExpectElement(ring),
             Expect("Stay awake still off") { _ in !StoryAwake.isOn },
             Snapshot("reset-ring"),
-            // Set: the draft waits, Stay awake comes on, the notice says it.
             Press(ring),
             Expect("the message waiting, the draft empty", found: { $0.app.chat?.storySendsAtReset }) { story in
                 story.app.chat?.storySendsAtReset == Self.waiting && (try? story.activeChat().draft) == ""
@@ -230,13 +204,11 @@ final class SendAtReset: ChatStoryline {
                 StoryAwake.isOn && StoryAwake.held == "Kore: a chat continues when its limit resets"
             },
             Snapshot("reset-set"),
-            // Taken back: the draft again, Stay awake off.
             Press(ring),
             Expect("the message back in the draft") { story in
                 story.app.chat?.storySendsAtReset == nil && (try? story.activeChat().draft) == Self.waiting
             },
             Expect("Stay awake off again") { _ in !StoryAwake.isOn },
-            // Set again: it goes at the reset, in place of Continue.
             Press(ring),
             Expect("sent once at the reset, after the limits were read again", timeout: .seconds(30), found: { story in
                 (try? story.scriptedBackend().log.map { "\($0)" }.joined(separator: ", "))
@@ -257,8 +229,6 @@ final class SendAtReset: ChatStoryline {
     }
 }
 
-/// Starts from off with a short idle grace, and leaves it off again when the storyline ends,
-/// pass or fail.
 private struct AwakeSetUp: Step {
     let grace: TimeInterval
     var label: String { "Stay awake off, its grace \(grace)s" }

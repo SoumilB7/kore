@@ -1,20 +1,8 @@
 import Foundation
 
-/// Ends the CLIs Kore started once Kore has gone, however it went (quit, crash, SIGKILL). A
-/// `claude -p` that reads EOF on stdin finishes its turn, and waits on background agents, before
-/// it exits, so one left behind by Kore keeps acting as an orphan while Kore resumes the same
-/// session in a new process.
-///
-/// It is a small `/bin/sh` reading Kore's lines on a pipe: `+ <pid>` when a child starts and
-/// `- <pid>` when it ends. Only the kernel closes that pipe, when Kore exits, and then each child
-/// still running gets SIGTERM (it and its process group), and SIGKILL, with every process under
-/// it, if it is still there after `grace`. A pid counts as Kore's only while its start time is
-/// the one recorded at `+`, so a pid reused by another program is never signalled.
+// claude -p reading EOF finishes its turn and waits on agents before exiting, so orphans keep acting.
 package final class ChildReaper: @unchecked Sendable {
-    /// The one every `StdioProcess` reports to, started with the first child.
     package static let shared = ChildReaper(grace: graceAfterTerm)
-    /// How long a child has after SIGTERM before it and its tree are killed: within this of Kore
-    /// going, none of its CLIs is left (a Kore started meanwhile waits for it: `LastKore`).
     static let graceAfterTerm: Duration = .seconds(5)
 
     private let grace: Duration
@@ -30,10 +18,8 @@ package final class ChildReaper: @unchecked Sendable {
     func watch(_ pid: pid_t) { send("+ \(pid)") }
     func forget(_ pid: pid_t) { send("- \(pid)") }
 
-    /// The reaper's pid, once started.
     var pid: pid_t? { lock.withLock { reaper?.processIdentifier } }
 
-    /// What Kore exiting does to the pipe. For tests; Kore never calls it.
     func end() {
         lock.withLock {
             try? input?.close()
@@ -45,7 +31,6 @@ package final class ChildReaper: @unchecked Sendable {
     private func send(_ line: String) {
         lock.withLock {
             if input == nil, !failed { start() }
-            // Writes to a reaper that died fail with EPIPE (SIGPIPE is ignored); nothing to do then.
             try? input?.write(contentsOf: Data((line + "\n").utf8))
         }
     }
@@ -53,7 +38,6 @@ package final class ChildReaper: @unchecked Sendable {
     private func start() {
         let process = Process()
         let pipe = Pipe()
-        // Through the trampoline: its signals at their defaults, so a stop ends it.
         let started = Disclaim.wrap("/bin/sh", ["-c", Self.script(milliseconds: Int(grace / .milliseconds(1)))])
         process.executableURL = URL(fileURLWithPath: started.executable)
         process.arguments = started.arguments
@@ -70,7 +54,6 @@ package final class ChildReaper: @unchecked Sendable {
         }
     }
 
-    /// How the script begins, in every Kore's: what a reaper is known by (`LastKore`).
     static let opening = #"started() { ps -o lstart= -p "$1""#
 
     static func script(milliseconds: Int) -> String {

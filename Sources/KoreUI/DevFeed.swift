@@ -3,15 +3,6 @@ import KoreCore
 import os
 import src
 
-/// Dev only: a Claude session's history played back as if it were streaming, with no CLI and no
-/// model, to measure the transcript under a live turn (phase 11). With `KORE_RESUME=claude:<id>`:
-///
-///   KORE_FEED=1              the resumed chat's backend is this feed
-///   KORE_FEED_TURNS=<n>      the last n user turns stream (default 3); the rest replays at once
-///   KORE_FEED_RATE=<n>       text arrives as n deltas a second (default 60), 8 characters each
-///
-/// When the feed ends it prints one line to stderr:
-///   FEED wall=<s> cpu=<s> peak=<MB> rebuilds=<n> rebuild_ms=<total> max=<ms> p95=<ms>
 @MainActor
 final class FeedBackend: ChatBackend {
     static let enabled = ProcessInfo.processInfo.environment["KORE_FEED"] != nil
@@ -38,15 +29,12 @@ final class FeedBackend: ChatBackend {
         let page = await Task.detached { ClaudeHistory.page(sessionId: id, in: folder) }.value
         let all = ClaudeTranslator(folder: folder, sessionId: id).replay(page.messages)
         let starts = all.indices.filter { if case .turnStarted = all[$0] { true } else { false } }
-        // Where the streamed turns begin; any shape of session (no turns, fewer than asked)
-        // lands inside the events.
         let first = turns <= 0 ? all.count : starts.count >= turns ? starts[starts.count - turns] : starts.first ?? all.count
         let split = min(max(first, 0), all.count)
         sink.yield(.replayed(Array(all[..<split])))
         Task { await feed(Array(all[split...]), rate: rate) }
     }
 
-    /// Text in 8-character deltas at `rate` a second; everything else with a short gap.
     private func feed(_ events: [ChatEvent], rate: Double) async {
         let meter = Meter()
         RebuildStats.shared.reset()
@@ -64,7 +52,6 @@ final class FeedBackend: ChatBackend {
                 try? await Task.sleep(for: tick)
             }
         }
-        // Let the last coalesced rebuild run.
         try? await Task.sleep(for: .milliseconds(200))
         FileHandle.standardError.write(Data((meter.finish() + " " + RebuildStats.shared.summary + "\n").utf8))
     }
@@ -86,7 +73,6 @@ final class FeedBackend: ChatBackend {
     func close() async { sink.finish() }
 }
 
-/// Wall time, CPU time and peak memory (`phys_footprint`, sampled at 10 Hz) over a span.
 @MainActor
 private final class Meter {
     private let wall = ContinuousClock.now
@@ -130,8 +116,6 @@ private final class Meter {
     }
 }
 
-/// `TranscriptStore.rebuild()` timings: a signpost interval each (`TranscriptRebuild`, as the
-/// phase 11 harness reads them), and, while a feed runs, count, total, max and p95.
 @MainActor
 final class RebuildStats {
     static let shared = RebuildStats()

@@ -4,9 +4,6 @@ import Testing
 
 @testable import HostClient
 
-/// What lands from a box (audit L2, L4): rsync makes no link out of the tree and no special file,
-/// the landed tree is looked at again with lstat, and what's left is quarantined. A real rsync,
-/// folder to folder, as a box's sender would serve them.
 @Suite("what lands from a box")
 struct BoxLandingTests {
     let root: URL
@@ -17,7 +14,6 @@ struct BoxLandingTests {
         try FileManager.default.createDirectory(at: source.appendingPathComponent("tools"), withIntermediateDirectories: true)
         try Data("print('hi')\n".utf8).write(to: source.appendingPathComponent("run.py"))
         try Data("#!/bin/sh\necho hi\n".utf8).write(to: source.appendingPathComponent("tools/go.command"))
-        // Inside: kept. Out to the Mac's keys, absolute and relative: never made.
         try FileManager.default.createSymbolicLink(atPath: source.appendingPathComponent("again.py").path, withDestinationPath: "run.py")
         try FileManager.default.createSymbolicLink(atPath: source.appendingPathComponent("keys").path, withDestinationPath: NSHomeDirectory() + "/.ssh")
         try FileManager.default.createSymbolicLink(atPath: source.appendingPathComponent("tools/up").path, withDestinationPath: "../../../outside")
@@ -65,7 +61,6 @@ struct BoxLandingTests {
 
     @Test func whatAnOlderCopyLeftIsCleanedByTheLook() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        // rsync without the options (as before): the links out and the FIFO land; the look removes them.
         let landing = try rsync([])
         #expect(kinds(landing)["keys"] == "link" && kinds(landing)["pipe"] == "fifo")
         let removed = BoxLanding.secure(landing.path)
@@ -73,9 +68,6 @@ struct BoxLandingTests {
         #expect(kinds(landing) == ["run.py": "file", "again.py": "link", "tools/go.command": "file"])
     }
 
-    /// A sync round's pull (`HostSync.carry`): a box swapped a listed file for a FIFO and a link
-    /// out; neither is made, and each file it brings and each folder it makes is quarantined.
-    /// The Mac folder and its own file aren't.
     @Test func aSyncPullIsQuarantined() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let mac = root.appendingPathComponent("mac/synced", isDirectory: true)

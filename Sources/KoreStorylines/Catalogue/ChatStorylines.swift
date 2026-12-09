@@ -3,8 +3,6 @@ import KoreCore
 import KoreUI
 import src
 
-/// A chat with the scripted CLI, told once by Claude and once by Codex: the folder opens, the
-/// script is set, a chat starts. Its subclasses give the script and what happens next.
 class ChatStoryline: Storyline {
     override class var isFamily: Bool { self == ChatStoryline.self }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -13,7 +11,6 @@ class ChatStoryline: Storyline {
     override func steps() -> [any Step] { [UseScript(Self.script), OpenFolder(), StartChat()] }
 }
 
-/// A message goes out, the answer streams in and the turn ends.
 final class SendAndStream: ChatStoryline {
     static let reply = "Hello there, from the script. This answer streams in eight characters at a time."
     override class var tags: Set<Tag> { [.chat, .gate] }
@@ -29,7 +26,6 @@ final class SendAndStream: ChatStoryline {
     }
 }
 
-/// Stop while a command runs: the turn ends as interrupted and the command's row closes.
 final class StopMidTurn: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript {
@@ -52,9 +48,6 @@ final class StopMidTurn: ChatStoryline {
     }
 }
 
-/// Messages sent while a turn runs wait below the chat as queued. The CLI takes two into that
-/// turn, one after the other: each becomes a plain message where it went in, with no "Queued"
-/// left on screen. One it never takes there starts the next turn.
 final class QueuedMessage: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -67,7 +60,6 @@ final class QueuedMessage: ChatStoryline {
         ])
     }
 
-    /// The "Queued" captions on screen.
     @MainActor static func captions() -> [String] {
         let prefix = StoryID(.composer, "queued").raw + "["
         return StoryRegistry.ids.filter { $0.hasPrefix(prefix) }
@@ -102,10 +94,6 @@ final class QueuedMessage: ChatStoryline {
     }
 }
 
-/// Two messages sent while a command runs, A then B: the CLI gets them A then B, and the chat
-/// shows them A then B, both taken at the command's end (one boundary), both left for after
-/// the turn (each starts a turn of its own), and both sent during a compaction (they go as it
-/// ends). B once showed above A (the owner, 2026-11-20).
 final class QueuedTwoKeepOrder: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let a = "also I want a toggle", b = "it will never turn off by default"
@@ -114,7 +102,6 @@ final class QueuedTwoKeepOrder: ChatStoryline {
     override class var script: CLIScript {
         let command: Beat = .tool(name: "Bash", detail: "sleep 5", output: "ok", wait: .release)
         let taken: [Beat] = [.startTurn, command, .takeQueued, .takeQueued, .stream(.answer, "Both read.\n\n"), .finishTurn(.completed)]
-        // The two taken count as sends: the next message plays the fourth turn.
         let held: [Beat] = [.startTurn, command, .finishTurn(.completed)]
         return CLIScript(turns: [taken, CLIScript.reply("-"), CLIScript.reply("-"), held, CLIScript.reply("OK")], compact: CLIScript.heldCompaction)
     }
@@ -183,8 +170,6 @@ final class QueuedTwoKeepOrder: ChatStoryline {
     }
 }
 
-/// ⌘Z in the composer undoes the typing in the field and in the chat's draft alike, and ⇧⌘Z
-/// brings it back to both.
 final class ComposerUndo: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude] }
@@ -209,17 +194,12 @@ final class ComposerUndo: ChatStoryline {
     }
 }
 
-/// A long draft, two lines typed and sixty pasted: the box stops at its ten lines with the
-/// caret's end in view, a wheel turn over it scrolls its text and not the transcript (nor a
-/// transcript scroll the box), a click in the middle puts the caret there, typing goes in there,
-/// and Return sends it all.
 final class ComposerLongDraft: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
     static let typed = "First typed line\nSecond typed line\n"
     static let pasted = (1...60).map { "Pasted line \($0) of a long draft, a sentence or so." }.joined(separator: "\n")
 
-    /// The composer's text view, under the field's centre.
     @MainActor static func text(_ story: StoryContext) -> NSTextView? {
         var view = StoryElement(StoryID.Composer.field)?.view
         while let current = view {
@@ -229,7 +209,6 @@ final class ComposerLongDraft: ChatStoryline {
         return nil
     }
 
-    /// The caret is in the visible part of the text.
     @MainActor static func caretInView(_ text: NSTextView) -> Bool {
         guard let window = text.window else { return false }
         let screen = text.firstRect(forCharacterRange: text.selectedRange(), actualRange: nil)
@@ -237,8 +216,6 @@ final class ComposerLongDraft: ChatStoryline {
         return text.visibleRect.insetBy(dx: -1, dy: -1).contains(CGPoint(x: rect.minX, y: rect.midY))
     }
 
-    /// Where the box's text is scrolled to, the transcript's last row's top, and the caret, as
-    /// noted between steps.
     private var textTop: CGFloat?
     private var rowTop: CGFloat?
     private var caret: Int?
@@ -295,7 +272,6 @@ final class ComposerLongDraft: ChatStoryline {
                 return try story.activeChat().draft == expected && text.string == expected
                     && text.selectedRange().location == at + (inserted as NSString).length && Self.caretInView(text)
             },
-            // The transcript scrolled leaves the box's text where it is.
             Expect("the box's place, noted") { [unowned self] story in
                 textTop = Self.text(story)?.visibleRect.minY
                 return textTop != nil
@@ -316,8 +292,6 @@ final class ComposerLongDraft: ChatStoryline {
     }
 }
 
-/// Fork from the second message: a new tab with the history before it, the message back in its
-/// composer, and the original left as it was.
 final class ForkFromMessage: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer"), CLIScript.reply("Second answer")]) }
@@ -339,7 +313,6 @@ final class ForkFromMessage: ChatStoryline {
     }
 }
 
-/// Fork through the first answer: the new tab ends with that answer, and its composer is empty.
 final class ForkFromAnswer: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer"), CLIScript.reply("Second answer")]) }
@@ -357,10 +330,6 @@ final class ForkFromAnswer: ChatStoryline {
     }
 }
 
-/// A fork keeps its original's context wheel and settings (owner, 0.3.14): the wheel shows from
-/// the moment the fork opens, before its first message, filled as the original's with the same
-/// auto-compact point, and no click until it has a session; its model, effort and mode are the
-/// original's from the start; its first turn's reading is its own.
 final class ForkKeepsItsContextWheel: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -377,8 +346,6 @@ final class ForkKeepsItsContextWheel: ChatStoryline {
                 let fork = try story.activeChat()
                 return fork.storyTitle.isForkTitle && fork.sessionId == nil
             },
-            // As at message 2 once its history has replayed (120k), the original's until then (Kore's
-            // estimate, "~"), on the original's window.
             Expect("its wheel, filled as the original's, the same point, no click") { story in
                 let fork = try story.activeChat()
                 let usage = fork.context.usage
@@ -402,9 +369,6 @@ final class ForkKeepsItsContextWheel: ChatStoryline {
     }
 }
 
-/// Roll back to before a message, in the same chat: two presses, then that message and what came
-/// after it are gone, its text is back in the composer, and the chat goes on from there. Files
-/// aren't touched, and it says so.
 final class RollbackFromMessage: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -435,8 +399,6 @@ final class RollbackFromMessage: ChatStoryline {
     }
 }
 
-/// Roll back to an answer: it stays, what came after goes, and the composer stays empty. The
-/// newest answer and the first message have nothing to roll back to.
 final class RollbackFromAnswer: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer"), CLIScript.reply("Second answer")]) }
@@ -459,8 +421,6 @@ final class RollbackFromAnswer: ChatStoryline {
     }
 }
 
-/// Live (`--live haiku`, `--live gpt-6-luna`): rolled back in the same chat, the CLI itself has
-/// forgotten the later message, and a reload shows the cut before and after the next message.
 final class RollbackLive: Storyline {
     override class var tags: Set<Tag> { [.live] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -500,7 +460,6 @@ final class RollbackLive: Storyline {
     }
 }
 
-/// ⌘R: a new chat in the tab, with its history replayed from what the CLI saved.
 private struct ReloadChat: Step {
     var label: String { "Reload the chat from its saved history" }
 
@@ -514,8 +473,6 @@ private struct ReloadChat: Step {
     }
 }
 
-/// Two rollbacks asked for at once (a double click on an answer, then the message above it): the
-/// first runs, the second is dropped, and the rows are the first one's.
 final class RollbackOneAtATime: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -545,24 +502,18 @@ final class RollbackOneAtATime: ChatStoryline {
     }
 }
 
-/// The scripted CLI's calls of one kind, in order.
 @MainActor private func calls(_ story: StoryContext, _ kind: (Call) -> Bool) throws -> [Call] {
     try story.scriptedBackend().log.filter(kind)
 }
 
 @MainActor private func isRollback(_ call: Call) -> Bool { if case .rollback = call { true } else { false } }
 
-/// The active chat's user messages, as their rows read.
 @MainActor private func users(_ rows: [StoryRow]) -> [String] { rows.filter { $0.kind == "user" }.map(\.text) }
 
-/// Starts that fail retried within moments, not seconds.
 private let quickRetries = Do("start again within moments") { _ in
     Chat.startRetries.value = [.milliseconds(50), .milliseconds(50), .milliseconds(50)]
 }
 
-/// Rolled back while a reopened chat's CLI still starts (its history shows first): the rollback
-/// waits for the launch, so the CLI that comes up is cut too, and nothing the launch said brings
-/// the rest back.
 final class RollbackDuringLaunch: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -593,8 +544,6 @@ final class RollbackDuringLaunch: ChatStoryline {
     }
 }
 
-/// A peer's message (another session's) rolls back as a user's does, by its own id; its words
-/// don't go to the composer, as they aren't the owner's to send.
 final class RollbackPeerMessage: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -623,7 +572,6 @@ final class RollbackPeerMessage: ChatStoryline {
     }
 }
 
-/// Two messages say the same: the rollback cuts at the one pressed, not the newest that says it.
 final class RollbackDuplicateTexts: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -646,7 +594,6 @@ final class RollbackDuplicateTexts: ChatStoryline {
     }
 }
 
-/// A message sent with a file rolls back with it: its text and its file are back in the composer.
 final class RollbackAttachedMessage: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer"), CLIScript.reply("Second answer")]) }
@@ -671,8 +618,6 @@ final class RollbackAttachedMessage: ChatStoryline {
     }
 }
 
-/// Sent while a rollback runs, a message waits for it, then goes to the CLI that's cut, after the
-/// rows it left: neither lost to the CLI that's ending nor wiped with the rows.
 final class RollbackHoldsSends: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -701,8 +646,6 @@ final class RollbackHoldsSends: ChatStoryline {
     }
 }
 
-/// A message the CLI took into a running turn starts no turn: there's nothing to roll back to
-/// there (Claude would cut the turn in half, Codex take all of it), so it offers no rollback.
 final class RollbackNotMidTurn: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript {
@@ -734,8 +677,6 @@ final class RollbackNotMidTurn: ChatStoryline {
     }
 }
 
-/// What's typed in the composer stays when a rollback gives its message back: the message goes
-/// ahead of it.
 final class RollbackMergesDraft: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer"), CLIScript.reply("Second answer")]) }
@@ -751,9 +692,6 @@ final class RollbackMergesDraft: ChatStoryline {
     }
 }
 
-/// A CLI that can't start for a moment (being updated: it exits as it starts) is started again:
-/// the chat says why once, in words, and the message sent meanwhile goes once it's up, once. A
-/// reopened chat's history stays on screen through it.
 final class StartRetried: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -789,8 +727,6 @@ final class StartRetried: Storyline {
     }
 }
 
-/// A CLI that still won't start after its retries: the message isn't sent, the chat says so and
-/// gives it back to the composer, and the next send tries again.
 final class StartGivesUp: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -813,8 +749,6 @@ final class StartGivesUp: Storyline {
     }
 }
 
-/// A fork whose CLI never started stays a fork: reopened, it shows the original's history up to
-/// the fork point again (not an empty resume of an id no CLI has), and goes on as the fork.
 final class ForkStartFails: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer"), CLIScript.reply("Second answer")]) }
@@ -846,15 +780,10 @@ final class ForkStartFails: ChatStoryline {
     }
 }
 
-/// A fork is in History as soon as it's made, before anything is sent in it (Claude makes its
-/// session only with the first message; Codex as the fork opens). A message later, there's
-/// still one entry for it, under its title, and Kore's own record of it has given way to the
-/// CLI's.
 final class ForkListedInHistory: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .fork, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer"), CLIScript.reply("Second answer")]) }
 
-    /// History's rows for the fork, and Kore's records of the folder's forks.
     @MainActor private static func listed(_ story: StoryContext) -> [(id: String, title: String)] {
         guard let chat = story.app.chat else { return [] }
         return story.app.workspace?.storyHistory.filter { $0.title == chat.storyTitle } ?? []
@@ -876,8 +805,6 @@ final class ForkListedInHistory: ChatStoryline {
             Expect("a “(fork)” tab") { try $0.activeChat().storyTitle.isForkTitle },
             Press(.id(StoryID.Titlebar.history)),
             Expect("one History row for the fork, nothing sent in it", found: { "\(Self.listed($0))" }) { story in
-                // The fork's backend is found by the session its chat has taken, which the chat's
-                // event pump may take a pass later (it gives way every few ms): until then, wait.
                 guard Self.shown(story), let backend = try? story.scriptedBackend() else { return false }
                 return !backend.log.contains { if case .send = $0 { true } else { false } }
             },
@@ -891,7 +818,6 @@ final class ForkListedInHistory: ChatStoryline {
     }
 }
 
-/// An approval card: deny it, and the CLI doesn't run the command; allow the next, and it does.
 final class ApproveAndDeny: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals, .gate] }
     override class var script: CLIScript {
@@ -925,9 +851,6 @@ final class ApproveAndDeny: ChatStoryline {
     }
 }
 
-/// A question card: nothing goes until Submit, and Submit waits for every question; several
-/// can be picked where the question allows it, and Other takes a typed answer. The answers go
-/// back as they always have: each question's picks in their order, then what was typed.
 final class QuestionCardSubmit: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .approvals, .gate] }
     static let layout = "Which layout?"
@@ -956,7 +879,6 @@ final class QuestionCardSubmit: ChatStoryline {
                 try !story.scriptedBackend().log.contains { if case .respond = $0 { true } else { false } }
                     && story.activeChat().pendingApprovals.contains { $0.id == "q1" }
             },
-            // The second question is the second tab's.
             Press(.id(StoryID.Approval.tab("q1", 1))),
             Self.option(Self.colours, "Red"),
             Self.option(Self.colours, "Blue"),
@@ -972,8 +894,6 @@ final class QuestionCardSubmit: ChatStoryline {
     }
 }
 
-/// An answer's rows are built without text selection views: SwiftUI's view per selectable text
-/// was two fifths of building rows, so text becomes selectable only once the pointer reaches it.
 final class AnswerRowsWithoutSelection: ChatStoryline {
     static let reply = """
         Some **markdown**, as answers have it.
@@ -1006,8 +926,6 @@ final class AnswerRowsWithoutSelection: ChatStoryline {
     }
 }
 
-/// With the real pointer: an answer's text under the pointer still builds no selection view of
-/// its own (the transcript's one selection lays a text out only when a press reaches it).
 final class SelectableOnHover: ChatStoryline {
     static let reply = """
         A paragraph long enough to fill several lines of the answer, so the middle of its row is \
@@ -1029,8 +947,6 @@ final class SelectableOnHover: ChatStoryline {
     }
 }
 
-/// SwiftUI's text selection views (one per selectable `Text` it has built) in the window: a
-/// selection overlay hosting a text field in a window, a text interaction view in a bare hosting view.
 @MainActor private func selectionViews(in window: NSWindow?) -> Int {
     func count(_ view: NSView) -> Int {
         let name = String(describing: type(of: view))
@@ -1040,11 +956,6 @@ final class SelectableOnHover: ChatStoryline {
     return window?.contentView.map(count) ?? 0
 }
 
-/// The `/` key opens the command menu with the caret after the "/". The menu floats over the
-/// chat: the transcript stays where it was beside it, and a click outside closes it. A pick puts
-/// the command in the chip before the text; "/" typed mid-text filters the menu and a pick
-/// replaces the chip; Codex skills go in the text as "$name". Backspace at the start takes the
-/// chip off, a send goes out as "/command text", and a fork brings the chip back.
 final class SlashMenuCaret: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -1063,13 +974,11 @@ final class SlashMenuCaret: ChatStoryline {
             turns: [CLIScript.reply("OK")])
     }
 
-    /// The draft, and where the caret sits in the focused text (in UTF-16 units).
     @MainActor static func caret(_ story: StoryContext) -> (draft: String, at: Int)? {
         guard let editor = story.window?.firstResponder as? NSTextView else { return nil }
         return (editor.string, editor.selectedRange().location)
     }
 
-    /// The chip's command, the field's text and the caret: `at` nil for the end of the text.
     static func expectComposer(_ what: String, chip: String?, _ draft: String, at: Int? = nil) -> Expect {
         Expect(what, found: { story in
             let chip = story.app.chat?.command.map { "/\($0.name)" } ?? "no chip"
@@ -1081,7 +990,6 @@ final class SlashMenuCaret: ChatStoryline {
         }
     }
 
-    /// Where the last answer's top is, before the menu opens.
     private var answerTop: CGFloat?
 
     @MainActor private static func lastRowTop(_ story: StoryContext) throws -> CGFloat? {
@@ -1104,7 +1012,6 @@ final class SlashMenuCaret: ChatStoryline {
                 return answerTop != nil
             },
             WaitForFocus(.id(StoryID.Composer.field)),
-            // The key: "/" with the caret after it, the menu over the chat.
             Press(.id(StoryID.Composer.slash)),
             WaitForElement(row("compact")),
             Snapshot("slash-menu"),
@@ -1115,12 +1022,10 @@ final class SlashMenuCaret: ChatStoryline {
             },
             Click(tab),
             ExpectElement(row("compact"), .absent),
-            // The key again in that "/": the menu back, nothing added.
             Press(.id(StoryID.Composer.slash)),
             Press(row("review")),
             Self.expectComposer("/review in the chip, the field empty", chip: "review", ""),
             ExpectElement(row("compact"), .absent),
-            // "/" mid-text filters at the caret; a pick replaces the chip and leaves the text.
             TypeText("fix the bug /com"),
             WaitForElement(row("compact")),
             ExpectElement(row("review"), .absent),
@@ -1135,23 +1040,18 @@ final class SlashMenuCaret: ChatStoryline {
             ]
         }
         steps += [
-            // Backspace at the start takes the chip off, the text stays.
             Key(KeyChord(.left, .command)),
             Key(KeyChord(.backspace)),
             Self.expectComposer("no chip, the text as it was", chip: nil, text, at: 0),
-            // The key at the start: the full list, /review back in the chip, the caret before the text.
             Press(.id(StoryID.Composer.slash)),
             Press(row("review")),
             Self.expectComposer("/review in the chip again", chip: "review", text, at: 0),
-            // Text whose UTF-8 and UTF-16 lengths differ, typed after the chip's text: each
-            // keystroke redraws the composer between the field's text and the draft catching up.
             TypeText("café → “ok” 🙂"),
             Self.expectComposer("the typed text after it", chip: "review", "café → “ok” 🙂" + text, at: 14),
             Press(.id(StoryID.Composer.send)),
             TurnFinished(2),
             Expect("“\(sent)” sent to the CLI") { try $0.scriptedBackend().log.contains(.send(sent)) },
             Expect("the composer empty") { try $0.activeChat().command == nil && $0.activeChat().draft.isEmpty },
-            // A typed-in-chip /compact still compacts.
             Press(.id(StoryID.Composer.slash)),
             Press(row("compact")),
             Press(.id(StoryID.Composer.send)),
@@ -1167,7 +1067,6 @@ final class SlashMenuCaret: ChatStoryline {
             ]
         }
         steps += [
-            // A fork from the command's message brings it back in the chip.
             Fork.fromMessage(2),
             Expect("the fork's chip and text", found: { story in
                 "chip \(story.app.chat?.command?.name ?? "none"), draft “\(story.app.chat?.draft ?? "?")”"
@@ -1180,9 +1079,6 @@ final class SlashMenuCaret: ChatStoryline {
     }
 }
 
-/// The / key again with its menu showing closes the menu, and the "/word" goes: one the key put
-/// in goes with the space it put before it, the text it took the place of back and selected;
-/// one typed goes with a space after it, and nothing past the caret. ⌘Z puts it back.
 final class SlashKeyCloses: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript { SlashMenuCaret.script }
@@ -1239,9 +1135,6 @@ final class SlashKeyCloses: ChatStoryline {
     }
 }
 
-/// Live (`--live haiku`, `--live gpt-6-luna`): a command picked into the chip is sent and runs.
-/// Claude runs the folder's own /ping with the typed text as its arguments; Codex takes /goal as
-/// a goal, not as a prompt.
 final class SlashChipLive: Storyline {
     override class var tags: Set<Tag> { [.live] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -1274,8 +1167,6 @@ final class SlashChipLive: Storyline {
     }
 }
 
-/// A code block's Copy shows on hover just below the block at its right edge, in the row kept
-/// for it, covering none of the code: on a short command and on one longer than the column.
 final class CodeBlockCopyBelow: ChatStoryline {
     static let reply = """
         Run this:
@@ -1303,45 +1194,37 @@ final class CodeBlockCopyBelow: ChatStoryline {
         ]
     }
 
-    /// The code blocks on screen, in the answer's order.
     @MainActor static func blocks() -> [String] {
         StoryRegistry.ids.filter { $0.hasPrefix("transcript.code[") && $0.hasSuffix("]") }
             .sorted { path($0).lexicographicallyPrecedes(path($1)) }
     }
 
-    /// "transcript.code[0.3]" back to its path in the answer's markdown.
     static func path(_ id: String) -> [Int] {
         id.dropFirst("transcript.code[".count).dropLast().split(separator: ".").compactMap { Int($0) }
     }
 
-    /// The nth block's Copy lies in its bottom row, below the well, and ends at its right edge,
-    /// or short of the message rail where the block reaches under it (a narrow window).
     @MainActor static func copyBelow(_ n: Int) -> Bool {
         let ids = blocks()
         guard ids.indices.contains(n), let entry = StoryRegistry.entry(ids[n]), let block = entry.frame,
             let copy = StoryRegistry.entry(ids[n] + ".copy")?.frame,
             let clip = entry.registeredView?.enclosingScrollView?.contentView
         else { return false }
-        let railLeft = clip.convert(clip.bounds, to: nil).maxX - (26 + 12)  // the rail's width and inset (Size.railWidth, railInset)
-        // Frames are the window's, y up: the block's bottom is its minY.
+        let railLeft = clip.convert(clip.bounds, to: nil).maxX - (26 + 12)
         return abs(copy.minY - block.minY) < 0.5 && copy.height <= 22.5 && abs(copy.maxX - min(block.maxX, railLeft)) < 1
     }
 }
 
-/// The nth code block on screen as under the pointer (its hover stand-in).
 struct HoverCode: Step {
     let n: Int
     var label: String { "Hover code block \(n + 1)" }
     init(_ n: Int) { self.n = n }
     func run(_ story: StoryContext) async throws {
-        // The answer's markdown is laid out after the turn ends: wait for the block.
         try await story.until("code block \(n + 1) on screen") { CodeBlockCopyBelow.blocks().count > n }
         let ids = CodeBlockCopyBelow.blocks()
         try await Press(.id(StoryID.Transcript.code(CodeBlockCopyBelow.path(ids[n])).part(.hover))).run(story)
     }
 }
 
-/// ⌘R reloads only the active tab: a chat in another tab stays as it is.
 final class ReloadTab: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("First answer")]) }
@@ -1369,8 +1252,6 @@ final class ReloadTab: ChatStoryline {
     }
 }
 
-/// ⇧⌘R reloads the window: an idle chat opens again from its saved history in the same tab, on a
-/// new CLI; a working one waits for its turn to end, unless ⌘R comes again.
 final class ReloadWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -1406,9 +1287,6 @@ final class ReloadWindow: ChatStoryline {
     }
 }
 
-/// A turn that goes quiet while it waits on the model (a connection that died unnoticed): after
-/// the watchdog's wait its spinner holds still with "No response" and Retry / Stop, its tab
-/// shows ⚠, and Retry starts its CLI again on the same chat and asks it to carry on.
 final class StalledTurn: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {
@@ -1421,7 +1299,6 @@ final class StalledTurn: ChatStoryline {
             Send("Start the job"),
             WaitForEvent("the turn to start") { if case .turnStarted = $0 { true } else { false } },
             Expect("the turn seen as stalled", timeout: .seconds(8)) { try $0.activeChat().connection == .stalled },
-            // Its spinner's Retry (pressing it finds it on screen).
             Press(.id(StoryID.Transcript.stalledRetry)),
             Expect("its CLI started again") { try $0.scriptedBackend().log.contains(.relaunch) },
             Expect("and was asked to carry on") { try $0.scriptedBackend().log.contains(.send("Continue")) },
@@ -1432,10 +1309,6 @@ final class StalledTurn: ChatStoryline {
     }
 }
 
-/// Messages queued behind a turn whose CLI Kore starts again (a stalled turn's Retry, a Stop
-/// it never answered): the old process lets them go unsent, so Kore holds them, in order, still
-/// shown queued, never back in the composer (the owner, 2026-12-03). After a Retry they go once
-/// Kore's Continue has ended, one per turn; after a Stop they wait.
 class QueuedThroughRelaunch: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     class var viaStop: Bool { false }
@@ -1483,13 +1356,10 @@ class QueuedThroughRelaunch: ChatStoryline {
     }
 }
 
-/// The same through a Stop the CLI never answers.
 final class QueuedThroughUnansweredStop: QueuedThroughRelaunch {
     override class var viaStop: Bool { true }
 }
 
-/// A Stop the CLI never answers: after 5 s Kore ends the CLI itself, the turn ends as
-/// stopped, and the chat can send again.
 final class UnansweredStop: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript {

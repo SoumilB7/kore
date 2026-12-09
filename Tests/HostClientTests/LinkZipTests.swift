@@ -7,10 +7,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// Frame compression on the link (0.3.14, the replica doc's §7b and its G13 row): the shared
-/// fixture read both ways, the urgent lane never behind a large frame being deflated, and byte
-/// counters per frame type on a real box over its socket, compressed and not: a reconnect, one
-/// streaming chat, and a pair where one side is from before.
 @Suite("link frame compression", .serialized)
 @MainActor
 struct LinkZipTests {
@@ -22,7 +18,6 @@ struct LinkZipTests {
 
     static func b64(_ text: Any?) -> Data { Data(base64Encoded: text as? String ?? "") ?? Data() }
 
-    /// The phone's side reads the same file (`LinkZipTest.kt`): the bytes as they go, both ways.
     @Test func theSharedFixtureReadsBothWays() throws {
         let f = Self.fixture
         #expect(f["marker"] as? String == "1f" && f["threshold"] as? Int == LinkZip.threshold && f["cap"] as? String == LinkZip.cap)
@@ -39,18 +34,14 @@ struct LinkZipTests {
                 #expect(mine == json && packed == json)
             }
         }
-        // A small frame standing for a huge one, and a broken one: refused.
         let bomb = try #require(f["bomb"] as? [String: Any])
         #expect(throws: LinkZip.Unreadable.self) { try LinkZip.unpack(Self.b64(bomb["packed"]), max: LinkFrame.inboundMax) }
         #expect(try LinkZip.unpack(Self.b64(bomb["packed"]), max: 2 << 20).count == bomb["inflated"] as? Int)
         #expect(throws: LinkZip.Unreadable.self) { try LinkZip.unpack(Self.b64(f["corrupt"]), max: LinkFrame.inboundMax) }
-        // JSON never starts with the marker; a frame that wouldn't shrink goes as it is.
         let random = Data((0..<4096).map { _ in UInt8.random(in: 0...255) })
         #expect(LinkZip.pack(random) == random)
     }
 
-    /// INV-16: a Stop or a lower sent while a large frame is being deflated goes first; the
-    /// lane's other frames keep their order.
     @Test func anUrgentFrameNeverWaitsBehindALargeOne() async throws {
         let lane = LinkZipLane()
         lane.on = true
@@ -79,9 +70,6 @@ struct LinkZipTests {
         #expect(lane.bytes.sent["big"]?.wire ?? .max < 2000 && lane.bytes.sent["small"]?.wire == lane.bytes.sent["small"]?.raw)
     }
 
-    // MARK: G13, on a real box
-
-    /// A box with `chats` chats (a long title each), and a Mac on it; `deflate`: both ends from 0.3.14.
     func linked(_ rig: BoxRig, drops: DropLink, chats: Int = 30, mac: Bool = true, box: Bool = true) async throws -> HostConnection {
         rig.host.offersDeflate = box
         for index in 0..<chats {
@@ -98,7 +86,6 @@ struct LinkZipTests {
         return connection
     }
 
-    /// Until nothing more comes for a while.
     func settled(_ connection: HostConnection) async {
         var last = -1
         var still = 0
@@ -116,8 +103,6 @@ struct LinkZipTests {
         var types: [String: LinkBytes.Count] = [:]
     }
 
-    /// What a drop and its redial bring, nothing having changed meanwhile. `catchUp`: the Mac names
-    /// the revision it holds (S4a), else it names none and takes a snapshot.
     func reconnect(mac: Bool, box: Bool, catchUp: Bool = false) async throws -> Measured {
         let rig = try BoxRig()
         defer { rig.finish() }
@@ -139,9 +124,6 @@ struct LinkZipTests {
         return "G13 \(name): \(m.raw) B → \(m.wire) B on the wire (\(types))"
     }
 
-    /// A reconnect with nothing changed that takes a snapshot: the welcome and snapshot come
-    /// deflated, at least 4 times smaller; the same box and Mac without it send every byte as it
-    /// is. One that names its revision (S4a) takes a catch-up, smaller than even the deflated one.
     @Test func aReconnectCostsAFractionDeflated() async throws {
         let on = try await reconnect(mac: true, box: true)
         let off = try await reconnect(mac: false, box: true)
@@ -152,14 +134,12 @@ struct LinkZipTests {
         #expect(caught.wire < on.wire && caught.types["snapshot"] == nil, "\(caught.types.keys.sorted())")
         #expect(off.raw > 8_000 && off.wire == off.raw)
         #expect(on.raw > 8_000 && on.wire * 4 < on.raw, "\(on.raw) → \(on.wire)")
-        // Per frame type: the large ones shrink, the small ones go as they were.
         for (type, count) in on.types {
             if count.raw / max(count.frames, 1) > 4 * LinkZip.threshold { #expect(count.wire * 2 < count.raw, "\(type)") }
             if count.raw <= LinkZip.threshold { #expect(count.wire == count.raw, "\(type)") }
         }
     }
 
-    /// One chat streaming a long answer to a Mac that follows it: its event frames deflated.
     func streaming(deflate: Bool) async throws -> Measured {
         let rig = try BoxRig()
         defer { rig.finish() }
@@ -186,8 +166,6 @@ struct LinkZipTests {
         #expect(on.wire * 3 < on.raw, "\(on.raw) → \(on.wire)")
     }
 
-    /// One end from before: a box that doesn't offer it gets and sends plain frames; a Mac that
-    /// doesn't say it reads them gets plain frames and sends them; both still work.
     @Test func aPairWithOneEndFromBeforeStaysPlain() async throws {
         for (mac, box) in [(true, false), (false, true)] {
             let rig = try BoxRig()

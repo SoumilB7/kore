@@ -12,7 +12,6 @@ struct CodexAttachmentTests {
         let items = try #require(Attachments.codexInput(text: "Look", files: [file, image]).array)
         #expect(items.map { $0["type"]?.string } == ["mention", "localImage", "text", "text"])
         #expect(items[2]["text"]?.string == "Look")
-        // Not on disk: named by its path.
         #expect(items[3]["text"]?.string == "[file: /tmp/notes.txt] (attached: open it with your tools)")
         #expect(Attachments.isFileNote("[file: /tmp/notes.txt]\nhello\n[/file]"))
         #expect(!Attachments.isFileNote("Look at [file: /tmp/notes.txt]"))

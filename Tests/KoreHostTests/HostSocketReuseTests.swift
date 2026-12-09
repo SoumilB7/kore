@@ -5,9 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// A client's link closes while its sources are still being let go, and the next connection is
-/// handed the same descriptor number: what that one is sent is its own, none of it taken by the
-/// closed one's watch.
 @MainActor
 @Suite("host socket reuse", .serialized, .timeLimit(.minutes(1)))
 struct HostSocketReuseTests {
@@ -19,7 +16,6 @@ struct HostSocketReuseTests {
             first.start(max: 1 << 20, frame: { _ in stolen += 1 }, ended: {})
             first.close()
             Sockets.closeFD(oldPeer)
-            // The next connection: most often given the number just freed.
             let (next, nextPeer) = try Sockets.pair()
             var got = 0
             let second = HostSocket(fd: next)
@@ -34,8 +30,6 @@ struct HostSocketReuseTests {
         }
     }
 
-    /// Something else closed the socket's descriptor and the number went to a pipe: the socket
-    /// ends at its next read, and never reads the pipe (a blocking one would hold the main thread).
     @Test func aNumberTakenOverIsNeverReadAsTheSocket() async throws {
         let (mine, peer) = try Sockets.pair()
         var ended = false
@@ -44,7 +38,6 @@ struct HostSocketReuseTests {
         socket.start(max: 1 << 20, frame: { _ in frames += 1 }, ended: { ended = true })
         var pipe: [Int32] = [-1, -1]
         #expect(Darwin.pipe(&pipe) == 0)
-        // The stray close, and the number given out again: to the pipe, a byte waiting in it.
         #expect(dup2(pipe[0], mine) == mine)
         #expect(write(pipe[1], "p", 1) == 1)
         let frame = LinkFrame.frame(Data("hello".utf8))

@@ -7,8 +7,6 @@ import Testing
 
 @testable import src
 
-/// 0.3.14, D1: the Mac says the tab it shows in a box window, and a phone's "Show on the Mac"
-/// there comes back to it, as in a Mac's own window.
 @Suite("A box window's tab is the Mac's", .serialized)
 @MainActor
 struct WindowShownTests {
@@ -31,14 +29,12 @@ struct WindowShownTests {
         connection.sayShown(windowId, chatId: first.id)
         #expect(await until { window()?.activeTabId == "t_" + first.id && window()?.shownOn != nil })
 
-        // A phone's select: here, the chat's id.
         var args = ControlArgs()
         args.chatId = last.id
         let result = rig.host.apply(.control(.chatSelect, args), id: "s1", control: .act) { _ in }
         #expect(result?.ok == true, "\(String(describing: result))")
         #expect(await until { selected == [last.id] })
 
-        // The window closes here: the box hears no Mac shows it.
         connection.onSelect(windowId, nil)
         connection.forgetShown(windowId)
         #expect(await until { window()?.shownOn == nil })

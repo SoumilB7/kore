@@ -5,14 +5,6 @@ import KoreUI
 import LinkProtocol
 import src
 
-// A box window's own controls, driven once (`--tag drive`): the link-down card's Try again and
-// Bring online, Sync's button on a synced folder, a move's sheet, and the synced Mac folder's cue
-// that opens the box window. The box is `ScriptedDriveBox` (DriveBoxStorylines).
-
-// MARK: - The link down
-
-/// The box goes away and nothing dials by itself: the card says so with Try again; the box back,
-/// Try again dials once and the link is up, and the card goes.
 final class DriveBoxTryAgain: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -26,7 +18,6 @@ final class DriveBoxTryAgain: Storyline {
             Do("The box goes away; the link drops and waits long before it dials again") { story in
                 let scripted = box(story)
                 scripted.connection.backoff = [.seconds(600)]
-                // The card goes once the link has held this long (30 s in Kore).
                 scripted.connection.stableAfter = .seconds(1)
                 scripted.down = true
                 scripted.connection.relink("drive: the box went away")
@@ -45,9 +36,6 @@ final class DriveBoxTryAgain: Storyline {
     }
 }
 
-/// Owner design 2026-12-05: a window is what dials a box. With its window closed, a link only a
-/// kept sync holds stays up while it can; once it drops nothing dials it (no backoff, no retry)
-/// and Devices says "offline · reconnects when opened". The window opened again dials at once.
 final class DriveBoxWindowDials: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -99,7 +87,6 @@ final class DriveBoxWindowDials: Storyline {
     }
 }
 
-/// Taken offline here: the card says so with Bring online, which dials and links again.
 final class DriveBoxBringOnline: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -113,7 +100,6 @@ final class DriveBoxBringOnline: Storyline {
             Do("Taken offline here") { story in
                 let scripted = box(story)
                 scripted.connection.backoff = [.seconds(600)]
-                // The card goes once the link has held this long (30 s in Kore).
                 scripted.connection.stableAfter = .seconds(1)
                 scripted.mark = scripted.dials
                 scripted.connection.takeOffline()
@@ -128,12 +114,6 @@ final class DriveBoxBringOnline: Storyline {
     }
 }
 
-// MARK: - Sync
-
-/// A box folder synced with a Mac folder: its Sync button opens the options (its line, the level,
-/// Keep syncing when closed, Stop syncing), each picked: Files + chats, Files, Keep syncing when
-/// closed off, Show in Finder, Open on this Mac, then Stop syncing unpairs them. Delete N files
-/// shows only while a running sync holds a bulk delete (none runs here): HostSync's tests own it.
 final class DriveBoxSyncOptions: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -183,8 +163,6 @@ final class DriveBoxSyncOptions: Storyline {
     }
 }
 
-/// A Mac folder synced with a box folder at Files + chats: its window's title row says
-/// "Open on <box>", and its click opens the box folder's window, linked.
 final class DriveBoxPairedCue: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -212,10 +190,6 @@ final class DriveBoxPairedCue: Storyline {
     }
 }
 
-// MARK: - A move's sheet
-
-/// Bring to this Mac's sheet (from the tab's menu) closes three ways: Esc, Cancel, and a click on
-/// the dimmed window beside it.
 final class DriveBoxMoveSheetClose: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -233,7 +207,6 @@ final class DriveBoxMoveSheetClose: Storyline {
             Expect("the box's chat is a tab") { story in (try? box(story).tab(DriveMove.title)) != nil },
         ]
         steps += DriveMove.open(box)
-        // Esc is a SwiftUI cancel button's key: only the real key window takes it (not driven).
         steps += [Press(.id(StoryID.Boxes.moveCancel)), Expect("Cancel closes the sheet", found: sheet) { !shown($0) }]
         steps += DriveMove.open(box)
         steps += [
@@ -244,8 +217,6 @@ final class DriveBoxMoveSheetClose: Storyline {
     }
 }
 
-/// The chat is in a turn: the sheet's first line offers Stop and move and Move when it finishes,
-/// and each says what it will do.
 final class DriveBoxMoveSheetBusy: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -281,7 +252,6 @@ final class DriveBoxMoveSheetBusy: Storyline {
 enum DriveMove {
     static let title = "Plan the trip"
 
-    /// The chat's tab menu ▸ Bring to this Mac, and its sheet up.
     static func open(_ box: @escaping @MainActor @Sendable (StoryContext) -> ScriptedDriveBox) -> [any Step] {
         [
             DriveTap("Right-click the chat's tab", .rightClick) { story in StoryID.Tabs.tab(try box(story).tab(title).id) },
@@ -295,21 +265,17 @@ enum DriveMove {
     }
 }
 
-/// A folder's own path as Kore keeps it (links resolved), for a pair the window finds.
 func driveRealFolder(_ url: URL) -> URL {
     guard let resolved = realpath(url.path, nil) else { return url.standardizedFileURL }
     defer { free(resolved) }
     return URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
 }
 
-/// A pair's Mac folder is this folder on disk. Kore keeps a pair's path standardized
-/// (`/var/folders/…`, not `/private/var/folders/…`), so the paths are compared resolved.
 func driveSameFolder(_ path: String?, _ url: URL) -> Bool {
     guard let path else { return false }
     return driveRealFolder(URL(fileURLWithPath: path, isDirectory: true)).path == driveRealFolder(url).path
 }
 
-/// No sync runs for the storyline's pairs, and every pair of its box goes after it.
 @MainActor
 final class DrivePairReset: StoryFinishing {
     private let alias: String

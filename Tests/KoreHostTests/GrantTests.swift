@@ -27,8 +27,6 @@ struct GrantTests {
 
 @Suite("gh on the box")
 struct GitHubLoginTests {
-    /// Tests never reach this Mac's own `gh`: a test box asks the fake on a connect, and every
-    /// box or kore-host a test makes goes through `forTest` or the fake's `PATH`.
     @MainActor @Test func testBoxesNeverRunTheRealGh() async throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -52,8 +50,6 @@ struct GitHubLoginTests {
         }
     }
 
-    /// Many boxes' `gh` at once, none answering: they hold no thread, so the work a box does off
-    /// the main thread still runs (its own tailnet's start and stop waited on them once).
     @Test func aSlowGhHoldsNoThread() async throws {
         let gate = "/tmp/kgh-\(UUID().uuidString.prefix(8))"
         #expect(mkfifo(gate, 0o600) == 0)

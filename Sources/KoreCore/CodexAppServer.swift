@@ -1,15 +1,8 @@
 import Foundation
 
-/// JSON-RPC connection to `codex app-server` (what t3code uses for Codex). Messages are
-/// newline-delimited JSON-RPC 2.0 without the `"jsonrpc"` field:
-///   us → server   {"id": n, "method", "params"}  requests, answered by {"id": n, "result" | "error"}
-///   us → server   {"method", "params"}           notifications ("initialized")
-///   server → us   {"method", "params"}           notifications (streaming, item and turn lifecycle)
-///   server → us   {"id", "method", "params"}     requests we must answer (approvals, user input)
 public actor CodexAppServer {
     public enum Incoming: Sendable {
         case notification(method: String, params: JSONValue)
-        /// Must be answered with `respond(to:result:)` or `respondError(to:code:message:)`.
         case request(id: JSONValue, method: String, params: JSONValue)
         case stderr(String)
         case exited(status: Int32)
@@ -26,7 +19,6 @@ public actor CodexAppServer {
             }
         }
 
-        /// What the chat shows: Codex's own message, readable.
         public var errorDescription: String? {
             switch self {
             case .notRunning: "Codex isn't running"
@@ -39,17 +31,13 @@ public actor CodexAppServer {
     private let sink: AsyncStream<Incoming>.Continuation
     private var io: StdioProcess?
     private var running = false
-    /// What it wrote before it was up: why it ended, when it ends at once. Dropped once it's up.
     private var startOutput: String? = ""
     private var exitStatus: Int32?
     private var nextId = 1
-    /// What to do with each awaited request's reply.
     private var pending: [Int: (Result<JSONValue, any Error>) -> Void] = [:]
 
-    /// The `initialize` response: user agent, CODEX_HOME, platform.
     public private(set) var info: JSONValue = .null
 
-    /// Spawns `codex app-server` and completes the initialize handshake.
     public static func start(
         cwd: URL,
         executable: URL? = nil,
@@ -92,8 +80,6 @@ public actor CodexAppServer {
         }
     }
 
-    /// Several requests, written in this order before any reply is awaited (Codex works on them
-    /// together), and their replies in the same order.
     public func requests(_ calls: [(method: String, params: JSONValue)]) async -> [Result<JSONValue, any Error>] {
         let (replies, sink) = AsyncStream<(Int, Result<JSONValue, any Error>)>.makeStream()
         for (index, call) in calls.enumerated() {
@@ -137,7 +123,6 @@ public actor CodexAppServer {
         io?.close()
     }
 
-    /// A forced account change cannot start another CLI until this child has exited.
     public func close(waiting limit: Duration) async -> Bool {
         io?.prepareOwnedClose()
         close()
@@ -147,16 +132,10 @@ public actor CodexAppServer {
 
     private var pendingShutdown: PendingCLIShutdown? { io.map(PendingCLIShutdown.init) }
 
-    /// The process's id, for the session log.
     public var processId: Int32? { io?.pid }
-    /// How the process ended, once it has.
     public var processEnd: ProcessEnd? { io?.end }
-    /// Kore asked it to end (`close()`), so its exit was expected.
     public private(set) var closeAsked = false
-    /// The `CODEX_HOME` this app-server runs with: `~/.codex` when it has none.
     public private(set) var home: URL?
-
-    // MARK: - Process lifecycle
 
     private func launch(cwd: URL, executable: URL?, arguments: [String], environment: [String: String], pathFirst: String?) async throws {
         let resolved = try await CLIExecutable.resolve("codex", override: executable)
@@ -186,7 +165,6 @@ public actor CodexAppServer {
         do {
             info = try await request("initialize", [
                 "clientInfo": ["name": "kore", "title": "Kore", "version": "0.1.0"],
-                // Plan mode (collaborationMode) and plan deltas are experimental API.
                 "capabilities": ["experimentalApi": true],
             ])
         } catch Failure.notRunning where !running {

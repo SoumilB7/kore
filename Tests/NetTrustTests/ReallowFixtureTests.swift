@@ -2,9 +2,6 @@ import Foundation
 import KoreTrust
 import Testing
 
-/// `box-trust.json` (made by an independent generator): the re-allow's bytes come out the same,
-/// its fixed signature checks against the key that made it and not over another epoch, and the
-/// box's answer naming a device kept out carries that epoch (S5).
 @Suite("re-allow fixture")
 struct ReallowFixtureTests {
     @Test func theVectorChecks() throws {

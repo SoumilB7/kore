@@ -7,9 +7,6 @@ import LinkProtocol
 import src
 import Testing
 
-/// Link 1.11 from the Mac: a chat copied and cut between this Mac's folders and stand-in boxes
-/// (kore-hosts in this process), the files carried by rsync through a stand-in ssh. Every CLI
-/// folder is a scratch one.
 @MainActor
 @Suite("chat copies", .serialized)
 struct ChatCopyClientTests {
@@ -23,7 +20,6 @@ struct ChatCopyClientTests {
         var real: String { SessionFiles.real(rig.folder.path) }
         var projects: URL { rig.root.appendingPathComponent("boxclaude/projects").appendingPathComponent(ClaudeHistory.projectKey(for: rig.folder)) }
         var end: CopyEnd { .box(moves, folder: folder) }
-        /// Its rsync over a pipe (`box(pipe: true)`).
         var pipe: PipeRig?
         @MainActor func finish() {
             rig.finish()
@@ -31,8 +27,6 @@ struct ChatCopyClientTests {
         }
     }
 
-    /// `pipe`: the copy's rsync over KoreNet (`kore pipe` to this kore-host's `HostPipes`), no SSH.
-    /// `drop`: the link this Mac dials it on, which a test ends partway.
     func box(pipe: Bool = false, drop: DropLink? = nil, syncBox: ((URL) throws -> SyncBox)? = nil) async throws -> Box {
         let rig = try BoxRig()
         rig.host.sessionEnv = ["CLAUDE_CONFIG_DIR": rig.root.appendingPathComponent("boxclaude").path, "HOME": rig.root.path]
@@ -73,7 +67,6 @@ struct ChatCopyClientTests {
         return Mac(root: root, env: env, copies: ChatCopies(env: env, staging: root.appendingPathComponent("staging"), trash: root.appendingPathComponent("trash")))
     }
 
-    /// A Codex rollout in `folder` for `session`, as codex writes one.
     static func codexRows(_ folder: String, _ session: String) -> String {
         [
             #"{"timestamp":"2026-11-10T06:29:00.000Z","type":"session_meta","payload":{"id":"\#(session)","timestamp":"2026-11-10T06:29:00.000Z","cwd":"\#(folder)","originator":"codex_cli_rs","cli_version":"0.159.3","source":"vscode","model_provider":"openai"}}"#,
@@ -81,7 +74,6 @@ struct ChatCopyClientTests {
         ].joined(separator: "\n")
     }
 
-    /// The rollout under `sessions` that holds `session`'s id, read.
     func rollout(_ sessions: URL, _ session: String) -> String? {
         let walk = FileManager.default.enumerator(at: sessions, includingPropertiesForKeys: nil)
         while let url = walk?.nextObject() as? URL {
@@ -90,8 +82,6 @@ struct ChatCopyClientTests {
         return nil
     }
 
-    /// Over a pipe (link on KoreNet, no SSH): a Claude chat and a Codex chat each copied to the
-    /// box and back, as over SSH.
     @Test(arguments: ["claude", "codex"])
     func chatsCopyBothWaysOverAPipe(_ provider: String) async throws {
         let (b, m) = (try await box(pipe: true), try mac())
@@ -113,7 +103,6 @@ struct ChatCopyClientTests {
         } else {
             #expect(rollout(sessions(boxEnv), there) == Self.codexRows(b.real, there))
         }
-        // And back, from the box's chat to another folder here.
         let back = try m.folder("back"), backReal = SessionFiles.real(back)
         let home = SessionCopy.newId()
         let returned = try await m.copies.copy(CopySource(end: b.end, id: chat.id, provider: provider, title: "Repos"), to: .mac(back), as: home).get()
@@ -123,7 +112,6 @@ struct ChatCopyClientTests {
         } else {
             #expect(rollout(sessions(m.env), home) == Self.codexRows(backReal, home))
         }
-        // Every rsync went over the pipe: the box was asked for each.
         #expect((b.pipe?.asked.withLock { $0.count } ?? 0) >= 2)
     }
 
@@ -134,7 +122,6 @@ struct ChatCopyClientTests {
 
     func read(_ url: URL) throws -> String { String(decoding: try Data(contentsOf: url), as: UTF8.self) }
 
-    /// Claude rows in `folder` for `session`.
     static func rows(_ folder: String, _ session: String = session, count: Int = 30) -> String {
         ChatMoveTests.rows(folder, count: count).replacingOccurrences(of: Self.session, with: session)
     }
@@ -154,7 +141,6 @@ struct ChatCopyClientTests {
         #expect(try read(b.projects.appendingPathComponent("\(new).jsonl")) == Self.rows(b.real, new))
         #expect(try read(b.projects.appendingPathComponent("\(new)/subagents/agent-a1.jsonl")) == Self.rows(b.real, new, count: 2))
         #expect(try read(file) == Self.rows(real))
-        // Its history, once its CLI starts there, has the copy's line at the top.
         let live = try #require(b.rig.host.live(chat))
         await live.start()
         #expect(await until { !b.rig.made.isEmpty })
@@ -165,9 +151,6 @@ struct ChatCopyClientTests {
         print("mac → box copy: rsync sent \(made.cost.rsyncSent) B, link \(made.cost.linkBytes) B")
     }
 
-    /// A copy a phone asked for (`chat.copyVia`) starts as a phone's new chat does, whatever its
-    /// source runs in: Manual at most (Auto and Edit automatically too come down), no Arsenal, no
-    /// commands in Plan; a mode that asks for as much or more stays.
     @Test(arguments: ["claude", "codex"])
     func aPhonesCopysSettingsAreCapped(_ id: String) throws {
         let provider = try #require(Registry.provider(id))
@@ -182,7 +165,6 @@ struct ChatCopyClientTests {
         if id == "codex" { #expect(ChatSettings(mode: "approveForMe").asked(provider: id).mode == "askForApproval") }
     }
 
-    /// A CLI's session files: written under a folder, and read back for a session.
     @MainActor
     struct Files {
         let provider: String
@@ -194,14 +176,11 @@ struct ChatCopyClientTests {
                 ? SessionFiles.codexSessions(env).appendingPathComponent("2026/11/10/rollout-2026-11-10T06-29-00-\(session).jsonl")
                 : SessionCopy.target(provider: "claude", folder: folder, env: env).appendingPathComponent("\(session).jsonl")
         }
-        /// What's on disk for `session` (Codex keeps the rollout's day and time, whatever its folder).
         func read(_ env: [String: String], _ folder: String, _ session: String) -> String? {
             try? String(contentsOf: file(env, folder, session), encoding: .utf8)
         }
     }
 
-    /// A phone's copy over SSH, each CLI: Mac to box, box to box, box to Mac. The rows cross whole
-    /// under a new session in the new folder, each source stays, and each copy is capped.
     @Test(arguments: ["claude", "codex"])
     func aPhonesCopyToABoxIsWholeAndCappedOnEveryRoute(_ provider: String) async throws {
         let (one, two, m) = (try await box(), try await box(), try mac())
@@ -213,7 +192,6 @@ struct ChatCopyClientTests {
         try write(files.text(real, Self.session), files.file(m.env, folder, Self.session))
         let full = ChatSettings(mode: top, planAllow: true, arsenal: "drive")
         let source = CopySource(end: .mac(folder), id: Self.session, provider: provider, title: "Repos", settings: full)
-        // The Mac's own paste carries Full access to a box that takes it; a phone's doesn't.
         let own = try await m.copies.copy(source, to: one.end).get()
         var copies = m.copies
         copies.asked = true
@@ -221,36 +199,29 @@ struct ChatCopyClientTests {
         let kept = try #require(one.rig.host.chat(own.chatId ?? "")), low = try #require(one.rig.host.chat(asked.chatId ?? ""))
         #expect(kept.record.mode == (one.connection.takesFullAccess ? top : boxed))
         #expect(low.record.mode == capped && low.record.arsenal == nil && low.record.planAllow != true)
-        // Its ceiling goes with it, before its CLI ever starts there: its history may end higher.
         #expect(ModeCeilings.at(asked.session) == 1 && ModeCeilings.at(own.session) == nil)
         let first = try #require(one.rig.host.live(low))
         #expect(first.modeCeiling == 1 && first.controls.mode == capped)
         #expect(low.record.provider == provider && low.record.session == asked.session && low.record.copied == "Copied from “Repos” · app")
         #expect(files.read(one.rig.host.sessionEnv, one.real, asked.session) == files.text(one.real, asked.session))
         #expect(files.read(m.env, folder, Self.session) == files.text(real, Self.session))
-        // Box to box: the settings come from the box, and are capped on the way through.
         let crossed = try await copies.copy(CopySource(end: one.end, id: kept.id, provider: provider, title: "Repos"), to: two.end).get()
         let there = try #require(two.rig.host.chat(crossed.chatId ?? ""))
         #expect(there.record.mode == capped && there.record.arsenal == nil && there.record.planAllow != true)
         #expect(files.read(two.rig.host.sessionEnv, two.real, crossed.session) == files.text(two.real, crossed.session))
         #expect(ModeCeilings.at(crossed.session) == 1)
-        // Box to Mac: what the copy lands with here.
         let back = try await copies.copy(CopySource(end: one.end, id: kept.id, provider: provider, title: "Repos"), to: .mac(folder)).get()
         #expect(back.settings.mode == capped && back.settings.arsenal == nil && back.settings.planAllow == false)
         #expect(back.settings.modeCeiling == 1 && ModeCeilings.at(back.session) == 1)
         defer { for id in [asked.session, crossed.session, back.session] { ModeCeilings.put(nil, for: id) } }
-        // The Mac's own copy of a capped one is under it still.
         let next = try await m.copies.copy(CopySource(end: one.end, id: low.id, provider: provider, title: "Repos"), to: two.end).get()
         #expect(ModeCeilings.at(next.session) == 1)
         ModeCeilings.put(nil, for: next.session)
         #expect(files.read(m.env, folder, back.session) == files.text(real, back.session))
-        // The box's own goes on as it was.
         #expect(kept.ownedHere && !kept.isFrozen && files.read(one.rig.host.sessionEnv, one.real, own.session) == files.text(one.real, own.session))
         #expect(Set([Self.session, own.session, asked.session, crossed.session, back.session]).count == 5)
     }
 
-    /// A phone allowed on one box and not the other, each box deciding by its own devices, whatever
-    /// the Mac may do there: refused to it, from it, and between them either way; allowed, it goes.
     @Test func aPhonesCopyNeedsEachBoxToAllowThePhone() async throws {
         let (one, two, m) = (try await box(), try await box(), try mac())
         defer { one.finish(); two.finish(); m.finish() }
@@ -270,7 +241,6 @@ struct ChatCopyClientTests {
         copies.phone = phone
         let here = CopySource(end: .mac(folder), id: Self.session, provider: "claude", title: "Repos")
         let made = try await copies.copy(here, to: one.end).get()
-        // The second box has a chat of its own to copy from.
         let its = try await m.copies.copy(here, to: two.end).get()
         let no = MoveFailure("This phone isn't allowed on \(two.rig.host.deviceName)", .deniedControl)
         let onOne = CopySource(end: one.end, id: made.chatId ?? "", provider: "claude", title: "Repos")
@@ -285,22 +255,17 @@ struct ChatCopyClientTests {
         }
         #expect(one.rig.host.chats.count == 1 && two.rig.host.chats.count == 1)
         #expect(!FileManager.default.fileExists(atPath: m.projects(home).path))
-        // Allowed there too: every way goes.
         try allow(two)
         for said in [await copies.copy(here, to: two.end), await copies.copy(onTwo, to: .mac(home)), await copies.copy(onOne, to: two.end), await copies.copy(onTwo, to: one.end)] {
             _ = try said.get()
         }
-        // A box from before it could check: refused, not trusted.
         one.connection.welcomed(caps: one.connection.caps.filter { $0 != LinkPolicy.copyForCap }, control: .full)
         for said in [await copies.copy(here, to: one.end), await copies.copy(onOne, to: .mac(home)), await copies.copy(onTwo, to: one.end)] {
             #expect(throws: MoveFailure("Update kore-host on local to copy from a phone")) { try said.get() }
         }
-        // The Mac's own copies ask no phone.
         _ = try await m.copies.copy(here, to: one.end).get()
     }
 
-    /// What a copy over a link that goes must leave: the source as it was, nothing of it here or
-    /// staged there, and these many chats on the box.
     func expectLeft(_ b: Box, _ m: Mac, files: Files, folder: String, chats: Int) async {
         #expect(b.rig.host.chats.count == chats)
         #expect(files.read(m.env, folder, Self.session) == files.text(SessionFiles.real(folder), Self.session))
@@ -308,8 +273,6 @@ struct ChatCopyClientTests {
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: m.copies.staging.path)) ?? []).isEmpty)
     }
 
-    /// The link goes as the box makes the copy, before this Mac hears: it's asked again once the
-    /// link is back, and there is one chat.
     @Test(arguments: ["claude", "codex"])
     func aLinkLostAfterTheBoxMadeTheCopyEndsInOneChat(_ provider: String) async throws {
         let drop = DropLink()
@@ -325,9 +288,6 @@ struct ChatCopyClientTests {
         await expectLeft(b, m, files: files, folder: folder, chats: 1)
     }
 
-    /// It goes before the box has the last step: the box keeps what was staged (its files came on
-    /// their own pipe), and the last step on the next link makes the one chat (2026-12-05: a link
-    /// moving from SSH to KoreNet mid-copy lost it, "Lost mybox").
     @Test func aLinkLostBeforeTheBoxHeardIsMadeOnTheNextLink() async throws {
         let drop = DropLink()
         let (b, m) = (try await box(drop: drop), try mac())
@@ -342,7 +302,6 @@ struct ChatCopyClientTests {
         await expectLeft(b, m, files: files, folder: folder, chats: 1)
     }
 
-    /// It goes as the box makes the copy and never comes back: the line says it may be there.
     @Test func aBoxThatNeverComesBackIsALineThatSaysToLook() async throws {
         let drop = DropLink()
         let (b, m) = (try await box(drop: drop), try mac())
@@ -358,19 +317,14 @@ struct ChatCopyClientTests {
         await expectLeft(b, m, files: files, folder: folder, chats: 1)
     }
 
-    /// The box goes while the files cross (its link and its rsync both): the copy ends at once
-    /// with one line, its clean-up not waiting for the link.
     @Test func aBoxLostWhileTheFilesCrossEndsAtOnce() async throws {
         let drop = DropLink()
         let (b, m) = (try await box(drop: drop), try mac())
         defer { b.finish(); m.finish() }
-        // What was staged is dropped once no next link took it up (`stagingGrace`, short here).
         b.rig.host.stagingGrace = 0.2
         let folder = try m.folder("app"), files = Files(provider: "claude")
         try write(files.text(SessionFiles.real(folder), Self.session), files.file(m.env, folder, Self.session))
         drop.stays = true
-        // Its rsync fails only once this Mac has heard the link go, so a busy run can't turn the
-        // order round (rsync out first, the link going after the copy ended).
         let (gone, heard) = (b.rig.root.appendingPathComponent("gone"), b.rig.root.appendingPathComponent("heard"))
         let ssh = b.rig.root.appendingPathComponent("fake-ssh")
         let script = "#!/bin/sh\ntouch '\(gone.path)'\ni=0\nwhile [ ! -f '\(heard.path)' ] && [ $i -lt 3000 ]; do sleep 0.01; i=$((i+1)); done\nexit 255\n"
@@ -389,9 +343,6 @@ struct ChatCopyClientTests {
         await expectLeft(b, m, files: files, folder: folder, chats: 0)
     }
 
-    /// 0.3.10: a box linked on KoreNet whose kore-host serves no pipes, its SSH alias dead (a
-    /// stale tunnel): the copy took SSH and said "can't be reached over SSH right now" with the
-    /// box linked. It says what carries it: a kore-host update, over KoreNet.
     @Test(arguments: ["claude", "codex"])
     func aCopyToABoxOnKoreNetWithoutPipesAndSSHDeadSaysToUpdate(_ provider: String) async throws {
         let b = try await box(syncBox: { root in
@@ -413,13 +364,10 @@ struct ChatCopyClientTests {
         let said = await m.copies.copy(CopySource(end: .mac(folder), id: Self.session, provider: provider, title: "Repos"), to: b.end)
         #expect(throws: MoveFailure("Couldn't copy the session: " + BoxPipe.needsUpdateLine("box"), nil)) { try said.get() }
         #expect(b.rig.host.chats.isEmpty)
-        // Linked on KoreNet, SSH was never tried (its alias is dead anyway).
         let calls = (try? String(contentsOf: b.rig.root.appendingPathComponent("dead-ssh.calls"), encoding: .utf8)) ?? ""
         #expect(calls.isEmpty, "SSH tried beside a live KoreNet link: \(calls)")
     }
 
-    /// A chat copied to a box has its wheel in the box window here: its CLI resumes the copy and
-    /// never says the session, so the box's log says it, and the fill and window follow.
     @Test func aChatCopiedToABoxShowsItsWheelHere() async throws {
         let (b, m) = (try await box(), try mac())
         defer { b.rig.finish(); m.finish() }
@@ -447,15 +395,11 @@ struct ChatCopyClientTests {
         let made = try await m.copies.copy(CopySource(end: b.end, id: hc.id, provider: "claude", title: "Repos"), to: .mac(folder), as: new).get()
         #expect(made.session == new && made.chatId == nil && made.modelId == "haiku")
         #expect(try read(m.projects(folder).appendingPathComponent("\(new).jsonl")) == Self.rows(SessionFiles.real(folder), new))
-        // The box's chat goes on as it was: never frozen, its file the same.
         #expect(hc.ownedHere && !hc.isFrozen && b.rig.host.chat(hc.id) != nil)
         #expect(try read(b.projects.appendingPathComponent("\(Self.session).jsonl")) == Self.rows(b.real))
-        // Nothing is left in this Mac's staging.
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: m.copies.staging.path)) ?? []).isEmpty)
     }
 
-    /// A copy of a Claude chat cut back by a rollback it hasn't written past resumes where its
-    /// source does: the point goes with it to its new id, from a box and to one.
     @Test func aCopyKeepsItsSourcesRollbackPoint() async throws {
         let (b, m) = (try await box(), try mac())
         let (here, there) = (SessionCopy.newId(), SessionCopy.newId())
@@ -468,11 +412,9 @@ struct ChatCopyClientTests {
         let hc = try #require(b.rig.host.newChat(folder: b.folder, provider: "claude", modelId: "haiku", title: "Repos", session: Self.session))
         try write(Self.rows(b.real), b.projects.appendingPathComponent("\(Self.session).jsonl"))
         RollbackPoints.set(cut, for: Self.session)
-        // Box to this Mac: the point is the box's, kept here under the copy's id.
         let folder = try m.folder("elsewhere")
         _ = try await m.copies.copy(CopySource(end: b.end, id: hc.id, provider: "claude", title: "Repos"), to: .mac(folder), as: here).get()
         #expect(RollbackPoints.at(here) == cut)
-        // This Mac to the box: the box keeps it under its copy's id.
         let source = CopySource(end: .mac(folder), id: here, provider: "claude", title: "Repos")
         _ = try await m.copies.copy(source, to: b.end, as: there).get()
         #expect(RollbackPoints.at(there) == cut)
@@ -486,7 +428,6 @@ struct ChatCopyClientTests {
         try write(Self.rows(one.real), file)
         let source = CopySource(end: one.end, id: hc.id, provider: "claude", title: "Repos")
 
-        // Metered: both legs on one bar (box to Mac, then Mac to box), ending at all of it.
         var copies = m.copies
         var heard: [(Int64, Int64)] = []
         copies.progress = { heard.append(($0, $1)) }
@@ -498,10 +439,8 @@ struct ChatCopyClientTests {
         #expect(try read(two.projects.appendingPathComponent("\(copied.session).jsonl")) == Self.rows(two.real, copied.session))
         #expect(two.rig.host.chat(copied.chatId ?? "")?.record.copied == "Copied from “Repos” · work on one")
 
-        // A cut to a folder the second box doesn't serve: the copy fails, the source stays as it was.
         let nowhere = CopyEnd.box(two.moves, folder: "/nowhere")
         let (failed, _) = await m.copies.cut(source, to: nowhere)
-        // A cancelled one (the bar's Cancel) changes nothing either.
         var stopped = m.copies
         stopped.stopper = Spawn()
         stopped.stopper?.stop()
@@ -511,7 +450,6 @@ struct ChatCopyClientTests {
         #expect(throws: MoveFailure.self) { try failed.get() }
         #expect(one.rig.host.chat(hc.id) != nil && FileManager.default.fileExists(atPath: file.path))
 
-        // A cut that lands: the copy is placed and verified, then the source goes to kore-host's trash.
         let (moved, kept) = await m.copies.cut(source, to: two.end)
         let made = try moved.get()
         #expect(kept == nil && two.rig.host.chat(made.chatId ?? "") != nil)
@@ -535,7 +473,6 @@ struct ChatCopyClientTests {
         let trashed = try FileManager.default.contentsOfDirectory(atPath: m.copies.trash.path)
         #expect(trashed.count == 1)
         #expect(try read(m.copies.trash.appendingPathComponent("\(trashed[0])/\(Self.session).jsonl")) == Self.rows(SessionFiles.real(a)))
-        // One with no session here: nothing changes.
         let gone = CopySource(end: .mac(a), id: SessionCopy.newId(), provider: "claude", title: "Gone")
         let none = await m.copies.cut(gone, to: .mac(b))
         #expect(throws: MoveFailure.self) { try none.copy.get() }
@@ -546,7 +483,6 @@ struct ChatCopyClientTests {
         defer { b.rig.finish(); m.finish() }
         var moves = b.moves
         moves.env = m.env
-        // Mac → box: 1.10's adopt as a new chat, same session; the Mac's original then to the trash.
         let folder = try m.folder("app")
         try write(Self.rows(SessionFiles.real(folder)), m.projects(folder).appendingPathComponent("\(Self.session).jsonl"))
         let sent = try await moves.send(session: Self.session, provider: "claude", from: folder, to: b.folder, title: "Repos", settings: ChatSettings()).get()
@@ -556,7 +492,6 @@ struct ChatCopyClientTests {
         try await m.copies.removeSource(CopySource(end: .mac(folder), id: Self.session, provider: "claude", title: "Repos")).get()
         #expect(!FileManager.default.fileExists(atPath: m.projects(folder).appendingPathComponent("\(Self.session).jsonl").path))
 
-        // Box → any Mac folder (no pair): 1.10's release, owner and gen; the box keeps a replica.
         let other = try m.folder("other")
         let brought = try await moves.bring(chatId: there.id, gen: 0, boxFolder: b.folder, macFolder: other).get()
         #expect(brought.moved.macFolder == other && brought.moved.gen == 1 && there.isReplica)
@@ -564,8 +499,6 @@ struct ChatCopyClientTests {
     }
 }
 
-/// A box's link a test ends partway: as one message goes out (the box never gets it), or as its
-/// answer comes (the box ran it). `stays`: every dial after that fails.
 @MainActor
 final class DropLink {
     enum At {
@@ -593,7 +526,6 @@ final class DropLink {
         }
     }
 
-    /// The link goes now.
     func end() {
         dropped += 1
         live?.drop()
@@ -652,7 +584,6 @@ final class DropTransport: HostTransport, @unchecked Sendable {
 
     func close() { inner.close() }
 
-    /// The link is gone: both ends hear it end.
     func drop() {
         pump?.cancel()
         inner.close()

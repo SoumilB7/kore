@@ -8,12 +8,7 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// In the agent channel's suite: it sets the same grants and channel, so never beside it.
 extension AgentChannelTests {
-    /// Arsenal across Kore's restarts: the switch and each chat's tier are kept in the defaults, and a
-    /// new process (its own reader of the same domain, nothing held in memory) reads them back at
-    /// launch, so a chat back in a window is on again at the tier it had, with the socket. The switch
-    /// turned off by hand forgets every chat's. Synchronous: no other suite runs in between.
     @MainActor
     @Suite("arsenal across a relaunch", .serialized)
     struct ArsenalRelaunchTests {
@@ -24,14 +19,11 @@ extension AgentChannelTests {
             Chat(provider: try #require(Registry.provider("claude")), folder: URL(fileURLWithPath: "/tmp/kore-arsenal-relaunch-tests"), resume: session)
         }
 
-        /// What Kore holds in memory, gone as a quit takes it; what's in the defaults stays.
         static func quit() {
             AgentGrants.stopAll()
             Arsenal.shared.adopt(allowed: false)
         }
 
-        /// The switch and the tiers in a domain of their own, a socket folder of its own; `body`, then
-        /// the hooks and readers as they were.
         static func rig(_ body: (UserDefaults) throws -> Void) throws {
             let before = (AgentGrants.defaults, ArsenalMemory.defaults, AgentChannel.directory, HostConnection.toolCalls)
             UserDefaults.standard.removePersistentDomain(forName: domain)
@@ -56,7 +48,6 @@ extension AgentChannelTests {
                 AgentGrants.install()
                 #expect(!Arsenal.shared.allowed)
 
-                // The first run: the user turns a chat on (the switch with it) and picks Workspace.
                 let chat = try Self.chat()
                 Arsenal.shared.flip(chat)
                 Arsenal.shared.choose(.drive, chat)
@@ -65,19 +56,16 @@ extension AgentChannelTests {
                 Self.quit()
                 #expect(AgentChannel.current == nil && !Arsenal.shared.allowed)
 
-                // A new process: its own reader of the same domain has the switch on and the tier kept.
                 let second = try #require(UserDefaults(suiteName: Self.domain))
                 #expect(second.bool(forKey: AgentGrants.switchKey))
                 AgentGrants.defaults = second
                 ArsenalMemory.defaults = second
                 AgentGrants.install()
                 #expect(Arsenal.shared.allowed)
-                // The chat back in its window (what its register's task does).
                 let back = try Self.chat()
                 Arsenal.shared.restore(back)
                 #expect(back.arsenal == .drive && AgentGrants.tier(chat: back.id.uuidString) == .drive && AgentChannel.current != nil)
 
-                // The switch off by hand forgets it, for the next process too.
                 Arsenal.shared.setAllowed(false)
                 let third = try #require(UserDefaults(suiteName: Self.domain))
                 #expect(!third.bool(forKey: AgentGrants.switchKey) && third.array(forKey: ArsenalMemory.defaultsKey) == nil)
@@ -85,8 +73,6 @@ extension AgentChannelTests {
             }
         }
 
-        /// A chat already in a window when the switch is read (not Kore's launch order, but no
-        /// matter): its kept tier comes back then.
         @Test func aChatOpenBeforeTheSwitchIsReadComesBackToo() throws {
             try Self.rig { defaults in
                 defaults.set(true, forKey: AgentGrants.switchKey)

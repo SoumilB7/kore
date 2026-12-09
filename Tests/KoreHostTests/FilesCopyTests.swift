@@ -5,8 +5,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// Link 1.11: `fs.copy` and `fs.count`. Both ends inside served folders, links copied and counted
-/// as themselves (never followed out), nothing replaced, a folder never into itself.
 @Suite("kore-host file copies", .serialized)
 struct FilesCopyTests {
     private struct Rig {
@@ -39,8 +37,6 @@ struct FilesCopyTests {
         func finish() { try? FileManager.default.removeItem(atPath: root) }
     }
 
-    /// Audit L3: a file swapped for a link (to the secret, or through a linked folder) or a FIFO
-    /// after the copy looked at it is opened beneath its folder, never followed: refused, unread.
     @Test func aFileSwappedAfterItWasLookedAtIsNeverFollowed() throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -51,14 +47,10 @@ struct FilesCopyTests {
             #expect(!HostFiles.copyFile(rig.work, names, rig.other + to, run: run))
             #expect(rig.text(rig.other + to) == nil || rig.text(rig.other + to) == "")
         }
-        // A plain file still copies.
         #expect(HostFiles.copyFile(rig.work, ["src", "a.swift"], rig.other + "/four", run: run))
         #expect(rig.text(rig.other + "/four") == "let a = 1\n")
     }
 
-    /// Audit L3b (`poc/l3b`): a folder above the copied one swapped for a link to outside while
-    /// the copy runs (here, after its first file). Every file is opened from the served folder
-    /// itself, a name at a time, so the rest is refused, never read from outside.
     @Test func aFolderAboveTheSourceSwappedForALinkIsNeverFollowed() throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -91,9 +83,7 @@ struct FilesCopyTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: rig.other + "/src/up") == "../a.txt")
         let counted = rig.files.count(id: "2", path: rig.work + "/src")
         #expect(counted.ok && counted.files == copied.files && counted.size == copied.size && counted.size == 15)
-        // Nothing hidden is left beside it.
         #expect(try FileManager.default.contentsOfDirectory(atPath: rig.other) == ["src"])
-        // A file, and a link to outside copied as the link itself.
         #expect(rig.files.copy(id: "3", from: rig.work + "/a.txt", to: rig.work + "/a copy.txt").ok)
         #expect(rig.text(rig.work + "/a copy.txt") == "hello\n")
         #expect(rig.files.copy(id: "4", from: rig.work + "/escape", to: rig.other + "/escape").ok)
@@ -106,21 +96,16 @@ struct FilesCopyTests {
         let rig = try Rig()
         defer { rig.finish() }
         let files = rig.files
-        // Out of the served folders, either end.
         #expect(files.copy(id: "1", from: rig.outside + "/key.txt", to: rig.work + "/key.txt").code == .deniedPath)
         #expect(files.copy(id: "2", from: rig.work + "/a.txt", to: rig.home + "/notes/a.txt").code == .deniedPath)
-        // Through a link out.
         #expect(files.copy(id: "3", from: rig.work + "/escape/key.txt", to: rig.work + "/key.txt").code == .deniedPath)
         #expect(files.copy(id: "4", from: rig.work + "/a.txt", to: rig.work + "/escape/a.txt").code == .deniedPath)
         #expect(!FileManager.default.fileExists(atPath: rig.outside + "/a.txt"))
-        // Nothing replaced.
         try Data("mine\n".utf8).write(to: URL(fileURLWithPath: rig.other + "/a.txt"))
         #expect(files.copy(id: "5", from: rig.work + "/a.txt", to: rig.other + "/a.txt").code == .invalid)
         #expect(rig.text(rig.other + "/a.txt") == "mine\n")
-        // A folder into itself, and a served folder's own place.
         #expect(files.copy(id: "6", from: rig.work + "/src", to: rig.work + "/src/deep/src").code == .invalid)
         #expect(files.copy(id: "7", from: rig.other + "/a.txt", to: rig.other).code == .invalid)
-        // Not there; and relative or dotted paths.
         #expect(files.copy(id: "8", from: rig.work + "/gone", to: rig.work + "/x").code == .goneFile)
         #expect(files.copy(id: "9", from: "work/a.txt", to: rig.work + "/b.txt").code == .invalid)
         #expect(files.copy(id: "10", from: rig.work + "/../secret/key.txt", to: rig.work + "/k").code == .deniedPath)
@@ -137,14 +122,12 @@ struct FilesCopyTests {
             var frames: [(Int64, Int64)] = []
         }
         let said = Said()
-        // Progress, a frame at most every 250 ms: the first comes at once, with the total.
         let run = CopyRun { bytes, total in said.lock.withLock { said.frames.append((bytes, total)) } }
         let copied = rig.files.copy(id: "1", from: rig.work + "/src", to: rig.other + "/src", run: run)
         #expect(copied.ok)
         let frames = said.lock.withLock { said.frames }
         #expect(!frames.isEmpty && frames.allSatisfy { $0.1 == 5 * 1024 * 1024 + 15 } && frames.first!.0 > 0)
 
-        // Cancelled at its first MiB: refused, nothing left, the source whole.
         final class Holder: @unchecked Sendable { var run: CopyRun? }
         let holder = Holder()
         let stop = CopyRun { _, _ in holder.run?.cancel() }
@@ -178,20 +161,15 @@ struct FilesCopyTests {
         #expect(LinkPolicy.checkBox(.fsCancel, ControlArgs(), nil, control: .full) != .allow)
     }
 
-    /// `resume`: a stopped copy's landing (fixed by `to`) is kept, and the next run keeps its
-    /// finished files (same size and time, not written again), makes a half-written one again,
-    /// and lands whole.
     @Test func aResumedCopySkipsWhatItFinished() throws {
         let rig = try Rig()
         defer { rig.finish() }
         let files = rig.files
         let to = rig.other + "/src"
         let landing = LinkFiles.copyLanding(to)
-        // Stopped before it began: refused, its landing kept.
         let stopped = CopyRun()
         stopped.cancel()
         #expect(files.copy(id: "1", from: rig.work + "/src", to: to, run: stopped, resume: true).message == "Cancelled.")
-        // What a stopped run left: one file whole, one cut short.
         try FileManager.default.createDirectory(atPath: landing + "/deep", withIntermediateDirectories: true)
         try FileManager.default.copyItem(atPath: rig.work + "/src/a.swift", toPath: landing + "/a.swift")
         try Data("de".utf8).write(to: URL(fileURLWithPath: landing + "/deep/b.md"))
@@ -200,10 +178,8 @@ struct FilesCopyTests {
         #expect(copied.ok && copied.files == 3 && copied.size == 15)
         #expect(rig.text(to + "/deep/b.md") == "deep\n" && rig.text(to + "/a.swift") == "let a = 1\n")
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: to + "/up") == "../a.txt")
-        // The finished file kept as it was (the same file), the landing renamed into place.
         #expect((try FileManager.default.attributesOfItem(atPath: to + "/a.swift")[.systemFileNumber] as? Int) == kept)
         #expect(try FileManager.default.contentsOfDirectory(atPath: rig.other) == ["src"])
-        // A failure with resume keeps the landing; without, nothing is left.
         let unreadable = rig.work + "/locked"
         try FileManager.default.createDirectory(atPath: unreadable + "/inner", withIntermediateDirectories: true)
         try Data("x".utf8).write(to: URL(fileURLWithPath: unreadable + "/inner/x"))
@@ -215,4 +191,3 @@ struct FilesCopyTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: rig.other).filter { $0.contains("locked2") }.isEmpty)
     }
 }
-

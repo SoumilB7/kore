@@ -6,9 +6,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// The wide lines and what goes in them: one `turn` line per turn with its counts and tokens, its
-/// id on the agents' lines while it runs, no model-written title, a link's end in a word; and the
-/// Devices pane's sash, which grows the other way.
 @MainActor
 @Suite(.serialized)
 struct LogLinesTests {
@@ -65,7 +62,6 @@ struct LogLinesTests {
         #expect(HostLog.ending("Connection reset by peer at /home/me") == "connection-reset-by-peer-at-me")
         #expect(HostLog.ending("mybox said kore-host 0.31 is too old") == "kore-host-0.31-is-too-old")
         #expect(HostLog.word("stalled") == "stalled")
-        // A detail of many words stays, as one token: never dropped.
         #expect(HostLog.word("the box's identity key changed") == "the-boxs-identity-key-changed")
         #expect(HostLog.word("box record missing · re-enrolling") == "box-record-missing-re-enrolling")
         #expect(HostLog.word("token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123") == "token-redacted")
@@ -73,9 +69,6 @@ struct LogLinesTests {
         #expect(HostLog.word(" · ") == nil)
     }
 
-    // MARK: The sash
-
-    /// The explorer's sash follows the pointer; Devices', on the other side, grows as it goes left.
     @Test func aTrailingPaneGrowsAsThePointerGoesLeft() {
         let leading: ClosedRange<CGFloat> = 180...480
         #expect(PaneSash.width(base: 260, moved: 40, edge: .leading, range: leading) == 300)

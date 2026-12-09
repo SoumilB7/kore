@@ -13,29 +13,14 @@ import Glibc
 import Musl
 #endif
 
-/// The box's end of rsync over KoreNet (phase 18 §1 "Bulk", link 1.16 `LinkPipe`). A device with
-/// a full link asks `pipe.open {argv}`: the remote command is read as rsync's `--server` and
-/// nothing else (`PipeArgv`), each path must lead inside this user's home or a served folder
-/// (links resolved, as the file commands check), and a ticket comes back. The device's own pipe
-/// session (KoreNet service "pipe", its identity proven as any) brings the ticket within
-/// `LinkPipe.ticketSeconds`; the rsync it names then runs here niced, with its own I/O timeout
-/// and the forced options, its cwd the path, its bytes spliced to the session on a thread of its
-/// own. At most `LinkPipe.perDevice` per device, tickets included; a revoked device's pipes end
-/// at once (`stop`). Box to box, the Mac hands the receiver a ticket to expect (`expect`): the
-/// sending box's command comes with it on the session and its paths must lead inside the
-/// expected one.
 package final class HostPipes: Sendable {
     package struct Refusal: Error, Equatable {
         package var code: ResultCode
         package var message: String
     }
 
-    /// What a ticket lets its session do.
     package enum Grant: Sendable {
-        /// The command `pipe.open` checked, as it runs, and where.
         case open(command: [String], cwd: String)
-        /// Box to box: a command the sender brings, received into `path` (with the served
-        /// folders as they were when the Mac asked).
         case expect(path: String, served: [String])
     }
 
@@ -45,11 +30,9 @@ package final class HostPipes: Sendable {
         var expires: Date
     }
 
-    /// One pipe running: its splice, to stop it.
     final class Run: @unchecked Sendable {
         let device: UUID
         var splice: PipeSplice?
-        /// Stopped (revoked) before its splice was there to stop: it ends as soon as it is.
         var stopped: String?
         init(device: UUID) { self.device = device }
     }
@@ -57,19 +40,15 @@ package final class HostPipes: Sendable {
     private struct State {
         var tickets: [Data: Ticket] = [:]
         var running: [ObjectIdentifier: Run] = [:]
-        /// Sessions still to bring their ticket, by device (each holds a thread).
         var waiting: [UUID: Int] = [:]
     }
 
     private let state = Mutex(State())
     private let home: String
     private let now: @Sendable () -> Date
-    /// The box's rsync, found once; nil: no pipes here.
     package let rsync: String?
-    /// The options every pipe's rsync runs with (tests: their own).
     package let forced: [String]
 
-    /// rsync before this has known holes on the receiving side (CVE-2022-29154, fixed in 3.2.5).
     static let minimumRsync = [3, 2, 5]
 
     package init(
@@ -82,12 +61,8 @@ package final class HostPipes: Sendable {
         self.now = now
     }
 
-    /// Whether this box serves pipes: an rsync new enough.
     package var available: Bool { rsync != nil }
 
-    // MARK: Tickets
-
-    /// `pipe.open`: the remote command checked, a ticket for it. `served`: the box's folders now.
     package func open(argv words: [String], device: UUID, served: [String]) -> Result<Data, Refusal> {
         guard let rsync else { return .failure(Refusal(code: .invalid, message: "This box has no rsync \(Self.minimumRsync.map(String.init).joined(separator: ".")) or newer.")) }
         let parsed: PipeArgv
@@ -104,7 +79,6 @@ package final class HostPipes: Sendable {
         return issue(Ticket(device: device, grant: .open(command: parsed.command(rsync: rsync, paths: resolved.paths, forced: forced), cwd: resolved.cwd), expires: now() + LinkPipe.ticketSeconds))
     }
 
-    /// `pipe.expect` (from an owner Mac): `ticket` for `device`'s pipe into `path`.
     package func expect(ticket: Data, device: UUID, path: String, served: [String]) -> Result<Void, Refusal> {
         guard rsync != nil else { return .failure(Refusal(code: .invalid, message: "This box has no rsync to receive with.")) }
         guard case .success(let place) = HostFiles(home: home, served: served).place(path, .homeOrServed) else {
@@ -132,7 +106,6 @@ package final class HostPipes: Sendable {
         }
     }
 
-    /// Takes a live ticket of `device`'s (spent either way).
     package func redeem(_ value: Data, device: UUID) -> Ticket? {
         state.withLock { state in
             prune(&state)
@@ -150,16 +123,8 @@ package final class HostPipes: Sendable {
         state.tickets.values.filter { $0.device == device }.count + state.running.values.filter { $0.device == device }.count
     }
 
-    /// Pipes and tickets a device holds now (tests, `status`).
     package func held(by device: UUID) -> Int { state.withLock { count(device, in: $0) } }
 
-    // MARK: Paths
-
-    /// Each path where it really leads, inside the home or a served folder (and inside `within`
-    /// box to box). A path not there yet (what a copy makes) is checked by the deepest folder
-    /// above it that is, and what's left of it may not climb out. The cwd: the first path's
-    /// folder. A receiving rsync that deletes (`--delete…`) must land inside a served folder, not
-    /// just the home: what it drops is the box's own doing, within what it serves.
     func resolve(_ argv: PipeArgv, within: String?, served: [String]) -> Result<(paths: [String], cwd: String), Refusal> {
         let files = HostFiles(home: home, served: served)
         let need: HostFiles.Need = argv.deletes ? .served : .homeOrServed
@@ -172,7 +137,6 @@ package final class HostPipes: Sendable {
             switch files.place(normal, need) {
             case .success(let place): real = place.real
             case .failure(let refusal) where refusal.code == .goneFile && !argv.sender:
-                // Not there yet: the deepest folder above it that is, and the rest as given.
                 var above = (normal as NSString).deletingLastPathComponent
                 var rest = [(normal as NSString).lastPathComponent]
                 while HostFiles.real(above) == nil, above != "/" {
@@ -199,11 +163,7 @@ package final class HostPipes: Sendable {
         return .success((out, cwd ?? home))
     }
 
-    // MARK: Sessions
-
-    /// A pipe session, established: its ticket, then the rsync, on a thread of its own.
     package func serve(_ session: NetSession, device: UUID) {
-        // A thread each, so no more than a device's tickets could use.
         let room = state.withLock { state -> Bool in
             guard state.waiting[device, default: 0] < LinkPipe.perDevice else { return false }
             state.waiting[device, default: 0] += 1
@@ -229,7 +189,6 @@ package final class HostPipes: Sendable {
         } catch {
             asked = .failure(error)
         }
-        // The ticket's spending and the run's start are one step: a revoke finds one or the other.
         let run = Run(device: device)
         let key = ObjectIdentifier(run)
         let spent = state.withLock { state -> Ticket? in
@@ -259,7 +218,6 @@ package final class HostPipes: Sendable {
             command = words
             cwd = folder
         case .expect(let path, let served):
-            // Box to box: the sender's command, received here, inside the expected path.
             guard let rsync, let words = control.argv, let parsed = try? PipeArgv.parse(words), !parsed.sender,
                   case .success(let found) = resolve(parsed, within: path, served: served)
             else {
@@ -280,7 +238,6 @@ package final class HostPipes: Sendable {
     private func spawnAndSplice(_ session: NetSession, command: [String], cwd: String, run: Run) -> PipeSplice.Outcome {
         signal(SIGPIPE, SIG_IGN)
         let process = Process()
-        // Through kore-host itself (`Disclaim`): rsync's signals at their defaults, so SIGTERM ends it.
         let started = Disclaim.wrap(command[0], Array(command.dropFirst()))
         process.executableURL = URL(fileURLWithPath: started.executable)
         process.arguments = started.arguments
@@ -289,7 +246,6 @@ package final class HostPipes: Sendable {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr
-        // Read as it comes: a chatty rsync must never stall on a full stderr pipe.
         let said = SaidTail()
         stderr.fileHandleForReading.readabilityHandler = { handle in
             guard let chunk = handle.readNow().chunk else { return }
@@ -316,7 +272,6 @@ package final class HostPipes: Sendable {
             process.terminate()
             return .broken(error.description)
         }
-        // Our ends only: the child has its own (and no other child gets these).
         let input = Sockets.duplicate(stdout.fileHandleForReading.fileDescriptor)
         let output = Sockets.duplicate(stdin.fileHandleForWriting.fileDescriptor)
         try? stdout.fileHandleForReading.close()
@@ -340,7 +295,6 @@ package final class HostPipes: Sendable {
         return outcome
     }
 
-    /// Ends the pipes of devices `gone` says are (revoked, paused); their tickets go too.
     package func stop(where gone: (UUID) -> Bool, reason: String = NetControl.Reason.revoked) {
         let runs = state.withLock { state -> [Run] in
             state.tickets = state.tickets.filter { !gone($0.value.device) }
@@ -354,12 +308,8 @@ package final class HostPipes: Sendable {
         }
     }
 
-    /// Pipes running now (tests).
     package var running: Int { state.withLock { $0.running.count } }
 
-    // MARK: rsync
-
-    /// The rsync on the PATH (or the usual places), when it's at least `minimumRsync`.
     static func findRsync() -> String? {
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
         let dirs = path.split(separator: ":").map(String.init) + ["/usr/bin", "/usr/local/bin", "/bin", "/opt/homebrew/bin"]
@@ -377,7 +327,6 @@ package final class HostPipes: Sendable {
         return version(text).map { $0.lexicographicallyPrecedes(minimumRsync) } == false ? found : nil
     }
 
-    /// `rsync  version 3.2.7  protocol version 31` → [3, 2, 7].
     package static func version(_ text: String) -> [Int]? {
         guard let range = text.range(of: "version ") else { return nil }
         let word = text[range.upperBound...].prefix { $0.isNumber || $0 == "." }

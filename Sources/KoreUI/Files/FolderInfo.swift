@@ -3,24 +3,15 @@ import HostClient
 import KoreCore
 import SwiftUI
 
-/// A folder's Info (the owner, 2026-12-04: "the ability to see its size"), from the explorer's
-/// right-click: one popup in Kore's menu style, a line per fact. Its size on disk and what it
-/// holds count up as they're found ("Counting…" until done; "at least" past the limit), then
-/// its three biggest entries and when anything in it last changed. The Mac counts its own
-/// folders off the main thread; a box counts its own (`fs.usage`) and the Mac only asks and
-/// shows. Closing the popup stops the count.
 @MainActor
 final class FolderInfo {
-    /// The popup's source (`OptionsMenu`).
     static let source = "folder-info"
 
-    /// Who counts: this Mac's disk, or a box.
     enum Counter {
         case mac(String)
         case box(any BoxFileSource, String)
     }
 
-    /// The one up now (one popup at a time).
     private(set) static var current: FolderInfo?
 
     private(set) var usage = FolderUsage()
@@ -28,7 +19,6 @@ final class FolderInfo {
     private let stop = FolderCountStop()
     private var box: BoxUsageRun?
 
-    /// Opens it where the menu was, and starts counting.
     static func show(_ counter: Counter) {
         guard let place = OptionsMenu.shared.lastPlace else { return }
         let info = FolderInfo()
@@ -76,7 +66,6 @@ final class FolderInfo {
         OptionsMenu.shared.update(lines, source: Self.source)
     }
 
-    /// The popup closed: the count stops, here or on the box.
     private func close() {
         stop.stop()
         box?.cancel()
@@ -85,8 +74,6 @@ final class FolderInfo {
 
     var lines: [OptionItem] { Self.lines(usage, failure: failure) }
 
-    /// One line per fact: size, what it holds, the three biggest, the newest change, and
-    /// "Counting…" while it runs.
     static func lines(_ usage: FolderUsage, failure: String?, now: Date = Date()) -> [OptionItem] {
         if let failure { return [.fact(failure, tint: Theme.secondary)] }
         let size = bytes(usage.bytes)
@@ -107,7 +94,6 @@ final class FolderInfo {
 
     static func bytes(_ count: Int64) -> String { ByteCountFormatter.string(fromByteCount: count, countStyle: .file) }
 
-    /// "1,204 files · 88 folders"; "Nothing" when it's empty.
     static func holds(_ usage: FolderUsage) -> String {
         guard usage.files + usage.folders > 0 else { return usage.done ? "Nothing" : "—" }
         let at = usage.limited ? "at least " : ""
@@ -115,7 +101,6 @@ final class FolderInfo {
         return at + count(usage.files, "file", "files") + " · " + count(usage.folders, "folder", "folders")
     }
 
-    /// "Today at 14:02", "3 Dec 2026 at 09:40".
     static func when(_ date: Date, now: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
@@ -124,17 +109,12 @@ final class FolderInfo {
         return formatter.string(from: date)
     }
 
-    // MARK: Storylines
-
-    /// The open Info's lines, "title value", and whether its count is done.
     static var storyLines: [String] {
         OptionsMenu.shared.items.filter(\.fact).map { [$0.title, $0.key].compactMap { $0 }.joined(separator: " ") }
     }
     static var storyDone: Bool { current?.usage.done == true || current?.failure != nil }
 }
 
-/// The Mac's count's totals to the main thread at most ten times a second (the last word goes
-/// as the count ends).
 final class UsageThrottle: @unchecked Sendable {
     private let lock = NSLock()
     private var said = Date.distantPast
@@ -155,8 +135,6 @@ final class UsageThrottle: @unchecked Sendable {
 }
 
 extension Workspace {
-    /// Storylines: the open folder Info's lines ("Size 12 KB"), whether its count has ended, and
-    /// whether one is up (closing it stops its count).
     package var storyFolderInfo: [String] { FolderInfo.storyLines }
     package var storyFolderInfoDone: Bool { FolderInfo.storyDone }
     package var storyFolderInfoOpen: Bool { FolderInfo.current != nil }

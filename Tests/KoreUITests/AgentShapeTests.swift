@@ -13,8 +13,6 @@ struct AgentShapeTests {
     @Test func liveAgentsNeverShareAShape() {
         let store = TranscriptStore()
         let count = AgentShape.allCases.count
-        // One agent stays running while a full cycle of others spawn and finish: the next one's turn
-        // in spawn order lands on the running agent's shape, which is the case the map showed twice.
         store.agentSpawned(id: "long", name: "long", type: nil, tool: nil)
         for i in 1..<count {
             store.agentSpawned(id: "done\(i)", name: "done \(i)", type: nil, tool: nil)

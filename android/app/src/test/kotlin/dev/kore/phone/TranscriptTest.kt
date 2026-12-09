@@ -9,7 +9,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** One chat's transcript window: a page, deltas (upserts, removals, order), a reset. Link 1.11 shapes. */
 class TranscriptTest {
     private fun o(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
 

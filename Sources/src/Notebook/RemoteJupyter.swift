@@ -1,19 +1,14 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Darwin
 import Foundation
 import KoreCore
 
-/// A Jupyter server Kore didn't start (one the owner runs, here or on another machine), chosen
-/// with "Select another kernel… → Existing Jupyter server" (design §3a). Kore lists its kernel
-/// specs and running kernels, starts kernels in sessions of its own, and joins running ones. It
-/// never shuts the server down; closing a notebook ends only a kernel Kore started there.
 @MainActor
 package final class RemoteJupyterEngine: NotebookEngine {
     package let server: URL?
     let api: JupyterAPI
     private let version: String
     private weak var remotes: JupyterRemotes?
-    /// Opens a kernel's channels and waits for it (the real socket; tests skip it).
     private let connectKernel: @MainActor (JupyterKernel) async throws -> Void
     private var sessions: [ObjectIdentifier: (kernel: JupyterKernel, sessionID: String?)] = [:]
 
@@ -26,16 +21,13 @@ package final class RemoteJupyterEngine: NotebookEngine {
         self.connectKernel = connectKernel
     }
 
-    /// The server's address without scheme noise, for "python" in the picker's status line.
     private var label: String { JupyterAddress.label(api.base) }
 
     package func availability() async -> JupyterAvailability { .ready(python: label, jupyterServer: version, ipykernel: "") }
     package func kernelSpecs() async throws -> [KernelSpecInfo] { try await api.kernelSpecs() }
     package func runningKernels() async throws -> [RunningKernelInfo] { try await api.runningKernels() }
 
-    /// A kernel in a session of Kore's own, under a path no one else uses ("kore-<id>/<name>"), so
-    /// it never lands in the owner's session for a same-named notebook, and closing it can't end
-    /// theirs. Its folder doesn't exist there, so the kernel starts in the server's root.
+    // Jupyter keys sessions by path: a unique path keeps Kore out of the owner's same-named notebook session.
     package func open(notebook path: URL, spec: String) async throws -> any KernelSession {
         let sessionPath = "kore-\(NotebookCell.newID())/\(path.lastPathComponent)"
         let (sessionID, kernelID) = try await api.createSession(path: sessionPath, kernel: spec)
@@ -65,16 +57,12 @@ package final class RemoteJupyterEngine: NotebookEngine {
         return kernel
     }
 
-    /// Ends Kore's session (and so its kernel); a joined kernel only loses this connection. The
-    /// server itself is never shut down.
     package func close(_ session: any KernelSession) async {
         guard let entry = sessions.removeValue(forKey: ObjectIdentifier(session)) else { return }
         entry.kernel.disconnect()
         if let id = entry.sessionID { try? await api.deleteSession(id) }
     }
 
-    /// Kore is quitting: ends the sessions Kore started here (never a joined kernel), each
-    /// request in `group`, which the caller waits on for a bounded time.
     func endKoreSessions(_ group: DispatchGroup) {
         for (_, entry) in sessions {
             entry.kernel.disconnect()
@@ -85,8 +73,6 @@ package final class RemoteJupyterEngine: NotebookEngine {
         sessions = [:]
     }
 
-    /// Sessions a Kore that has quit left here: Kore's own path ("kore-<id>/…") and a kernel
-    /// nothing is connected to. A live Kore's (connected) and the owner's are never touched.
     func endLeftovers() async {
         guard let list = try? await api.call("GET", "api/sessions", timeout: 10)?.array,
               let kernels = try? await api.call("GET", "api/kernels", timeout: 10)?.array else { return }
@@ -100,7 +86,6 @@ package final class RemoteJupyterEngine: NotebookEngine {
         }
     }
 
-    /// Whether a session path is one Kore makes: "kore-" and 8 hex digits, then the file.
     static func isKoreSession(_ path: String) -> Bool {
         let first = path.split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
         guard first.hasPrefix("kore-"), path.count > first.count + 1 else { return false }
@@ -123,10 +108,7 @@ package final class RemoteJupyterEngine: NotebookEngine {
     package func forget(server: URL) { remotes?.forget(server) }
 }
 
-/// What the owner typed or pasted for a server: `host:8888`, `http://host:8888/base/`, or the
-/// link Jupyter prints (`http://127.0.0.1:8888/lab?token=…`).
 package enum JupyterAddress {
-    /// The server's base URL (ending in "/", keeping a base_url path) and the link's token.
     package static func parse(_ text: String) -> (base: URL, token: String?)? {
         var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return nil }
@@ -134,7 +116,6 @@ package enum JupyterAddress {
         guard var c = URLComponents(string: t), let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = c.host, !host.isEmpty else { return nil }
         let token = c.queryItems?.first { $0.name == "token" }?.value.flatMap { $0.isEmpty ? nil : $0 }
-        // The page part of a Jupyter link isn't the server's base.
         var parts = c.path.split(separator: "/").map(String.init)
         if let i = parts.firstIndex(where: { ["lab", "tree", "notebooks", "doc", "edit", "api", "login", "voila"].contains($0) }) {
             parts = Array(parts[..<i])
@@ -149,7 +130,6 @@ package enum JupyterAddress {
         return (base, token)
     }
 
-    /// `host:port/base` for labels.
     package static func label(_ base: URL) -> String {
         var s = base.host ?? base.absoluteString
         if let port = base.port { s += ":\(port)" }
@@ -157,12 +137,8 @@ package enum JupyterAddress {
         return path.isEmpty ? s : s + "/" + path
     }
 
-    /// The key a server is kept under: its base URL as text.
     static func key(_ base: URL) -> String { base.absoluteString }
 
-    /// The one line to show before connecting over plain http to a host that isn't this Mac or
-    /// on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48, `*.ts.net`); nil for https and those.
-    /// A name is looked up (each address it has must be local or tailnet).
     static func plainWarning(_ address: String) async -> String? {
         guard let (base, _) = parse(address), base.scheme == "http", let host = base.host,
               !isPrivate(host: host, addresses: []) else { return nil }
@@ -171,7 +147,6 @@ package enum JupyterAddress {
             : "Plain http to \(label(base)): its token and your code cross the network unencrypted."
     }
 
-    /// Whether `host` (and the addresses it has) is this Mac or on the tailnet.
     static func isPrivate(host: String, addresses: [[UInt8]]) -> Bool {
         let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
         if h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".ts.net") { return true }
@@ -186,7 +161,6 @@ package enum JupyterAddress {
         }
     }
 
-    /// The host's addresses: an address as written, else the names' lookup ([] when it fails).
     static func resolve(_ host: String) -> [[UInt8]] {
         let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         var v4 = in_addr(), v6 = in6_addr()
@@ -211,22 +185,16 @@ package enum JupyterAddress {
     }
 }
 
-/// The existing servers the owner connected: one engine per server, tokens in memory, and the
-/// remembered ones in a 0600 file (`Application Support/Kore/jupyter-servers.json`). No Keychain.
 @MainActor
 package final class JupyterRemotes {
     private let file: URL
     private let configuration: URLSessionConfiguration
     private let connectKernel: @MainActor (JupyterKernel) async throws -> Void
     private var engines: [String: RemoteJupyterEngine] = [:]
-    /// Engines a new token replaced: their kernels still end at quit.
     private var retired: [RemoteJupyterEngine] = []
     private var tokens: [String: String] = [:]
-    /// Connected this launch, in order.
     private var recent: [URL] = []
 
-    /// `file`: where remembered servers are kept. `configuration` and `connectKernel`: tests'
-    /// fake server.
     package init(file: URL = KoreFolders.support.appendingPathComponent("jupyter-servers.json"),
                  configuration: URLSessionConfiguration = .ephemeral,
                  connectKernel: @escaping @MainActor (JupyterKernel) async throws -> Void = { try await $0.connect() }) {
@@ -252,7 +220,6 @@ package final class JupyterRemotes {
         } catch {
             throw NotebookEngineError("Kore can't reach \(JupyterAddress.label(base)): \(error.localizedDescription)")
         }
-        // api/status needs the token: this is the check that Kore may use the server.
         do { try await api.call("GET", "api/status", timeout: 10) } catch let e as NotebookEngineError {
             throw token.isEmpty && e.description.contains("refused") ? NotebookEngineError("That Jupyter server needs its token.") : e
         }
@@ -267,9 +234,6 @@ package final class JupyterRemotes {
         return engine
     }
 
-    /// Kore is quitting: the kernels Kore started on these servers end (its sessions only, all
-    /// at once), and the main thread waits at most `seconds`. Any left are ended at the next
-    /// connect (`endLeftovers`).
     func endKoreSessions(within seconds: Double = 1) {
         let group = DispatchGroup()
         for engine in Array(engines.values) + retired { engine.endKoreSessions(group) }
@@ -298,13 +262,12 @@ package final class JupyterRemotes {
         save(saved)
     }
 
-    /// Remembered servers: base URL → token.
     private func remembered() -> [String: String] {
         guard let data = try? Data(contentsOf: file) else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
     }
 
-    /// Written whole, 0600 from the first byte (created with that mode, then renamed over).
+    // Create 0600 from the first byte and rename over, so saved tokens are never readable by others.
     private func save(_ saved: [String: String]) {
         let fm = FileManager.default
         if saved.isEmpty { try? fm.removeItem(at: file); return }

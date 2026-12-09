@@ -4,12 +4,6 @@ import KoreTrust
 import KoreUI
 import LinkProtocol
 
-/// Another of the owner's Macs linked to this one over KoreNet, paired once by an Allow card (its
-/// record: kind mac, owner, in this Mac's own book). A lean link: no feed, no snapshot, no chats.
-/// It answers only a login's move (`account.import`, `account.export`, `account.fingerprints`,
-/// checked by `LinkLogins`), through this Mac's `MacLoginMoves`, and its usage ledger
-/// (`usage.since`, `MacUsageLedger`) so its Kore use counts as Kore's there; anything else is
-/// refused.
 @MainActor
 package final class MacPeerLink {
     package let id: UUID
@@ -18,15 +12,10 @@ package final class MacPeerLink {
     private unowned let net: MacNet
     package private(set) var ended = false
 
-    /// What the other Mac can ask of this one.
     package static let caps = [LinkLogins.cap, usageCap]
-    /// It serves its usage ledger (`usage.since`).
     nonisolated static let usageCap = "usage"
-    /// The ledger it serves (tests give their own).
     package static var ledger: @MainActor () -> MacUsageLedger = { MacUsageLedger.shared }
-    /// The commands it answers.
     static let loginKinds = Set(ControlKind.allCases.filter { if case .login = $0.route { true } else { false } })
-    /// The answer to anything else.
     package static let refusal = "Between Macs, only a login moves."
 
     init(net: MacNet, record: DeviceRecord, connection: PhoneConnection) {
@@ -43,7 +32,6 @@ package final class MacPeerLink {
             policy: .init(sendMaxLevel: LinkPolicy.sendMaxLevel, control: .full), caps: caps)
     }
 
-    /// Whether a record may hold this link: another owner Mac, not paused.
     static func admits(_ record: DeviceRecord?, as held: DeviceRecord) -> Bool {
         guard let record, record.identityKey == held.identityKey, record.kind == .mac, record.owner, !record.isPaused else { return false }
         return true
@@ -51,7 +39,6 @@ package final class MacPeerLink {
 
     func take(_ incoming: [PhoneConnection.Incoming], record now: DeviceRecord?) {
         guard !ended else { return }
-        // Read per batch: a Mac removed here (or changed) stops at its next message.
         guard Self.admits(now, as: record), let now else {
             NetAudit.line("revoke", ["device": id.uuidString.lowercased()])
             return end(LinkMessage.ByeReason.revoked.rawValue)
@@ -66,7 +53,6 @@ package final class MacPeerLink {
             case .link(.cmd(let id, let command)):
                 perform(id, command)
             case .usageSince(let ask):
-                // Answered off main (`MacUsageLedger`), then sent while the link still holds.
                 let ledger = Self.ledger()
                 Task { [weak self] in
                     let page = await ledger.since(ask.cursor, id: ask.id, plan: ask.plan == true)

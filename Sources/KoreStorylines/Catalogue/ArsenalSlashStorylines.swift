@@ -3,10 +3,6 @@ import KoreLink
 import KoreUI
 import src
 
-/// "/" commands in a message to another chat (the owner, 2026-11-15): one from that chat's own "/"
-/// list goes as the composer sends it, with who sent it; sign-in, account, permission and settings
-/// commands stay the user's, as do the ones Kore has a command of its own for (mode, model) and
-/// "!" lines; one the chat doesn't list is refused.
 final class ArsenalSlash: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript {

@@ -1,27 +1,11 @@
 import Foundation
 
-/// The helper file guard, for a chat an Arsenal chat opened (a helper, until the owner takes it
-/// over): a command or edit that deletes files, or replaces an existing one whole, asks the
-/// owner first, whatever the chat's mode. Replacing (owner, 2026-12-03): `cp`/`mv`/`install`
-/// onto it, `>`, `tee` without `-a`, `dd of=`, `truncate`; edits in place don't (`sed -i`, `>>`).
-/// What deletes is read with `KoreAskList`'s own reading of a line (its simple commands, `cd`s,
-/// variables and `sh -c` scripts): `rm`, `rmdir`, `unlink`, `git rm`, `git clean -f`,
-/// `find -delete` / `-exec rm`, and `mv` onto a path that's there. Text only, but for what's
-/// replaced, which looks at what's on disk. One line says what would go. Its hook entry is
-/// `hookAnswer`, on the Mac (`kore hook pretool`) and the box (`kore-host hook pretool`) alike.
 package enum HelperFileGuard {
-    /// What a deletion's ask says, before its line: the hook's reason starts with it, so Kore's
-    /// card knows its own.
     package static let marker = "Kore: "
-    /// The hook's flag for it (`kore hook pretool --guard-files`).
     package static let flag = "--guard-files"
-    /// The flag before 0.3.12, still taken for one version: a CLI started by an older Kore or
-    /// box keeps its hook line.
     static let oldFlag = "--guard-deletes"
     static func isFlag(_ argument: String) -> Bool { argument == flag || argument == oldFlag }
 
-    /// The hook's answer for a guarded chat's call (the PreToolUse input): its reason when a Bash
-    /// line deletes or replaces files, so the CLI asks the owner; nil otherwise.
     static func hookReason(
         _ input: [String: Any], exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> String? {
@@ -31,12 +15,9 @@ package enum HelperFileGuard {
         return reason(found)
     }
 
-    /// What a line would delete and what it would replace whole (an existing file a command
-    /// writes over), as written.
     package struct Found: Equatable, Sendable {
         package var deletes: [String] = []
         package var replaces: [String] = []
-        /// A deletion whose paths come from its input (`xargs rm`).
         var deletesInput = false
 
         package init(deletes: [String] = [], replaces: [String] = [], deletesInput: Bool = false) {
@@ -54,9 +35,6 @@ package enum HelperFileGuard {
         }
     }
 
-    /// What a Bash line (or a Codex command) deletes or replaces; nil when neither. `cwd`: the
-    /// folder it runs in, where an existing file is looked for (`mv`, `cp`, `>`, `tee` …).
-    /// Edits in place stay out: `sed -i`, `>>`, `tee -a`, `dd conv=notrunc`.
     package static func check(
         _ command: String, cwd: String?, environment: [String: String] = ProcessInfo.processInfo.environment,
         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
@@ -69,8 +47,6 @@ package enum HelperFileGuard {
         return found.isEmpty ? nil : found
     }
 
-    /// The paths a line deletes, as written; `[]` for a deletion whose paths come from its input;
-    /// nil when it deletes nothing (it may still replace: `check`).
     package static func deletes(
         _ command: String, cwd: String?, environment: [String: String] = ProcessInfo.processInfo.environment,
         exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
@@ -84,7 +60,6 @@ package enum HelperFileGuard {
         var found = Found()
         for part in KoreAskList.parts(command) {
             KoreAskList.assign(part.text, into: &known)
-            // `>` onto a file that's there (not `>>`).
             for target in redirects(KoreAskList.words(part.text)) where there(target, here: here, known: known, exists: exists) {
                 found.replaces.append(target)
             }
@@ -99,7 +74,6 @@ package enum HelperFileGuard {
         return found
     }
 
-    /// What one simple command deletes or replaces.
     static func one(_ c: KoreAskList.Simple, here: String?, known: [String: String], exists: (String) -> Bool, depth: Int) -> Found {
         switch c.program {
         case "rm", "rmdir", "unlink":
@@ -113,7 +87,6 @@ package enum HelperFileGuard {
         case "mv", "cp":
             return Found(replaces: overwrites(c.arguments, here: here, known: known, exists: exists) ?? [])
         case "install":
-            // `install -d` makes folders; otherwise it copies as `cp` does.
             let arguments = dropping(c.arguments, withValue: ["-m", "-o", "-g", "-S", "-M", "-B", "-f", "-T", "-t"])
             guard !arguments.contains(where: { $0 == "-d" || $0 == "--directory" || ($0.hasPrefix("-") && !$0.hasPrefix("--") && $0.contains("d")) }) else { return Found() }
             return Found(replaces: overwrites(arguments, here: here, known: known, exists: exists) ?? [])
@@ -141,7 +114,6 @@ package enum HelperFileGuard {
         }
     }
 
-    /// The arguments without these options and the value after each (`-m 644`).
     static func dropping(_ arguments: [String], withValue options: Set<String>) -> [String] {
         var out: [String] = []
         var skip = false
@@ -154,8 +126,6 @@ package enum HelperFileGuard {
         return out
     }
 
-    /// The files a command's `>` writes over: `> f`, `>f`, `2> f`, `&> f`, `>| f`, `>& f`; not
-    /// `>>`, not a descriptor (`2>&1`), not a device.
     static func redirects(_ words: [String]) -> [String] {
         var targets: [String] = []
         var index = 0
@@ -176,15 +146,12 @@ package enum HelperFileGuard {
         return targets
     }
 
-    /// The path, as the command would see it from `here`, is there.
     static func there(_ written: String, here: String?, known: [String: String], exists: (String) -> Bool) -> Bool {
         guard !written.hasPrefix("/dev/"), let at = KoreAskList.resolve(written, known: known, here: here), at.hasPrefix("/") || here == nil else { return false }
         return exists(at)
     }
 
-    /// `git rm` (not `--cached`: the files stay) and `git clean` with `-f` (not `-n`): what goes.
     static func git(_ arguments: [String]) -> [String]? {
-        // Git's own options before the subcommand (`-C dir`, `-c key=value`).
         var rest = arguments[...]
         while let flag = rest.first, flag.hasPrefix("-") {
             rest = rest.dropFirst()
@@ -205,11 +172,8 @@ package enum HelperFileGuard {
         }
     }
 
-    /// `mv`'s and `cp`'s targets they would replace: the destination when it's a file that's
-    /// there, or each source's name inside a destination folder when that's there.
     static func overwrites(_ arguments: [String], here: String?, known: [String: String], exists: (String) -> Bool) -> [String]? {
         let (flags, paths) = KoreAskList.removalArguments(arguments)
-        // `-n` (no clobber) never replaces.
         if flags.contains(where: { $0 == "-n" || $0 == "--no-clobber" || (!$0.hasPrefix("--") && $0.contains("n")) }) { return nil }
         guard paths.count >= 2, let destination = paths.last else { return nil }
         let sources = paths.dropLast()
@@ -225,9 +189,6 @@ package enum HelperFileGuard {
         return exists(at) && sources.count == 1 ? [destination] : nil
     }
 
-    // MARK: Codex's patches
-
-    /// The files a Codex `apply_patch` deletes (`*** Delete File: <path>`); nil for none.
     package static func patchDeletes(_ patch: String) -> [String]? {
         let prefix = "*** Delete File: "
         let paths = patch.split(whereSeparator: \.isNewline).compactMap { line -> String? in
@@ -237,9 +198,6 @@ package enum HelperFileGuard {
         return paths.isEmpty ? nil : paths
     }
 
-    // MARK: The line
-
-    /// "Deletes old/, old-backup/ and old-notes.md": the card's one line (up to three named).
     package static func line(_ paths: [String]) -> String {
         let named = paths.map(shown)
         guard !named.isEmpty else { return "Deletes the files it's given" }
@@ -248,7 +206,6 @@ package enum HelperFileGuard {
         return "Deletes " + named.prefix(3).joined(separator: ", ") + " and \(named.count - 3) more"
     }
 
-    /// A path as the card shows it: as written, without quotes or a leading `./`.
     static func shown(_ path: String) -> String {
         var path = path
         if path.count >= 2, let first = path.first, (first == "'" || first == "\""), path.last == first { path = String(path.dropFirst().dropLast()) }
@@ -256,7 +213,6 @@ package enum HelperFileGuard {
         return path
     }
 
-    /// "Replaces report.csv", "Deletes old; replaces notes.md": both kinds in one line.
     package static func line(_ found: Found) -> String {
         if found.replaces.isEmpty { return line(found.deletes) }
         let replaces = named("Replaces", found.replaces)
@@ -271,11 +227,9 @@ package enum HelperFileGuard {
         return "\(verb) " + named.prefix(3).joined(separator: ", ") + " and \(named.count - 3) more"
     }
 
-    /// The hook's reason: the marker and the line.
     package static func reason(_ paths: [String]) -> String { marker + line(paths) }
     package static func reason(_ found: Found) -> String { marker + line(found) }
 
-    /// The card's line from a reason the hook gave; nil when it isn't the guard's.
     package static func line(fromReason reason: String?) -> String? {
         guard let reason, reason.hasPrefix(marker) else { return nil }
         return String(reason.dropFirst(marker.count))

@@ -6,7 +6,6 @@ import Testing
 
 @testable import KoreUI
 
-/// How many times a fake CLI was asked to sign out.
 final class SignOuts: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
@@ -15,9 +14,6 @@ final class SignOuts: @unchecked Sendable {
 }
 
 extension HostOverrideTests {
-/// A box's Claude accounts in a box chat's Account popup, and this Mac's logins moved to a box:
-/// listed and switched on the box alone, shown as on the box here, and never signed out. Fakes
-/// for the CLI and the box; a test's own accounts folder.
 @MainActor @Suite("Box logins")
 struct BoxLoginsTests {
     private func calls(_ signOuts: SignOuts, signedIn: Bool) -> AccountCalls {
@@ -63,17 +59,13 @@ struct BoxLoginsTests {
         let rows: [AccountStore.Login] = store.logins("claude")
         #expect(rows.map { $0.id } == [nil, "ajinkya", "work"] && rows.map { $0.active } == [true, false, false])
         #expect(rows[1].workspace == "OnFinance" && rows[2].signedOut && rows[2].workspace == nil)
-        // Codex keeps its one login on a box.
         #expect(store.logins("codex").isEmpty)
 
         let macActive = CLIProfiles.active("claude")
         store.switchLogin("claude", to: "ajinkya", LoginPick.byHandOnLink())
         try await settle { usageReread == 1 }
         #expect(switched == ["ajinkya"] && store.logins("claude").first { $0.active }?.id == "ajinkya")
-        // Nothing of this Mac's logins moved.
         #expect(CLIProfiles.active("claude") == macActive)
-        // Every account of the box signs in there, in its own folder; accounts are added there
-        // (never removed: that would sign one out).
         #expect(store.signInOffered("claude") && !store.loginMenu("claude", "ajinkya").isEmpty && !store.loginMenu("claude", nil).isEmpty)
         let state = AccountState()
         state.open(provider: "claude", folder: URL(fileURLWithPath: "/tmp"), store: store)
@@ -83,7 +75,6 @@ struct BoxLoginsTests {
         #expect(state.removable == nil)
         state.close()
 
-        // Never a sign-out on a box: not offered, and refused without asking the box.
         #expect(!store.signOutOffered("claude") && !store.signOutOffered("codex"))
         store.signOut("claude")
         guard case .signOutFailed(let why)? = store.flow("claude")?.step else {
@@ -94,15 +85,12 @@ struct BoxLoginsTests {
         #expect(signOuts.value == 0)
     }
 
-    /// What a box's sign-in was asked for, and the accounts the box lists.
     @MainActor private final class FakeBox {
         var accounts = [LinkAccount(id: "main", email: "me@example.com", signedIn: true)]
         var viewed = LinkAccount.main
         var asked: [String?] = []
         var switched: [String?] = []
-        /// Who the sign-in lands on.
         var lands = "new@example.com"
-        /// The sign-in's code (Codex's device code, a pasted one's page): nil for the browser.
         var code: String?
 
         func store(_ provider: String) -> AccountStore {
@@ -113,7 +101,6 @@ struct BoxLoginsTests {
                     asked.append(context.login)
                     let login = context.login
                     return SignInHandle(url: URL(string: "https://example.com"), code: code, wait: { @MainActor [self] in
-                        // The box makes the account's folder and lists it once it's signed in.
                         if let login, !accounts.contains(where: { $0.id == login }) {
                             accounts.append(LinkAccount(id: login, email: lands, signedIn: true))
                         } else if let i = accounts.firstIndex(where: { $0.id == login }), accounts[i].signedIn != true {
@@ -145,8 +132,6 @@ struct BoxLoginsTests {
         return store.flow(provider)?.step
     }
 
-    /// The owner's ask: Add account in a box chat makes an account on the box, signed in by
-    /// Claude's own sign-in there, and the chat moves to it, as Add account does here.
     @Test func addAccountOnABoxMakesAnAccountThereAndMovesTheChatToIt() async throws {
         let box = FakeBox()
         let store = box.store("claude")
@@ -162,7 +147,6 @@ struct BoxLoginsTests {
         #expect(try await outcome(store, "claude") == .switched)
         let added = try #require(box.asked.first ?? nil)
         #expect(box.asked.count == 1 && added != LinkAccount.main && LinkPolicy.plainID(added))
-        // The box moves the chat just after the sign-in's outcome.
         try await settle { box.viewed == added && store.logins("claude").first { $0.active }?.id == added }
         #expect(box.switched == [added])
         try await settle { store.logins("claude").count == 2 }
@@ -171,8 +155,6 @@ struct BoxLoginsTests {
         #expect(CLIProfiles.active("claude") == macActive)
     }
 
-    /// The same account added again stays where the chat was; another listed account's sign-in
-    /// runs in its folder and moves nothing; the chat's own runs in its folder.
     @Test func aBoxSignsInTheAccountAskedForAndASameOneMovesNothing() async throws {
         let box = FakeBox()
         box.accounts.append(LinkAccount(id: "work", signedIn: false))
@@ -196,8 +178,6 @@ struct BoxLoginsTests {
         #expect(box.asked.last == "work")
     }
 
-    /// Watches a sign-in to its outcome: whether any look at the card showed the outcome under a
-    /// signed-out row ("Signed out", "Sign in to see usage").
     private func outcomeNeverUnderASignedOutRow(_ store: AccountStore, _ provider: String, row: (AccountStore.Login) -> Bool) async throws -> (AccountStore.Step?, Bool) {
         var contradicted = false
         try await settle {
@@ -208,10 +188,6 @@ struct BoxLoginsTests {
         return (store.flow(provider)?.step, contradicted)
     }
 
-    /// The owner's bug (0.3.13): the box's listing said its account was signed out, the owner
-    /// signed in again (the browser, or the code pasted back) as the same account, and for a
-    /// second the card showed "Default · Signed out" over "✓ Still the same account.". The row
-    /// is signed in when the outcome shows, with no listing in between.
     @Test(arguments: [nil, "ABCD-1234"]) func aBoxSignInNeverShowsItsOutcomeUnderASignedOutRow(_ code: String?) async throws {
         let box = FakeBox()
         box.accounts = [LinkAccount(id: "main", email: "me@example.com", signedIn: false)]
@@ -227,8 +203,6 @@ struct BoxLoginsTests {
         #expect(store.logins("claude").first.map { $0.active && !$0.signedOut && $0.email == "me@example.com" } == true)
     }
 
-    /// On this Mac, Claude's and Codex's main login read signed out, then signed in: the
-    /// outcome never shows under its signed-out row.
     @Test(arguments: ["claude", "codex"]) func aMacSignInNeverShowsItsOutcomeUnderASignedOutRow(_ cli: String) async throws {
         try await scratch { _ in
             final class Signed: @unchecked Sendable { var value = false }
@@ -251,7 +225,6 @@ struct BoxLoginsTests {
         }
     }
 
-    /// Codex keeps one login on a box: no Add account, and its sign-in names no account.
     @Test func aBoxsCodexKeepsOneLogin() async throws {
         let box = FakeBox()
         let store = box.store("codex")
@@ -280,7 +253,6 @@ struct BoxLoginsTests {
             try? FileManager.default.removeItem(at: folder)
         }
         let signOuts = SignOuts()
-        // Its keychain item is gone on this Mac: read here, it's signed out.
         let calls = calls(signOuts, signedIn: false)
         StorylineSeams.accounts = { $0 == "claude" ? calls : nil }
         CLIProfiles.adopt("claude", "82f61c23", email: "ajinkya@onfinance.in", workspace: "OnFinance")
@@ -288,7 +260,6 @@ struct BoxLoginsTests {
         CLIProfiles.activate("claude", nil)
         let store = AccountStore()
 
-        // Kore moved it there; the box lists it signed in there (and someone this Mac doesn't have).
         CLIProfiles.markMoved("claude", email: "Ajinkya@OnFinance.in", box: "mybox")
         store.noteBox("mybox", cli: "claude", signedIn: ["Ajinkya@OnFinance.in", "stranger@example.com"])
         #expect(CLIProfiles.movedTo("claude", email: "ajinkya@onfinance.in") == "mybox")
@@ -296,21 +267,17 @@ struct BoxLoginsTests {
         let moved = try #require(store.logins("claude").first { $0.id == "82f61c23" })
         #expect(moved.onBox == "mybox" && !moved.signedOut)
         #expect(store.logins("claude").first { $0.id == "aaaa1111" }?.onBox == nil)
-        // Never read here: its usage key counts as not to be read.
         #expect(LoginUsage.Key("claude", moved, generation: 0).signedOut)
 
-        // Picking its row doesn't move this Mac's chats onto it.
         store.switchLogin("claude", to: "82f61c23", LoginPick.byHandOnLink())
         #expect(CLIProfiles.active("claude") == nil)
 
-        // Active and moved (set some other way): no sign-out, offered or run.
         CLIProfiles.activate("claude", "82f61c23")
         #expect(!store.signOutOffered("claude"))
         store.signOut("claude")
         #expect(signOuts.value == 0)
         CLIProfiles.activate("claude", nil)
 
-        // Removed here: forgotten, never signed out. Another login's Remove still signs its folder out.
         store.removeLogin("claude", "82f61c23")
         try await settle { CLIProfiles.added("claude").count == 1 }
         #expect(signOuts.value == 0)
@@ -318,12 +285,10 @@ struct BoxLoginsTests {
         try await settle { CLIProfiles.added("claude").isEmpty }
         #expect(signOuts.value == 1)
 
-        // The box no longer has it signed in: no longer said to be there.
         store.noteBox("mybox", cli: "claude", signedIn: [])
         #expect(CLIProfiles.movedTo("claude", email: "ajinkya@onfinance.in") == nil)
     }
 
-    /// A scratch accounts folder for one test (`body` gets its parent, where `login-moves.json` is).
     private func scratch(_ body: (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("moved-\(UUID())")
         let beforeRoot = CLIProfiles.root.value, beforeMains = CLIProfiles.mains.value, beforeCalls = StorylineSeams.accounts
@@ -340,9 +305,6 @@ struct BoxLoginsTests {
         try await body(folder)
     }
 
-    /// The owner signed in to the Mac's main account on the box too, by itself: each sign-in has
-    /// its own tokens, so it's on both, never "On mybox", never flagged. Main isn't read yet here
-    /// (inactive, never hovered): that doesn't make it moved either.
     @Test(arguments: ["claude", "codex"]) func theSameAccountSignedInOnTheBoxByItselfIsNeitherMovedNorFlagged(_ cli: String) async throws {
         try await scratch { _ in
             _ = CLIProfiles.note(cli, email: "me@example.com", workspace: "Example")
@@ -370,8 +332,6 @@ struct BoxLoginsTests {
         }
     }
 
-    /// A move Kore made marks the login "On mybox"; Move back's end (`noteBack`) clears it, as does
-    /// the box no longer listing it.
     @Test(arguments: ["claude", "codex"]) func aRealMoveIsMarkedUntilItsBack(_ cli: String) async throws {
         try await scratch { _ in
             _ = CLIProfiles.note(cli, email: "me@example.com", workspace: "Example")
@@ -389,8 +349,6 @@ struct BoxLoginsTests {
         }
     }
 
-    /// 0.3.4 marked any login whose email a box listed: on load, a mark no move record backs goes;
-    /// one with a commit still owed to its box (a real move) stays.
     @Test func anEmailOnlyMarkIsDroppedOnLoad() async throws {
         try await scratch { folder in
             let accounts = folder.appendingPathComponent("accounts")
@@ -404,7 +362,6 @@ struct BoxLoginsTests {
             #expect(CLIProfiles.movedTo("codex", email: "me@example.com") == nil)
             #expect(CLIProfiles.movedTo("claude", email: "moved@acme.dev") == "mybox")
             #expect(AccountStore().logins("claude").first { $0.id == nil }?.onBox == nil)
-            // Written back without the old marks: read again, the same.
             let text = try String(contentsOf: accounts.appendingPathComponent("accounts.json"), encoding: .utf8)
             #expect(!text.contains("\"moved\""))
             CLIProfiles.reload()

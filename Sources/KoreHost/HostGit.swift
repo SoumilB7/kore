@@ -9,42 +9,27 @@ import Glibc
 import Musl
 #endif
 
-/// Link 1.8's git on the box (`LinkGit.swift`): read-only, on demand. Each root's last status is
-/// kept, with what each client was sent of it, so an answer or a push carries only what changed.
-/// A root's status runs once at a time; a change it hears of (a turn's end, a command run in a
-/// terminal, a file written over the link, the repository's index or HEAD) settles
-/// `GitWire.settle`, then one status runs if a client is watching, else the next ask runs it.
-/// Nothing polls.
 @MainActor
 final class HostGit {
     private final class Root {
         let path: String
-        /// The folder's place in its work tree; "" at the top. Asked once.
         var prefix: String?
-        /// As last read; nil outside a work tree.
         var states: [String: GitWireState]?
-        /// Not read yet, or it changed since.
         var stale = true
         var running: Task<Void, Never>?
         var settle: DispatchWorkItem?
-        /// Clients watching, and what each was sent.
         var watchers: Set<ObjectIdentifier> = []
         var sent: [ObjectIdentifier: [String: GitWireState]] = [:]
         var clients: [ObjectIdentifier: LinkClient] = [:]
         var gitDir: GitDirWatch?
-        /// Diffs and bases run one after another.
         var chain: Task<Void, Never>?
 
         init(path: String) { self.path = path }
     }
 
     private var roots: [String: Root] = [:]
-    /// Status runs so far (tests, and the measure in the docs).
     private(set) var runs = 0
 
-    // MARK: Status
-
-    /// `git.status`: what `client` hasn't been sent of the root's states.
     func status(_ ask: GitStatusAsk, client: LinkClient, served: [String]) async -> GitStatusResult {
         guard let path = ServedPath.inside(ask.root, served: served, folder: true) else {
             return GitStatusResult(id: ask.id, ok: false, code: .deniedPath, message: "Only folders this box serves.")
@@ -81,7 +66,6 @@ final class HostGit {
         }
     }
 
-    /// The link went: its watches and what it was sent go with it.
     func ended(_ client: LinkClient) {
         let key = ObjectIdentifier(client)
         for root in roots.values {
@@ -91,7 +75,6 @@ final class HostGit {
         }
     }
 
-    /// Something under `path` may have changed (or in a root under it).
     func touched(_ path: String) {
         let path = LinkFiles.normalised(path)
         for root in roots.values where LinkFiles.inside(path, root.path) || LinkFiles.inside(root.path, path) {
@@ -110,7 +93,6 @@ final class HostGit {
         }
     }
 
-    /// One status, then each watcher gets what changed for it (nothing when nothing did).
     private func push(_ root: Root) async {
         guard !root.watchers.isEmpty, let states = await read(root) else { return }
         for key in root.watchers {
@@ -120,8 +102,6 @@ final class HostGit {
         }
     }
 
-    /// The root's states: kept ones while nothing changed, else one git run, shared by every ask
-    /// meanwhile (a change during it marks them stale for the next). nil outside a work tree.
     private func read(_ root: Root) async -> [String: GitWireState]? {
         while let running = root.running { _ = await running.value }
         if !root.stale { return root.states }
@@ -151,17 +131,12 @@ final class HostGit {
         return cut
     }
 
-    /// The repository's own folder, watched while a client watches the root: its index or HEAD
-    /// moving is a change no file under the root shows.
     private func watchGitDir(_ root: Root) {
         guard root.gitDir == nil else { return }
         let path = root.path
         root.gitDir = GitDirWatch(folder: path) { [weak self] in self?.touched(path) }
     }
 
-    // MARK: Diffs and bases
-
-    /// `git.diff`: the work tree's (or index's) diff under the root.
     func diff(_ ask: GitDiffAsk, served: [String]) async -> GitTextResult {
         guard let rootPath = ServedPath.inside(ask.root, served: served, folder: true) else {
             return .refused(ask.id, .deniedPath, "Only folders this box serves.")
@@ -182,7 +157,6 @@ final class HostGit {
         return GitTextResult(id: ask.id, ok: true, diff: cut, truncated: truncated ? true : nil)
     }
 
-    /// `git.lineChanges`: the file's text at HEAD, for the client to diff its own against.
     func lineChanges(_ ask: GitLineChangesAsk, served: [String]) async -> GitTextResult {
         guard let path = ServedPath.inside(ask.path, served: served) else {
             return .refused(ask.id, .deniedPath, "Only files in the folders this box serves.")
@@ -195,7 +169,6 @@ final class HostGit {
         return GitTextResult(id: ask.id, ok: true, base: base)
     }
 
-    /// Runs `work` after the root's earlier diffs and bases: one at a time per root.
     private func serial<T: Sendable>(_ path: String, _ work: @escaping @Sendable () async -> T) async -> T {
         let root = roots[path] ?? Root(path: path)
         roots[path] = root
@@ -215,7 +188,6 @@ final class HostGit {
         return (String(decoding: bytes, as: UTF8.self), true)
     }
 
-    /// Roots known (tests).
     func watching(_ path: String) -> Bool { !(roots[LinkFiles.normalised(path)]?.watchers.isEmpty ?? true) }
 }
 
@@ -233,8 +205,6 @@ extension GitWireState {
     }
 }
 
-/// A repository's own folder (`.git`, or a worktree's), watched by itself: inotify on Linux,
-/// FSEvents on a Mac box. Its lock files and objects aren't changes.
 @MainActor
 final class GitDirWatch {
     private let changed: @MainActor () -> Void
@@ -258,7 +228,6 @@ final class GitDirWatch {
         #else
         let fd = inotify_init1(Int32(O_NONBLOCK | O_CLOEXEC))
         guard fd >= 0 else { return nil }
-        // IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE, the folder alone.
         guard inotify_add_watch(fd, dir, 0x8 | 0x80 | 0x100 | 0x200) >= 0 else {
             _ = close(fd)
             return nil
@@ -301,8 +270,6 @@ final class GitDirWatch {
     }
     #endif
 
-    /// The folder git keeps the repository in, for the work tree at `folder`: `.git` found by
-    /// walking up (a worktree's `gitdir:` file followed). No git run.
     static func gitDir(_ folder: String) -> String? {
         var at = folder
         while true {

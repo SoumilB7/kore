@@ -26,7 +26,6 @@ class OutboxTest {
         assertNull(box.nextExpiry())
     }
 
-    /** An entry with its own wait (a box's message, a day) outlives the 30 s ones around it. */
     @Test fun anEntryKeepsItsOwnWait() {
         box.add("a", "A")
         box.add("m", "M", ttl = 24 * 3_600_000L)

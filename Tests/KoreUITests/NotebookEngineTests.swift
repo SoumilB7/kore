@@ -4,10 +4,6 @@ import Testing
 
 @testable import src
 
-/// The notebook engine (z-docs/design/notebook.html): nbformat round trips byte for byte against
-/// files Jupyter's own nbformat wrote, the kernel protocol on frames recorded from a real python3
-/// kernel (Tests/Fixtures/notebooks/kernel-frames.jsonl), the runner on the fake kernel, the
-/// server's lifetime on a virtual clock, and the crash sweep on real throwaway process groups.
 @Suite("Notebook engine")
 @MainActor
 struct NotebookEngineTests {
@@ -15,8 +11,6 @@ struct NotebookEngineTests {
         .appendingPathComponent("Fixtures/notebooks")
 
     func fixture(_ name: String) throws -> Data { try Data(contentsOf: Self.fixtures.appendingPathComponent(name)) }
-
-    // MARK: nbformat
 
     @Test(arguments: ["worked.ipynb", "v44.ipynb", "worked-edited.ipynb"])
     func aNotebookJupyterWroteComesBackByteForByte(name: String) throws {
@@ -96,8 +90,6 @@ struct NotebookEngineTests {
         #expect(NotebookJSON.splitLines("") == [])
     }
 
-    // MARK: The kernel protocol, on recorded frames
-
     struct Recorded {
         var request = ""
         var frames: [KernelProtocol.Frame] = []
@@ -116,7 +108,6 @@ struct NotebookEngineTests {
 
     func events(_ r: Recorded) -> [KernelEvent] { r.frames.flatMap { KernelProtocol.events($0, for: r.request) } }
 
-    /// The recorded frames through a runner's one cell, as JupyterKernel delivers them.
     func applied(_ r: Recorded) -> [NotebookOutput] {
         let runner = NotebookRunner(notebook: Notebook(cells: [.new(.code, source: "x")]))
         let id = runner.cells[0].id
@@ -214,8 +205,6 @@ struct NotebookEngineTests {
         #expect(NotebookRunner.applyControl("plain\n") == "plain\n")
     }
 
-    // MARK: The runner, on the fake kernel
-
     func settle(_ runner: NotebookRunner, until done: () -> Bool = { false }) async {
         for _ in 0..<2000 {
             if done() || !runner.isRunning { return }
@@ -301,8 +290,6 @@ struct NotebookEngineTests {
         #expect(r.isDirty && r.cells.count == 10)
     }
 
-    // MARK: Lifetimes, on a virtual clock
-
     final class VirtualClock: @unchecked Sendable {
         private let lock = NSLock()
         private var sleepers: [CheckedContinuation<Void, Error>] = []
@@ -329,7 +316,6 @@ struct NotebookEngineTests {
         life.closed()
         await turns()
         #expect(life.stopping && clock.waiting == 1 && stops == 0)
-        // Reopened within the grace: no stop.
         life.opened()
         clock.advance()
         await turns()
@@ -341,9 +327,6 @@ struct NotebookEngineTests {
         #expect(stops == 1 && !life.stopping && life.open == 0)
     }
 
-    // MARK: The crash sweep, on real process groups
-
-    /// A process-group leader (`perl` in a group of its own) with a `sleep` child in its group.
     func group() throws -> (leader: pid_t, child: pid_t) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
@@ -367,12 +350,10 @@ struct NotebookEngineTests {
     @Test func theSweepEndsAKilledServersKernelChildrenAndNothingElse() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-sweep-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
-        // A kernel killed with its server: its child lives on in the kernel's group.
         let orphaned = try group()
         let kernelStart = try #require(JupyterServer.startTime(orphaned.leader))
         kill(orphaned.leader, SIGKILL)
         for _ in 0..<100 where alive(orphaned.leader) { usleep(10_000) }
-        // A process whose pid the record names, but which started later (pid reused).
         let stranger = try group()
         defer { killpg(stranger.leader, SIGKILL) }
         try record(home, kernels: [(orphaned.leader, kernelStart), (stranger.leader, 1)])
@@ -390,8 +371,6 @@ struct NotebookEngineTests {
         #expect(!FileManager.default.fileExists(atPath: home.path))
     }
 
-    // MARK: Missing Jupyter
-
     @Test func theInstallCardNamesACommandThatWorksForThatPython() {
         #expect(JupyterLocator.installCommand(python: "/usr/bin/python3", externallyManaged: false) == "/usr/bin/python3 -m pip install --user jupyter_server ipykernel")
         #expect(JupyterLocator.installCommand(python: "/opt/homebrew/bin/python3", externallyManaged: true).hasPrefix("/opt/homebrew/bin/python3 -m venv ~/.venvs/kore && "))
@@ -399,15 +378,12 @@ struct NotebookEngineTests {
         #expect(JupyterLocator.envLabel("/a/proj/.venv/bin/python") == "proj" && JupyterLocator.envLabel("/h/miniconda3/envs/ml/bin/python") == "ml")
     }
 
-    // MARK: One live probe (KORE_LIVE_JUPYTER=1): the real python3 kernel, no model
-
     @Test(.enabled(if: ProcessInfo.processInfo.environment["KORE_LIVE_JUPYTER"] == "1"))
     func liveProbeAgainstTheRealPythonKernel() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("kore-nb-live-\(UUID().uuidString)")
         let folder = home.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        // The folder trusted (a restricted one's notebook runs nothing, below).
         let trust = FolderTrust.shared
         FolderTrust.shared = FolderTrust(file: home.appendingPathComponent("trust.json"), undecided: .trusted)
         defer { FolderTrust.shared = trust }
@@ -428,7 +404,6 @@ struct NotebookEngineTests {
         #expect(try await kernel.variables().contains { $0.name == "tqdm" } == false)
         let server = try #require(await engine.runningKernels().first)
         #expect(server.notebookPath == folder.path + "/probe.ipynb")
-        // L5: no token in the server's arguments or left in its config; its root is links only.
         let jupyter = home.appendingPathComponent("jupyter")
         let record = try JSONSerialization.jsonObject(with: Data(contentsOf: jupyter.appendingPathComponent("server.json"))) as? [String: Any]
         let args = JupyterServer.arguments(try #require((record?["pid"] as? NSNumber)?.int32Value))
@@ -436,7 +411,6 @@ struct NotebookEngineTests {
         #expect(!String(decoding: try Data(contentsOf: jupyter.appendingPathComponent("config/jupyter_server_config.json")), as: UTF8.self).contains("IdentityProvider"))
         let links = try FileManager.default.contentsOfDirectory(atPath: jupyter.appendingPathComponent("root").path)
         #expect(links.count == 1 && (try? FileManager.default.destinationOfSymbolicLink(atPath: jupyter.appendingPathComponent("root/\(links[0])").path)) == folder.path)
-        // A restricted folder's notebook starts no kernel (L15).
         let restricted = home.appendingPathComponent("repo")
         try FileManager.default.createDirectory(at: restricted, withIntermediateDirectories: true)
         FolderTrust.shared = FolderTrust(file: home.appendingPathComponent("trust2.json"), undecided: .restricted)

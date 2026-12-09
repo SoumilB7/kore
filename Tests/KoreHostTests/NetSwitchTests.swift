@@ -9,12 +9,9 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// KoreNet off by default and switchable: off holds no port, no watcher, never asks Tailscale;
-/// SSH keeps working; an owner Mac can switch it off (and on only over SSH); paused devices.
 @Suite("korenet switch", .serialized)
 @MainActor
 struct NetSwitchTests {
-    /// A daemon whose tailnet factory counts its calls.
     final class Made {
         var count = 0
         let tailnet = FakeTailnet(status: FakeTailnet.status(.running, ips: ["127.0.0.1"]))
@@ -41,7 +38,6 @@ struct NetSwitchTests {
         #expect(!HostConfig.load(rig.paths.config).netOn)
         let lines = HostStatus.net(paths: rig.paths, on: false, tailnet: { made.count += 1; return made.tailnet }, portHolder: { nil })
         #expect(lines.first == "net      off (kore-host net on)" && !lines.contains { $0.hasPrefix("tailnet") } && made.count == 0)
-        // The SSH route's socket stays for `attach --proto 2`.
         #expect(FileManager.default.fileExists(atPath: rig.paths.netSocket.path))
     }
 
@@ -53,7 +49,6 @@ struct NetSwitchTests {
         try rig.host.setNet(false)
         await rig.host.net?.settled()
         #expect(!net.listening && !net.watching && net.tailnet == nil && net.bound.isEmpty)
-        // The bus reader lets go once its task ends.
         let end = ContinuousClock.now + .seconds(5)
         while made.tailnet.buses.withLock({ $0 }) > 0, ContinuousClock.now < end { await Task.yield() }
         #expect(made.tailnet.buses.withLock { $0 } == 0)
@@ -77,7 +72,6 @@ struct NetSwitchTests {
         try viaPhone.send(NetSwitchWire.Set(id: "p", on: false))
         try await viaPhone.until { viaPhone.types.contains(NetSwitchWire.result) }
         #expect(viaPhone.decoded(NetSwitchWire.Result.self).first?.ok == false)
-        // Another Mac over SSH (the same Mac's tailnet link would replace its SSH one).
         let overSSH = try rig.dial(desk, route: .ssh)
         try await overSSH.until { overSSH.types.contains("snapshot") || overSSH.closed != nil }
         let tailnet = try rig.dial(mac)
@@ -86,11 +80,9 @@ struct NetSwitchTests {
         try await tailnet.until { tailnet.closed != nil }
         #expect(tailnet.decoded(NetSwitchWire.Result.self).first == .init(id: "off", ok: true, on: false))
         #expect(!rig.rig.host.config.netOn && rig.net.tailnet == nil && !rig.net.watching)
-        // Off: tailnet links went, the SSH link stayed.
         try await viaPhone.until { viaPhone.closed != nil }
         overSSH.pump()
         #expect(overSSH.up)
-        // On again: over SSH only.
         try overSSH.send(NetSwitchWire.Set(id: "on", on: true))
         try await overSSH.until { overSSH.types.contains(NetSwitchWire.result) }
         #expect(overSSH.decoded(NetSwitchWire.Result.self).first == .init(id: "on", ok: true, on: true))

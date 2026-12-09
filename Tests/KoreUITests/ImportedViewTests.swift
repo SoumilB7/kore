@@ -22,7 +22,6 @@ struct ImportedViewTests {
         #expect(notices == [
             "Carried as prompt and reply only from here", "Carried shortened from here: steps one line each", "Carried in full from here",
         ])
-        // Every turn in full: no line at all.
         #expect(!ImportedEvents.events([turn("a", .full), turn("b", .full)]).contains { if case .notice = $0 { true } else { false } })
     }
 }

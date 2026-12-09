@@ -1,6 +1,5 @@
 import KoreUI
 
-/// Earlier write-ups remain complete when a finished turn folds its commands away.
 final class FoldedWriteups: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     static let first = "Earlier findings\n\n" + String(repeating: "A detail that must remain readable.\n", count: 8)

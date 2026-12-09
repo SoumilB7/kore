@@ -7,15 +7,12 @@ import Testing
 
 @testable import KoreUI
 
-/// A box chat's Account popup is Kore's own over a box's `AccountStore`: one login per CLI, the
-/// box's sign-ins only, nothing of this Mac's logins touched.
 @MainActor
 struct BoxAccountTests {
     @Test func theBoxsWordsReadAsKoresIdentity() {
         let identity = AccountIdentity(email: "me@example.com", plan: "Claude Max", method: "Claude.ai", changeable: true, methodID: "claudeai")
         let said = LinkMessage.Result(id: "1", ok: true, message: "Signed in as me@example.com.", signedIn: true, account: LinkIdentity(identity))
         #expect(BoxAccountStores.reading(BoxAccountStores.status(said)) == .signedIn(identity))
-        // A box before 1.7: the email from its words.
         let older = LinkMessage.Result(id: "2", ok: true, message: "Signed in as me@example.com.", signedIn: true)
         guard case .signedIn(let read) = BoxAccountStores.reading(BoxAccountStores.status(older)) else {
             Issue.record("not signed in")

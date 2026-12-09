@@ -63,7 +63,6 @@ struct RunningTrackTests {
         let from = try #require(first.fromValue as? NSNumber)
         let to = try #require(first.toValue as? NSNumber)
         near(from.doubleValue - to.doubleValue, geometry(1).perimeter)
-        // An unchanged SwiftUI update neither restarts nor accumulates native animations.
         host.configure(indexes: [0], background: false, still: false)
         #expect(host.dash.animationKeys() == [RunningTrackHost.motionKey])
         let unchanged = try #require(host.dash.animation(forKey: RunningTrackHost.motionKey))
@@ -88,7 +87,6 @@ struct RunningTrackTests {
         host.configure(indexes: [0], background: false, still: true)
         host.configure(indexes: [0, 1, 3], background: false, still: true)
         #expect(host.marks.map(\.opacity) == [1, 0, 0])
-        // A finite SwiftUI width transition supplies intermediate bounds; steady motion does not.
         host.setFrameSize(CGSize(width: RunningTrack.width(3) - Size.agentTrackStep / 2, height: geometry(3).size.height))
         host.layoutSubtreeIfNeeded()
         #expect(host.marks.map(\.opacity) == [1, 1, 0.5])
@@ -111,7 +109,6 @@ struct RunningTrackTests {
         host.layoutSubtreeIfNeeded()
         host.setWindowVisible(true)
         clock.time += 0.2
-        // `still` is the common native input for hidden tabs and Reduce Motion.
         host.configure(indexes: [0, 1], background: false, still: true)
         let held = host.phase.fraction
         #expect(held > 0)
@@ -121,7 +118,6 @@ struct RunningTrackTests {
         near(host.phase.fraction, held)
         #expect(host.dash.animationKeys() == [RunningTrackHost.motionKey])
         clock.time += 0.2
-        // The real observer reads a never-ordered window as occluded.
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
         #expect(!host.windowVisible)
         #expect(host.dash.animationKeys() == nil)

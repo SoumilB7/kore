@@ -5,25 +5,17 @@ import java.util.zip.DataFormatException
 import java.util.zip.Deflater
 import java.util.zip.Inflater
 
-/**
- * Frame compression on the link (0.3.14, as `LinkZip.swift`): a body over [THRESHOLD] goes raw
- * DEFLATE, marked by one leading byte ([MARKER]) JSON never starts with. Negotiated: a node's
- * welcome lists [CAP]; the phone then says it reads them ([capsMessage]) and deflates its own.
- * A deflated body is read back to at most [MAX] bytes.
- */
 object LinkZip {
     const val CAP = "deflate"
     const val CAPS_TYPE = "link.caps"
     const val MARKER: Byte = 0x1F
     const val THRESHOLD = 2048
-    /** The most a deflated body may stand for: a whole link message ([NetFrame.MAX_MESSAGE]). */
     const val MAX = 16 shl 20
 
     val capsMessage: ByteArray get() = """{"caps":["deflate"],"t":"link.caps"}""".toByteArray(Charsets.UTF_8)
 
     class Unreadable(message: String) : Exception(message)
 
-    /** [payload] as it goes: deflated and marked when it's over [THRESHOLD] and comes out smaller. */
     fun pack(payload: ByteArray): ByteArray {
         if (payload.size <= THRESHOLD) return payload
         val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
@@ -42,7 +34,6 @@ object LinkZip {
 
     fun isPacked(frame: ByteArray): Boolean = frame.isNotEmpty() && frame[0] == MARKER
 
-    /** A body as it was sent: a deflated one inflated (at most [max] bytes), any other as it is. */
     fun unpack(frame: ByteArray, max: Int = MAX): ByteArray {
         if (!isPacked(frame)) return frame
         val inflater = Inflater(true)

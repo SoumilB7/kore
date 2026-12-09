@@ -2,13 +2,7 @@ import AppKit
 import Foundation
 import KoreUI
 
-// A notebook's LaTeX, typeset as VS Code shows it (the owner via Kore-main, 2026-12-03): every
-// formula of the table shows typeset in `text/latex` outputs and in Markdown, an unknown command
-// as written with its reason, and a notebook with 50 formulas scrolls with no worse frames than
-// the same notebook with none.
-
 enum NotebookMathFixture {
-    /// What notebooks ask for: fractions, roots, limits, matrices, aligned, cases, accents, colour.
     static let formulas: [String] = [
         #"\frac{a+b}{2}"#,
         #"\sqrt[3]{x^2+1}"#,
@@ -42,11 +36,9 @@ enum NotebookMathFixture {
     }
 
     static let tablePath = "math/table.ipynb"
-    /// The Markdown cell: a formula in a line, one as a block, money and code left alone.
     static let prose = #"The model is $y = X\beta + \varepsilon$, fit by least squares:"# + "\n\n"
         + #"$$\hat{\beta} = (X^\top X)^{-1} X^\top y$$"# + "\n\nIt cost $5 to run; `price = $x$` stays code."
 
-    /// The table: the Markdown cell, then one output per formula, then the unknown one.
     static var table: String {
         var cells = [markdown("prose", prose)]
         for (n, tex) in formulas.enumerated() { cells.append(code("f\(n)", n + 1, outputs: [output(latex: tex, plain: "<Math>")])) }
@@ -57,7 +49,6 @@ enum NotebookMathFixture {
     static let withPath = "math/with.ipynb"
     static let withoutPath = "math/without.ipynb"
 
-    /// 200 cells, a heading every tenth; 50 of them a formula (`math`), else the same plain text.
     static func long(math: Bool) -> String {
         var cells: [String] = []
         var formula = 0
@@ -65,7 +56,6 @@ enum NotebookMathFixture {
             if i % 10 == 0 {
                 cells.append(markdown("c\(i)", "## Section \(i / 10)\n" + (math ? #"Where $\sigma_\#(i)$ is the spread and $\mu$ the mean."# : "Where the spread and the mean are as above.")))
             } else if i % 4 == 1, formula < 45 {
-                // Each a little different, as a notebook's are (none is already kept).
                 let tex = formulas[formula % formulas.count] + #" + c_{\#(formula)}"#
                 cells.append(code("c\(i)", i, outputs: [output(latex: math ? tex : nil, plain: tex)]))
                 formula += 1
@@ -77,8 +67,6 @@ enum NotebookMathFixture {
     }
 }
 
-/// Every formula of the table typeset in its output, the Markdown cell's two typeset and its
-/// money and code left as text; the unknown command as written, saying it couldn't be.
 final class NotebookMathTable: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [(NotebookMathFixture.tablePath, NotebookMathFixture.table)] }
@@ -109,11 +97,6 @@ final class NotebookMathTable: FilesStoryline {
     }
 }
 
-/// The same 200-cell notebook with 45 formula outputs and 20 Markdown cells with math, and
-/// without: opened and scrolled top to bottom and back, twice each. With math, no more dropped
-/// frames than without (longer than 1.5 × the screen's usual frame, so a 30 Hz or 120 Hz screen
-/// reads the same; two of slack for a busy Mac), p95 within 2 ms, and the single worst frame
-/// within one 60 Hz frame (it moves by that between runs of the same notebook).
 final class NotebookMathNav: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] {
@@ -122,7 +105,6 @@ final class NotebookMathNav: FilesStoryline {
 
     final class Seen: @unchecked Sendable { var runs: [String: [DevNavProbe.Frames]] = [:] }
 
-    /// Frames longer than 1.5 × the median one.
     static func dropped(_ frames: DevNavProbe.Frames) -> Int {
         let sorted = frames.ms.sorted()
         guard !sorted.isEmpty else { return 0 }

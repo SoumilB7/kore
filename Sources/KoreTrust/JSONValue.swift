@@ -1,7 +1,5 @@
 import Foundation
 
-/// Any JSON value, kept as it came: the app capability's raw grants and resume cursors, which the
-/// layers below read without knowing their shape. Numbers stay apart from booleans.
 package enum JSONValue: Codable, Hashable, Sendable {
     case null
     case bool(Bool)

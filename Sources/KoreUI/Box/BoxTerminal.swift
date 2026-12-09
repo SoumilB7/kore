@@ -6,9 +6,6 @@ import LinkProtocol
 import Observation
 import SwiftTerm
 
-/// A box window's terminal tab: its shell runs on the box (`BoxPty`), in the box folder. The
-/// view is SwiftTerm's own, as for a shell on this Mac; keys go to the box as they're typed and
-/// its output is drawn as it comes, nothing held back on this side.
 @MainActor @Observable
 final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
     let id = UUID()
@@ -19,28 +16,21 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
     @ObservationIgnored let pty: BoxPty
     @ObservationIgnored private var history: String?
     @ObservationIgnored private var draft: String?
-    /// The box's shell's line editor is up, as its output last said (bracketed paste on).
     @ObservationIgnored private var editorUp = false
-    /// It has said so at least once: a shell that never does is taken as ready once it's quiet.
     @ObservationIgnored private var editorSays = false
     @ObservationIgnored private var lastOutput: ContinuousClock.Instant?
     @ObservationIgnored private var typeAhead: TerminalTypeAhead?
     @ObservationIgnored private var started = false
     @ObservationIgnored private var closed = false
-    /// The shell set its own title: the box's name for it doesn't replace it.
     @ObservationIgnored private var titled = false
 
-    /// Each box's shell name as last opened, so a new tab is named before its shell answers.
     private static var names: [String: String] = [:]
 
-    /// `left`: a shell the box kept after Kore quit (`pty.list`), attached to as it starts.
     init(connection: HostConnection, cwd: String, draft: String? = nil, history: String? = nil, left: PtyListed.Entry? = nil) {
-        // The view starts at the terminal's own size (no frame yet); laid out, it says its real one.
         let start = TerminalOptions(scrollback: 5_000)
         pty = left.map { BoxPty(connection: connection, left: $0, cols: start.cols, rows: start.rows) }
             ?? BoxPty(connection: connection, cwd: cwd, cols: start.cols, rows: start.rows)
         self.history = history
-        // Typed into the fresh prompt, never run: one line only (a newline would run it).
         self.draft = draft.flatMap { $0.contains(where: \.isNewline) ? nil : $0 }
         title = Self.names[connection.alias] ?? "shell"
         view = KoreBoxTerminalView(frame: .zero, font: TerminalShell.font, options: start)
@@ -73,7 +63,6 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
 
     var terminalView: TerminalView { view }
 
-    /// A job in the shell's foreground on the box, as it last said: a close or quit asks first.
     var hasWork: Bool { !ended && pty.busy }
 
     func start() {
@@ -81,7 +70,6 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
         started = true
         if let history { view.feed(text: history) }
         history = nil
-        // Its size came already, as the view was laid out (`sizeChanged`).
         pty.open()
         UILog.event("terminal-start", ["id": id.uuidString, "box": "true"])
     }
@@ -95,7 +83,6 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
         typeAhead?.cancel()
     }
 
-    /// Kore is quitting: the shell runs on on the box, for the next Kore to attach to (T18).
     func leave() {
         guard !closed else { return }
         closed = true
@@ -105,15 +92,12 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
         typeAhead?.cancel()
     }
 
-    /// Typed text reaches the editor, not the tty's echo: it said it's up, or (a shell that never
-    /// says) its output has been quiet a moment.
     private var ready: Bool {
         if editorSays { return editorUp }
         guard let lastOutput else { return false }
         return ContinuousClock.now - lastOutput > .milliseconds(500)
     }
 
-    /// Bracketed paste on (`ESC[?2004h`) as a line editor starts, off as a command runs.
     private static let editorOn = Array("\u{1B}[?2004h".utf8), editorOff = Array("\u{1B}[?2004l".utf8)
 
     private func noteEditor(_ bytes: Data) {
@@ -138,15 +122,11 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
         if reset { view.resetToInitialState() }
         bytes.withUnsafeBytes { raw in view.feed(byteArray: ArraySlice(raw.bindMemory(to: UInt8.self))) }
         noteEditor(bytes)
-        // A prepared command goes in unrun, as a paste, once the shell's editor is up: typed while
-        // it started, the tty echoed it raw above the prompt and the shell showed it again.
         if let draft {
             self.draft = nil
             typeAhead?.paste(draft)
         }
     }
-
-    // MARK: TerminalViewDelegate
 
     func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) { pty.resize(cols: newCols, rows: newRows) }
 
@@ -160,7 +140,6 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
-    /// Tests: where typed and pasted bytes go in place of the box's pty.
     @ObservationIgnored var typed: ((Data) -> Void)?
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
@@ -171,7 +150,6 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
         if let typed { typed(bytes) } else { pty.input(bytes) }
     }
 
-    /// Bytes from the box's shell, as its pty gives them (tests).
     func received(_ bytes: Data) { show(bytes, reset: false) }
 
     func scrolled(source: TerminalView, position: Double) {}
@@ -180,7 +158,6 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
 
     func clipboardCopy(source: TerminalView, content: Data) { TerminalClipboard.write(content) }
 
-    /// A program on the box never reads this Mac's clipboard (an OSC 52 query): refused.
     func clipboardRead(source: TerminalView) -> Data? { nil }
 
     func kittyClipboardCapabilities(source: TerminalView) -> KittyClipboardCapabilities { [] }
@@ -199,22 +176,16 @@ final class BoxTerminalShell: NSObject, TerminalSession, TerminalViewDelegate {
 }
 
 extension BoxBinding {
-    /// A terminal tab's shell on the box: in the box folder, or the box path a folder here
-    /// stands in for.
     func terminal(_ folder: URL?, draft: String?, history: String?) -> any TerminalSession {
         BoxTerminalShell(connection: connection, cwd: folder.map(boxPath) ?? self.folder, draft: draft, history: history)
     }
 
-    /// The shells this Mac left in this folder on the box (Kore quit, or started again): each a
-    /// terminal attached to it again (T18).
     func leftShells() async -> [any TerminalSession] {
         let folder = folder
         return await connection.leftShells().filter { $0.cwd == folder || $0.cwd.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/") }
             .map { BoxTerminalShell(connection: connection, cwd: $0.cwd, left: $0) }
     }
 
-    /// The box path a stand-in under `folderURL` names (`standIn`'s inverse); the box folder for
-    /// anything else.
     func boxPath(_ standIn: URL) -> String {
         let base = folderURL.standardizedFileURL.path
         let path = standIn.standardizedFileURL.path

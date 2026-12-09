@@ -4,9 +4,6 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// A phone's folder browser on a box (an act grant): subfolders of the home only, a new folder
-/// made there, and Open here adding it as a window; a phone never through a hidden name or out of
-/// the home, while a Mac's grant adds any folder as before.
 @Suite("kore-host phone folders", .serialized)
 @MainActor
 struct PhoneFoldersTests {
@@ -20,17 +17,14 @@ struct PhoneFoldersTests {
         #expect(check(.fsList, "/home/u/Code/app/") == .allow)
         #expect(check(.fsMkdir, "/home/u/Code/new") == .allow)
         #expect(check(.folderAdd, "/home/u/Code/new") == .allow)
-        // Out of the home, `..` included, or a prefix that only looks like it.
         for path in ["/etc", "/home", "/home/u/../v", "/home/uu/x", "/"] {
             #expect(check(.fsList, path) == .deny(.deniedPath, "Only folders in your home on the box."), "\(path)")
             #expect(check(.folderAdd, path) == .deny(.deniedPath, "Only folders in your home on the box."), "\(path)")
         }
-        // Hidden on the way, asked for, or made.
         #expect(check(.fsList, "/home/u/.ssh") == .deny(.deniedPath, LinkPolicy.hiddenRefused))
         #expect(check(.fsList, nil, hidden: true) == .deny(.deniedPath, LinkPolicy.hiddenRefused))
         #expect(check(.fsMkdir, "/home/u/Code/.hide") == .deny(.deniedPath, LinkPolicy.hiddenRefused))
         #expect(check(.folderAdd, "/home/u/.config/app") == .deny(.deniedPath, LinkPolicy.hiddenRefused))
-        // Not a path, the home itself made, a name too long, or any other file command.
         #expect(check(.fsMkdir, "relative") == .deny(.invalid, "An absolute path."))
         #expect(check(.folderAdd, nil) == .deny(.invalid, "An absolute path."))
         #expect(check(.fsMkdir, "/home/u") == .deny(.invalid, "Name the new folder."))
@@ -85,7 +79,6 @@ struct PhoneFoldersTests {
         #expect(made["o"]?.code == .deniedPath)
         #expect(!FileManager.default.fileExists(atPath: home + "/Code/.fresh"))
         #expect(journal.lines.contains { $0.hasPrefix("audit mkdir") && $0.contains("path=\(home)/Code/fresh") && $0.contains("ok=1") })
-        // Open here: the folder is served, its window comes back by id, audited with who and how.
         client.socket.send(.cmd(id: "a", .control(.folderAdd, ControlArgs(path: home + "/Code/fresh"))))
         try await until { client.got.contains { if case .result(let r) = $0 { r.id == "a" } else { false } } }
         let added = client.got.compactMap { if case .result(let r) = $0, r.id == "a" { r } else { nil } }.first
@@ -108,14 +101,12 @@ struct PhoneFoldersTests {
         func add(_ path: String, _ control: GrantControl, phone: Bool) -> LinkMessage.Result? {
             rig.host.apply(.control(.folderAdd, ControlArgs(path: path)), id: "x", control: control, phone: phone) { _ in }
         }
-        // A phone: inside the home only, never hidden, never through a link out of it.
         #expect(add(home + "/app", .act, phone: true)?.windowId == HostDaemon.windowID(home + "/app"))
         #expect(add(home + "/.config", .act, phone: true)?.code == .deniedPath)
         #expect(add(home + "/out", .act, phone: true)?.code == .deniedPath)
         #expect(add(rig.root.path + "/srv", .act, phone: true)?.code == .deniedPath)
         #expect(add("~/app", .act, phone: true)?.code == .invalid)
         #expect(!rig.host.config.folders.contains(rig.root.path + "/srv"))
-        // A Mac's grant (act or full) adds a folder anywhere, as before; a watch grant none.
         #expect(add(rig.root.path + "/srv", .watch, phone: false)?.code == .deniedControl)
         #expect(add(rig.root.path + "/srv", .act, phone: false)?.windowId == HostDaemon.windowID(rig.root.path + "/srv"))
         #expect(add(home + "/.config", .full, phone: false)?.ok == true)

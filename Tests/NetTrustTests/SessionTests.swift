@@ -8,8 +8,6 @@ import Testing
 import Darwin
 #endif
 
-/// A Mac (client) and a box (server) over an in-memory socketpair, each with its own device book
-/// in a scratch folder and a hand-turned clock.
 final class Pairing {
     let folder: URL
     let macKey = SoftwareIdentity()
@@ -45,7 +43,6 @@ final class Pairing {
         return NetSession(fd: fd, role: .client(setup), clock: clock.function)
     }
 
-    /// Both ends of a fresh pair, the server's challenge sent.
     func connect(sawNodeKey: String = "nodekey:mac", sawUser: Int64? = 7, ownNodeKey: String = "nodekey:mac", service: String = "link",
                  resume: NetControl.Resume? = nil) throws -> (client: NetSession, server: NetSession) {
         let (a, b) = try Sockets.pair()
@@ -56,8 +53,6 @@ final class Pairing {
         return (c, s)
     }
 
-    /// Pumps both until two rounds pass with nothing received or waiting (or `rounds` run out);
-    /// what each received.
     @discardableResult
     static func run(_ c: NetSession, _ s: NetSession, rounds: Int = 400) -> (client: [NetMessage], server: [NetMessage]) {
         var got: ([NetMessage], [NetMessage]) = ([], [])
@@ -93,7 +88,6 @@ struct SessionTests {
         #expect(!atBox.resumed && s.deadline == nil && c.deadline == nil)
     }
 
-    /// An ended session's number may be another socket's by then: nothing reaches it through this one.
     @Test func anEndedSessionHasNoDescriptor() throws {
         let p = try Pairing()
         let (c, s) = try p.connect()
@@ -118,8 +112,6 @@ struct SessionTests {
         #expect(throws: NetSessionError.controlStream) { try c.send(Data(), queue: .interactive, stream: 0) }
     }
 
-    /// Over a real socket: a 1 MiB stream message is under way when a command is queued; the
-    /// command arrives first.
     @Test func interactiveOvertakesOverTheSocket() throws {
         let p = try Pairing()
         let (c, s) = try p.connect()
@@ -133,9 +125,7 @@ struct SessionTests {
 
     @Test func aMITMNodeKeyFailsTheProof() throws {
         let p = try Pairing()
-        // The box's WhoIs of the caller sees another node than the Mac's own Status.
         let (c, s) = try p.connect(sawNodeKey: "nodekey:mitm")
-        // A proof that fails says no more than an unknown device does.
         #expect(s.state == .closed(NetControl.Reason.unknown))
         #expect(c.state == .closed("bye unknown"))
     }
@@ -164,7 +154,6 @@ struct SessionTests {
         let (_, s) = try p.connect(sawNodeKey: "nodekey:mac2", ownNodeKey: "nodekey:mac2")
         #expect(s.state.peer != nil)
         #expect(try p.boxBook.record(p.mac.id)?.nodeKeys == ["nodekey:mac", "nodekey:mac2"])
-        // From another Tailscale user, the same proof keeps nothing and opens nothing.
         let q = try Pairing()
         let (_, t) = try q.connect(sawNodeKey: "nodekey:mac2", sawUser: 8, ownNodeKey: "nodekey:mac2")
         #expect(t.state == .closed(NetControl.Reason.proof))
@@ -177,17 +166,13 @@ struct SessionTests {
         let cursors: [String: JSONValue] = ["chat.events": .object(["log": .string("c-1"), "s": .int(42)])]
         let (c, s) = try p.connect(resume: .init(ticket: first, cursors: cursors))
         #expect(s.state.peer!.resumed && s.cursors == cursors)
-        // The service's own messages come after, untouched.
         try c.send(Data("cmd".utf8), queue: .interactive, stream: 1)
         #expect(Pairing.run(c, s).server.map(\.stream) == [1])
         let third = try p.connect(resume: .init(ticket: first, cursors: cursors))
         #expect(!third.server.state.peer!.resumed && third.server.cursors == cursors)
-        // No cursors, no message.
         #expect(try p.connect().server.cursors == nil)
     }
 
-    /// The hello is the one pre-auth frame: with a ticket it stays far under 4 KiB, whatever the
-    /// client's cursors.
     @Test func helloStaysSmall() throws {
         let hello = NetControl.hello(.init(
             service: "link", device: UUID(), nonce: Data(count: 32), sig: Data(count: 72), credit: NetSession.initialCredit,
@@ -197,7 +182,6 @@ struct SessionTests {
     }
 }
 
-/// What a server takes before the hello is verified: one control frame ≤ 4 KiB within 10 s.
 @Suite("pre-auth limits")
 struct PreAuthTests {
     func server() throws -> (Pairing, NetSession, Int32) {
@@ -209,12 +193,8 @@ struct PreAuthTests {
         return (p, s, raw)
     }
 
-    /// KoreNet carries Kore's traffic only (owner, 0.3.10b): a hello replayed from another
-    /// connection (its proof over that one's challenge) and one signed by a key that isn't the
-    /// device's are refused; before the proof the server says nothing but its challenge.
     @Test func aReplayedOrWronglySignedHelloIsRefusedAndNothingComesBeforeTheProof() throws {
         let p = try Pairing()
-        /// A server's challenge, read off its raw end.
         func challenged() throws -> (NetSession, Int32, [UInt8]) {
             let (raw, b) = try Sockets.pair()
             let s = p.server(fd: b)
@@ -222,7 +202,6 @@ struct PreAuthTests {
             _ = s.pump()
             return (s, raw, try Sockets.read(raw, max: 65536))
         }
-        /// The hello a client (this Mac's, or one signing with `signer`) answers `challenge` with.
         func hello(to challenge: [UInt8], signer: SoftwareIdentity? = nil) throws -> [UInt8] {
             let (x, y) = try Sockets.pair()
             defer { Sockets.closeFD(y) }
@@ -241,22 +220,18 @@ struct PreAuthTests {
         }
         func said(_ raw: Int32) -> String { String(decoding: (try? Sockets.read(raw, max: 65536)) ?? [], as: UTF8.self) }
 
-        // The first connection's hello, answered as it should be: proven.
         let (first, raw1, challenge1) = try challenged()
         defer { Sockets.closeFD(raw1) }
         let answer = try hello(to: challenge1)
         try Sockets.writeAll(raw1, Data(answer))
         for _ in 0..<5 { _ = first.pump() }
         #expect(first.state.peer != nil, "\(first.state)")
-        // Replayed on a second connection: its challenge differs, the proof fails, no welcome; a
-        // bad proof says `bye unknown`, as an unknown device does (nothing told before proof).
         let (second, raw2, _) = try challenged()
         defer { Sockets.closeFD(raw2) }
         try Sockets.writeAll(raw2, Data(answer))
         for _ in 0..<5 { _ = second.pump() }
         #expect(second.state == .closed(NetControl.Reason.unknown), "\(second.state)")
         #expect(!said(raw2).contains("welcome"))
-        // The device's id with another key's signature: refused the same way.
         let (third, raw3, challenge3) = try challenged()
         defer { Sockets.closeFD(raw3) }
         try Sockets.writeAll(raw3, Data(try hello(to: challenge3, signer: SoftwareIdentity())))
@@ -265,7 +240,6 @@ struct PreAuthTests {
         #expect(!said(raw3).contains("welcome"))
     }
 
-    /// What came off the server's raw end until it closed: each frame's control `t` (or its size).
     private func heard(_ raw: Int32) -> [String] {
         var bytes: [UInt8] = []
         for _ in 0..<50 {
@@ -284,8 +258,6 @@ struct PreAuthTests {
         return said
     }
 
-    /// A client that isn't Kore (raw bytes, HTTP, a TLS hello, a frame past the 4 KiB a hello may
-    /// be, or silence past the window) hears the challenge and then the close: no `bye`, no reason.
     @Test func aStrangerHearsTheChallengeAndNothingMore() throws {
         var tls = Data([0x16, 3, 1, 0, 47, 1, 0, 0, 43, 3, 3]) + Data(count: 32)
         tls += Data([0, 0, 2, 0x13, 0x01, 1, 0, 0, 0])
@@ -331,20 +303,15 @@ struct PreAuthTests {
         #expect(s.state == .closed(NetControl.Reason.timeout))
     }
 
-    /// The owner's phone on mobile data was refused for time three times in five minutes
-    /// (mybox, 2026-12-06): a hello that came within the window is answered however late the
-    /// server reads it, and a slow path has 10 s, not 2.
     @Test func aHelloThatCameInTimeIsAnsweredWhenReadLate() throws {
         let p = try Pairing()
         let (a, b) = try Sockets.pair()
         let s = p.server(fd: b)
         let c = p.client(fd: a)
         s.start()
-        // A slow way: the hello comes at 9 s.
         p.clock.advance(9)
         for _ in 0..<4 { _ = c.pump() }
         #expect(c.state == .handshaking)
-        // The server gets to it after its deadline (its thread was busy).
         p.clock.advance(5)
         _ = s.pump()
         #expect(s.state.peer?.record.id == p.mac.id)
@@ -378,8 +345,6 @@ struct PreAuthTests {
         #expect(limiter.admit("100.64.0.9"))
     }
 
-    /// What it gives back is bounded a minute per source (Edge Cases NG-1): a probe always, a
-    /// known node's timeout once, a proven link thirty times.
     @Test func whatItGivesBackIsBounded() {
         let clock = FakeClock()
         let limiter = PreAuthLimiter(clock: clock.function)
@@ -445,7 +410,6 @@ struct PathsListenerTests {
         defer { listener.close() }
         #expect(listener.sockets.count == 1)
         let port = try #require(Sockets.localPort(listener.sockets[0].fd))
-        // It holds the address given, not the wildcard.
         var storage = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         _ = withUnsafeMutablePointer(to: &storage) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(listener.sockets[0].fd, $0, &length) } }
@@ -472,7 +436,6 @@ struct PathsListenerTests {
         #expect(admitted == 3)
     }
 
-    /// A TCP session gets TCP_NODELAY and TCP_NOTSENT_LOWAT 16 KiB.
     @Test func tcpSessionsAreTuned() throws {
         let listener = try Sockets.listenTCP("127.0.0.1", port: 0)
         defer { Sockets.closeFD(listener) }

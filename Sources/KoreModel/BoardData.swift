@@ -1,20 +1,11 @@
 import Foundation
 
-// A board's layout as data (dynamic-tab.html, direction A: strict tiling): pure values, Codable,
-// no views. Sections tile the tab and each section's chats tile its body, both as split trees
-// whose sizes are shares of their parent, so the same tree fits any window. Every edit is a pure
-// function of the board, so undo is a stack of boards. Solving it to frames is KoreUI's
-// (BoardLayout.swift).
-
-/// Which way a split lays its children: side by side, or one under the next.
 package enum SplitAxis: String, Codable, Sendable {
     case row, column
 
     package var other: SplitAxis { self == .row ? .column : .row }
 }
 
-/// A child's part of its split: a fraction of what the pinned children leave, or a fixed length
-/// (a chip's 30, which it keeps at any window size).
 package enum Share: Codable, Equatable, Sendable {
     case fraction(CGFloat)
     case pinned(CGFloat)
@@ -27,7 +18,6 @@ package enum Share: Codable, Equatable, Sendable {
     package var isPinned: Bool { fraction == nil }
 }
 
-/// A split tree: a leaf, or two or more children along an axis, each with its share.
 package indirect enum Split<Leaf: Codable & Equatable & Sendable>: Codable, Equatable, Sendable {
     case leaf(Leaf)
     case split(SplitAxis, [Child])
@@ -43,20 +33,16 @@ package indirect enum Split<Leaf: Codable & Equatable & Sendable>: Codable, Equa
     }
 }
 
-/// One chat's place in a section. Which chat is the board model's to say: a tile with none is a
-/// slot, showing the attach picker.
 package struct BoardTile: Codable, Equatable, Identifiable, Sendable {
     package let id: UUID
 
     package init(id: UUID = UUID()) { self.id = id }
 }
 
-/// A section's colour: the shades of Kore's one blue, or a neutral grey.
 package enum Swatch: String, Codable, CaseIterable, Sendable {
     case b200, b300, b400, b600, neutral
 }
 
-/// A named region of the board; its body is its tiles' split tree, nil while it has none.
 package struct BoardSection: Codable, Equatable, Identifiable, Sendable {
     package let id: UUID
     package var name: String
@@ -73,7 +59,6 @@ package struct BoardSection: Codable, Equatable, Identifiable, Sendable {
     package var tiles: [BoardTile] { body?.leaves ?? [] }
 }
 
-/// A board: its name and its sections' tree.
 package struct Board: Codable, Equatable, Identifiable, Sendable {
     package let id: UUID
     package var name: String
@@ -85,8 +70,6 @@ package struct Board: Codable, Equatable, Identifiable, Sendable {
         self.root = root ?? .leaf(BoardSection(name: "Section 1"))
     }
 }
-
-// MARK: - Trees
 
 extension Split {
     package var leaves: [Leaf] {
@@ -102,7 +85,6 @@ extension Split {
         return children[first].node.node(at: Array(path.dropFirst()))
     }
 
-    /// The path to the first leaf that matches.
     package func path(where match: (Leaf) -> Bool) -> [Int]? {
         switch self {
         case .leaf(let leaf): return match(leaf) ? [] : nil
@@ -128,7 +110,6 @@ extension Split {
         return .split(axis, children)
     }
 
-    /// No split inside runs top to bottom: the node can be a chip's height (a row of chips).
     package var isFlat: Bool {
         switch self {
         case .leaf: true
@@ -136,8 +117,6 @@ extension Split {
         }
     }
 
-    /// The node at `path` taken out. Its share goes to the neighbour before it (after, for the
-    /// first), and a split left with one child is that child. Nil when the root itself goes.
     package func removing(at path: [Int], spread: Bool = false) -> Split? {
         guard let first = path.first else { return nil }
         guard case .split(let axis, var children) = self, children.indices.contains(first) else { return self }
@@ -151,7 +130,6 @@ extension Split {
         let removed = children.remove(at: first)
         let neighbour = max(first - 1, 0)
         if spread, let f = removed.share.fraction {
-            // Its room to every sibling that shares by fraction, in proportion.
             let rest = children.compactMap(\.share.fraction).reduce(0, +)
             if rest > 0 {
                 for index in children.indices {
@@ -165,9 +143,6 @@ extension Split {
         return Split.split(axis, children).normalized()
     }
 
-    /// `new` beside the node at `path` along `axis`, before or after it. In a split of that axis
-    /// already, it's a sibling taking half the old one's share; else the old one becomes a split
-    /// of the two, halves each.
     package func inserting(_ new: Split, beside path: [Int], axis: SplitAxis, after: Bool) -> Split {
         if let index = path.last, case .split(let parentAxis, var children)? = node(at: Array(path.dropLast())), parentAxis == axis {
             let share: Share
@@ -184,7 +159,6 @@ extension Split {
         guard let old = node(at: path) else { return self }
         let pair = after ? [Child(.fraction(0.5), old), Child(.fraction(0.5), new)] : [Child(.fraction(0.5), new), Child(.fraction(0.5), old)]
         var result = replacing(at: path, with: .split(axis, pair))
-        // A pinned chip split down isn't a chip any more.
         if axis == .column, let index = path.last, case .split(let parentAxis, var children)? = result.node(at: Array(path.dropLast())),
             children[index].share.isPinned
         {
@@ -199,8 +173,6 @@ extension Split {
         return fractions.isEmpty ? 1 : fractions.reduce(0, +) / CGFloat(fractions.count)
     }
 
-    /// Splits within a split of the same axis join it, fractions sum to 1, a pin stays only on a
-    /// flat child of a column, and a split of one child is that child.
     package func normalized() -> Split {
         guard case .split(let axis, let children) = self else { return self }
         var flat: [Child] = []
@@ -231,12 +203,7 @@ extension Split {
     }
 }
 
-// MARK: - Undo
-
-/// A board with its layout steps: each edit pushes the board it replaced, ⌘Z goes back one,
-/// ⌘⇧Z forward again. Up to `undoDepth` steps, saved with the board.
 package struct BoardHistory: Codable, Equatable, Sendable {
-    /// The layout steps ⌘Z goes back through.
     package static let undoDepth = 100
 
     package private(set) var board: Board
@@ -245,7 +212,6 @@ package struct BoardHistory: Codable, Equatable, Sendable {
 
     package init(_ board: Board) { self.board = board }
 
-    /// One step: nothing when the edit changed nothing.
     @discardableResult
     package mutating func apply(_ edit: (inout Board) -> Void) -> Bool {
         var next = board

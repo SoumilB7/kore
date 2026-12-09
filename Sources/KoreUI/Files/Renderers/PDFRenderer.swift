@@ -4,8 +4,6 @@ import Observation
 import PDFKit
 import SwiftUI
 
-/// A PDF in PDFKit's view (VS Code's vscode-pdf, natively): continuous pages fitted to the
-/// width, zoom with ⌘= ⌘- ⌘0 and the toolbar, find with ⌘F, and a thumbnails strip.
 struct PDFFileView: View {
     let file: FileInfo
     let context: RendererContext
@@ -41,7 +39,6 @@ struct PDFFileView: View {
         .onDisappear { model.value?.leave() }
     }
 
-    /// "24 pages · 1.8 MB" (look §2).
     private func facts(_ model: PDFModel) {
         context.setFacts([
             model.pageCount == 1 ? "1 page" : "\(model.pageCount) pages", FileEditorView.size(Int(model.size)),
@@ -49,7 +46,6 @@ struct PDFFileView: View {
     }
 }
 
-/// Where a PDF was left, so its tab comes back to the same page, the same place on it, and zoom.
 @MainActor private var places: [URL: (page: Int, point: CGPoint?, scale: CGFloat?, thumbnails: Bool)] = [:]
 
 @MainActor @Observable
@@ -69,13 +65,11 @@ final class PDFModel {
         self.url = url
         view.displayMode = .singlePageContinuous
         view.displaysPageBreaks = true
-        // The pages carry their own white; no shadow under them.
         view.pageShadowsEnabled = false
         view.pageBreakMargins = NSEdgeInsets(
             top: Size.PDF.pageGap, left: Size.PDF.pageGap, bottom: Size.PDF.pageGap, right: Size.PDF.pageGap)
         view.backgroundColor = NSColor(Theme.background)
         view.autoScales = true
-        // Its links are `SafeOpen`'s, not PDFKit's (which hands any URL to the system).
         view.delegate = view.links
         Self.skipAnalysis(view)
         find.model = self
@@ -90,9 +84,6 @@ final class PDFModel {
         ]
     }
 
-    /// PDFView runs Vision's document recogniser on every page it shows (form detection and
-    /// OCR for scans): seconds of CPU and tens of MB for a text PDF that needs neither. Its
-    /// switches aren't public, so they're set only where the view still has them.
     private static func skipAnalysis(_ view: PDFView) {
         for key in ["documentAnalysisEnabled", "formDetectionEnabled"] {
             let setter = NSSelectorFromString("set" + key.prefix(1).uppercased() + key.dropFirst() + ":")
@@ -100,11 +91,8 @@ final class PDFModel {
         }
     }
 
-    /// Reads the file off the main thread (PDFKit then draws pages lazily); on a reload it
-    /// keeps the page.
     func load() async {
         let url = url
-        // Past the cap it isn't opened (`FileCap.document`).
         let loaded = await Task.detached(priority: .userInitiated) {
             UncheckedDocument((FileBytes.size(url) ?? 0) <= Int64(FileCap.document) ? PDFDocument(url: url) : nil)
         }.value
@@ -113,7 +101,6 @@ final class PDFModel {
             return
         }
         let place = places[url]
-        // A reload stays where the view is; a tab shown again goes back to where it was left.
         let (page, point) = self.document == nil ? (place?.page ?? 0, place?.point) : (self.page, destination)
         failed = false
         self.document = document
@@ -134,13 +121,11 @@ final class PDFModel {
         find.search()
     }
 
-    /// Leaving the screen: stop any find, remember the place.
     func leave() {
         find.cancel()
         places[url] = (page, destination, view.autoScales ? nil : view.scaleFactor, thumbnails)
     }
 
-    /// The point at the top of the view on the current page.
     private var destination: CGPoint? {
         view.currentDestination.flatMap { $0.page === view.currentPage ? $0.point : nil }
     }
@@ -150,7 +135,6 @@ final class PDFModel {
         scale = view.scaleFactor
     }
 
-    /// The file's size, for the status row.
     var size: Int64 { Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
 
     func go(toPage index: Int) {
@@ -158,7 +142,6 @@ final class PDFModel {
         view.go(to: page)
     }
 
-    /// A page's thumbnail, drawn by PDFKit at the strip's size.
     func thumbnail(_ index: Int) -> NSImage? {
         document?.page(at: index)?.thumbnail(of: Size.PDF.thumbnail, for: .cropBox)
     }
@@ -171,14 +154,9 @@ final class PDFModel {
     deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 }
 
-/// Goes to a place on a page once it's laid out in the window: before, PDFKit can only show
-/// the page from its top.
 final class PlacedPDFView: PDFView {
     private var pending: PDFDestination?
-    /// Its delegate (a view of its own can't be: PDFView answers its delegate's calls itself,
-    /// and would call itself again), held here as the delegate isn't.
     let links = PDFLinks()
-    /// A link clicked on a page (a URL link: one to a place in the file PDFKit goes to itself).
     var follow: ((URL) -> Void)? {
         get { links.follow }
         set { links.follow = newValue }
@@ -197,14 +175,12 @@ final class PlacedPDFView: PDFView {
     }
 }
 
-/// A PDF view's links: `follow`'s, never PDFKit's default (the system's open, any URL).
 final class PDFLinks: NSObject, @preconcurrency PDFViewDelegate {
     var follow: ((URL) -> Void)?
 
     @MainActor func pdfViewWillClick(onLink sender: PDFView, with url: URL) { follow?(url) }
 }
 
-/// PDFDocument isn't Sendable; it's made on a background thread and handed over once.
 private struct UncheckedDocument: @unchecked Sendable {
     let document: PDFDocument?
     init(_ document: PDFDocument?) { self.document = document }
@@ -215,8 +191,6 @@ private struct UncheckedSelection: @unchecked Sendable {
     init(_ selection: PDFSelection?) { self.selection = selection }
 }
 
-/// Find in the PDF: PDFKit's own background search, each match highlighted, the current one
-/// selected and scrolled to.
 @MainActor @Observable
 final class PDFFind {
     var isOpen = false
@@ -292,7 +266,6 @@ final class PDFFind {
         selection.color = NSColor(Theme.Editor.findMatch)
         matches.append(selection)
         if current == nil {
-            // The first match at or after the page in view.
             let here = model?.page ?? 0
             if let page = selection.pages.first, let index = model?.document?.index(for: page), index >= here {
                 select(matches.count - 1)
@@ -321,8 +294,6 @@ final class PDFFind {
         view.go(to: matches[index])
     }
 }
-
-// MARK: - Views
 
 private struct PDFPane: View {
     let model: PDFModel
@@ -371,8 +342,6 @@ private struct PDFViewHost: NSViewRepresentable {
     func updateNSView(_ nsView: PDFView, context: Context) {}
 }
 
-/// The thumbnails strip: each page drawn small as it scrolls into view, the current one
-/// outlined in accent (look §2).
 private struct PDFThumbnails: View {
     let model: PDFModel
 
@@ -428,7 +397,6 @@ private struct PDFThumbnail: View {
     }
 }
 
-/// − · 100% · + · fit width · thumbnails · page field / count (look §2).
 private struct PDFToolbar: View {
     let model: PDFModel
     @StateObject private var pageText = Local("")
@@ -480,7 +448,6 @@ private struct PDFToolbar: View {
 }
 
 
-/// The editor's find bar shape, without replace (PDFKit finds plain text).
 private struct PDFFindBar: View {
     let find: PDFFind
     @FocusState private var focused: Bool
@@ -552,23 +519,18 @@ enum PDFRenderer: FileRenderer {
     }
 }
 
-// MARK: - Storylines
-
 extension StoryID.Editor {
-    /// A PDF's toolbar, thumbnails and find bar.
     package enum PDF {
         package static let zoom = StoryID(.editor, "pdf.zoom")
         package static let thumbnails = StoryID(.editor, "pdf.thumbnails")
         package static let page = StoryID(.editor, "pdf.page")
         package static let find = StoryID(.editor, "pdf.find")
         package static let matchCase = StoryID(.editor, "pdf.case")
-        /// A page's thumbnail (0-based).
         package static func thumbnail(_ index: Int) -> StoryID { StoryID(.editor, "pdf.thumb", key: String(index)) }
     }
 }
 
 extension Workspace {
-    /// The active PDF's view: its page (0-based), scale, and the find matches it highlights.
     package var storyPDF: (page: Int, scale: CGFloat, matches: Int)? {
         guard let view = storyView(PlacedPDFView.self), let document = view.document, let current = view.currentPage else { return nil }
         return (document.index(for: current), view.scaleFactor, view.highlightedSelections?.count ?? 0)

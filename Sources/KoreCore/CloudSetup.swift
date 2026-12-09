@@ -1,10 +1,6 @@
 import Foundation
 
-/// The AWS profiles a Bedrock form offers: their names and regions from the AWS config and
-/// credentials files (`AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE`, else `~/.aws`). Nothing
-/// else in them is kept: no key, no token.
 package struct AWSProfiles: Equatable, Sendable {
-    /// In the files' order, `default` where it falls.
     package var names: [String] = []
     package var regions: [String: String] = [:]
 
@@ -23,8 +19,6 @@ package struct AWSProfiles: Equatable, Sendable {
         return parse(config: text(config), credentials: text(credentials))
     }
 
-    /// `[default]` and `[profile name]` in the config file, `[name]` in the credentials file;
-    /// `region =` under each.
     package static func parse(config: String, credentials: String) -> AWSProfiles {
         var profiles = AWSProfiles()
         for (text, isConfig) in [(config, true), (credentials, false)] {
@@ -55,13 +49,11 @@ package struct AWSProfiles: Equatable, Sendable {
     }
 }
 
-/// A Vertex key file's `project_id` (the file itself is the secret, and stays where it is).
 package func vertexProject(keyFile: URL) -> String? {
     guard let data = try? Data(contentsOf: keyFile), data.count < 1_000_000, let json = try? JSONValue.parse(data) else { return nil }
     return json["project_id"]?.string.flatMap { $0.isEmpty ? nil : $0 }
 }
 
-/// gcloud's active project, from its default configuration.
 package func gcloudProject(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
     let root = environment["CLOUDSDK_CONFIG"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
         ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/gcloud")
@@ -79,8 +71,6 @@ package func gcloudProject(environment: [String: String] = ProcessInfo.processIn
     return nil
 }
 
-/// A settings command (Claude's `awsAuthRefresh`) run as the CLI runs it: in the user's login
-/// shell, in a folder. Cancelling ends it.
 package final class ShellRun: @unchecked Sendable {
     private let process = Process()
     private let lock = NSLock()
@@ -110,7 +100,6 @@ package final class ShellRun: @unchecked Sendable {
         let text = String(decoding: data, as: UTF8.self)
         lock.withLock {
             err += text
-            // Only the end is ever shown.
             if err.count > 8_000 { err = String(err.suffix(4_000)) }
         }
     }
@@ -125,7 +114,6 @@ package final class ShellRun: @unchecked Sendable {
         waiter?.resume(returning: status)
     }
 
-    /// Waits for it to end; throws its last line on stderr when it failed.
     package func wait() async throws {
         let status: Int32 = await withCheckedContinuation { continuation in
             let done: Int32? = lock.withLock {
@@ -145,19 +133,14 @@ package final class ShellRun: @unchecked Sendable {
     }
 }
 
-/// Claude's interactive `/login`, handed to Terminal: a `.command` file that runs the CLI in the
-/// chat's folder and removes itself. Terminal opens it through Launch Services, with no
-/// AppleScript and so no automation prompt.
+// Terminal opens a .command file via Launch Services: no AppleScript, no automation prompt.
 package enum TerminalLogin {
-    /// The file's text. `claude` is the CLI's full path; `arguments` follow it.
     package static func script(claude: String, arguments: [String], folder: URL) -> String {
         let words = ([claude] + arguments).map(quoted).joined(separator: " ")
-        // The active login's folder (`CLIProfiles`), so the sign-in lands in it.
         let env = CLIProfiles.overrides("claude").map { "export \($0.key)=\(quoted($0.value))\n" }.joined()
         return "#!/bin/zsh -l\nrm -f -- \"$0\"\ncd -- \(quoted(folder.path)) 2>/dev/null\n\(env)exec \(words)\n"
     }
 
-    /// Writes it, executable, in a folder of Kore's own; its location.
     package static func write(claude: String, arguments: [String], folder: URL) throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kore-login", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -169,12 +152,8 @@ package enum TerminalLogin {
         return file
     }
 
-    /// Single-quoted for the shell.
     static func quoted(_ word: String) -> String { "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// A hand-off's end: its login file names an account other than the one it named at the
-    /// start (an added login's starts with none). Looked at once a second and read only when
-    /// written, so the end is seen whichever login's folder it signs in. `stop` ends the wait.
     package final class Landing: Sendable {
         private let file: URL
         private let start: String?

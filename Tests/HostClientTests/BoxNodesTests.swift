@@ -3,7 +3,6 @@ import HostClient
 import Tailnet
 import Testing
 
-/// The box node picker and the reconnect card's words (`connection-cases.md`).
 struct BoxNodesTests {
     static func peer(_ name: String, _ key: String, _ ip: String, online: Bool = true, user: Int64 = 7, tags: [String] = []) -> TailnetStatus.Peer {
         let tagList = tags.map { "\"\($0)\"" }.joined(separator: ",")
@@ -29,7 +28,6 @@ struct BoxNodesTests {
             Self.peer("otherbox-kore", "k5", "100.1.1.3"),
         ])
         #expect(BoxNodes.candidates(keys: ["k1"], names: ["mybox"], status: s).map(\.key) == ["k9"])
-        // Held by another known device: never this box's.
         #expect(BoxNodes.candidates(keys: ["k1"], names: ["mybox"], status: s, others: ["k9"]).isEmpty)
     }
 

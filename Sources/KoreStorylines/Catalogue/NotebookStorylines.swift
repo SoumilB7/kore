@@ -3,11 +3,6 @@ import Foundation
 import KoreUI
 import src
 
-// The editable notebook (z-docs/design/notebook.html) on the engine's fake kernel: run a cell,
-// Run All, interrupt, restart and a dead kernel, input(), errors and rich outputs, edit and save,
-// VS Code's keys, the kernel picker and Install Jupyter. Every control is found by its name.
-
-/// A notebook in a file tab, its kernels from a fake engine scripted by each subclass.
 class NotebookStoryline: FilesStoryline {
     override class var isFamily: Bool { self == NotebookStoryline.self }
     override class var tags: Set<Tag> { [.files] }
@@ -15,16 +10,11 @@ class NotebookStoryline: FilesStoryline {
 
     override class var files: [(path: String, text: String)] { [(path, notebookText(cells))] }
 
-    /// The notebook's cells, each with a fixed id (so its controls have fixed names).
     class var cells: [(id: String, kind: String, source: String)] { NotebookFixture.cells }
-    /// The engine: kernels and what each scripted cell sends.
     @MainActor class func engine() -> FakeNotebookEngine { NotebookFixture.engine() }
 
-    /// Runs on Jupyter itself (the Mac's python3), only with `KORE_REAL_JUPYTER=1`.
     class var real: Bool { false }
 
-    /// The story's folder is trusted, so its notebook runs (`FolderTrust`; a storyline's folder
-    /// is otherwise restricted).
     class var trusted: Bool { true }
 
     override func steps() -> [any Step] {
@@ -65,8 +55,6 @@ class NotebookStoryline: FilesStoryline {
         return String(decoding: nb.data(), as: UTF8.self)
     }
 
-    // MARK: Checks
-
     @MainActor static func notebook(_ story: StoryContext) -> StoryNotebook? { story.app.workspace?.storyNotebook }
 
     @MainActor static func cell(_ story: StoryContext, _ id: String) -> StoryNotebook.Cell? {
@@ -84,7 +72,6 @@ class NotebookStoryline: FilesStoryline {
     static func cellButton(_ id: String) -> Locator { .id(StoryID.Notebook.run(id)) }
 }
 
-/// The fixture notebook: the design's sales forecast, its cells scripted on the fake kernel.
 @MainActor enum NotebookFixture {
     nonisolated static let cells: [(id: String, kind: String, source: String)] = [
         ("intro", "markdown", "# Sales forecast\nWeekly revenue for 2026, a seasonal baseline, and next quarter's forecast."),
@@ -114,7 +101,6 @@ class NotebookStoryline: FilesStoryline {
         "\u{1B}[0;31mKeyError\u{1B}[0m: Timestamp('2027-01-03 00:00:00')",
     ]
 
-    /// A small line plot on white, as matplotlib draws one.
     static let plot: Data = {
         let size = NSSize(width: 560, height: 220)
         let image = NSImage(size: size, flipped: false) { rect in
@@ -171,14 +157,9 @@ class NotebookStoryline: FilesStoryline {
 }
 
 private extension String {
-    /// A fixture cell's source by its id.
     var code: String { NotebookFixture.cells.first { $0.id == self }?.source ?? self }
 }
 
-// MARK: - Run a cell
-
-/// The run button runs one cell: the kernel starts, the cell shows `[1]`, ✓ and its streams,
-/// stderr in its band.
 final class NotebookRunCell: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -195,11 +176,6 @@ final class NotebookRunCell: NotebookStoryline {
     }
 }
 
-// MARK: - Run All, outputs, errors
-
-/// Run All: every code cell runs in order until the error, which stops the rest (Jupyter's
-/// stop_on_error); the table, the plot, Markdown and LaTeX show; the long output is cut, then
-/// scrolls inside; the traceback keeps its colours.
 final class NotebookRunAllOutputs: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -220,7 +196,6 @@ final class NotebookRunAllOutputs: NotebookStoryline {
             WaitForElement(.id(StoryID.Notebook.output("formula", 1))),
             Snapshot("notebook-plot-math"),
             Snapshot("notebook-outputs"),
-            // The long one: run it alone, cut at 30 lines, then Scroll inside.
             Do("bring the long one into view") { $0.app.workspace?.storyNotebookShow("long") },
             Press(Self.cellButton("long")),
             Self.ran("long"),
@@ -233,10 +208,6 @@ final class NotebookRunAllOutputs: NotebookStoryline {
     }
 }
 
-// MARK: - Interrupt and input()
-
-/// input() shows its field; Run All queues the rest behind it (clocks, "Queued"); Interrupt ends
-/// the waiting cell with ✗ and KeyboardInterrupt and drops the queue back to unrun.
 final class NotebookInterrupt: NotebookStoryline {
     override class var cells: [(id: String, kind: String, source: String)] {
         [("ask", "code", "horizon = int(input(\"Weeks to forecast: \"))"), ("a", "code", "a = 1"), ("b", "code", "b = 2")]
@@ -264,7 +235,6 @@ final class NotebookInterrupt: NotebookStoryline {
     }
 }
 
-/// input(): the field takes the answer on Return, and it stays in the output as plain text.
 final class NotebookInputField: NotebookStoryline {
     override class var cells: [(id: String, kind: String, source: String)] { NotebookInterrupt.cells }
     @MainActor override class func engine() -> FakeNotebookEngine {
@@ -290,10 +260,6 @@ final class NotebookInputField: NotebookStoryline {
     }
 }
 
-// MARK: - Restart and a dead kernel
-
-/// Restart starts the count again; a kernel that dies says so in the notice bar, the picker turns
-/// red, and the notice's Restart brings it back.
 final class NotebookRestart: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -307,7 +273,6 @@ final class NotebookRestart: NotebookStoryline {
             Press(Self.cellButton("total")),
             Until("[1] after it", timeout: .seconds(5)) { Self.cell($0, "total")?.count == 1 && Self.cell($0, "total")?.run == "ok" },
             Do("the kernel dies") { _ in
-                // The engine's kernel for this tab.
                 if let engine = Workspace.storyNotebookEngine as? FakeNotebookEngine { engine.open.last?.die() }
             },
             WaitForElement(.id(StoryID.Notebook.notice)),
@@ -319,10 +284,6 @@ final class NotebookRestart: NotebookStoryline {
     }
 }
 
-// MARK: - Edit and save
-
-/// A click in a cell's source opens its editor; typed text goes in, the tab gets its dot; Esc
-/// leaves the editor; ⌘S writes the .ipynb and the dot goes.
 final class NotebookEditSave: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -343,7 +304,6 @@ final class NotebookEditSave: NotebookStoryline {
                 guard let data = try? Data(contentsOf: url), let nb = try? Notebook(data: data) else { return false }
                 return nb.cells.first { $0.id == "total" }?.source == "best = 1\nweekly.revenue.sum()"
             },
-            // Source shows the same notebook, and back.
             Press(.id(StoryID.Editor.rendererToggle)),
             Expect("Source shows the file") { $0.app.workspace?.storyActiveFileRaw == true },
             Press(.id(StoryID.Editor.rendererToggle)),
@@ -352,10 +312,6 @@ final class NotebookEditSave: NotebookStoryline {
     }
 }
 
-// MARK: - Keys
-
-/// VS Code's notebook keys (design §6), in-process: command mode's letters act on cells and
-/// never type; ⇧↩ runs and moves on; ↩ edits, Esc leaves; ⌘F finds.
 final class NotebookCellKeys: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -411,10 +367,6 @@ final class NotebookCellKeys: NotebookStoryline {
     }
 }
 
-// MARK: - The kernel picker
-
-/// The picker lists Jupyter's kernels; picking another starts it and the notebook names it.
-/// Variables and Outline open along the bottom and down the right.
 final class NotebookPickKernel: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -440,8 +392,6 @@ final class NotebookPickKernel: NotebookStoryline {
     }
 }
 
-/// Without Jupyter the picker holds one line and Install Jupyter; Kore's card names the command
-/// and installs only after Install; then the picker lists the kernel.
 final class NotebookInstallJupyter: NotebookStoryline {
     @MainActor override class func engine() -> FakeNotebookEngine {
         let engine = NotebookFixture.engine()
@@ -467,18 +417,12 @@ final class NotebookInstallJupyter: NotebookStoryline {
     }
 }
 
-// MARK: - Navigation numbers
-
-/// The 500-cell notebook (`NotebookNavFixture`) on the editable view: open and scroll as the
-/// read-only view was measured, then 40 keys typed into a cell halfway down, and a run of the
-/// cell after it that prints 40 lines.
 final class NotebookNavEdit: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [(NotebookNavFixture.path, NotebookNavFixture.text)] }
 
     override func steps() -> [any Step] {
         let engine = FakeNotebookEngine { kernel in
-            // 40 lines, one every 10 ms, each joining the stream as a kernel's would.
             kernel.pace = .milliseconds(10)
             kernel.fallback = { _ in (1...40).map { .output(.stream(name: "stdout", text: "line \($0)\n")) } }
         }
@@ -497,7 +441,6 @@ private struct MeasureNotebookEdit: Step {
         guard let workspace = story.app.workspace else { throw StoryFailure.modelMissing("the workspace") }
         var lines = try await NotebookNavFixture.openAndScroll(story)
         let f = NotebookNavFixture.f
-        // Typing: a cell halfway down takes 40 keys.
         workspace.storyNotebookEdit("c252")
         try await story.until("the cell's editor has the keys") { workspace.storyNotebookEditorHasKeys() }
         try await story.idle()
@@ -510,7 +453,6 @@ private struct MeasureNotebookEdit: Step {
             || workspace.storyNotebook?.cells.first(where: { $0.id == "c252" })?.source.contains(keys) == true
         else { throw StoryFailure.other("the keys didn't reach the cell") }
         lines.append("typing \(keys.count) keys: \(f(perKey)) ms a key (driver included), frames \(typing.frames), over 33 ms \(typing.over33), p95 \(f(typing.p95)) ms, worst \(f(typing.worst)) ms")
-        // A run: the next cell prints 40 lines.
         let run = try await DevNavProbe.recording(workspace) {
             workspace.storyNotebookRun("c253")
             try await story.until("the run to end") { workspace.storyNotebook?.cells.first { $0.id == "c253" }?.run == "ok" }
@@ -521,10 +463,6 @@ private struct MeasureNotebookEdit: Step {
     }
 }
 
-// MARK: - Narrow window
-
-/// A 460 pt window (design §5a): the bar keeps its order without labels, the picker says only
-/// "python3", and Outline floats over the cells.
 final class NotebookNarrow: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -542,11 +480,6 @@ final class NotebookNarrow: NotebookStoryline {
 }
 
 
-// MARK: - A restricted folder
-
-/// A restricted folder's notebook (the owner, 2026-12-03, as VS Code): it opens and edits, but
-/// Run gives one line, "This folder is restricted · Trust to run", and starts nothing; Trust
-/// (the window's trust card) runs what was asked.
 final class NotebookRestricted: NotebookStoryline {
     override class var trusted: Bool { false }
 
@@ -573,10 +506,6 @@ final class NotebookRestricted: NotebookStoryline {
     }
 }
 
-// MARK: - Rich outputs, long lines
-
-/// SVG, non-table HTML and tqdm's widget bar draw (design §2c, §2d, §2g); a long source line
-/// stays inside the column, clipped at rest and scrolling inside the editor.
 final class NotebookRichOutputs: NotebookStoryline {
     static let long = "x = " + String(repeating: "\"a long string literal that goes on\" + ", count: 12) + "\"end\""
 
@@ -592,7 +521,6 @@ final class NotebookRichOutputs: NotebookStoryline {
             kernel.script["display(HTML(report))"] = [.output(.display(NotebookFixture.bundle([
                 "text/html": "<h3>Report</h3><p>Best model: <b>ETS(A,A,A)</b>, MAPE <i>4.2%</i></p><ul><li>13 weeks</li><li>3 folds</li></ul>",
                 "text/plain": "<IPython.core.display.HTML object>"]), metadata: [:], displayID: nil))]
-            // Its script grows it: off, it stays a line high.
             kernel.script["display(HTML(chart))"] = [.output(.display(NotebookFixture.bundle([
                 "text/html": "<div id=c style=\"height:20px\">chart</div><script>document.getElementById('c').style.height = '300px'</script>",
                 "text/plain": "<IPython.core.display.HTML object>"]), metadata: [:], displayID: nil))]
@@ -620,9 +548,7 @@ final class NotebookRichOutputs: NotebookStoryline {
             Self.ran("long"),
             WaitForElement(.id(StoryID.Notebook.output("svg", 0))),
             WaitForElement(.id(StoryID.Notebook.output("html", 0))),
-            // WebKit's drawing isn't in a window snapshot: its measured height says it laid out.
             Until("the HTML laid out to its height", timeout: .seconds(10)) { _ in (StoryElement(StoryID.Notebook.output("html", 0))?.frame?.height ?? 0) > 90 },
-            // Scripts off (file audit N2): the chart's script hasn't run, and says so with its button.
             WaitForElement(.id(StoryID.Notebook.runScripts("chart#0"))),
             Expect("no Run scripts where there are none", found: { _ in "\(StoryElement(StoryID.Notebook.runScripts("html#0"))?.frame as Any)" }) { _ in
                 StoryElement(StoryID.Notebook.runScripts("html#0")) == nil
@@ -650,10 +576,6 @@ final class NotebookRichOutputs: NotebookStoryline {
     }
 }
 
-// MARK: - The output toolbar, the grid, the traceback's link
-
-/// The output toolbar (design §2i): Copy Output, Open in a Tab and Clear Output, on a cell's
-/// outputs.
 final class NotebookOutputToolbar: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -676,7 +598,6 @@ final class NotebookOutputToolbar: NotebookStoryline {
     }
 }
 
-/// "Open in the grid" (design §4g): a DataFrame from Variables opens in Kore's CSV grid.
 final class NotebookOpenInGrid: NotebookStoryline {
     override func steps() -> [any Step] {
         super.steps() + [
@@ -693,7 +614,6 @@ final class NotebookOpenInGrid: NotebookStoryline {
     }
 }
 
-/// "Cell In[2], line 2" in a traceback goes to that cell, caret on that line (design §2e).
 final class NotebookTracebackLink: NotebookStoryline {
     override class var cells: [(id: String, kind: String, source: String)] {
         [("first", "code", "a = 1"), ("boom", "code", "b = 2\nweekly.revenue[\"2027-01-03\"]")]
@@ -727,10 +647,6 @@ final class NotebookTracebackLink: NotebookStoryline {
     }
 }
 
-// MARK: - Jupyter itself
-
-/// Once, on the Mac's real python3 kernel through the UI (`KORE_REAL_JUPYTER=1`): run a cell,
-/// a matplotlib plot, interrupt a sleep, then close; no Jupyter or kernel process is left.
 final class NotebookRealJupyter: NotebookStoryline {
     override class var real: Bool { true }
     override class var cells: [(id: String, kind: String, source: String)] {
@@ -738,8 +654,6 @@ final class NotebookRealJupyter: NotebookStoryline {
          ("sleep", "code", "import time\ntime.sleep(60)")]
     }
 
-    /// Processes of this run's Jupyter: the server (a child of this process) and kernels whose
-    /// connection files are in this run's runtime folder.
     static func leftovers() -> [String] {
         let ps = Process()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -787,11 +701,6 @@ final class NotebookRealJupyter: NotebookStoryline {
     }
 }
 
-// MARK: - An existing Jupyter server
-
-/// "Select another kernel…" (design §3a): Python environments near the notebook, then an
-/// existing server's address and token; a wrong token says so in one line; the right one lists
-/// that server's kernels, and the picker names the server.
 final class NotebookExistingServer: NotebookStoryline {
     @MainActor override class func engine() -> FakeNotebookEngine {
         let engine = NotebookFixture.engine()
@@ -832,13 +741,6 @@ final class NotebookExistingServer: NotebookStoryline {
     }
 }
 
-// MARK: - The file audit's HTML proofs
-
-/// The file audit's notebook HTML proofs (N1, N2; scratch/file-audit/poc/nbhtml), on this view:
-/// its pages as a notebook's saved outputs, first as they open (scripts off), then after
-/// "Run scripts" on each. Only with KORE_NBHTML_POC=<the PoC folder>; its listeners
-/// (`listen.py`, `turn.py`) say whether anything got out. What the pages' scripts say goes in
-/// the report.
 final class NotebookHTMLAudit: NotebookStoryline {
     static let pages = ["output", "exfil", "bypass"]
     static var folder: String? { ProcessInfo.processInfo.environment["KORE_NBHTML_POC"] }
@@ -890,7 +792,6 @@ final class NotebookHTMLAudit: NotebookStoryline {
     }
 }
 
-/// Waits a set time.
 private struct NotebookPause: Step {
     let duration: Duration
     var label: String { "Wait \(duration)" }

@@ -9,17 +9,12 @@ import LinkProtocol
 import src
 import Tailnet
 
-/// Chat to chat on the channel (`AgentTools` AgentCalls): ask, reply, fetch, and waiting on an ask.
 extension AgentChannel {
-    // MARK: Chat to chat
-
-    /// Why a chat named for an ask names none.
     private struct RefWhy: Error {
         let text: String
         init(_ text: String) { self.text = text }
     }
 
-    /// A chat named by its id only, as close names one; why not (for "Not asked: ") otherwise.
     private func byID(_ ref: String?, _ client: Client) -> Result<Chat, RefWhy> {
         guard let ref, !ref.isEmpty, ref.utf8.count <= 128 else { return .failure(RefWhy("name the chat by its short id (kore ls) or its full id")) }
         let chats = Dictionary(AgentReads.readable(own: client.chat).map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
@@ -33,17 +28,12 @@ extension AgentChannel {
         }
     }
 
-    /// A refusal the asker's chat shows as a line, in the same words the agent reads.
     private func refuseLine(_ chat: Chat?, _ client: Client, _ id: String, _ what: String, _ why: String) {
         let text = "Not \(what): \(why)"
         chat?.note("⊘ " + text)
         fail(client, id, .refused, text)
     }
 
-    /// `chat.ask`: a question to another Workspace chat, by its id, sent once it's idle
-    /// (`ArsenalAsks`). Answers with the ask's id at once; the answer comes to `chat.wait`. A box's
-    /// chat asks a Mac's as a Mac's asks a box's (the owner, 2026-11-19): a message, as `chat.send`
-    /// sends one; only a fetch from another device needs Device.
     func askChat(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         guard let asker = callerChat(client) else {
             fail(client, id, .noWindow, "Only a chat in Kore asks another.")
@@ -70,7 +60,6 @@ extension AgentChannel {
             refuseLine(asker, client, id, "asked", "a chat doesn't ask itself")
             return targetId
         }
-        // Another window's chat: Workspace's to ask.
         guard inReach(target, of: asker, client) else {
             fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return targetId
@@ -88,7 +77,6 @@ extension AgentChannel {
             refuseLine(asker, client, id, "asked", why)
             return targetId
         }
-        // A chat it opened reads the helper's ground rule first.
         let now = Self.when(args) == .now
         let ask = shared.ask(asker, target, question: question, rule: target.isHelper(of: Workspace.openerKey(asker)), now: now)
         send(client, AgentResult(id: id, ok: true, data: AgentAskSent(
@@ -97,8 +85,6 @@ extension AgentChannel {
         return targetId
     }
 
-    /// `chat.reply`: the answer to an ask this chat was asked, with a file from its own folder if
-    /// given (fetch's rules), into the asker's inbox.
     func replyAsk(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         guard let replier = callerChat(client), let home = AgentReads.workspace(of: replier) else {
             fail(client, id, .noWindow, "Only a chat in Kore answers an ask.")
@@ -116,7 +102,6 @@ extension AgentChannel {
             return nil
         }
         guard let ask = shared.asks[askId] else { return nil }
-        // An asker in another window: Workspace's to answer.
         if let asker = AgentReads.chatsByID()[ask.asker], !inReach(asker, of: replier, client) {
             fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
             return ask.asker
@@ -132,8 +117,6 @@ extension AgentChannel {
             refuseLine(replier, client, id, "answered", "\(ask.askerName) is closed")
             return ask.asker
         }
-        // The answer's text goes back whatever the device (the asker had Device to ask); a file
-        // to another device needs the replier at Device too.
         guard onDevice(asker, of: replier, client, id) else { return ask.asker }
         if let why = shared.fetchRefusal(replier.id.uuidString) {
             refuseLine(replier, client, id, "answered", why)
@@ -150,7 +133,6 @@ extension AgentChannel {
         let inbox = window.arsenalInbox
         let held = Workspace.arsenalBoxes(Set([source.alias, inbox.alias].compactMap { $0 }))
         Task { @MainActor [weak self, weak client] in
-            // Its own folder only, on its own device.
             let roots = source.alias == own.alias ? [own.path] : []
             let result = await ArsenalFetch.run(source, roots: roots, into: inbox, boxes: held.boxes, acrossDevices: true)
             held.release()
@@ -170,9 +152,6 @@ extension AgentChannel {
         return ask.asker
     }
 
-    /// `file.fetch`: one file from a folder a Kore window has open, on this Mac or a box, into
-    /// this chat's `.kore/inbox/` (`ArsenalFetch`); from another device than the chat's, at Device
-    /// only.
     func fetchFile(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         guard let asker = callerChat(client), let window = AgentReads.workspace(of: asker) else {
             fail(client, id, .noWindow, "Only a chat in Kore fetches, into its own folder.")
@@ -195,7 +174,6 @@ extension AgentChannel {
             return nil
         case .success(let place): source = Workspace.arsenalAbsolute(place)
         }
-        // Window: its own window's folder only; Workspace: any open folder on its device.
         if tier(client) < .drive, !window.arsenalHolds(source) {
             fail(client, id, .tier, "A file outside this chat's window's folder needs Arsenal's \(AgentTools.tierName("drive")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
             return nil
@@ -220,7 +198,6 @@ extension AgentChannel {
         return nil
     }
 
-    /// `chat.wait` on an ask this chat made: its answer once it comes (or `timeout`), or how it ended.
     func waitAsk(_ askId: String, _ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         let askId = askId.trimmingCharacters(in: .whitespaces).lowercased()
         guard let ask = ArsenalAsks.shared.asks[askId], ask.asker == client.chat else {

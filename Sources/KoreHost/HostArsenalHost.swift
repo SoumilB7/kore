@@ -4,8 +4,6 @@ import KoreModel
 import LinkProtocol
 import src
 
-/// kore-host as an Arsenal host: the commands are `ArsenalCommands`, the same as the Mac's; the box
-/// gives its chats (asleep ones too), its reach (a box window is its folder) and its effects.
 extension HostDaemon: ArsenalHost {
     package typealias Call = HostChat
     package typealias Target = HostChat
@@ -23,13 +21,11 @@ extension HostDaemon: ArsenalHost {
     }
 
     package func inReach(_ target: HostChat, _ hc: HostChat) -> Bool { inReach(target, of: hc) }
-    /// Every chat here is on the box, as the caller is.
     package func sameDevice(_ target: HostChat, _ hc: HostChat) -> Bool { true }
     package func noFreer(_ target: HostChat, _ hc: HostChat) -> Bool { noFreer(target, than: hc) }
     package func freerLine(_ target: HostChat, _ hc: HostChat) -> String { Chat.freerLine(always: rank(target).always && !rank(hc).always) }
     package func held(_ target: HostChat) -> String? { Self.held(target)?.message }
 
-    /// As the Mac lists its own (F21): who opened each, and the box's windows.
     package func listed(_ hc: HostChat, window: String?) -> Result<AgentChats, ArsenalFailure> {
         .success(AgentChats(chats: readable(hc).map { agentChat($0, own: hc.id) }, windows: agentWindows(hc)))
     }
@@ -52,7 +48,6 @@ extension HostDaemon: ArsenalHost {
         }
     }
 
-    /// The box's record keeps what changed, as a client's change does; the chat goes idle again.
     package func changed(_ target: HostChat, _ chat: Chat, _ command: AgentCommand) {
         switch command {
         case .planAllow: target.setPlanAllow(chat.controls.planAllow)

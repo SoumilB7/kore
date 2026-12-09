@@ -1,16 +1,5 @@
 import Foundation
 
-/// Claude Code's transcripts (`~/.claude/projects/<folder>/<session>.jsonl`, or a copy from
-/// anywhere) into the neutral form. It reads the page `ClaudeTranscript` gives (the active
-/// branch back to the last compaction, its boundary and summary first, harness-only meta
-/// entries already left out), so the branch walk and the parallel-call repairs are the history
-/// view's own.
-///
-/// Turns start at the user's prompts. Assistant blocks are taken in order: text (the last one
-/// is the reply), tool calls (steps, finished by their `tool_result`). Dropped: thinking,
-/// `fallback` blocks, `<synthetic>` replies (slash-command output), `<command-name>` /
-/// `<local-command-*>` / `<task-notification>` entries. An API error ends its turn failed; a
-/// stop marker, interrupted.
 public struct ClaudeTranscriptFormat: HandoffFormat {
     public let id = "claude"
     public let product = "Claude Code"
@@ -18,8 +7,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
 
     public init() {}
 
-    /// Its lines are objects with a `type`, and among them a conversation entry with the
-    /// transcript's own keys: `uuid`, `parentUuid` (null for the first), `sessionId`, `message`.
     public func identify(_ head: HandoffHead) -> HandoffIdentity? {
         guard head.allObjects, head.lines.allSatisfy({ $0?["type"]?.string != nil && $0?["payload"] == nil }) else { return nil }
         let entry = head.lines.lazy.compactMap { $0 }.first { line in
@@ -31,29 +18,21 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
         return HandoffIdentity(format: id, product: product, file: head.file, sessionId: session, cwd: entry["cwd"]?.string, title: title)
     }
 
-    /// The page back to the last compaction, read from the file's end for a long transcript
-    /// (`ClaudeTranscript.latest`); the window isn't needed to stop it.
     public func read(_ file: URL, identity: HandoffIdentity, window: Int?) throws -> HandoffSegment {
         let transcript = ClaudeTranscript(file: file)
         let page = transcript.latest()?.page ?? transcript.page()
         guard transcript.malformed == 0 else {
             throw HandoffReadError(transcript.malformed == 1 ? "A line isn't valid JSON" : "\(transcript.malformed) lines aren't valid JSON")
         }
-        // Rows Kore wrote into a session it made by an earlier import are that import's, not this
-        // agent's own history.
         let written = Set(HandoffRecords.record(target: identity.sessionId)?.written ?? [])
         let folder = URL(fileURLWithPath: identity.cwd ?? file.deletingLastPathComponent().path)
         let messages = Self.withPreserved(page.messages, from: file)
         var segment = Self.segment(messages, sessionId: identity.sessionId, folder: folder, skipping: written)
-        // Named as Kore's history lists it (the newest rename wins over an older AI title).
         segment.title = ClaudeHistory.title(of: file) ?? identity.title
         segment.cwd = identity.cwd
         return segment
     }
 
-    /// The rows a compaction kept word for word (`preservedMessages`) sit before its boundary in
-    /// the file, where the page starts: the CLI puts them back after its summary, and so does
-    /// this, read from the end until all are found (at most 256 MB back).
     static func withPreserved(_ messages: [JSONValue], from file: URL) -> [JSONValue] {
         guard let boundary = messages.lastIndex(where: ClaudeHistory.isBoundary) else { return messages }
         let kept = messages[boundary]["compactMetadata"]?["preservedMessages"]
@@ -73,14 +52,12 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
         }
         let preserved = uuids.compactMap { found[$0] }
         guard !preserved.isEmpty else { return messages }
-        // After the summary that follows the boundary, else right after the boundary.
         let summary = messages[boundary...].firstIndex { $0["isCompactSummary"]?.bool == true } ?? boundary
         var out = messages
         out.insert(contentsOf: preserved, at: summary + 1)
         return out
     }
 
-    /// `skipping`: entries Kore wrote itself (an earlier import into this session).
     public static func segment(
         _ messages: [JSONValue], sessionId: String, folder: URL, skipping: Set<String> = []
     ) -> HandoffSegment {
@@ -102,10 +79,7 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
         let folder: URL
         var turns: [HandoffTurn] = []
         var current: HandoffTurn?
-        /// A slash command's echo, "/name args": its turn opens when the model answers it, so a
-        /// command the CLI ran itself (a `<synthetic>` reply: /model, /clear) makes none.
         var command: (entry: JSONValue, prompt: String)?
-        /// Tool calls waiting for their results, by id: the step's index in `current`.
         var pending: [String: Int] = [:]
         var summary: String?
         var model: String?
@@ -119,7 +93,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
             switch entry["type"]?.string {
             case "user": user(entry)
             case "assistant": assistant(entry)
-            // A message sent while a turn ran, taken at a tool boundary: a prompt of its own.
             case "attachment" where entry["attachment"]?["type"]?.string == "queued_command":
                 if ClaudeHistory.notificationText(entry) == nil, let text = entry["attachment"]?["prompt"]?.string, !text.isEmpty {
                     open(entry, prompt: text)
@@ -148,8 +121,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
                 open(entry, prompt: "Message from \(peer.from):\n\(peer.text)")
                 return
             }
-            // Turns the CLI starts itself (a cron firing, a finished agent's notice): its words
-            // go on in the turn they belong to.
             if ClaudeHistory.cliTurnOrigins.contains(entry["turnOrigin"]?.string ?? "") {
                 if let notice = ClaudeHistory.notificationText(entry) { agentFinished(notice) }
                 return
@@ -172,7 +143,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
                         files.append("[document: \(title), PDF]")
                         if let data = source?["data"]?.string { pdfs.append(HandoffImage(mediaType: "application/pdf", data: data)) }
                     } else if let text = source?["data"]?.string, source?["type"]?.string == "text" {
-                        // Its text, cut: a full turn carries it, shorter ones its first line.
                         files.append("[document: \(title)]\n\(HandoffRender.cut(text, to: HandoffRender.documentChars))\n[/document]")
                     } else {
                         files.append("[document: \(title)]")
@@ -180,7 +150,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
                 default: break
                 }
             }
-            // Harness traffic: command echoes, their output, agents' notices.
             guard !prompt.isEmpty || !images.isEmpty || !files.isEmpty else { return }
             mode = entry["permissionMode"]?.string ?? mode
             open(entry, prompt: prompt.joined(separator: "\n\n"))
@@ -210,7 +179,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
             for block in message?["content"]?.array ?? [] {
                 switch block["type"]?.string {
                 case "text":
-                    // Every text, in its place: the last one becomes the reply at the turn's end.
                     if let text = block["text"]?.string { current?.say(text) }
                 case "tool_use":
                     guard let id = block["id"]?.string else { continue }
@@ -231,11 +199,9 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
             guard let id = block["tool_use_id"]?.string, let index = pending.removeValue(forKey: id), var step = current?.steps[index]
             else { return }
             let content = block["content"]
-            // Only its start and end are ever carried: a long output isn't held whole.
             step.output = HandoffRender.cut(content?.string ?? Self.texts(content).joined(separator: "\n"))
             step.images = (content?.array ?? []).compactMap { $0["type"]?.string == "image" ? Self.image($0) : nil }
             if block["is_error"]?.bool == true { step.status = .error }
-            // Edits carry their exact hunks: the diff replaces what the call's input said.
             if step.kind == .edit || step.kind == .write, let structured, let change = FileChange(claudeToolResult: structured) {
                 step.detail = "file: \(HandoffPaths.relative(change.path, in: folder))\n" + change.unifiedText
                 step.added = change.added
@@ -245,7 +211,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
             current?.steps[index] = step
         }
 
-        /// A background agent's notice: its result is its step's output, in whichever turn it ran.
         mutating func agentFinished(_ notice: String) {
             guard let id = HandoffHarness.value("tool-use-id", in: notice),
                 let text = HandoffHarness.value("result", in: notice) ?? HandoffHarness.value("summary", in: notice), !text.isEmpty
@@ -269,13 +234,11 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
             current = HandoffTurn(id: id, prompt: prompt, at: Self.date(entry))
         }
 
-        /// A page that starts mid-turn (after a compaction) has its first words with no prompt.
         mutating func ensureTurn(_ entry: JSONValue) {
             guard current == nil else { return }
             open(entry, prompt: "")
         }
 
-        /// Ends the current turn: calls that never got a result were cut off.
         mutating func close() {
             guard var turn = current else { return }
             for index in pending.values where index < turn.steps.count { turn.steps[index].status = .interrupted }
@@ -300,7 +263,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
             entry["timestamp"]?.string.flatMap { Timestamp.parse($0) ?? (try? Date($0, strategy: .iso8601)) }
         }
 
-        /// A tool call as a step, before its result (which may add the output and an exact diff).
         static func step(_ name: String, _ input: JSONValue, folder: URL) -> HandoffStep {
             func field(_ key: String) -> String? { input[key]?.string.flatMap { $0.isEmpty ? nil : $0 } }
             func path(_ key: String = "file_path") -> String { field(key).map { HandoffPaths.relative($0, in: folder) } ?? "" }
@@ -372,7 +334,6 @@ public struct ClaudeTranscriptFormat: HandoffFormat {
     }
 }
 
-/// Paths as the carried history shows them: relative to the chat's folder when inside it.
 enum HandoffPaths {
     static func relative(_ path: String, in folder: URL) -> String {
         let path = path.hasPrefix("file://") ? (URL(string: path)?.path ?? path) : path
@@ -384,7 +345,6 @@ enum HandoffPaths {
 }
 
 extension FileChange {
-    /// The hunks as unified diff text (`@@ -1,3 +1,4 @@` and their lines).
     var unifiedText: String {
         hunks.map { hunk in
             let old = hunk.lines.count { $0.kind != .add }

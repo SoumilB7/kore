@@ -16,18 +16,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import kotlinx.serialization.json.JsonObject
 
-/**
- * What a chat waits on in the background (link 1.13 `background`): its live sub-agents and its
- * running background commands. Shown as symbols only (spec §4): no names, no list, nothing to
- * tap. A chat with either counts as working, between turns too.
- */
 data class Waiting(val agents: Int, val commands: Int) {
-    /** What TalkBack reads for the symbols. */
     val words: String
         get() = listOfNotNull("Waiting on a sub-agent".takeIf { agents > 0 }, "Waiting on a command".takeIf { commands > 0 }).joinToString(", ")
 
     companion object {
-        /** A chat's `background`, or null when it's absent or both counts are 0. */
         fun of(chat: JsonObject?): Waiting? {
             val b = chat?.obj("background") ?: return null
             val agents = maxOf(0, b["agents"].int() ?: 0)
@@ -35,11 +28,6 @@ data class Waiting(val agents: Int, val commands: Int) {
             return if (agents > 0 || commands > 0) Waiting(agents, commands) else null
         }
 
-        /**
-         * bg-command-cue.html C: only background commands run while the model is idle, or waits
-         * on you (a card open beside them). The lead is then ">_", not the spinner; a running
-         * sub-agent is the model at work.
-         */
         fun promptOnly(chat: JsonObject?): Boolean {
             val w = of(chat) ?: return false
             return w.agents == 0 && w.commands > 0 && (chat?.bool("running") != true || chat.str("state") == "needsYou")
@@ -47,12 +35,6 @@ data class Waiting(val agents: Int, val commands: Int) {
     }
 }
 
-/**
- * ">_" in the lead's place (bg-command-cue.html C): in its CLI's spinner colour ([tint]), the
- * cursor blinking (1.1 s, shown 55%), the amber point on its corner while the chat needs you,
- * ringed in the ground behind it ([ring]) so it reads apart from the orange. Ticks only while attached and while
- * animations are on; held still otherwise.
- */
 class PromptMark(context: Context) : View(context) {
     private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         style = android.graphics.Paint.Style.STROKE
@@ -105,7 +87,6 @@ class PromptMark(context: Context) : View(context) {
         if (shown) canvas.drawLine(ox + 7.4f * u, oy + 10.9f * u, ox + 12.4f * u, oy + 10.9f * u, paint)
         if (needsYou) {
             ringPaint.color = ring
-            // Top right, clear of the strokes and inside the view's own bounds.
             canvas.drawCircle(ox + 10.5f * u, oy + 3.5f * u, 3.5f * u, ringPaint)
             canvas.drawCircle(ox + 10.5f * u, oy + 3.5f * u, 2.4f * u, point)
         }
@@ -117,11 +98,9 @@ class PromptMark(context: Context) : View(context) {
     }
 }
 
-/** The terminal symbol's look: ">_" in Roboto Mono 10.5, weight 600, dim. */
 private const val TERMINAL = ">_"
 private const val TERMINAL_SP = 10.5f
 
-/** The symbols at the start of a row's second line, 4 apart and 8 before the text (spec §4). */
 fun Context.waitingPrefix(w: Waiting): CharSequence = SpannableStringBuilder().apply {
     if (w.agents > 0) {
         val d = getDrawable(dev.kore.phone.R.drawable.i_waiting_agent)!!.mutate().apply { setBounds(0, 0, dp(16), dp(16)) }
@@ -140,7 +119,6 @@ fun Context.waitingPrefix(w: Waiting): CharSequence = SpannableStringBuilder().a
     append(" ")
 }
 
-/** The symbols as views, for the chat's bar (8 after the title, 4 apart). Not focusable or tappable; read as words. */
 fun Context.waitingSymbols(): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
@@ -157,7 +135,6 @@ fun Context.waitingSymbols(): LinearLayout = LinearLayout(this).apply {
     }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
 }
 
-/** Shows [w]'s symbols in [v] (from [waitingSymbols]), or hides it. */
 fun LinearLayout.showWaiting(w: Waiting?) {
     visibility = if (w == null) View.GONE else View.VISIBLE
     if (w == null) return

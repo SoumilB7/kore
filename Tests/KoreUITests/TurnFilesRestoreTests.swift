@@ -4,9 +4,6 @@ import Testing
 @testable import KoreCore
 @testable import src
 
-/// What a turn keeps for "Restore files too", through the backends' own `TurnFiles`: in a git repo
-/// the turn's start snapshot (shell edits too); elsewhere Claude's `originalFile` and Codex's
-/// patches turned back. Then a rollback's cut, restored exactly, the replaced files in a Trash here.
 @Suite("Turn files kept for a restore")
 struct TurnFilesRestoreTests {
     final class Scratch: @unchecked Sendable {
@@ -47,13 +44,11 @@ struct TurnFilesRestoreTests {
         let session = "git-" + UUID().uuidString
         defer { FileHistory.drop(session) }
         let files = TurnFiles(folder: scratch.folder)
-        // Turn 1 (kept, not cut): a small edit.
         files.begin()
         files.mark(message: "m1")
         await files.ready()
         try scratch.write("a.txt", "alpha 1\n")
         _ = await files.finish(key: "k1", session: session).value
-        // Turn 2: an edit, a delete, a new file, all as a shell would (no tool says so).
         files.begin()
         files.mark(message: "m2")
         await files.ready()
@@ -65,7 +60,6 @@ struct TurnFilesRestoreTests {
         let history = FileHistory.of(session)
         #expect(history.records.map(\.message) == ["m1", "m2"])
         #expect(history.records.last?.git != nil)
-        // Back to before m2.
         #expect(history.cut(message: "m2"))
         let plan = await history.plan(in: scratch.folder)
         #expect(Set(plan.items) == [
@@ -88,13 +82,11 @@ struct TurnFilesRestoreTests {
         files.begin()
         files.mark(message: "m1")
         await files.ready()
-        // Edit (originalFile: what it found) and Write of a new file (originalFile: null).
         let a = scratch.folder.appendingPathComponent("a.txt").path, b = scratch.folder.appendingPathComponent("b.txt").path
         files.keep(a, before: Data("alpha\n".utf8))
         try scratch.write("a.txt", "beta\n")
         files.keep(b, before: nil)
         try scratch.write("b.txt", "new\n")
-        // A second edit of a.txt in the turn: the first word on it stands.
         files.keep(a, before: Data("beta\n".utf8))
         try scratch.write("a.txt", "gamma\n")
         files.record([FileChange(path: a, kind: .update, hunks: []), FileChange(path: b, kind: .add, hunks: [])])
@@ -107,8 +99,6 @@ struct TurnFilesRestoreTests {
         #expect(scratch.read("a.txt") == "alpha\n" && scratch.read("b.txt") == nil)
     }
 
-    /// Through Claude's translator: an Edit's `tool_use_result.originalFile` is the copy kept, and
-    /// the turn is found by the message that started it.
     @Test func claudesTranslatorKeepsTheEditsOriginalFile() async throws {
         let scratch = try Scratch()
         defer { scratch.finish() }
@@ -170,7 +160,6 @@ struct TurnFilesRestoreTests {
         files.keepPatch(changes)
         _ = await files.finish(key: "turn-1", session: session).value
         let history = FileHistory.of(session)
-        // Codex's rollback names the turn.
         #expect(history.cut(key: "turn-1"))
         let done = await history.restore(in: scratch.folder, trash: scratch.toTrash)
         #expect(done.items.count == 2 && done.skipped.isEmpty)

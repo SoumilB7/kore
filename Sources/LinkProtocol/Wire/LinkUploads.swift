@@ -5,19 +5,13 @@ import Crypto
 #endif
 import Foundation
 
-/// Files a client sends Kore (1.1): `blob.put.begin` declares one, `blob.put.chunk`s carry it in
-/// order, and `blob.put.end` checks it whole (size, SHA-256, and that its bytes are what its type
-/// says) and hands it back as a blob a `chat.send` may attach. Everything here is bounded: a few
-/// uploads at once, a cap on bytes held, and an unfinished upload dropped after two minutes.
 package struct LinkUploads: Sendable {
     package static let maxSize = 12 * 1024 * 1024
-    /// The most bytes one chunk may carry (before base64).
     package static let chunkMax = 48 * 1024
     static let maxUploads = 3
     static let maxBytesHeld = 36 * 1024 * 1024
     static let unfinishedFor: TimeInterval = 120
 
-    /// What a file's first bytes show it to be.
     package enum Sniffed: Sendable, Equatable { case image, pdf, text, other }
 
     package struct Failure: Error, Sendable, Equatable {
@@ -29,7 +23,6 @@ package struct LinkUploads: Sendable {
         }
     }
 
-    /// A whole, checked file.
     package struct File: Sendable, Equatable {
         package var name: String
         package var mime: String
@@ -64,7 +57,6 @@ package struct LinkUploads: Sendable {
         return nil
     }
 
-    /// A chunk out of order, too big, or past the declared size ends the upload.
     package mutating func chunk(_ uploadId: String, index: Int, base64: String, at now: Date = Date()) -> Failure? {
         sweep(at: now)
         guard var upload = uploads[uploadId] else { return Failure(.goneBlob, "No such upload (it may have expired).") }
@@ -92,15 +84,10 @@ package struct LinkUploads: Sendable {
         return .success(File(name: upload.name, mime: upload.mime, data: upload.data, sniffed: sniffed))
     }
 
-    /// Drops uploads not finished in time.
     package mutating func sweep(at now: Date = Date()) {
         uploads = uploads.filter { now.timeIntervalSince($0.value.started) < Self.unfinishedFor }
     }
 
-    // MARK: Checks
-
-    /// A declared type has to match the bytes: an image is an image, a PDF a PDF, text is UTF-8.
-    /// Other types may be anything (they're attached as plain files).
     package static func fits(mime: String, _ sniffed: Sniffed) -> Bool {
         if mime.hasPrefix("image/") { return sniffed == .image }
         if mime == "application/pdf" { return sniffed == .pdf }
@@ -127,8 +114,6 @@ package struct LinkUploads: Sendable {
 
     package static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
 
-    /// A file name safe to save under: its last part, no control characters or separators, at
-    /// most 120 characters.
     package static func safeName(_ name: String) -> String {
         let last = (name as NSString).lastPathComponent
         let cleaned = String(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0 != "/" && $0 != ":" }.map(Character.init))

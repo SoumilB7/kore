@@ -2,14 +2,10 @@ import Foundation
 import KoreTrust
 import Testing
 
-/// Policy table v1, walked whole: every pair × service × queue × path × ability × proof, against
-/// the plan's table written out again here. Listed rows allow exactly what they say; everything
-/// else is unlisted and refused. Mac→Mac is the link only (a paired Mac's login moves).
 @Suite("policy table")
 struct PolicyTableTests {
     typealias P = PolicyTable
 
-    /// Plan §1 "Policy table v1", as text.
     struct Planned {
         var pairs: [String]
         var service: String
@@ -76,7 +72,6 @@ struct PolicyTableTests {
         #expect(allowed > 0 && unlisted > 0)
     }
 
-    /// The table holds exactly the plan's rows, each with the plan's limits.
     @Test func rowsAndLimitsAreThePlans() {
         #expect(P.rows.count == Self.plan.count)
         func limits(_ pair: String, _ service: P.Service) -> [P.Limit] {

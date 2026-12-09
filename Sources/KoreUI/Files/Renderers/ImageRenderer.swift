@@ -3,9 +3,6 @@ import KoreCore
 import src
 import SwiftUI
 
-/// An image file in the chat's image viewer: fitted, zoom and pan, and the pen. Markup never
-/// touches the file; "Add to Chat" attaches the marked-up copy to this window's chat. An SVG
-/// (`svg`, read by `SVGRenderer`) shows as vectors that animate, with no pen.
 struct ImageFileView: View {
     let file: FileInfo
     let context: RendererContext
@@ -56,8 +53,6 @@ struct ImageFileView: View {
                 context.setFacts(["\(Int(svg.size.width)) × \(Int(svg.size.height))", FileEditorView.size(Int(file.size))])
                 return
             }
-            // Past the cap it isn't read at all (`FileCap.image`); else read as `FileBytes` reads a
-            // file, its size from the header, decoded to what a screen shows of it fitted.
             guard file.size <= Int64(FileCap.image) else { return }
             let screen = ImageDecode.screenSide
             let loaded = await FileBytes.off { LoadedPicture(ImageEditor.load(url, screen: screen)) }
@@ -66,7 +61,6 @@ struct ImageFileView: View {
                 return
             }
             failed.value = false
-            // A reload drops markup: it was drawn on the old picture.
             let made = ImageEditor(picture: image.picture, image: image.image, side: image.side, file: url)
             state.back(made, token: context.reloadToken)
             editor.value = made
@@ -79,7 +73,6 @@ struct ImageFileView: View {
         if let vector = editor.vector { VectorCanvas(page: vector) } else { ImageCanvas(editor: editor) }
     }
 
-    /// The chat nearest before this tab (or after it, if none is before).
     private var chat: (chat: Chat, tab: ChatTab)? {
         guard let workspace else { return nil }
         let tabs = workspace.tabs
@@ -95,7 +88,6 @@ struct ImageFileView: View {
         if editor.strokes.isEmpty {
             target.chat.attach([url])
         } else {
-            // Drawn off the main actor, as it's marked now (the markup clears below).
             let made = editor.render()
             Task { if let image = await made.value { target.chat.attach([image]) } }
         }
@@ -103,21 +95,17 @@ struct ImageFileView: View {
         workspace.select(target.tab)
     }
 
-    /// "1024 × 768 · 240 KB": the file's pixels, as its header says them.
     private static func facts(_ picture: Picture, size: Int64) -> [String] {
         ["\(Int(picture.pixels.width)) × \(Int(picture.pixels.height))", FileEditorView.size(Int(size))]
     }
 
-    /// The image, with its markup when there is any.
     private func copy(_ editor: ImageEditor) {
         let board = StoryHost.pasteboard
         if editor.vector != nil {
-            // The SVG's own bytes, with a picture of it for apps that don't read SVG.
             Task { await MediaMenu.copyImage(.init(url: url), to: board) }
             return
         }
         if editor.strokes.isEmpty {
-            // The file's own bytes: what's drawn may be a smaller decode of it.
             Task { await MediaMenu.copyImage(.init(url: url), to: board) }
             return
         }
@@ -129,7 +117,6 @@ struct ImageFileView: View {
         }
     }
 
-    /// ⌘= ⌘- ⌘0 zoom the image, ⌘Z undoes a stroke, Return adds it to the chat.
     private func keys(_ editor: ImageEditor, _ key: String, _ flags: NSEvent.ModifierFlags, _ code: UInt16) -> Bool {
         if flags.contains(.command) {
             guard flags.subtracting(.shift) == .command else { return false }
@@ -151,7 +138,6 @@ struct ImageFileView: View {
     }
 }
 
-/// An image tab's markup, pen and zoom while the tab hides; the picture is read again.
 @MainActor final class ImageState {
     private var left: (token: Int, strokes: [ImageEditor.Stroke], pen: Bool, color: ImageEditor.PenColor, place: ImageScrollView.Place?)?
 
@@ -159,7 +145,6 @@ struct ImageFileView: View {
         left = (token, editor.strokes, editor.penOn, editor.color, editor.scrollView?.place)
     }
 
-    /// The editor made for the tab shown again: as it was left, unless the file changed since.
     func back(_ editor: ImageEditor, token: Int) {
         guard let left, left.token == token else { return }
         editor.strokes = left.strokes
@@ -169,13 +154,11 @@ struct ImageFileView: View {
     }
 }
 
-/// NSImage made on a background thread and handed over once.
 struct LoadedImage: @unchecked Sendable {
     let image: NSImage?
     init(_ image: NSImage?) { self.image = image }
 }
 
-/// A picture tab's first decode, made off the main actor and handed over once.
 private struct LoadedPicture: @unchecked Sendable {
     let image: (picture: Picture, image: NSImage, side: Int)?
     init(_ image: (picture: Picture, image: NSImage, side: Int)?) { self.image = image }
@@ -185,7 +168,6 @@ enum ImageRenderer: FileRenderer {
     static let id = "image"
     static let hasRaw = false
 
-    /// SVG is text, and has its own renderer.
     static func matches(_ file: FileInfo) -> Bool {
         file.conforms(to: .image) && !file.conforms(to: .svg) && file.ext != "svg"
     }

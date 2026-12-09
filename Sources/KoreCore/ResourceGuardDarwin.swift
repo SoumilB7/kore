@@ -2,18 +2,13 @@
 import Darwin
 import Foundation
 
-/// The resource guard's view of this Mac: no root, no Keychain, nothing that wakes the Mac by
-/// itself. The readings are a few sysctls and one statfs (microseconds); the process table is
-/// read only while memory is short.
 public enum GuardDarwin {
-    /// This Mac's memory.
     public static let ram: Int64 = {
         var v: UInt64 = 0
         var size = MemoryLayout<UInt64>.size
         return sysctlbyname("hw.memsize", &v, &size, nil, 0) == 0 ? Int64(v) : 16 << 30
     }()
 
-    /// The volume swap files live on (its container's free space is swap's room).
     static let swapVolume = FileManager.default.fileExists(atPath: "/System/Volumes/VM") ? "/System/Volumes/VM" : "/"
 
     public static func reading(at: Double) -> GuardReading {
@@ -39,7 +34,6 @@ public enum GuardDarwin {
         return sysctlbyname(name, &v, &size, nil, 0) == 0 ? Int64(truncatingIfNeeded: v) : nil
     }
 
-    /// This user's processes (others' can't be read, and Kore never touches them anyway).
     public static func processes() -> [GuardProcess] {
         let count = proc_listallpids(nil, 0)
         guard count > 0 else { return [] }
@@ -71,7 +65,6 @@ public enum GuardDarwin {
         return out
     }
 
-    /// A process's parent, or nil when it's gone.
     public static func parent(_ pid: Int32) -> Int32? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -79,7 +72,6 @@ public enum GuardDarwin {
         return Int32(info.pbi_ppid)
     }
 
-    /// A process's start time (seconds since 1970), or nil when it's gone.
     public static func start(_ pid: Int32) -> Double? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -87,8 +79,7 @@ public enum GuardDarwin {
         return Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6
     }
 
-    /// A process's arguments as it started (KERN_PROCARGS2; same user only). macOS 27 leaves the
-    /// environment out, even for one's own processes.
+    // KERN_PROCARGS2 omits the environment on recent macOS, even for one's own processes.
     public static func arguments(_ pid: Int32) -> [String]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -98,13 +89,10 @@ public enum GuardDarwin {
         let argc = Int(buffer.withUnsafeBytes { $0.load(as: Int32.self) })
         var parts = buffer[4..<size].split(separator: 0, omittingEmptySubsequences: true).map { String(decoding: $0, as: UTF8.self) }
         guard !parts.isEmpty else { return nil }
-        parts.removeFirst()  // the executable's path
+        parts.removeFirst()
         return Array(parts.prefix(argc))
     }
 
-    /// A `devrun` job's caller (scripts/devrun.c): the job's own process runs `devrun --inner
-    /// <dir>` under launchd, and <dir>/meta's fifth entry is the pid of the process that asked
-    /// for it, which is in a chat's tree. Only processes named so are read.
     public static func devrunCaller(_ process: GuardProcess) -> Int32? {
         guard process.name.hasSuffix("devrun"), let args = arguments(process.pid), args.count >= 3, args[1] == "--inner",
               let data = FileManager.default.contents(atPath: args[2] + "/meta") else { return nil }
@@ -113,9 +101,6 @@ public enum GuardDarwin {
         return pid
     }
 
-    /// Ends these processes, each only while it's still the process it was (pid and start time):
-    /// SIGTERM to all, then SIGKILL `grace` seconds later to what's left. Returns once done; call
-    /// it off the main thread.
     @discardableResult
     public static func end(_ processes: [GuardProcess.Identity], grace: Double) -> (terminated: Int, killed: Int) {
         func same(_ p: GuardProcess.Identity) -> Bool { start(p.pid).map { abs($0 - p.start) < 0.001 } ?? false }
@@ -132,7 +117,6 @@ public enum GuardDarwin {
         return (live.count, stubborn.count)
     }
 
-    /// The pids under `top` (its descendants) in `table`, top first.
     public static func subtree(_ top: GuardProcess.Identity, in table: [GuardProcess]) -> [GuardProcess.Identity] {
         let children = Dictionary(grouping: table, by: \.ppid)
         var out: [GuardProcess.Identity] = [top]

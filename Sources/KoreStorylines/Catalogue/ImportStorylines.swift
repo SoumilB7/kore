@@ -2,10 +2,6 @@ import Foundation
 import KoreCore
 import KoreUI
 
-/// Import into a new chat: the other CLI's history file (a Claude transcript into Codex, a Codex
-/// rollout into Claude), read by its format, carried by the scripted CLI's writer. The tab
-/// carries on in the imported chat: the source's turn above a "Continued in …" divider, then
-/// the chat's own turns.
 final class ImportIntoNewChat: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Carried on")]) }
@@ -33,8 +29,6 @@ final class ImportIntoNewChat: ChatStoryline {
     }
 }
 
-/// A file no format recognises imports nothing, quietly: the chat stays empty and no history
-/// reaches the CLI.
 final class ImportRefusesUnknownFiles: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -48,11 +42,6 @@ final class ImportRefusesUnknownFiles: ChatStoryline {
     }
 }
 
-/// The picker, as the owner uses it: "Import a chat" over the empty chat's composer, a chat
-/// picked (a new Codex chat lists this folder's Claude Code chat; a new Claude chat, with no
-/// other agent's chat here, goes straight to Choose file… and the file comes in picked), its
-/// one-line preview, Import. The chat fills in place: the source's turn, the divider, the
-/// source's title on the tab, the line gone, and the next send is the chat's own.
 final class ImportFromPicker: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -65,8 +54,6 @@ final class ImportFromPicker: ChatStoryline {
             OpenFolder(), StartChat(),
             ExpectElement(.id(StoryID.Composer.importLine)),
             Press(.id(StoryID.Composer.importLine)),
-            // Opening waits on the folder's chat lists from both CLIs (`importer.load`), which
-            // can pass the usual wait on a loaded machine.
             WaitForElement(.id(StoryID.Composer.importer), timeout: .seconds(20)),
         ]
         if codex {
@@ -106,9 +93,6 @@ final class ImportFromPicker: ChatStoryline {
     }
 }
 
-/// Quiet rejection: a file no format knows opens nothing at all; one that looks like a chat but
-/// holds no turns stays as an inert row, "Not a chat Kore can import", Import off, and nothing
-/// reaches the CLI.
 final class ImportPickerRefusesQuietly: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -121,8 +105,6 @@ final class ImportPickerRefusesQuietly: ChatStoryline {
             },
             OfferFile("empty.jsonl", lines: [ImportFixtures.codex[0]]),
             Press(.id(StoryID.Composer.importLine)),
-            // Opening waits on the folder's chat lists from both CLIs (`importer.load`), which
-            // can pass the usual wait on a loaded machine.
             WaitForElement(.id(StoryID.Composer.importer), timeout: .seconds(20)),
             Expect("the file's row, not importable", found: { $0.app.chat?.storyImportLine }) { story in
                 let chat = try story.activeChat()
@@ -137,8 +119,6 @@ final class ImportPickerRefusesQuietly: ChatStoryline {
     }
 }
 
-/// A Claude Code chat of this folder imported into a new Claude Code chat: the CLI's own fork
-/// carries it whole, nothing goes through the translation, and the tab carries on in the fork.
 final class ImportSameCLIForks: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude] }
@@ -155,8 +135,6 @@ final class ImportSameCLIForks: ChatStoryline {
     }
 }
 
-/// Picking a chat to import sets the composer's mode as the source last ran, in this CLI's terms
-/// (Claude Code's Edit automatically → Codex's ask-for-approval rung), before Import.
 final class ImportPresetsMode: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.codex] }
@@ -164,8 +142,6 @@ final class ImportPresetsMode: ChatStoryline {
     override func steps() -> [any Step] {
         [PutClaudeChat(mode: "acceptEdits")] + super.steps() + [
             Press(.id(StoryID.Composer.importLine)),
-            // Opening waits on the folder's chat lists from both CLIs (`importer.load`), which
-            // can pass the usual wait on a loaded machine.
             WaitForElement(.id(StoryID.Composer.importer), timeout: .seconds(20)),
             Press(.id(StoryID.Composer.importRow(PutClaudeChat.session))),
             Expect("the source's mode on the pill", found: { $0.app.chat?.mode }) { try $0.activeChat().mode == "askForApproval" },
@@ -173,7 +149,6 @@ final class ImportPresetsMode: ChatStoryline {
     }
 }
 
-/// A fork of an imported chat keeps the carried part above its own history.
 final class ImportedChatForks: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Carried on")]) }
@@ -191,8 +166,6 @@ final class ImportedChatForks: ChatStoryline {
     }
 }
 
-/// A fork of an imported chat from its own first message: nothing of the chat's own comes
-/// before it, so the carried part is carried again into the fork's new session.
 final class ImportedChatForksFromFirst: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Carried on")]) }
@@ -211,7 +184,6 @@ final class ImportedChatForksFromFirst: ChatStoryline {
     }
 }
 
-/// Imports a session of this folder by its id, as the picker's row does.
 struct ImportSession: Step {
     let provider: String
     let id: String
@@ -227,7 +199,6 @@ struct ImportSession: Step {
     }
 }
 
-/// A Claude Code chat in this folder's store (the run's own), for the picker to list.
 struct PutClaudeChat: Step {
     static let session = "5e55-0001"
     var mode = "default"
@@ -244,7 +215,6 @@ struct PutClaudeChat: Step {
     }
 }
 
-/// What Choose file… gives next: a file written where the storyline keeps its outputs.
 struct OfferFile: Step {
     let name: String
     let lines: [String]
@@ -263,9 +233,7 @@ struct OfferFile: Step {
     }
 }
 
-/// One turn in each format: a prompt, a command and its output, the reply.
 enum ImportFixtures {
-    /// The other CLI's file for a chat of `provider`.
     static func other(than provider: String?) -> [String] { provider == "codex" ? claude : codex }
 
     static let claude = [

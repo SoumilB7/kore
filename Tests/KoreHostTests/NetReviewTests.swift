@@ -8,11 +8,9 @@ import Testing
 @testable import KoreHost
 @testable import LinkProtocol
 
-/// The security review's items, one regression each.
 @Suite("korenet review", .serialized)
 @MainActor
 struct NetReviewTests {
-    // 1. A claimant's device id is only the claimant's.
     @Test func anImpostorWithTheClaimantsIdNeverClaimsNorAltersItsEntry() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -22,14 +20,11 @@ struct NetReviewTests {
         let before = try #require(rig.store.claimant)
         var impostor = Device("evil")
         impostor.id = mac.id
-        // 0.3.12: shown a card like any Mac of the user; its claim isn't the claimant's (another
-        // key and node than the knock with that id), so it's refused before any code (N4-1).
         for claim in [false, true] {
             let tried = try rig.dial(impostor, enroll: .init(name: "Evil", kind: .mac, identityKey: impostor.key.publicKey, claim: claim))
             try await tried.until { tried.closed != nil }
             #expect(tried.closed == (claim ? "bye unknown" : "bye claim"))
         }
-        // Not a Mac's enroll, so not the claim branch: the pending list refuses it too.
         let asPhone = try rig.dial(impostor, enroll: .init(name: "Evil", kind: .phone, identityKey: impostor.key.publicKey))
         try await asPhone.until { asPhone.closed != nil }
         #expect(!rig.store.claimed && rig.store.pending() == [before])
@@ -54,7 +49,6 @@ struct NetReviewTests {
         #expect(rig.store.pending().map(\.name) == ["Pixel"] && rig.store.pending().first?.identityKey == key)
     }
 
-    // 2. The claim window.
     @Test func noClaimantIsKeptOutsideTheWindow() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -63,12 +57,10 @@ struct NetReviewTests {
         let dialled = try rig.dial(mac, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey))
         try await dialled.until { dialled.closed != nil }
         #expect(rig.store.claimant == nil && rig.store.pending().count == 1)
-        // A box never joined has no window at all.
         try FileManager.default.removeItem(at: rig.rig.paths.netJoined)
         #expect(!NetJoin.open(rig.rig.paths, now: rig.clock.now))
     }
 
-    // 3. A tailscaled restart (a new tailscale0) rebinds.
     @Test func aNewInterfaceIndexRebinds() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -90,7 +82,6 @@ struct NetReviewTests {
         #expect(HostNet.keeps(want: ["a"], bound: ["a"], listening: true, boundIndex: 6, index: 6))
     }
 
-    // 4. A tagged box: an upgraded Mac's first node key comes with Kore's app capability.
     @Test func onATaggedBoxTheAppCapLetsAnUpgradedMacIn() async throws {
         let rig = try await NetRig.make(status: FakeTailnet.status(user: 99, tags: ["tag:box"]))
         defer { rig.finish() }
@@ -98,10 +89,8 @@ struct NetReviewTests {
         let mac = Device("mac")
         let enrolled = try rig.dialAttach(mac, grant: grant, enroll: .init(name: "MacBook", kind: .mac, identityKey: mac.key.publicKey))
         try await enrolled.until { enrolled.up || enrolled.closed != nil }
-        // Without the capability: refused.
         let bare = try rig.dial(mac)
         try await bare.until { bare.closed != nil }
-        // A capability that doesn't allow run: refused.
         let low = try rig.dial(mac, whois: FakeTailnet.who(key: mac.nodeKey, cap: #"{"v":1,"abilities":["read"]}"#))
         try await low.until { low.closed != nil }
         #expect(try rig.store.book.record(mac.id)?.sshOnly == true)
@@ -132,7 +121,6 @@ struct NetReviewTests {
         #expect(now.tags == ["tag:t"] && now.userId == nil && now.nodeKeys == ["nodekey:t"])
     }
 
-    // 5. devices.set: abilities by kind, and an owner Mac stays.
     @Test func devicesSetIsCappedByKindAndKeepsAnOwnerMac() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -152,7 +140,6 @@ struct NetReviewTests {
         #expect(owner.decoded(DevicesWire.Result.self).last?.ok == false && rig.store.rev == 5)
     }
 
-    // 6. No oracle before the proof.
     @Test func unknownBadProofAndPausedLookAlikeUnproven() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -172,18 +159,15 @@ struct NetReviewTests {
             said.append(dialled.closed ?? "")
         }
         #expect(said == ["bye unknown", "bye unknown", "bye unknown"])
-        // Proven, it's told.
         let real = try rig.dial(paused)
         try await real.until { real.closed != nil }
         #expect(real.closed == "bye paused")
-        // A stranger whose hello isn't signed by its enroll's key is noted nowhere.
         let liar = Device("liar")
         let lying = try rig.dial(liar, enroll: .init(name: "x", kind: .phone, identityKey: SoftwareIdentity().publicKey))
         try await lying.until { lying.closed != nil }
         #expect(lying.closed == "bye unknown" && !rig.store.pending().contains { $0.nodeKey == liar.nodeKey })
     }
 
-    // 7. Capacity before the limiter; SSH has its own room.
     @Test func aFullHouseSpendsNoLimitAndSSHStillGetsIn() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -196,28 +180,22 @@ struct NetReviewTests {
         await rig.net.settled()
         let port = try #require(rig.net.listenerPort)
         var held: [Int32] = []
-        // Each its own node: one node holds at most `PreAuthLimiter.atOnce`.
         for i in 0..<HostNet.maxHandshakes {
             let (mine, box) = try Sockets.pair()
             held.append(mine)
             rig.net.greet(box, route: .tailnet, facts: NetPeerFacts(nodeKey: "nodekey:x\(i)", userId: 7), whois: FakeTailnet.who(key: "nodekey:x\(i)"))
         }
         #expect(rig.net.handshaking(.tailnet) == HostNet.maxHandshakes)
-        // Full: three connections closed unread.
         for _ in 0..<3 { #expect(try await challenged(port: port) == false) }
-        // SSH's room is its own.
         let unix = try Sockets.connectUnix(rig.rig.paths.netSocket.path)
         defer { Sockets.closeFD(unix) }
         #expect(try await readsSomething(unix))
-        // Room again: the same source still has its three.
         for fd in held { Sockets.closeFD(fd) }
         let end = ContinuousClock.now + .seconds(5)
         while rig.net.handshaking(.tailnet) > 0, ContinuousClock.now < end { await Task.yield() }
         for _ in 0..<3 { #expect(try await challenged(port: port) == true) }
     }
 
-    /// SSH connects over the handshake cap wait for a slot (a Mac's relinks can overlap), never
-    /// closed unread.
     @Test func sshConnectsOverTheCapWaitTheirTurn() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -257,17 +235,14 @@ struct NetReviewTests {
         return false
     }
 
-    // 8. The interface's name, exactly.
     @Test func ifnameMatchesExactlyWithinItsAttribute() {
         func matches(_ bytes: [UInt8]) -> Bool { bytes.withUnsafeBytes { kore_ifname_is($0.baseAddress, $0.count, "tailscale0") != 0 } }
         #expect(matches(Array("tailscale0".utf8) + [0, 0]))
         #expect(!matches(Array("tailscale0x".utf8) + [0]))
         #expect(!matches(Array("tailscale".utf8) + [0]))
-        // No NUL inside the attribute: never read past it.
         #expect(!matches(Array("tailscale0".utf8)))
     }
 
-    // 9. Descriptors close once their sources are cancelled.
     @Test func leavingClosesTheListenerAfterItsSourceIsCancelled() async throws {
         let rig = try await NetRig.make()
         defer { rig.finish() }
@@ -277,8 +252,7 @@ struct NetReviewTests {
         await rig.net.settled()
         let fd = try #require(rig.net.firstListener)
         let port = try #require(rig.net.listenerPort)
-        // The socket itself, not its number: tests running alongside get freed numbers at once.
-        // st_dev is signed on Darwin and a socket's is negative: kept as raw bits, never converted.
+        // Darwin st_dev is signed and negative for sockets: keep raw bits, never convert.
         func identity(_ fd: Int32) -> (Int64, Int64)? {
             var info = stat()
             guard fstat(fd, &info) == 0 else { return nil }
@@ -290,8 +264,6 @@ struct NetReviewTests {
         let end = ContinuousClock.now + .seconds(30)
         while !closed(), ContinuousClock.now < end { await Task.yield() }
         #expect(closed())
-        // Nothing of the box's listens any more. (A connect to the port isn't the check: it was the
-        // system's pick, and another test running alongside can be given it once it's free.)
         #expect(rig.net.firstListener == nil)
         _ = port
     }

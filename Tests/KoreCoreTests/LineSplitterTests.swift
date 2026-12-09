@@ -12,7 +12,6 @@ struct LineSplitterTests {
         return lines.map { String(decoding: $0, as: UTF8.self) }
     }
 
-    /// The splitter before it searched only new bytes, as the reference.
     private func reference(_ chunks: [Data]) -> [Data] {
         var buffer = Data()
         var lines: [Data] = []
@@ -89,7 +88,6 @@ struct LineSplitterTests {
             lines += splitter.feed(big[offset..<min(offset + 65_536, big.count)])
             offset += 65_536
         }
-        // Rescanning the whole buffer per chunk took minutes; a linear pass takes a fraction of a second.
         #expect(Date().timeIntervalSince(start) < 5)
         #expect(lines.count == 2 && lines[0].count == 40_000_000 && lines[1] == Data("next".utf8))
     }

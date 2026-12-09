@@ -2,12 +2,6 @@ import AppKit
 import KoreUI
 import KoreModel
 
-// Every item of Kore's own menus chosen once, its effect checked (`--tag drive`): the explorer's
-// (one row and several), the editor's status bar, and the tab strip's (one tab, several, its end, +).
-// Each check is set against the state before it, so a pick that did nothing fails.
-
-/// Picks the open menu's row whose title is `title`, or starts with it (`prefix`); a row with a
-/// submenu opens it, so a path is picked one title at a time.
 struct DriveMenuPick: Step {
     let title: String
     let prefix: Bool
@@ -29,18 +23,12 @@ struct DriveMenuPick: Step {
     }
 }
 
-/// The menu on `target` (a right-click), then `path` picked through it.
 @MainActor func driveMenu(_ target: Locator, _ path: String...) -> [any Step] {
     [RightClick(target)] + path.map { DriveMenuPick($0) }
 }
 
 private let driveBoard: @MainActor @Sendable (StoryContext) -> String? = { _ in StoryHost.pasteboard.string(forType: .string) }
 
-// MARK: - The explorer, one row
-
-/// Every item of a row's menu in the explorer: Open, Open with Default App, Reveal in Finder,
-/// Open in Terminal, Compress, Copy Relative Path, Duplicate, Copy then Paste, New File…,
-/// New Folder…, Move to Trash.
 final class DriveMenuExplorerRow: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -106,10 +94,6 @@ final class DriveMenuExplorerRow: FilesStoryline {
     }
 }
 
-// MARK: - The explorer, several rows
-
-/// The menu on two chosen rows: Copy Paths, Copy Relative Paths, Reveal in Finder, Duplicate,
-/// Compress 2 Items, Move 2 Items to Trash.
 final class DriveMenuExplorerRows: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -139,7 +123,6 @@ final class DriveMenuExplorerRows: FilesStoryline {
             },
         ] + both + [RightClick(.treeRow("b.txt")), DriveMenuPick("Compress 2 Items")] + [
             Expect("Compress 2 Items: Archive.zip", timeout: .seconds(10)) { has("Archive.zip")($0) },
-            // Its row in the tree (between a.txt and b.txt) before the rows are clicked again.
             WaitForElement(.treeRow("Archive.zip")),
         ] + both + [
             Expect("a.txt and b.txt chosen", found: { "\($0.app.workspace?.storyExplorerChosen ?? [])" }) {
@@ -157,9 +140,6 @@ final class DriveMenuExplorerRows: FilesStoryline {
     }
 }
 
-// MARK: - The editor's status bar
-
-/// Its four menus: Go to Line…, the indent (four widths, two conversions), line endings, language.
 final class DriveMenuEditorStatus: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -195,9 +175,6 @@ final class DriveMenuEditorStatus: FilesStoryline {
     }
 }
 
-// MARK: - The tab strip
-
-/// The strip's empty end and its +: New Tab and New Board in each.
 final class DriveMenuStripEnds: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -228,8 +205,6 @@ final class DriveMenuStripEnds: ChatStoryline {
     }
 }
 
-/// One tab's menu: Add to New Group, Remove from Group, Add to Group ▸ a group, Keep Open (a
-/// preview), Attach to a board ▸ New Section and ▸ its section, Close Tab.
 final class DriveMenuTab: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.claude] }
@@ -275,13 +250,10 @@ final class DriveMenuTab: BoardStoryline {
 
 @MainActor private final class DriveTabCount { var count = 0 }
 
-/// Several tabs' menu: Group 2 Tabs, Add 2 Tabs to Group ▸ it, Remove from Group, Attach 2 to the
-/// board ▸ its section, Close 2 Tabs.
 final class DriveMenuTabs: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.codex] }
     override class var chats: Int { 6 }
-    // Seven tabs once the board is made, every one in the strip (none in its overflow).
     override class var needs: Needs { Needs(window: CGSize(width: 1800, height: 900)) }
 
     override func steps() -> [any Step] {
@@ -293,7 +265,6 @@ final class DriveMenuTabs: BoardStoryline {
                 (try? workspace(story)).map { w in "front \(w.tabs.firstIndex { $0 === w.activeTab } ?? -1); \(InputDriver.lastRoute)" }
             }) { story in let w = try workspace(story); return w.activeTab === w.tabs[a - 1] },
             Click(.tab(b), modifiers: .command),
-            // Two picked, and (past the first) not the tab that was in front before the click.
             Expect("tabs \(a) and \(b) picked", found: { story in
                 (try? workspace(story)).map { w in "picked \(w.selection.compactMap { id in w.tabs.firstIndex { $0.id == id } }.sorted()) of \(w.tabs.map(\.title)), front \(w.tabs.firstIndex { $0 === w.activeTab } ?? -1); \(InputDriver.lastRoute)" }
             }) { story in
@@ -327,8 +298,6 @@ final class DriveMenuTabs: BoardStoryline {
             },
             MakeBoard(name: "Backend", take: 0),
             Do("back to the chats") { try workspace($0).storySelect(tabAt: 0) },
-            // Once a board is up, clicks on strip tabs don't reach their buttons in a storyline's
-            // window (open in NOTES): these two picks are unchecked; the attach's count is.
             Click(.tab(5)), Click(.tab(6), modifiers: .command),
         ] + [row(6, "Attach 2 to Board"), DriveMenuPick("Backend")] + [
             Expect("Attach 2 ▸ Backend: two chats on the board", found: { "\((try? BoardProbe.model($0).chats.count) ?? -1)" }) {
@@ -345,8 +314,6 @@ final class DriveMenuTabs: BoardStoryline {
     }
 }
 
-/// A click on a menu button's own label (its leading edge), not its centre: a label-and-chevron
-/// button takes clicks on what it draws, and its centre can be the gap between the two.
 struct PressLabel: Step {
     let target: Locator
     var label: String { "Press \(target)'s label" }

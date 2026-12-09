@@ -3,10 +3,6 @@ import KoreCore
 import SwiftUI
 import src
 
-/// Jupyter notebooks, editable and run on Jupyter's kernels (z-docs/design/notebook.html): the
-/// notebook bar, the cells with their outputs, Find, the Variables and Outline panes. The tab
-/// keeps its path row and Preview | Source switch; Preview is the notebook. Cells lay out
-/// lazily and only the edited one has a text view, so the cost follows what's on screen.
 enum NotebookRenderer: FileRenderer {
     static let id = "notebook"
     static let hasRaw = true
@@ -18,25 +14,18 @@ enum NotebookRenderer: FileRenderer {
     }
 }
 
-/// What the notebook tab keeps while it hides: its editor (document, kernel, selection) and the
-/// reader's place.
 @MainActor final class NotebookState {
     var editor: NotebookEditor?
-    /// The disk version the editor read (`RendererContext.reloadToken`).
     var token = -1
     let place = NotebookPlace()
 }
 
-/// Where the reader is in the notebook: the rows laid out now (as they appear and go, no
-/// measuring while scrolling), the cell at the top for the Outline, and where it was left.
 @MainActor final class NotebookPlace: ObservableObject {
     fileprivate var left: String?
     private var shown: [String: Int] = [:]
-    /// The Outline is open: only then is `top` kept current.
     var tracking = false {
         didSet { if tracking { top = first } }
     }
-    /// The first cell laid out (the one at the top, or just above it), for the Outline.
     @Published private(set) var top: String?
 
     fileprivate var first: String? { shown.min { $0.value < $1.value }?.key }
@@ -72,7 +61,6 @@ private struct NotebookView: View {
 
     private func load() async {
         let state = state
-        // Back to a tab that kept its notebook: as it was, unless the disk changed under it.
         if let editor = state.editor, state.token == context.reloadToken || editor.notebookDirty {
             state.token = context.reloadToken
             editor.askTrust = context.askTrust
@@ -90,7 +78,6 @@ private struct NotebookView: View {
             let data: Data
             switch read {
             case .success(let bytes): data = bytes
-            // It grew past the limit since it was looked at.
             case .failure(.tooLarge):
                 loaded.value = .tooLarge
                 return
@@ -124,7 +111,6 @@ private struct NotebookView: View {
         guard let document = context.document, document.box == nil else { return }
         editor.document = document
         if let bytes { document.attachNotebook(editor, read: bytes) } else if document.notebook !== editor {
-            // A kept notebook back in its tab: the disk's hash, read off the main actor.
             let url = document.url
             Task { @MainActor in
                 let hash = await FileBytes.off { FileBytes.sha256(url) }
@@ -137,8 +123,6 @@ private struct NotebookView: View {
     }
 }
 
-/// The notebook tab's page (design §1): bar, notice, the cells, Outline at the right,
-/// Variables along the bottom; in a narrow window the panes float over the cells.
 private struct NotebookPage: View {
     let editor: NotebookEditor
     let place: NotebookPlace
@@ -181,14 +165,11 @@ private struct NotebookPage: View {
             if narrow, editor.variablesOpen { floating(variables) }
         }
         .background { NotebookKeys(editor: editor) }
-        // Links in Markdown cells and `text/markdown` outputs: `SafeOpen`'s, from the notebook's
-        // folder (SwiftUI's own opener would hand any of them to the system).
+        // SwiftUI's default openURL hands any URL to the system; links must go through SafeOpen.
         .environment(\.openURL, OpenURLAction { [context] url in
             context.follow(url, context.document?.url.deletingLastPathComponent() ?? context.folder)
             return .handled
         })
-        // ⌘F and ⌘S reach this notebook before the app's menus (which act on the key window's
-        // tab), in both modes.
         .rendererKeys { key, flags, _ in
             guard flags.intersection([.command, .shift, .option, .control]) == .command else { return false }
             switch key {
@@ -232,7 +213,6 @@ private struct NotebookPage: View {
                             .onDisappear { place.gone(cell.id) }
                     }
                 }
-                // The transcript's sides for this width (no message rail here), no width cap.
                 .padding(.horizontal, ChatColumn.fitting(width.value).composerPadding + Space.xl)
                 .padding(.top, Size.Notebook.columnTop)
                 .padding(.bottom, Size.Notebook.columnBottom)

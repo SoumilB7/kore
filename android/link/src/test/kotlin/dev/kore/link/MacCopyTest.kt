@@ -15,7 +15,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** Phone updates from a Mac over KoreNet: checked as a GitHub release is, resumable, nothing unsigned on a release build. */
 class MacCopyTest {
     @get:Rule val tmp = TemporaryFolder()
 
@@ -25,7 +24,6 @@ class MacCopyTest {
     private val pair = Ed25519Sign.KeyPair.newKeyPair()
     private val sig = Ed25519Sign(pair.privateKey).sign(sums)
 
-    /** A Mac serving its files in 512 KiB pieces, as PhoneApp does; [cutAfter] pieces of the APK, then silence. */
     private class Mac(val files: Map<String, ByteArray>, var cutAfter: Int = Int.MAX_VALUE) : MacCopy.Reader {
         val asked = mutableListOf<Pair<String, Long>>()
         override suspend fun read(part: String, offset: Long): AppPiece? {

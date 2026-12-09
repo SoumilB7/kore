@@ -5,8 +5,6 @@ import Testing
 @testable import KoreCore
 @testable import KoreHost
 
-/// `kore-host update`'s words, over a release folder made here (a throwaway key, a script for a
-/// binary) and a stand-in curl that copies from it or fails like an offline box.
 @Suite("kore-host update words")
 struct HostUpdateFlowTests {
     let key = Curve25519.Signing.PrivateKey()
@@ -27,13 +25,11 @@ struct HostUpdateFlowTests {
         try HostUpdateTests.binary(says: "0.2.3").write(to: target)
     }
 
-    /// A signed release of `version`; `edit` changes SHA256SUMS after signing.
     func publish(_ version: String, edit: ((String) -> String)? = nil) throws {
         try HostUpdateTests.binary(says: version).write(to: release.appendingPathComponent(asset))
         let text = ReleaseManifest(version: version, commit: String(repeating: "c", count: 40), files: [asset: try ReleaseManifest.sha256(release.appendingPathComponent(asset))]).text
         try key.signature(for: Data(text.utf8)).write(to: release.appendingPathComponent("SHA256SUMS.sig"))
         try Data((edit?(text) ?? text).utf8).write(to: release.appendingPathComponent("SHA256SUMS"))
-        // Up two days before `at`, as curl -R keeps it.
         try FileManager.default.setAttributes([.modificationDate: at.addingTimeInterval(-2 * 86_400)], ofItemAtPath: release.appendingPathComponent("SHA256SUMS").path)
     }
 
@@ -42,7 +38,6 @@ struct HostUpdateFlowTests {
         var restarts = 0
     }
 
-    /// The flow with curl copying from `release` (or failing when `offline`); `chats` as the daemon says them.
     func flow(
         tty: Bool = true, offline: Bool = false, chats: (working: Int, open: Int)? = (0, 2), asked: Asked = Asked(),
         unpack: (@Sendable (URL, URL) throws -> Void)? = nil, said: Said
@@ -155,8 +150,6 @@ struct HostUpdateFlowTests {
         #expect(try installed().contains("0.2.3"))
     }
 
-    /// The box's disk fills while the update unpacks it (a release, or a Mac's pushed build): one
-    /// plain line, never the error's own words, and the old binary stays.
     @Test func aFullDiskSaysSoPlainlyAndChangesNothing() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try publish("0.3.0")
@@ -165,7 +158,6 @@ struct HostUpdateFlowTests {
         #expect(flow(asked: asked, unpack: { _, _ in throw CocoaError(.fileWriteOutOfSpace) }, said: said).update() == 1)
         #expect(said.lines.last == "  ✗ the box's disk is full · nothing changed", "\(said.lines)")
         #expect(asked.restarts == 0)
-        // A pushed build, packed: xz's own words for it.
         let file = root.appendingPathComponent("inbox/kore-host-linux-x86_64.xz")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try HostUpdateTests.binary(says: "0.3.0").write(to: file)
@@ -219,21 +211,16 @@ struct HostUpdateFlowTests {
         state.keptBy = "Soumil's MacBook Air"
         state.keptAt = now.addingTimeInterval(-86_400)
         #expect(rows() == ["update kept up to date by Soumil's MacBook Air"])
-        // A Mac that stopped saying so for two weeks no longer counts.
         state.keptAt = now.addingTimeInterval(-15 * 86_400)
         #expect(rows() == ["update 0.3.0 available · kore-host update"])
-        // What a Mac put here shows while it's the version running.
         state.pushed = UpdateState.Pushed(from: "0.2.3", to: "0.3.0", by: "mac", at: now.addingTimeInterval(-60))
         #expect(rows("0.3.0").last == "updated to 0.3.0 by mac, 1 min ago")
         #expect(rows("0.3.1").count == 1)
-        // RC7 (LS4-9): an unsigned build says so, and who pushed it.
         state.pushed?.unsigned = true
         #expect(rows("0.3.0").last == "unsigned build to 0.3.0 by mac, 1 min ago")
         #expect(state.unsignedBy(current: "0.3.0") == "mac" && state.unsignedBy(current: "0.3.1") == nil)
     }
 
-    /// RC7 (LS4-9): a signed release in place of a pushed build clears its unsigned mark, whoever
-    /// asked for it (here `kore-host update` by hand).
     @Test func aSignedReleaseClearsTheUnsignedMark() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try publish("0.3.0")
@@ -245,7 +232,6 @@ struct HostUpdateFlowTests {
     }
 }
 
-/// Journal lines while a test runs.
 final class JournalLines: @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [String] = []

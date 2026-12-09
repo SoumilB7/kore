@@ -1,9 +1,6 @@
 import AppKit
 import KoreUI
 
-/// Mermaid files open drawn: a flowchart as a diagram in the page, a broken one as mermaid's
-/// reason in one line with its source under it, drawn once it's fixed on disk; and a ```mermaid
-/// block in a Markdown file as a diagram in the column.
 final class MermaidPreview: ChatStoryline {
     override class var tags: Set<Tag> { [.files] }
 
@@ -54,7 +51,6 @@ final class MermaidPreview: ChatStoryline {
                 DiagramAnswer("line 3 of the source marked", Self.badLine) { ($0 as? String) == "3" },
                 DiagramAnswer("no diagram drawn", Self.svgs) { ($0 as? Int) == 0 },
                 DiagramSnapshot("mermaid-broken"),
-                // Fixed on disk: drawn in place.
                 WriteFiles([(Self.broken, Self.brokenText.replacingOccurrences(of: "--> -->", with: "-->"))]),
                 DiagramAnswer("the fixed file drawn", Self.svgs) { ($0 as? Int) == 1 },
                 DiagramAnswer("its reason gone", Self.reason) { ($0 as? String) == "" },
@@ -67,7 +63,6 @@ final class MermaidPreview: ChatStoryline {
     }
 }
 
-/// Waits for the active diagram's answer to a script to pass `check`.
 private struct DiagramAnswer: Step {
     let what: String
     let script: String
@@ -108,8 +103,6 @@ private struct DiagramAnswer: Step {
     }
 }
 
-/// Saves the window as `<name>.png`, with the diagrams' web views as WebKit drew them (the
-/// window's own snapshot may show them a frame behind, or not yet).
 private struct DiagramSnapshot: Step {
     let name: String
     var label: String { "Snapshot “\(name)” with its diagrams" }
@@ -131,7 +124,6 @@ private struct DiagramSnapshot: Step {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         base.draw(in: CGRect(origin: .zero, size: size))
-        // Opaque: they cover whatever frame of them the window's own picture holds.
         for shot in shots { shot.image.draw(in: shot.frame) }
         NSGraphicsContext.restoreGraphicsState()
         try rep.representation(using: .png, properties: [:])?.write(to: story.outputs.appendingPathComponent("\(name).png"))

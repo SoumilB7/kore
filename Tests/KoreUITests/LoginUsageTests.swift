@@ -22,7 +22,6 @@ struct LoginUsageTests {
         ]))
     }
 
-    /// A login's rows are Usage's rows: the model-scoped weeks too, and a session not begun.
     @Test func aLoginListsTheSameRowsAsUsage() {
         let bars = [
             PlanLimit(title: "Session (5hr)", used: 0, resetsAt: nil, window: 18000, idle: true),
@@ -44,7 +43,6 @@ struct LoginUsageTests {
             return reading(id == nil ? "me@example.com" : "new@example.com", used: id == nil ? 43 : 0)
         }, clock: { time })
         let main = key(), unused = key("other", email: "new@example.com")
-        // No card shows the list: a hover reads nothing.
         store.hover(unused)
         let card = Task { await store.show([main, unused]) }
         for _ in 0..<100 where calls.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
@@ -57,7 +55,6 @@ struct LoginUsageTests {
         for _ in 0..<100 where calls.count < 2 || store.state(unused) == .loading { try await Task.sleep(for: .milliseconds(2)) }
         #expect(calls == [nil, "other"])
         #expect(store.state(unused) == .ready(reading("new@example.com", used: 0), now))
-        // The active login's minute, a hovered login's five.
         time = time.addingTimeInterval(61)
         store.hover(unused)
         await store.refresh([main, unused])
@@ -136,7 +133,6 @@ struct LoginUsageTests {
         let card = Task { await store.show([main, other]) }
         async let second: Void = store.refresh([main, other])
         for _ in 0..<100 where calls == 0 { try? await Task.sleep(for: .milliseconds(2)) }
-        // A hover read waits behind the active login's.
         store.hover(other)
         await second
         for _ in 0..<200 where calls < 2 || active > 0 { try? await Task.sleep(for: .milliseconds(2)) }
@@ -314,7 +310,6 @@ struct LoginUsageTests {
         for _ in 0..<100 where !returned { try await Task.sleep(for: .milliseconds(2)) }
         #expect(chat.usage.reading == nil)
 
-        // Main's email must not stand in for an anonymous added API-key login.
         _ = CLIProfiles.note("codex", email: "main@example.com", workspace: "ChatGPT Pro")
         let keyLogin = try CLIProfiles.prepare("codex")
         CLIProfiles.adopt("codex", keyLogin, email: nil)

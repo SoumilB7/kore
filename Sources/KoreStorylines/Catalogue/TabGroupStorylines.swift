@@ -3,11 +3,6 @@ import Foundation
 import KoreUI
 import KoreModel
 
-// Browser-style tab groups (z-docs/design/tab-groups.html), on four chat tabs: made by holding
-// a tab on another, folded and opened by the chip, closed at once, a tab dragged out, and kept
-// through a relaunch.
-
-/// Four chat tabs of the variant's CLI.
 class TabGroupStoryline: ChatStoryline {
     override class var isFamily: Bool { self == TabGroupStoryline.self }
     override func steps() -> [any Step] { super.steps() + [OpenTabs(3)] }
@@ -25,23 +20,19 @@ enum TabGroupProbe {
         return tabs[index]
     }
 
-    /// The window's only group.
     @MainActor static func group(_ story: StoryContext) throws -> TabGroup {
         guard let group = try workspace(story).tabGroups.groups.first else { throw StoryFailure.modelMissing("a tab group") }
         return group
     }
 
-    /// Which tabs (by place) are in the group, in order.
     @MainActor static func members(_ story: StoryContext) throws -> [Int] {
         let workspace = try workspace(story)
         guard let id = workspace.tabGroups.groups.first?.id else { return [] }
         return workspace.tabs.indices.filter { workspace.tabGroups.member[workspace.tabs[$0].id] == id }
     }
 
-    /// An element drawn in a shown window.
     @MainActor static func shown(_ id: StoryID) -> Bool { StoryRegistry.entry(id.raw)?.frame != nil }
 
-    /// Groups two tabs through the model, as a drop does.
     static func make(_ tab: Int, onto other: Int) -> Do {
         Do("Group tab \(tab + 1) with tab \(other + 1)") { story in
             let workspace = try workspace(story)
@@ -50,8 +41,6 @@ enum TabGroupProbe {
     }
 }
 
-/// A tab pressed, its middle moved onto another tab's middle and held there past the wait, then
-/// let go: the drop that groups them.
 struct DwellDrop: Step {
     let tab: Int
     let onto: Int
@@ -64,18 +53,12 @@ struct DwellDrop: Step {
         let to = try await story.element(.id(StoryID.Tabs.tab(workspace.tabs[onto].id)))
         guard let window = from.window, let a = from.frame, let b = to.frame else { throw StoryFailure.modelMissing("the tabs' frames") }
         await story.input.drag(
-            // Held until the outline shows (the app's own dwell), however long a busy machine
-            // takes to get there: a fixed 2 s let go too early under load.
             from: CGPoint(x: a.midX, y: a.midY), to: CGPoint(x: b.midX, y: b.midY), in: window, steps: 10, hold: .seconds(8),
             until: { TabGroupProbe.shown(StoryID.TabGroups.target) })
-        // Let go once the outline shows: the drop's own pass.
         try await story.idle()
     }
 }
 
-/// Holding the last tab on the second groups them, the held one after it, in the first free
-/// colour; the outline shows on the tab before the drop. The name popup opens with its field
-/// taking the keys: typing names the group, Return closes it.
 final class TabGroupMake: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -102,8 +85,6 @@ final class TabGroupMake: TabGroupStoryline {
     }
 }
 
-/// The chip's click folds the group: its tabs leave the strip but the open one, which folds in
-/// once another tab is picked; ⌃⇥ passes them; a second click opens the group again.
 final class TabGroupFold: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -140,7 +121,6 @@ final class TabGroupFold: TabGroupStoryline {
     }
 }
 
-/// Clicks the window's one chip.
 struct PressChip: Step {
     var label: String { "Click the group's chip" }
 
@@ -150,8 +130,6 @@ struct PressChip: Step {
     }
 }
 
-/// Close group from the chip's popup, with a chat in it working: the popup asks once, and Stop
-/// and close closes both tabs; the group is gone.
 final class TabGroupClose: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [[.startTurn, .wait(.interrupt), .finishTurn(.interrupted)]]) }
@@ -177,7 +155,6 @@ final class TabGroupClose: TabGroupStoryline {
     }
 }
 
-/// Right-clicks the window's one chip: its popup.
 struct RightClickChip: Step {
     var label: String { "Right-click the group's chip" }
 
@@ -187,8 +164,6 @@ struct RightClickChip: Step {
     }
 }
 
-/// The middle tab of a three-tab group dragged past the last tab: it leaves the group, which
-/// keeps the other two side by side.
 final class TabGroupDragOut: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -210,7 +185,6 @@ final class TabGroupDragOut: TabGroupStoryline {
     }
 }
 
-/// Drags a tab by its middle to just past another tab's end, without resting on the way.
 struct DragTabPast: Step {
     let tab: Int
     let past: Int
@@ -221,12 +195,10 @@ struct DragTabPast: Step {
         let from = try await story.element(.id(StoryID.Tabs.tab(workspace.tabs[tab].id)))
         let to = try await story.element(.id(StoryID.Tabs.tab(workspace.tabs[past].id)))
         guard let window = from.window, let a = from.frame, let b = to.frame else { throw StoryFailure.modelMissing("the tabs' frames") }
-        // The tab's own button is narrower than the tab: the far end of the other's, plus a little.
         await story.input.drag(from: CGPoint(x: a.midX, y: a.midY), to: CGPoint(x: b.maxX + a.width / 2, y: a.midY), in: window, steps: 8)
     }
 }
 
-/// A named, recoloured, folded group comes back through a relaunch as it was.
 final class TabGroupRelaunch: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -255,8 +227,6 @@ final class TabGroupRelaunch: TabGroupStoryline {
     }
 }
 
-/// `ManyTabsCost` with its forty tabs in eight open groups of five: the strip's chips and lines
-/// in place while tabs switch. Nothing is asserted; the numbers go to `nav.notes`.
 final class ManyTabsGroupedCost: Storyline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -275,9 +245,6 @@ final class ManyTabsGroupedCost: Storyline {
     }
 }
 
-/// Two groups, one folded, through the window's own close and an open of the folder again (as
-/// the Welcome's recents or `kore open` open it, from what the close saved), in a Kore its
-/// installer started: names, colours, fold and tabs come back as they were.
 final class TabGroupWindowReopen: TabGroupStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -303,7 +270,6 @@ final class TabGroupWindowReopen: TabGroupStoryline {
     ]
 
     override func steps() -> [any Step] {
-        // Kore as install.sh starts it after an install or update: its build settings passed on.
         [
             Do("Kore started by its installer") { _ in
                 Workspace.storyLaunch = ["KORE_BUILD_SHA": "6d23295", "KORE_RELEASE_TAG": "v0.3.7", "KORE_SIGN_IDENTITY": "Kore"]

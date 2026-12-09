@@ -8,14 +8,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What the full-control screens draw from the Mac's state: models, rescue rows, groups, history days. */
 class ControlModelTest {
     private fun o(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
     private fun list(s: String) = Json.parseToJsonElement(s).let { it as kotlinx.serialization.json.JsonArray }.map { it.jsonObject }
 
     @Test fun modelFamilies() {
-        // As a CLI lists them: families in the order of their first model, versions newest first,
-        // a " · 1M" tail kept on its version's chip, a name with no number a family of its own.
         val models = list("""[
             {"id":"a","name":"Atlas 5.5"},{"id":"a1m","name":"Atlas 5.5 · 1M"},{"id":"f","name":"Fern 5.2"},
             {"id":"b","name":"Brook 5.5"},{"id":"f51","name":"Fern 5.1"},{"id":"a5","name":"Atlas 5"},
@@ -27,7 +24,6 @@ class ControlModelTest {
         assertEquals(listOf("a", "a1m", "a5", "a410", "a48"), f[0].ids)
         assertEquals(listOf("sol61" to "6.1", "sol" to "6"), f[4].versions)
         assertTrue(f[5].versionless && !f[0].versionless)
-        // No ids on any chip.
         assertTrue(f.flatMap { it.versions }.none { (id, label) -> label == id && label.isNotEmpty() })
     }
 
@@ -48,13 +44,10 @@ class ControlModelTest {
         assertEquals(listOf("low", "medium", "high", "xhigh", "max"), old.map { it.level })
         assertEquals(listOf("xhigh"), old.filter { !it.offered }.map { it.level })
         assertTrue(ControlModel.efforts(snap, "p", models[0]).all { it.offered })
-        // A model with no effort: no segment at all.
         assertTrue(ControlModel.efforts(snap, "p", models[2]).isEmpty())
-        // Picking it from xhigh: the nearest level below it offers.
         val scale = old.map { it.level }
         assertEquals("high", ControlModel.effortFallback("xhigh", listOf("low", "medium", "high", "max"), scale))
         assertEquals("max", ControlModel.effortFallback("max", listOf("low", "medium", "high", "max"), scale))
-        // A CLI without a scale (a box before its list): the models' own levels, lowest first.
         val bare = o("""{"clis":[{"provider":"q","models":[{"id":"x","name":"Orbit-6 Sol","efforts":["high","low","medium"]}]}]}""")
         assertEquals(listOf("low", "medium", "high"), ControlModel.efforts(bare, "q", ControlModel.models(bare, "q")[0]).map { it.level })
     }
@@ -82,7 +75,6 @@ class ControlModelTest {
         val segs = ControlModel.segments(w)
         assertEquals(3, segs.size)
         assertEquals(2, (segs[0] as ControlModel.Segment.Group).tabs.size)
-        // A tab whose group isn't listed shows as a loose tab.
         assertTrue(segs[2] is ControlModel.Segment.Tab)
     }
 

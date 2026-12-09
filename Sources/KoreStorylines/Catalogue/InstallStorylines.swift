@@ -2,11 +2,6 @@ import Foundation
 import KoreCore
 import KoreUI
 
-/// A Mac without the variant's CLI (cli-install.html): New tab's bar shows its not-installed
-/// mark; a click grows the bar into the install card; Install runs the installer (here a fake
-/// one, in a HOME of its own) with its stages and size along the bar's top edge; "✓ … installed"
-/// shows, the bar folds back without the mark, and the CLI starts a chat. Kore finds the new
-/// binary by its own lookup, with no restart.
 final class InstallMissingCLI: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -24,7 +19,6 @@ final class InstallMissingCLI: Storyline {
             ExpectElement(.id(StoryID.NewTab.missing(other)), .absent),
             ExpectElement(.id(card), .absent),
             Snapshot("install-missing"),
-            // The click grows the bar into the card.
             Press(.id(StoryID.NewTab.provider(provider))),
             WaitForElement(.id(card)),
             Expect("the card offering to install", found: { _ in CLIInstalls.shared.storyState }) { _ in CLIInstalls.shared.storyState == "offer" },
@@ -32,7 +26,6 @@ final class InstallMissingCLI: Storyline {
             ExpectElement(.id(card.part(.cancel))),
             Expect("no chat started") { $0.app.chat == nil },
             Snapshot("install-card"),
-            // Install: the stages and the size, the line along the top edge.
             Press(.id(card.part(.install))),
             WaitForElement(.id(card.part(.working))),
             Expect("the download's size in the stage line", found: { _ in CLIInstalls.shared.storyState }) { _ in
@@ -40,21 +33,17 @@ final class InstallMissingCLI: Storyline {
                 return line.hasPrefix("installing: Downloading · ") && line.hasSuffix(" of 29 MB")
             },
             Snapshot("install-progress"),
-            // Installed: said for a moment, the mark gone, then the bar folds back.
             WaitForElement(.id(card.part(.done)), timeout: .seconds(20)),
             ExpectElement(.id(StoryID.NewTab.missing(provider)), .absent),
             ExpectElement(.id(card.part(.working)), .absent),
             Snapshot("install-done"),
             ExpectElement(.id(card), .absent, timeout: .seconds(5)),
-            // The CLI is usable: its chat starts from the same bar.
             Press(.id(StoryID.NewTab.provider(provider))),
             Expect("a \(provider) chat started", found: { $0.app.chat?.providerID }) { $0.app.chat?.providerID == provider },
         ]
     }
 }
 
-/// The install fails offline: the card says "Couldn't install …" with one reason (never the
-/// installer's words), Try again and Copy command; with the network back, Try again installs.
 final class InstallFailsOffline: Storyline {
     override class var tags: Set<Tag> { [.chat] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -77,7 +66,6 @@ final class InstallFailsOffline: Storyline {
             ExpectElement(.id(card.part(.working)), .absent),
             ExpectElement(.id(StoryID.NewTab.missing(provider))),
             Snapshot("install-failed"),
-            // The network is back: Try again installs.
             Do("the network back") { _ in CLIInstaller.standIn.value?.script = try FakeMac.script(FakeMac.succeeds) },
             Press(.id(card.part(.retry))),
             WaitForElement(.id(card.part(.done)), timeout: .seconds(20)),
@@ -86,9 +74,6 @@ final class InstallFailsOffline: Storyline {
     }
 }
 
-/// A Mac of the storyline's own: Kore's lookup searches only a fresh HOME (nothing installed),
-/// the installer is a script that prints stages and puts a binary answering `--version` in its
-/// `~/.local/bin`, and the scripted status reads fail while that binary isn't there.
 private struct FakeMac: Step {
     let provider: String
     let installer: String
@@ -109,14 +94,12 @@ private struct FakeMac: Step {
         ScriptedAccounts.shared.lookup.insert(provider)
     }
 
-    /// Kore's status read of both CLIs, as at launch.
     static func readStatus(_ providers: String...) -> Do {
         Do("Kore reads the CLIs' status, as at launch") { _ in
             for provider in providers { Task { await AccountStore.shared.refresh(provider) } }
         }
     }
 
-    /// The script's file, written once a run.
     static func script(_ text: String) throws -> URL {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("kore-installer-\(abs(text.hashValue)).sh")
         try text.write(to: file, atomically: true, encoding: .utf8)

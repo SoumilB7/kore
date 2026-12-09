@@ -1,9 +1,6 @@
 import Darwin
 import Foundation
 
-/// The navigation bench's memory and CPU sampler (phase 11 research-harness.md, addendum): Kore's
-/// physical footprint and CPU, and its CLI children's, at 10 Hz on a utility queue, so it keeps
-/// sampling through a main-thread stall. Only runs under KORE_BENCH.
 final class DevResourceSampler: @unchecked Sendable {
     struct Sample {
         let time: Double
@@ -13,7 +10,6 @@ final class DevResourceSampler: @unchecked Sendable {
         let cliCPU: Double
     }
 
-    /// One step's numbers.
     struct Step {
         var memStartMB = 0.0
         var memPeakMB = 0.0
@@ -67,7 +63,6 @@ final class DevResourceSampler: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Marks the start of a step.
     func begin() {
         let now = Self.sample()
         lock.lock()
@@ -80,8 +75,6 @@ final class DevResourceSampler: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// The step's numbers, from its start to now. `settledFrom` is when it settled: the settled
-    /// footprint is the mean of the samples from 1 s after that (or the last 5).
     func end(settledFrom settled: Double?) -> Step {
         let now = Self.sample()
         let peakNow = Self.vmInfo().peak
@@ -96,7 +89,6 @@ final class DevResourceSampler: @unchecked Sendable {
         let mb = { (bytes: UInt64) in Double(bytes) / 1_048_576 }
         step.memStartMB = mb(window.first?.footprint ?? 0)
         let sampledPeak = window.map(\.footprint).max() ?? 0
-        // The kernel's lifetime peak is exact when it rose during the step.
         if peakNow > ledgerStart {
             step.memPeakMB = mb(peakNow)
             step.peakExact = true
@@ -125,14 +117,11 @@ final class DevResourceSampler: @unchecked Sendable {
         return step
     }
 
-    /// The raw series since a step began (KORE_BENCH_TRACE=1).
     func trace() -> [Sample] {
         lock.lock()
         defer { lock.unlock() }
         return Array(samples[stepStart...])
     }
-
-    // MARK: - Reading the kernel
 
     static func sample() -> Sample {
         let (cliMemory, cliCPU) = cliTree()
@@ -141,7 +130,6 @@ final class DevResourceSampler: @unchecked Sendable {
             cliFootprint: cliMemory, cliCPU: cliCPU)
     }
 
-    /// phys_footprint (what vmmap shows) and the kernel's lifetime peak of it.
     static func vmInfo() -> (footprint: UInt64, peak: UInt64) {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -154,7 +142,6 @@ final class DevResourceSampler: @unchecked Sendable {
         return (info.phys_footprint, UInt64(max(info.ledger_phys_footprint_peak, 0)))
     }
 
-    /// Mach ticks to seconds (125/3 ns per tick on this M4).
     private static let timebase: Double = {
         var info = mach_timebase_info_data_t()
         mach_timebase_info(&info)
@@ -174,7 +161,6 @@ final class DevResourceSampler: @unchecked Sendable {
         return Double(info.ri_user_time + info.ri_system_time) * timebase
     }
 
-    /// The CLI processes under Kore (live ones; RUSAGE_CHILDREN only counts reaped children).
     static func cliTree() -> (footprint: UInt64, cpu: Double) {
         var memory: UInt64 = 0
         var cpu = 0.0
@@ -198,7 +184,6 @@ final class DevResourceSampler: @unchecked Sendable {
         return Array(buffer.prefix(Int(bytes) / MemoryLayout<pid_t>.size)).filter { $0 > 0 }
     }
 
-    /// This thread's CPU so far, for the sampler's own cost.
     private static func threadCPU() -> Double {
         var info = thread_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)

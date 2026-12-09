@@ -5,9 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Stopped agents wait in the agent map's Stopped group, and come back to the running rows when
-/// they run again; each CLI's way of running one again reaches the transcript as `agentResumed`.
-/// Every ended agent's meter says how it ended.
 @MainActor
 @Suite("Stopped agents")
 struct StoppedAgentsTests {
@@ -19,7 +16,6 @@ struct StoppedAgentsTests {
         nodes.map { String(repeating: ".", count: $0.depth) + $0.id }
     }
 
-    /// scout (with reader under it) and writer; the turn is stopped while scout and reader run.
     private func stoppedTurn() -> Script {
         let script = Script()
         script.send("Use some helpers")
@@ -41,7 +37,6 @@ struct StoppedAgentsTests {
         #expect(store.agentSummary.count == 1)
         #expect(store.agentSummary.stopped == 2)
         #expect(store.agentSummary.first.map(\.id) == ["writer"])
-        // Stopped live, each has the time it ran.
         #expect(store.agent("scout")?.duration != nil)
         #expect(store.agent("reader")?.duration != nil)
     }
@@ -51,7 +46,6 @@ struct StoppedAgentsTests {
         script.on(.agentResumed(id: "scout"))
         _ = script.sections
         let map = script.store.agentTree()
-        // Its stopped reader stays in the group.
         #expect(names(map.running) == ["scout"])
         #expect(map.running.map(\.isLast) == [true])
         #expect(script.store.agent("scout")?.status == .running)
@@ -61,13 +55,11 @@ struct StoppedAgentsTests {
 
         script.on(.agentFinished(id: "scout", .completed, result: "Scouted"))
         _ = script.sections
-        // Newest first: writer spawned after scout.
         #expect(names(script.store.agentTree().done) == ["writer", "scout"])
         #expect(script.store.agentTree().running.isEmpty)
         #expect(script.store.agent("scout")?.duration != nil)
     }
 
-    /// A running agent under a stopped one hangs off the chat.
     @Test func aLiveChildOfAStoppedAgentRunsUnderTheChat() {
         let script = stoppedTurn()
         script.on(.agentResumed(id: "reader"))
@@ -90,8 +82,6 @@ struct StoppedAgentsTests {
         #expect(summary.first.map(\.id) == ["scout"])
     }
 
-    // MARK: Meters
-
     private func info(
         _ status: TranscriptStore.AgentInfo.Status, duration: TimeInterval? = nil, tokens: Int? = nil
     ) -> TranscriptStore.AgentInfo {
@@ -106,8 +96,6 @@ struct StoppedAgentsTests {
         AgentNodeMeter.text(info, duration: info.duration, waiting: waiting, hidden: hidden, background: background)
     }
 
-    /// A row's right-hand word: how an ended agent ended, "bg" for a background one, and a
-    /// failed one just "failed" (option C); tokens are the detail's.
     @Test func theMeterSaysHowAnAgentEnded() {
         #expect(meter(info(.running, duration: 72, tokens: 18_400)) == "1:12")
         #expect(meter(info(.running, duration: 495, tokens: 64_000), waiting: true, background: true) == "bg · waiting · 8:15")
@@ -120,8 +108,6 @@ struct StoppedAgentsTests {
         #expect(meter(info(.running, duration: 72, tokens: 18_400), hidden: 3) == "1:12 · +3 folded")
     }
 
-    /// Read back, a stopped turn's agent has no true end: no time, no tokens, and its meter
-    /// says just "stopped", never nothing.
     @Test func aStoppedAgentWithNoDataReadsStopped() {
         let script = Script()
         script.on(.replayed([
@@ -135,10 +121,6 @@ struct StoppedAgentsTests {
         #expect(scout.map { meter($0, background: true) } == "bg · stopped")
     }
 
-    // MARK: Keys and selection
-
-    /// ↑ ↓ meet the running rows, the Done row and its agents while it's open, then the Stopped
-    /// row; an agent selected inside a closed group stays selected, the group's row highlighted.
     @Test func theKeysMeetTheRowsInOrder() {
         let script = stoppedTurn()
         script.on(.agentResumed(id: "reader"))
@@ -148,31 +130,23 @@ struct StoppedAgentsTests {
         #expect(closed.stops == [.agent("reader"), .fold(.done), .fold(.stopped)])
         let open = AgentMapRows(trees, folded: [], open: [.done, .stopped])
         #expect(open.stops == [.agent("reader"), .fold(.done), .agent("writer"), .fold(.stopped), .agent("scout")])
-        // Selected, then its group closed: the group's row has the highlight, the agent stays.
         #expect(closed.selection("scout")?.id == "scout")
         #expect(closed.highlight(selected: "scout", cursor: nil) == .fold(.stopped))
         #expect(open.highlight(selected: "scout", cursor: nil) == .agent("scout"))
-        // A group's row reached by keys holds the highlight.
         #expect(open.highlight(selected: "reader", cursor: .done) == .fold(.done))
-        // Nothing picked: the first row shown.
         #expect(closed.selection(nil)?.id == "reader")
         #expect(closed.fold(of: "writer") == .done)
 
-        // Nothing shown at all: the newest agent, its group's row highlighted.
         let ended = AgentMapRows(stoppedTurn().store.agentTree(), folded: [], open: [])
         #expect(ended.stops == [.fold(.done), .fold(.stopped)])
         #expect(ended.selection(nil)?.id == "writer")
         #expect(ended.highlight(selected: "writer", cursor: nil) == .fold(.done))
     }
 
-    // MARK: Claude
-
     private func line(_ json: String) -> ClaudeEvent {
         ClaudeEvent(message: (try? JSONValue.parse(Data(json.utf8))) ?? .null)
     }
 
-    /// Claude runs an agent again with SendMessage: "Resuming agent …", then the agent's task
-    /// starts again under its own id from the SendMessage call, and reports under that call.
     @Test func claudeSendMessageResumesTheAgent() {
         let translator = ClaudeTranslator(folder: URL(fileURLWithPath: "/tmp"), sessionId: nil)
         let lines = [
@@ -197,13 +171,11 @@ struct StoppedAgentsTests {
             default: nil
             }
         }
-        // The Resuming answer and the task's start both say it; the transcript takes it once.
         #expect(agents == [
             "spawned toolu_A", "finished toolu_A stopped", "resumed toolu_A", "resumed toolu_A", "finished toolu_A completed",
         ])
     }
 
-    /// The same read back from a transcript: the run's report names the SendMessage call.
     @Test func claudeReadBackFinishesTheResumedRun() {
         let translator = ClaudeTranslator(folder: URL(fileURLWithPath: "/tmp"), sessionId: nil)
         let messages = [
@@ -224,9 +196,6 @@ struct StoppedAgentsTests {
         #expect(store.agentTree().done.map(\.id) == ["toolu_A"])
     }
 
-    // MARK: Codex
-
-    /// Codex runs a child again with followup_task: the child thread starts another turn.
     @Test func codexFollowUpResumesTheChild() {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
         func item(_ kind: String, _ id: String) -> CodexEvent {
@@ -257,7 +226,6 @@ struct StoppedAgentsTests {
         #expect(agents == ["spawned child", "finished child stopped", "resumed child", "finished child completed"])
     }
 
-    /// Read back, a rollout has no child turns: a later run's end is a report of its own.
     @Test func codexReadBackTakesALaterRunsEnd() {
         let translator = CodexTranslator(folder: URL(fileURLWithPath: "/tmp"))
         var events: [ChatEvent] = []

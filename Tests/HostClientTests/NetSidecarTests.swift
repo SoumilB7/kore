@@ -3,8 +3,6 @@ import HostClient
 import Tailnet
 import Testing
 
-/// Kore.app's own `kore-tailnet`: where it's found, and (with `KORE_TAILNET_BIN`, built by
-/// scripts/build-tailnet.sh) started with a key and stopped, signed out: it never logs in.
 @Suite("kore-tailnet on the Mac")
 struct NetSidecarTests {
     nonisolated static let binary = ProcessInfo.processInfo.environment["KORE_TAILNET_BIN"]
@@ -43,11 +41,9 @@ struct NetSidecarTests {
         while sidecar.running, Date() < end { usleep(20_000) }
         #expect(!sidecar.running)
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("t/kt.sock").path))
-        // The state on disk is sealed: a wrong key is refused.
         #expect(throws: (any Error).self) { try NetSidecar.start(helper: URL(fileURLWithPath: Self.binary!), folder: root.appendingPathComponent("t"), key: Data(repeating: 1, count: 32)) }
     }
 
-    /// The e2e run's node: ephemeral and named, signed out at the end while the program runs on.
     @Test(.enabled(if: binary != nil)) func anEphemeralNodeSignsOutAndRunsOn() throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }

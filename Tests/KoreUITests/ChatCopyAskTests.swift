@@ -7,9 +7,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A chat copied at a phone's ask (`chat.copyVia`, cap "copyVia"): its box found by device id, the ends
-/// it can't copy refused in a line with nothing changed, and a copy into a window here landing as
-/// a tab behind the one shown, the source untouched.
 @MainActor
 @Suite("chat copy at a phone's ask", .ownCeilings, .serialized)
 struct ChatCopyAskTests {
@@ -55,8 +52,6 @@ struct ChatCopyAskTests {
         #expect(await line(.chat(fresh, in: window), .mac(window)) == "That chat has nothing to copy yet")
     }
 
-    /// A box the phone isn't allowed on is refused before anything is dialled, whichever end it is
-    /// (box to Mac, Mac to box, box to box either way, and a box's folder window here).
     @Test func aBoxThePhoneIsntAllowedOnIsRefusedUndialled() async throws {
         let suite = "kca-\(UUID().uuidString.prefix(6))"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -94,7 +89,6 @@ struct ChatCopyAskTests {
         #expect(await line(fine, there) == no)
         #expect(await line(here, .box(device: allowed.uuidString, windowId: "w_1")) == no)
         #expect(dialled.isEmpty && Set(asked) == [allowed, refused])
-        // A box's window on this Mac is that box's folder, whatever the phone calls it.
         let binding = BoxBinding(alias: "kca-labbox", folder: "/srv/app")
         let box = Workspace(folder: binding.folderURL, restore: false, box: binding)
         dialled = []
@@ -105,7 +99,6 @@ struct ChatCopyAskTests {
         #expect(await line(here, .mac(box)) == no && dialled.isEmpty)
     }
 
-    /// A Codex rollout in `folder` for `session`.
     static func rollout(_ folder: String, _ session: String = session) -> String {
         [
             #"{"timestamp":"2026-11-10T06:29:00.000Z","type":"session_meta","payload":{"id":"\#(session)","timestamp":"2026-11-10T06:29:00.000Z","cwd":"\#(folder)","originator":"kore","cli_version":"0.1"}}"#,
@@ -133,7 +126,6 @@ struct ChatCopyAskTests {
         ChatPasting.copies = { ChatCopies(env: env, staging: root.appendingPathComponent("staging"), trash: root.appendingPathComponent("trash")) }
         ChatCopyMarks.shared.url = root.appendingPathComponent("chat-copies.json")
 
-        // The source: open here, on its CLI's highest mode.
         let provider = try #require(Registry.provider(cli))
         let home = Workspace(folder: a, restore: false)
         home.open(SessionSummary(id: Self.session, agent: provider.historyAgent, title: "Repos", updated: .now))
@@ -144,11 +136,9 @@ struct ChatCopyAskTests {
         let window = sameFolder ? home : Workspace(folder: b, restore: false)
         defer { for tab in home.tabs + window.tabs { tab.chat?.close() } }
         let shown = window.activeTab.id
-        // The phone's CLI and title give way to this Mac's own.
         let result = await ChatCopyAsk.run(from: .chat(chat, in: home), to: .mac(window), provider: "other", title: "wrong", phone: UUID(), refuses: { _, _ in "never asked: no box" })
         if case .failure(let failure) = result { Issue.record("\(failure.line)") }
         let landed = try #require(window.tabs.compactMap(\.chat).first { $0.sessionId != nil && $0.sessionId != Self.session })
-        // Behind the tab shown, whichever it is (a New tab too).
         #expect(window.activeTab.id == shown && window.tabs.first { $0.chat === landed }?.id != shown)
         #expect(landed.provider.id == cli && landed.title == (sameFolder ? "Repos (copy)" : "Repos"))
         #expect(landed.controls.mode == provider.modes[0].id && landed.controls.mode != top)

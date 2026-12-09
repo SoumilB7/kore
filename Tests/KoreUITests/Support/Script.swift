@@ -3,8 +3,6 @@ import Foundation
 @testable import KoreUI
 @testable import src
 
-/// A transcript fed by hand: short calls for the events a rule test needs, and the drawn rows
-/// as one line each ("§ hello", "tool Bash stopped", "fold Worked for 2s interrupted").
 @MainActor
 final class Script {
     let store = TranscriptStore()
@@ -19,7 +17,6 @@ final class Script {
     func say(_ block: BlockID, _ text: String) { on(.text(block, .answer, text)) }
     func finish(_ turn: TurnID, _ outcome: TurnOutcome = .completed) { on(.turnFinished(turn, outcome, duration: .seconds(2))) }
 
-    /// A whole turn: a message, one tool call, an answer.
     func turn(_ turn: TurnID, _ message: String) {
         send(message)
         start(turn)
@@ -37,8 +34,6 @@ final class Script {
 
     var items: [TranscriptStore.Item] { sections.flatMap(\.items) }
 
-    /// Each section as its header line ("§ text", "§ start" before the first message) and then
-    /// its items, one line each.
     var lines: [String] {
         sections.flatMap { section in
             ["§ " + (section.header.map(\.text) ?? "start")] + section.items.map { Self.line($0.row) }

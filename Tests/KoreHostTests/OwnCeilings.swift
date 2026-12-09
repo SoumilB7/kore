@@ -1,8 +1,6 @@
 import Testing
 import src
 
-/// Each test with mode ceilings of its own (`ModeCeilings.kept`): none it leaves reaches another
-/// test, or a later run.
 struct OwnCeilings: TestTrait, SuiteTrait, TestScoping {
     var isRecursive: Bool { true }
 

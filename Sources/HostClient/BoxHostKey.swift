@@ -1,26 +1,12 @@
 import Foundation
 
-/// A box's SSH host key on first contact: the key the box shows, captured by ssh itself into a
-/// scratch known_hosts (`StrictHostKeyChecking=accept-new`, through the alias's own config:
-/// ProxyCommand, HostKeyAlias, port), its fingerprint as ssh prints it, and on Trust the very
-/// lines ssh wrote, added to the user's known_hosts: what `ssh -o StrictHostKeyChecking=accept-new`
-/// would have done. Trust looks again first and adds nothing unless the box still shows the key
-/// that was shown. A changed key never gets here (it's never offered).
 package enum BoxHostKey {
-    /// What the line offers: the fingerprints, and the lines Trust adds.
     package struct Offer: Equatable, Sendable {
-        /// The SSH alias (or destination) the key is for.
         package var ssh: String
-        /// "ED25519 SHA256:…", one per key the box showed.
         package var fingerprints: [String]
-        /// known_hosts lines, as ssh wrote them.
         package var lines: [String]
-        /// The command for the user's own Terminal ("ssh mybox-cf"), for Copy.
         package var command: String
-        /// It's the key this box had before over this alias (`BoxList.keysSeen`): the alias points
-        /// at a new address (a Cloudflare quick tunnel's new hostname), not a new box.
         package var moved = false
-        /// Set up was under way when the key stopped it: Trust goes on with it.
         package var setUp = false
 
         package init(ssh: String, fingerprints: [String], lines: [String], command: String, moved: Bool = false, setUp: Bool = false) {
@@ -32,23 +18,18 @@ package enum BoxHostKey {
             self.setUp = setUp
         }
 
-        /// The line: "mybox-cf's host key is new · ED25519 SHA256:…", or, a box seen before over
-        /// it, "mybox-cf now points at a new address · ED25519 SHA256:…".
         package var line: String {
             let key = fingerprints.first ?? "a key Kore couldn't read"
             return (moved ? "\(ssh) now points at a new address · " : "\(ssh)'s host key is new · ") + key
         }
     }
 
-    /// ssh-keygen (tests: a stand-in).
     package static let keygen = "/usr/bin/ssh-keygen"
 
-    /// The key `ssh` sees for `alias` now, and its fingerprints: nil when ssh couldn't get one.
     package static func scan(_ alias: String, shell: BoxShell, keygen: String = keygen) async -> (fingerprints: [String], lines: [String])? {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("kore-hostkey-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: scratch) }
         guard FileManager.default.createFile(atPath: scratch.path, contents: Data()) else { return nil }
-        // Auth is never tried past "none": only the key exchange matters, nothing runs there.
         let options = [
             "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + scratch.path,
             "-o", "GlobalKnownHostsFile=/dev/null", "-o", "UpdateHostKeys=no", "-o", "PreferredAuthentications=none",
@@ -63,7 +44,6 @@ package enum BoxHostKey {
         return (fingerprints, lines)
     }
 
-    /// `ssh-keygen -l` lines ("256 SHA256:abc… host (ED25519)") as "ED25519 SHA256:abc…".
     package static func fingerprints(_ output: String) -> [String] {
         var out: [String] = []
         for line in output.split(whereSeparator: \.isNewline) {
@@ -76,9 +56,7 @@ package enum BoxHostKey {
         return out
     }
 
-    /// The keys in known_hosts lines ("ssh-ed25519 AAAA…"), whatever they call the host: with
-    /// `HashKnownHosts` ssh writes its name under a new salt each time. A marked line (`@revoked`,
-    /// `@cert-authority`) is no host's key.
+    // With HashKnownHosts ssh re-salts host names each write; @revoked/@cert-authority lines are not host keys.
     package static func keys(_ lines: [String]) -> Set<String> {
         Set(lines.compactMap { line in
             let words = line.split(whereSeparator: \.isWhitespace)
@@ -87,8 +65,6 @@ package enum BoxHostKey {
         })
     }
 
-    /// The keys ssh already trusts `alias` with: its known_hosts lines for the name ssh looks it
-    /// up by now (`HostKeyAlias`, else its host and port), hashed or not.
     package static func known(_ alias: String, shell: BoxShell, file: String? = nil, keygen: String = keygen) async -> Set<String> {
         let said = await BoxShell.process(shell.ssh, Array(await BoxSSH.argv(alias, program: shell.ssh, options: ["-G"], []).dropFirst()))
         guard said.ok, let name = knownHostsName(config: said.output) else { return [] }
@@ -96,7 +72,6 @@ package enum BoxHostKey {
         return found.ok ? keys(found.output.split(whereSeparator: \.isNewline).map(String.init)) : []
     }
 
-    /// The name ssh looks a host up by in known_hosts, from `ssh -G`.
     static func knownHostsName(config: String) -> String? {
         var said: [String: String] = [:]
         for line in config.split(whereSeparator: \.isNewline) {
@@ -109,8 +84,6 @@ package enum BoxHostKey {
         return "[\(host)]:\(port)"
     }
 
-    /// What a key means for a box whose keys were `before`. One of a kind not seen before counts
-    /// as different: nothing says it's the same box.
     package enum Against: Equatable, Sendable { case unknown, same, different }
 
     package static func against(_ before: Set<String>, _ lines: [String]) -> Against {
@@ -119,14 +92,11 @@ package enum BoxHostKey {
         return !now.isEmpty && now.isSubset(of: before) ? .same : .different
     }
 
-    /// The line for a box that shows another key than it had: never a Trust.
     static func differentLine(_ ssh: String, _ fingerprints: [String]) -> String {
         "This could be an attack: \(ssh) shows a different key than before, so Kore won't trust it · check with the box · "
             + (fingerprints.first ?? "a key Kore couldn't read")
     }
 
-    /// The known_hosts file ssh writes for `alias` (`ssh -G`'s first `userknownhostsfile`, `~`
-    /// expanded); `~/.ssh/known_hosts` when it doesn't say.
     static func knownHostsFile(_ alias: String, shell: BoxShell, home: String = NSHomeDirectory()) async -> String {
         let address = BoxAddress(alias)
         let said = await BoxShell.process(shell.ssh, ["-G"] + (address?.options ?? []) + ["--", address?.host ?? alias], limit: shell.reach)
@@ -145,18 +115,13 @@ package enum BoxHostKey {
         return fallback
     }
 
-    /// Why Trust added nothing.
     package enum Refusal: Error, Equatable, Sendable {
-        /// The box shows another key than the one shown: never trusted.
         case changed
-        /// ssh couldn't get a key this time.
         case unreachable
-        /// The file couldn't be written.
         case unwritable(String)
     }
 
-    /// Trust: looks again, and only when the box shows the key that was shown adds ssh's own lines
-    /// (this look's, for where the alias points now) to `file` (made 0600 in a 0700 folder when new). Nil: trusted.
+    // Re-scan before trusting: add the key only if the box still shows the one the user saw.
     package static func trust(_ offer: Offer, shell: BoxShell, file: String, keygen: String = keygen) async -> Refusal? {
         guard let now = await scan(offer.ssh, shell: shell, keygen: keygen) else { return .unreachable }
         guard Set(now.fingerprints) == Set(offer.fingerprints), keys(now.lines) == keys(offer.lines), !keys(now.lines).isEmpty else { return .changed }

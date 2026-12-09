@@ -2,9 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-// Parts every renderer shares (look §2, "Shared states").
-
-/// A centred state: glyph, title, one line, buttons (phase 09 §7's states).
 struct RendererState: View {
     var symbol = "doc"
     let title: String
@@ -27,8 +24,6 @@ struct RendererState: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// "data.csv is 212 MB.": over the renderer's limit.
-    /// `asText` false: a picture or a document, which has no text to open instead.
     static func tooLarge(_ file: FileInfo, context: RendererContext, asText: Bool = true) -> RendererState {
         RendererState(
             title: "\(file.url.lastPathComponent) is \(FileEditorView.size(Int(file.size))).",
@@ -38,7 +33,6 @@ struct RendererState: View {
                 : [("Open with Default App", { StoryHost.open(file.url) }), ("Reveal in Finder", { reveal(file.url) })])
     }
 
-    /// The renderer failed on a file with no raw form (one with a raw form opens its source).
     static func cantRender(_ file: FileInfo, reason: String, context: RendererContext, hasRaw: Bool) -> RendererState {
         var buttons: [(String, () -> Void)] = []
         if hasRaw { buttons.append(("Show Source", context.showSource)) }
@@ -49,7 +43,6 @@ struct RendererState: View {
     static func reveal(_ url: URL) { StoryHost.reveal([url]) }
 }
 
-/// A spinner, only once loading has taken longer than `Motion.loadingDelay`.
 struct RendererLoading: View {
     @StateObject private var shown = Local(false)
 
@@ -67,7 +60,6 @@ struct RendererLoading: View {
     }
 }
 
-/// What a renderer's load came to.
 enum Loaded<Value> {
     case loading
     case ready(Value)
@@ -75,19 +67,13 @@ enum Loaded<Value> {
     case failed(String)
 }
 
-/// Reads a file's text off the main actor, decoded as the editor decodes it (`TextDecoding`);
-/// bytes that aren't text read as UTF-8 with replacement characters.
 func readText(_ url: URL) async throws -> String {
     try await Task.detached(priority: .userInitiated) {
-        // Its size looked at again: one that grew past the page limit isn't read.
         let data = try FileBytes.mapped(url, cap: Limit.renderBytes).get()
         return TextDecoding.decode(data)?.text ?? String(decoding: data, as: UTF8.self)
     }.value
 }
 
-// MARK: - The host's chrome
-
-/// Preview | Source (look §2): both states as words, in one bordered box.
 struct PreviewSourceSwitch: View {
     let rendering: FileRendering
 
@@ -103,8 +89,6 @@ struct PreviewSourceSwitch: View {
         .fixedSize()
     }
 
-    /// The segment that isn't selected carries ⇧⌘V (VS Code's Markdown preview key), so the
-    /// key always flips it.
     private func segment(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         SwitchSegment(title: title, selected: selected, action: action)
             .tip(selected ? title : (title == "Preview" ? "Show Preview (⇧⌘V)" : "Show Source (⇧⌘V)"))
@@ -128,13 +112,11 @@ private struct SwitchSegment: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // Only the other segment takes the key, so it always flips.
         .keyboardShortcut(selected ? nil : KeyboardShortcut("v", modifiers: [.command, .shift]))
         .onHover { hovered.value = $0 }
     }
 }
 
-/// The status row while a renderer shows: its facts, right-aligned (look §2).
 struct RendererFacts: View {
     let facts: [String]
 
@@ -150,8 +132,6 @@ struct RendererFacts: View {
     }
 }
 
-/// Over the source after a parse error: "This JSON couldn't be parsed: line 214. Showing the
-/// source." (phase 09's notice bar, with a warning point).
 struct RendererNotice: View {
     let message: String
     var point = Theme.warning
@@ -173,9 +153,6 @@ struct RendererNotice: View {
     }
 }
 
-/// KORE_TIME_RENDER=1: logs, per file tab, how long the renderer took from the tab's first look
-/// at the file to its content being set, and to the first frame after that (stderr,
-/// `RENDER <id> ready=… frame=…` in ms).
 @MainActor enum RenderTiming {
     static let on = ProcessInfo.processInfo.environment["KORE_TIME_RENDER"] == "1"
     private static var start: ContinuousClock.Instant?
@@ -189,7 +166,6 @@ struct RendererNotice: View {
         guard on, let start else { return }
         self.start = nil
         let ready = ContinuousClock.now - start
-        // The first time the main run loop goes idle after this: the frame has been committed.
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, CFIndex.max) { _, _ in
             let frame = ContinuousClock.now - start
             FileHandle.standardError.write(Data("RENDER \(id) ready=\(ms(ready)) frame=\(ms(frame))\n".utf8))
@@ -203,22 +179,14 @@ struct RendererNotice: View {
     }
 }
 
-/// Where a renderer's column of rows was left: the row at the top of the view and how far down
-/// it. Kept with the tab (`RendererMemory`), and gone back to by row, since the rows above are
-/// only estimated when the column is made again.
 @MainActor final class RowPlace {
     fileprivate nonisolated static let space = "renderer.rows"
-    /// Built rows' tops in the content, as they report them: on layout, not as the view scrolls.
     fileprivate var tops: [Int: CGFloat] = [:]
-    /// The visible top in the content.
     fileprivate var offset: CGFloat = 0
-    /// Where it was left; nil at the top.
     fileprivate var left: (row: Int, into: CGFloat)?
-    /// Going back there: taken to the row, then into it once it reports its top.
     fileprivate var pending: (row: Int, into: CGFloat, sought: Bool)?
     fileprivate var scroll: (CGFloat) -> Void = { _ in }
 
-    /// The row at the top of the view and how far down it the view is.
     var current: (row: Int, into: CGFloat)? {
         guard offset > 0.5, let top = tops.filter({ $0.value <= offset + 0.5 }).max(by: { $0.value < $1.value }) else { return nil }
         return (top.key, offset - top.value)
@@ -232,19 +200,15 @@ struct RendererNotice: View {
     }
 }
 
-/// A renderer's kept state with a `RowPlace`, for storylines.
 @MainActor protocol PlacedRenderer: AnyObject {
     var place: RowPlace { get }
 }
 
-/// A renderer's lazy column of rows in a scroll view, back where it was left (`RowPlace`) when
-/// its tab shows again. Each row marks itself with `placedRow`.
 struct PlacedRows<Content: View>: View {
     let place: RowPlace
     @ViewBuilder let content: () -> Content
     @StateObject private var position = Held(ScrollPosition(edge: .top))
     @StateObject private var nudge = Local(0)
-    /// The scroll view, for a pinch (`PinchZoom`): magnified in place, kept where it was let go.
     @StateObject private var shift = ScrollShift()
 
     var body: some View {
@@ -268,9 +232,6 @@ struct PlacedRows<Content: View>: View {
                     nudge.value &+= 1
                 }
                 shift.pinches = true
-                // A target left from going back to a row would pull the view to it as the
-                // magnification changes: hold where the pinch began, and drop it on release,
-                // so native scrolling keeps the place the last sample left.
                 shift.onZoomBegin = { [place] _ in
                     var instant = Transaction()
                     instant.disablesAnimations = true
@@ -282,7 +243,6 @@ struct PlacedRows<Content: View>: View {
                 shift.onZoomEnd = { _ in position.value = ScrollPosition() }
                 guard let left = place.left else { return }
                 place.pending = (left.row, left.into, false)
-                // Once the column is laid out: to the row, which then reports where it is.
                 DispatchQueue.main.async {
                     guard place.pending?.sought == false else { return }
                     place.pending?.sought = true
@@ -294,7 +254,6 @@ struct PlacedRows<Content: View>: View {
                 shift.onZoomEnd = nil
                 place.left = place.current
                 place.pending = nil
-                // What the next view reports is its own.
                 place.tops = [:]
                 place.offset = 0
             }
@@ -308,7 +267,6 @@ struct PlacedRows<Content: View>: View {
 }
 
 extension View {
-    /// A row of a `PlacedRows` column, reporting its top there.
     func placedRow(_ row: Int, in place: RowPlace) -> some View {
         id(row).onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(RowPlace.space)).minY } action: { top in
             place.reported(row, top: top)

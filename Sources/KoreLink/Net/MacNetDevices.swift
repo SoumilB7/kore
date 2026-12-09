@@ -5,22 +5,14 @@ import KoreNet
 import KoreTrust
 import KoreUI
 
-/// The phones' side of Devices (step 7) over the phones' listener (`MacNet`, step 5b): the phones
-/// in this Mac's book with their links and presence, the Add device window, and ⋯ on a phone
-/// (rename, remove, take offline / bring online through the book and `devices.set` to the boxes).
-/// While KoreNet is off there's no `MacNet`: no phones are read and the window can't open.
 @MainActor
 package final class MacNetDevices: PhoneDevices {
-    /// The listener now (Kore: `MacNet.shared`; tests: theirs).
     private let net: @MainActor () -> MacNet?
 
     package init(net: @escaping @MainActor () -> MacNet? = { MacNet.shared }) { self.net = net }
 
-    /// The book as the rows read it (`MacNet.allowedPhones`: from memory until its file changes,
-    /// since the title-row icon asks on every look; a read that fails shows the last good one).
     func allowedPhones(_ mac: MacNet) -> [DeviceRecord] { mac.allowedPhones() }
 
-    /// At launch: Devices reads phones through this.
     package static func install() {
         Devices.shared.phones = MacNetDevices()
         Devices.shared.onOpen = { MacPeers.shared.refresh() }
@@ -30,7 +22,6 @@ package final class MacNetDevices: PhoneDevices {
 
     package var phones: [PhoneFacts] {
         guard let mac = net() else { return [] }
-        // The owner's other Macs first: online as the tailnet last said, else when last seen.
         let online = Set(MacPeers.shared.paired().filter(\.online).map(\.id))
         let macs = mac.pairedMacs().map { record in
             PhoneFacts(
@@ -68,8 +59,6 @@ package final class MacNetDevices: PhoneDevices {
         update(id) { $0.name = name }
     }
 
-    /// Removed: its record goes (noted, so every box hears it, a Mac's too: `untold` until then),
-    /// the boxes hear (`bye revoked` there at once), its link ends.
     package func remove(_ id: UUID) {
         guard let mac = net() else { return }
         do {
@@ -83,10 +72,6 @@ package final class MacNetDevices: PhoneDevices {
         mac.phonesChanged()
     }
 
-    /// Taken offline: kept, but served nothing here (parked) and refused at every box (`paused`)
-    /// until brought online.
-    /// "Get logs": the linked phone's own log, saved as `~/Library/Logs/Kore/phones/<name>-<time>.log`
-    /// (the folder Kore's logs keep a week in). Nil when it isn't linked or didn't answer.
     package func fetchLogs(_ id: UUID, name: String) async -> URL? {
         guard let phone = net()?.phones[id], !phone.ended, let text = await phone.logs() else { return nil }
         NetAudit.line("phone-logs", ["device": id.uuidString.lowercased(), "bytes": "\(text.utf8.count)"])
@@ -105,7 +90,6 @@ package final class MacNetDevices: PhoneDevices {
 
     package func setPaused(_ id: UUID, _ paused: Bool) {
         update(id) { $0.paused = paused ? true : nil }
-        // Its link stays, parked: Bring online tells it to come back at once.
         if paused { net()?.phones[id]?.park() } else { net()?.phones[id]?.unpark() }
         NetAudit.line(paused ? "pause" : "resume", ["device": id.uuidString.lowercased()])
     }
@@ -123,14 +107,11 @@ package final class MacNetDevices: PhoneDevices {
         mac.phonesChanged()
     }
 
-    /// A device waiting at a box: its card (Tailscale's facts as the box saw them); on Allow it's
-    /// this Mac's record, by its kind's abilities, and the boxes hear.
     package func ask(_ pending: PendingRow) {
         guard let mac = net() else { return }
         let device = pending.device
         let address = KoreNetSwitch.shared?.status?.peers.first { $0.publicKey == device.nodeKey }?.tailscaleIPs.first ?? "—"
         let node = MacNet.shortName(device.fqdn.isEmpty ? device.name : device.fqdn)
-        // A name that reads like another device's, or hides characters: no card (LS1-4).
         if let why = mac.refusesName(device.name, id: device.device) {
             NetAudit.line("deny", ["node": device.nodeKey, "at": pending.box, "reason": "name"])
             Devices.shared.claimNote = "\(device.name) can't join · \(why)"
@@ -140,8 +121,6 @@ package final class MacNetDevices: PhoneDevices {
         var info: DeviceCardInfo = pending.kind == .box
             ? .box(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, device: device.device, key: device.identityKey)
             : .phone(name: device.name, node: node, address: address, login: device.login, firstSeen: device.firstSeen, key: device.identityKey)
-        // A record this phone clearly replaces (reinstalled or left) shows on the card; Allow
-        // looks at the tailnet again before retiring anything (`MacNet.replaced`).
         let probe = Self.probe(device, kind: pending.kind)
         let peers = KoreNetSwitch.shared?.status?.peers
         if let probe, let peers {
@@ -160,7 +139,6 @@ package final class MacNetDevices: PhoneDevices {
         }
     }
 
-    /// A waiting phone as a record, for what it replaces; nil for anything else.
     static func probe(_ device: PendingDevice, kind: DeviceRow.Kind) -> DeviceRecord? {
         guard kind == .phone, let id = device.device, let key = device.identityKey else { return nil }
         var probe = DeviceRecord(

@@ -10,7 +10,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A clock moved by hand, for reminders' one timer.
 @MainActor
 final class RemindClock: AwakeClock {
     var now = Date(timeIntervalSince1970: 1_793_000_000)
@@ -44,13 +43,7 @@ final class RemindClock: AwakeClock {
     }
 }
 
-/// Reminders through Arsenal (the owner via Kore-main, 2026-11-30): a chat sets its own reminder at
-/// any tier, Off too ("not mandatory on a chat but doable nonetheless when I say"); another chat's
-/// at Workspace (never a freer one's), another device's at Device; one a chat, 1 min to 7
-/// days off, the user's own left alone, and a due one wakes no one. A Mac chat calls as `kore mcp`
-/// does, a box chat as kore-host passes its calls to the Mac.
 extension AgentChannelTests.ArsenalParityTests {
-    /// The rig with names, the clock at 18:00 today, and each caller freer than the chat beside it.
     func remindRig(_ cli: String) throws -> Rig {
         let rig = try Rig(cli)
         rig.clock.now = Self.six
@@ -69,13 +62,10 @@ extension AgentChannelTests.ArsenalParityTests {
 
     nonisolated static let clis = ["claude", "codex"]
 
-    /// 18:00 today, this Mac's clock.
     static var six: Date {
         Calendar.current.date(bySettingHour: 18, minute: 0, second: 0, of: Date())!
     }
 
-    /// One tool call as the caller's agent makes it: the Mac chat's over Kore's socket, its tier
-    /// checked against the welcome as `kore mcp` checks it; the box chat's as kore-host passes it on.
     func call(_ rig: Rig, mac: Bool, _ tool: String, _ args: [String: Any] = [:]) async -> (ok: Bool, text: String) {
         guard mac else {
             let json = try? JSONValue.parse(JSONSerialization.data(withJSONObject: args))
@@ -102,14 +92,11 @@ extension AgentChannelTests.ArsenalParityTests {
         }
     }
 
-    /// A result's data, as the agent reads its text.
     func data(_ text: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:] }
     func message(_ text: String) -> String { data(text)["message"] as? String ?? text }
 
     func short(_ chat: Chat) -> String { AgentReads.short(chat.id.uuidString) }
 
-    /// Its own chat at every tier, Off too, from the Mac and from a box: set 45 min on, its note
-    /// and who set it kept, and cleared and listed alike.
     @Test(arguments: clis)
     func itsOwnChatAtEveryTierOffToo(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -127,7 +114,6 @@ extension AgentChannelTests.ArsenalParityTests {
                 #expect(
                     message(said.text) == "Reminder on this chat for 18:45 (in 45 min): check the build. When it's due, its tab shows a dot for the user; nothing is sent to the chat.",
                     "\(side) \(said)")
-                // By its own short id too, and its list; at Off the list is its own alone.
                 let listed = await call(rig, mac: mac, "kore_reminders")
                 let rows = data(listed.text)["reminders"] as? [[String: Any]] ?? []
                 #expect(listed.ok && rows.contains { $0["short"] as? String == short(caller) }, "\(side) \(listed)")
@@ -141,9 +127,6 @@ extension AgentChannelTests.ArsenalParityTests {
         }
     }
 
-    /// Another chat on the caller's own device: Window sets it in its window (Workspace in any),
-    /// the caller named as its setter; Read doesn't; a chat freer than the caller is only the
-    /// user's, at any tier.
     @Test(arguments: clis)
     func anotherChatNeedsWindowAndNoFreer(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -151,13 +134,11 @@ extension AgentChannelTests.ArsenalParityTests {
         for mac in [true, false] {
             let (caller, target) = mac ? (rig.macCaller, rig.macTarget) : (rig.boxCaller, rig.boxTarget)
             let side = "\(cli) \(mac ? "mac" : "box")"
-            // Off: Off's refusal, nothing else; Read: the tier it needs.
             rig.open(.off)
             var said = await call(rig, mac: mac, "kore_remind", ["chat": short(target), "at": "19:30"])
             #expect(!said.ok && said.text == AgentTools.offLine(box: !mac), "\(side) \(said)")
             said = await call(rig, mac: mac, "kore_remind_clear", ["chat": short(target)])
             #expect(!said.ok && said.text == AgentTools.offLine(box: !mac), "\(side) \(said)")
-            // Any other tool at Off says the same.
             said = await call(rig, mac: mac, "kore_list_chats")
             #expect(!said.ok && said.text == AgentTools.offLine(box: !mac), "\(side) \(said)")
             rig.open(.watch)
@@ -166,7 +147,6 @@ extension AgentChannelTests.ArsenalParityTests {
                 #expect(!said.ok && said.text.hasPrefix("Another chat's reminder needs Arsenal's Window tier; this chat has Read."), "\(side) \(said)")
             }
             #expect(target.reminder == nil, "\(side)")
-            // Window: a chat in its window.
             rig.open(.own)
             said = await call(rig, mac: mac, "kore_remind", ["chat": short(target), "at": "19:30"])
             #expect(said.ok && target.reminder?.setBy == .chat(caller.title), "\(side) \(said)")
@@ -179,7 +159,6 @@ extension AgentChannelTests.ArsenalParityTests {
             #expect(target.reminder == ChatReminder(at: Self.six.addingTimeInterval(90 * 60), note: "ship it", setBy: .chat(caller.title)), "\(side)")
             #expect(caller.reminder == nil, "\(side)")
 
-            // Freer than the caller: refused, its reminder left as it was, at Device too.
             target.clearReminder()
             caller.setMode(cli == "codex" ? CodexModes.readOnly : "default", remember: false)
             target.setMode("auto", remember: false)
@@ -194,8 +173,6 @@ extension AgentChannelTests.ArsenalParityTests {
         }
     }
 
-    /// A chat on another device than the caller's (a box's for the Mac's chat, the Mac's for the
-    /// box's): Device only; Workspace says so.
     @Test(arguments: clis)
     func aChatOnAnotherDeviceNeedsDevice(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -214,7 +191,6 @@ extension AgentChannelTests.ArsenalParityTests {
             #expect(said.ok, "\(side) \(said)")
             #expect(across.reminder?.at == Self.six.addingTimeInterval(2 * 3600) && across.reminder?.setBy == .chat(caller.title), "\(side)")
 
-            // Clearing it is the same reach.
             rig.open(.drive)
             said = await call(rig, mac: mac, "kore_remind_clear", ["chat": short(across)])
             #expect(!said.ok && said.text.hasPrefix("A chat on another device needs"), "\(side) \(said)")
@@ -226,8 +202,6 @@ extension AgentChannelTests.ArsenalParityTests {
         }
     }
 
-    /// kore_reminders lists the open chats' reminders (Read): when, what for, who set it; a clear
-    /// takes one off, and a second clear says there's none.
     @Test(arguments: clis)
     func listAndClear(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -245,7 +219,6 @@ extension AgentChannelTests.ArsenalParityTests {
         #expect(mine["at"] as? String == ISO8601DateFormatter().string(from: Self.six.addingTimeInterval(90 * 60)))
         let theirs = try #require(rows.first { $0["short"] as? String == short(rig.macTarget) }, "\(listed)")
         #expect(theirs["shown"] as? String == "tomorrow 18:00" && theirs["by"] == nil, "the user's own: no setter")
-        // The box chat's tab reads them too.
         let fromBox = await call(rig, mac: false, "kore_reminders")
         #expect(fromBox.ok && (data(fromBox.text)["reminders"] as? [[String: Any]])?.count == rows.count, "\(fromBox)")
 
@@ -259,8 +232,6 @@ extension AgentChannelTests.ArsenalParityTests {
         #expect(!after.contains { $0["short"] as? String == short(rig.macCaller) })
     }
 
-    /// One a chat: a new one replaces the one an agent set, and says which; the user's own is
-    /// neither replaced nor cleared by an agent.
     @Test(arguments: clis)
     func aNewOneReplacesTheOldTheUsersStays(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -283,8 +254,6 @@ extension AgentChannelTests.ArsenalParityTests {
         }
     }
 
-    /// A time it can't read, or outside 1 min to 7 days, is refused in a plain line; spans and
-    /// clock times read as a person writes them, a clock time that's passed being tomorrow's.
     @Test(arguments: clis)
     func badTimesAreRefusedGoodOnesRead(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -331,8 +300,6 @@ extension AgentChannelTests.ArsenalParityTests {
         }
     }
 
-    /// Every chat Off (Kore as it runs, no grant anywhere): the socket stays up for a chat's own
-    /// reminder while the switch is on, and only for that; off with the switch.
     @Test(arguments: clis)
     func everyChatOffStillSetsItsOwn(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -351,11 +318,9 @@ extension AgentChannelTests.ArsenalParityTests {
             }
         }
         #expect(rig.macTarget.reminder == nil)
-        // Stop all cuts every caller off; a chat's own reminder reaches Kore again after.
         AgentGrants.stopAll()
         #expect(AgentChannel.current != nil)
         #expect(await call(rig, mac: true, "kore_remind_clear").ok)
-        // The switch off: no socket, nothing answers.
         AgentGrants.setEnabled(false)
         #expect(AgentChannel.current == nil)
         let gone = await call(rig, mac: true, "kore_remind", ["after": "1h"])
@@ -366,8 +331,6 @@ extension AgentChannelTests.ArsenalParityTests {
         #expect(AgentChannel.current == nil, "without its own reminders, no grant: no socket, as before")
     }
 
-    /// A reminder an agent set comes due: its dot shows (due), and nothing goes to any chat: no
-    /// message, no turn, no CLI woken. The user's message in it clears it.
     @Test(arguments: clis)
     func aDueReminderWakesNoOne(_ cli: String) async throws {
         let rig = try remindRig(cli)
@@ -382,7 +345,6 @@ extension AgentChannelTests.ArsenalParityTests {
         let rows = [rig.macCaller, rig.macTarget].map(\.transcript.entries.count)
         #expect(await call(rig, mac: true, "kore_remind", ["after": "10m", "note": "look"]).ok)
         #expect(await call(rig, mac: true, "kore_remind", ["chat": short(rig.macTarget), "after": "20m"]).ok)
-        // The scheduler still waits, at or before the first one's time (a tab's label may change first).
         let until = try #require(rig.reminders.waitsUntil)
         #expect(rig.reminders.waiting && until > Self.six && until <= Self.six.addingTimeInterval(600), "\(until)")
         rig.clock.advance(by: 25 * 60)

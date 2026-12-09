@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 
 @testable import KoreUI
 
-/// A whole composer draft (⌘A ⌘C) on a pasteboard of the tests' own, and back (⌘V).
 @MainActor
 @Suite("Copying a whole draft", .serialized)
 final class DraftClipboardTests {
@@ -20,7 +19,6 @@ final class DraftClipboardTests {
 
     deinit { try? FileManager.default.removeItem(at: folder) }
 
-    /// A 6×4 JPEG turned on its side by its EXIF orientation (6: 90° clockwise).
     private func rotatedJPEG() throws -> Data {
         let rep = try #require(
             NSBitmapImageRep(
@@ -52,8 +50,6 @@ final class DraftClipboardTests {
         return (image, file, second, bytes)
     }
 
-    /// Everything a composer can hold: a command chip, text with its pasted block and its
-    /// "$skill" and "@path" tokens, and files of every kind (text, image, PDF, binary, folder).
     @Test func everythingComesBackInItsOrder() async throws {
         let (image, file, second, bytes) = try files()
         let pdf = folder.appendingPathComponent("spec.pdf")
@@ -67,8 +63,6 @@ final class DraftClipboardTests {
         let command = SlashCommand(name: "review", description: "Review", hint: "objective", kind: .command)
         let attachments = order.map(Attachment.init(url:))
         let copying = DraftClipboard.copy(provider: "claude", text: text, command: command, attachments: attachments, to: board)
-        // On the board at once, every file by its path: ⌘V right after pastes it all. No file
-        // was read on the main actor.
         let atOnce = try #require(DraftClipboard.read(from: board))
         #expect(atOnce.files.map(\.path) == order.map(\.path) && atOnce.files.allSatisfy { $0.image == nil })
         await copying?.value
@@ -83,13 +77,10 @@ final class DraftClipboardTests {
         #expect(pasted.urls().map(\.standardizedFileURL.path) == order.map(\.standardizedFileURL.path))
         #expect(pasted.urls().map(Attachments.kind(of:)) == [.text, .image, .pdf, .other, .other, .text])
         #expect(pasted.files.filter { $0.image != nil }.count == 1)
-        // The image byte for byte, its EXIF orientation with it.
         #expect(pasted.files[1].image == bytes)
         #expect(orientation(try #require(pasted.files[1].image)) == 6)
     }
 
-    /// A pasted image's temp file cleaned up before the paste: its bytes come back in a file of
-    /// its own name, unchanged, still in its place among the others.
     @Test func anImageWhoseFileHasGoneComesBackFromItsBytes() async throws {
         let (image, file, _, bytes) = try files()
         await DraftClipboard.copy(provider: "codex", text: "", command: nil, attachments: [image, file].map(Attachment.init(url:)), to: board)?.value
@@ -103,8 +94,6 @@ final class DraftClipboardTests {
         #expect(urls[1] == file)
     }
 
-    /// ⌘V of a draft whose 24 MB picture's file has gone: the main actor only reads the board;
-    /// the draft is decoded and the picture written again off it, in its place among the files.
     @Test func aPastedDraftIsDecodedAndPlacedOffMain() async throws {
         let (_, file, _, _) = try files()
         let picture = folder.appendingPathComponent("Shot.png")
@@ -129,7 +118,6 @@ final class DraftClipboardTests {
         #expect(DraftClipboard.pasting(from: board) == nil)
     }
 
-    /// Other apps get the text, the files and the picture.
     @Test func otherAppsGetTextFilesAndImages() async throws {
         let (image, file, _, bytes) = try files()
         let command = SlashCommand(name: "review", description: "Review", hint: "", kind: .command)
@@ -142,7 +130,6 @@ final class DraftClipboardTests {
         #expect(try #require(DraftClipboard.read(from: board)).command?.name == "review")
     }
 
-    /// A copy made meanwhile keeps the board: the pictures read late don't overwrite it.
     @Test func aLaterCopyKeepsTheBoard() async throws {
         let (image, _, _, _) = try files()
         let copying = DraftClipboard.copy(provider: "claude", text: "first", command: nil, attachments: [Attachment(url: image)], to: board)

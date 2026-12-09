@@ -17,10 +17,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * The sign-in as the phone lives it: the Join flow, the keeper that decides when the tailnet runs,
- * and the switch, over a fake tailnet that (like tsnet) loses its pending node key on a stop.
- */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SignInTest {
     private val me = node("pixel", os = "android", key = "nodekey:me")
@@ -33,7 +29,6 @@ class SignInTest {
         var downs = 0
         val troubles = mutableListOf<Exception>()
         var knocks = 0
-        /** A followed chat working ([TailnetKeeper]'s keep); time the phone spent asleep (no timers ran). */
         var working = false
         var slept = 0L
         lateinit var keeper: TailnetKeeper
@@ -46,13 +41,11 @@ class SignInTest {
                 realtime = { scope.testScheduler.currentTime + slept }, keep = { working })
         }
 
-        /** The app in front with the Join screen. */
         fun front() {
             keeper.onScreen(true)
             flow.visible(true)
         }
 
-        /** The browser tab over the app: the Join screen hides at once, the app is off screen after its 5 s grace. */
         fun TestScope.toBrowser() {
             flow.visible(false)
             advanceTimeBy(5_001)
@@ -71,7 +64,6 @@ class SignInTest {
         assertEquals(0, w.tailnet.stops)
         assertTrue(w.switch.up)
         assertEquals(Step.SigningIn(url), w.flow.step.value)
-        // Back without finishing: the same page, the same node key.
         w.front()
         advanceTimeBy(3_000)
         assertEquals(Step.SigningIn(url), w.flow.step.value)
@@ -89,10 +81,8 @@ class SignInTest {
         w.tailnet.me = me
         w.tailnet.others = listOf(node("mbp"))
         advanceTimeBy(1_001 + TailnetKeeper.BYE_MS)
-        // Signed in while away: shown at once, no knock off screen.
         assertEquals(Step.Finding(emptyList()), w.flow.step.value)
         assertEquals(0, w.knocks)
-        // The sign-in is over and its keys are on disk: off screen, the tailnet may stop now.
         assertEquals(1, w.tailnet.stops)
         assertFalse(w.switch.up)
         w.front()
@@ -106,7 +96,7 @@ class SignInTest {
         val w = World(this, joined = true)
         w.keeper.onScreen(true)
         runCurrent()
-        assertEquals(listOf(false), w.ups) // it wants a sign-in: the node clients say so
+        assertEquals(listOf(false), w.ups)
         w.flow.visible(true)
         w.flow.begin()
         runCurrent()
@@ -118,14 +108,13 @@ class SignInTest {
     }
 
     @Test fun cancelThenJoinOpensTheSignInPageAgain() = runTest {
-        // Joined: Cancel leaves the tailnet up on screen, so the second Join shows the very same URL.
         val w = World(this, joined = true)
         w.front()
         w.flow.begin()
         runCurrent()
         val first = w.flow.step.value
         assertEquals(url, w.flow.tab.toOpen(first))
-        assertNull(w.flow.tab.toOpen(first)) // a redraw opens nothing
+        assertNull(w.flow.tab.toOpen(first))
         w.flow.cancel()
         runCurrent()
         assertEquals(Step.Join(), w.flow.step.value)
@@ -133,7 +122,6 @@ class SignInTest {
         runCurrent()
         assertEquals(first, w.flow.step.value)
         assertEquals(url, w.flow.tab.toOpen(w.flow.step.value))
-        // A step in between (a redraw on another step) frees it too.
         assertNull(w.flow.tab.toOpen(Step.Starting))
         assertEquals(url, w.flow.tab.toOpen(first))
     }
@@ -167,7 +155,7 @@ class SignInTest {
         w.front()
         w.flow.begin()
         runCurrent()
-        w.tailnet.online = false // airplane mode, or Wi-Fi gone before mobile data comes up
+        w.tailnet.online = false
         advanceTimeBy(1_001)
         assertTrue(w.flow.offline.value)
         w.tailnet.online = true
@@ -194,9 +182,9 @@ class SignInTest {
         fun want(on: Boolean = true, joined: Boolean = false, step: Step = Step.Join(), screen: Boolean = false) =
             TailnetKeeper.wants(TailnetKeeper.Settings(on, joined), step, screen)
         assertTrue(want(joined = true, screen = true))
-        assertFalse(want(joined = true)) // off screen (past its linger): nothing, no background mode
+        assertFalse(want(joined = true))
         assertFalse(want(on = false, joined = true, screen = true))
-        assertFalse(want(screen = true)) // signed out, on the Join screen: nothing runs
+        assertFalse(want(screen = true))
         for (s in listOf(Step.Starting, Step.SigningIn(url), Step.NeedsApproval(null))) {
             assertTrue("$s", want(step = s))
             assertTrue("$s", want(joined = true, step = s))
@@ -218,11 +206,9 @@ class SignInTest {
         assertEquals(listOf(true), w.ups)
         w.keeper.onScreen(false)
         runCurrent()
-        // Off screen it stays a while, then the links go.
         assertEquals(0, w.downs)
         advanceTimeBy(TailnetKeeper.LINGER_MS + 1)
         assertEquals(1, w.downs)
-        // The links' byes get BYE_MS before the tailnet under them stops.
         assertTrue(w.switch.up)
         advanceTimeBy(TailnetKeeper.BYE_MS + 1)
         assertFalse(w.switch.up)
@@ -253,7 +239,6 @@ class SignInTest {
         assertEquals(0, w.downs)
         advanceTimeBy(TailnetKeeper.LINGER_CAP_MS - TailnetKeeper.LINGER_MS)
         assertEquals(1, w.downs)
-        // Its turn ending sooner lets it go at the next look.
         val v = World(this, FakeTailnet(Tailnet.RUNNING), joined = true)
         v.keeper.onScreen(true)
         advanceTimeBy(1_000)
@@ -271,7 +256,6 @@ class SignInTest {
         advanceTimeBy(1_000)
         w.keeper.onScreen(false)
         advanceTimeBy(30_000)
-        // Asleep an hour: the app's timers didn't run, the phone's clock did.
         w.slept = 3_600_000
         advanceTimeBy(TailnetKeeper.LINGER_CHECK_MS)
         assertEquals(1, w.downs)

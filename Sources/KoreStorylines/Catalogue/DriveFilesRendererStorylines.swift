@@ -2,13 +2,6 @@ import AppKit
 import Foundation
 import KoreUI
 
-// The renderers' controls no other storyline uses as a person does: the CSV grid's clicks, keys,
-// header and wheel; the hex view's clicks, keys and wheel; the JSON tree's clicks, keys, menu
-// and filter; a PDF's toolbar, thumbnails and find; a renderer state's button, the notice's
-// Show Preview, and ⇧⌘V. The grid, hex view and JSON tree draw their own rows, so a click aims
-// where the renderer says a row or byte is.
-
-/// A click at a point the renderer gives for what it draws (a cell, a byte, a row).
 private struct DriveClickAt: Step {
     let what: String
     var count = 1
@@ -31,8 +24,6 @@ private struct DriveClickAt: Step {
     }
 }
 
-/// A wheel turn over a point the renderer gives, to the view under it: `points` positive moves
-/// down the content.
 private struct DriveWheelAt: Step {
     let what: String
     let points: CGFloat
@@ -50,41 +41,33 @@ private struct DriveWheelAt: Step {
     }
 }
 
-/// The status row's facts while a renderer shows.
 @MainActor private func driveFacts(_ story: StoryContext) -> [String] { story.app.workspace?.storyRendererFacts ?? [] }
 
-/// A check on the status row's facts.
 @MainActor private func driveFactsShow(_ what: String, _ check: @escaping @MainActor ([String]) -> Bool) -> Expect {
     Expect(what, found: { "\(driveFacts($0))" }) { check(driveFacts($0)) }
 }
 
-/// The active file in this renderer.
 @MainActor private func driveRenderer(_ id: String) -> Expect {
-    // The renderers with window keys (⌘C, ⌘=, ⌘F) take them once their view is in the window.
     let keyed = ["image", "pdf", "web", "html", "mermaid"].contains(id)
     return Expect("the file in the \(id) renderer" + (keyed ? ", taking its keys" : ""), found: { $0.app.workspace?.storyActiveRenderer ?? "no renderer" }) {
         $0.app.workspace?.storyActiveRenderer == id && (!keyed || StoryRendererKeys.taken(in: $0.window))
     }
 }
 
-/// The storyline host's own pasteboard emptied, before a copy that should fill it.
 @MainActor private func driveClearBoard() -> Do {
     Do("Empty the host's pasteboard") { _ in StoryHost.pasteboard.clearContents() }
 }
 
-/// The host's pasteboard holds this text.
 @MainActor private func driveBoard(_ what: String, _ text: String) -> Expect {
     Expect(what, found: { _ in StoryHost.pasteboard.string(forType: .string).map { "“\($0)”" } ?? "nothing" }) { _ in
         StoryHost.pasteboard.string(forType: .string) == text
     }
 }
 
-/// These URLs are the storyline folder's files at `paths`, symlinks resolved.
 @MainActor private func driveSame(_ urls: [URL], _ story: StoryContext, _ paths: [String]) -> Bool {
     urls.map { $0.resolvingSymlinksInPath().path } == paths.map { story.folder.appendingPathComponent($0).resolvingSymlinksInPath().path }
 }
 
-/// Picks the open option popup's item titled `title`.
 private struct DrivePickItem: Step {
     let title: String
     var label: String { "Pick “\(title)”" }
@@ -101,8 +84,6 @@ private struct DrivePickItem: Step {
 
 private let driveCSV = "name,score\nzed,3\namy,1\nbob,2\ncat,4\n"
 
-/// A click on a grid cell selects it; the arrows move the selection, ⌘C copies the cell, and Esc
-/// clears it.
 final class DriveFilesGridClickKeys: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -128,7 +109,6 @@ final class DriveFilesGridClickKeys: FilesStoryline {
     }
 }
 
-/// A click on a column's header sorts by it: up, down, then the file's order.
 final class DriveFilesGridHeaderSort: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -136,7 +116,6 @@ final class DriveFilesGridHeaderSort: FilesStoryline {
 
     override func steps() -> [any Step] {
         let header = DriveClickAt(what: "the name column's header") { $0.app.workspace?.storyGridPoint(row: nil) }
-        // The second row shown is file row 2 (amy); sorted up it's bob (3), down it's cat (4).
         return super.steps() + FileTabState.open("people.csv") + [
             driveRenderer("delimited"),
             DriveClickAt(what: "the grid's second row") { $0.app.workspace?.storyGridPoint(row: 1) },
@@ -146,7 +125,6 @@ final class DriveFilesGridHeaderSort: FilesStoryline {
             header,
             driveFactsShow("sorted down: the second row is cat, file row 4") { $0.first == "Row 4, Col 1" },
             header,
-            // Back in the file's order the fourth row is cat (4); sorted down it would be amy (2).
             Key(.down),
             Key(.down),
             driveFactsShow("the file's order again: the fourth row is file row 4") { $0.first == "Row 4, Col 1" },
@@ -154,7 +132,6 @@ final class DriveFilesGridHeaderSort: FilesStoryline {
     }
 }
 
-/// The wheel over the grid's row numbers scrolls the grid.
 final class DriveFilesGridWheel: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -172,10 +149,8 @@ final class DriveFilesGridWheel: FilesStoryline {
     }
 }
 
-/// 64 KB that isn't text: NUL then fifteen letters, over and over.
 private let driveBlob = String(repeating: "\u{0}ABCDEFGHIJKLMNO", count: 4096)
 
-/// A click on a byte puts the hex view's caret there; the arrows move it.
 final class DriveFilesHexClickKeys: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -199,7 +174,6 @@ final class DriveFilesHexClickKeys: FilesStoryline {
     }
 }
 
-/// The wheel over the hex view scrolls it.
 final class DriveFilesHexWheel: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -215,12 +189,10 @@ final class DriveFilesHexWheel: FilesStoryline {
     }
 }
 
-/// Rows: 0 the root, 1 users, 2 and 3 its two (closed), 4 count.
 private let driveJSON = "{\"users\": [{\"name\": \"Ada\", \"age\": 36}, {\"name\": \"Lin\", \"age\": 41}], \"count\": 2}\n"
 
 @MainActor private func driveJSONRows(_ story: StoryContext) -> Int? { story.app.workspace?.storyJSONRowCount }
 
-/// A click on a JSON row selects it; on its chevron, or a double click, it opens or closes.
 final class DriveFilesJSONClicks: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -241,8 +213,6 @@ final class DriveFilesJSONClicks: FilesStoryline {
     }
 }
 
-/// The JSON tree's keys: ↓ selects, → opens and steps in, ← steps out; ⌘F opens its filter,
-/// which narrows the tree to what matches.
 final class DriveFilesJSONKeys: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -271,8 +241,6 @@ final class DriveFilesJSONKeys: FilesStoryline {
     }
 }
 
-/// A right-click on a JSON row selects it and offers Copy Value and Copy Path; each copies
-/// (to the storyline host's own pasteboard).
 final class DriveFilesJSONMenu: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -298,7 +266,6 @@ final class DriveFilesJSONMenu: FilesStoryline {
     }
 }
 
-/// An image file's ⌘C copies the picture (to the storyline host's own pasteboard).
 final class DriveFilesImageCopy: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -327,7 +294,6 @@ final class DriveFilesImageCopy: FilesStoryline {
     }
 }
 
-/// A four-page PDF, each page's text "Page n: Hello hello".
 @MainActor private func driveWritePDF(_ url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     var box = CGRect(x: 0, y: 0, width: 200, height: 300)
@@ -343,7 +309,6 @@ final class DriveFilesImageCopy: FilesStoryline {
     context.closePDF()
 }
 
-/// A PDF storyline's folder: the four-page PDF written before the folder opens.
 class DriveFilesPDFStoryline: FilesStoryline {
     override class var isFamily: Bool { self == DriveFilesPDFStoryline.self }
     static let pdf = "guide.pdf"
@@ -360,8 +325,6 @@ class DriveFilesPDFStoryline: FilesStoryline {
 
 @MainActor private func drivePDF(_ story: StoryContext) -> String { story.app.workspace?.storyPDF.map { "\($0)" } ?? "no PDF" }
 
-/// The page field goes to a page, a thumbnail goes to its page, and the zoom's percentage puts
-/// the PDF at its actual size.
 final class DriveFilesPDFToolbar: DriveFilesPDFStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -389,7 +352,6 @@ final class DriveFilesPDFToolbar: DriveFilesPDFStoryline {
     }
 }
 
-/// ⌘F finds in the PDF as typed; Aa makes it match case.
 final class DriveFilesPDFFind: DriveFilesPDFStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -407,9 +369,6 @@ final class DriveFilesPDFFind: DriveFilesPDFStoryline {
     }
 }
 
-/// A CSV that isn't text: the grid can't show it, and offers Open with Default App and Show
-/// Source; its source is binary, and the editor's state offers Reveal in Finder and Open with
-/// Default App. Opens and reveals are recorded by the storyline host, never done.
 final class DriveFilesRendererState: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -439,8 +398,6 @@ final class DriveFilesRendererState: FilesStoryline {
     }
 }
 
-/// JSON that doesn't parse opens as source under a notice; fixed on disk, the notice's Show
-/// Preview shows the tree.
 final class DriveFilesRendererNotice: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -460,7 +417,6 @@ final class DriveFilesRendererNotice: FilesStoryline {
     }
 }
 
-/// ⇧⌘V flips a Markdown file from its preview to its source and back.
 final class DriveFilesPreviewKey: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }

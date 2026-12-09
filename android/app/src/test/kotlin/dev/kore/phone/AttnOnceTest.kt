@@ -9,7 +9,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** A phone linked to a box and to the Mac that passes the box's alerts on hears each once. */
 class AttnOnceTest {
     private val box = "0b0b0b0b-0000-0000-0000-00000000000b"
     private val mac = "0a0a0a0a-0000-0000-0000-00000000000a"
@@ -26,7 +25,6 @@ class AttnOnceTest {
         val other = AttnOnce()
         assertTrue(other.turn(box, boxTurn))
         assertFalse(other.turn(mac, macTurn))
-        // The box resending it on a reconnect is still not news.
         assertFalse(other.turn(box, boxTurn))
     }
 
@@ -44,14 +42,11 @@ class AttnOnceTest {
         assertEquals(fromBox, fromMac)
         assertTrue(once.claim(fromBox, box))
         assertFalse(once.claim(fromMac, mac))
-        // The holder telling it again still holds it.
         assertTrue(once.claim(fromBox, box))
-        // Only the holder frees it.
         once.release(fromMac, mac)
         assertFalse(once.claim(fromMac, mac))
         once.release(fromBox, box)
         assertTrue(once.claim(fromMac, mac))
-        // The holder's link ending frees what it held.
         once.releaseAll(mac)
         assertTrue(once.claim(fromBox, box))
     }
@@ -63,18 +58,15 @@ class AttnOnceTest {
         assertFalse(once.turn(box, json("""{"chatId":"c1","turnId":"t3"}""")))
     }
 
-    /** 0.3.14 (F30): a turn end seen on any viewer takes its alert down, whichever device raised it, once. */
     @Test fun aTurnEndSeenAnywhereTakesDownItsAlert() {
         val once = AttnOnce()
         once.alerted(mac, json("""{"chatId":"MAC-CHAT","turnId":"t1","at":100,"via":{"node":"${box.uppercase()}","chatId":"c1"}}"""))
         assertNull(once.seen(box, "c1", 50.0))
         assertEquals(AttnOnce.Alert(mac, "MAC-CHAT", 100.0), once.seen(box, "c1", 100.0))
         assertNull(once.seen(box, "c1", 100.0))
-        // A card that came since holds the chat's notification: seen, it stays.
         once.alerted(box, json("""{"chatId":"c1","turnId":"t2","at":200}"""))
         once.needs(box, "c1")
         assertNull(once.seen(box, "c1", 300.0))
-        // Another device's chat of the same id is another chat.
         once.alerted(mac, json("""{"chatId":"c1","turnId":"t3","at":300}"""))
         assertNull(once.seen(box, "c1", 300.0))
     }

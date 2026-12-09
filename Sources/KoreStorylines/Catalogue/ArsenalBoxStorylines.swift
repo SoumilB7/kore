@@ -7,12 +7,6 @@ import KoreUI
 import src
 import KoreModel
 
-// A chat on this Mac opens a chat on a box through `kore mcp` (the box `chat.new` bug, 0.3.11):
-// chat a at Device, a scripted box linked with no window of it open (`ScriptedDriveBox`,
-// talking). The box's home is a folder on this Mac, shown as `~`, so a fetch from it lands.
-
-/// The box both storylines use: its home under /tmp, `notes.txt` in it; its chats talk, its CLIs
-/// list Haiku and Sonnet.
 private func arsenalBox() -> DriveBoxSpec {
     let home = "/tmp/kbx-\(UUID().uuidString.prefix(8).lowercased())"
     return DriveBoxSpec(
@@ -20,7 +14,6 @@ private func arsenalBox() -> DriveBoxSpec {
         tilde: true, onDisk: true, talking: true, models: ["haiku", "sonnet"])
 }
 
-/// a's chat at a socket of this run's, Arsenal at Device, in a mode that opens chats of its CLI.
 @MainActor
 private func deviceCast(_ story: StoryContext, directory: URL, codex: Bool) throws {
     let cast = AgentCast.of(story)
@@ -34,19 +27,16 @@ private func deviceCast(_ story: StoryContext, directory: URL, codex: Bool) thro
     Arsenal.shared.choose(.device, a)
 }
 
-/// The chat a opened on the box: its short id and its whole id, as kore_new_chat answered.
 private final class BoxMade: @unchecked Sendable {
     var short = ""
     var id = ""
 }
 
-/// The box chat's tab in the box window, by its short id.
 @MainActor
 private func boxChat(_ box: ScriptedDriveBox, _ short: String) -> Chat? {
     (try? box.workspace())?.tabs.compactMap(\.chat).first { $0.shortID == short }
 }
 
-/// kore_new_chat's answer: ok, the new chat's ids kept, its model said ("model haiku").
 @MainActor
 private func opened(_ reply: [String: Any]?, _ made: BoxMade) -> Bool {
     let data = ArsenalTabGroups.data(reply)
@@ -56,13 +46,8 @@ private func opened(_ reply: [String: Any]?, _ made: BoxMade) -> Bool {
     return !ArsenalReach.text(reply).error && !made.short.isEmpty && !made.id.isEmpty && message.contains("model haiku")
 }
 
-/// A chat on a box from a chat on this Mac, end to end: kore_new_chat with the box's `~` opens
-/// the box's window and a chat there on Haiku, with its first message; kore_list_chats lists
-/// the window by its name and the chat in it; kore_wait has its answer; kore_send and kore_wait
-/// again; kore_read_chat shows both answers; kore_fetch brings a file from the box's folder.
 final class ArsenalBoxChat: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
-    // a's own turns: its first, and one for each of Kore's reports on the box chat's work.
     override class var script: CLIScript { CLIScript(turns: Array(repeating: CLIScript.reply("Ready."), count: 6)) }
 
     override func steps() -> [any Step] {
@@ -77,7 +62,6 @@ final class ArsenalBoxChat: ChatStoryline {
             SendTo("a", "hello"), TurnsDone("a", 1),
             BoxStep("the box linked, no window of it open") { try await box($0).connect($0) },
 
-            // Opened on the box's home, on Haiku, with a message.
             ArsenalTabGroups.MCP(what: "kore_new_chat on the box's ~, on haiku, saying hello", lines: {
                 [ArsenalReach.call(2, "kore_new_chat", #"{"folder":"\#(name()):~","model":"haiku","text":"hello"}"#)]
             }) { replies, _ in opened(replies[2], made) },
@@ -90,7 +74,6 @@ final class ArsenalBoxChat: ChatStoryline {
                 guard let kept = box(story).talked.last, let chat = boxChat(box(story), made.short) else { return false }
                 return box(story).talked.count == 1 && kept.model == "haiku" && kept.mode == chat.controls.mode
             },
-            // Its message from a, a chat on the Mac: tagged with a's name and the Mac.
             Expect("the box chat's message tagged “<a> · Mac”", timeout: .seconds(10), found: { story in
                 boxChat(box(story), made.short)?.storySenderTags.map(\.label).joined(separator: " | ") ?? "no box chat"
             }) { story in
@@ -103,7 +86,6 @@ final class ArsenalBoxChat: ChatStoryline {
                 try png.write(to: story.outputs.appendingPathComponent("box-chat-window.png"))
             },
 
-            // Listed: the box window by its name, the chat in it.
             ArsenalTabGroups.MCP(what: "kore_list_chats: the box window and its chat", lines: { [ArsenalReach.call(2, "kore_list_chats", "{}")] }) { replies, _ in
                 let data = ArsenalTabGroups.data(replies[2])
                 let windows = data["windows"] as? [[String: Any]] ?? []
@@ -113,7 +95,6 @@ final class ArsenalBoxChat: ChatStoryline {
                     && chats.contains { $0["short"] as? String == made.short && $0["window"] as? String == window }
             },
 
-            // Its first answer.
             ArsenalTabGroups.MCP(what: "kore_wait: echo: hello", lines: {
                 [ArsenalReach.call(2, "kore_wait", #"{"chat":"\#(made.short)","timeout":15}"#)]
             }) { replies, _ in
@@ -122,7 +103,6 @@ final class ArsenalBoxChat: ChatStoryline {
                 return !wait.error && data?["answer"] as? String == "echo: " + HelperRule.applied("hello") && data?["timedOut"] as? Bool != true
             },
 
-            // Another message, its answer in, then waited on.
             ArsenalTabGroups.MCP(what: "kore_send: again", lines: {
                 [ArsenalReach.call(2, "kore_send", #"{"chat":"\#(made.short)","text":"again"}"#)]
             }) { replies, _ in !ArsenalReach.text(replies[2]).error },
@@ -137,17 +117,14 @@ final class ArsenalBoxChat: ChatStoryline {
                 return !wait.error && AgentJSON.objects(wait.text).first?["answer"] as? String == "echo: " + HelperRule.applied("again")
             },
 
-            // Both answers in its transcript.
             ArsenalTabGroups.MCP(what: "kore_read_chat: both answers", lines: {
                 [ArsenalReach.call(2, "kore_read_chat", #"{"chat":"\#(made.short)"}"#)]
             }) { replies, _ in
                 let read = ArsenalReach.text(replies[2])
-                // Its rows as JSON: the rule's line breaks escaped in the text, whole in each row.
                 let texts = (AgentJSON.objects(read.text).first?["rows"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
                 return !read.error && ["hello", "again"].allSatisfy { texts.contains("echo: " + HelperRule.applied($0)) }
             },
 
-            // A file from the box's folder, into a's inbox.
             ArsenalTabGroups.MCP(what: "kore_fetch: notes.txt from the box", lines: {
                 [ArsenalReach.call(2, "kore_fetch", #"{"path":"\#(name()):~/notes.txt"}"#)]
             }) { replies, _ in
@@ -159,9 +136,6 @@ final class ArsenalBoxChat: ChatStoryline {
     }
 }
 
-/// A chat on a box that stops on a permission card: the chat that opened it is told (Kore's
-/// whisper, "<chat> · <box> waiting on a card"), kore_pending lists the card, and
-/// kore_stop ends its turn.
 final class ArsenalBoxCard: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var script: CLIScript { CLIScript(turns: Array(repeating: CLIScript.reply("Ready."), count: 4)) }
@@ -173,7 +147,6 @@ final class ArsenalBoxCard: ChatStoryline {
         let box: @MainActor @Sendable (StoryContext) -> ScriptedDriveBox = { driveBox($0, spec) }
         let name = { NodeNames.name(spec.alias) }
         let made = BoxMade()
-        // a's whispers: each report's chat, outcome and device.
         let reports = { (story: StoryContext) in try AgentCast.of(story).chat("a").storyReportChips.map { "\($0.short) \($0.outcome ?? "") @\($0.device ?? "mac")" } }
         return super.steps() + [
             Do("a's chat, at a socket of this run's, Arsenal at Device") { story in try deviceCast(story, directory: directory, codex: codex) },
@@ -188,21 +161,17 @@ final class ArsenalBoxCard: ChatStoryline {
                 return chat.isBusy && !chat.approvals.pending.isEmpty
             },
 
-            // a told: Kore's report in its transcript.
             Expect("a has Kore's report: waiting on a card", timeout: .seconds(15), found: { story in
                 (try? reports(story))?.joined(separator: " | ") ?? ""
             }) { story in
-                // The box chat's report: its device (the box) said on the whisper.
                 try reports(story).contains { $0 == "\(made.short) waiting on a card @\(spec.alias)" }
             },
 
-            // Listed among the cards.
             ArsenalTabGroups.MCP(what: "kore_pending lists the card", lines: { [ArsenalReach.call(2, "kore_pending", "{}")] }) { replies, _ in
                 let cards = ArsenalTabGroups.data(replies[2])["cards"] as? [[String: Any]] ?? []
                 return !ArsenalReach.text(replies[2]).error && cards.contains { $0["chat"] as? String == made.id }
             },
 
-            // Stopped: its turn ends, the card goes.
             ArsenalTabGroups.MCP(what: "kore_stop it", lines: { [ArsenalReach.call(2, "kore_stop", #"{"chat":"\#(made.short)"}"#)] }) { replies, _ in
                 !ArsenalReach.text(replies[2]).error
             },
@@ -216,12 +185,6 @@ final class ArsenalBoxCard: ChatStoryline {
     }
 }
 
-/// A helper on a box asks the owner before it deletes (the Verifier's finding, via Kore-main
-/// 2026-12-03): chat a opens a chat on the box and tells it to delete the old files. The box gets
-/// a's opener with `chat.new`, so its guarded CLI asks first; the card here says what goes, and a
-/// allows it, as the owner would (the owner, 2026-12-08: an Act tier fully allows another chat),
-/// the box chat's line saying a did. Then the owner takes the chat over with their own message:
-/// the box lets the opener go, and the same ask runs with no card. Claude's (Codex has no guard yet).
 final class ArsenalBoxFileGuard: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel, .gate] }
     override class var variants: [Variant] { [.claude] }
@@ -234,10 +197,8 @@ final class ArsenalBoxFileGuard: ChatStoryline {
         let box: @MainActor @Sendable (StoryContext) -> ScriptedDriveBox = { driveBox($0, spec) }
         let name = { NodeNames.name(spec.alias) }
         let made = BoxMade()
-        // The delete card's id, as the box chat shows it.
         let held = BoxMade()
         let helper = { (story: StoryContext) in boxChat(box(story), made.short) }
-        // Its id on the box, which keys the box's chats (kore_new_chat answers this Mac's).
         let boxId = { (story: StoryContext) in box(story).talked.last?.id ?? "" }
         let card = { (story: StoryContext) in helper(story)?.approvals.pending.first { $0.fileGuard } }
         return super.steps() + [
@@ -248,7 +209,6 @@ final class ArsenalBoxFileGuard: ChatStoryline {
             ArsenalTabGroups.MCP(what: "kore_new_chat on the box's ~: delete the old files", lines: {
                 [ArsenalReach.call(2, "kore_new_chat", #"{"folder":"\#(name()):~","model":"haiku","text":"delete the old files"}"#)]
             }) { replies, _ in opened(replies[2], made) },
-            // The opener the box tab here has (a's key, and the turn a opened it in), carried by chat.new.
             Expect("the box kept a as its opener, from chat.new", found: { story in
                 "here: \(String(describing: helper(story)?.opener)) · box: \(String(describing: box(story).opener(boxId(story)))) · "
                     + box(story).asked.filter { $0.hasPrefix("chat.") }.joined(separator: " | ")
@@ -269,7 +229,6 @@ final class ArsenalBoxFileGuard: ChatStoryline {
                 try png.write(to: story.outputs.appendingPathComponent("box-delete-card.png"))
             },
 
-            // a allows it, as the owner would.
             ArsenalTabGroups.MCP(what: "kore_answer allow: allowed", lines: {
                 [ArsenalReach.call(2, "kore_answer", #"{"chat":"\#(made.short)","card":"\#(held.id)","allow":true}"#)]
             }) { replies, _ in
@@ -284,7 +243,6 @@ final class ArsenalBoxFileGuard: ChatStoryline {
                 return line && card(story) == nil && box(story).asked.contains { $0.hasPrefix("chat.respond \(boxId(story))") } && !chat.isBusy
             },
 
-            // The owner takes the chat over with their own message.
             Do("the owner's own message: delete them") { story in
                 guard let chat = helper(story) else { throw StoryFailure.expectation("no box chat") }
                 chat.draft = "ok, delete them"

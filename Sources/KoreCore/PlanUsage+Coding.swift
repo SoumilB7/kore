@@ -1,8 +1,5 @@
 import Foundation
 
-// The usage popup's reading as it crosses from a box (link 1.5): a `type` tag per case, written
-// out so renaming a case never changes the wire.
-
 private struct TagKey: CodingKey {
     var stringValue: String
     var intValue: Int? { nil }

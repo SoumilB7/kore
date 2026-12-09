@@ -5,13 +5,8 @@ import Testing
 
 @testable import KoreUI
 
-/// A notebook's LaTeX typeset as VS Code shows it (the owner via Kore-main, 2026-12-03): each
-/// formula in the table lays out and matches its picture in Tests/Fixtures/math (2×, within a few
-/// pixels: `KORE_RECORD_MATH=1` writes them again); an unknown command is refused with its reason;
-/// a formula is laid out once; Markdown's `$…$` and `$$…$$` come out of the text before parsing.
 @Suite("Notebook math", .serialized) @MainActor
 struct MathTypesetTests {
-    /// What a notebook asks for, by name: the picture's file name, and the LaTeX.
     static let table: [(name: String, tex: String)] = [
         ("fraction", #"\frac{a+b}{2}"#),
         ("root", #"\sqrt[3]{x^2+1}"#),
@@ -37,8 +32,6 @@ struct MathTypesetTests {
 
     static let white = Color.Resolved(red: 1, green: 1, blue: 1)
 
-    /// SwiftPM looks for SwiftMath's bundle in the test bundle's Resources, not beside it where
-    /// the build puts it: a link there, once (the build's own folder).
     init() throws {
         let tests = Bundle(for: Marker.self)
         guard let resources = tests.resourceURL else { return }
@@ -56,7 +49,6 @@ struct MathTypesetTests {
         return nil
     }
 
-    /// The picture at 2×, as the screen draws it.
     static func pixels(_ drawn: MathTypeset.Drawn) -> NSBitmapImageRep? {
         let size = drawn.image.size
         guard let rep = NSBitmapImageRep(
@@ -73,7 +65,6 @@ struct MathTypesetTests {
         return rep
     }
 
-    /// Pixels that differ by more than a little, of all.
     static func difference(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> Double? {
         guard a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return nil }
         var off = 0
@@ -105,17 +96,14 @@ struct MathTypesetTests {
     }
 
     @Test func displayStyleStacksWhatTextStyleKeepsInLine() throws {
-        // A sum's limits go above and below it, and a fraction is full size, as a block.
         let sum = #"\sum_{i=1}^{n} x_i"#
         let block = try #require(Self.drawn(sum, display: true)), line = try #require(Self.drawn(sum, display: false))
         #expect(block.image.size.height > line.image.size.height + 4)
         #expect(block.image.size.width < line.image.size.width)
-        // A fraction is two lines high; a matrix of three rows is three.
         let one = try #require(Self.drawn("x")), fraction = try #require(Self.drawn(#"\frac{a}{b}"#))
         let matrix = try #require(Self.drawn(#"\begin{pmatrix} 1 \\ 2 \\ 3 \end{pmatrix}"#))
         #expect(fraction.image.size.height > one.image.size.height * 1.6)
         #expect(matrix.image.size.height > fraction.image.size.height * 1.3)
-        // An inline formula sits on the baseline: what's below it is its descent.
         #expect(line.descent > 0 && line.ascent > line.descent)
     }
 
@@ -123,7 +111,6 @@ struct MathTypesetTests {
         #expect(MathTypeset.named(#"\color{red}{x} + \textcolor{Blue}{y} + \colorbox{#ff0}{z} + \color{#00ff00}{w}"#)
             == #"\color{#ff0000}{x} + \textcolor{#0000ff}{y} + \colorbox{#ffff00}{z} + \color{#00ff00}{w}"#)
         #expect(MathTypeset.named(#"\color{nosuchcolour}{x}"#) == #"\color{nosuchcolour}{x}"#)
-        // Red is drawn red: some pixels of the picture are reddish, none of white's.
         let drawn = try #require(Self.drawn(#"\color{red}{M}"#))
         let rep = try #require(Self.pixels(drawn))
         var red = 0
@@ -154,15 +141,12 @@ struct MathTypesetTests {
         #expect(MathTypeset.laidOut == before + 3)
     }
 
-    // MARK: Delimiters and Markdown
-
     @Test func aLatexOutputsDelimitersSayHowItShows() {
         #expect(MathTypeset.formula(#"$$\frac{a}{b}$$"#)! == (#"\frac{a}{b}"#, true))
         #expect(MathTypeset.formula(#"\[x^2\]"#)! == ("x^2", true))
         #expect(MathTypeset.formula(#"$\displaystyle x$"#)! == (#"\displaystyle x"#, false))
         #expect(MathTypeset.formula(#"\(y\)"#)! == ("y", false))
         #expect(MathTypeset.formula(#"\begin{aligned} a &= b \end{aligned}"#)! == (#"\begin{aligned} a &= b \end{aligned}"#, true))
-        // Words around a formula, or two formulas: Markdown with math in it.
         #expect(MathTypeset.formula(#"The mean is $\mu$ and the spread $\sigma$."#) == nil)
         #expect(MathTypeset.formula(#"$a$ and $b$"#) == nil)
     }
@@ -188,12 +172,10 @@ struct MathTypesetTests {
         #expect(out.text.contains(#"It costs \$5, or $5 and $10 with tax. In code: `cost = $x$`."#))
         #expect(out.text.contains(#"print("$not math$")"#))
         #expect(out.text.contains("\u{E002}2\u{E001}"))
-        // A paragraph that is one display token is that formula; text with tokens is cut at them.
         #expect(MarkdownMath.displayed("\u{E002}1\u{E001}", in: out.formulas) == #"\min_\theta L(\theta)"#)
         let pieces = MarkdownMath.pieces(AttributedString("so \u{E000}0\u{E001} holds"), formulas: out.formulas)
         #expect(pieces.count == 3)
         if case .formula(let tex) = pieces[1] { #expect(tex == out.formulas[0]) } else { Issue.record("no formula in the middle") }
-        // No math: the text as it was, nothing kept.
         #expect(MarkdownMath.extract("# Plain\nNo math here.").formulas.isEmpty)
     }
 }

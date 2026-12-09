@@ -1,12 +1,7 @@
 import AppKit
 import Foundation
 
-/// Browser-style multi-select in the strip: ⇧-click picks the tabs from the active one to the
-/// clicked one, ⌘-click adds or takes away one tab; a plain click, a switch or Esc clears it. The
-/// active tab stays the one shown, and is always among the picked ones. A drag, the tab's menu
-/// and ⌘W then act on all of them.
 extension Workspace {
-    /// What a click with these keys held does to the strip's selection.
     enum TabClick: Equatable {
         case select, range, toggle
 
@@ -19,12 +14,9 @@ extension Workspace {
         }
     }
 
-    /// A tab's click: shown alone, or picked with others.
     func click(_ tab: ChatTab, _ kind: TabClick) {
         switch kind {
         case .select:
-            // The tab in front, clicked again: its chat comes back from the agent map, as the
-            // map's × does.
             if tab.id == activeID, tab.agent == nil, let map = tab.chat?.agentMap, map.isOpen { map.close() }
             select(tab)
         case .range: selectRange(to: tab)
@@ -32,22 +24,16 @@ extension Workspace {
         }
     }
 
-    /// Picked with others (the active tab is only while others are).
     package func isSelected(_ tab: ChatTab) -> Bool { selection.contains(tab.id) }
 
-    /// The tabs a drag, the menu or ⌘W acts on: the picked ones in the strip's order, else the
-    /// active tab alone.
     var selectedTabs: [ChatTab] {
         selection.isEmpty ? [activeTab] : tabs.filter { selection.contains($0.id) }
     }
 
-    /// The tabs a right-click on `tab` acts on: the picked ones when it's one of them, else it alone.
     func menuTabs(for tab: ChatTab) -> [ChatTab] {
         selection.count > 1 && selection.contains(tab.id) ? selectedTabs : [tab]
     }
 
-    /// ⇧-click: the tabs in view from the active one to `tab`, both ends too. A folded group's
-    /// tabs out of view aren't picked.
     func selectRange(to tab: ChatTab) {
         let shown = stripTabs
         guard let from = shown.firstIndex(where: { $0.id == activeID }), let to = shown.firstIndex(where: { $0 === tab }) else { return }
@@ -55,7 +41,6 @@ extension Workspace {
         setSelection(picked)
     }
 
-    /// ⌘-click: `tab` added, or taken away if it's picked; the active tab stays.
     func toggleSelected(_ tab: ChatTab) {
         guard tab.id != activeID, tabs.contains(where: { $0 === tab }) else { return }
         var picked = selection.isEmpty ? [activeID] : selection
@@ -63,29 +48,24 @@ extension Workspace {
         setSelection(picked)
     }
 
-    /// Storylines: `tab` in front, as its click puts it.
     package func storySelect(_ tab: ChatTab) { select(tab) }
 
     func clearSelection() {
         if !selection.isEmpty { selection = [] }
     }
 
-    /// Written only when it changes, so a tab not picked or let go never redraws; one tab is none.
     private func setSelection(_ picked: Set<UUID>) {
         let value = picked.count > 1 ? picked : []
         if value != selection { selection = value }
         UILog.event("tab-select", ["tabs": String(value.count)])
     }
 
-    /// Closed tabs leave the selection; a lone one left is none.
     func keepSelectionTrue() {
         let open = selection.filter { id in tabs.contains { $0.id == id } }
         let value = open.count > 1 && open.contains(activeID) ? open : []
         if value != selection { selection = value }
     }
 
-    /// ⌘W or the menu's Close N Tabs: a running chat among them asks once, in its tab, and its
-    /// Stop (or a second ⌘W) closes them all.
     func requestClose(_ many: [ChatTab]) {
         guard many.count > 1 else {
             if let tab = many.first { requestClose(tab, window: isLast(tab)) }
@@ -105,7 +85,6 @@ extension Workspace {
         close(many)
     }
 
-    /// Each closed as its own close does, as one batch: ⇧⌘T brings them all back.
     func close(_ many: [ChatTab]) {
         let batch = UUID()
         closingBatch = batch
@@ -114,8 +93,6 @@ extension Workspace {
         for tab in many where tabs.contains(where: { $0 === tab }) { close(tab) }
     }
 
-    /// The menu's Group N Tabs: a new group of them, side by side where the first one is, its
-    /// popup open to be named (as a group made by a drop).
     @discardableResult
     package func newGroup(with many: [ChatTab]) -> UUID? {
         guard let first = many.first else { return nil }
@@ -124,7 +101,6 @@ extension Workspace {
         return group
     }
 
-    /// Into a group, after its last tab, in their order.
     package func add(_ many: [ChatTab], to group: UUID) {
         for tab in many { add(tab, to: group) }
     }
@@ -133,8 +109,6 @@ extension Workspace {
         for tab in many { removeFromGroup(tab) }
     }
 
-    /// A picked tab dragged and let go: it lands as one tab's drop does, the others beside it in
-    /// their order (those before it just before it, the rest just after), in the same group.
     func moveTabs(_ many: [ChatTab], with tab: ChatTab, to index: Int, group: UUID?) {
         moveTab(tab, to: index, group: group)
         guard let at = many.firstIndex(where: { $0 === tab }) else { return }
@@ -150,7 +124,6 @@ extension Workspace {
         }
     }
 
-    /// Picked tabs dropped into a folded group, or held on a tab: all of them join it.
     func add(_ many: [ChatTab], with tab: ChatTab, to group: UUID) {
         add(tab, to: group)
         add(many.filter { $0 !== tab }, to: group)

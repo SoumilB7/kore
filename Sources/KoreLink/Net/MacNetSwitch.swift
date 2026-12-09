@@ -7,8 +7,6 @@ import KoreUI
 import Observation
 import Tailnet
 
-/// KoreNet's switch (step 5a) as the phones' listener sees it: its chosen tailnet while on, its
-/// device book, this Mac's identity and name.
 extension KoreNetSwitch: MacNetHost {
     package var macName: String { env?.macName() ?? "Mac" }
 
@@ -22,22 +20,14 @@ extension KoreNetSwitch: MacNetHost {
     }
 }
 
-/// The phones' listener follows KoreNet's switch: every change of its state (on, the tailnet
-/// chosen, Tailscale stopped or signed out, off) looks again (`MacNet.refresh`), and off ends it
-/// all (`MacNet.stop`). Allowing or removing a phone looks again from `MacNet` itself.
 @MainActor
 package enum MacNetSwitch {
-    /// At launch, before the switch is made.
     package static func install() {
         LinkTaps.netStarted = { net in
-            // One listener: one the switch had before is retired, never left to bind the port.
             MacNet.shared?.retire()
             MacNet.shared = follow(net)
         }
-        // A login's ⋯ lists the paired Macs beside the boxes.
         MacPeers.installLoginPlaces()
-        // This Mac's own Kore usage, for its paired Macs (while KoreNet is on), and theirs here
-        // before the usage card splits a limit.
         UsageTaps.request = { session, provider, request in
             guard MacNet.shared != nil else { return }
             MacUsageLedger.shared.request(session: session, provider: provider, request)
@@ -45,7 +35,6 @@ package enum MacNetSwitch {
         PlanSnapshotLog.appended.value = { snapshot in
             Task { @MainActor in
                 guard MacNet.shared != nil else { return }
-                // Queued: the ledger keeps it off main.
                 MacUsageLedger.shared.plan(snapshot)
             }
         }
@@ -53,10 +42,8 @@ package enum MacNetSwitch {
             await HostConnection.catchUpBoxUsage()
             await MacPeers.shared.catchUpUsage()
         }
-        // Every box link that comes up is caught up on the phones this Mac issued.
         HostConnection.devicesCatchUp = { MacNet.shared?.catchUp($0) }
         HostConnection.devicesResult = { _, result in MacNet.shared?.took(result) }
-        // Phones hear the Mac is going to sleep (shown asleep, dialled again on its wake).
         sleepWatch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { MacNet.shared?.sleeps() }
         }
@@ -64,7 +51,6 @@ package enum MacNetSwitch {
 
     private static var sleepWatch: NSObjectProtocol?
 
-    /// A listener for `net`, following its state from now on.
     @discardableResult
     package static func follow(
         _ net: KoreNetSwitch, feed: LinkFeed = .shared, asks: DeviceAsks = DeviceAsks(), clock: @escaping @Sendable () -> Date = { Date() }
@@ -80,8 +66,6 @@ package enum MacNetSwitch {
         return mac
     }
 
-    /// What the listener follows: the state, and this node's own backend and addresses (a peer
-    /// coming and going changes neither).
     struct Look: Equatable {
         var state: NetState
         var backend: BackendState?

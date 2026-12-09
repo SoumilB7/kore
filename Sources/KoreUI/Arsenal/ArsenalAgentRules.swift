@@ -4,10 +4,6 @@ import HostClient
 import LinkProtocol
 import src
 
-/// The Always rules other chats' agents kept that a chat follows (`AgentRules`), in its Arsenal
-/// popup: one "Agents' Always rules" row while there's any, each rule inside with who kept it, at
-/// what tier, when, and Revoke. A box chat's are the box's (`ChatMeta.agentRules`); its Revoke
-/// goes to the box.
 @MainActor
 enum ArsenalAgentRules {
     package struct Row: Equatable {
@@ -18,7 +14,6 @@ enum ArsenalAgentRules {
         package let lapsed: Bool
     }
 
-    /// The rules `chat` follows, none taken back.
     package static func rows(_ chat: Chat) -> [Row] {
         if chat.services.onBox {
             return ((chat.services as? BoxChatServices)?.link?.agentRules ?? []).map {
@@ -30,8 +25,6 @@ enum ArsenalAgentRules {
             .map { Row(rule: $0.rule, by: $0.by, tier: $0.tier, at: $0.at, lapsed: $0.lapsed == true) }
     }
 
-    /// The owner's Revoke: the rule's record says so, and Claude's settings lose it (`AgentRules.revoke`);
-    /// a box chat's, on its box.
     package static func revoke(_ rule: String, in chat: Chat) {
         UILog.event("agent-rule-revoked", ["chat": chat.id.uuidString, "rule": rule])
         if chat.services.onBox {
@@ -52,7 +45,6 @@ enum ArsenalAgentRules {
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 
-    /// The popup's rows: nothing while the chat follows none.
     static func items(_ chat: Chat) -> [OptionItem] {
         let rows = rows(chat)
         guard !rows.isEmpty else { return [] }

@@ -10,15 +10,9 @@ import HostClient
 @testable import KoreUI
 @testable import src
 
-/// Phase 18 step 5b on the Mac: when the port is open, the Add device window and the Allow card,
-/// what an allowed phone is served, its raises and new keys, and its resume. Phones dial over
-/// socketpairs and run on queues of their own; every wait is for an event (a message, a card, an
-/// audit line, a change of the net), the timers and clocks are the test's.
 @MainActor
 @Suite("mac net", .serialized, .timeLimit(.minutes(1)))
 struct MacNetTests {
-    // MARK: When the port is open
-
     @Test func theListenerRuleTruthTable() {
         for on in [false, true] {
             for running in [false, true] {
@@ -37,7 +31,6 @@ struct MacNetTests {
         #expect(try MacNet.addresses(StubTailnet.status(.needsLogin)) == [])
         #expect(throws: (any Error).self) { try MacNet.addresses(StubTailnet.status(ips: ["0.0.0.0"])) }
         #expect(throws: (any Error).self) { try MacNet.addresses(StubTailnet.status(ips: ["::"])) }
-        // A socket the tailnet bound elsewhere is refused (and closed).
         let loopback = try Sockets.listenTCP("127.0.0.1", port: 0)
         #expect(throws: (any Error).self) { try MacNet.check([.tcp(loopback)], within: ["100.64.0.1"]) }
         let ok = try Sockets.listenTCP("127.0.0.1", port: 0)
@@ -52,14 +45,11 @@ struct MacNetTests {
         #expect(!rig.net.listening && rig.tailnet.listens == 0)
         rig.net.openAddWindow()
         #expect(rig.net.listening && rig.net.bound == ["100.64.0.1", "fd7a:115c:a1e0::1"] && rig.tailnet.listens == 1)
-        // Ten minutes on, the window closes, and with no phone so does the port.
         rig.timers.advance(MacNet.addWindowLength)
         #expect(!rig.net.addOpen && !rig.net.listening)
-        // A phone allowed here keeps it open.
         try rig.allow(Phone())
         rig.net.refresh()
         #expect(rig.net.listening)
-        // Tailscale stopped: closed. KoreNet off (no tailnet): closed, nothing read.
         rig.tailnet.set(StubTailnet.status(.stopped))
         rig.net.refresh()
         #expect(!rig.net.listening)
@@ -69,8 +59,6 @@ struct MacNetTests {
         #expect(!rig.net.listening && rig.tailnet.listens == 2)
     }
 
-    // MARK: Enrol and Allow
-
     @Test func outsideTheWindowAnEnrollIsUnknownAndNothingIsKept() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
@@ -78,14 +66,12 @@ struct MacNetTests {
         let phone = try rig.dial(stranger, enroll: true)
         #expect(await phone.closed() == "bye unknown")
         await drainMain()
-        // Audit lines are process-wide (other suites run alongside): none names this phone.
         #expect(rig.shown.isEmpty && !rig.audits.contains { $0.contains(stranger.id.uuidString.lowercased()) })
     }
 
     @Test func insideTheWindowTheOwnerAllowsAndThePhoneIsWelcomedWithTheDirectory() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
-        // A box this Mac knows on the tailnet, and one only over SSH (left out).
         let box = DeviceRecord(
             id: UUID(), name: "box-1", kind: .box, abilities: [.read, .ask, .run], identityKey: SoftwareIdentity().publicKey,
             nodeKeys: ["ssh", "nodekey:box"], userId: 7, fqdn: "box-1.tail.ts.net.", added: Date())
@@ -103,7 +89,6 @@ struct MacNetTests {
         rig.asks.answer(true)
         await phone.up()
         await phone.next("attn.state")
-        // The Mac first (what the phone pins), then the box it can reach; never the SSH-only one.
         let directory = try #require(phone.directory)
         #expect(directory.map(\.id) == [rig.host.device, box.id] && directory[0].fqdn == "macbook.tail.ts.net." && directory[1].nodeKeys == ["nodekey:box"])
         let kept = try #require(try rig.host.book.record(pixel.id))
@@ -116,10 +101,6 @@ struct MacNetTests {
         #expect(rig.net.phones[pixel.id] != nil)
     }
 
-    /// Owner bug 2026-12-05: after Allow the window kept searching for the phone until ×. Now its
-    /// link up, the window says "Pixel 9 joined" and closes itself `joinedFor` later; the phone
-    /// ending its join link once welcomed (`bye quit`, then its own client dials) is a join done in
-    /// hosts.log, not "phone gone".
     @Test func aPhoneLetInIsSaidJoinedAndTheWindowClosesItself() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
@@ -137,7 +118,6 @@ struct MacNetTests {
         picture.addUntil = devices.addUntil
         picture.joined = devices.joined
         #expect(NetIconLook.of(picture, now: rig.clock.now).line == "Pixel 9 joined")
-        // The phone ends the join link and dials again from its own client.
         var seen: [String] = []
         let was = rig.net.changed
         rig.net.changed = { seen.append($0); was?($0) }
@@ -147,14 +127,11 @@ struct MacNetTests {
         let again = try rig.dial(pixel)
         await again.up()
         #expect(rig.net.joined == "Pixel 9" && rig.net.addOpen)
-        // A moment on, the window has closed itself: nothing searching, the phone's link kept.
         rig.timers.advance(MacNet.joinedFor)
         #expect(!rig.net.addOpen && rig.net.joined == nil && devices.addUntil == nil && devices.joined == nil)
         #expect(rig.net.phones[pixel.id] != nil && rig.net.listening)
-        // Opened again: searching again, not "joined".
         rig.net.openAddWindow()
         #expect(rig.net.addOpen && rig.net.joined == nil)
-        // A later end of the phone's own link is "phone gone", as before.
         seen = []
         again.close(NetControl.Reason.quit)
         await rig.change("gone \(pixel.id.uuidString)")
@@ -198,7 +175,6 @@ struct MacNetTests {
         #expect(await tagged.closed() == "bye unknown")
         await drainMain()
         #expect(rig.shown.isEmpty && rig.audits("enroll").isEmpty)
-        // With Kore's app capability, a tagged phone asks, at most read+ask.
         let capped = try rig.dial(
             Phone(nodeKey: "nodekey:c"), whois: StubTailnet.who(key: "nodekey:c", tags: ["tag:phone"], cap: #"{"v":1,"abilities":["read","ask","run"]}"#),
             enroll: true)
@@ -208,18 +184,14 @@ struct MacNetTests {
         #expect(capped.peer?.abilities == [.read, .ask])
     }
 
-    // MARK: An allowed phone
-
     @Test func pausedPhonesAreParkedAndUnknownOnesRefusedAfterTheProof() async throws {
         let rig = try MacRig()
         defer { rig.finish() }
         let paused = Phone()
         try rig.allow(paused, paused: true)
-        // Proven and paused: welcomed, then parked (no snapshot), so Bring online can reach it.
         let p = try rig.dial(paused)
         await p.next("paused")
         #expect(!p.types.contains("snapshot") && rig.net.phones[paused.id]?.parked == true)
-        // Known by id, but signed with another key: unknown, never paused.
         var impostor = paused
         impostor.key = SoftwareIdentity()
         let i = try rig.dial(impostor)
@@ -237,7 +209,6 @@ struct MacNetTests {
         await phone.pong(n)
         phone.send(#"{"t":"cmd","id":"a","cmd":{"type":"chat.stop","chatId":"no-such"}}"#)
         #expect(await phone.next("result", id: "a")["code"] as? String == "gone.chat")
-        // A phone may not sign in or touch accounts.
         phone.send(#"{"t":"cmd","id":"b","cmd":{"type":"account.signOut","provider":"claude"}}"#)
         #expect(await phone.next("result", id: "b")["code"] as? String == "denied.control")
     }
@@ -265,14 +236,11 @@ struct MacNetTests {
         try PrivateFile.write(Data("{".utf8), to: rig.host.book.url)
         phone.send(#"{"t":"cmd","id":"a","cmd":{"type":"chat.stop","chatId":"no-such"}}"#)
         #expect(await phone.next("result", id: "a")["code"] as? String == "gone.chat")
-        // Readable again and without it: now it's removed.
         try PrivateFile.write(good, to: rig.host.book.url)
         try rig.host.book.remove(pixel.id)
         phone.send(#"{"t":"presence","onScreen":true}"#)
         #expect(await phone.closed() == "bye revoked")
     }
-
-    // MARK: Raises
 
     func challenge(_ phone: LiveEnd, id: String, chatId: String = "c-1", modeId: String = "auto") async throws -> Data {
         phone.send(#"{"t":"raise.chal","id":"\#(id)","chatId":"\#(chatId)","modeId":"\#(modeId)"}"#)
@@ -296,17 +264,13 @@ struct MacNetTests {
         let phone = try rig.dial(pixel)
         await phone.next("attn.state")
         let nonce = try await challenge(phone, id: "c1")
-        // Verified (the chat isn't open here, so the mode change itself answers gone).
         let ok = try await raise(phone, id: "r1", nonce: nonce, key: pixel.raise)
         #expect(ok["code"] as? String == "gone.chat" && rig.audits("raise").last?.contains("ok=1") == true)
-        // The same nonce again: refused.
         let replay = try await raise(phone, id: "r2", nonce: nonce, key: pixel.raise)
         #expect(replay["code"] as? String == "denied.raiseMode" && rig.audits("raise").last?.contains("ok=0") == true)
-        // Signed by another key.
         let other = try await challenge(phone, id: "c2")
         let wrong = try await raise(phone, id: "r3", nonce: other, key: SoftwareIdentity())
         #expect(wrong["code"] as? String == "denied.raiseMode")
-        // Past its 60 s.
         let stale = try await challenge(phone, id: "c3")
         rig.clock.advance(61)
         let expired = try await raise(phone, id: "r4", nonce: stale, key: pixel.raise)
@@ -323,7 +287,6 @@ struct MacNetTests {
         let fresh = SoftwareIdentity()
         phone.send(#"{"t":"raise.key","id":"k1","pub":"\#(fresh.publicKey.base64EncodedString())"}"#)
         #expect(await rig.cards.next() == "Pixel 9: new fingerprint key")
-        // Not yet: a raise signed by the new key fails.
         let first = try await challenge(phone, id: "c1")
         let early = try await raise(phone, id: "r1", nonce: first, key: fresh)
         #expect(early["code"] as? String == "denied.raiseMode")
@@ -333,15 +296,12 @@ struct MacNetTests {
         let second = try await challenge(phone, id: "c2")
         let later = try await raise(phone, id: "r2", nonce: second, key: fresh)
         #expect(later["code"] as? String == "gone.chat")
-        // Denied: the key stays as it was.
         phone.send(#"{"t":"raise.key","id":"k2","pub":"\#(SoftwareIdentity().publicKey.base64EncodedString())"}"#)
         await rig.cards.next()
         rig.asks.answer(false)
         #expect(await phone.next("result", id: "raise.key:k2")["ok"] as? Bool == false)
         #expect(try rig.host.book.record(pixel.id)?.raiseKey == fresh.publicKey)
     }
-
-    // MARK: Resume
 
     @Test func aResumeFromTheRevItHoldsGetsNoSecondSnapshot() async throws {
         let rig = try MacRig()
@@ -355,16 +315,13 @@ struct MacNetTests {
         first.close("quit")
         await rig.change("gone \(pixel.id.uuidString)")
         await rig.change("kept \(pixel.id.uuidString)")
-        // A turn ends while it's away (attention is kept for its resume).
         let chat = Chat(provider: try #require(Registry.provider("claude")), folder: URL(fileURLWithPath: "/tmp/kore-macnet-tests"))
         rig.feed.noted(chat, .turnFinished("t1", .completed, duration: nil))
         let resumed = try rig.dial(pixel, resume: .init(ticket: ticket, cursors: LinkResume.cursors(aid: 0, rev: 1)))
         let state = await resumed.next("attn.state")
         #expect(resumed.peer?.resumed == true)
         #expect(!resumed.types.contains("snapshot") && rig.audits("resume").count == 1)
-        // The turn end after its aid is told again.
         #expect((state["recent"] as? [Any])?.count == 1)
-        // A rev it doesn't hold (or a ticket not honoured): a snapshot; nothing after its aid.
         let ticket2 = try #require(resumed.peer?.ticket)
         resumed.close("quit")
         await rig.change("gone \(pixel.id.uuidString)")

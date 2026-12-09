@@ -2,10 +2,6 @@ import AppKit
 import HostClient
 import KoreUI
 
-/// The Welcome's "+" with a kore-host box on the tailnet (owner recording, 0.3.7: its rows jumped
-/// every frame and the popup slid over "This Mac"): it opens under the switcher's bar, mybox, Use
-/// SSH… and New box… in it, and over a second of the tailnet saying something its frame and rows
-/// stay where they first drew.
 final class WelcomeAddStill: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -26,7 +22,6 @@ final class WelcomeAddStill: ChatStoryline {
     }
 }
 
-/// The SSH config names a host, so the Welcome shows its switcher (and with it "+").
 private struct WelcomeHasHosts: Step {
     var label: String { "The SSH config names a host" }
 
@@ -43,8 +38,6 @@ private final class WelcomeHostsReset: StoryFinishing {
     }
 }
 
-/// Once the rows are in: sampled every frame for a second while the tailnet's bus says something
-/// every 20 ms, the popup is placed no more, its rows don't move, and it sits under the bar.
 private struct WelcomeAddRowsStill: Step {
     var label: String { "The + list's rows stay still for a second of tailnet events" }
     var timeout: Duration? { .seconds(10) }
@@ -69,7 +62,6 @@ private struct WelcomeAddRowsStill: Step {
         guard moved.isEmpty, NetPopupHost.shared.placements == placed else {
             throw StoryFailure.expectation("the list moved \(moved.count)× (placed \(NetPopupHost.shared.placements - placed) more), first \(frame.map { "\($0)" } ?? "none") \(first); \(moved.prefix(3))")
         }
-        // Under the switcher's bar: its top below "This Mac" (the window's content is flipped).
         guard let frame, let content = welcome.contentView,
               let mac = StoryRegistry.entry(StoryID.Boxes.place("mac").raw, in: welcome)?.frame else { throw StoryFailure.other("no popup or This Mac") }
         let macInContent = content.convert(mac, from: nil)

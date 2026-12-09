@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Every question is answered, and the one after it is asked, whatever became of its window.
 @MainActor @Suite(.serialized) struct KoreAskQueueTests {
     private final class Seen {
         var asked: [String] = []
@@ -40,7 +39,6 @@ import Testing
         }
     }
 
-    /// Runs the main actor's other work until `done`, or it's had its turns.
     private func settle(_ done: () -> Bool) async {
         for _ in 0..<500 where !done() { await Task.yield() }
     }

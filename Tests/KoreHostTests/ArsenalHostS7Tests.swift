@@ -8,15 +8,11 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 S7: Arsenal's commands are written once (`ArsenalCommands`) and kore-host is one of its
-/// hosts; a call goes by who owns what it names, never by whether a Mac is linked (INV-5).
 @Suite("replica S7, one Arsenal on the box", .serialized, .ownClock, .timeLimit(.minutes(1)))
 @MainActor
 struct ArsenalHostS7Tests {
     let s6c = ReplicaS6cTests()
 
-    /// Every command is the shared code's or one a host answers from its own model, never both
-    /// and never neither: a new command fails here until it's placed.
     @Test func everyCommandIsSharedOrAHostsOwn() {
         let own = Set(ArsenalOwnCommand.allCases.map(\.command.name))
         let commands: [AgentCommand] = [
@@ -27,8 +23,6 @@ struct ArsenalHostS7Tests {
         #expect(own.union(shared) == Set(AgentCommand.all.map(\.name)), "\(Set(AgentCommand.all.map(\.name)).subtracting(own.union(shared)))")
     }
 
-    /// Who answers is the same with a Mac linked or not: the box's chats here, another device's
-    /// the Mac's, the chat list both. With no Mac, the Mac's are refused with why.
     @Test func aCallGoesByWhoOwnsItsTarget() async throws {
         let rig = try s6c.rig()
         defer { rig.finish() }
@@ -41,19 +35,15 @@ struct ArsenalHostS7Tests {
         #expect(rig.host.owner(lead, "kore_read_chat", ["chat": short]) == .here)
         #expect(rig.host.owner(lead, "kore_set_model", ["chat": short, "to": "haiku"]) == .here)
         #expect(rig.host.owner(lead, "kore_show_tab", ["chat": short]) == .mac)
-        // A chat no box chat is, named by a Device caller: the Mac's; none linked, refused with why.
         #expect(rig.host.owner(lead, "kore_read_chat", ["chat": "zz99zz"]) == .mac)
         let refused = rig.host.unlinked(lead, "kore_read_chat", ["chat": "zz99zz"])
         #expect(refused.code == AgentCode.noChat.rawValue && refused.text.contains("Kore on the Mac isn't connected"), "\(refused.text)")
         #expect(rig.host.unlinked(lead, "kore_show_tab", ["chat": short]).text == HostDaemon.notConnected)
-        // The list with no Mac: the box's part, answered here.
         let listed = await s6c.call(rig, lead, "kore_list_chats")
         let ids = (listed.data["chats"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         #expect(listed.ok && Set(ids) == [lead.id, other.id], "\(listed)")
     }
 
-    /// At Off the Mac decides (its tier may be newer); with none linked, the box's own refusal,
-    /// and a reminder on the chat itself is said plainly.
     @Test func atOffTheMacDecidesAndTheBoxRefusesWithoutIt() async throws {
         let rig = try s6c.rig()
         defer { rig.finish() }
@@ -65,8 +55,6 @@ struct ArsenalHostS7Tests {
         #expect(rig.host.unlinked(lead, "kore_remind", ["after": "45m"]).text == HostDaemon.remindLine)
     }
 
-    /// The chat list read across devices: the box's rows first, then the Mac's it hasn't, each
-    /// once; the Mac's reports kept.
     @Test func theListIsTheBoxsThenTheMacsItHasnt() throws {
         let here: AgentTools.Object = [
             "chats": [["id": "b1", "title": "box one"], ["id": "b2", "title": "box two"]],
@@ -83,13 +71,10 @@ struct ArsenalHostS7Tests {
         #expect(chats == ["b1 box one", "b2 box two", "m1 mac one"])
         #expect((object["windows"] as? [AgentTools.Object] ?? []).count == 2)
         #expect(AgentTools.reportLines(inNote: merged) == ["“Lead” (abc123) ended its turn"])
-        // A Mac's answer that can't be read: the box's part alone.
         let alone = try #require((try? JSONSerialization.jsonObject(with: Data(HostDaemon.merged(here, mac: "no").utf8))) as? AgentTools.Object)
         #expect((alone["chats"] as? [AgentTools.Object])?.count == 2)
     }
 
-    /// The box answers through the shared code: a change it runs keeps its record, as a client's
-    /// change does (the host's part of `ArsenalCommands.change`).
     @Test func aSharedChangeKeepsTheBoxsRecord() async throws {
         let rig = try s6c.rig()
         defer { rig.finish() }

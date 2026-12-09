@@ -28,7 +28,6 @@ final class ScriptedBackendTests {
         return backend
     }
 
-    /// Waits (on run-loop passes, as storylines do) until an event matches.
     func until(_ what: String, _ match: (ChatEvent) -> Bool) async throws {
         for _ in 0..<2000 {
             if seen.contains(where: match) { return }
@@ -57,7 +56,6 @@ final class ScriptedBackendTests {
         try await until("turnFinished") { if case .turnFinished = $0 { true } else { false } }
         #expect(kinds() == ["sessionIdentified", "controlsLoaded", "turnStarted", "turnFinished"])
         #expect(text() == "Hello there, nice to meet you")
-        // A send past the script's end plays its last turn again.
         _ = try await backend.send("again", files: [])
         try await until("second turn") { _ in self.seen.filter { if case .turnFinished = $0 { true } else { false } }.count == 2 }
         #expect(text() == "Hello there, nice to meet you" + "Hello there, nice to meet you")
@@ -149,7 +147,6 @@ final class ScriptedBackendTests {
             return
         }
         let original = backend
-        // As `Workspace.fork` makes it: the original as `resume` too.
         let original_ = try #require(backend.sessionId)
         let fork = try await make(.echo, options: BackendOptions(
             folder: URL(fileURLWithPath: "/tmp"), resume: SessionSummary(id: original_, agent: .claude, title: "x", updated: Date()),
@@ -162,7 +159,6 @@ final class ScriptedBackendTests {
         let users = history.compactMap { if case .userMessage(let t, _, _) = $0 { t } else { nil } }
         #expect(users == ["first colour"])
         #expect(fork.sessionId != original.sessionId)
-        // The first message: nothing before it, a fresh chat.
         guard case .fresh = try await original.fork(message: "m0", text: "first colour") else {
             Issue.record("expected a fresh fork")
             return

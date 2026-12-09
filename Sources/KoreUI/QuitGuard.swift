@@ -1,17 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// ⌘Q takes two: pressed once it says so and waits; pressed again soon, or held (the key's repeat
-/// is the second press), it quits. Quit picked from the menu with the pointer, the Dock's Quit
-/// and a logout are meant, and go straight through, as with no window open to say it in.
 @MainActor @Observable
 package final class QuitGuard {
     package static let shared = QuitGuard()
 
-    /// The first press was just made: the notice shows.
     package private(set) var armed = false
 
-    /// What quitting does; a storyline host records it.
     @ObservationIgnored package var terminate: () -> Void = { NSApp.terminate(nil) }
     @ObservationIgnored private var expiry: Task<Void, Never>?
 
@@ -19,7 +14,6 @@ package final class QuitGuard {
 
     package init() {}
 
-    /// Quit Kore, from the menu.
     func menuItem() {
         press(byKey: NSApp.currentEvent?.type == .keyDown, hasWindow: NSApp.windows.contains { $0.isVisible && $0.canBecomeKey })
     }
@@ -45,7 +39,6 @@ package final class QuitGuard {
     }
 }
 
-/// The word the first ⌘Q leaves at the top of the window at the front.
 struct QuitNotice: View {
     private var guardian: QuitGuard { .shared }
     @Environment(\.controlActiveState) private var active

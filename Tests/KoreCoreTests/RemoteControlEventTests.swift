@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// The CLIs' own remote control, as their messages say it (shapes from a claude 2.1.312 and a
-/// codex 0.159.3 run): the requests that turn it on and off, and the states that follow.
 @Suite("CLI remote control messages")
 struct RemoteControlEventTests {
     @Test func claudeTurnsItOnWithItsEarlierSessionAndOffWithNothingElse() {

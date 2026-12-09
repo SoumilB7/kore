@@ -4,19 +4,14 @@ import KoreLink
 import KoreUI
 import src
 
-/// Each Arsenal tier in its own blue (the owner, 2026-12-04, `z-docs/design/arsenal-tier-blues.html`):
-/// the chat's CLI logo on its tab and the top row's bolt both take the tier's colour, deeper as the
-/// tier reaches further: Read, Window, Workspace, Device. One picture of the window per tier.
 final class ArsenalTierBlues: ChatStoryline {
     override class var tags: Set<Tag> { [.agentChannel] }
     override class var script: CLIScript { CLIScript(turns: [CLIScript.reply("Ready.")]) }
 
-    /// The tiers in order, with the colour each is drawn in (sRGB, 0…255).
     static let tiers: [(tier: ArsenalTier, rgb: (Int, Int, Int))] = [
         (.watch, (0xA3, 0xC3, 0xDC)), (.own, (0x6A, 0xB1, 0xE7)), (.drive, (0x3C, 0x97, 0xDD)), (.device, (0x4F, 0x6B, 0xED)),
     ]
 
-    /// `element`'s pixels drawn in `rgb` (near it, past antialiasing): at least `least` of them.
     struct Tinted: Step {
         let what: String
         let element: @MainActor @Sendable (StoryContext) -> StoryID?
@@ -43,7 +38,6 @@ final class ArsenalTierBlues: ChatStoryline {
             let crop = frame.convert(rect, from: nil).intersection(frame.bounds)
             guard !crop.isEmpty, let picture = frame.bitmapImageRepForCachingDisplay(in: crop) else { return nil }
             frame.cacheDisplay(in: crop, to: picture)
-            // The colour as the picture holds it (its own space: a saturated blue drifts converted back).
             let want = NSColor(srgbRed: Double(rgb.0) / 255, green: Double(rgb.1) / 255, blue: Double(rgb.2) / 255, alpha: 1)
             guard let target = want.usingColorSpace(picture.colorSpace) else { return nil }
             let (r, g, b) = (target.redComponent, target.greenComponent, target.blueComponent)

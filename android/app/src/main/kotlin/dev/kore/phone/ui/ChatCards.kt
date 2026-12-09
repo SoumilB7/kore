@@ -8,13 +8,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
-/**
- * A chat row card (spec §5): `l1`, radius 14, a hair edge, 8 apart. The lead is the CLI's logo,
- * or the working spinner in its colour while the chat works (a window's row: a folder). Line 1:
- * the title (Body medium when unread, working or needing you), a pin when pinned, a red dot when its
- * reminder came, and the age; line 2 (Callout):
- * the window and the state or last word, warn when it needs you, err when it failed.
- */
 fun android.app.Activity.chatCard(): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
@@ -32,13 +25,11 @@ fun android.app.Activity.chatCard(): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(label("").apply { type(Type.Body); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            // Pinned on this phone: a small pin, faint, left of the age.
             addView(android.widget.ImageView(context).apply {
                 setImageResource(dev.kore.phone.R.drawable.i_pin)
                 imageTintList = android.content.res.ColorStateList.valueOf(Tone.faint)
                 visibility = View.GONE
             }, LinearLayout.LayoutParams(dp(12), dp(12)).apply { marginStart = dp(8) })
-            // Its reminder came (D9): a dot, as on the Mac's tab.
             addView(View(context).apply { background = shape(Tone.err, 4); visibility = View.GONE }, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginStart = dp(8) })
             addView(label("").apply { type(Type.Caption); setTextColor(Tone.faint); setPadding(dp(8), 0, 0, 0) })
         })

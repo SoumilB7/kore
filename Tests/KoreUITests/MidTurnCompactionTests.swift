@@ -4,8 +4,7 @@ import Testing
 
 @testable import KoreUI
 
-/// A compaction in the middle of a turn (Codex compacts when its window fills, mid-turn): the
-/// transcript keeps every row id unique, or SwiftUI's lists draw nothing at all.
+// SwiftUI lists draw nothing at all when row ids repeat.
 @MainActor
 struct MidTurnCompactionTests {
     private func turn(_ store: TranscriptStore, _ n: Int, compactions: Int) {

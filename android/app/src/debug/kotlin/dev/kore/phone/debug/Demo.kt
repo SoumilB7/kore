@@ -27,16 +27,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
-/**
- * Debug builds only: a demo of KoreNet with no Mac, box or Tailscale, for an emulator's
- * screenshots of every screen. On when the app's files hold `demo`:
- *
- *   adb shell run-as dev.kore.android touch files/demo     (off: rm files/demo; restart the app)
- *
- * A Mac ("MacBook") and a box ("mybox") answer from `assets/demo/<mac|box>/` (welcome, snapshot,
- * attn.state, and `tx-<chatId>.json` per chat); every command is answered ok, but a copy's
- * (`chat.copyVia`) as [Demo]'s scenario says.
- */
 class DemoStart : ContentProvider() {
     override fun onCreate(): Boolean {
         val context = context ?: return true
@@ -51,15 +41,6 @@ class DemoStart : ContentProvider() {
     override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 0
 }
 
-/**
- * [scenario] (the text in files/demo): "" the normal demo; `waiting` the Mac never answers (no
- * snapshot); `no-windows` the Mac has none open; `no-devices` this phone knows none; `asleep` the
- * Mac says it's going to sleep; `cold` each dial takes 4 s (a tailnet starting cold); `usage-near` its logins past 80 % (amber), `usage-limit` at a
- * limit (red); `copy-slow` a copy takes 4 s, `copy-refused` the Mac refuses one, `copy-drop` the
- * link goes as one is asked (once) and the next asks how it ended, `copy-lost` the link goes and
- * Kore on the Mac doesn't know, `copy-away` the Mac answers no dial after the first, `no-copy` a
- * Mac from before copies; `cards` long permission and plan cards. Each device pushes its logins' usage (link 1.14) with resets from now.
- */
 class Demo(private val context: Context, private val scenario: String = "") : StandIn {
     private val studio = Device(UUID.fromString("5D1A0000-2B3C-4D5E-8F60-718293A4B5C6"), "Studio", NodeKind.MAC, ByteArray(91) { 3 }, listOf("nodekey:studio"), "studio.tail.ts.net.")
     private val mac = Device(UUID.fromString("B3D9E1F0-7A2C-4E6B-8D41-5C0F9A3E2B02"), "MacBook", NodeKind.MAC, ByteArray(91) { 1 }, listOf("nodekey:mac"), "macbook.tail.ts.net.")
@@ -81,27 +62,22 @@ class Demo(private val context: Context, private val scenario: String = "") : St
         override fun logout() = Unit
     }
 
-    /** The live links by kind ("mac", "box"): the debug hooks reach them (`Hooks`). */
     val links = java.util.concurrent.ConcurrentHashMap<String, DemoLink>()
-    /** The Mac's answer to the last log ask: its length in characters, or -1 before one. */
     @Volatile var logsRead = -1
 
     override val dialer = NodeDialer { device, _, _ ->
-        // `cold`: every dial takes as long as the phone's tailnet starting from cold.
         if (scenario == "cold") kotlinx.coroutines.delay(4_000)
         val dir = if (device.kind == NodeKind.MAC) "mac" else "box"
         if (scenario == "copy-away" && dir == "mac" && links.containsKey(dir)) throw java.io.IOException("away")
         DemoLink(device, dir).also { if (device !== studio) links[dir] = it }
     }
 
-    /** Copies asked and dropped so far (`copy-drop`, `copy-lost`). */
     private val copied = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private fun asset(path: String): JsonObject? = runCatching {
         Json.parseToJsonElement(context.assets.open("demo/$path").bufferedReader().readText()).jsonObject
     }.getOrNull()
 
-    /** One device's link: its welcome, snapshot and attention at once; a transcript when asked; every command ok. */
     inner class DemoLink(private val device: Device, private val dir: String) : LinkSession {
         private val channel = Channel<ByteArray>(Channel.UNLIMITED)
         private val end = CompletableDeferred<String>()
@@ -111,7 +87,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
         override val peer = NetClientSession.State.Established.Peer(device, listOf("read", "ask", "run"), false, byteArrayOf(4, 2), null, null)
         override var lastInbound = System.currentTimeMillis()
 
-        /** The snapshot as it stands: a send to a working chat queues behind its turn (`queued`). */
         private var snapshot: JsonObject? = when (scenario) {
             "waiting" -> null
             "no-windows" -> buildJsonObject { put("t", "snapshot"); put("rev", 1); put("windows", kotlinx.serialization.json.JsonArray(emptyList())); put("chats", kotlinx.serialization.json.JsonArray(emptyList())) }
@@ -119,7 +94,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
         }
 
         init {
-            // `asleep`: the Mac says it's going to sleep as soon as it's reached.
             if (scenario == "asleep" && dir == "mac") { end.complete("sleep"); channel.close() }
             if (scenario != "waiting") asset("$dir/welcome.json")?.let { w ->
                 val named = if (device.id == studio.id) JsonObject(w + ("host" to buildJsonObject { put("name", "Studio"); put("koreVersion", "0.3.10") })) else w
@@ -129,10 +103,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             asset("$dir/attn.state.json")?.let(::push)
         }
 
-        /**
-         * As a running turn would (`STREAM`): a step, then an answer that streams in [pieces]
-         * deltas, every [every] ms, a paragraph per ten, so the transcript grows past the screen.
-         */
         fun stream(chat: String, pieces: Int = 60, every: Long = 150) = Thread {
             val turn = "turn-demo-${System.currentTimeMillis()}"
             fun delta(e: JsonObject) = push(buildJsonObject {
@@ -163,7 +133,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             }
         }.start()
 
-        /** As a Mac would: ask for the phone's log (`logs.get`), from the start. */
         fun askLogs() = push(buildJsonObject { put("t", "logs.get"); put("id", "demo-logs"); put("offset", 0) })
 
         fun push(m: JsonObject) {
@@ -185,18 +154,15 @@ class Demo(private val context: Context, private val scenario: String = "") : St
                 }
                 "cmd" -> if (id != null) {
                     val cmd = m["cmd"] as? JsonObject
-                    // Every command the phone sends, for the emulator's checks (`logcat -s KoreDemo`).
                     android.util.Log.i("KoreDemo", "$dir ${cmd ?: "{}"}")
                     if ((cmd?.get("type") as? JsonPrimitive)?.content == "chat.copyVia") { copyVia(id, cmd); return true }
                     if ((cmd?.get("type") as? JsonPrimitive)?.content == "chat.send") queueIfWorking((cmd["chatId"] as? JsonPrimitive)?.content)
                     push((if (dir == "box") boxFolders(id, cmd) else null) ?: buildJsonObject { put("t", "result"); put("id", id); put("ok", true) })
                     cmd?.let(::closeIfAsked)
                 }
-                // An upload: taken, as the Mac's would be.
                 "blob.put.end" -> (m["uploadId"] as? JsonPrimitive)?.content?.let { upload ->
                     push(buildJsonObject { put("t", "result"); put("id", "blob.put:$upload"); put("ok", true); put("blobId", "demo-$upload") })
                 }
-                // History: a few closed chats, filtered by the search, newest first (Today, This week, Earlier).
                 "history.list" -> {
                     val q = (m["query"] as? JsonPrimitive)?.content.orEmpty().lowercase()
                     val now = System.currentTimeMillis()
@@ -214,7 +180,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
                         }))
                     })
                 }
-                // A file's changes in a turn.
                 "diff.get" -> push(buildJsonObject {
                     put("t", "diff.hunks"); put("id", id); put("path", (m["path"] as? JsonPrimitive)?.content ?: "src/total.ts"); put("more", false)
                     put("hunks", kotlinx.serialization.json.JsonArray(listOf(buildJsonObject {
@@ -228,7 +193,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
                         ).map { JsonPrimitive(it) }))
                     })))
                 })
-                // A sent image (thumb or full alike): the demo's own picture, in one piece.
                 "blob.get" -> push(buildJsonObject {
                     val bytes = context.assets.open("demo/pasted.png").use { it.readBytes() }
                     put("t", "blob.chunk"); put("id", id); put("mime", "image/png"); put("offset", 0); put("total", bytes.size)
@@ -239,7 +203,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             return true
         }
 
-        /** A copy's answer, by scenario: done (after 4 s: `copy-slow`), refused, or the link going first. */
         private fun copyVia(id: String, cmd: JsonObject) {
             fun result(code: String? = null, message: String? = null) = push(buildJsonObject {
                 put("t", "result"); put("id", id); put("ok", code == null); code?.let { put("code", it) }; message?.let { put("message", it) }
@@ -256,7 +219,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             }
         }
 
-        /** A permission whose command runs past the card, and a plan long enough to be cut. */
         private fun withCards(snap: JsonObject): JsonObject {
             fun actions(vararg a: Triple<String, String, String>) = kotlinx.serialization.json.JsonArray(a.map { (id, label, style) ->
                 buildJsonObject { put("id", id); put("label", label); put("style", style) } })
@@ -276,7 +238,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             return JsonObject(snap + ("chats" to kotlinx.serialization.json.JsonArray(chats)))
         }
 
-        /** The box's home as a phone browses it (`fs.list`, folders only), with what it serves and what's made here. */
         private val home = "/home/soumil"
         private val tree = mutableMapOf(
             home to mutableListOf("Code", "Documents", "notes", "Onfinance", "Platform", "Test1"),
@@ -285,7 +246,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
         )
         private val served = linkedMapOf("$home/Onfinance" to "w_onfinance", "$home/Test1" to "w_test1", "$home/Platform" to "w_platform")
 
-        /** kore-host's answers to a phone's folder browser: `fs.list`, `fs.mkdir`, `folders.list`, `folder.add`; else null (a plain ok). */
         private fun boxFolders(id: String, cmd: JsonObject?): JsonObject? {
             fun str(k: String) = (cmd?.get(k) as? JsonPrimitive)?.content
             fun ok(body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit) = buildJsonObject { put("t", "result"); put("id", id); put("ok", true); body() }
@@ -315,7 +275,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             }
         }
 
-        /** A served folder's window, as kore-host shows one: added to the windows, as a delta. */
         private fun windowFor(path: String, wid: String) {
             val snap = snapshot ?: return
             val windows = (snap["windows"] as? kotlinx.serialization.json.JsonArray)?.map { it as JsonObject } ?: return
@@ -330,7 +289,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             push(buildJsonObject { put("t", "delta"); put("rev", rev); put("windows", kotlinx.serialization.json.JsonArray(kept)) })
         }
 
-        /** A window or a chat closed, as the Mac or kore-host would: gone from the windows, as a delta. */
         private fun closeIfAsked(cmd: JsonObject) {
             val type = (cmd["type"] as? JsonPrimitive)?.content
             if (type != "window.close" && type != "chat.close") return
@@ -360,7 +318,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             })
         }
 
-        /** A message to a chat whose turn runs waits behind it: its `queued` goes up by one, as a delta. */
         private fun queueIfWorking(chatId: String?) {
             val snap = snapshot ?: return
             val chats = (snap["chats"] as? kotlinx.serialization.json.JsonArray)?.map { it as JsonObject } ?: return
@@ -373,11 +330,6 @@ class Demo(private val context: Context, private val scenario: String = "") : St
             push(buildJsonObject { put("t", "delta"); put("rev", rev); put("chats", kotlinx.serialization.json.JsonArray(listOf(updated))) })
         }
 
-        /**
-         * The device's CLIs with their logins' usage (`clis[].usage`), as a Mac or kore-host pushes
-         * them: the Mac's two Claude logins and Codex; the box's Claude accounts (its first chat on
-         * "ajinkya", `controls.login`) and Codex. Normal, near a limit or at one, by [scenario].
-         */
         private fun withUsage(snap: JsonObject, dir: String): JsonObject {
             val now = System.currentTimeMillis()
             val hour = 3_600_000L

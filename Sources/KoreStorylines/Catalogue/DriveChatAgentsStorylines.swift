@@ -4,19 +4,11 @@ import KoreCore
 import KoreUI
 import src
 
-// Every chat control driven once, its effect checked (`--tag drive`): the agent map, agent
-// tabs, a chat's background commands and an agent's card in the transcript.
-
-// MARK: - Shared pieces
-
-/// A value one step notes and a later one checks.
 @MainActor final class DriveChatNote<T> {
     var value: T
     init(_ value: T) { self.value = value }
 }
 
-/// A click at one part of an element, away from its centre, worked out from its frame (window
-/// space, y up): a person aiming at a padding's edge, a spot beside a card, a tick on a rail.
 struct DriveChatClickAt: Step {
     let target: Locator
     let place: String
@@ -30,10 +22,6 @@ struct DriveChatClickAt: Step {
     }
 }
 
-/// One of an element's accessibility actions, as VoiceOver's actions menu or Full Keyboard
-/// Access runs it: looked up in the window's own accessibility tree, in process, on the element
-/// named `target` or one inside it; else on the nearest one holding it (a stack hands its name
-/// to its children).
 struct DriveChatAccessibilityAction: Step {
     let target: Locator
     let name: String
@@ -62,7 +50,6 @@ struct DriveChatAccessibilityAction: Step {
         inside(name, id, root, tagged: false, depth: 0) ?? around(name, id, root, depth: 0).action
     }
 
-    /// On the tagged element or one under it.
     @MainActor private static func inside(_ name: String, _ id: String, _ node: NSObject, tagged: Bool, depth: Int) -> NSAccessibilityCustomAction? {
         guard depth < 80 else { return nil }
         let tagged = tagged || identifier(node) == id
@@ -73,8 +60,6 @@ struct DriveChatAccessibilityAction: Step {
         return nil
     }
 
-    /// On the nearest element above one that's tagged: the action, and whether this part of the
-    /// tree holds the tagged element at all.
     @MainActor private static func around(_ name: String, _ id: String, _ node: NSObject, depth: Int) -> (action: NSAccessibilityCustomAction?, holds: Bool) {
         guard depth < 80 else { return (nil, false) }
         var holds = identifier(node) == id
@@ -87,8 +72,6 @@ struct DriveChatAccessibilityAction: Step {
         return (nil, holds)
     }
 
-    /// What an element answers for an accessibility attribute, asked by its selector, as an
-    /// assistive app's request reaches it.
     @MainActor private static func ask(_ node: NSObject, _ name: String) -> Any? {
         let selector = NSSelectorFromString(name)
         guard node.responds(to: selector) else { return nil }
@@ -101,7 +84,6 @@ struct DriveChatAccessibilityAction: Step {
         ask(node, "accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []
     }
 
-    /// Its accessibility children; a view with none of those, its subviews.
     @MainActor private static func children(_ node: NSObject) -> [NSObject] {
         let shown = (ask(node, "accessibilityChildren") as? [Any])?.compactMap { $0 as? NSObject } ?? []
         if !shown.isEmpty { return shown }
@@ -109,7 +91,6 @@ struct DriveChatAccessibilityAction: Step {
     }
 }
 
-/// Waits out a fade, so the next press lands on a settled row.
 struct DriveChatSettle: Step {
     var label: String { "Wait for the fades to end" }
 
@@ -120,14 +101,12 @@ struct DriveChatSettle: Step {
 }
 
 @MainActor enum DriveChat {
-    /// The agent the active tab shows; nil for a chat's own tab.
     static func tabAgent(_ what: String, _ agent: String?) -> Expect {
         Expect(what, found: { story in story.app.tab.map { "tab “\($0.title)”, agent \($0.storyAgent ?? "none")" } }) { story in
             story.app.tab?.storyAgent == agent
         }
     }
 
-    /// The scripted CLI was asked this.
     static func asked(_ what: String, _ call: Call) -> Expect {
         Expect(what, found: { story in (try? story.scriptedBackend().log).map { "\($0)" } }) { try $0.scriptedBackend().log.contains(call) }
     }
@@ -143,16 +122,12 @@ struct DriveChatSettle: Step {
         ]
     }
 
-    /// Whether an agent's card is open, as its row reads.
     static func cardOpen(_ story: StoryContext, _ agent: String) -> Bool? {
         guard let line = story.app.chat?.storyTranscript.rowLines.first(where: { $0.hasPrefix("agent|\(agent)|") }) else { return nil }
         return line.hasSuffix("|true")
     }
 }
 
-// MARK: - Agent map
-
-/// The map's detail for a running helper: Stop stops it, the CLI is told, and Stop goes.
 final class DriveAgentMapStop: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -179,7 +154,6 @@ final class DriveAgentMapStop: ChatStoryline {
     }
 }
 
-/// The map's detail for a finished helper: Open in tab shows the helper in a tab of its own.
 final class DriveAgentMapOpenInTab: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -205,7 +179,6 @@ final class DriveAgentMapOpenInTab: ChatStoryline {
     }
 }
 
-/// ⇧⌘A opens the agent map, and again closes it.
 final class DriveAgentsShortcut: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -230,10 +203,6 @@ final class DriveAgentsShortcut: ChatStoryline {
     }
 }
 
-// MARK: - Agent tabs
-
-/// A nested helper's tab: its crumb's parent opens the parent's tab, and the crumb's chat
-/// goes back to the chat's own tab.
 final class DriveAgentTabCrumb: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -262,7 +231,6 @@ final class DriveAgentTabCrumb: ChatStoryline {
     }
 }
 
-/// A running helper's tab: the footer's Stop agent stops it, and Back to chat goes to the chat.
 final class DriveAgentTabFooter: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -292,10 +260,6 @@ final class DriveAgentTabFooter: ChatStoryline {
     }
 }
 
-// MARK: - Background commands
-
-/// Two live commands: Stop all asks; Cancel leaves both running; Stop all again and its red
-/// Stop all stops both.
 final class DriveCommandsStopAll: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -334,7 +298,6 @@ final class DriveCommandsStopAll: ChatStoryline {
     }
 }
 
-/// Fifty-five finished commands: Done opens on the newest twenty, and Show more lists them all.
 final class DriveCommandsShowMore: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -350,7 +313,6 @@ final class DriveCommandsShowMore: ChatStoryline {
         return CLIScript(turns: [start + ended + end])
     }
 
-    /// The finished rows drawn.
     @MainActor static func rows() -> Int {
         StoryRegistry.ids.filter { $0.hasPrefix("agentmap.command[c") && $0.hasSuffix("]") }.count
     }
@@ -370,7 +332,6 @@ final class DriveCommandsShowMore: ChatStoryline {
     }
 }
 
-/// The Still running pane: a row's "· from" link selects the agent that started it.
 final class DriveCommandOwnerLink: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -391,7 +352,6 @@ final class DriveCommandOwnerLink: ChatStoryline {
     }
 }
 
-/// A live command's row, from its accessibility actions: Stop asks first, as its button does.
 final class DriveCommandStopAction: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -416,8 +376,6 @@ final class DriveCommandStopAction: ChatStoryline {
     }
 }
 
-/// A long foreground command's row, from its accessibility actions: Run in background sends it
-/// there.
 final class DriveCommandBackgroundAction: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -440,9 +398,6 @@ final class DriveCommandBackgroundAction: ChatStoryline {
     }
 }
 
-// MARK: - An agent's card in the transcript
-
-/// A helper's card: a click on its line opens it, its chevron closes it again.
 final class DriveAgentCardToggle: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -480,7 +435,6 @@ final class DriveAgentCardToggle: ChatStoryline {
     }
 }
 
-/// A helper's card: its Open in tab shows the helper in a tab of its own.
 final class DriveAgentCardOpenInTab: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -500,7 +454,7 @@ final class DriveAgentCardOpenInTab: ChatStoryline {
     }
 }
 
-/// SwiftUI builds its accessibility tree for a client (VoiceOver); in this process, one is said to be there.
+// SwiftUI builds its accessibility tree only when an assistive client is present; this flag fakes one.
 @MainActor enum DriveAccessibility {
     private static let attribute = "AXEnhancedUserInterface"
     static func on() { set(true) }

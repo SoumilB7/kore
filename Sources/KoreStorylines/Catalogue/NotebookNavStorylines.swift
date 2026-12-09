@@ -2,16 +2,10 @@ import AppKit
 import Foundation
 import KoreUI
 
-// Navigation numbers for a long notebook (P0: notebooks can be huge): a 500-cell notebook with a
-// picture in every fifth cell, opened from the folder and scrolled top to bottom and back. This
-// file builds on its own (no notebook UI names), so the same steps measure the read-only view
-// it replaced. `NotebookNavEdit` adds typing and a run on the editable one.
-
 enum NotebookNavFixture {
     static let path = "big/long.ipynb"
     static let cellCount = 500
 
-    /// Ten line plots on white, each a little different, as PNGs.
     static let plots: [String] = (0..<10).map { n in
         let size = NSSize(width: 640, height: 260)
         let image = NSImage(size: size, flipped: false) { rect in
@@ -41,8 +35,6 @@ enum NotebookNavFixture {
         return data.map { String(decoding: $0, as: UTF8.self).dropFirst().dropLast() }.map(String.init) ?? "\"\""
     }
 
-    /// The notebook's text: Markdown headings every tenth cell, a plot every fifth, code with a
-    /// few lines of output in the rest.
     static var text: String {
         var cells: [String] = []
         for i in 0..<cellCount {
@@ -62,12 +54,9 @@ enum NotebookNavFixture {
 
     @MainActor static func f(_ v: Double) -> String { String(format: "%.1f", v) }
 
-    /// Opens the notebook, then scrolls it top to bottom and back at 3000 px/s: the lines for
-    /// the report.
     @MainActor static func openAndScroll(_ story: StoryContext) async throws -> [String] {
         guard let workspace = story.app.workspace else { throw StoryFailure.modelMissing("the workspace") }
         var lines: [String] = []
-        // Ready once the notebook's column is laid out (taller than a few screens).
         let opened = await DevNavProbe.open(workspace, ready: {
             workspace.storyActiveRenderer == "notebook" && (DevNavProbe.scrollPlace(workspace)?.height ?? 0) > 3000
         }) {
@@ -91,7 +80,6 @@ enum NotebookNavFixture {
     }
 }
 
-/// The 500-cell notebook opened and scrolled: open time, scroll frames.
 final class NotebookNavRead: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [(NotebookNavFixture.path, NotebookNavFixture.text)] }

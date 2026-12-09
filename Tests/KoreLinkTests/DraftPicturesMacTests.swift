@@ -10,12 +10,7 @@ import UniformTypeIdentifiers
 
 @testable import KoreLink
 
-/// D5 (owner, 2026-12-09: "if I have pasted in an image from my Mac, it should show up in my
-/// phone's that chat composer as well"): on the Mac's link a local chat's composer pictures go to
-/// a phone by their names (SHA-256), never their bytes; a phone's picture, uploaded once, lands in
-/// the Mac's composer; a removal on either side goes on the other.
 enum DraftPicturesKit {
-    /// A noisy picture (it doesn't compress): about a megabyte as a PNG.
     static func picture(_ seed: UInt64, width: Int = 600, height: Int = 450) -> Data {
         var rng = seed
         let context = CGContext(
@@ -63,7 +58,6 @@ extension LinkFeedTests {
         }
         let photo = DraftPicturesKit.picture(11)
         let url = try DraftPicturesKit.saved(photo, "pasted.png")
-        // Pasted on the Mac, with a text file beside it (that stays on the Mac).
         chat.draft = "see"
         chat.attachments = [Attachment(url: url), Attachment(url: try DraftPicturesKit.saved(Data("notes".utf8), "notes.txt"))]
         feed.draftTyped(chat)
@@ -73,9 +67,7 @@ extension LinkFeedTests {
         #expect(shown.files?.map(\.sha256) == [DraftPicturesKit.sha(photo)] && shown.files?.first?.size == photo.count)
         #expect(shown.files?.first?.blob == nil)
         #expect(shown.rev == 1)
-        // Its name, not its bytes: the whole delta is a sliver of the picture.
         #expect(shown.bytes * 100 < photo.count, "delta \(shown.bytes) B for a \(photo.count) B picture")
-        // Removed on the Mac: the phone's list empties, the count moves.
         chat.attachments = chat.attachments.filter { $0.kind != .image }
         feed.draftTyped(chat)
         feed.keepDrafts()
@@ -105,7 +97,6 @@ extension MacNetTests {
         try rig.allow(pixel)
         let phone = try rig.dial(pixel)
         await phone.next("attn.state")
-        // Uploaded once, as the phone does: 48 KB a chunk.
         let photo = DraftPicturesKit.picture(12)
         let sha = DraftPicturesKit.sha(photo)
         phone.send(#"{"t":"blob.put.begin","uploadId":"u1","name":"photo.png","mime":"image/png","size":\#(photo.count),"sha256":"\#(sha)"}"#)
@@ -120,29 +111,23 @@ extension MacNetTests {
         phone.send(#"{"t":"blob.put.end","uploadId":"u1"}"#)
         let put = await phone.next("result", id: "blob.put:u1")
         let blob = try #require(put["blobId"] as? String, "\(put)")
-        // Its draft names it with its upload: the Mac's composer has it, its typing kept.
         let file = #"{"sha256":"\#(sha)","name":"photo.png","mime":"image/png","size":\#(photo.count)"#
         phone.send(#"{"t":"cmd","id":"d1","cmd":{"type":"chat.setDraft","chatId":"\#(id)","files":[\#(file),"blob":"\#(blob)"}]}}"#)
         let said = await phone.next("result", id: "d1")
         #expect(said["ok"] as? Bool == true, "\(said)")
-        // Stops here when it didn't land: the reads below would wait for a picture that isn't there.
         try #require(chat.attachments.count == 1 && chat.draft == "typed on the Mac")
         #expect(chat.attachments.first.flatMap(DraftPictures.file)?.sha256 == sha)
-        // Another phone shows it by its thumbnail, by its name.
         phone.send(#"{"t":"blob.get","id":"g1","chatId":"\#(id)","ref":"draft:\#(sha)","variant":"thumb","offset":0}"#)
         let thumb = await phone.next("blob.chunk", id: "g1")
         let thumbBytes = (thumb["data"] as? String).flatMap { Data(base64Encoded: $0) }?.count ?? 0
         #expect(thumbBytes > 0 && thumbBytes * 10 < photo.count, "thumbnail \(thumbBytes) B")
-        // The same list again, without the upload: the Mac holds it, nothing changes.
         phone.send(#"{"t":"cmd","id":"d2","cmd":{"type":"chat.setDraft","chatId":"\#(id)","files":[\#(file)}]}}"#)
         #expect(await phone.next("result", id: "d2")["ok"] as? Bool == true)
         #expect(chat.attachments.count == 1)
-        // A picture never uploaded: refused, the composer as it was.
         let other = String(repeating: "d", count: 64)
         phone.send(#"{"t":"cmd","id":"d3","cmd":{"type":"chat.setDraft","chatId":"\#(id)","files":[{"sha256":"\#(other)","name":"x.png","mime":"image/png","size":9}]}}"#)
         let missing = await phone.next("result", id: "d3")
         #expect(missing["ok"] as? Bool == false && chat.attachments.count == 1, "\(missing)")
-        // Removed on the phone: gone from the Mac's composer, its typing kept.
         phone.send(#"{"t":"cmd","id":"d4","cmd":{"type":"chat.setDraft","chatId":"\#(id)","files":[]}}"#)
         #expect(await phone.next("result", id: "d4")["ok"] as? Bool == true)
         #expect(chat.attachments.isEmpty && chat.draft == "typed on the Mac")

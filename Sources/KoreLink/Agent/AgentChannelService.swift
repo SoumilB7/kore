@@ -7,16 +7,7 @@ import KoreUI
 import LinkProtocol
 import src
 
-/// A service on this Mac (`ServiceGrant`), sending with `kore send --as <name>` through this
-/// socket: a program that isn't a chat, with a pass of its own in a 0600 file beside the socket.
-/// Only the owner makes one (2026-12-06): `kore allow <name> --service` shows the Allow card, and
-/// Kore keeps the pass with this Mac's identity key's signature over what was allowed
-/// (`ServiceApproval`); a file that doesn't check is ignored and logged. Welcomed only from a
-/// process no chat's CLI runs and whose parents can be read, from its `--from` program if it has
-/// one, while Arsenal's switch is on; it sends messages into this Mac's chats and does nothing
-/// else. Its file decides at every command, so a `kore revoke` takes effect at the next one.
 extension AgentChannel {
-    /// This Mac's services: `services/` in the socket's folder (`kore` finds it beside the socket).
     static var serviceGrants: ServiceGrantStore { ServiceGrantStore(folder: directory.appendingPathComponent("services", isDirectory: true)) }
 
     static let serviceDeniedLine = "This service has no grant on this Mac: kore allow <name> --service (you Allow it on Kore's card), then send with --as <name>."
@@ -27,9 +18,6 @@ extension AgentChannel {
     static let serviceBoxLine = "A Mac service sends into this Mac's chats only: for a box's chats, make it on the box (kore-host allow <name> --service)."
     static let serviceTooManyLine = "This Mac keeps \(ServiceLimits.most) services at most: revoke one first."
 
-    /// This Mac's identity: its device id names the machine a service works on, and its key
-    /// proves the approval key to a box (`ServiceWire.Answer.keyProof`). It never signs an
-    /// approval. Tests set their own.
     static var serviceIdentity: @MainActor () async -> (device: UUID, signer: any IdentitySigner)? = {
         if let known = MacNet.shared?.identity { return known }
         if let net = KoreNetSwitch.shared, let env = net.env {
@@ -42,9 +30,6 @@ extension AgentChannel {
         }.value
     }
 
-    /// This Mac's service-approval key (`EnclaveApprovalKey`): the one key that signs its
-    /// approvals, each signature with Touch ID or the Mac's password. Nil when it can't be made or
-    /// read (said in the log); approvals are refused then. Tests set their own.
     static var serviceApprover: @MainActor () async -> (any ServiceApprover)? = {
         if let kept = approverKept { return kept }
         let made: Result<any ServiceApprover, Error> = await Task.detached {
@@ -66,27 +51,20 @@ extension AgentChannel {
     }
     private static var approverKept: (any ServiceApprover)?
 
-    /// The card, asked of the owner: Kore's queue of Allow cards (`DeviceAsks`). Tests set their own.
     static var serviceAsks: @MainActor () -> DeviceAsks = { MacNet.shared?.asks ?? fallbackAsks }
     private static let fallbackAsks = DeviceAsks()
 
-    /// This Mac's id and approval key once read (each command checks the file against them
-    /// without waiting).
     private(set) static var serviceSelf: (device: UUID, key: Data?)?
     static var serviceLimits = ServiceLimits()
-    /// Files ignored and logged already, by name and modification time.
     private static var serviceIgnored: Set<String> = []
-    /// Boxes' services' cards showing, by the box link and the ask's id.
     private static var boxCards: [String: DeviceAsks.Ask] = [:]
 
-    /// This Mac as its services know it: its id, its identity key, its approval key.
     struct ServiceMe {
         let device: UUID
         let signer: any IdentitySigner
         let approver: (any ServiceApprover)?
     }
 
-    /// Reads the identity and the approval key (once), for the checks that follow.
     static func serviceReady() async -> ServiceMe? {
         guard let me = await serviceIdentity() else { return nil }
         let approver = await serviceApprover()
@@ -94,27 +72,18 @@ extension AgentChannel {
         return ServiceMe(device: me.device, signer: me.signer, approver: approver)
     }
 
-    /// The owner at this Mac, said by the approval key: its signature needs Touch ID or the Mac's
-    /// password (`EnclaveApprovalKey`), whoever asks. What it signs is thrown away, and is never an
-    /// approval's digest (a fixed prefix and a fresh id). No key (no Secure Enclave): nobody, as
-    /// approvals are refused then. Tests set `serviceApprover`.
     static func ownerHere(_ reason: String) async -> Bool {
         guard let approver = await serviceApprover() else { return false }
         let message = Data("kore-arsenal-device-presence:\(UUID().uuidString)".utf8)
         return (try? await Task.detached { try approver.sign(message, reason: reason) }.value) != nil
     }
 
-    /// Signs an approval with the approval key, off the main actor (the system asks the owner).
     static func approve(_ approval: ServiceApproval, with approver: any ServiceApprover) async throws -> Data {
         let digest = approval.digest
         let reason = "allow the service \u{201C}\(approval.name)\u{201D}"
         return try await Task.detached { try approver.sign(digest, reason: reason) }.value
     }
 
-    /// The key a device signs this Mac's services' approvals with: this Mac's approval key, or the
-    /// fingerprint key of a phone in this Mac's book that this Mac's approval key vouched for (at
-    /// the owner's Touch ID, `servicePhoneVouch`). Never an identity key; never a phone the book
-    /// alone names (a file its user can write).
     static func serviceKey(_ device: UUID) -> Data? {
         guard let me = serviceSelf else { return nil }
         if me.device == device { return me.key }
@@ -122,10 +91,7 @@ extension AgentChannel {
         return ServiceApproval.key(of: record, vouchedBy: me.key)
     }
 
-    /// This Mac's device book's records. Tests set their own.
     static var serviceBook: @MainActor () -> [DeviceRecord] = { (try? MacNet.shared?.host.book.read().devices) ?? [] }
-    /// Writes a phone's vouch into the book: false when the phone is gone or its fingerprint key
-    /// changed since. Tests set their own.
     static var serviceBookVouch: @MainActor (_ phone: UUID, _ raiseKey: Data, _ proof: Data) -> Bool = { phone, raise, proof in
         guard let net = MacNet.shared else { return false }
         var kept = false
@@ -138,8 +104,6 @@ extension AgentChannel {
         return kept
     }
 
-    /// The grant `name`'s file holds for `pass`, if its approval checks; a file that doesn't is
-    /// logged once.
     static func serviceGrant(_ name: String, pass: String) -> ServiceGrant? {
         guard let me = serviceSelf else { return nil }
         switch ServicePasses.check(serviceGrants, name: name, pass: pass, machine: me.device, key: serviceKey) {
@@ -153,7 +117,6 @@ extension AgentChannel {
         }
     }
 
-    /// Where a caller stands, before anything it says counts: nil when it may go on as a service.
     func serviceRefusal(_ verdict: AgentCaller.Verdict, _ client: Client) -> String? {
         guard AgentGrants.enabled else { return Self.serviceOffLine }
         guard client.peer != nil else { return Self.serviceUnknownLine }
@@ -161,11 +124,6 @@ extension AgentChannel {
         return nil
     }
 
-    // MARK: Hello
-
-    /// The hello of a service: its grant, from a process outside every chat.
-    /// A hello counts nothing against a service: its sends do (`serviceCommand`). A hello without
-    /// a good pass counts against the process that said it.
     func serviceHello(_ name: String, pass: String?, verdict: AgentCaller.Verdict, _ client: Client) {
         let caller = client.peer?.pid ?? 0
         if let free = Self.serviceLimits.blocked(caller, at: Date()) {
@@ -194,11 +152,9 @@ extension AgentChannel {
         }
     }
 
-    /// A service's command: `chat.send`, under its grant as its file says now.
     func serviceCommand(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) {
         guard let service = client.service else { return }
         var target: String?
-        // Revoked, made again with a new pass, or Arsenal turned off since its hello.
         let revoked = Self.serviceGrant(service, pass: client.servicePass) == nil
         if !AgentGrants.enabled {
             fail(client, id, .denied, Self.serviceOffLine)
@@ -213,13 +169,9 @@ extension AgentChannel {
         }
         let known = Self.commands.contains { $0.name == name } ? name : "unknown"
         log("agent-cmd", client, ["caller": "service", "service": service, "cmd": known, "target": target, "result": lastResult])
-        // Revoked: its connection ends too.
         if revoked || !AgentGrants.enabled { refuse(client, .denied, revoked ? Self.serviceDeniedLine : Self.serviceOffLine) }
     }
 
-    /// The message, to an open chat of this Mac named by its id or its CLI session's (never a
-    /// title), in any window; a chat that isn't open, from `folder`'s History, opened as History
-    /// opens it. Never a box's chat: a box's services are the box's.
     private func serviceSend(_ args: AgentArgs, _ client: Client, _ id: String) -> String? {
         guard let service = client.service, let grant = Self.serviceGrant(service, pass: client.servicePass) else { return nil }
         guard let text = args.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty, text.utf8.count <= Self.textMax else {
@@ -286,14 +238,12 @@ extension AgentChannel {
             guard matches.count == 1, let summary = matches.first else {
                 return self.fail(client, id, matches.isEmpty ? .noChat : .ambiguous, matches.isEmpty ? "No past chat in that folder has that id." : "Several past chats match that id: give more of it.")
             }
-            // Revoked while History was read: nothing opens.
             guard let grant = Self.serviceGrant(service, pass: pass), AgentGrants.enabled else { return self.fail(client, id, .denied, Self.serviceDeniedLine) }
             guard grant.reaches([summary.id]) else { return self.fail(client, id, .denied, "This service sends only to \(grant.toLine).") }
             switch await window.arsenalOpen(session: summary.id, under: nil, quiet: true) {
             case .failure(let refusal):
                 self.fail(client, id, .refused, refusal.message)
             case .success(let (chat, opened)):
-                // And again once it's open: a revoke meanwhile sends nothing.
                 guard Self.serviceGrant(service, pass: pass) != nil, AgentGrants.enabled else { return self.fail(client, id, .denied, Self.serviceDeniedLine) }
                 let lead = opened ? "Opened \u{201C}\(AgentReads.title(chat.title))\u{201D}. " : ""
                 self.delivered(chat, said, lead: lead, spend: false, opened: opened, reportTo: nil, when: Self.when(args), client, id)
@@ -302,7 +252,6 @@ extension AgentChannel {
         return nil
     }
 
-    /// The open chats `ref` names: by Kore's id (or its short form), else by its CLI session's id.
     static func serviceOpenChats(_ ref: String) -> [Chat] {
         let open = Array(AgentReads.chatsByID().values)
         let wanted = ref.lowercased()
@@ -311,8 +260,6 @@ extension AgentChannel {
         return found
     }
 
-    /// The open window a service's `--folder` names: its path (`~` for the home), or a box's
-    /// folder as `kore ls` shows it (`devbox:~/app`).
     static func serviceWindow(_ folder: String) -> Workspace? {
         let path = URL(fileURLWithPath: (folder as NSString).expandingTildeInPath).standardizedFileURL.path
         for window in AgentReads.workspaces() {
@@ -324,18 +271,12 @@ extension AgentChannel {
     }
 }
 
-// MARK: Allowing one
-
-/// `kore allow` once allowed: its line.
 struct AgentServiceAllowed: Encodable, Sendable {
     var type = "allowed"
     let message: String
 }
 
 extension AgentChannel {
-    /// `kore allow <name> --service …`: from a process outside every chat, `--to` resolved to one
-    /// of this Mac's chats, the owner asked on the card; once allowed, the pass is kept with this
-    /// Mac's signature, and the caller told.
     func serviceAllowHello(_ request: ServiceRequest, verdict: AgentCaller.Verdict, _ client: Client) {
         if let refusal = serviceRefusal(verdict, client) { return refuse(client, .denied, refusal == Self.serviceChatLine ? ServiceCommands.inChatLine : refusal) }
         var request = request
@@ -357,7 +298,6 @@ extension AgentChannel {
                 return refuse(client, .noChat, found.isEmpty ? "--to names a chat open in Kore now: open it, then try again." : "Several chats have that id: give more of it.")
             }
             guard !chat.services.onBox else { return refuse(client, .denied, Self.serviceBoxLine) }
-            // Its CLI session's id: the one that stays the same across Kore's launches.
             guard let session = chat.listedId ?? chat.sessionId else {
                 return refuse(client, .noChat, "That chat has no session yet: send it a message first, then try again.")
             }
@@ -399,10 +339,6 @@ extension AgentChannel {
         }
     }
 
-    // MARK: Asked on this Mac's card and on the owner's phones
-
-    /// A phone of the owner's linked to this Mac now, that can sign a service's approval with
-    /// its fingerprint key (in this Mac's book).
     struct ServicePhone {
         package let device: UUID
         package let name: String
@@ -413,8 +349,6 @@ extension AgentChannel {
         }
     }
 
-    /// The owner's phones linked now (their own, untagged; online; with a fingerprint key this
-    /// Mac's approval key vouched for). Tests set their own.
     static var servicePhones: @MainActor () -> [ServicePhone] = {
         guard let net = MacNet.shared else { return [] }
         return net.phones.values.compactMap { link in
@@ -423,11 +357,6 @@ extension AgentChannel {
         }
     }
 
-    // MARK: Phones that may allow this Mac's services
-
-    /// The owner's phones linked now that could allow services once vouched for: untagged, added
-    /// by a Mac, with a fingerprint key, not paused, and not vouched for by this Mac's approval
-    /// key yet. Tests set their own.
     static var serviceUnvouched: @MainActor () -> [DeviceRecord] = {
         guard let net = MacNet.shared else { return [] }
         let book = serviceBook()
@@ -437,16 +366,10 @@ extension AgentChannel {
         }.filter { ServiceApproval.key(of: $0) != nil && serviceKey($0.id) == nil }
     }
 
-    /// Phones asked about this launch, by id and fingerprint key: each is asked once.
     private static var vouchAsked: Set<String> = []
 
-    /// A phone of the owner's lets this Mac's services be allowed on it only once this Mac's
-    /// approval key signed its id and fingerprint key, at the owner's Touch ID (the owner,
-    /// 2026-12-06: "Touch ID on each Allow"). Asked on a card, once a launch per phone, while this
-    /// Mac has services or is asking for one: never for an owner who doesn't use them.
     static func servicePhoneVouch(force: Bool = false) {
         guard AgentGrants.enabled, force || serviceGrants.count > 0 || !macAsks.isEmpty else { return }
-        // Which phones are vouched for needs this Mac's approval key read first.
         guard serviceSelf != nil else {
             Task { @MainActor in if await serviceReady() != nil { servicePhoneVouch(force: force) } }
             return
@@ -477,14 +400,11 @@ extension AgentChannel {
         }
     }
 
-    /// How a Mac service's ask ended: allowed (by this Mac, or on the phone named), or not, said
-    /// in one line.
     enum ServiceDecision {
         case allowed(by: UUID, signature: Data, phone: String?)
         case refused(String, reason: String?)
     }
 
-    /// A Mac service waiting for the owner: its card here and the phones asked, by the ask's id.
     final class MacServiceAsk {
         let approval: ServiceApproval
         let phones: [UUID: ServicePhone]
@@ -498,9 +418,6 @@ extension AgentChannel {
     private static var macAsks: [String: MacServiceAsk] = [:]
     private static var macAskSerial = 0
 
-    /// Asks the owner for `approval`: the card on this Mac and, so a service can be allowed while
-    /// away, the same ask on each owner phone linked now. The first answer wins (this Mac's
-    /// signature, or a phone's with its fingerprint key); the rest close.
     static func serviceAskOwner(
         _ approval: ServiceApproval, toTitle: String?, replaces: Bool, me: ServiceMe,
         done: @escaping @MainActor (ServiceDecision) -> Void
@@ -510,9 +427,7 @@ extension AgentChannel {
         let phones = servicePhones()
         let pending = MacServiceAsk(approval: approval, phones: Dictionary(phones.map { ($0.device, $0) }) { first, _ in first }, done: done)
         macAsks[id] = pending
-        // Phones not vouched for yet: asked about once, for the next service.
         servicePhoneVouch(force: true)
-        // The phones first: a card answered at once (a test's) closes them again.
         if !phones.isEmpty {
             let ask = BoxTools.encode(ServiceWire.Ask(id: id, approval: approval, toTitle: toTitle, machineName: Host.current().localizedName ?? "Mac", replaces: replaces))
             for phone in phones { phone.tell(ask) }
@@ -522,13 +437,11 @@ extension AgentChannel {
         let card = serviceAsks().ask(info) { answer in
             switch answer {
             case .gone:
-                // Closed by a phone's answer, decided already.
                 return
             case .allow:
                 var signed = approval
                 signed.by = me.device
                 guard let approver = me.approver else { return decide(id, .refused("This Mac has no approval key: nothing was allowed.", reason: "key")) }
-                // Then Touch ID (or the Mac's password): the key signs only with the owner there.
                 Task { @MainActor in
                     do {
                         decide(id, .allowed(by: me.device, signature: try await approve(signed, with: approver), phone: nil))
@@ -545,8 +458,6 @@ extension AgentChannel {
         if macAsks[id] != nil { pending.card = card }
     }
 
-    /// A phone's answer: only from a phone asked, a Deny ends it, an Allow counts only when the
-    /// phone signed it, as itself, with the fingerprint key this Mac holds for it.
     static func servicePhoneAnswered(_ device: UUID, _ answer: ServiceWire.Answer) {
         guard let pending = macAsks[answer.id], let phone = pending.phones[device] else { return }
         guard let by = answer.by, let signature = answer.signature.flatMap({ Data(base64Encoded: $0) }) else {
@@ -560,7 +471,6 @@ extension AgentChannel {
         decide(answer.id, .allowed(by: by, signature: signature, phone: phone.name))
     }
 
-    /// The ask's end, once: the phones still showing its card hear it's over, the card here closes.
     private static func decide(_ id: String, _ decision: ServiceDecision) {
         guard let pending = macAsks.removeValue(forKey: id) else { return }
         let over = BoxTools.encode(ServiceWire.Answer(id: id, by: nil, signature: nil))
@@ -569,7 +479,6 @@ extension AgentChannel {
         pending.done(decision)
     }
 
-    /// The Allow card for a service: what it sends into, from what, on which machine.
     static func serviceCard(_ approval: ServiceApproval, toTitle: String?, machine: String, replaces: Bool, kind: DeviceRow.Kind) -> DeviceCardInfo {
         var info = DeviceCardInfo(
             title: "Allow service \(approval.name)?", note: ServicePasses.cardNote(approval, toTitle: toTitle, machineName: machine, replaces: replaces), node: "", address: "",
@@ -582,11 +491,6 @@ extension AgentChannel {
         return info
     }
 
-    // MARK: A box's services
-
-    /// A box's service asking the owner (`ServiceWire.Ask`): its card here; allowed, this Mac signs
-    /// what the box asked, only for that box (its device id as this Mac knows it), with the key
-    /// that box holds for this Mac.
     static func installServiceCards() {
         ArsenalServices.list = {
             if serviceSelf == nil { Task { _ = await serviceReady() } }
@@ -601,7 +505,6 @@ extension AgentChannel {
             ArsenalServices.forget(name)
             guard serviceGrants.revoke(name) else { return }
             UILog.event("service-revoked", ["service": name])
-            // Its connection, if one is open, ends at its next command (the file decides).
             AgentGrants.servicesChanged()
         }
         HostConnection.serviceAsked = { connection, ask in
@@ -612,7 +515,6 @@ extension AgentChannel {
             }
             let name = NodeNames.name(connection.alias)
             var info = serviceCard(ask.approval, toTitle: ask.toTitle, machine: name, replaces: ask.replaces, kind: .box)
-            // The box holds no approval key for this Mac (its first service, or forgotten there).
             if ask.learns == true {
                 info.facts?.append(.init("New to \(name)", "It learns this Mac's approval key" + (serviceSelf?.key.map { " \(ServiceApproval.keyPrint($0))" } ?? "")))
             }
@@ -629,8 +531,6 @@ extension AgentChannel {
                     }
                     var approval = ask.approval
                     approval.by = me.device
-                    // The approval with the approval key (Touch ID); the key itself vouched for by the
-                    // identity key that box holds for this Mac, for a box that doesn't know it yet.
                     let identity = (me.signer as? any PeerSigner)?.signer(for: box) ?? me.signer
                     guard let signature = try? await approve(approval, with: approver),
                         let proof = try? identity.sign(ServiceApproval.keyDigest(device: me.device, key: approver.publicKey))

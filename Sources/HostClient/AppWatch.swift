@@ -4,9 +4,6 @@ import AppKit
 #endif
 import Synchronization
 
-/// Watches one path (installed Tailscale's app bundle) for leaving its place: moved to the Trash,
-/// deleted, or swapped by an update. One descriptor opened for events only and a dispatch source;
-/// nothing polls. Calls `changed` once, then stops.
 package enum AppWatch {
     package static func start(_ path: String?, changed: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)? {
         #if canImport(Darwin)
@@ -34,9 +31,6 @@ package enum AppWatch {
     }
 }
 
-/// Watches installed Tailscale's app (by its bundle's path) being launched or quitting, through
-/// the system's own notices: nothing polls. Calls `changed` each time; the closure it gives
-/// back stops watching.
 package enum AppRunWatch {
     package static func start(_ path: String?, changed: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)? {
         #if canImport(AppKit)

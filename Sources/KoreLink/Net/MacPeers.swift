@@ -7,11 +7,6 @@ import KoreUI
 import LinkProtocol
 import Tailnet
 
-/// The owner's other Macs this Mac is paired with (their records in its own book, kind mac,
-/// owner), as a login's move needs them: whether each is on the tailnet now, whether its Kore
-/// takes a login (`loginMove` in its link's welcome), and one command at a time over a KoreNet
-/// session dialled on demand (both identities proven; the other's as pinned at pairing). A
-/// session is kept a minute after its last command, for the next step of the same move.
 @MainActor
 package final class MacPeers {
     package static let shared = MacPeers()
@@ -21,7 +16,6 @@ package final class MacPeers {
         package var name: String
         package var online: Bool
         var takesLoginMove: Bool
-        /// Whether its caps were heard yet (a dial since launch).
         var capsKnown: Bool
 
         package init(id: UUID, name: String, online: Bool, takesLoginMove: Bool, capsKnown: Bool = true) {
@@ -29,19 +23,14 @@ package final class MacPeers {
         }
     }
 
-    /// Something a peer's row says changed (online, its caps).
     package var changed: () -> Void = {}
 
-    /// A change heard: the Devices rows and a login's ⋯ (its Mac places) both look again.
     private func told() {
         changed()
         LoginMoves.shared.placesChanged()
     }
-    /// The net it rides on (Kore: the KoreNet switch's; tests: their own).
     package var net: () -> MacNet? = { MacNet.shared }
-    /// How long a session stays after its last command.
     package static var idle: TimeInterval = 60
-    /// How long one command waits for its answer (a commit reads the login with its CLI).
     static var answerWithin: TimeInterval = 60
 
     private var online: [UUID: Bool] = [:]
@@ -53,7 +42,6 @@ package final class MacPeers {
 
     package init() {}
 
-    /// Paired Macs, as last read.
     package func paired() -> [Peer] {
         guard let net = net() else { return [] }
         return net.pairedMacs().map {
@@ -63,8 +51,6 @@ package final class MacPeers {
         }
     }
 
-    /// Reads who's online (one status read, off the main actor), then each online peer's caps
-    /// not known yet (one dial each, at most once until `refresh` comes again).
     package func refresh() {
         guard !refreshing, let net = net(), let tailnet = net.host.tailnet else { return }
         refreshing = true
@@ -88,8 +74,6 @@ package final class MacPeers {
         }
     }
 
-    /// One 1.14 command to a paired Mac, its raw answer; on no answer or a drop, `ok` false with
-    /// no code (the engine reads that as unreachable). The login's bytes are never logged.
     package func command(_ peer: UUID, _ kind: ControlKind, _ args: ControlArgs) async -> LoginMoveResult {
         let id = UUID().uuidString.lowercased()
         guard let ready = prepared(peer) else { return LoginMoveResult(id: id, ok: false, message: "unreachable") }
@@ -109,32 +93,18 @@ package final class MacPeers {
         return result
     }
 
-    // MARK: Its usage
-
-    /// Each request a paired Mac's Kore chats made, as this Mac's forwarded usage (awaited, so the
-    /// card splits a limit only once it's in).
     static var requestSink: @Sendable (ForwardedRequest) async -> Void = { await KoreUsage.shared.forwarded($0) }
-    /// Each plan reading a paired Mac heard, as evidence for that login here.
     package static var planSink: @Sendable (PlanSnapshot) -> Void = { PlanSnapshotLog.shared.append($0) }
-    /// Where each paired Mac's ledger was read to, by its id (`usage/peer-cursors.json`).
     var cursorsFile: URL? = KoreFolders.support.appendingPathComponent("usage/peer-cursors.json")
-    /// How long one page waits for its answer.
     static var pageWithin: TimeInterval = 15
     private var pulling: [UUID: Task<Void, Never>] = [:]
 
-    /// Every paired Mac's usage brought up to date (the usage card opening): one pull each, in
-    /// parallel; a pull under way is waited for.
     package func catchUpUsage() async {
         let tasks = paired().filter(\.online).map { peer in Task { await self.pullUsage(peer.id) } }
         for task in tasks { await task.value }
     }
 
-    /// A paired Mac's ledger brought up to date, one pull at a time: one asked for while another
-    /// runs waits for it, then reads what came since.
     func pullUsage(_ peer: UUID) async {
-        // The running pull clears itself as it ends: a waiter woken by it never sees it again
-        // (left for the caller to clear, a waiter on the main actor spun on the finished task
-        // and the caller never ran).
         while let running = pulling[peer] { await running.value }
         let task = Task {
             await self.pullPages(peer)
@@ -144,9 +114,6 @@ package final class MacPeers {
         await task.value
     }
 
-    /// A paired Mac's ledger after the cursor kept, a page at a time: its requests as Kore's
-    /// ("mac:<id>/<session>", for the login each ran on), its readings into the snapshot log
-    /// (source "mac"). A Mac whose Kore doesn't serve usage is left alone.
     private func pullPages(_ peer: UUID) async {
         guard let ready = prepared(peer) else { return }
         let (link, dial) = ready
@@ -157,7 +124,6 @@ package final class MacPeers {
             let within = Self.pageWithin
             let (raw, heard): (Data?, [String]?) = await withCheckedContinuation { done in
                 link.queue.async {
-                    // Caps first: an older Kore wouldn't answer the ask at all.
                     guard link.ensure(dial) != nil, link.caps?.contains(MacPeerLink.usageCap) == true else { return done.resume(returning: (nil, link.caps)) }
                     done.resume(returning: (link.request(id: id, ask, dial: dial, within: within), link.caps))
                 }
@@ -169,7 +135,6 @@ package final class MacPeers {
                 if line.isPlan {
                     if let snapshot = HostConnection.planSnapshot(line, key: key, source: "mac") { Self.planSink(snapshot) }
                 } else if line.acct != nil {
-                    // Never a line without its login: on this Mac it would count for the wrong one.
                     var request = HostConnection.forwarded(line, key: key, title: nil)
                     request.account = line.acct
                     await Self.requestSink(request)
@@ -195,7 +160,6 @@ package final class MacPeers {
         try? data.write(to: file, options: .atomic)
     }
 
-    /// Opens a session to read its welcome (its caps).
     private func open(_ peer: UUID) async {
         guard let ready = prepared(peer) else { return }
         let (link, dial) = ready
@@ -214,11 +178,9 @@ package final class MacPeers {
         caps[peer] = known
         online[peer] = true
         told()
-        // Its link just came up and it serves usage: what it did meanwhile comes now.
         if first, known.contains(MacPeerLink.usageCap) { Task { await self.pullUsage(peer) } }
     }
 
-    /// The peer's link and what dialling it needs, while KoreNet runs and the peer is paired.
     private func prepared(_ peer: UUID) -> (PeerLink, PeerLink.Dial)? {
         guard let net = net(), let tailnet = net.host.tailnet, let me = net.identity, let selfNode = net.selfNode,
               let record = net.pairedMacs().first(where: { $0.id == peer })
@@ -228,7 +190,6 @@ package final class MacPeers {
         return (link, PeerLink.Dial(tailnet: tailnet, record: record, device: me.device, signer: me.signer, selfNode: selfNode, book: net.host.book))
     }
 
-    /// A peer's node on the tailnet: by a node key its record holds, else by its host name.
     nonisolated static func node(_ record: DeviceRecord, in status: TailnetStatus) -> TailnetStatus.Peer? {
         if let peer = status.peers.first(where: { record.nodeKeys.contains($0.publicKey) }) { return peer }
         let host = MacNet.shortName(record.fqdn).lowercased()
@@ -237,7 +198,6 @@ package final class MacPeers {
     }
 }
 
-/// One paired Mac's KoreNet session, touched on its own queue only (calls block there).
 final class PeerLink: @unchecked Sendable {
     struct Dial: @unchecked Sendable {
         var tailnet: any Tailnet
@@ -250,21 +210,17 @@ final class PeerLink: @unchecked Sendable {
 
     let queue = DispatchQueue(label: "dev.kore.mac-peer")
     private var session: NetSession?
-    /// Its link welcome's caps, once heard.
     private(set) var caps: [String]?
     private var used = Date()
-    /// How long it stays after its last command.
     let idle: TimeInterval
 
     init(idle: TimeInterval) { self.idle = idle }
 
-    /// A session up and welcomed (dialled now when there's none).
     func ensure(_ dial: Dial) -> NetSession? {
         dispatchPrecondition(condition: .onQueue(queue))
         if let session, case .established = session.state { return session }
         session = nil
         guard let (opened, early) = Self.connect(dial) else { return nil }
-        // Its link's welcome follows the handshake (it may have come in the handshake's last read).
         for payload in early { take(payload) }
         let until = Date().addingTimeInterval(5)
         while caps == nil, Date() < until {
@@ -276,7 +232,6 @@ final class PeerLink: @unchecked Sendable {
         return opened
     }
 
-    /// Sends one command, waits for its result (by id): its raw bytes, or nil.
     func request(id: String, _ payload: Data, dial: Dial, within: TimeInterval) -> Data? {
         dispatchPrecondition(condition: .onQueue(queue))
         guard let session = ensure(dial) else { return nil }
@@ -302,7 +257,6 @@ final class PeerLink: @unchecked Sendable {
         return nil
     }
 
-    /// A message: a welcome's caps are kept; a result with `waiting`'s id is the answer.
     @discardableResult
     private func take(_ payload: Data, waiting: String? = nil) -> Data? {
         guard let object = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any], let type = object["t"] as? String else { return nil }
@@ -319,8 +273,6 @@ final class PeerLink: @unchecked Sendable {
         }
     }
 
-    /// Dials the peer and runs the handshake to its end: the session, established, and what came
-    /// with its last read; or nil.
     static func connect(_ dial: Dial) -> (NetSession, [Data])? {
         guard let status = try? dial.tailnet.status(), let own = dial.selfNode.owner, let node = MacPeers.node(dial.record, in: status), node.online,
               let address = node.tailscaleIPs.first, let who = try? dial.tailnet.whois(address),
@@ -337,8 +289,6 @@ final class PeerLink: @unchecked Sendable {
         return (session, early)
     }
 
-    /// Runs a handshake to its end; what arrived with it (the link's welcome, read in the same
-    /// pass) is kept in `early`, never dropped.
     static func handshake(_ session: NetSession, early: inout [Data]) -> NetSession.State {
         while true {
             early += session.pump().map(\.payload)
@@ -348,22 +298,14 @@ final class PeerLink: @unchecked Sendable {
     }
 }
 
-/// While this Mac's Add device window is open, it knocks at the owner's other Macs on the
-/// tailnet (same user, untagged, macOS, online, not paired yet) with an enroll of kind mac. A Mac
-/// whose own window is open shows its Allow card; Allowed, this Mac pins that Mac from its
-/// welcome (the identity its challenge named and the welcome proved), and the pair holds both
-/// ways. A Mac that said no isn't asked again until the window opens again.
 @MainActor
 package final class MacPairing {
     private unowned let net: MacNet
     private var tick: (() -> Void)?
-    /// Node keys being asked now, and those that said no in this window.
     private var asking: Set<String> = []
     private var declined: Set<String> = []
     private let queue = DispatchQueue(label: "dev.kore.mac-pairing", attributes: .concurrent)
-    /// Between knocks while the window is open.
     package static var every: TimeInterval = 3
-    /// Pairs made (tests).
     package var paired: (DeviceRecord) -> Void = { _ in }
 
     init(net: MacNet) { self.net = net }
@@ -381,13 +323,10 @@ package final class MacPairing {
 
     enum Outcome: Sendable {
         case paired(DeviceRecord)
-        /// Its owner said no, or let the card go.
         case declined
-        /// Not listening, not waiting, or unreachable: asked again at the next knock.
         case notNow
     }
 
-    /// One knock at every candidate not being asked already; the next one is scheduled.
     package func knock() {
         tick = nil
         guard net.addOpen else { return }
@@ -440,8 +379,6 @@ package final class MacPairing {
         }
     }
 
-    /// One knock: an enroll of kind mac, first contact. Blocks (a dial, a handshake that waits
-    /// for the other's card): off the main actor.
     nonisolated static func enroll(
         tailnet: any Tailnet, address: String, nodeKey: String, device: UUID, signer: any IdentitySigner, selfNode: TailnetStatus.SelfNode,
         book: DeviceBook, name: String, window: TimeInterval

@@ -6,9 +6,6 @@ import Testing
 import LinkProtocol
 @testable import src
 
-/// K: a "Claude stopped" card on the phone (approvals.pending, as every card, so it notifies as
-/// they do): Run once and Dismiss, no Always allow (that's the Mac's, once a person sees what it
-/// keeps); a critical removal's card has Dismiss only.
 @MainActor
 @Suite("Auto stops over the link")
 struct LinkAutoAskCardTests {

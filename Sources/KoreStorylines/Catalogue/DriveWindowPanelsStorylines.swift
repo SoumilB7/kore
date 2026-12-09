@@ -6,19 +6,8 @@ import KoreUI
 import src
 import KoreModel
 
-// The folder window's own controls that no other storyline uses as a person does: the space
-// beside Go to File and beside a floating explorer, History's Rename, Archive and archived view,
-// the ask before moving a working chat, the import picker's search, Sign in and Try again, Return
-// on a link's card, the install card's ⌄, Locate…, Cancel and Copy command, the resume cue's
-// list, a group's close question's Cancel, the terminal sash's double click, a tab's × and its
-// Stop, and dragging a tab group by its chip.
-
-/// A turn that runs until it's stopped.
 private let drivePanelsHold: [Beat] = [.startTurn, .tool(name: "Bash", detail: "sleep 600", wait: .interrupt)]
 
-// MARK: - Clicks beside a panel
-
-/// Go to File open: a click beside it closes it.
 final class DriveWindowQuickOpenOutside: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -36,7 +25,6 @@ final class DriveWindowQuickOpenOutside: FilesStoryline {
     }
 }
 
-/// A window narrower than 700 pt: the explorer floats over it, and a press beside it closes it.
 final class DriveWindowExplorerOutside: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -45,7 +33,6 @@ final class DriveWindowExplorerOutside: FilesStoryline {
 
     override func steps() -> [any Step] {
         super.steps() + [
-            // A run's --size is wider: the explorer floats only in a narrow window.
             SizeWindow(width: 620),
             Command(.toggleExplorer),
             WaitForElement(.treeRow("notes.md")),
@@ -59,10 +46,6 @@ final class DriveWindowExplorerOutside: FilesStoryline {
     }
 }
 
-// MARK: - History
-
-/// History's pencil on a lit row: the name in a field, Return renames the chat; again, Esc
-/// leaves the name as it was.
 final class DriveWindowHistoryRename: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -99,8 +82,6 @@ final class DriveWindowHistoryRename: ChatStoryline {
     }
 }
 
-/// History's Archive on a lit row: the chat leaves the list; the archive button shows the
-/// archived chats, and Unarchive there brings it back and opens it.
 final class DriveWindowHistoryArchive: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -129,9 +110,6 @@ final class DriveWindowHistoryArchive: ChatStoryline {
     }
 }
 
-/// A working chat cut from History and pasted into another folder's window: that window asks
-/// first. Cancel leaves the chat working where it is; "Stop and move" stops it and its tab here
-/// closes.
 final class DriveWindowChatPaste: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -178,7 +156,6 @@ final class DriveWindowChatPaste: ChatStoryline {
     }
 }
 
-/// The chat being moved, and the other window, closed when the storyline ends.
 @MainActor
 private final class DriveWindowPasteKept: StoryFinishing {
     var session: String?
@@ -191,7 +168,6 @@ private final class DriveWindowPasteKept: StoryFinishing {
     func finish() { Self.other?.window?.close() }
 }
 
-/// The other folder's window: its + right-clicked, Paste Chat picked.
 private struct DriveWindowPasteThere: Step {
     var label: String { "Right-click the other window's +, Paste Chat" }
     var timeout: Duration? { .seconds(10) }
@@ -204,10 +180,6 @@ private struct DriveWindowPasteThere: Step {
     }
 }
 
-// MARK: - Import
-
-/// The import picker's search: typing narrows the rows to the chats it names; cleared, both
-/// show again.
 final class DriveWindowImportSearch: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -215,7 +187,6 @@ final class DriveWindowImportSearch: ChatStoryline {
     override func steps() -> [any Step] {
         let other = ImportFixtures.other(than: variant.provider)
         let importer = StoryID.Composer.importer
-        // The list has a search field past eight chats.
         var more: [any Step] = []
         for n: Int in 2...9 {
             more.append(OfferFile("file\(n).jsonl", lines: other))
@@ -241,8 +212,6 @@ final class DriveWindowImportSearch: ChatStoryline {
     }
 }
 
-/// The chat's CLI signed out: the picked chat's line says so, with Sign in; Sign in starts the
-/// CLI's sign-in in Account, its page opened.
 final class DriveWindowImportSignIn: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -270,8 +239,6 @@ final class DriveWindowImportSignIn: ChatStoryline {
             Expect("the sign-in under way, its page opened", found: { $0.app.chat?.storyAccount.joined(separator: " | ") }) { story in
                 story.app.chat?.storyAccount == ["Waiting for the browser…"] && accounts.log.contains(.opened(codex ? "auth.openai.com" : "claude.com"))
             },
-            // The browser's row settled: its Cancel past its Copy link (the starting row's Cancel,
-            // fading out, stood where Copy link is now).
             Expect("the row's Cancel past its Copy link") { story in
                 guard let window = story.window, let cancel = StoryElement(StoryID.Composer.account.part(.cancel), in: window)?.frame,
                     let copy = StoryElement(StoryID.Composer.account.part(.copy), in: window)?.frame else { return false }
@@ -287,8 +254,6 @@ final class DriveWindowImportSignIn: ChatStoryline {
     }
 }
 
-/// An import that fails (the folder moved away as it ran) says why, with Try again; with the
-/// folder back, Try again reads the pick again and it's ready to import.
 final class DriveWindowImportRetry: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -318,7 +283,6 @@ final class DriveWindowImportRetry: ChatStoryline {
     }
 }
 
-/// The storyline's folder moved aside, and back (when the storyline ends, at the latest).
 @MainActor
 private final class DriveWindowFolderAway: StoryFinishing {
     private var folder: URL?
@@ -339,11 +303,6 @@ private final class DriveWindowFolderAway: StoryFinishing {
     func finish() { try? back() }
 }
 
-// MARK: - A link's card
-
-// MARK: - Installing a CLI
-
-/// The install card: Cancel closes it, nothing installed.
 final class DriveWindowInstallCancel: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -368,8 +327,6 @@ final class DriveWindowInstallCancel: Storyline {
     }
 }
 
-/// A failed install's Copy command puts the installer's command on the clipboard, to run in a
-/// terminal.
 final class DriveWindowInstallCopy: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -396,8 +353,6 @@ final class DriveWindowInstallCopy: Storyline {
     }
 }
 
-/// Locate…: a binary picked by hand that answers becomes the CLI's; the card closes and the
-/// not-installed mark goes.
 final class DriveWindowInstallLocate: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -425,8 +380,6 @@ final class DriveWindowInstallLocate: Storyline {
     }
 }
 
-/// Install's ⌄, on a Mac with Homebrew or npm: the ways listed, the official one ticked; picking
-/// it installs that way.
 final class DriveWindowInstallMethod: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -457,8 +410,6 @@ final class DriveWindowInstallMethod: Storyline {
     }
 }
 
-/// The ⌄ shows only where the Mac has another way to install (Homebrew or npm); without one,
-/// the rest of the storyline is skipped.
 private struct DriveWindowNeedsMethods: Step {
     var label: String { "Install's ⌄, where this Mac has Homebrew or npm" }
     var timeout: Duration? { .seconds(10) }
@@ -472,8 +423,6 @@ private struct DriveWindowNeedsMethods: Step {
     }
 }
 
-/// A Mac of the storyline's own: Kore's lookup searches only a fresh HOME (nothing installed),
-/// the installer a script; with `picks`, the binary Locate… is given is on the lookup's list.
 private struct DriveWindowFakeMac: Step {
     let provider: String
     let installer: String
@@ -502,12 +451,10 @@ private struct DriveWindowFakeMac: Step {
         Do("Kore reads the CLI's status, as at launch") { _ in Task { await AccountStore.shared.refresh(provider) } }
     }
 
-    /// Where Locate…'s binary is made.
     static func binary(_ provider: String) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("kore-locate-\(provider)", isDirectory: true).appendingPathComponent(provider)
     }
 
-    /// A binary that answers `--version`.
     static func makeBinary(_ provider: String) throws -> URL {
         let file = binary(provider)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -542,16 +489,12 @@ private struct DriveWindowFakeMac: Step {
         """
 }
 
-/// Locate…'s pick forgotten when the storyline ends.
 @MainActor
 private final class DriveWindowFakeMacReset: StoryFinishing {
     var provider = ""
     func finish() { if !provider.isEmpty { CLIExecutable.choose(provider, nil) } }
 }
 
-// MARK: - Resume after a close
-
-/// A click beside Resume's popup, on the dimmed window, lets it go as Not now does: nothing sent.
 final class DriveWindowResumeList: WorkResumeStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -563,10 +506,6 @@ final class DriveWindowResumeList: WorkResumeStoryline {
     }
 }
 
-// MARK: - Tabs and groups
-
-/// A group's close asks while a chat in it works: Cancel leaves both tabs, the group and the
-/// turn as they were.
 final class DriveWindowGroupCloseCancel: TabGroupStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -593,7 +532,6 @@ final class DriveWindowGroupCloseCancel: TabGroupStoryline {
     }
 }
 
-/// A group dragged by its chip past the last tab: its tabs move there together.
 final class DriveWindowGroupDrag: TabGroupStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -610,7 +548,6 @@ final class DriveWindowGroupDrag: TabGroupStoryline {
     }
 }
 
-/// The group's chip pressed and dragged to the strip's last tab's far edge.
 private struct DriveWindowDragChip: Step {
     var label: String { "Drag the group's chip past the last tab" }
     var timeout: Duration? { .seconds(10) }
@@ -627,8 +564,6 @@ private struct DriveWindowDragChip: Step {
     }
 }
 
-/// A tab's ×: an idle chat's tab closes at once; a running chat's asks in the tab, and its Stop
-/// closes it.
 final class DriveWindowTabClose: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -666,9 +601,6 @@ final class DriveWindowTabClose: ChatStoryline {
     }
 }
 
-// MARK: - The terminal
-
-/// The terminal's sash dragged up grows it; a double click on the sash puts its height back.
 final class DriveWindowTerminalSash: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -695,7 +627,6 @@ final class DriveWindowTerminalSash: ChatStoryline {
     }
 }
 
-/// The terminal's sash pressed and moved up 80 pt.
 private struct DriveWindowDragSash: Step {
     var label: String { "Drag the terminal's sash up" }
 
@@ -708,10 +639,6 @@ private struct DriveWindowDragSash: Step {
     }
 }
 
-// MARK: - Shared
-
-/// A click at a spot inside an element, by fractions of its frame (0…1 from its left and its
-/// bottom): beside whatever sits in its middle.
 struct DriveWindowClickNear: Step {
     let target: Locator
     let x: CGFloat

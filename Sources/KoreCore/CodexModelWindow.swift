@@ -1,8 +1,6 @@
 import Foundation
 
-/// A Codex model's context window before its first turn on it. `model/list` doesn't say; Codex
-/// keeps it in its models cache (`context_window`, of which it uses `effective_context_window_percent`),
-/// and `model_context_window` in config.toml overrides it. The turn's own report replaces this.
+// Codex's model/list gives no context window; it lives in Codex's models cache and config.toml.
 public enum CodexModelWindow {
     public static func window(for model: String, environment: [String: String] = CLIProfiles.environment) -> Int? {
         let home = environment["CODEX_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
@@ -17,7 +15,6 @@ public enum CodexModelWindow {
         return window * (entry["effective_context_window_percent"]?.int ?? 100) / 100
     }
 
-    /// A top-level `model_context_window = N`, before any `[table]`.
     static func configuredWindow(_ toml: String) -> Int? {
         for line in toml.split(separator: "\n") {
             let text = line.trimmingCharacters(in: .whitespaces)

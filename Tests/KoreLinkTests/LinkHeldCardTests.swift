@@ -6,8 +6,6 @@ import Testing
 import LinkProtocol
 @testable import src
 
-/// The held-messages card on the phone (approvals.pending, as every card): a permission card, so a
-/// phone of any version shows it with Allow and Deny; on a hold no flag can lift, Allow is refused.
 @MainActor
 @Suite("Held messages card over the link")
 struct LinkHeldCardTests {

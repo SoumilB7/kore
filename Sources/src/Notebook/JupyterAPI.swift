@@ -1,15 +1,12 @@
-#if canImport(Darwin)  // Kore's notebooks run on the Mac; kore-host (Linux) has none
+#if canImport(Darwin)
 import Foundation
 
-/// A Jupyter server's REST API and kernel channels: Kore's own server (`JupyterServer`) or one
-/// the owner runs (`RemoteJupyterEngine`). `base` ends in "/" and keeps the server's base_url
-/// path; the token goes in the Authorization header, never in a URL Kore logs.
+// Send the Jupyter token in the Authorization header, never in a URL that could be logged.
 final class JupyterAPI: @unchecked Sendable {
     package let base: URL
     let token: String
     private let session: URLSession
 
-    /// `configuration`: ephemeral (no cookies or cache on disk); tests add a fake server's URLProtocol.
     package init(base: URL, token: String, configuration: URLSessionConfiguration = .ephemeral) {
         self.base = base.absoluteString.hasSuffix("/") ? base : base.appendingPathComponent("")
         self.token = token
@@ -36,7 +33,6 @@ final class JupyterAPI: @unchecked Sendable {
         return data.isEmpty ? nil : try? NotebookJSON.parse(data)
     }
 
-    /// The server's jupyter_server version (`GET api`, which needs no token).
     func version() async throws -> String {
         try await call("GET", "api", timeout: 10)?["version"]?.string ?? "?"
     }
@@ -63,8 +59,6 @@ final class JupyterAPI: @unchecked Sendable {
         }
     }
 
-    /// A session for the notebook at `path` on the server; its kernel starts in that path's folder
-    /// when the server has it (Kore's server: the link to the notebook's folder), else in the root.
     func createSession(path: String, kernel: String) async throws -> (session: String, kernel: String) {
         let relative = String(path.drop { $0 == "/" })
         let s = try await call("POST", "api/sessions", .object([
@@ -80,7 +74,6 @@ final class JupyterAPI: @unchecked Sendable {
     func interrupt(_ kernel: String) async throws { try await call("POST", "api/kernels/\(kernel)/interrupt") }
     func restart(_ kernel: String) async throws { try await call("POST", "api/kernels/\(kernel)/restart", timeout: 90) }
 
-    /// The kernel channels' WebSocket (ws:// for http, wss:// for https).
     func channels(_ kernel: String, session clientSession: String) -> URLSessionWebSocketTask {
         var c = URLComponents(url: base.appendingPathComponent("api/kernels/\(kernel)/channels"), resolvingAgainstBaseURL: false)!
         c.scheme = c.scheme == "https" ? "wss" : "ws"
@@ -92,12 +85,10 @@ final class JupyterAPI: @unchecked Sendable {
         return task
     }
 
-    /// Sends a request without waiting for it (Kore quitting); `done` runs when it's answered or fails.
     func fire(_ method: String, _ path: String, timeout: Double, done: @escaping @Sendable () -> Void) {
         session.dataTask(with: request(method, path, nil, timeout: timeout)) { _, _, _ in done() }.resume()
     }
 
-    /// Ends the server (Kore's own only: `JupyterServer.stop`).
     func shutdownServer() async { _ = try? await call("POST", "api/shutdown", timeout: 5) }
 }
 #endif

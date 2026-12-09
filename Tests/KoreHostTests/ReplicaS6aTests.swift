@@ -6,11 +6,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 S6a on the box (the replica plan's S6 row, §6, G6): the layout switch as one box
-/// transaction, owner-flipped, refused while an older Mac is linked (D17), a second Mac asked
-/// which layout to keep (D15), the box's layout kept after a downgrade with gaps filled (D16), the
-/// way back (M6); and, once switched, box windows' order, groups and boards changed by intents
-/// from any viewer (D4 C).
 @Suite("replica S6a on the box", .serialized, .ownClock, .timeLimit(.minutes(1)))
 @MainActor
 struct ReplicaS6aTests {
@@ -30,7 +25,6 @@ struct ReplicaS6aTests {
 
     func win(_ rig: HostRig) -> LinkWindow? { rig.host.windows.first { $0.path.hasSuffix("work") } }
 
-    /// A client's answer to command `id`.
     func result(_ client: StreamClient, _ id: String) -> LinkMessage.Result? {
         client.frames.lazy.compactMap { frame -> LinkMessage.Result? in
             if case .result(let result)? = try? LinkMessage.decode(frame), result.id == id { return result }
@@ -38,7 +32,6 @@ struct ReplicaS6aTests {
         }.first
     }
 
-    /// A layout of the rig's window: `b` first, then `a` in a group, `c` on a board.
     func export(_ rig: HostRig, _ a: HostChat, _ b: HostChat, _ c: HostChat, id: String = "e1", editedAt: Int64 = 10) -> LayoutExport {
         let board = LayoutBoard(tabId: "b-mac", title: "Plan", board: .init(sections: [.init(id: "s-1", name: "Now", chatIds: [c.id])]))
         let window = LayoutWindow(
@@ -50,9 +43,6 @@ struct ReplicaS6aTests {
             held: [LayoutHeld(chatId: b.id, id: "h-1", text: "after this", at: 1_900_000_000_000)], box: rig.host.deviceId, forgotten: ["/nowhere"])
     }
 
-    /// M7, M4, M5, F5: the Mac's layout taken in one go, its reminders in their slots, its held
-    /// messages drained once; active under a new generation; the same export again gets the same
-    /// receipt and takes nothing twice.
     @Test func theSwitchTakesTheMacsLayoutInOneGo() async throws {
         let (rig, backend) = try rig()
         defer { rig.finish() }
@@ -60,7 +50,6 @@ struct ReplicaS6aTests {
         let b = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: nil))
         let c = try #require(rig.host.newChat(folder: rig.folder.path, provider: "codex", modelId: nil))
         #expect(rig.host.layoutState.mode == "legacy" && rig.host.switchExtras.layout?.active == false)
-        // Before the switch, a window's layout is each Mac's.
         #expect(apply(rig, .groupSet, ControlArgs(tabId: LayoutWindow.chatTab(a.id), groupId: "new")).message == LayoutResult.notYet)
 
         let result = rig.host.layoutImport(export(rig, a, b, c), id: "1")
@@ -79,14 +68,11 @@ struct ReplicaS6aTests {
         let again = rig.host.layoutImport(export(rig, a, b, c), id: "2")
         #expect(again.receipt == receipt && rig.host.layoutStore.authority.generation == 1)
         #expect(backend.calls.filter { $0.hasPrefix("send after this") }.count == 1)
-        // Made for another box: refused.
         var elsewhere = export(rig, a, b, c, id: "e9")
         elsewhere.box = "another-box"
         #expect(rig.host.layoutImport(elsewhere, id: "3").code == .invalid)
     }
 
-    /// G6 (M4, M5): a switch cut short after its export was kept finishes at the next start; a
-    /// reminder due in the gap fires once; a held message goes once.
     @Test func aSwitchCutShortFinishesAtTheNextStart() throws {
         let (rig, _) = try rig()
         defer { rig.finish() }
@@ -109,8 +95,6 @@ struct ReplicaS6aTests {
         #expect(fired.count("reminder fired") == 1 && rig.host.layoutStore.authority.generation == 1)
     }
 
-    /// D17: an older Mac linked holds the switch, saying to update it; once switched, an older
-    /// device's layout change is refused the same way, and its chats work as before.
     @Test func anOlderMacHoldsTheSwitchAndIsToldToUpdate() async throws {
         let (rig, _) = try rig()
         defer { rig.finish() }
@@ -124,13 +108,11 @@ struct ReplicaS6aTests {
         try await until { rig.host.olderMac == nil }
         let current = try await StreamClient(rig, grant: grant, caps: Self.current)
         #expect(rig.host.layoutImport(made, id: "2").ok)
-        // Its own grant: a second link on one grant replaces the first.
         let other = try GrantStore(rig.paths.grants).allow("studio", control: .full, socket: rig.paths.socket)
         let older = try await StreamClient(rig, grant: other)
         older.socket.send(.cmd(id: "m1", .control(.tabMove, ControlArgs(tabId: LayoutWindow.chatTab(a.id), index: 0))))
         try await until { result(older, "m1") != nil }
         #expect(result(older, "m1")?.message == LayoutResult.updateKore)
-        // The current one moves it; the layout state reached it.
         current.socket.send(.cmd(id: "m2", .control(.tabMove, ControlArgs(tabId: LayoutWindow.chatTab(a.id), index: 0))))
         try await until { result(current, "m2") != nil }
         #expect(result(current, "m2")?.ok == true)
@@ -139,8 +121,6 @@ struct ReplicaS6aTests {
         current.close()
     }
 
-    /// D15: a second Mac is asked which layout to keep; `box` keeps the box's windows and takes
-    /// its reminders; `mac` takes its windows.
     @Test func aSecondMacIsAskedWhichLayoutToKeep() throws {
         let (rig, _) = try rig()
         defer { rig.finish() }
@@ -163,8 +143,6 @@ struct ReplicaS6aTests {
         #expect(rig.host.layoutStore.authority.generation == 3)
     }
 
-    /// M6, D16: the way back gives the box's layout and reminders to the Mac, disarms the box's,
-    /// keeps the queue on the box; a re-switch goes window by window by `editedAt`.
     @Test func theWayBackGivesTheLayoutBackAndAReSwitchGoesByEditedAt() throws {
         let (clock, put) = ReplicaS4cTests().clocked()
         defer { put() }
@@ -177,7 +155,6 @@ struct ReplicaS6aTests {
             export: "first", dryRun: false, windows: [LayoutWindow(folder: rig.folder.path, chatIds: [a.id, b.id], editedAt: 1)],
             reminders: [LayoutReminder(chatId: a.id, reminder: LinkReminder(at: at))])
         #expect(rig.host.layoutImport(first, id: "1").ok && rig.host.boxReminders.waitsUntil != nil)
-        // Changed on the box: b first.
         #expect(apply(rig, .tabMove, ControlArgs(tabId: LayoutWindow.chatTab(b.id), index: 0)).ok)
         let boxEdit = try #require(rig.host.layoutStore.layout.windows.first?.editedAt)
 
@@ -190,7 +167,6 @@ struct ReplicaS6aTests {
         #expect(a.record.reminder?.firedAt == nil)
         #expect(rig.host.layoutRollback(id: "3").code == .invalid)
 
-        // Again: an older Mac edit keeps the box's window; a newer one takes it.
         var older = first
         older.export = "again"
         older.windows[0].editedAt = boxEdit - 1
@@ -203,8 +179,6 @@ struct ReplicaS6aTests {
         #expect(try #require(rig.host.layoutImport(newer, id: "6").receipt).items.first?.outcome == .take)
     }
 
-    /// D16: after an older kore-host ran since the switch, the box's layout stays, `refill` says
-    /// so, and a Mac's fill takes only windows the box has no layout for.
     @Test func afterADowngradeTheBoxsLayoutStaysAndAMacFillsGaps() throws {
         let (rig, _) = try rig()
         defer { rig.finish() }
@@ -219,7 +193,6 @@ struct ReplicaS6aTests {
             export: "first", dryRun: false,
             windows: [LayoutWindow(folder: rig.folder.path, chatIds: [b.id, a.id], editedAt: 1, order: [LayoutWindow.chatTab(b.id), LayoutWindow.chatTab(a.id)])])
         #expect(rig.host.layoutImport(made, id: "1").ok)
-        // Downgraded a while: an older box rewrote a record.
         rig.host.stop()
         let meta = rig.paths.chats.appendingPathComponent(a.id).appendingPathComponent("meta.json")
         var record = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: meta)) as? [String: Any])
@@ -240,8 +213,6 @@ struct ReplicaS6aTests {
         #expect(win(rig)?.tabs.compactMap(\.chatId) == [b.id, a.id] && rig.host.isClosed(other.path))
     }
 
-    /// D4 C: once switched, any viewer orders, groups and boards the box's windows; a deleted
-    /// group is a tombstone no import brings back; `chat.reminder` sets and clears.
     @Test func intentsChangeTheBoxsWindows() throws {
         let (rig, _) = try rig()
         defer { rig.finish() }
@@ -262,7 +233,6 @@ struct ReplicaS6aTests {
         #expect(apply(rig, .groupEdit, ControlArgs(groupId: group, color: "plaid")).code == .invalid)
         #expect(apply(rig, .tabMove, ControlArgs(tabId: LayoutWindow.chatTab(b.id), index: 2)).ok)
         #expect(win(rig)?.tabs.map(\.chatId) == [c.id, a.id, b.id])
-        // Dropped inside a group's run it joins; out of its group it goes after the group.
         #expect(apply(rig, .tabMove, ControlArgs(tabId: LayoutWindow.chatTab(b.id), index: 1)).ok)
         #expect(win(rig)?.tabs.map(\.chatId) == [c.id, b.id, a.id] && win(rig)?.tabs.filter { $0.groupId == group }.count == 3)
         #expect(apply(rig, .groupSet, ControlArgs(tabId: LayoutWindow.chatTab(b.id))).ok)
@@ -291,12 +261,9 @@ struct ReplicaS6aTests {
 
         #expect(apply(rig, .chatReminder, ControlArgs(chatId: a.id, reminder: LinkReminder(at: 4_000_000_000_000))).ok && a.record.reminderGen == 1)
         #expect(apply(rig, .chatReminder, ControlArgs(chatId: a.id)).ok && a.record.reminder == nil && a.record.reminderGen == 2)
-        // Closed and reopened, a window comes back.
         #expect(apply(rig, .windowClose, ControlArgs(windowId: windowId, force: true)).ok && apply(rig, .windowReopen, ControlArgs()).windowId == windowId)
     }
 
-    /// The wire: `layout` in a snapshot's extras, a reminder in `chat.reminder`, a peer from
-    /// before reads the rest; the policy's bounds.
     @Test func theWireCarriesTheLayoutState() throws {
         let state = LayoutState(mode: "active", generation: 3, by: "MacBook", refill: true, forgotten: ["/srv"])
         let snapshot = LinkMessage.snapshot(rev: 1, windows: [], chats: [], extras: LinkExtras(layout: state))

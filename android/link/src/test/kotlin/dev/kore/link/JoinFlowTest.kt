@@ -35,10 +35,8 @@ class JoinFlowTest {
         assertEquals(listOf("mbp"), MacProbe.candidates(me, peers).map { it.shortName })
     }
 
-    /** A flow over [tailnet]; [answer] says what each Mac does when dialled. */
     private class Rig(
         scope: TestScope, val tailnet: FakeTailnet,
-        /** What the app does with the join's link (Mesh ends it: its node client dials its own). */
         onJoined: (LinkSession) -> Unit = {},
         val answer: suspend (TailnetNode, () -> Unit) -> LinkSession,
     ) {
@@ -48,7 +46,6 @@ class JoinFlowTest {
             scope.backgroundScope, { joined = it; onJoined(it) }, { scope.testScheduler.currentTime }, StandardTestDispatcher(scope.testScheduler))
     }
 
-    /** The owner's allow: Home at once, though the app ends the join's link straight away (it was stuck on "Allow on"). */
     @Test fun allowGoesHomeWhenTheAppEndsTheJoinLink() = runTest {
         val tailnet = FakeTailnet(Tailnet.RUNNING).apply { me = this@JoinFlowTest.me; others = listOf(node("mbp")) }
         val allowed = CompletableDeferred<Unit>()
@@ -100,7 +97,6 @@ class JoinFlowTest {
         rig.flow.begin()
         advanceTimeBy(10_001)
         assertEquals(listOf(0L, 2_000, 4_000, 6_000, 8_000, 10_000), rig.knocks.map { it.second })
-        // Still knocking at 9 min: an Add window opened late is found.
         advanceTimeBy(530_000)
         assertTrue(rig.flow.step.value.let { it is Step.Finding && !it.stopped })
         advanceTimeBy(70_000)
@@ -133,13 +129,11 @@ class JoinFlowTest {
         assertEquals(0, rig.knocks.size)
     }
 
-    /** A Mac whose enroll answers are [byes], one per knock. */
     private fun TestScope.answering(vararg byes: String): Pair<Rig, () -> Int> {
         val tailnet = FakeTailnet(Tailnet.RUNNING).apply { me = this@JoinFlowTest.me; others = listOf(node("mbp")) }
         var tries = 0
         val rig = Rig(this, tailnet) { _, enrolling ->
             val bye = byes[minOf(tries++, byes.size - 1)]
-            // The closed Add window says so before any card; a held hello waits for the owner.
             if (bye != "unknown") enrolling()
             throw NetFailure("bye $bye")
         }
@@ -152,7 +146,6 @@ class JoinFlowTest {
         val (rig, tries) = answering("unknown", "unknown", "refused")
         runCurrent()
         assertEquals(Step.Finding(listOf("mbp"), addClosed = true, closedOn = "mbp"), rig.flow.step.value)
-        // A closed window is asked again only every 20 s (the Mac allows 3 a minute per device).
         advanceTimeBy(19_000)
         assertEquals(1, tries())
         advanceTimeBy(1_001)
@@ -168,7 +161,6 @@ class JoinFlowTest {
         val (rig, tries) = answering(*Array(20) { "unknown" })
         runCurrent()
         advanceTimeBy(60_000)
-        // At most 3 tries in any minute: the Mac's pre-auth limit never locks this phone out.
         assertTrue("tries in the first minute: ${tries()}", tries() <= 4)
         val first = tries()
         advanceTimeBy(60_000)
@@ -199,7 +191,6 @@ class JoinFlowTest {
         assertEquals(Step.NeedsApproval(null), rig.flow.step.value)
     }
 
-    /** T-A7: two Macs with their windows open are knocked at once; A's card waiting doesn't keep B from welcoming. */
     @Test fun twoMacsAreKnockedAtOnceAndTheFirstWelcomeWins() = runTest {
         val tailnet = FakeTailnet(Tailnet.RUNNING).apply { me = this@JoinFlowTest.me; others = listOf(node("mbp"), node("mini")) }
         val never = CompletableDeferred<Unit>()
@@ -217,7 +208,6 @@ class JoinFlowTest {
         assertEquals(0L, rig.knocks.maxOf { it.second })
     }
 
-    /** T-A7: one Mac's no while the other is still deciding isn't final: the other's Allow wins. */
     @Test fun aNoFromOneMacWaitsForTheOtherStillDeciding() = runTest {
         val tailnet = FakeTailnet(Tailnet.RUNNING).apply { me = this@JoinFlowTest.me; others = listOf(node("mbp"), node("mini")) }
         val allowed = CompletableDeferred<Unit>()
@@ -237,7 +227,6 @@ class JoinFlowTest {
         assertEquals(Step.Joined(mac()), rig.flow.step.value)
     }
 
-    /** A6: the only Mac asleep is named, never "No Mac with Kore here · Switch account". */
     @Test fun anAsleepMacIsNamedAndNeverNoMac() = runTest {
         val tailnet = FakeTailnet(Tailnet.RUNNING).apply { me = this@JoinFlowTest.me; others = listOf(node("mbp", online = false)) }
         val rig = Rig(this, tailnet) { _, _ -> error("an offline Mac isn't knocked") }
@@ -250,7 +239,6 @@ class JoinFlowTest {
         assertEquals(0, rig.knocks.size)
     }
 
-    /** A1: Sign in on a joined phone signs in again, whatever an earlier Join left, and never knocks. */
     @Test fun signInAgainAfterAJoinSignsInAndDoesntKnock() = runTest {
         val tailnet = FakeTailnet(Tailnet.RUNNING).apply { me = this@JoinFlowTest.me; others = listOf(node("mbp")) }
         val link = FakeLink(mac(), { testScheduler.currentTime })
@@ -259,7 +247,6 @@ class JoinFlowTest {
         rig.flow.begin()
         runCurrent()
         assertEquals(Step.Joined(mac()), rig.flow.step.value)
-        // The key expired: signed out, then Sign in.
         tailnet.state = Tailnet.NEEDS_LOGIN
         rig.flow.signInAgain()
         runCurrent()

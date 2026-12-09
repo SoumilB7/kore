@@ -2,9 +2,6 @@ import Foundation
 import KoreCore
 import Observation
 
-/// The Search view's state for one window (VS Code's Search): the query and its options, and
-/// the results grouped by file as they stream in. A change runs a new search after a short
-/// pause, cancelling the one before.
 @MainActor @Observable
 final class SearchStore {
     struct FileResult: Identifiable, Equatable {
@@ -28,19 +25,14 @@ final class SearchStore {
     var regex = false { didSet { if regex != oldValue { schedule(now: true) } } }
     var include = "" { didSet { if include != oldValue { schedule() } } }
     var exclude = "" { didSet { if exclude != oldValue { schedule() } } }
-    /// The include / exclude fields are shown.
     var showsDetails = false
 
     private(set) var results: [FileResult] = []
     private(set) var outcome = Outcome.idle
     private(set) var matchCount = 0
-    /// Files whose matches are folded away.
     var collapsed: Set<String> = []
-    /// The selected row: a file group or one hit (path + line).
     var selection: Row?
-    /// Bumped to put the caret in the query field (⇧⌘F).
     private(set) var focusRequest = 0
-    /// The query the results are for, once its search has started.
     @ObservationIgnored private(set) var searched: String?
 
     enum Row: Hashable {
@@ -50,7 +42,6 @@ final class SearchStore {
 
     let root: String
     @ObservationIgnored private var running: Task<Void, Never>?
-    /// Hits arriving within one frame are added together.
     @ObservationIgnored private var pending: [SearchHit] = []
     @ObservationIgnored private var flushQueued = false
 
@@ -65,8 +56,6 @@ final class SearchStore {
     func relative(_ path: String) -> String {
         path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
     }
-
-    // MARK: - Running
 
     private func schedule(now: Bool = false) {
         running?.cancel()
@@ -140,7 +129,6 @@ final class SearchStore {
             } else if let index = next.firstIndex(where: { $0.path == hit.path }) {
                 next[index].hits.append(hit)
             } else {
-                // The first files open; later ones start closed (look §3).
                 if next.count >= Layout.Search.openFiles { collapsed.insert(hit.path) }
                 next.append(FileResult(path: hit.path, hits: [hit]))
             }
@@ -150,14 +138,10 @@ final class SearchStore {
         results = next
     }
 
-    /// "*.swift, Sources/**" → ["*.swift", "Sources/**"].
     static func globs(_ field: String) -> [String] {
         field.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
-    // MARK: - Moving through the results
-
-    /// The rows as shown, in order.
     var visibleRows: [Row] {
         results.flatMap { file -> [Row] in
             [.file(file.path)] + (collapsed.contains(file.path) ? [] : file.hits.map { .hit(file.path, line: $0.line) })

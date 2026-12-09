@@ -5,9 +5,6 @@ import KoreCore
 @testable import LinkProtocol
 import Testing
 
-/// 0.3.14 (the owner: "a comparison between hashes … only diff goes back and forth … even lower of
-/// a signature"): a synced folder compared by hash trees. A kore-host in this process, real folders
-/// on both sides; rsync and the pipe are stand-ins that count (`SyncFlapTests.Rig`).
 @MainActor
 @Suite("sync by hash trees", .serialized, .timeLimit(.minutes(2)))
 struct SyncTreeTests {
@@ -30,8 +27,6 @@ struct SyncTreeTests {
         }
     }
 
-    /// A whole-list moment, as after a drop longer than the box keeps a watch: the box lets it go,
-    /// `meanwhile` happens, and the Mac is back; returns once that compare's round is done.
     func relist(_ rig: Rig, meanwhile: () throws -> Void = {}) async throws {
         let (lists, rounds) = (rig.sync.wholeLists, rig.sync.rounds)
         rig.connection.backoff = [.milliseconds(400)]
@@ -50,11 +45,9 @@ struct SyncTreeTests {
         let rig = try Rig(files: 400, stableAfter: .milliseconds(50))
         defer { rig.finish() }
         await rig.link()
-        // No agreed list yet: everything differs, and the first compare lists it all, with hashes.
         #expect(rig.sync.treeRoots == 1 && rig.sync.treeFiles == 400, "\(rig.state)")
         let (bytes, asks) = (rig.sync.syncBytes, rig.sync.treeAsks)
         try await relist(rig)
-        // Back after the box let its watch go: the roots match, nothing listed, nothing asked.
         #expect(rig.sync.treeRoots == 2 && rig.sync.treeEqual == 1)
         #expect(rig.sync.treeFiles == 400 && rig.sync.treeAsks == asks)
         let moved = rig.sync.syncBytes - bytes
@@ -71,7 +64,6 @@ struct SyncTreeTests {
         try await relist(rig) {
             try put(rig, "deep/a/b/c/notes.txt", "two, longer\n", mac: false, at: nil)
         }
-        // The root, then each folder down to the change: five asks, one file listed, one pulled.
         #expect(rig.sync.treeAsks - asks == 5 && rig.sync.treeFiles - files == 1, "\(rig.state)")
         #expect(rig.wire.rsyncs == 1, "\(rig.state)")
     }
@@ -80,7 +72,6 @@ struct SyncTreeTests {
         let rig = try Rig(files: 400, stableAfter: .milliseconds(50))
         defer { rig.finish() }
         await rig.link()
-        // On the box: read again for a hash, and not said.
         let hashes = boxHashes(rig)
         let (bytes, read) = (rig.sync.syncBytes, hashes.hashed)
         try touch(rig.box.folder, 100)
@@ -88,24 +79,19 @@ struct SyncTreeTests {
         let flushed = await rig.connection.move(.syncFlush, ControlArgs(folder: rig.box.folder.path))
         #expect(flushed.ok)
         #expect(rig.sync.syncBytes == bytes, "\(rig.sync.syncBytes - bytes) bytes for 100 files touched on the box")
-        // On the Mac: hashed here, the same as agreed: nothing goes.
         try touch(rig.mac, 100)
         #expect(await until { rig.sync.macHashed >= 100 && rig.sync.idle }, "\(rig.state)")
         #expect(rig.wire.rsyncs == 0 && rig.wire.pipes == 0 && rig.sync.syncBytes == bytes, "\(rig.state)")
-        // And a whole-list moment after: the roots still match.
         try await relist(rig)
         #expect(rig.sync.treeEqual == 1 && rig.wire.rsyncs == 0, "\(rig.state)")
     }
 
-    /// The owner's case: back after a drop longer than the box keeps a watch, on 10,000 files.
     @Test func aReconnectOnTenThousandFilesSaysOnlyTheRoot() async throws {
         var said: [String] = []
         for trees in [false, true] {
             let rig = try Rig(files: 10_000, stableAfter: .milliseconds(50))
             defer { rig.finish() }
             rig.sync.trees = trees
-            // Bytes from the box only, which a late event from writing 20,000 files here can't add
-            // to: no waiting for those to drain.
             await rig.link(settle: false)
             let (sync, link) = (rig.sync.syncBytes, rig.wire.bytesIn)
             try await relist(rig)
@@ -115,7 +101,6 @@ struct SyncTreeTests {
         }
     }
 
-    /// A box from before trees (no `syncTree`): the whole list, then size and time, as before.
     @Test func aBoxWithoutTreesListsAsBefore() async throws {
         let rig = try Rig(files: 400, stableAfter: .milliseconds(50))
         defer { rig.finish() }
@@ -178,8 +163,6 @@ struct SyncTreeTests {
         #expect(rig.wire.rsyncs >= 1)
     }
 
-    /// A change the box's watch hears before its first list went (a write from just before the
-    /// watch began, said late under load) waits for the list, and isn't said when the list has it.
     @Test func aChangeHeardBeforeTheFirstListWaitsForIt() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("kore-firstlist-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -192,7 +175,6 @@ struct SyncTreeTests {
         defer { watch.stop() }
         watch.hashes = SyncHashCache()
         watch.start()
-        // Heard and flushed before the list, which is read off the main thread, can come back.
         watch.noted("a/notes.txt")
         watch.flushNow()
         #expect(await until { watch.unsettled == 0 })
@@ -202,7 +184,6 @@ struct SyncTreeTests {
     }
 }
 
-/// The hash tree on its own.
 @Suite("sync hash trees")
 struct SyncFoldersTests {
     func stat(_ hash: String, size: Int64 = 10, mtime: Int64 = 1) -> SyncStat { SyncStat(size: size, mtime: mtime, hash: hash) }

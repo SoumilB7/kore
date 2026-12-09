@@ -3,27 +3,6 @@ import HostClient
 import KoreModel
 import KoreUI
 
-// Kore's menus not driven elsewhere, each item chosen once and its effect checked against the
-// state before (`--tag drive`): the board's (a section's ⋯ and ＋, a tile's ⋯, a slot's ＋), a
-// paste's name clash, a carry's Cancel, a preview tab's Keep Open, Search's Reveal, a sent file's
-// chip, History's row, the Stay awake cup, the narrow agent map and changes view, a summary, a
-// box explorer's several rows, a box's Welcome row, a box chat's Sync this chat, and the dim
-// Arsenal row of a Codex chat outside Full access.
-//
-// Not driven, each for its reason:
-// - Send back to <box> (tab): only after a whole move; ChatMoveUITests checks the item and its sheet.
-// - Check again (a box's Welcome row): it runs a real ssh detect on the box (BoxSetup isn't a seam
-//   and the storyline's box is a fake name); BoxList's tests own act(.checkAgain).
-// - Delete N files (Sync's options): shows only while a running sync holds a bulk delete (no sync
-//   runs under storylines); HostSync's tests own it.
-// - History's locked line: a dim label (box rows only), not a control.
-// - Try again (a device row's ⋯): offered only when a joinable row carries an upgrade's note; a
-//   stopped upgrade (BoxTailnetMacOtherWay's) shows its line, but the row's ⋯ still says Join
-//   KoreNet, which runs the same join (DevicesJoinKoreNet drives it).
-// - A paste's “… is already in …” row, and the Codex Arsenal row outside Full access: dim labels,
-//   checked as rows (DriveMenuPasteClash, DriveMenuArsenalDim clicks the dim row: nothing happens).
-
-/// Picks the open menu's row titled as `title` says at the time (a chat's title, a strip chat's).
 struct DriveMenuPickNamed: Step {
     let what: String
     let title: @MainActor (StoryContext) throws -> String
@@ -32,7 +11,6 @@ struct DriveMenuPickNamed: Step {
     func run(_ story: StoryContext) async throws { try await DriveMenuPick(try title(story)).run(story) }
 }
 
-/// A locator whose id the app gives at the time; pending until it can.
 @MainActor func driveLocate(_ what: String, _ id: @escaping @MainActor (AppProbe) -> StoryID?) -> Locator {
     Locator(what, key: { app in id(app).map { .success($0) } ?? .failure(LocatorMiss("no \(what) yet", pending: true)) })
 }
@@ -43,12 +21,6 @@ struct DriveMenuPickNamed: Step {
     var strip = 0
 }
 
-// MARK: - The board
-
-/// A section's ⋯ (Colour ▸ Blue 200 and None, Split Right, Split Down, Merge Into ▸, Remove
-/// Section), its ＋ (a strip chat, New Claude Chat), a tile's ⋯ (Split Right and Down, Chip, Zoom,
-/// Move To ▸, Move to Its Own Tab, Remove from the board) and a slot's ＋ (New Claude Chat, a strip
-/// chat).
 final class DriveMenuBoard: BoardStoryline {
     override class var tags: Set<Tag> { ["board", .drive] }
     override class var variants: [Variant] { [.claude] }
@@ -180,11 +152,6 @@ final class DriveMenuBoard: BoardStoryline {
     }
 }
 
-// MARK: - Files
-
-/// A box file pasted onto a name already there (with no seam answering): Kore's popup names the
-/// clash (a dim line), Keep Both carries it as “a 2.txt”, and Replace carries it over the old one.
-/// (A paste from this Mac to this Mac keeps both without asking.)
 final class DriveMenuPasteClash: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -214,9 +181,6 @@ final class DriveMenuPasteClash: Storyline {
     }
 }
 
-/// A carry's row (the owner, 2026-12-05: "make those buttons"): Pause and Cancel as buttons while
-/// it goes; Resume tries again at once while it waits to reconnect; Cancel asks on the row, Keep
-/// partial (paused, kept) or Remove partial, which acts only on a deliberate click.
 final class DriveMenuTransfer: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -249,7 +213,6 @@ final class DriveMenuTransfer: FilesStoryline {
             },
             Press(button("Resume")),
             Expect("Resume while waiting: it tries now", found: counts) { _ in resumed.value == 1 },
-            // Cancel asks on the row; Keep partial pauses it.
             Press(button("Cancel")),
             ExpectElement(button("Keep partial"), .visible), ExpectElement(button("Remove partial"), .visible),
             ExpectElement(button("Cancel"), .absent),
@@ -257,7 +220,6 @@ final class DriveMenuTransfer: FilesStoryline {
             Press(button("Keep partial")),
             Expect("Keep partial: paused, kept", found: counts) { _ in paused.value == 2 && cancelled.value == 0 },
             ExpectElement(button("Remove partial"), .absent),
-            // Remove partial: nothing on a click as it shows, then it cancels.
             Do("Remove partial waits a long while (as if clicked at once)") { $0.app.workspace?.storyTransferArm(3600) },
             Press(button("Cancel")),
             Press(button("Remove partial")),
@@ -270,8 +232,6 @@ final class DriveMenuTransfer: FilesStoryline {
     }
 }
 
-/// A file clicked once opens as a preview tab: its menu's Keep Open keeps it, the first
-/// file's and then a second's beside it.
 final class DriveMenuKeepOpen: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -297,7 +257,6 @@ final class DriveMenuKeepOpen: FilesStoryline {
     }
 }
 
-/// Search's file row: Reveal in Finder shows the file.
 final class DriveMenuSearchReveal: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -318,10 +277,6 @@ final class DriveMenuSearchReveal: FilesStoryline {
     }
 }
 
-// MARK: - The chat
-
-/// A sent file's chip: Copy File (the file itself on the pasteboard), Open with Default App,
-/// Reveal in Finder; a sent picture's Save As… saves where the panel says.
 final class DriveMenuAttachment: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -377,7 +332,6 @@ final class DriveMenuAttachment: ChatStoryline {
     }
 }
 
-/// A compaction's summary: its right-click's Copy Summary copies it.
 final class DriveMenuSummary: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -403,8 +357,6 @@ final class DriveMenuSummary: ChatStoryline {
     }
 }
 
-/// A narrow agent map's menu in place of the tree: the chat's row shows its pane, a running
-/// agent's row selects it, and Done ▸ an ended one selects that.
 final class DriveMenuAgents: ChatStoryline {
     override class var tags: Set<Tag> { [.drive, .agents] }
     override class var variants: [Variant] { [.claude] }
@@ -438,7 +390,6 @@ final class DriveMenuAgents: ChatStoryline {
     }
 }
 
-/// A narrow changes view's file menu in place of the list: a pick shows that file.
 final class DriveMenuChanges: DriveChangesView {
     override class var variants: [Variant] { [.codex] }
     override class var needs: Needs { Needs(window: CGSize(width: 520, height: 760)) }
@@ -455,9 +406,6 @@ final class DriveMenuChanges: DriveChangesView {
     }
 }
 
-/// History's row menu: Rename… renames in place, Archive takes it off the list, and in the
-/// archived view Unarchive brings it back. History stays open through each (a click on its row's
-/// popup is the panel's own, not one outside it).
 final class DriveMenuHistory: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     static let session = "d71e-0003"
@@ -489,7 +437,6 @@ final class DriveMenuHistory: ChatStoryline {
     }
 }
 
-/// The Stay awake cup's right-click: Always turns it on so, Turn Off turns it off (dim while off).
 final class DriveMenuStayAwake: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -515,8 +462,6 @@ final class DriveMenuStayAwake: ChatStoryline {
     }
 }
 
-/// A Codex chat outside Full access: its tab's Arsenal row is dim and says why, and a press on it
-/// does nothing.
 final class DriveMenuArsenalDim: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -529,7 +474,6 @@ final class DriveMenuArsenalDim: ChatStoryline {
             Expect("the row dim, saying why", found: { _ in "\(StoryID.Options.rows)" }) { _ in
                 StoryID.Options.rows.contains { $0.title == row && !$0.enabled }
             },
-            // A pointer's click on the dim row, as a person's would land (a press would skip it).
             BoxStep("Click the dim row") { story in
                 guard let index = StoryID.Options.rows.firstIndex(where: { $0.title == row }) else { throw StoryFailure.expectation("a “\(row)” row") }
                 try await story.input.click(try await story.element(.id(StoryID.Options.item(index))))
@@ -542,10 +486,6 @@ final class DriveMenuArsenalDim: ChatStoryline {
     }
 }
 
-// MARK: - Boxes
-
-/// Two rows chosen in a box's explorer: Copy Paths (the box's paths), Copy Relative Paths, and
-/// Move 2 Items to Trash (asked once, both gone on the box).
 final class DriveMenuBoxRows: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -581,7 +521,6 @@ final class DriveMenuBoxRows: Storyline {
     }
 }
 
-/// A box on the Welcome: its row's Remove ▸ forget takes it off Kore's list.
 final class DriveMenuBoxRemove: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -601,7 +540,6 @@ final class DriveMenuBoxRemove: ChatStoryline {
     }
 }
 
-/// A box chat in a synced folder: its tab's Sync this chat turns its sync on, and off again.
 final class DriveMenuSyncThisChat: Storyline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -639,10 +577,6 @@ final class DriveMenuSyncThisChat: Storyline {
 @MainActor private final class DriveSyncNote { var was = false }
 
 
-// MARK: - Viewer and transcript files
-
-/// The chat's viewer: an SVG's right-click menu reveals it; for a picture in a narrow window the
-/// pen's colours fold into one swatch whose menu picks a colour.
 final class DriveMenuViewer: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -653,7 +587,6 @@ final class DriveMenuViewer: ChatStoryline {
         let canvas = Locator.id(StoryID.Viewer.canvas)
         let picked: (String) -> Locator = { .id(StoryID.Viewer.swatch($0).part(.selected)) }
         return super.steps() + [
-            // An SVG's viewer has the menu (a raster picture's canvas has none: its pen draws there).
             WriteFiles([(DriveWindowViewerSVG.name, DriveWindowViewerSVG.text)]),
             Do("an SVG, attached") { story in try story.activeChat().storyAttach([story.folder.appendingPathComponent(DriveWindowViewerSVG.name)]) },
             Expect("its chip shows it") { try $0.activeChat().storyChipShowsPicture(DriveWindowViewerSVG.name) },
@@ -684,8 +617,6 @@ final class DriveMenuViewer: ChatStoryline {
     }
 }
 
-/// A tool's file row and a file link in an answer: each one's right-click menu (MediaMenu)
-/// reveals the file or copies its path.
 final class DriveMenuTranscriptFiles: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -722,7 +653,6 @@ final class DriveMenuTranscriptFiles: ChatStoryline {
     }
 }
 
-/// A right-click on a word in the transcript.
 struct RightClickSpot: Step {
     let spot: Spot
     init(_ spot: Spot) { self.spot = spot }

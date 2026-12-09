@@ -3,7 +3,7 @@ import Testing
 
 @testable import KoreCore
 
-/// The app-server can accept turn/start as steering, without another turn/started.
+// Codex app-server can take turn/start as a steer into the running turn, with no new turn/started.
 @Suite("Codex queued input transport")
 struct CodexQueueTests {
     private func launch() async throws -> (URL, CodexSession) {
@@ -83,7 +83,6 @@ struct CodexQueueTests {
         for await event in session.events {
             if case .subThread = event { sawChild = true }
             if case .turnCompleted = event { finishedRoot = true }
-            // This follows both completions on the wire; handling them has finished.
             if case .itemCompleted = event { break }
         }
         #expect(sawChild)

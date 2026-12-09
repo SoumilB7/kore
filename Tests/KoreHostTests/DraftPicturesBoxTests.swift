@@ -14,15 +14,9 @@ import UniformTypeIdentifiers
 @testable import LinkProtocol
 @testable import src
 
-/// D5 (owner, 2026-12-09: "if I have pasted in an image from my Mac, it should show up in my
-/// phone's that chat composer as well"): a box chat's shared draft carries its pictures by their
-/// bytes' SHA-256. Each crosses the link once: a phone's goes up once, a Mac's picture the box holds
-/// is never sent back to it, and another device reads only its thumbnail. A removal anywhere goes
-/// everywhere.
 @Suite("kore-host, a draft's pictures", .serialized)
 @MainActor
 struct DraftPicturesBoxTests {
-    /// A noisy picture (it doesn't compress): about a megabyte as a PNG.
     static func picture(_ seed: UInt64, width: Int = 600, height: Int = 450) -> Data {
         var rng = seed
         let context = CGContext(
@@ -66,7 +60,6 @@ struct DraftPicturesBoxTests {
         return found!
     }
 
-    /// Uploads `data` as a phone does, 48 KB a chunk; the bytes it puts on the link, and the blob.
     func upload(_ client: StreamClient, _ id: String, _ data: Data) async throws -> (blob: String?, bytes: Int) {
         var messages: [LinkMessage] = [.blobPutBegin(uploadId: id, name: "photo.png", mime: "image/png", size: data.count, sha256: LinkUploads.hex(SHA256.hash(data: data)))]
         var index = 0
@@ -86,7 +79,6 @@ struct DraftPicturesBoxTests {
         return (try await result(client, "blob.put:" + id).blobId, bytes)
     }
 
-    /// A phone's `chat.setDraft` with pictures only: its result, and its bytes on the link.
     func setDraft(_ client: StreamClient, _ id: String, _ hc: HostChat, _ files: [DraftFile]) async throws -> (LinkMessage.Result, Int) {
         let message = LinkMessage.cmd(id: id, .control(.chatSetDraft, ControlArgs(chatId: hc.id, files: files)))
         let bytes = try message.encoded().count
@@ -94,7 +86,6 @@ struct DraftPicturesBoxTests {
         return (try await result(client, id), bytes)
     }
 
-    /// `blob.get` whole, a piece at a time: its bytes, and the link's bytes for them.
     func read(_ client: StreamClient, _ id: String, _ hc: HostChat, _ ref: String, _ variant: LinkMessage.Variant) async throws -> (Data?, Int) {
         var data = Data()
         var wire = 0
@@ -126,7 +117,6 @@ struct DraftPicturesBoxTests {
         defer { rig.finish() }
         let client = try await StreamClient(rig, grant: grant)
         let photo = Self.picture(1)
-        // Typed on the Mac before: a change to the pictures alone leaves the text.
         hc.setDraft("look at this")
         let up = try await upload(client, "u1", photo)
         let blob = try #require(up.blob)
@@ -135,19 +125,15 @@ struct DraftPicturesBoxTests {
         let file = Self.named(photo, "photo.png")
         #expect(hc.record.draftFiles == [file] && hc.record.draft == "look at this")
         #expect(FileManager.default.contents(atPath: rig.host.draftURL(file.sha256).path) == photo)
-        // Every client's controls name it (no bytes).
         #expect(HostMeta.controls(hc).draftFiles == [file])
-        // A second picture: the first goes by its name only, the box holding it.
         let second = Self.picture(2)
         let up2 = try await upload(client, "u2", second)
         let (again, againBytes) = try await setDraft(client, "d2", hc, [file, Self.named(second, "second.png", blob: up2.blob)])
         #expect(again.ok, "\(again)")
         #expect(hc.record.draftFiles?.count == 2)
-        // Another device shows it by its thumbnail: a sliver of the picture.
         let (thumb, thumbWire) = try await read(client, "g1", hc, DraftFile.ref(file.sha256), .thumb)
         #expect(thumb.map { LinkUploads.sniff($0) == .image } == true)
         #expect(thumbWire * 10 < photo.count, "thumbnail \(thumbWire) B for a \(photo.count) B picture")
-        // Removed on one device: gone from the draft, and its bytes from the box.
         let (removed, removedBytes) = try await setDraft(client, "d3", hc, [Self.named(second, "second.png")])
         #expect(removed.ok)
         #expect(hc.record.draftFiles?.map(\.sha256) == [Self.named(second, "x").sha256])
@@ -163,19 +149,15 @@ struct DraftPicturesBoxTests {
         defer { rig.finish() }
         let client = try await StreamClient(rig, grant: grant)
         let photo = Self.picture(3)
-        // Not uploaded: refused, the draft as it was.
         let (missing, _) = try await setDraft(client, "d1", hc, [Self.named(photo, "photo.png")])
         #expect(!missing.ok && missing.code == .goneBlob && hc.record.draftFiles == nil)
-        // Uploaded, but named by other bytes: refused.
         let up = try await upload(client, "u1", photo)
         let wrong = DraftFile(sha256: String(repeating: "a", count: 64), name: "photo.png", mime: "image/png", size: photo.count, blob: up.blob)
         let (lied, _) = try await setDraft(client, "d2", hc, [wrong])
         #expect(!lied.ok && lied.code == .badHash && hc.record.draftFiles == nil)
-        // Not a picture: the policy refuses it.
         let text = DraftFile(sha256: Self.named(photo, "x").sha256, name: "notes.txt", mime: "text/plain", size: 10, blob: up.blob)
         let (plain, _) = try await setDraft(client, "d3", hc, [text])
         #expect(!plain.ok && plain.code == .invalid)
-        // Another device's upload id names nothing here.
         let other = try GrantStore(rig.paths.grants).allow("other", control: .act, socket: rig.paths.socket)
         let elsewhere = try await StreamClient(rig, grant: other)
         let theirs = try await upload(elsewhere, "u9", photo)
@@ -189,13 +171,11 @@ struct DraftPicturesBoxTests {
         let client = try await StreamClient(rig, grant: grant)
         let photo = Self.picture(4)
         let up = try await upload(client, "u1", photo)
-        // A Mac's call (`setDraftFiles`), as its composer's picture changes.
         let set = try await client.call(hc.id, .setDraftFiles([Self.named(photo, "photo.png", blob: up.blob)]))
         #expect(set.ok && set.value?.bool == true, "\(set)")
         let file = Self.named(photo, "photo.png")
         let same = try await client.call(hc.id, .setDraftFiles([file]))
         #expect(same.ok && same.value?.bool == false)
-        // A phone's message names it by its hash: the turn reads the box's copy, nothing uploaded.
         var standIn: StreamStandIn?
         rig.host.services.backend = { _, _ in
             let made = StreamStandIn()
@@ -206,10 +186,8 @@ struct DraftPicturesBoxTests {
         #expect(try await result(client, "s1").ok)
         try await until { standIn?.files.isEmpty == false }
         #expect(try Data(contentsOf: try #require(standIn?.files.first?.url)) == photo)
-        // One the draft doesn't hold isn't anything.
         client.socket.send(.cmd(id: "s2", .send(chatId: hc.id, text: "x", blobs: [DraftFile.ref(String(repeating: "b", count: 64))])))
         #expect(try await result(client, "s2").code == .goneBlob)
-        // Its welcome says it keeps a draft's pictures.
         #expect(client.frames.contains { frame in
             if case .welcome(let w)? = try? LinkMessage.decode(frame) { return w.caps.contains(DraftFile.cap) }
             return false

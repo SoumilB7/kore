@@ -4,12 +4,8 @@ import HostClient
 import KoreCore
 import Testing
 
-/// A read that fails under a live readability handler: the transport ends, with the reason, and
-/// Kore goes on. `availableData` raised an Objective-C exception there (0.3.11: KoreUITests
-/// crashed at load 77 in `PipeTransport`'s handler, ENOENT), which no Swift code can catch.
 @Suite("reads that fail")
 struct TransportReadErrorTests {
-    /// A descriptor whose every read fails: a folder's (EISDIR).
     static func failingHandle() throws -> (FileHandle, URL) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kre-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -18,8 +14,6 @@ struct TransportReadErrorTests {
         return (FileHandle(fileDescriptor: fd, closeOnDealloc: true), folder)
     }
 
-    /// A loopback TCP connection whose peer resets it (linger 0, then close: an RST), so the
-    /// next read under the handler fails with ECONNRESET. The reader's end, and the peer's close.
     static func resetConnection() throws -> (reader: FileHandle, reset: () -> Void) {
         let listener = socket(AF_INET, SOCK_STREAM, 0)
         var address = sockaddr_in()
@@ -65,7 +59,6 @@ struct TransportReadErrorTests {
         #expect(handle.readNow() == .failed(EISDIR))
         #expect(handle.readNow().chunk == Data())
         #expect(handle.readAll().failed == EISDIR)
-        // A pipe: its bytes, then its end.
         let pipe = Pipe()
         try pipe.fileHandleForWriting.write(contentsOf: Data("said".utf8))
         try pipe.fileHandleForWriting.close()

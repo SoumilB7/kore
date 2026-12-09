@@ -1,17 +1,6 @@
 import AppKit
 import KoreCore
 
-/// What happened in the interface, to trace a rough edge back: the app and its windows coming
-/// and going, sleep and wake, the network, popups, tabs and commands, and every time the main
-/// thread was held long enough to feel (`stall`). Events and ids only, never a message's or a
-/// file's text, in `ui.log` (kept a week, like every Kore log):
-///
-///   2026-10-26T12:41:03.118Z info window-fullscreen folder=kore
-///   2026-10-26T12:41:09.502Z warn stall ms=412 busy=430 tab=chat last_event=options-open active=yes shown=yes
-///
-/// The window and app focus changes are debug (`KORE_LOG_LEVEL=debug`); a window's occlusion and
-/// the screens changing, which can come many times a second, are one line per 10 s with their
-/// count (`n`).
 @MainActor
 package enum UILog {
     package static func event(_ name: String, _ fields: KeyValuePairs<String, String?> = [:]) {
@@ -24,21 +13,16 @@ package enum UILog {
         log.write(level, name, fields)
     }
 
-    /// Each event as it's written, its fields that have a value (tests read them).
     package static var tap: (@MainActor (_ name: String, _ fields: [String: String]) -> Void)?
 
-    /// The last event the interface had, written or not (a debug one too): what came just before a stall.
     private(set) static var lastEvent: String?
 
     private static let log = KoreLog.named("ui")
     private static var started = false
 
-    /// Window and app focus: every switch between apps writes two or more.
     static let debugEvents: Set<String> = ["window-key", "window-unkey", "app-active", "app-inactive"]
-    /// Can come many times a second: one line per 10 s.
     static let throttledEvents: Set<String> = ["window-occlusion", "screens-changed"]
 
-    /// A window or app notification's line, at its level or throttled.
     private static func note(_ name: String, _ fields: KeyValuePairs<String, String?> = [:]) {
         if throttledEvents.contains(name) {
             lastEvent = name
@@ -48,7 +32,6 @@ package enum UILog {
         }
     }
 
-    /// From launch: the app's and windows' changes, sleep and wake, and main-thread stalls.
     static func start() {
         guard !started, log.enabled else { return }
         started = true
@@ -80,7 +63,6 @@ package enum UILog {
         ]
         for (name, event) in windows {
             center.addObserver(forName: name, object: nil, queue: .main) { note in
-                // Posted on the main queue: the window is the main actor's.
                 nonisolated(unsafe) let object = note.object
                 MainActor.assumeIsolated {
                     guard let window = object as? NSWindow, window.isVisible || event == "window-minimised" else { return }
@@ -102,11 +84,6 @@ package enum UILog {
         watchMemory()
     }
 
-    /// The kernel's own peak footprint since launch, read twice a minute: each rise of
-    /// `peakStep` or more is logged with what the footprint is now, so a spike, however short,
-    /// sits next to the events around it, and with what the memory is made of then (drawn
-    /// layers, decoded images, heap: `MemoryMap`). One `task_info` call a read; the map only
-    /// on a rise. Both off the main thread; only the line is written there.
     nonisolated private static let peakStep: UInt64 = 200 << 20
     nonisolated(unsafe) private static var memoryTimer: DispatchSourceTimer?
 
@@ -153,16 +130,9 @@ package enum UILog {
         return (info.phys_footprint, UInt64(info.ledger_phys_footprint_peak))
     }
 
-    /// One piece of main-thread work (a timer, an event, a commit) that held it past
-    /// `stallAfter`: the moment the interface didn't answer. Timed between the run loop's own
-    /// steps, so several frames of a busy pass aren't summed into one; the pass's whole length
-    /// goes with it (`busy`), and whether Kore was in front and its window showing (a covered
-    /// window isn't drawn, and its stalls aren't seen). A clock read per step, nothing more.
     private static let stallAfter: Double = 0.25
 
     private static func watchStalls() {
-        // A step held long enough to be sampled leaves the main thread's frames (`stall-stack`);
-        // looked for closely just after Kore comes to the front, where most stalls were.
         let stacks = StallStacks.shared
         stacks.start()
         NotificationCenter.default.addObserver(forName: NSApplication.willBecomeActiveNotification, object: nil, queue: .main) { _ in
@@ -170,7 +140,6 @@ package enum UILog {
         }
         var began = 0.0, last = 0.0, worst = 0.0
         let steps: CFRunLoopActivity = [.afterWaiting, .beforeTimers, .beforeSources, .beforeWaiting]
-        // Last of each step's observers: the commit before waiting counts as the work it is.
         let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, steps.rawValue, true, CFIndex.max) { _, activity in
             let now = CACurrentMediaTime()
             if activity == .beforeWaiting { stacks.idle() } else { stacks.step(now) }
@@ -187,12 +156,10 @@ package enum UILog {
             let (ms, busy) = (Int(worst * 1000), Int((now - began) * 1000))
             MainActor.assumeIsolated {
                 let shown = NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
-                // Written past `event`: the next stall's `last_event` is what came before it, not this.
                 log.write(.warn, "stall", [
                     "ms": String(ms), "busy": String(busy), "tab": Workspace.frontTab, "last_event": lastEvent, "active": NSApp.isActive ? "yes" : "no",
                     "shown": shown ? "yes" : "no",
                 ])
-                // What held it, when it was held long enough to be sampled: symbols and offsets.
                 if let frames = stacks.take() {
                     log.write(.warn, "stall-stack", [
                         "frames": frames.prefix(10).joined(separator: " < "), "frames2": frames.dropFirst(10).prefix(10).joined(separator: " < "),

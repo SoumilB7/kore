@@ -8,13 +8,9 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A box window's own fixes (replica-eval SYNTHESIS §2): no boards there yet (T15), and its
-/// chats' openers kept newest last, the oldest let go (T16).
 @MainActor
 @Suite("box window fixes", .serialized)
 struct BoxWindowFixesTests {
-    /// T15: a box window's board would be gone after a relaunch, so it makes none (the + menu's
-    /// item greyed with why, the command off); a Mac window does.
     @Test func aBoxWindowMakesNoBoardAndAMacWindowDoes() {
         let binding = BoxBinding(alias: "kbw-\(UUID().uuidString.prefix(6))", folder: "/home/me/app")
         let box = Workspace(folder: binding.folderURL, restore: false, box: binding)
@@ -29,8 +25,6 @@ struct BoxWindowFixesTests {
         #expect(mac.tabs.contains { $0.board != nil })
     }
 
-    /// T16: past the most kept, the oldest opener goes; one kept again is newest; let go, gone.
-    /// An older Kore's list (by id) reads in.
     @Test func aBoxsOpenersLetTheOldestGo() throws {
         let suite = "kore-openers-\(UUID().uuidString.prefix(6))"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -54,8 +48,6 @@ struct BoxWindowFixesTests {
         #expect(KeptOpeners.all("older", defaults: defaults).map(\.id) == ["y", "z"])
     }
 
-    /// FC2-3: past the most, an open chat's opener is never let go (its helper keeps its file
-    /// guard): the oldest of the closed ones goes; all open, all stay.
     @Test func anOpenChatsOpenerStaysPastTheMost() throws {
         let suite = "kore-openers-\(UUID().uuidString.prefix(6))"
         let defaults = try #require(UserDefaults(suiteName: suite))

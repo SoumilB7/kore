@@ -4,8 +4,6 @@ import AppKit
 import KoreUI
 import WebKit
 
-/// An animated SVG plays, as vectors in a web view: in its file tab, then from a composer chip in
-/// the chat's viewer. Each time, two pictures of it half a second apart differ.
 final class AnimatedSVGPlays: ChatStoryline {
     override class var tags: Set<Tag> { [.files, .chat] }
 
@@ -38,8 +36,6 @@ final class AnimatedSVGPlays: ChatStoryline {
     }
 }
 
-/// A one-second video attached: its chip shows its first frame; opened, AVKit's player shows it,
-/// paused. Sent, the message's chip opens it the same way.
 final class VideoAttachmentOpens: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
     static let name = "clip.mov"
@@ -67,7 +63,6 @@ final class VideoAttachmentOpens: ChatStoryline {
     }
 }
 
-/// Back to the chat's tab, the first.
 private struct ShowChatTab: Step {
     var label: String { "Show the chat's tab" }
 
@@ -79,8 +74,6 @@ private struct ShowChatTab: Step {
     }
 }
 
-/// The SVG's web view is up, has drawn, and draws something else half a second later. The
-/// second picture is saved as `<shot>.png` (the window's snapshot can't see into a web view).
 private struct SVGPlays: Step {
     let place: String
     let shot: String
@@ -94,9 +87,6 @@ private struct SVGPlays: Step {
     func run(_ story: StoryContext) async throws {
         let element = try await story.element(.id(StoryID.Viewer.svg))
         guard let view = element.registeredView as? WKWebView else { throw StoryFailure.other("the SVG isn't in a web view") }
-        // WebKit pauses animation in a covered window, as it should, and the storyline's window
-        // is off screen. The flag alone doesn't make WebKit look again: a page it already marked
-        // hidden stayed paused (4 of 12 runs), so the window's occlusion is said to change.
         if view.responds(to: NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")) {
             view.setValue(false, forKey: "windowOcclusionDetectionEnabled")
             if let window = view.window { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window) }
@@ -125,7 +115,6 @@ private struct SVGPlays: Step {
     private struct Picture {
         let image: CGImage
         let bytes: Data
-        /// Something is drawn (the page is transparent where the SVG isn't).
         let inked: Bool
     }
 
@@ -151,7 +140,6 @@ private struct SVGPlays: Step {
     }
 }
 
-/// AVKit's player is up with the video in it, not playing.
 private struct PlayerPaused: Step {
     var label: String { "The player shows the video, paused" }
     var timeout: Duration? { .seconds(15) }
@@ -166,7 +154,6 @@ private struct PlayerPaused: Step {
     }
 }
 
-/// A one-second H.264 movie, 64 × 48, ten frames of changing colour, written into the folder.
 private struct WriteVideo: Step {
     let name: String
     init(_ name: String) { self.name = name }

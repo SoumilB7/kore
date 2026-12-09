@@ -6,7 +6,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// A box host in a folder of its own, a client on its socket, and a CLI stand-in.
 @MainActor
 final class HostRig {
     let root: URL
@@ -15,7 +14,6 @@ final class HostRig {
     var host: HostDaemon
 
     init() throws {
-        // Short: a Unix socket's path is at most 104 bytes.
         root = URL(fileURLWithPath: "/tmp/kh-\(UUID().uuidString.prefix(8))")
         folder = root.appendingPathComponent("work")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -28,7 +26,6 @@ final class HostRig {
         stubSessions()
     }
 
-    /// The past sessions each CLI lists for a folder (no real CLI is asked).
     var sessions: [String: [SessionSummary]] = [:]
 
     private func stubSessions() {
@@ -47,12 +44,10 @@ final class HostRig {
     }
 }
 
-/// A test client: frames in, decoded.
 @MainActor
 final class Client {
     let socket: HostSocket
     var got: [LinkMessage] = []
-    /// Every frame as it came, for the fields `LinkMessage` doesn't read.
     var raws: [Data] = []
     var ended = false
 
@@ -88,14 +83,12 @@ func until(_ check: () -> Bool) async throws {
     }
 }
 
-/// A CLI that answers each message with one line, as the real ones' events say it.
 @MainActor
 final class StandIn: ChatBackend {
     let events: AsyncStream<ChatEvent>
     let sink: AsyncStream<ChatEvent>.Continuation
     var sessionId: String? { "s1" }
     var closed = false
-    /// false: its turns stream their answer and never end (a box stopped mid-answer).
     let finishes: Bool
     init(finishes: Bool = true) {
         (events, sink) = AsyncStream.makeStream()
@@ -148,7 +141,6 @@ struct HostTests {
         #expect(welcome.proto.minor == LinkProto.boxMinor)
         #expect(welcome.policy.control == .full)
         #expect(windows.map(\.name) == ["work"])
-        // A second connection for the same grant takes over: the first is told it was replaced.
         let second = try Client(rig.paths.socket)
         try await until { !second.got.isEmpty }
         second.hello(grant: grant)
@@ -185,7 +177,6 @@ struct HostTests {
         try await until { client.got.count >= 3 }
         client.socket.send(.cmd(id: "1", .control(.foldersList, ControlArgs())))
         try await until { client.got.contains { if case .result(let r) = $0 { r.id == "1" } else { false } } }
-        // No signal: the file is gone, and the next command reads it again.
         store.revoke("laptop")
         client.socket.send(.cmd(id: "2", .control(.foldersList, ControlArgs())))
         try await until { client.ended }
@@ -202,7 +193,6 @@ struct HostTests {
         try await until { !client.got.isEmpty }
         client.hello(grant: grant)
         try await until { client.got.count >= 3 }
-        // Lowered by hand in the file, same secret: the next command is a watch grant's.
         var lowered = grant
         lowered.control = .watch
         try HostPaths.privateFile(JSONEncoder().encode(lowered), to: rig.paths.grants.appendingPathComponent("laptop.json"))
@@ -211,7 +201,6 @@ struct HostTests {
         let answer = client.got.compactMap { if case .result(let r) = $0, r.id == "1" { r } else { nil } }.first
         #expect(answer?.code == .deniedControl)
         #expect(store.current("laptop", secret: grant.secret)?.control == .watch)
-        // `allow` again: a new secret, and the old connection ends.
         try store.allow("laptop", control: .full, socket: rig.paths.socket)
         #expect(store.current("laptop", secret: grant.secret) == nil)
         client.socket.send(.cmd(id: "2", .control(.foldersList, ControlArgs())))
@@ -226,7 +215,6 @@ struct HostTests {
         let second = HostDaemon.forTest(paths: rig.paths)
         #expect(throws: HostLockError.self) { try second.start() }
         second.stop()
-        // The first still listens, on the same socket, with its pid file.
         #expect(FileManager.default.fileExists(atPath: rig.paths.socket.path))
         #expect(FileManager.default.fileExists(atPath: rig.paths.pid.path))
         let grant = try GrantStore(rig.paths.grants).allow("laptop", control: .act, socket: rig.paths.socket)
@@ -234,7 +222,6 @@ struct HostTests {
         try await until { !client.got.isEmpty }
         client.hello(grant: grant)
         try await until { client.got.count >= 3 }
-        // Once it stops, the lock is free again.
         rig.host.stop()
         #expect(!HostLock.held(rig.paths.lock))
         let third = HostDaemon.forTest(paths: rig.paths)
@@ -250,7 +237,6 @@ struct HostTests {
         let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku"))
         let result = rig.host.apply(.send(chatId: hc.id, text: "hello"), id: "1", control: .act) { _ in }
         #expect(result?.ok == true)
-        // The turn ended and its answer was sent done: what's shown is final, however slow the Mac.
         try await until { hc.entries.contains { $0.kind == .answer && $0.text == "Hi: hello" && $0.done } }
         try await until { hc.record.session == "s1" }
         let shown = hc.entries
@@ -262,8 +248,6 @@ struct HostTests {
         #expect(!back.cliRunning)
     }
 
-    /// The box stops while an answer still streams (an update's restart): its log keeps the
-    /// answer as clients were last sent it (0.3.11 gate: it kept only the question).
     @Test func aRestartMidAnswerKeepsWhatWasShown() async throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -295,7 +279,6 @@ struct HostTests {
         try await until { a.entries.contains { $0.kind == .answer } }
         try await until { !a.cliRunning }
         try await until { made.first?.closed == true }
-        // The cap: a second chat's send stops the first's idle CLI to make room.
         rig.host.idleAfter = 600
         _ = rig.host.apply(.send(chatId: a.id, text: "two"), id: "2", control: .act) { _ in }
         try await until { a.entries.filter { $0.kind == .answer }.count >= 1 && a.cliRunning }
@@ -319,15 +302,11 @@ struct HostTests {
         #expect(HostMeta.modeID(hc) == "auto")
         #expect(hc.record.mode == "auto")
         #expect(!HostMeta.meta(hc, raise: true).allowedModeIds.contains("bypassPermissions"))
-        // A phone's raise stops at Auto, even under a full grant (a Mac's may go to Full access).
         #expect(rig.host.apply(.setMode(chatId: hc.id, modeId: "bypassPermissions"), id: "5", control: .full, phone: true) { _ in }?.code == .raiseMode)
-        // Lowering stays open to an act grant; an unknown mode is refused to anyone.
         #expect(rig.host.apply(.setMode(chatId: hc.id, modeId: "plan"), id: "3", control: .act) { _ in }?.ok == true)
         #expect(rig.host.apply(.setMode(chatId: hc.id, modeId: "nope"), id: "4", control: .full) { _ in }?.code == .invalid)
     }
 
-    /// With Arsenal off (an act grant's sends never say a tier), the server all the same (the Mac
-    /// refuses each call under the tier); the paragraph says when Kore's tools act.
     @Test func boxChatsGetTheBoxsInstructionsAndKoreToolsThatActWithArsenal() async throws {
         let rig = try HostRig()
         defer { rig.finish() }
@@ -368,9 +347,7 @@ struct HostTests {
         let backend = StandIn()
         rig.host.services.backend = { _, _ in backend }
         let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku"))
-        // Before the CLI runs: the model it will start on, and no list.
         #expect(HostMeta.meta(hc, raise: true).controls?.modelId == "haiku")
-        // A phone (ask) is sent them too: it changes model, effort and the draft.
         #expect(HostMeta.meta(hc).controls?.modelId == "haiku")
         _ = rig.host.apply(.send(chatId: hc.id, text: "hi"), id: "1", control: .act) { _ in }
         try await until { hc.entries.contains { $0.kind == .answer } }
@@ -389,14 +366,11 @@ struct HostTests {
         #expect(controls.contextPct == 15)
         #expect(rig.host.clis.first?.effortScale == ["low", "high"])
 
-        // Effort from a client goes to the chat, and is kept for its next start.
         #expect(rig.host.apply(.control(.chatSetEffort, ControlArgs(chatId: hc.id, level: "high")), id: "2", control: .act) { _ in }?.ok == true)
         #expect(hc.chat?.controls.effort == "high")
         #expect(hc.record.effort == "high")
         #expect(rig.host.apply(.control(.chatSetEffort, ControlArgs(chatId: hc.id, level: "max")), id: "3", control: .act) { _ in }?.code == .invalid)
 
-        // A full grant's snapshot carries the controls and the list; an act grant's (a phone) too;
-        // a watch grant's the controls only.
         let store = GrantStore(rig.paths.grants)
         let full = try store.allow("laptop", control: .full, socket: rig.paths.socket)
         let act = try store.allow("second", control: .act, socket: rig.paths.socket)
@@ -420,7 +394,6 @@ struct HostTests {
         let (_, watchExtras) = try await snapshot(watch)
         #expect(watchExtras?.clis == nil)
 
-        // The list and the chat's last controls outlive a restart: a fresh connection has them at once.
         rig.restart()
         #expect(rig.host.clis.first?.models.map(\.id) == ["haiku", "other"])
         let back = try #require(rig.host.chat(hc.id))
@@ -428,7 +401,6 @@ struct HostTests {
         #expect(HostMeta.meta(back, raise: true).controls?.effort == "high")
     }
 
-    /// Two boxes in one process (only ever so in tests): neither's list reaches the other's chats.
     @Test func aBoxsModelListIsItsOwn() async throws {
         let (mine, theirs) = (try HostRig(), try HostRig())
         defer { mine.finish(); theirs.finish() }

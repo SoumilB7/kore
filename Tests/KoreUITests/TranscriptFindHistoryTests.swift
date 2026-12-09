@@ -4,21 +4,14 @@ import Testing
 
 @testable import KoreUI
 
-/// ⌘F over what isn't loaded (the owner, 2026-12-04): the history not held is searched a page at a
-/// time, its matches counted in order with the held ones; typing reads nothing in; going to one
-/// reads in only its page, right above what's held or as the section over a gap row, one section
-/// at a time; the gap fills from its newest and closes onto the section; counts stay in step.
 @MainActor
 @Suite("Transcript find over unloaded history", .serialized)
 struct TranscriptFindHistoryTests {
     init() { TranscriptFind.settle = .zero }
 
-    /// A chat's history: `total` turns, the newest `held` in the store, the rest read a page at a
-    /// time by "c<n>" cursors (the turns before n), as a backend's `history` reads them.
     @MainActor final class History {
         let total: Int
         let zebras: Set<Int>
-        /// Turns before this aren't held.
         var base: Int
         var reads = 0
 
@@ -68,8 +61,6 @@ struct TranscriptFindHistoryTests {
         store.find.currentHit.flatMap { hit in store.entries.first { $0.id == hit.entry }?.text }
     }
 
-    /// 60 turns, 15 held: matches in turns 5, 25 and 42 aren't loaded, 50 is. Typing counts all
-    /// four and goes to the held one, reading nothing in.
     @Test func countsWhatIsntLoadedAndTypingReadsNothingIn() async {
         let history = History(total: 60, held: 15, zebras: [5, 25, 42, 50])
         let store = history.store()
@@ -80,16 +71,12 @@ struct TranscriptFindHistoryTests {
         #expect(find.countLabel == "4 of 4", "\(find.countLabel)")
         #expect(current(store) == "turn 50 saw a zebra")
         #expect(store.userTurns == 15 && store.findSection == nil)
-        // A page read once isn't read again for the next query.
         let reads = history.reads
         find.query = "saw"
         await settle(find)
         #expect(history.reads == reads && find.countLabel == "4 of 4")
     }
 
-    /// ⇧⌘G up: the page right above what's held comes in on top (no gap); further up, only its
-    /// page as the section over a gap row; another one replaces it; ⌘G back down. The count and
-    /// the matches' order never change.
     @Test func goingThereReadsInOnlyItsPage() async {
         let history = History(total: 60, held: 15, zebras: [5, 22, 42, 50])
         let store = history.store()
@@ -106,7 +93,6 @@ struct TranscriptFindHistoryTests {
         find.previous()
         await until(current(store) == "turn 22 saw a zebra")
         await settle(find)
-        // Turns 15…24 as the section; 25…34 not loaded under it.
         #expect(find.countLabel == "2 of 4", "\(find.countLabel)")
         #expect(store.findSection?.turns == 10 && store.userTurns == 35)
         #expect(store.findGapIndex.map { store.entries[$0].text } == "10 turns not loaded")
@@ -125,8 +111,6 @@ struct TranscriptFindHistoryTests {
         #expect(current(store) == "turn 50 saw a zebra" && find.countLabel == "4 of 4")
     }
 
-    /// The gap row's Load: its newest turns under it, then, as the next page is the section's,
-    /// one stretch again, read on from above the section.
     @Test func theGapFillsFromItsNewestAndCloses() async {
         let history = History(total: 60, held: 15, zebras: [22])
         let store = history.store()
@@ -136,20 +120,16 @@ struct TranscriptFindHistoryTests {
         await settle(find)
         find.next()
         await until(store.findSection != nil)
-        // Turns 15…24 as the section; 25…44 not loaded.
         #expect(store.findSection?.turns == 20 && store.userTurns == 25)
         await store.loadGap()
         #expect(store.findSection?.turns == 10 && store.userTurns == 35 && history.base == 35)
         await store.loadGap()
         #expect(store.findSection == nil && store.findGapIndex == nil && store.userTurns == 45)
         #expect(history.base == 15 && store.earlierAvailable)
-        // In order, no row twice.
         let turns = store.entries.filter { $0.kind == .user }.map(\.text)
         #expect(turns == (15..<60).map { "message \($0)" })
     }
 
-    /// The section leaves as unloaded turns do, the end held as before; a chat that holds all of
-    /// its history reads nothing.
     @Test func theSectionLeavesAndAWholeChatReadsNothing() async {
         let history = History(total: 60, held: 15, zebras: [12])
         let store = history.store()

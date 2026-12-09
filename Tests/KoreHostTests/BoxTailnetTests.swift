@@ -6,13 +6,8 @@ import Testing
 
 @testable import KoreHost
 
-/// The box's own tailnet (phase 18 §1 on a box): which tailnet it takes for each state of
-/// installed Tailscale, the lines a person gets on Linux and on a Mac, and the daemon starting
-/// Kore's own `kore-tailnet` with KoreNet and stopping it with KoreNet off. Fakes only: no helper
-/// runs, no LocalAPI, no sleeps.
 @Suite("box tailnet")
 struct BoxTailnetTests {
-    /// What a fake `BoxTailnet` did.
     final class Calls: Sendable {
         let starts = Mutex<[Data]>([])
         let stops = Mutex(0)
@@ -32,8 +27,6 @@ struct BoxTailnetTests {
             key: { Data(repeating: 7, count: 32) }, forced: forced)
     }
 
-    /// Installed and running → it; installed but stopped or signed out → Kore's own beside it;
-    /// absent, the App Store build or an unreadable LocalAPI → Kore's own, started with its key.
     @Test func eachInstalledStateHasItsTailnet() {
         let cases: [(TailnetChooser.Installed, String)] = [
             (.state(.running), "installed"), (.state(.starting), "installed"), (.state(.stopped), "kore beside"),
@@ -51,14 +44,11 @@ struct BoxTailnetTests {
             #expect(got == want, "\(installed)")
             #expect(calls.starts.withLock { $0.count } == (want.hasPrefix("kore") ? 1 : 0), "\(installed)")
         }
-        // The live test's override: Kore's own beside a running Tailscale.
         let calls = Calls()
         if case .kore = Self.box(.state(.running), forced: true, calls: calls).choose() {} else { Issue.record("forced isn't Kore's own") }
         #expect(calls.starts.withLock { $0 } == [Data(repeating: 7, count: 32)])
     }
 
-    /// Beside a stopped or signed-out Tailscale, with no helper (or one that won't start): that
-    /// node, waited for, as before Kore's own ran beside it.
     @Test func besideWithoutKoresOwnWaitsForTailscale() {
         for box in [Self.box(.state(.stopped), helper: nil), Self.box(.state(.stopped), fails: true)] {
             guard case .installed(_, let choice) = box.choose() else {
@@ -74,8 +64,6 @@ struct BoxTailnetTests {
         #expect(choice == .signedOut)
     }
 
-    /// Kore's own beside a stopped Tailscale hears it come back: its daemon's bus while it answers,
-    /// else a look now and then (here at once).
     @Test func theBesideWatchHearsTailscaleBack() async {
         let now = Mutex<TailnetChooser.Installed>(.state(.stopped))
         let back = Mutex(0)
@@ -134,14 +122,11 @@ struct BoxTailnetTests {
         #expect(BoxTailnet.arguments(["KORE_HOST_TAILNET_NAME": "kore-test-1731", "KORE_HOST_TAILNET_EPHEMERAL": "1"]) == ["-hostname", "kore-test-1731", "-ephemeral"])
         #expect(BoxTailnet.arguments(["KORE_HOST_TAILNET_NAME": "bad name;rm"], host: "mybox.lan") == ["-hostname", "mybox-kore"])
         #expect(BoxTailnet.arguments([:], host: "Soumil's MacBook Air.local") == ["-hostname", "soumil-s-macbook-air-kore"])
-        // A test daemon's own KoreNet port is the only other one its helper takes.
         #expect(BoxTailnet.arguments(["KORE_NET_PORT": "50111"], host: "box") == ["-hostname", "box-kore", "-port", "50111"])
         #expect(BoxTailnet.arguments(["KORE_NET_PORT": "47470"], host: "box") == ["-hostname", "box-kore"])
         #expect(BoxTailnet.forced(["KORE_HOST_TAILNET": "kore"]) && !BoxTailnet.forced([:]))
     }
 
-    /// A Mac box never gets a Linux line (no curl, no sudo, no systemctl); a Linux box keeps
-    /// `sudo tailscale up` only for installed Tailscale stopped or signed out.
     @Test func eachSystemGetsItsOwnLines() {
         let seen: [HostUpgrade.Tailscale] = [
             .stopped(.stopped, login: nil), .stopped(.needsLogin, login: "https://login.tailscale.com/a/1"), .notRunning, .absent, .denied,
@@ -159,8 +144,6 @@ struct BoxTailnetTests {
         #expect(HostUpgrade.person(.kore(.signIn("https://x")), os: .linux)?.error == "tailscale signed out")
     }
 
-    /// `kore-host upgrade` on a box whose tailnet is the daemon's choice, read as it looks after
-    /// the reload: installed Tailscale's own word, or Kore's own as its socket answers.
     @Test func theLookFollowsTheChoice() {
         let root = URL(fileURLWithPath: "/tmp/kt-\(UUID().uuidString.prefix(8))")
         let paths = HostPaths(environment: ["HOME": root.path, "XDG_STATE_HOME": root.path, "XDG_RUNTIME_DIR": root.path])
@@ -174,7 +157,6 @@ struct BoxTailnetTests {
         let running = PlainTailnet(TailnetStatus(backendState: .running, selfNode: .init(publicKey: "nodekey:b", tailscaleIPs: ["100.64.0.2"], userID: 3)))
         let installed = BoxTailnet(installed: { (.state(.running), running) }, helper: { nil }, start: { _, _ in throw TailnetError.sidecar("no") }, key: { Data() })
         #expect(HostUpgrade.look(paths: paths, box: installed, relogin: false, kore: read) == .running(node: "nodekey:b", account: nil))
-        // Stopped: Kore's own beside it when its helper is here; without one, Tailscale's own word.
         #expect(HostUpgrade.look(paths: paths, box: Self.box(.state(.stopped)), relogin: false, kore: read) == .kore(.signIn("https://login.tailscale.com/a/k")))
         let stopped = PlainTailnet(TailnetStatus(backendState: .stopped, selfNode: nil))
         let bare = BoxTailnet(installed: { (.state(.stopped), stopped) }, helper: { nil }, start: { _, _ in throw TailnetError.sidecar("no") }, key: { Data() })
@@ -182,8 +164,6 @@ struct BoxTailnetTests {
         #expect(kore.withLock { $0.count } == 2, "Kore's own was read beside running Tailscale")
     }
 
-    /// Kore's own as `upgrade` reads it: the daemon's word that it couldn't start, or nothing on
-    /// its socket after the wait (a virtual clock: each pause is a second).
     @Test func readingKoresOwnSaysWhyItIsNotThere() throws {
         let root = URL(fileURLWithPath: "/tmp/kt-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -199,7 +179,6 @@ struct BoxTailnetTests {
     }
 }
 
-/// `kore-host upgrade`'s report when the box runs Kore's own tailnet, on Linux and on a Mac.
 @Suite("box tailnet upgrade report")
 struct BoxTailnetReportTests {
     let root = URL(fileURLWithPath: "/tmp/kr-\(UUID().uuidString.prefix(8))")
@@ -250,9 +229,6 @@ struct BoxTailnetReportTests {
     }
 }
 
-/// The daemon and Kore's own tailnet: started off the main thread when KoreNet turns on and it's
-/// the choice, listening through its handed-off socket, stopped when KoreNet turns off; installed
-/// Tailscale stopped starts no second node; a missing helper is said for `upgrade` and `status`.
 @Suite("box tailnet daemon", .serialized)
 @MainActor
 struct BoxTailnetDaemonTests {
@@ -265,8 +241,6 @@ struct BoxTailnetDaemonTests {
         return rig
     }
 
-    /// Waits for `condition` (yielding, never sleeping); the bound only ends a wait that never
-    /// would, so a busy machine's slowness never fails it.
     func until(_ what: String, within: Duration = .seconds(60), _ condition: () -> Bool) async {
         let end = ContinuousClock.now + within
         while !condition(), ContinuousClock.now < end { await Task.yield() }
@@ -284,20 +258,15 @@ struct BoxTailnetDaemonTests {
         await until("listening on Kore's own") { net.listening }
         #expect(net.userspace && calls.starts.withLock { $0.count } == 1)
         #expect((try? String(contentsOf: rig.paths.netState, encoding: .utf8))?.hasPrefix("listening 100.64.0.2") == true)
-        // A connection the helper hands over is taken (its WhoIs fails here: closed, said).
         try tailnet.hand(remote: "100.64.0.9:41000")
         await until("the handed-over connection was looked up") { journal.lines.contains { $0.hasPrefix("korenet refused") && $0.contains("whois") } }
         try rig.host.setNet(false)
         await until("Kore's own stopped") { calls.stops.withLock { $0 } == 1 }
         #expect(net.tailnet == nil && !net.listening && !net.userspace)
-        // On again: a fresh one.
         try rig.host.setNet(true)
         await until("started again") { calls.starts.withLock { $0.count } == 2 }
     }
 
-    /// KoreNet off and straight on while a link's `bye` is still going out: the old node's stop
-    /// waits for the bye (`SocketEnd.settle`), and the new node starts only after it, since a stop
-    /// asks the helper at the folder's socket, where the new one would be listening.
     @Test func offAndOnAtOnceStopsTheOldNodeBeforeTheNewStarts() async throws {
         let order = Mutex<[String]>([])
         let tailnet = try HandoffTailnet()
@@ -312,7 +281,6 @@ struct BoxTailnetDaemonTests {
         try rig.host.start()
         let net = try #require(rig.host.net)
         await until("listening on Kore's own") { net.listening }
-        // A bye under way to a peer that hasn't hung up yet: the stop waits for it (a second).
         let (mine, theirs) = try Sockets.pair()
         defer { Sockets.closeFD(theirs) }
         SocketEnd.start(mine, owed: Data("bye quit".utf8), wait: .seconds(30))
@@ -322,11 +290,6 @@ struct BoxTailnetDaemonTests {
         #expect(order.withLock { $0 } == ["start", "stop", "start"])
     }
 
-    /// Installed Tailscale stopped: Kore's own runs beside it; Tailscale up again, the box moves
-    /// back to it and Kore's own stops. Its daemon answering (stopped), its own bus says it's up;
-    /// not answering, the watch looks again. Never this Mac's Tailscale: `choose` takes the real
-    /// LocalAPI client when `installed` gives none, so the stopped daemon here is a fake too (on
-    /// 2026-12-02 this Mac's own stopped Tailscale held the watch on its bus: 60 s, every run).
     @Test(arguments: [true, false])
     func stoppedTailscaleRunsKoresOwnBesideItUntilItsBack(answering: Bool) async throws {
         let calls = BoxTailnetTests.Calls()
@@ -363,22 +326,17 @@ struct BoxTailnetDaemonTests {
             (try? String(contentsOf: rig.paths.netState, encoding: .utf8))?.hasPrefix(BoxTailnet.unavailablePrefix) == true
         }
         #expect(BoxTailnet.read(rig.paths, within: 0) == .unavailable(BoxTailnet.noHelper))
-        // Off: nothing listens, nothing to say.
         try rig.host.setNet(false)
         #expect(!FileManager.default.fileExists(atPath: rig.paths.netState.path))
     }
 }
 
-/// Installed Tailscale's daemon as its LocalAPI client while it's stopped. Answering, its bus says
-/// its state on each listen and every change after; not answering, its bus ends at once (as a
-/// stopped tailscaled's socket does).
 final class InstalledTailscale: Tailnet, @unchecked Sendable {
     private let answering: Bool
     private let state = Mutex(BackendState.stopped)
     private let buses = Mutex<[AsyncStream<TailnetEvent>.Continuation]>([])
     init(answering: Bool) { self.answering = answering }
 
-    /// Its daemon's state changed: said on every bus.
     func say(_ next: BackendState) {
         state.withLock { $0 = next }
         for bus in buses.withLock({ $0 }) { bus.yield(.state(next)) }
@@ -400,7 +358,6 @@ final class InstalledTailscale: Tailnet, @unchecked Sendable {
     func dial(_ address: String, port: UInt16) throws -> Int32 { throw TailnetError.notTailnet(address) }
 }
 
-/// A tailnet that answers a fixed status and does nothing else.
 final class PlainTailnet: Tailnet {
     let fixed: TailnetStatus
     init(_ status: TailnetStatus = TailnetStatus(backendState: .stopped, selfNode: nil)) { fixed = status }
@@ -411,12 +368,9 @@ final class PlainTailnet: Tailnet {
     func dial(_ address: String, port: UInt16) throws -> Int32 { throw TailnetError.notTailnet(address) }
 }
 
-/// Kore's own tailnet as the daemon sees it: running, its listen a socket the test hands
-/// connections over, as `kore-tailnet` does (SCM_RIGHTS, then the client's ack).
 final class HandoffTailnet: Tailnet, @unchecked Sendable {
     private let mine: Int32
     private let theirs: Int32
-    /// Each handed connection's ends, held as the helper holds its copy until the ack.
     private let held = Mutex<[Int32]>([])
 
     init() throws { (mine, theirs) = try Sockets.pair() }
@@ -426,7 +380,6 @@ final class HandoffTailnet: Tailnet, @unchecked Sendable {
         for fd in held.withLock({ $0 }) { Sockets.closeFD(fd) }
     }
 
-    /// Running and signed in, as tsnet says once its control server answered (its login among its users).
     func status() throws -> TailnetStatus {
         var status = TailnetStatus(backendState: .running, selfNode: .init(publicKey: "nodekey:box", tailscaleIPs: ["100.64.0.2"], userID: 7))
         status.logins[7] = "me@example.com"
@@ -434,9 +387,6 @@ final class HandoffTailnet: Tailnet, @unchecked Sendable {
     }
     func whois(_ address: String) throws -> TailnetWhoIs { throw TailnetError.notTailnet(address) }
     func events() -> AsyncStream<TailnetEvent> { AsyncStream { _ in } }
-    /// A copy per listen, as the helper hands a socket of its own each time: the daemon closes
-    /// what it was given when that listen ends, and a rebind's listen is never one closed already.
-    /// Every port a listen asked for, in order.
     let listened = Mutex<[UInt16]>([])
     func listen(port: UInt16) throws -> [TailnetListenSocket] {
         listened.withLock { $0.append(port) }
@@ -445,7 +395,6 @@ final class HandoffTailnet: Tailnet, @unchecked Sendable {
     }
     func dial(_ address: String, port: UInt16) throws -> Int32 { throw TailnetError.notTailnet(address) }
 
-    /// The helper killed: its end of every listen goes.
     private let gone = Mutex(false)
     var dead: Bool { gone.withLock { $0 } }
     func die() {
@@ -453,7 +402,6 @@ final class HandoffTailnet: Tailnet, @unchecked Sendable {
         Sockets.shutdownBoth(mine)
     }
 
-    /// One connection from `remote`, handed over.
     func hand(remote: String) throws {
         let (a, b) = try Sockets.pair()
         held.withLock { $0 += [a, b] }

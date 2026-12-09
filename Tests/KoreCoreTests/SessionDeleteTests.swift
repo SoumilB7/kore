@@ -3,15 +3,10 @@ import Testing
 
 @testable import KoreCore
 
-/// Deleting an archived chat for good (the owner via Kore-main, 2026-12-03): exactly that
-/// session's files, in a temp home only (never the real ~/.claude or ~/.codex), and Codex's own
-/// `thread/delete`.
 @Suite("deleting an archived chat for good")
 struct SessionDeleteTests {
     let id = "5e55d0a1-0000-4000-8000-000000000001"
 
-    /// A temp `projects` with one folder's transcripts: the session's, its folder, and neighbours
-    /// that only look like it.
     func home() throws -> (root: URL, projects: URL, transcript: URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("session-delete-\(UUID())", isDirectory: true)
         let project = root.appendingPathComponent("projects/-tmp-app", isDirectory: true)
@@ -42,7 +37,6 @@ struct SessionDeleteTests {
         let (root, projects, transcript) = try home()
         defer { try? FileManager.default.removeItem(at: root) }
         let project = transcript.deletingLastPathComponent()
-        // Not that session's name, not a plain id, or not one folder down in projects.
         #expect(SessionDelete.claudeFiles("5e55d0a1-0000-4000-8000-000000000002", transcript: transcript, projects: projects).isEmpty)
         for bad in ["../\(id)", "\(id)/x", "", "-", "a b", "*"] {
             #expect(SessionDelete.claudeFiles(bad, transcript: project.appendingPathComponent("\(bad).jsonl"), projects: projects).isEmpty, "\(bad)")
@@ -53,8 +47,6 @@ struct SessionDeleteTests {
         #expect(SessionDelete.shown(3_100_000_000) == "3.1 GB")
     }
 
-    /// Codex's own delete: `thread/delete` with the thread's id, on a stand-in app-server that
-    /// only records what it's asked (no installed CLI, no CODEX_HOME read).
     @Test func codexDeletesItsThreadItself() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-delete-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

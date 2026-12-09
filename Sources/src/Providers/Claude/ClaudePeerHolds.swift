@@ -1,18 +1,10 @@
 import Foundation
 import KoreCore
 
-/// Cross-session messages the CLI held (`system/peer_message_hold`, z-docs/design/cli-wiring.md):
-/// one card for the chat while any is held, saying from whom and why in a line. The CLI takes no
-/// answer for one message; its `crossSessionInbound` flag setting acts on all held at once. So
-/// Allow sets `accept`, and Deny `refuse`, for as short a window as can be: cleared (`null`) as
-/// soon as every message on the card has gone through, and after `cap` at most. A message that
-/// slips through the window without being on the card gets a line of its own, so none goes by
-/// unseen. Messages that end without the model seeing them (the CLI restarted, the hold buffer
-/// full) get a line too.
+// Claude takes no per-message answer for held peer messages: crossSessionInbound applies to all held at once.
 @MainActor
 package final class ClaudePeerHolds {
     package static let cardID = "peer-hold"
-    /// The longest the policy stays open after an answer.
     package static let cap: TimeInterval = 2
 
     package struct Held: Equatable, Sendable {
@@ -22,37 +14,28 @@ package final class ClaudePeerHolds {
         package let cause: String
     }
 
-    /// What the card says, and whether Allow can work at all.
     package struct Card: Equatable, Sendable {
         package let title: String
         package let senders: [Approval.HeldSender]
-        /// The hold comes from a setting a flag can't override (managed, repo, invalid): only Deny.
         let refuseOnly: Bool
         package let allowNote: String?
     }
 
     package enum Action: Equatable, Sendable {
-        /// `crossSessionInbound` as a flag setting: `accept`, `refuse`, or nil to clear it.
         case policy(String?)
-        /// The card as it is now; nil: none.
         case card(Card?)
         case notice(String)
     }
 
     package private(set) var held: [Held] = []
-    /// The answer's window: what it lets in or refuses, the messages on the card then, and when
-    /// it closes at the latest.
     private var window: (accept: Bool, uuids: Set<String>, by: String?, closes: Date)?
     package var now: () -> Date = Date.init
-    /// This chat runs in Bypass permissions: a mode mismatch is then on this side.
     package var bypass = false
     private var shown: Card?
 
     package init() {}
 
     package var open: Bool { window != nil }
-
-    // MARK: Frames
 
     package func frame(_ hold: PeerHold) -> [Action] {
         var out: [Action] = []
@@ -89,13 +72,8 @@ package final class ClaudePeerHolds {
         return held.remove(at: index)
     }
 
-    // MARK: Answers
-
-    /// The card answered: Allow opens `accept` for the messages on it, Deny `refuse`. `by`: the
-    /// chat that let them in, when not the user. Nothing when there's no card, or one already open.
     package func answer(allow: Bool, by: String? = nil) -> [Action] {
         guard window == nil, !held.isEmpty, !(allow && shown?.refuseOnly == true) else {
-            // Nothing done: the card comes back as it was.
             shown = nil
             return refresh()
         }
@@ -108,7 +86,6 @@ package final class ClaudePeerHolds {
         return out + refresh()
     }
 
-    /// The window's cap reached: the flag goes whatever is still on its way.
     package func tick() -> [Action] {
         guard let window, now() >= window.closes else { return [] }
         return close() + refresh()
@@ -119,15 +96,12 @@ package final class ClaudePeerHolds {
         return [.policy(nil)]
     }
 
-    /// The CLI's process ended: what it held ended with it.
     package func exited() -> [Action] {
         let lost = held
         held = []
         window = nil
         return lost.map { .notice("A message from \(Self.who($0.name)) wasn't delivered: " + Self.why("discarded")) } + refresh()
     }
-
-    // MARK: The card
 
     private func refresh() -> [Action] {
         let card = held.isEmpty || window != nil ? nil : card()
@@ -146,7 +120,6 @@ package final class ClaudePeerHolds {
             title: title, senders: held.map { Approval.HeldSender(from: $0.from, name: $0.name) }, refuseOnly: refuseOnly, allowNote: note)
     }
 
-    /// The sender's name, in quotes: it's what the sender says it is.
     static func who(_ name: String?) -> String {
         guard let name, !name.isEmpty else { return "another session" }
         return "“\(name)”"
@@ -158,7 +131,6 @@ package final class ClaudePeerHolds {
         return seen.joined(separator: ", ")
     }
 
-    /// Why it's held, in a few words.
     static func reason(_ cause: String, bypass: Bool) -> String {
         switch cause {
         case "mode-mismatch": bypass ? "this chat bypasses permissions and it doesn't" : "it bypasses permissions and this chat doesn't"

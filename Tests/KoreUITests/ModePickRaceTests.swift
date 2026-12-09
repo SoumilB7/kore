@@ -5,21 +5,16 @@ import Testing
 @testable import KoreCore
 @testable import KoreUI
 
-/// A mode picked while another is still on its way to the CLI (the review of 0.3.7): picks reach
-/// the CLI one at a time and the latest wins, so the CLI, the pill and the remembered mode end on it.
 extension HostOverrideTests {
 @MainActor
 @Suite("Mode picks during a Full access start", .serialized)
 struct ModePickRaceTests {
-    /// A CLI whose mode changes wait until the test lets each go: no clock, no process.
     @MainActor final class Backend: ChatBackend {
         let events: AsyncStream<ChatEvent>
         let sink: AsyncStream<ChatEvent>.Continuation
         var sessionId: String? { "s" }
-        /// Each change as it reached the CLI, and the ones it holds.
         var asked: [String] = []
         var held: [CheckedContinuation<Void, Error>] = []
-        /// The mode it's in: the last change let through.
         var mode: String
         var refuse: Set<String> = []
 
@@ -36,7 +31,6 @@ struct ModePickRaceTests {
             sink.yield(.modeChanged(ModeChange(mode: id, previous: nil, source: .user, at: .now)))
         }
 
-        /// Lets the oldest held change finish.
         func letGo() {
             guard !held.isEmpty else { return }
             held.removeFirst().resume()
@@ -59,8 +53,6 @@ struct ModePickRaceTests {
         func close() async { sink.finish() }
     }
 
-    /// True once `check` holds: the main actor's other work goes along meanwhile, never a sleep
-    /// (a stand-in CLI's lines come on its own threads, so up to a bound in time).
     func until(_ check: () -> Bool) async -> Bool {
         let bound = ContinuousClock.now + .seconds(10)
         while !check(), ContinuousClock.now < bound { await Task.yield() }
@@ -88,14 +80,12 @@ struct ModePickRaceTests {
         defer { chat.close() }
         chat.setMode(full)
         #expect(await until { backend.asked == [full] })
-        // Picked while Full access is on its way: shown at once, sent once that's done.
         chat.setMode(provider.modes[0].id)
         chat.setMode(auto)
         #expect(chat.controls.mode == auto)
         for _ in 0..<50 { await Task.yield() }
         #expect(backend.asked == [full], "nothing more reaches the CLI until that one is done")
         backend.letGo()
-        // Only the latest goes: the one in between never reaches the CLI, nor the memory.
         #expect(await until { backend.asked == [full, auto] })
         backend.letGo()
         await chat.modeSettled()
@@ -114,7 +104,6 @@ struct ModePickRaceTests {
         chat.setMode(auto)
         backend.letGo()
         #expect(await until { backend.asked == [full, auto] })
-        // The refusal doesn't put the pill back over the later pick.
         #expect(chat.controls.mode == auto)
         backend.letGo()
         await chat.modeSettled()

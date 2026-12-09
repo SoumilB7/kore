@@ -3,18 +3,12 @@ import KoreCore
 import KoreUI
 import src
 
-/// An old, long chat brought over from another CLI, opened from History: rows many screens tall
-/// with long unbroken lines (tool calls and their output pasted in as text, a task notification's
-/// XML, a 5 000-character token). It opens at its last message, and the transcript never runs
-/// wider than its column: nothing scrolls sideways, every row inside it.
 class OpenEndStoryline: ChatStoryline {
     override class var isFamily: Bool { self == OpenEndStoryline.self }
     static let turns = 24
 
-    /// The chat's session, by CLI.
     var session: String { "opened-end-\(variant.provider ?? "claude")" }
 
-    /// The chat in the folder's history, the folder opened, History pressed and the chat picked.
     func opened(during: [any Step] = []) -> [any Step] {
         let provider = variant.provider ?? "claude"
         let id = session
@@ -40,8 +34,6 @@ class OpenEndStoryline: ChatStoryline {
     }
 }
 
-/// Left for another tab and back, it's at its end again; scrolled up first, it comes back where
-/// the reader left it.
 final class OpenedChatLandsAtEnd: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -52,9 +44,7 @@ final class OpenedChatLandsAtEnd: OpenEndStoryline {
             StartChat(), WaitIdle(),
             Press(tab), WaitIdle(),
             AtEnd(when: "switched back to"),
-            // Up through the last turn's rows, a screen at a time: each in its column.
             Sweep(), UnloadStoryline.ToEnd(), WaitIdle(),
-            // A place above the end is kept through a switch.
             Scroll(Self.lastAnswer, to: .by(-2500)), WaitIdle(),
             NotePlace(),
             Press(.tab(1)), WaitIdle(),
@@ -65,8 +55,6 @@ final class OpenedChatLandsAtEnd: OpenEndStoryline {
     }
 }
 
-/// The window's width changes a few times in the first second, as the chat opens (a scroller
-/// showing, the window resized): it still lands at the end.
 final class OpenedChatLandsAtEndResized: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -85,9 +73,6 @@ final class OpenedChatLandsAtEndResized: OpenEndStoryline {
     }
 }
 
-/// A tab pinched and back at its natural size: left and back, it's at its end. Pinched again
-/// and moved, then left, it's drawn from its left edge meanwhile and comes back magnified as it
-/// was; back at its natural size, nothing scrolls sideways.
 final class PinchedTabKeepsItsPlace: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -100,19 +85,16 @@ final class PinchedTabKeepsItsPlace: OpenEndStoryline {
             StartChat(), WaitIdle(),
             Press(tab), WaitIdle(),
             AtEnd(when: "back after a pinch"),
-            // Magnified and moved: kept through a switch.
             Scroll(Self.lastAnswer, to: .by(-900)), WaitIdle(),
             Pinch(at: CGPoint(x: 0.75, y: 0.35), amount: 0.5, to: 1.5),
             NoteZoom(),
             Press(.tab(1)), WaitIdle(),
-            // Left behind at its natural size, it's drawn from its left edge.
             Expect("the tab left behind at 1×, from its left edge", found: { story in Self.left(story) }) { story in
                 guard let scroll = story.stash(Zoomed.self, make: { Zoomed() }).scroll else { return false }
                 return scroll.magnification < 1.001 && abs(scroll.contentView.bounds.minX) < 0.5
             },
             Press(tab), WaitIdle(),
             KeptZoom(),
-            // Back to 1×: nothing sideways, and no sideways scrolling.
             Pinch(at: CGPoint(x: 0.5, y: 0.5), amount: -1, to: 1),
             Expect("at 1×, from the left edge, not scrolling sideways", found: { story in Self.left(story) }) { story in
                 let scroll = try PinchZoomNewLineHolds.scroll(story)
@@ -156,8 +138,6 @@ final class PinchedTabKeepsItsPlace: OpenEndStoryline {
         }
     }
 
-    /// Its scale and side as left, and the row the reader was at still on screen. (Its exact place
-    /// is the native origin the pinch kept, which content changing above it can shift.)
     struct KeptZoom: Step {
         var label: String { "Expect the magnified view as it was left" }
         func run(_ story: StoryContext) async throws {
@@ -180,12 +160,8 @@ final class PinchedTabKeepsItsPlace: OpenEndStoryline {
     }
 }
 
-/// A tab left at its end while a reply comes in behind another tab comes back at its end, a few
-/// times over; pinched first and back at its natural size, the same. Scrolled up by the reader
-/// before it's left, it comes back where the reader was.
 class TabComesBackAtEndAfterReply: OpenEndStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
-    /// Pinched and back at its natural size before it's left.
     class var pinches: Bool { false }
     static let rounds = 3
     static func reply(_ round: Int) -> String {
@@ -230,14 +206,11 @@ class TabComesBackAtEndAfterReply: OpenEndStoryline {
     }
 }
 
-/// The same, pinched and back at its natural size first.
 final class PinchedTabComesBackAtEnd: TabComesBackAtEndAfterReply {
     override class var pinches: Bool { true }
 }
 
 extension OpenEndStoryline {
-    /// The chat's last answer: on screen at the end, so the scroll view it's in is the
-    /// transcript's wherever the view is.
     static var lastAnswer: Locator {
         Locator("the last answer") { app in
             guard let last = app.chat?.storyTranscript.entries.last(where: { $0.kind == .answer }) else { return .failure(LocatorMiss("no answer yet", pending: true)) }
@@ -245,7 +218,6 @@ extension OpenEndStoryline {
         }
     }
 
-    /// The tab showing the chat of session `id`.
     static func tab(of id: String) -> Locator {
         Locator("the chat \(id)'s tab") { app in
             guard let tabs = app.workspace?.tabs else { return .failure(LocatorMiss("no workspace")) }
@@ -254,27 +226,22 @@ extension OpenEndStoryline {
         }
     }
 
-    /// A word of `count` characters with nothing to break at.
     static func token(_ count: Int, _ seed: Int) -> String {
         String(String(repeating: "q\(seed)xyzw0123456789", count: count / 10 + 1).prefix(count))
     }
 
-    /// A task's notification as the CLI words it, its output file's path long and unbroken.
     static func notification(_ n: Int) -> String {
         "<task-notification>\n<task-id>b\(n)task</task-id>\n<tool-use-id>call-\(n)</tool-use-id>\n"
             + "<output-file>/private/tmp/work-\(n)/" + token(900, n) + ".output</output-file>\n"
             + "<status>completed</status>\n<summary>Background command \"Check part \(n)\" completed (exit code 0)</summary>\n</task-notification>"
     }
 
-    /// A tool call pasted in as text, as an import across CLIs carries it.
     static func call(_ n: Int, _ k: Int) -> String {
         "[external_agent_tool_call: Bash]\ndescription: Look at part \(n).\(k)\ncommand: "
             + (0..<160).map { "--option-\($0)=value-\(n)-\(k)" }.joined(separator: " ")
             + "\n[/external_agent_tool_call]"
     }
 
-    /// Its result: colour codes, a progress line of carriage returns, a dict printed on one line,
-    /// and many lines more.
     static func result(_ n: Int, _ k: Int) -> String {
         let esc = "\u{1B}"
         let progress = (1...120).map { "Updating files: \($0)% (\($0 * 10)/1200)" }.joined(separator: "\r")
@@ -287,7 +254,6 @@ extension OpenEndStoryline {
         let fence = String(repeating: "`", count: 3)
         return "Part \(n) is done.\n\n" + token(5000, n) + "\n\n"
             + "\(fence)\n" + token(1200, n) + "\n\(fence)\n\n"
-            // The rest of what markdown can hold a long word in.
             + "# " + token(600, n) + "\n\n"
             + "- " + token(3000, n) + "\n- a list holding code:\n\n  \(fence)\n  " + token(1500, n) + "\n  \(fence)\n\n"
             + "> " + token(2000, n) + "\n\n"
@@ -313,7 +279,6 @@ extension OpenEndStoryline {
         return events
     }
 
-    /// The chat's file, for History to list it; what it holds comes from the scripted CLI.
     private static func listing(_ provider: String, session: String, folder: URL) -> String {
         if provider == "claude" {
             return [
@@ -327,7 +292,6 @@ extension OpenEndStoryline {
         ].joined(separator: "\n") + "\n"
     }
 
-    /// The transcript's geometry, as the checks read it.
     @MainActor struct Look {
         var fromEnd: CGFloat = .infinity
         var side: CGFloat = 0
@@ -351,7 +315,6 @@ extension OpenEndStoryline {
             if let last = transcript.entries.last(where: { $0.kind == .answer }), let frame = StoryElement(StoryID.Transcript.answer(last.id), in: window)?.frame {
                 lastShown = frame.intersects(shown) && frame.maxY >= shown.minY
             }
-            // Every row built on screen, inside the column.
             for id in StoryRegistry.ids where id.hasPrefix("transcript.answer[") || id.hasPrefix("transcript.user[") {
                 guard let entry = StoryRegistry.entry(id, in: window), let frame = entry.frame, frame.intersects(shown) else { continue }
                 if frame.minX < shown.minX - 0.5 || frame.maxX > shown.maxX + 0.5 { wide.append("\(id.prefix(24)) \(Int(frame.minX))–\(Int(frame.maxX))") }
@@ -367,15 +330,11 @@ extension OpenEndStoryline {
         }
     }
 
-    /// At its end, its last answer on screen, nothing sideways, and so still a moment later (the
-    /// tall rows have laid out by then).
     struct AtEnd: Step {
         let when: String
         var label: String { "Expect the chat at its end and in its column, \(when)" }
         var timeout: Duration? { .seconds(10) }
 
-        /// In view within a second of the chat showing (blank or mid-way meanwhile is what the
-        /// reader sees), then so at every look for over a second more.
         func run(_ story: StoryContext) async throws {
             var seen = "nothing read"
             func ok() -> Bool {
@@ -395,7 +354,6 @@ extension OpenEndStoryline {
         }
     }
 
-    /// Up a screen at a time through the last turn, every row in the column at each.
     struct Sweep: Step {
         var label: String { "Expect every row in the column, a screen at a time up the last turn" }
         var timeout: Duration? { .seconds(30) }
@@ -420,13 +378,10 @@ extension OpenEndStoryline {
 
     final class Place { var row: (id: String, y: CGFloat)? }
 
-    /// Notes the row across the top quarter of the view, and where its top is.
     struct NotePlace: Step {
         var label: String { "Note where the reader is" }
         func run(_ story: StoryContext) async throws {
             try await story.idle()
-            // The scroll's own pass may still be to come on a busy Mac: the view's taken as left
-            // once it has.
             do {
                 try await story.until("the reader above the end", timeout: .seconds(2)) { (try? story.activeChat().storyTranscript.readerAtEnd) == false }
             } catch StoryFailure.timedOut {
@@ -437,7 +392,6 @@ extension OpenEndStoryline {
         }
     }
 
-    /// The message or answer row across the line a quarter down the transcript, and its top.
     @MainActor static func rowAcross(_ story: StoryContext) -> (id: String, y: CGFloat)? {
         guard let window = story.window, let scroll = story.app.chat?.storyTranscript.scrollView else { return nil }
         let shown = scroll.convert(scroll.bounds, to: nil)
@@ -448,7 +402,6 @@ extension OpenEndStoryline {
         return nil
     }
 
-    /// That answer where it was (±2 pt), not the end.
     struct KeptPlace: Step {
         var label: String { "Expect the reader's place kept" }
         func run(_ story: StoryContext) async throws {

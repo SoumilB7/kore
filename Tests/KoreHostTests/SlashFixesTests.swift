@@ -6,15 +6,10 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// The "/" commands Kore takes itself or keeps from the link: /clear's fresh transcript (the
-/// chat's and a box's log), typed /model, /effort and /fast through Kore's own switches, the
-/// Claude entries hidden, Codex's /review, /init and /goal, and a chat's list before its CLI starts.
 @Suite("slash command fixes", .serialized)
 @MainActor
 struct SlashFixesTests {
     let box = BoxStateTests()
-
-    // MARK: /clear
 
     @Test func claudesConversationResetIsParsedAndTranslated() {
         let json: JSONValue = ["type": "conversation_reset", "new_conversation_id": "s2", "uuid": "u1", "session_id": "s1", "trigger": "clear"]
@@ -40,7 +35,6 @@ struct SlashFixesTests {
         made.last.sink.yield(.conversationReset("s2"))
         try await until { chat.sessionId == "s2" && hc.record.session == "s2" }
         #expect(!chat.transcriptView.entries.contains { $0.text == "before the clear" })
-        // The box's log starts again, so its followers rebuild, and says the new session last.
         #expect(hc.stream.id != log)
         let items = await box.logged(hc)
         let sessions = items.compactMap { if case .sessionIdentified(let id)? = $0.e { id } else { nil } }
@@ -48,8 +42,6 @@ struct SlashFixesTests {
         #expect(!items.contains { if case .conversationReset? = $0.e { true } else { false } })
         #expect(!items.contains { if case .text(_, _, "before the clear", _)? = $0.e { true } else { false } })
     }
-
-    // MARK: Typed controls
 
     @Test(arguments: ["claude", "codex"])
     func typedModelEffortAndFastMoveKoresControls(provider: String) async throws {
@@ -62,12 +54,10 @@ struct SlashFixesTests {
         chat.send()
         try await until { made.last.calls.contains("model tiny") }
         #expect(chat.controls.modelId == "tiny" && chat.draft.isEmpty)
-        // Not in the CLI's list: nothing switches, the line says what is.
         chat.draft = "/model huge"
         chat.send()
         #expect(chat.controls.modelId == "tiny")
         #expect(chat.transcriptView.entries.contains { $0.kind == .notice && $0.text == "No model huge here; one of: big, tiny" })
-        // By its name too, then an effort the model offers.
         #expect(chat.sendFromLink("/model Big"))
         try await until { made.last.calls.contains("model big") }
         #expect(chat.sendFromLink("/effort LOW"))
@@ -76,7 +66,6 @@ struct SlashFixesTests {
         chat.draft = "/effort max"
         chat.send()
         #expect(chat.controls.effort == "low" && !made.last.calls.contains("effort max"))
-        // /fast: Kore's own switch.
         chat.draft = "/fast"
         chat.send()
         try await until { made.last.calls.contains("fast true") }
@@ -94,8 +83,6 @@ struct SlashFixesTests {
         #expect(Chat.typedControl("/models") == nil && Chat.typedControl("model x") == nil && Chat.typedControl("/fast-forward") == nil)
     }
 
-    // MARK: Lists
-
     @Test func claudesBrokenAndInternalEntriesAreHidden() {
         let live = ClaudeBackend.commands([
             ["name": "focus"], ["name": "color"], ["name": "heapdump"], ["name": "__debug"], ["name": "workflow-launch-exec"],
@@ -104,8 +91,6 @@ struct SlashFixesTests {
         ])
         #expect(live.map(\.name) == ["fast", "context", "clear", "rename"])
     }
-
-    // MARK: Codex
 
     @Test func codexsOwnCommandsMapToItsRequests() {
         let names = CodexBackend.builtinCommands.map(\.name)

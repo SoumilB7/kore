@@ -1,10 +1,5 @@
 import Foundation
 
-/// Whether each Claude account has shown a session (5-hour) window, by the account's id
-/// (`oauthAccount.accountUuid`, else its email's hash). An answer with the limits list always
-/// says; an older answer's `five_hour: null` is a session not begun for an account noted here as
-/// having one, and no session for one that never has. A few bytes per account, written only when
-/// what an account shows changes.
 public final class PlanWindowBook: @unchecked Sendable {
     public static let shared = PlanWindowBook(url: UsagePaths.current.support?.appendingPathComponent("windows.json"))
 
@@ -16,7 +11,6 @@ public final class PlanWindowBook: @unchecked Sendable {
         self.url = url
     }
 
-    /// Nil: this account's answers haven't said yet.
     func hasSession(_ account: String) -> Bool? {
         lock.withLock { loaded()[account] }
     }
@@ -33,7 +27,6 @@ public final class PlanWindowBook: @unchecked Sendable {
         }
     }
 
-    /// The key for an account: its id from the login's `.claude.json`, else its email's hash.
     public static func key(accountFile: URL?, email: String?) -> String? {
         if let accountFile, let data = try? Data(contentsOf: accountFile),
             let id = LoginIdentity.of(data, cli: "claude").account, !id.isEmpty

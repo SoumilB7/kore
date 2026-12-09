@@ -4,8 +4,6 @@ import Testing
 @testable import KoreUI
 @testable import KoreModel
 
-/// Tab groups through a window's close and its next open: every way a group changes, saved as
-/// the close saves it and read back as an open reads it.
 @MainActor
 @Suite(.serialized)
 struct TabGroupKeepTests {
@@ -13,7 +11,6 @@ struct TabGroupKeepTests {
         FileManager.default.temporaryDirectory.appendingPathComponent("group-keep-\(UUID().uuidString)")
     }
 
-    /// The window closed (its own close saves) and the folder opened again from what it kept.
     private func reopen(_ workspace: Workspace) -> Workspace {
         let folder = workspace.folder
         Workspace.storyLaunch = [:]
@@ -32,7 +29,6 @@ struct TabGroupKeepTests {
         var members: [Int]
     }
 
-    /// The groups, in order, each with its tabs by place.
     private func picture(_ workspace: Workspace) -> [Picture] {
         workspace.tabGroups.groups.map { group in
             Picture(
@@ -146,7 +142,6 @@ struct TabGroupKeepTests {
         let fileTab = ChatTab()
         fileTab.file = FileDocument(url: file)
         workspace.tabs.insert(fileTab, at: 1)
-        // An agent's tab is never saved: the tabs after it must keep their groups.
         let agentTab = ChatTab()
         agentTab.chat = workspace.tabs[0].chat
         agentTab.agent = "agent-1"
@@ -177,8 +172,6 @@ struct TabGroupKeepTests {
         #expect(picture(back) == before)
     }
 
-    // MARK: A box window: the box keeps the tabs, this Mac their groups by box chat id
-
     private struct BoxWindow {
         var groups = TabGroups()
         var tabs: [(id: UUID, chat: String?)] = []
@@ -193,7 +186,6 @@ struct TabGroupKeepTests {
             }
         }
 
-        /// Each group as its name and its tabs' chats, in the strip's order.
         var picture: [String: [String]] {
             var out: [String: [String]] = [:]
             for tab in tabs { if let g = groups.group(of: tab.id), let chat = tab.chat { out[g.name, default: []].append(chat) } }
@@ -201,7 +193,6 @@ struct TabGroupKeepTests {
         }
     }
 
-    /// Two groups (one folded) made in a box window, kept as the close keeps them.
     private func keptBox() throws -> KeptTabGroups {
         var window = BoxWindow(["a", "b", "c", "d", "e"])
         let docs = TabGroup(name: "Docs", color: .violet)
@@ -212,13 +203,11 @@ struct TabGroupKeepTests {
         window.groups.normalize(order: window.tabs.map(\.id))
         let kept = KeptTabGroups(window.groups, tabs: window.tabs)
         #expect(kept.members.map(\.chat) == ["a", "b", "d", "e"])
-        // Kept through the defaults' bytes.
         return try JSONDecoder().decode(KeptTabGroups.self, from: JSONEncoder().encode(kept))
     }
 
     @Test func aBoxWindowsGroupsComeBackByChatInTheBoxsOrder() throws {
         let kept = try keptBox()
-        // The box lists its chats in an order of its own.
         var window = BoxWindow(["e", "c", "a", "d", "b"])
         window.adopt(kept)
         #expect(window.picture == ["Docs": ["a", "b"], "Release": ["d", "e"]])
@@ -236,7 +225,6 @@ struct TabGroupKeepTests {
         window.tabs += [(UUID(), "e"), (UUID(), "b"), (UUID(), "d")]
         window.adopt(kept)
         #expect(window.picture == ["Docs": ["a", "b"], "Release": ["d", "e"]])
-        // Taken up once: a chat ungrouped here stays out.
         window.groups.set(window.tabs.first { $0.chat == "b" }!.id, to: nil)
         window.adopt(kept)
         #expect(window.picture["Docs"] == ["a"])
@@ -247,12 +235,10 @@ struct TabGroupKeepTests {
         var window = BoxWindow(["a", "b", "c"])
         window.adopt(kept)
         #expect(window.groups.groups.map(\.name) == ["Docs"])
-        // Closed again before d and e came: Release is kept for them, Docs as it is now.
         let waiting = kept.members.filter { !window.taken.contains($0.chat) }
         let again = KeptTabGroups(window.groups, tabs: window.tabs, waiting: waiting, waitingGroups: kept.groups)
         #expect(again.members.map(\.chat) == ["a", "b", "d", "e"])
         #expect(again.groups.map(\.name) == ["Docs", "Release"])
-        // Every tab of a group closed: nothing kept for it.
         var closed = window
         closed.tabs.removeAll { $0.chat == "a" || $0.chat == "b" }
         closed.groups.normalize(order: closed.tabs.map(\.id))

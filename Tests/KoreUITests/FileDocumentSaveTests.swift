@@ -4,8 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// ⌘S and autosave (`FileDocument.save`) write a file with other hard links in place (L1): the
-/// other name sees the edit, and the mode and inode stay.
 @MainActor @Suite("saving an open file")
 struct FileDocumentSaveTests {
     @Test func aSaveKeepsTheOtherHardLinkAndTheMode() async throws {
@@ -33,7 +31,6 @@ struct FileDocumentSaveTests {
         #expect(after.st_ino == before.st_ino && after.st_mode & 0o7777 == 0o600 && after.st_nlink == 2)
     }
 
-    /// Opened through a symbolic link: ⌘S changes the target, and the link stays a link.
     @Test func aSaveThroughASymlinkKeepsTheLink() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kore-docsave-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -1,14 +1,9 @@
 import Foundation
 
-/// A JSON object read for editing: its members in their order, each kept as the text it was
-/// written as, so a write changes only what was edited. Rendered two-space indented, as the CLIs
-/// write their own settings.
 package struct SettingsDocument: Equatable, Sendable {
     package struct Member: Equatable, Sendable {
-        /// The key as written, quotes and escapes included.
         let rawKey: String
         package let key: String
-        /// The value's JSON text, as written.
         package var text: String
     }
 
@@ -16,7 +11,6 @@ package struct SettingsDocument: Equatable, Sendable {
 
     package init() {}
 
-    /// Throws `invalid` when `data` isn't a JSON object; empty data is an empty one.
     package init(parsing data: Data) throws {
         guard !data.allSatisfy({ Self.isSpace($0) }) else { return }
         guard (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { throw Failure.invalid }
@@ -32,7 +26,6 @@ package struct SettingsDocument: Equatable, Sendable {
 
     package func text(_ key: String) -> String? { members.last { $0.key == key }?.text }
 
-    /// The member's value; nil when it's missing.
     package func value(_ key: String) -> JSONValue? {
         guard let text = text(key) else { return nil }
         return Self.parse(text)
@@ -40,13 +33,11 @@ package struct SettingsDocument: Equatable, Sendable {
 
     package func string(_ key: String) -> String? { value(key)?.string }
 
-    /// A member that is itself an object, for editing (`env`); empty when it's missing or isn't one.
     package func object(_ key: String) -> SettingsDocument {
         guard let text = text(key), let document = try? SettingsDocument(parsing: Data(text.utf8)) else { return SettingsDocument() }
         return document
     }
 
-    /// Sets a member's JSON text: in its place when it's there, else at the end.
     package mutating func set(_ key: String, text: String) {
         if let index = members.lastIndex(where: { $0.key == key }) {
             members[index].text = text
@@ -63,7 +54,6 @@ package struct SettingsDocument: Equatable, Sendable {
 
     package mutating func removeAll(where drop: (String) -> Bool) { members.removeAll { drop($0.key) } }
 
-    /// The document's text: each member on its own line, two spaces deeper than its object.
     package func rendered(depth: Int = 0) -> String {
         guard !members.isEmpty else { return "{}" }
         let pad = String(repeating: "  ", count: depth + 1)
@@ -73,7 +63,6 @@ package struct SettingsDocument: Equatable, Sendable {
 
     package var data: Data { Data((rendered() + "\n").utf8) }
 
-    /// A string as JSON text, slashes left as they are.
     package static func quoted(_ string: String) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: string, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data()
         return String(decoding: data, as: UTF8.self)
@@ -83,14 +72,12 @@ package struct SettingsDocument: Equatable, Sendable {
 
     static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 }
 
-    /// Walks an object already known to be valid JSON, cutting it into members.
     private struct Scanner {
         let bytes: [UInt8]
         var index = 0
 
         init(bytes: [UInt8]) {
             self.bytes = bytes
-            // A byte-order mark.
             if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { index = 3 }
         }
 
@@ -179,9 +166,6 @@ package struct SettingsDocument: Equatable, Sendable {
     }
 }
 
-/// Writing a settings file the way the CLI would find it: atomically (a temporary file in the same
-/// folder, then a rename over it), at mode 0600, after keeping one copy of the file as it was
-/// before Kore first wrote it (`<name>.kore-backup`).
 package enum SettingsFile {
     package static func read(_ url: URL) throws -> SettingsDocument {
         guard let data = try? Data(contentsOf: url.resolvingSymlinksInPath()) else { return SettingsDocument() }

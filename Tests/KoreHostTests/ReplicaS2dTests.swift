@@ -6,11 +6,6 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 S2d on the box. G2: a chat's mode ceiling ranks the same asleep (its record, as the box
-/// keeps it) and awake (its live chat, after its CLI's replay says the mode it resumed in), and
-/// asleep again: across both CLIs, every mode, planning, "Allow commands in Plan" and an Always
-/// allow. What one chat may do to another (`noFreer`) reads the same whichever is awake. No CLI
-/// runs: a stand-in replays.
 @MainActor
 @Suite("replica S2d on the box", .serialized)
 struct ReplicaS2dBoxTests {
@@ -27,7 +22,6 @@ struct ReplicaS2dBoxTests {
     static func cases(_ provider: ProviderDescriptor) -> [Case] {
         var out: [Case] = []
         for mode in provider.modes.map(\.id) {
-            // Claude plans in its Plan mode; Codex by its switch over any permissions.
             for planning in provider.planToggle != nil ? [false, true] : [mode == "plan"] {
                 for allow in [false, true] { for always in [false, true] { out.append(Case(mode: mode, planning: planning, allow: allow, always: always)) } }
             }
@@ -56,7 +50,6 @@ struct ReplicaS2dBoxTests {
             let kept = rig.host.rank(hc)
             #expect(hc.chat == nil && kept == HostDaemon.keptRank(hc.record, provider: provider), "\(c)")
             asleep.append(kept)
-            // Awake: its CLI resumes and replays the mode the session was in.
             let chat = try #require(rig.host.live(hc), "\(c)")
             await chat.startOnce()
             let backend = try #require(made.backends.last)
@@ -68,8 +61,6 @@ struct ReplicaS2dBoxTests {
             awake.append(live)
             chats.append(hc)
         }
-        // Each pair: whether one may be driven by the other reads the same, all awake or all
-        // asleep.
         func noFreer(_ a: Rank, _ b: Rank) -> Bool {
             guard !a.always || b.always else { return false }
             return Chat.noFreer(a.id, unreviewed: a.unreviewed, than: b.id, unreviewed: b.unreviewed)
@@ -79,7 +70,6 @@ struct ReplicaS2dBoxTests {
                 #expect(rig.host.noFreer(chats[i], than: chats[j]) == noFreer(asleep[i], asleep[j]), "\(cases[i]) under \(cases[j]) awake")
             }
         }
-        // Asleep again: as it was, nothing raised by its time awake.
         for (i, hc) in chats.enumerated() {
             rig.host.sleep(hc)
             #expect(hc.chat == nil && rig.host.rank(hc) == asleep[i], "\(cases[i]) asleep again")
@@ -92,9 +82,6 @@ struct ReplicaS2dBoxTests {
     }
 }
 
-/// G4's F33 row: a message held at a box chat's card (another session's, held by the CLI) is
-/// let in on the box as on the Mac: never by the chat that sent it (by its name, as the hold
-/// names it), by another chat at Window and up, in the Mac's words.
 extension HostArsenalTests {
     @Test func aHeldSenderOnTheBoxNeverLetsItselfIn() async throws {
         let made = Made()
@@ -122,7 +109,6 @@ extension HostArsenalTests {
     }
 }
 
-/// A stand-in CLI that keeps what it was sent, each turn ending at once.
 @MainActor
 final class SentStandIn: ChatBackend {
     let events: AsyncStream<ChatEvent>
@@ -155,15 +141,12 @@ final class SentStandIn: ChatBackend {
     func close() async { sink.finish() }
 }
 
-/// G4's SendWake row on the box: sends at once to a box chat that sleeps start its CLI once, and
-/// each reaches it once, as on the Mac.
 extension HostArsenalTests {
     @Test func sendsAtOnceToASleepingBoxChatStartItOnce() async throws {
         let made = Made()
         let (rig, hc, target) = try rig(made)
         defer { rig.finish() }
         let me = try caller(rig, hc)
-        // The caller's own CLI up first: what starts from here is the target's.
         let own = try #require(rig.host.live(hc))
         await own.startOnce()
         var started: [SentStandIn] = []
@@ -183,7 +166,6 @@ extension HostArsenalTests {
         let said = await [one, two, three]
         #expect(said.allSatisfy { $0.ok }, "\(said.map(\.text))")
         try await until { started.flatMap(\.sent).count >= 3 }
-        // One CLI for the chat, every message in it once.
         #expect(started.count == 1, "\(started.count) CLIs started, sent \(started.map(\.sent)), said \(said.map(\.text)), live \(target.chat != nil)")
         let sent = started.flatMap(\.sent)
         for word in ["one", "two", "three"] { #expect(sent.filter { $0.contains(word) }.count == 1, "\(sent)") }

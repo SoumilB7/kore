@@ -18,26 +18,17 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Kore's accent, for the status-bar mark. */
 internal val ACCENT = dev.kore.phone.ui.Tone.accent
 
-/**
- * Alerts from one device's attention stream: one notification per chat, gone when the card is
- * answered anywhere. The lock screen only says that a chat needs you; the text says which, and
- * names the device ([nodeName], null with one). A tap opens the chat on its device.
- */
 class Notifier(
     private val context: Context,
     private val node: String = "",
-    /** Shared by every device's notifier: a box's card or turn end a Mac passes on alerts once. */
     private val once: AttnOnce = AttnOnce(),
     private val nodeName: () -> String? = { null },
 ) {
     private val manager = context.getSystemService(NotificationManager::class.java)
-    /** Open cards, by key ("chatId/cardId"), and what each belongs to. */
     private val open = mutableMapOf<String, Item>()
 
-    /** [once]: its key in [AttnOnce]; [raised]: false when another device already alerted it. */
     private data class Item(val chatId: String, val window: String, val title: String, val kind: String, val once: String?, val raised: Boolean)
 
     init {
@@ -50,7 +41,6 @@ class Notifier(
         )
     }
 
-    /** One `attn.state` or `attn.event`; [onScreen] is the chat open in the app, never alerted. */
     @Synchronized fun handle(message: JsonObject, onScreen: String?) {
         when (message.str("t")) {
             "attn.state" -> {
@@ -77,7 +67,6 @@ class Notifier(
         open[key] = Item(chatId, item.str("window") ?: "", item.str("chatTitle") ?: "A chat", item.str("kind") ?: "", lives, raised)
         if (chatId == onScreen || !raised) return
         once.needs(node, chatId)
-        // Spec §6: "Kore · {device} · now", "{chat} needs you", then what it asks.
         post(NEEDS, chatId, "${item.str("chatTitle") ?: "A chat"} needs you", ask(item.str("kind")))
         summarize()
     }
@@ -89,10 +78,6 @@ class Notifier(
         summarize()
     }
 
-    /**
-     * Two or more chats needing you fold under one "N chats need you", a line per chat (spec §6);
-     * one or none, the fold goes.
-     */
     private fun summarize() {
         val chats = open.values.filter { it.raised }.distinctBy { it.chatId }
         if (chats.size < 2) return manager.cancel(summaryId())
@@ -117,7 +102,6 @@ class Notifier(
 
     private fun turn(turn: JsonObject, onScreen: String?) {
         val chatId = turn.str("chatId") ?: return
-        // Heard first, then shown or not: one on screen here is heard all the same.
         if (!once.turn(node, turn)) return
         if (chatId == onScreen || open.values.any { it.chatId == chatId }) return
         val failed = turn.str("outcome") == "failed"
@@ -125,7 +109,6 @@ class Notifier(
         once.alerted(node, turn)
     }
 
-    /** A viewer saw [chatId]'s turn ends up to [turn] (0.3.14, F30): its Finished or Failed goes, whichever device raised it. */
     private fun seen(chatId: String, turn: JsonObject) {
         val at = turn["at"]?.jsonPrimitive?.doubleOrNull ?: return
         val alert = once.seen(node, chatId, at) ?: return
@@ -133,7 +116,6 @@ class Notifier(
     }
 
     private fun post(channel: String, chatId: String, title: String, what: String) {
-        // Back from the chat goes to its device, then Home, as if opened there.
         val tap = TaskStackBuilder.create(context)
             .addNextIntent(Intent(context, HomeActivity::class.java))
             .apply { if (node.isNotEmpty()) addNextIntent(Intent(context, DeviceActivity::class.java).putExtra("node", node)) }
@@ -160,13 +142,8 @@ class Notifier(
         runCatching { manager.notify(id(chatId), note) }
     }
 
-    /** Service cards notified, by ask id. */
     private val services = mutableSetOf<String>()
 
-    /**
-     * A service on this device asks for the owner's Allow: off screen, one notification per ask
-     * (the card itself shows when Kore opens); each goes once it's answered or over.
-     */
     @Synchronized fun services(asks: List<dev.kore.link.trust.ServiceWire.Ask>, onScreen: Boolean) {
         val ids = asks.map { it.id }.toSet()
         (services - ids).forEach { manager.cancel(serviceId(it)) }
@@ -192,7 +169,6 @@ class Notifier(
 
     private fun serviceId(id: String) = 1000 + ("$node/service/$id".hashCode() and 0x7fffff)
 
-    /** Everything this link raised: the link ended. */
     @Synchronized fun clearAll() {
         open.values.map { it.chatId }.toSet().forEach { manager.cancel(id(it)) }
         open.clear()
@@ -206,10 +182,8 @@ class Notifier(
     private fun JsonObject.str(key: String) = this[key]?.jsonPrimitive?.contentOrNull
 
     companion object {
-        /** A chat's one notification, by its device. */
         fun noteId(node: String, chatId: String) = 1000 + ("$node/$chatId".hashCode() and 0x7fffff)
 
-        /** What a card asks, by its kind: the notification's text (never the card's own words). */
         fun ask(kind: String?): String = when (kind) {
             "permission" -> "Asks to go ahead"
             "question" -> "Has a question"
@@ -219,10 +193,8 @@ class Notifier(
             else -> "Waiting for you"
         }
 
-        /** The fold's title. */
         fun folded(n: Int) = "$n chats need you"
 
-        /** A service's notification on the lock screen: nothing of what it asks. */
         const val SERVICE_PUBLIC = "A service asks to be allowed"
         private const val GROUP = "kore"
         const val NEEDS = "needs-you"

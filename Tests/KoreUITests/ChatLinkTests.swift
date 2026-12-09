@@ -5,8 +5,6 @@ import Testing
 
 @testable import KoreUI
 
-/// Where a link clicked in a chat goes: files and folders that are there stay in Kore, at the
-/// line a link names; the web, mail and missing files go to the system. On a temp folder.
 @MainActor
 @Suite("Chat links")
 final class ChatLinkTests {
@@ -26,7 +24,6 @@ final class ChatLinkTests {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    /// The link as "file <path> <line>", "folder <path>" or "system <url>", paths from the folder.
     private func route(_ link: String) -> String {
         let url = URL(string: link) ?? URL(fileURLWithPath: link)
         switch ChatLink(url, folder: folder) {
@@ -58,7 +55,6 @@ final class ChatLinkTests {
         #expect(route("site/index.html#L12") == "file site/index.html 12")
         #expect(route("site/index.html#L5-L9") == "file site/index.html 5")
         #expect(route(folder.appendingPathComponent("main.swift").absoluteString + "#L3") == "file main.swift 3")
-        // An anchor that names no line opens the page as it is.
         #expect(route("site/index.html#intro") == "file site/index.html")
     }
 
@@ -90,9 +86,6 @@ final class ChatLinkTests {
         workspace.closeAll()
     }
 
-    /// A chat tab's links (`ChatLinks`) open from the chat shown at the click: the one action
-    /// made for the first chat opens from the chat switched to since, at its folder then, and a
-    /// second window's opens in that window.
     @Test func aChatTabsLinksOpenFromTheChatShownAtTheClick() throws {
         for side in ["a", "b", "c"] {
             try FileManager.default.createDirectory(at: folder.appendingPathComponent(side), withIntermediateDirectories: true)
@@ -106,15 +99,12 @@ final class ChatLinkTests {
         let open = links.action(workspace, chat: a)
         open(notes)
         #expect(workspace.activeTab.file?.path == realPath(root + "/a/notes.txt"))
-        // Switched to B: the action made with A shown opens from B.
         _ = links.action(workspace, chat: b)
         open(notes)
         #expect(workspace.activeTab.file?.path == realPath(root + "/b/notes.txt"))
-        // B's folder read at the click, not when it showed.
         b.folder = folder.appendingPathComponent("c")
         open(notes)
         #expect(workspace.activeTab.file?.path == realPath(root + "/c/notes.txt"))
-        // A second window's chat tab opens in its own window.
         let other = Workspace(folder: folder, restore: false)
         let otherLinks = ChatLinks()
         otherLinks.action(other, chat: a)(notes)

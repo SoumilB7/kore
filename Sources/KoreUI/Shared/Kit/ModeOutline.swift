@@ -2,9 +2,6 @@ import src
 import SwiftUI
 
 extension View {
-    /// The composer's box: surface fill and an outline that carries the mode (its `Rung`:
-    /// colour, strength, width), dimmer when unfocused. `highlighted` is the accent outline
-    /// while something is dragged over it.
     func modeOutline(_ rung: Rung?, focused: Bool, highlighted: Bool = false) -> some View {
         let color: Color =
             if highlighted { Theme.accent }

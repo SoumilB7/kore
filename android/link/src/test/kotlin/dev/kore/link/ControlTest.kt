@@ -4,7 +4,6 @@ import dev.kore.link.node.Control
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Control's builders give link 1.11's command bodies. */
 class ControlTest {
     @Test fun basics() {
         assertEquals("""{"type":"chat.send","chatId":"c","text":"hi","blobs":["b1"]}""", Control.send("c", "hi", listOf("b1")).toString())
@@ -19,7 +18,6 @@ class ControlTest {
         assertEquals("""{"t":"cmd","id":"1","cmd":{"type":"chat.stop","chatId":"c"}}""", Control.envelope("1", Control.stop("c")).toString())
     }
 
-    /** S6: a box chat's reminder at an instant (its zone for the label), or cleared. */
     @Test fun aReminderIsSetAtAnInstantOrCleared() {
         assertEquals("""{"type":"chat.reminder","chatId":"c","reminder":{"at":4000000000000,"zone":"Asia/Kolkata"}}""",
             Control.reminder("c", 4_000_000_000_000L, zone = "Asia/Kolkata").toString())
@@ -28,7 +26,6 @@ class ControlTest {
         assertEquals("""{"type":"window.reopen"}""", Control.windowReopen().toString())
     }
 
-    /** S6c2: a box chat seen up to an attention id; a board closed, its chats back to tabs. */
     @Test fun aChatIsAckedAndABoardCloses() {
         assertEquals("""{"type":"attn.ack","chatId":"c","seen":12}""", Control.attnAck("c", 12).toString())
         assertEquals("""{"type":"board.close","windowId":"w","boardTabId":"b"}""", Control.boardClose("w", "b").toString())

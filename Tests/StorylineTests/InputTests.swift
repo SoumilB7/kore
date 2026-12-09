@@ -58,9 +58,7 @@ struct LocatorTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
         window.animationBehavior = .none
-        // Ordered in, off every screen: controls track the mouse only in a window that's shown.
         window.orderFront(nil)
         return window
     }()
@@ -148,13 +146,11 @@ struct KeyOrderTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
         window.animationBehavior = .none
         window.orderFront(nil)
         return window
     }()
 
-    /// A view with a key equivalent of its own, as SwiftUI's `.keyboardShortcut` is.
     private final class Shortcut: NSView {
         var hits = 0
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -191,7 +187,6 @@ struct KeyOrderTests {
         #expect(view == 1)
     }
 
-    /// A view that answers a menu item's action, around one that takes the caret and no actions.
     private final class Answers: NSView {
         var hits = 0
         @objc func storyMenuAction(_ sender: Any?) { hits += 1 }
@@ -201,8 +196,6 @@ struct KeyOrderTests {
         override var acceptsFirstResponder: Bool { true }
     }
 
-    /// As ⌘Z with the caret in a text field: Undo is answered further up than the first
-    /// responder. Sent to the first responder itself, the action raised.
     @Test func aMenuItemsActionGoesUpTheChainFromTheFirstResponder() async throws {
         let outer = Answers(frame: CGRect(x: 10, y: 10, width: 100, height: 60))
         let caret = Caret(frame: CGRect(x: 10, y: 10, width: 40, height: 20))
@@ -232,7 +225,6 @@ struct DryRealInputTests {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10000, y: -10000, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        // No ordering animation: its stop of the main run loop can end the test runner's (HitTargetTests).
         window.animationBehavior = .none
         window.orderFront(nil)
         return window
@@ -245,7 +237,6 @@ struct DryRealInputTests {
     @Test func theBannerCountsDownOverTheWindowAndNothingIsPosted() async throws {
         let real = RealInput(keys: false, dry: true, countdown: 1)
         let move = Task { try await real.move(to: CGPoint(x: 150, y: 100), in: window) }
-        // The countdown leaves the main actor free: this runs during it.
         try await Task.sleep(for: .milliseconds(200))
         let banner = try #require(real.banner)
         #expect(label(banner) == "Real input in 1…")
@@ -261,7 +252,6 @@ struct DryRealInputTests {
         #expect(real.posted.map(\.type) == [.mouseMoved])
         #expect(real.posted.first?.location == CGPoint(x: screen.x, y: primary - screen.y))
 
-        // The countdown is once a storyline.
         try await real.click(at: CGPoint(x: 10, y: 10), in: window, count: 2)
         #expect(real.posted.map(\.type) == [.mouseMoved, .mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDown, .leftMouseUp])
         #expect(real.posted.last?.getIntegerValueField(.mouseEventClickState) == 2)

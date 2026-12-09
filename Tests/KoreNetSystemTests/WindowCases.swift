@@ -8,8 +8,6 @@ import src
 
 @testable import KoreUI
 
-/// The Mac's folder windows in this process, opened and closed as Kore's are: a workspace, then
-/// the NSWindow it shows in (kept once closed, as SwiftUI keeps it).
 @MainActor
 final class MacDesk {
     let root: URL
@@ -35,10 +33,8 @@ final class MacDesk {
         return workspace
     }
 
-    /// Closed with its close button (its workspace hears it on the main queue, which the world drains).
     func closeWindow(_ name: String) { open.removeValue(forKey: name)?.window?.close() }
 
-    /// Its folder renamed in Finder: the window follows it.
     func rename(_ name: String, to new: String) {
         guard let workspace = open.removeValue(forKey: name) else { return }
         let moved = root.appendingPathComponent(new)
@@ -55,12 +51,6 @@ final class MacDesk {
 }
 
 extension KoreNetSystemTests {
-    /// The owner's 0.3.11 phone bugs: two pills for one window, a close from the phone that did
-    /// nothing it said, and a window list that went stale. The phone on KoreNet follows the Mac's
-    /// windows as they open, close, open again, are renamed and have their tabs moved, each once
-    /// and in the order they opened; its close of a window with a working chat is answered with
-    /// the Mac's words and the window stays, and with force it closes; a window closed while the
-    /// phone is away is gone from it once it's back.
     @Test func thePhoneFollowsTheMacsWindowsAndClosesOne() async throws {
         try await play("phone follows the Mac's windows, closes one · W1 W2 W3", windows: true) { w in
             let desk = MacDesk(w.root)
@@ -72,10 +62,8 @@ extension KoreNetSystemTests {
             @MainActor func names() -> [String] { pixel.macWindows.map(\.name) }
             @MainActor func once() -> Bool { Set(pixel.macWindows.map(\.id)).count == pixel.macWindows.count }
 
-            // W3: live, in the order they opened.
             await w.step("OnFinance's window opens", .event("window"), until: { names() == ["OnFinance"] }) { desk.openWindow("OnFinance") }
             await w.step("kore's window opens", .event("window"), until: { names() == ["OnFinance", "kore"] }) { desk.openWindow("kore") }
-            // W1: closed, then opened again: one pill, the same id.
             let id = desk.id("OnFinance")
             await w.step("OnFinance's window closes", .event("window closed"), until: { names() == ["kore"] }) { desk.closeWindow("OnFinance") }
             await w.step("OnFinance opens again", .event("window"), until: { names() == ["kore", "OnFinance"] }) { desk.openWindow("OnFinance") }
@@ -96,7 +84,6 @@ extension KoreNetSystemTests {
                 if let tab = window.tabs.first(where: { $0.file?.url.lastPathComponent == "plan.md" }) { window.moveTab(tab, to: 0) }
             }
 
-            // W2: the phone's close. A chat working there: the Mac's words, and the window stays.
             let chat = Chat(provider: try #require(Registry.provider("claude")), folder: window.folder)
             let tab = ChatTab()
             tab.chat = chat
@@ -114,13 +101,11 @@ extension KoreNetSystemTests {
                 asked = pixel.command(#"{"type":"window.close","windowId":"\#(onFinance)","force":true}"#)
             }
             #expect(window.isClosed)
-            // Gone already: said so, not done again.
             await w.step("the phone closes it again", .event("phone close"), until: { pixel.answer(asked) != nil }) {
                 asked = pixel.command(#"{"type":"window.close","windowId":"\#(onFinance)"}"#)
             }
             #expect(pixel.answer(asked)?.code == "gone.window", "\(String(describing: pixel.answer(asked)))")
 
-            // W3: a window closed while the phone is away isn't there once it's back.
             await w.step("the phone app quits", .event("phone quit")) { pixel.quit() }
             await w.step("kore-app's window closes", .event("window closed")) { desk.closeWindow("kore-app") }
             #expect(names() == ["kore-app"], "the phone kept its list while away")

@@ -6,8 +6,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A box window's explorer and file tabs on a fake box: folders listed when opened, listed again
-/// on refresh, files read read-only over the link.
 @MainActor
 struct BoxExplorerTests {
     final class FakeBox: BoxFileSource {
@@ -36,12 +34,10 @@ struct BoxExplorerTests {
 
         func makeFolder(_ path: String) async -> Result<String, HostRefusal> { .success(path) }
 
-        // 1.15: a file's bytes (`raw`, else its text), in pieces of `piece`, with its read's stamp.
         var raw: [String: Data] = [:]
         var piece = LinkFiles.pieceMax
         var bytesAsked: [String] = []
         var saysBytes = true
-        /// Pieces wait for this (a copy on its way).
         var gate: Task<Void, Never>?
 
         func bytes(_ path: String, offset: Int64, base: FileStamp?) async -> Result<BoxBytes, HostRefusal> {
@@ -56,13 +52,11 @@ struct BoxExplorerTests {
             return .success(BoxBytes(data: data.subdata(in: start..<min(data.count, start + piece)), size: Int64(data.count), stamp: file.stamp))
         }
 
-        // 1.8: an in-memory box folder.
         var trashed: [String] = []
         var watched: [String: Set<String>] = [:]
         var changedHandlers: [String: (@MainActor (BoxChange) -> Void)] = [:]
         var watching = true
         var refuseEdits: String?
-        /// Edits take this long to answer, as over a link.
         var lag: Duration = .zero
         var listLag: Duration = .zero
 
@@ -124,7 +118,6 @@ struct BoxExplorerTests {
             return watching
         }
 
-        /// The box says these folders changed.
         func say(_ folders: Set<String>, names: [String: [String]] = [:]) {
             for handler in changedHandlers.values { handler(BoxChange(folders: folders, names: names)) }
         }
@@ -151,7 +144,6 @@ struct BoxExplorerTests {
         store.expand("/w/src")
         try await until { store.rows.count == 5 && store.rows[1].kind == .node }
         #expect(store.rows[1] == .init(id: "/w/src/a.swift", name: "a.swift", depth: 1, isFolder: false, isOpen: false))
-        // A link the box won't follow: one dim line under it, asked again when opened again.
         store.expand("/w/out")
         try await until { store.rows.contains { $0.kind == .note("A link out of the folder, not followed.") } }
         store.collapse("/w/out")
@@ -199,7 +191,6 @@ struct BoxExplorerTests {
         await store.refresh()
         #expect(Set(box.listed) == ["/w", "/w/src"])
         #expect(store.rows.map(\.name).contains("b.swift"))
-        // The agent removed the folder: its rows go, and it isn't asked for.
         box.folders["/w"]?.removeAll { $0.name == "src" }
         box.folders["/w/src"] = nil
         box.listed = []
@@ -227,12 +218,10 @@ struct BoxExplorerTests {
         let text = FileDocument(box: "/w/README.md", source: box, standIn: URL(fileURLWithPath: "/fakebox/w/README.md"))
         text.loadIfNeeded()
         try await until { text.loaded }
-        // A box that can't say when it was read: read-only.
         #expect(text.readOnly)
         #expect(text.storage.string == "hi\nyo")
         #expect(text.file.lineEnding == .crlf)
         #expect(text.boxCut == nil)
-        // Read again after a turn: the same text changes nothing.
         let revision = text.revision
         text.reloadFromBox()
         try await until { box.reads == 2 }
@@ -260,8 +249,6 @@ struct BoxExplorerTests {
     }
 
     func until(_ check: () -> Bool) async throws {
-        // Ends only a wait that never would: as soon as it holds, it goes on (3 s ran out
-        // while a parallel gate kept the main actor busy).
         let end = ContinuousClock.now + .seconds(30)
         while !check() {
             guard ContinuousClock.now < end else { throw CancellationError() }

@@ -2,9 +2,6 @@ import AppKit
 import KoreUI
 import src
 
-/// A code block's Copy, at the natural size and pinched in to 1.5× and 3×: hovered, it's in view
-/// and clear of the message rail even when the block runs past the page's right edge (pinched in,
-/// a column-wide block does), and at the natural size a click where it's drawn copies the code.
 final class PinchZoomCodeCopy: ChatStoryline {
     static let code = "swift build --configuration release"
     static let reply = """
@@ -29,8 +26,6 @@ final class PinchZoomCodeCopy: ChatStoryline {
     }
 }
 
-/// The page pinched to `zoom` on the first code block's left, the block hovered, its Copy in view
-/// and clear of the rail; at 1× a click on it copies the block's code.
 private struct CopyCodeWithPointer: Step {
     let zoom: CGFloat
     var label: String { "The code block's Copy in view at \(zoom)×" }
@@ -48,7 +43,6 @@ private struct CopyCodeWithPointer: Step {
         let inView = { @MainActor (point: CGPoint) -> Bool in
             clip.convert(clip.bounds, to: nil).insetBy(dx: 10, dy: 10).contains(point)
         }
-        // The pointer away first: no hover left from the step before.
         let visible = clip.convert(clip.bounds, to: nil)
         await story.input.movedFree(to: CGPoint(x: visible.minX + 4, y: visible.maxY - 4), in: window)
         try await story.idle()
@@ -61,12 +55,10 @@ private struct CopyCodeWithPointer: Step {
             frame = try await story.wait("the code block's frame") { block() }
         }
         guard abs(scroll.magnification - zoom) < 0.01 else { throw StoryFailure.other("the pinch left \(scroll.magnification)×") }
-        // Over the code itself, where a person would put the pointer.
         let shown = frame.intersection(clip.convert(clip.bounds, to: nil).insetBy(dx: 20, dy: 20))
         let over = CGPoint(x: shown.isNull ? frame.minX : shown.minX + min(40, shown.width / 2), y: frame.maxY - min(14, frame.height / 2))
         guard inView(over) else { throw StoryFailure.expectation("the code block at \(over) out of view at \(zoom)×") }
         await story.input.movedFree(to: over, in: window)
-        // The pointer there (its stand-in: a storyline window's hover isn't the window server's).
         try await Press(.id(StoryID.Transcript.code(CodeBlockCopyBelow.path(id)).part(.hover))).run(story)
         try await story.idle()
         let button: CGRect
@@ -79,13 +71,10 @@ private struct CopyCodeWithPointer: Step {
         guard inView(target), root?.hitTest(target)?.isDescendant(of: scroll) == true else {
             throw StoryFailure.expectation("Copy at \(Int(target.x)),\(Int(target.y)) out of view or covered at \(zoom)× (by \(root?.hitTest(target).map { String(describing: type(of: $0)) } ?? "nothing"))")
         }
-        // Clear of the message rail over the view's right edge.
-        let railLeft = clip.convert(clip.bounds, to: nil).maxX - (26 + 12) // the rail's width and inset (Size.railWidth, railInset)
+        let railLeft = clip.convert(clip.bounds, to: nil).maxX - (26 + 12)
         guard button.maxX <= railLeft + 0.5 else {
             throw StoryFailure.expectation("Copy at \(Int(button.minX))–\(Int(button.maxX)) under the message rail (from \(Int(railLeft))) at \(zoom)×")
         }
-        // A click where it's drawn: at the natural size (pinched in, a storyline window's press on
-        // this row isn't routed as a person's is; the zoom's own storylines cover zoomed clicks).
         guard zoom == 1 else { return }
         if !window.isKeyWindow { window.makeKey() }
         StoryTranscript.clearCopied()

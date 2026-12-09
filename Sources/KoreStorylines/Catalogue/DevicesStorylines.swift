@@ -5,16 +5,6 @@ import KoreTrust
 import KoreUI
 import Tailnet
 
-// KoreNet's devices on the Mac (phase 18 step 7, korenet-first-connect.html): the network icon,
-// the Devices popup, the Add device window, the Allow card, taking a device offline, and an SSH
-// box joining KoreNet. KoreNet's sides are scripted (`ScriptedNet`, `ScriptedPhones`,
-// `ScriptedJoin`): no tailnet, no socket, no LocalAPI, and Tailscale's app never opens.
-
-/// Off by default; the popup's switch turns KoreNet on, "+" opens the Add device window with its
-/// countdown, a phone knocking brings up the Allow card (Deny the default, Allow armed after a
-/// second), Allow adds the phone's row and the window says it joined, never still searching (Done
-/// closes it); opened again, Deny adds nothing; a phone that gives up leaves the card saying so;
-/// × ends the window; the switch turns it all off again.
 final class DevicesAddPhone: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -27,10 +17,8 @@ final class DevicesAddPhone: ChatStoryline {
             Press(icon),
             WaitForElement(.id(StoryID.Net.panel)),
             Expect("the popup says KoreNet is off") { _ in Devices.shared.picture().net == .off },
-            // Option B: the switch is the foot's "Kore's tailnet" setting, never the header's.
             ExpectElement(.id(StoryID.Net.tailnet)),
             Expect("Kore's tailnet: off") { _ in DevicesWords.tailnetSetting(Devices.shared.picture()) == OwnCue("off", nil) },
-            // The + is there with KoreNet off; Add a phone turns KoreNet on, then opens the window.
             Press(.id(StoryID.Net.add)),
             WaitForElement(.id(StoryID.Options.panel)),
             Expect("the +'s two rows, both open with KoreNet off") { _ in
@@ -45,13 +33,10 @@ final class DevicesAddPhone: ChatStoryline {
             },
             ExpectElement(.id(StoryID.Net.phoneApp)),
             ExpectElement(.id(StoryID.Net.searching)),
-            // Done closes it here (`DevicesPhoneJoinedClosesItself`: by itself).
             Do("the joined line stays until Done") { _ in DevicesStory.phones?.joinedFor = 120 },
             Snapshot("devices-adding"),
-            // Get the phone app: the release page, in the browser (recorded here).
             Press(.id(StoryID.Net.phoneApp)),
             Expect("the release page asked for") { _ in DevicesStory.opened.last == Devices.phoneAppURL },
-            // A phone knocks: its card, Deny the default, Allow not armed for a second.
             Do("Pixel 9 chooses Join KoreNet") { _ in DevicesStory.phones?.knock(name: "Pixel 9") },
             WaitForElement(.id(StoryID.Net.card)),
             Expect("Allow waits a second") { _ in DeviceCardPanel.isOpen && !DeviceCardPanel.armed },
@@ -65,7 +50,6 @@ final class DevicesAddPhone: ChatStoryline {
             Expect("Pixel 9 connected in Devices") { _ in
                 Devices.shared.picture().devices.contains { $0.name == "Pixel 9" && $0.kind == .phone && $0.status == .connected }
             },
-            // Joined: one line with Done in place of the search, no phone-app link; the icon says so.
             WaitForElement(.id(StoryID.Net.joined)),
             ExpectElement(.id(StoryID.Net.searching), .absent),
             ExpectElement(.id(StoryID.Net.phoneApp), .absent),
@@ -75,18 +59,15 @@ final class DevicesAddPhone: ChatStoryline {
             Expect("Done ended the window") { _ in !Devices.shared.picture().addOpen(at: Date()) },
             ExpectElement(.id(StoryID.Net.joined), .absent),
             ExpectElement(.id(StoryID.Net.countdown), .absent),
-            // Opened again: searching, for the next ones.
             DevicesPlus("Add a phone"),
             WaitForElement(.id(StoryID.Net.searching)),
             Expect("searching again, nothing joined") { _ in Devices.shared.picture().addOpen(at: Date()) && Devices.shared.picture().joined == nil },
-            // Deny: nothing more.
             Do("Pixel 8 chooses Join KoreNet") { _ in DevicesStory.phones?.knock(name: "Pixel 8") },
             WaitForElement(.id(StoryID.Net.card)),
             Press(.id(StoryID.Net.deny)),
             Expect("denied, nothing added") { _ in
                 !DeviceCardPanel.isOpen && DevicesStory.phones?.log.contains("deny Pixel 8") == true && DevicesStory.phones?.phones.count == 1
             },
-            // A phone that gives up: the card stays, says so, and closes on Close.
             Do("Pixel 7 knocks, then gives up") { _ in
                 DevicesStory.phones?.knock(name: "Pixel 7")
                 DevicesStory.phones?.giveUp()
@@ -95,13 +76,11 @@ final class DevicesAddPhone: ChatStoryline {
             Expect("stopped waiting") { _ in DeviceCardPanel.stopped },
             Press(.id(StoryID.Net.cardClose)),
             Expect("the card closed") { _ in !DeviceCardPanel.isOpen },
-            // × ends the window.
             Press(.id(StoryID.Net.closeAdd)),
             Expect("the window over, the icon quiet") { _ in
                 !Devices.shared.picture().addOpen(at: Date()) && Devices.shared.look() == NetIconLook(dimmed: false, dot: nil, line: "\(DevicesStory.mac) and Pixel 9 connected · using Tailscale")
             },
             ExpectElement(.id(StoryID.Net.countdown), .absent),
-            // Off again: the icon shows Off, the switch held nothing.
             Press(.id(StoryID.Net.toggle)),
             Self.icon("KoreNet is off", dimmed: true),
             Press(icon),
@@ -124,8 +103,6 @@ final class DevicesAddPhone: ChatStoryline {
     }
 }
 
-/// ⋯ Take offline and Bring online, for a phone (through ⋯'s menu) and a box: the row says
-/// "taken offline", the box isn't dialled while it is, and both come back.
 final class DevicesTakeOffline: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -136,27 +113,22 @@ final class DevicesTakeOffline: ChatStoryline {
             Press(.id(StoryID.Net.icon)),
             WaitForElement(.id(StoryID.Net.panel)),
             WaitForElement(phone),
-            // Option B: two-line rows, the green dot on the box only, the settings at the foot.
             ExpectElement(.id(StoryID.Net.tailnet)),
             ExpectElement(.id(StoryID.Net.keepBoxes)),
             WaitIdle(), Snapshot("devices-pane"),
-            // The phone, through ⋯'s menu.
             Press(Self.more("Pixel 9")),
             WaitForElement(.id(StoryID.Options.panel)),
-            // Rename, Take offline, —, Remove.
             Press(.id(StoryID.Options.item(1))),
             Expect("Pixel 9 taken offline") { _ in Self.detail("Pixel 9") == "taken offline" && DevicesStory.phones?.log.last == "offline" },
             Snapshot("devices-taken-offline"),
             Press(Self.part("Pixel 9", .reload)),
             Expect("Pixel 9 back") { _ in Self.detail("Pixel 9") == nil && DevicesStory.phones?.log.last == "online" },
-            // The same through its ⋯: Take offline, then Bring online; and a linked phone's logs.
             Press(Self.more("Pixel 9")), DriveMenuPick("Take offline"),
             Expect("⋯ Take offline: Pixel 9 offline") { _ in Self.detail("Pixel 9") == "taken offline" && DevicesStory.phones?.log.last == "offline" },
             Press(Self.more("Pixel 9")), DriveMenuPick("Bring online"),
             Expect("⋯ Bring online: Pixel 9 back") { _ in Self.detail("Pixel 9") == nil && DevicesStory.phones?.log.last == "online" },
             Press(Self.more("Pixel 9")), DriveMenuPick("Get logs"),
             Expect("⋯ Get logs: its log asked for", found: { _ in DevicesStory.phones?.log.last }) { _ in DevicesStory.phones?.log.last == "logs" },
-            // The box: kept offline by every key it goes by, and its link not dialled.
             Press(Self.part("mybox", .stop)),
             Expect("mybox taken offline") { _ in NetPauses.shared.contains("mybox") && Self.detail("mybox") == "taken offline" },
             Expect("never dialled while it is") { _ in HostConnection.isPaused("mybox") },
@@ -166,7 +138,6 @@ final class DevicesTakeOffline: ChatStoryline {
         ]
     }
 
-    /// A device row's ⋯, by its name.
     static func more(_ name: String) -> Locator {
         Locator("\(name)'s ⋯") { _ in
             guard let row = Devices.shared.picture().devices.first(where: { $0.name == name }) else { return .failure(LocatorMiss("no \(name)", pending: true)) }
@@ -186,9 +157,6 @@ final class DevicesTakeOffline: ChatStoryline {
     }
 }
 
-/// An SSH box joins KoreNet from its ⋯ in Devices (frame D2): the sheet's rows tick in order and
-/// it closes itself; then a box whose Tailscale is down: Copy sudo line, or Kore's tailnet and a
-/// sign-in, then done; and a box that can't reach Tailscale stays on SSH.
 final class DevicesJoinKoreNet: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -203,7 +171,6 @@ final class DevicesJoinKoreNet: ChatStoryline {
             },
             Press(DevicesTakeOffline.part("mybox", .use)),
             WaitForElement(sheet),
-            // The sheet is a popup over the window: the pane stays beside it.
             ExpectElement(.id(StoryID.Net.panel)),
             Self.rows(["✓ kore-host 0.31 · over SSH", "… Tailscale on mybox…"]),
             Do("mybox says its Tailscale runs") { _ in Self.advance() },
@@ -212,7 +179,6 @@ final class DevicesJoinKoreNet: ChatStoryline {
             Do("on the tailnet, allowed by SSH") { _ in Self.advance() },
             Expect("done: SSH still works too") { _ in Devices.shared.joining?.ending == .done },
             ExpectElement(sheet, .absent, timeout: .seconds(4)),
-            // No sudo: Kore's tailnet and a sign-in on this Mac instead.
             Do("join again; mybox's Tailscale is down") { story in
                 DevicesStory.join.path = .noSudo
                 Devices.shared.openJoin("mybox", in: story.window)
@@ -228,7 +194,6 @@ final class DevicesJoinKoreNet: ChatStoryline {
             Expect("signed in: reaching the tailnet") { _ in DevicesStory.join.log.suffix(2) == ["kore tailnet", "sign in"] },
             Do("on the tailnet, allowed by SSH") { _ in Self.advance() },
             ExpectElement(sheet, .absent, timeout: .seconds(4)),
-            // Can't reach Tailscale: it stays on SSH, and says so.
             Do("join again; the box's egress is locked down") { story in
                 DevicesStory.join.path = .unreachable
                 Devices.shared.openJoin("mybox", in: story.window)
@@ -263,9 +228,6 @@ final class DevicesJoinKoreNet: ChatStoryline {
     }
 }
 
-/// The Welcome's title row has the network icon where the box button was (the switcher's chips go
-/// between this Mac and a box): pressed, the Devices popup opens in the Welcome, under the icon;
-/// pressed again, it closes.
 final class DevicesFromWelcome: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -298,11 +260,6 @@ final class DevicesFromWelcome: ChatStoryline {
     }
 }
 
-/// "Add a box" in Devices on a This Mac window, KoreNet off (an SSH box needs none of it): one
-/// click opens its choices (Use SSH… and, the release carrying kore-host.sh, New box…; no tailnet
-/// boxes), Use SSH… the alias field with the SSH config's hosts, Return lists the box (its row
-/// appears) and shows its line; Set up runs its steps there (the first build's quiet "about 3
-/// min" held still) until it's Ready and connected.
 final class DevicesAddBox: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -322,7 +279,6 @@ final class DevicesAddBox: ChatStoryline {
                 DevicesStory.releaseAsks == 1 && !StoryRegistry.ids.contains { $0.contains("net.add.peer") }
             },
             Snapshot("devices-add-box-2-choices"),
-            // One add at a time: the lit + closes the choices, and opens its rows again after.
             Press(.id(StoryID.Net.add)),
             ExpectElement(.id(StoryID.Net.useSSH), .absent),
             ExpectElement(.id(StoryID.Options.panel), .absent),
@@ -331,7 +287,6 @@ final class DevicesAddBox: ChatStoryline {
             Press(.id(StoryID.Net.useSSH)),
             WaitForElement(.id(StoryID.Net.boxField)),
             ExpectElement(.id(StoryID.Net.boxHost("gpu-box"))),
-            // The field's editor, not the composer's text: the pane shares the chat's window.
             Expect("the field has the keys") { story in (story.window?.firstResponder as? NSTextView)?.isFieldEditor == true },
             TypeText("myb"),
             ExpectElement(.id(StoryID.Net.boxHost("gpu-box")), .absent),
@@ -371,9 +326,6 @@ final class DevicesAddBox: ChatStoryline {
     }
 }
 
-/// "Add a box" with KoreNet on and no kore-host.sh in the release: the tailnet's kore-host box
-/// first, Use SSH…, and no New box… (never a dead install line); picking the box brings up its
-/// claim card, and Allow lists it in Devices.
 final class DevicesAddBoxOnTailnet: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -390,7 +342,6 @@ final class DevicesAddBoxOnTailnet: ChatStoryline {
             Press(.id(StoryID.Net.welcomePeer("box-2"))),
             WaitForElement(.id(StoryID.Net.card)),
             Expect("Allow armed", timeout: .seconds(3)) { _ in DeviceCardPanel.armed },
-            // The claim code `kore-host join` printed on box-2, typed on the card (0.3.12).
             ExpectElement(.id(StoryID.Net.claimCode)),
             Do("type the claim code") { _ in DeviceCardPanel.type(ScriptedClaims.code) },
             Press(.id(StoryID.Net.allow)),
@@ -401,11 +352,6 @@ final class DevicesAddBoxOnTailnet: ChatStoryline {
     }
 }
 
-/// Devices as the window's leading pane, in the explorer's place: the icon opens it beside the
-/// chat and closes the explorer, opening the explorer closes it, and the icon closes it; its sash
-/// widens it, and after a relaunch it's back at that width; a waiting device's row brings up its
-/// Allow card and the pane stays; in a narrow window it floats from the leading edge and Esc
-/// closes it.
 final class DevicesPane: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -417,8 +363,6 @@ final class DevicesPane: ChatStoryline {
             DevicesSetUp(on: true, box: "mybox", pending: "Pixel 9"),
             Do("open the explorer") { story in try Self.workspace(story).explorerOpen = true },
             WaitForElement(explorer),
-            // 1 · The icon opens the pane in the explorer's place. The explorer back closes it; the
-            // icon again, then the icon closes it.
             Press(icon),
             WaitForElement(pane),
             WaitForElement(.id(StoryID.Net.sash)),
@@ -446,7 +390,6 @@ final class DevicesPane: ChatStoryline {
                 let workspace = try Self.workspace(story)
                 return !workspace.devicesOpen && !workspace.explorerOpen
             },
-            // 2 · Its sash dragged 50 pt right widens it to 340; after a relaunch it's open at that width.
             Press(icon),
             WaitForElement(pane),
             Drag(.id(StoryID.Net.sash), by: CGVector(dx: 50, dy: 0)),
@@ -460,7 +403,6 @@ final class DevicesPane: ChatStoryline {
                 let workspace = try Self.workspace(story)
                 return workspace.devicesOpen && abs(workspace.devicesWidth - 340) < 1 && !workspace.explorerOpen
             },
-            // 3 · A waiting device: its card over the window, the pane still there.
             WaitForElement(.id(StoryID.Net.pending(Self.pendingKey))),
             Press(.id(StoryID.Net.pending(Self.pendingKey))),
             WaitForElement(.id(StoryID.Net.card)),
@@ -468,7 +410,6 @@ final class DevicesPane: ChatStoryline {
             Expect("the card asks about Pixel 9") { _ in DeviceCardPanel.isOpen && DevicesStory.phones?.log.last == "ask Pixel 9" },
             Press(.id(StoryID.Net.deny)),
             Expect("the card gone, the pane still open") { story in try !DeviceCardPanel.isOpen && Self.workspace(story).devicesOpen },
-            // 4 · Narrow: it floats from the leading edge, and Esc closes it.
             SizeWindow(width: 600),
             WaitForElement(pane),
             Expect("floating at the leading edge", found: { story in "\(Self.facts(story))" }) { story in
@@ -497,7 +438,6 @@ final class DevicesPane: ChatStoryline {
     }
 }
 
-/// The scripted sides, put in for one storyline and taken out after it, pass or fail.
 @MainActor
 enum DevicesStory {
     static var phones: ScriptedPhones?
@@ -505,14 +445,12 @@ enum DevicesStory {
     static var join = ScriptedJoin()
     static var opened: [URL] = []
     static var mac: String { "MacBook" }
-    /// What Kore had before, put back after.
     static var openURL: (@MainActor (URL) -> Void)?
     static var openApp: (@MainActor () -> Void)?
     static var joinRunner: (@MainActor (String) -> (any BoxNetJoinRunner)?)?
     static var boxes: ScriptedBoxes?
     static var claims: ScriptedClaims?
     static var releaseAsks = 0
-    /// Kore's own claims, put back after.
     static var claimsBefore: (any BoxClaims)?
 }
 
@@ -521,13 +459,9 @@ struct DevicesSetUp: Step {
     var phone: String?
     var box: String?
     var ssh = false
-    /// "Add a box" writes a scripted box list (and its rows are Devices' boxes).
     var scriptedBoxes = false
-    /// What the latest release says of kore-host.sh (nil: not asked here).
     var release: Bool?
-    /// kore-host boxes found on the tailnet.
     var peers: [String] = []
-    /// A phone waiting at the box (its node key `nodekey:<name>`).
     var pending: String?
     var label: String { "KoreNet scripted: " + (on ? "on" : "off") + (phone.map { ", " + $0 } ?? "") + (box.map { ", " + $0 } ?? "") + (scriptedBoxes ? ", box list" : "") }
 
@@ -624,8 +558,6 @@ private final class DevicesReset: StoryFinishing {
     }
 }
 
-/// The Devices header's + and one of its two rows ("Add a box", "Add a phone"): the one add
-/// (devices-plus.html).
 struct DevicesPlus: Step {
     let row: String
     var label: String { "+ ▸ \(row)" }
@@ -641,8 +573,6 @@ struct DevicesPlus: Step {
     }
 }
 
-/// Owner bug 2026-12-05: Allowed, the phone joined, yet the window kept searching for it until ×.
-/// Now the window says "Pixel 9 joined" and closes itself a moment later.
 final class DevicesPhoneJoinedClosesItself: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -672,8 +602,6 @@ final class DevicesPhoneJoinedClosesItself: ChatStoryline {
     static func row(_ name: String) -> Locator { DevicesAddPhone.row(name) }
 }
 
-/// + ▸ Add a phone with KoreNet off and Kore's tailnet not signed in: KoreNet turns on and the
-/// pane says what it needs, as after its switch; the Add device window opens once it runs.
 final class DevicesAddPhoneSignsInFirst: ChatStoryline {
     override class var tags: Set<Tag> { [.chat] }
 

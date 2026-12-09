@@ -9,9 +9,6 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// Deleting archived chats for good (the owner via Kore-main, 2026-12-03): what goes and what
-/// stays (and why), the confirm's words, each CLI's delete and Kore's records after; only the
-/// owner's History does it. The chats' files are the test's own (a temp folder), never a CLI's home.
 extension AgentChannelTests {
     @MainActor
     @Suite("deleting archived chats for good", .serialized)
@@ -24,7 +21,6 @@ extension AgentChannelTests {
         static let old = archived("5e55d0a1-0000-4000-8000-000000000001", .claude, "Old refunds")
         static let plan = archived("019a2b3c-4d5e-7f00-8000-00000000d0a2", .codex, "Old plan")
 
-        /// The rig, each archived chat's files made in it, and the CLIs' deletes recorded.
         final class Deletes {
             var files: [String: [URL]] = [:]
             var calls: [String] = []
@@ -56,7 +52,6 @@ extension AgentChannelTests {
         @Test func archivedChatsGoAndOpenOrUnarchivedOnesStayAndSayWhy() async throws {
             let (rig, deletes, done) = try await rig([Self.old, Self.plan, SendWakeTests.login, SendWakeTests.button])
             defer { done() }
-            // The login chat open in a tab (as an agent's open, or the owner's, makes it).
             let opened = Rig.said(await AgentChannel.current!.boxCall(chat: rig.caller.id.uuidString, "chat.open", ["session": SendWakeTests.login.id, "silent": true]))
             #expect(opened.ok, "\(opened)")
             var login = SendWakeTests.login
@@ -71,7 +66,6 @@ extension AgentChannelTests {
             #expect(question.detail.hasSuffix("Kept: “Fix the login page”: it's open in a tab; “Fix the login button”: it isn't archived."), "\(question.detail)")
             #expect(Workspace.deleteQuestion(.init(going: [Self.old], staying: [], bytes: 3_100_000_000)).title == "Delete “Old refunds” for good?")
 
-            // Each CLI's own delete; the rows go, the files with them.
             for session in plan.going { #expect(await rig.home.deleteForGood(session) == nil) }
             #expect(deletes.calls == ["claude 5e55d0a1", "codex 019a2b3c"])
             #expect(deletes.files.values.joined().allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
@@ -79,7 +73,6 @@ extension AgentChannelTests {
             #expect(rig.home.chats.contains { $0.id == SendWakeTests.login.id } && rig.tabs.contains { $0.listedId == SendWakeTests.login.id })
         }
 
-        /// One its CLI won't delete stays listed, and says so.
         @Test func aRefusedDeleteStaysListed() async throws {
             let (rig, deletes, done) = try await rig([Self.plan])
             defer { done() }
@@ -88,8 +81,6 @@ extension AgentChannelTests {
             #expect(rig.home.chats.contains { $0.id == Self.plan.id } && FileManager.default.fileExists(atPath: deletes.files[Self.plan.id]![0].path))
         }
 
-        /// Never from under a chat: a fork open from it (its CLI hasn't made the fork's own files
-        /// yet), in any window, keeps it.
         @Test func aForkOpenFromItKeepsIt() async throws {
             let (rig, _, done) = try await rig([Self.old])
             defer { done() }
@@ -100,7 +91,6 @@ extension AgentChannelTests {
             #expect(rig.home.deleteHold(Self.old) == nil)
         }
 
-        /// Only the owner deletes: no Arsenal tool or command, no `kore` verb, no link control.
         @Test func noAgentToolVerbOrLinkPathDeletesAChat() {
             #expect(!AgentTools.tools().contains { $0.command.contains("delete") || $0.name.contains("delete") })
             #expect(!AgentCommand.all.contains { $0.name.contains("delete") })

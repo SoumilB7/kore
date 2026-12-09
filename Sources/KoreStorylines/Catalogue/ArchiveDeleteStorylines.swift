@@ -3,15 +3,9 @@ import KoreCore
 import KoreUI
 import src
 
-/// Deleting archived chats for good (the owner via Kore-main, 2026-12-03): two of the CLI's chats,
-/// archived from History. In the archive, a row's Delete asks once, naming the chat and the space
-/// it frees; Delete removes its files at once. Delete all takes the rest the same way. Each chat's
-/// files are the run's own (the scripted CLI lists them), never the owner's.
 final class ArchiveDeleteForGood: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
 
-    /// The run's files for the chats, as each CLI keeps them: Claude's transcript and its folder,
-    /// Codex's rollout.
     @MainActor private final class Files {
         var byId: [String: [URL]] = [:]
         var deleted: [String] = []
@@ -42,7 +36,6 @@ final class ArchiveDeleteForGood: ChatStoryline {
                     try Data(repeating: 0x61, count: 300_000).write(to: transcript)
                     var made = [transcript]
                     if !codex {
-                        // Claude's folder for the session, beside its transcript.
                         let folder = root.appendingPathComponent(id, isDirectory: true)
                         try FileManager.default.createDirectory(at: folder.appendingPathComponent("subagents"), withIntermediateDirectories: true)
                         try Data(repeating: 0x62, count: 50_000).write(to: folder.appendingPathComponent("subagents/agent-1.jsonl"))
@@ -51,7 +44,6 @@ final class ArchiveDeleteForGood: ChatStoryline {
                     files.byId[id] = made
                     ScriptedWorld.shared.list(id, provider: provider, folder: story.folder, title: title, file: transcript)
                 }
-                // A neighbour that isn't theirs: never touched.
                 try Data("keep".utf8).write(to: root.appendingPathComponent("\(old)-other.jsonl"))
                 StorylineSeams.setArchived = { _, id, on in ScriptedWorld.shared.setArchived(id, on) }
                 StorylineSeams.sessionFiles = { _, id in (files.byId[id] ?? []).filter { FileManager.default.fileExists(atPath: $0.path) } }
@@ -61,7 +53,6 @@ final class ArchiveDeleteForGood: ChatStoryline {
                     ScriptedWorld.shared.unlist(id)
                     return nil
                 }
-                // Read again: nothing of the CLI's changed that would set one off.
                 story.app.workspace?.storyStartRefresh()
                 story.atFinish {
                     StorylineSeams.setArchived = nil
@@ -71,7 +62,6 @@ final class ArchiveDeleteForGood: ChatStoryline {
             },
             Press(.id(StoryID.Titlebar.history)),
         ] + archive(oldRow) + archive(loginRow) + [
-            // The archive: a row's Delete asks once, by name and space.
             Press(.id(StoryID.History.archived)),
             WaitForElement(.id(oldRow)),
             Press(.id(oldRow.part(.hover))),
@@ -86,7 +76,6 @@ final class ArchiveDeleteForGood: ChatStoryline {
                     && FileManager.default.fileExists(atPath: root.appendingPathComponent("\(old)-other.jsonl").path)
                     && story.app.workspace?.storyArchivedHistory == [login]
             },
-            // Delete all: the rest, the same way.
             Press(.id(StoryID.Titlebar.history)),
             WaitForElement(.id(StoryID.History.deleteAll)),
             Press(.id(StoryID.History.deleteAll)),

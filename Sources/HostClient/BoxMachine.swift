@@ -1,7 +1,6 @@
 import Foundation
 import LinkProtocol
 
-/// A box's machine as last found, kept per box (`hosts/<box>/machine.json`).
 extension BoxMachine {
     static func file(_ alias: String, root: URL) -> URL { HostCache(alias: alias, root: root).folder.appendingPathComponent("machine.json") }
 

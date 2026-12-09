@@ -1,19 +1,12 @@
 import AppKit
 
-/// Where a match is after a scroll to it was asked for.
 enum FindPlacement {
-    /// On screen: nothing more to do.
     case shown
-    /// Asked to scroll (or a text opened): looked at again a pass later.
     case moved
-    /// Its row isn't built and can't be: nothing to do.
     case missing
 }
 
 extension TranscriptStore {
-    /// Scrolls the current match onto the screen, as little as it can: in an opened text view (a
-    /// long message, a tool's box) inside it first; a long message stopped before the match
-    /// opens; a row not built yet is scrolled to, and looked at again once it is.
     func placeFindMatch(_ hit: FindHit) -> FindPlacement {
         guard let item = findRow(hit.entry) else { return .missing }
         if let opened = OpenedTexts.view(hit.entry, hit.path) {

@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// The update cue (auto-update.html, C): at the end of the new-tab picker, only while this Kore
-/// isn't the latest. The version, a hammer on hover for what a click does; the build's minutes
-/// while it runs; a red point when it failed, its reason on hover, and a click tries again.
 struct UpdateCue: View {
     @StateObject private var hovered = Local(false)
 

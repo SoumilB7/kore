@@ -3,15 +3,8 @@ import KoreCore
 import src
 import SwiftUI
 
-/// KORE_GALLERY=timeline: the transcript timeline over a sample conversation, with every item
-/// kind (folded and open turns, tools with IN / OUT, edits with diffs, agents running and done,
-/// an interrupted turn), so its look can be snapshotted without a live CLI.
-/// KORE_GALLERY=changes: the changes modal over the same sample's changed files.
-/// KORE_GALLERY=agent-map-many: the map at scale; KORE_AGENTS=<n> gives it exactly n generated
-/// agents instead of the sample's twelve, and KORE_GALLERY_SIZE=<w>,<h> sizes its window.
 @MainActor
 enum DevTimelineGallery {
-    /// True when it showed (the other gallery then stays closed).
     static func showIfRequested() -> Bool {
         let mode = ProcessInfo.processInfo.environment["KORE_GALLERY"]
         guard ["timeline", "changes", "timeline-agents", "agent-map", "agent-map-many", "agent-tab"].contains(mode) else { return false }
@@ -91,7 +84,6 @@ enum DevTimelineGallery {
         let root = URL(fileURLWithPath: "/Users/dev/kore")
         let start = Date().addingTimeInterval(-600)
         store.batch {
-            // A replayed turn: starts folded.
             store.user("What does the composer do on Return?", attachments: [])
             store.turnStarted("t1", at: start)
             store.text("b1", .thinking, "Return sends unless the slash menu is open.")
@@ -100,7 +92,6 @@ enum DevTimelineGallery {
             store.text("b2", .answer, "Return sends the draft. While the **slash menu** is open it accepts the highlighted command instead.")
             store.turnFinished("t1", .completed, duration: 14)
         }
-        // A live-looking turn, finished and opened.
         store.user("Make the transcript a timeline like the extension.", attachments: [])
         store.turnStarted("t2", at: start.addingTimeInterval(60))
         store.text("b3", .thinking, "The timeline needs a dot per item and a line that joins runs.")
@@ -133,7 +124,6 @@ enum DevTimelineGallery {
         store.toggle(turn: "t2")
         store.toggle(agent: "a1")
 
-        // An interrupted turn with a Codex multi-file edit and a running agent.
         store.user("Add a README and fix notes.txt", attachments: [])
         store.turnStarted("t3")
         store.text("b5", .answer, "Adding the README first.")
@@ -146,11 +136,6 @@ enum DevTimelineGallery {
         return store
     }
 
-    // MARK: Agents
-
-    /// KORE_GALLERY=timeline-agents: one turn where the main agent spawns three sub-agents in
-    /// parallel (finished, running, failed), one of which spawns its own; a Codex child; main
-    /// commands between them; and an approval card asked for by a sub-agent.
     private static func showAgents() {
         let store = agentsSample()
         let window = NSWindow(
@@ -186,8 +171,6 @@ enum DevTimelineGallery {
         +    private var lanes: [String: [Entry]] = [:]
         """
 
-    /// KORE_GALLERY=agent-map / agent-tab: the agents sample in the map, or one agent's tab.
-    /// agent-map-many: a dozen agents, three of them nested, for the map at scale.
     private static func showMap(tab: Bool, many: Bool = false) {
         let chat = Chat(provider: Registry.all[0], folder: folder)
         chat.status.apply(.userMessage(text: "Audit the transcript", attachments: []))
@@ -224,7 +207,6 @@ enum DevTimelineGallery {
         DevSnapshot.captureIfRequested()
     }
 
-    /// Seven more agents after `fill`'s five: finished, running, stopped and nested ones.
     private static func fillMany(_ store: TranscriptStore) {
         let now = Date()
         let more: [(id: String, name: String, parent: String?, start: Double, end: Double?, status: TranscriptStore.AgentInfo.Status)] = [
@@ -244,8 +226,6 @@ enum DevTimelineGallery {
         }
     }
 
-    /// n agents in a pattern: every third nested under the agent before it, and a mix of
-    /// running, finished, failed and stopped.
     private static func fillGenerated(_ store: TranscriptStore, count: Int) {
         let now = Date()
         store.user("Fan out across the codebase.", attachments: [])
@@ -284,7 +264,6 @@ enum DevTimelineGallery {
         tool("m1", "Bash", "git status --short", input: "git status --short", summary: "Check the tree is clean",
              out: " M Sources/Kore/Chat/Chat.swift")
 
-        // 1. Finished, open, with its own sub-agent.
         store.agentSpawned(id: "a1", name: "Map reads of entries", type: "Explore", model: "haiku",
                            prompt: "Find every place that reads ChatModel.entries and say what each one needs.", tool: nil,
                            at: now.addingTimeInterval(-90))
@@ -307,7 +286,6 @@ enum DevTimelineGallery {
                             result: "Entries are read in three places: the store's row builder, the dump hook, and the gallery. Writes happen only in TranscriptStore.",
                             at: now.addingTimeInterval(-49))
 
-        // 2. Running, closed: its latest command shows under the header.
         store.agentSpawned(id: "a2", name: "Check scroll performance", type: "general-purpose", model: "haiku", tool: nil,
                            at: now.addingTimeInterval(-88))
         tool("a2-1", "Read", "TranscriptTimeline.swift", path: "/Users/dev/kore/Sources/Kore/Chat/Transcript/TranscriptTimeline.swift",
@@ -318,7 +296,6 @@ enum DevTimelineGallery {
 
         tool("m2", "Grep", "laneAgents in Sources", input: "laneAgents  in Sources/Kore", out: "4 matches")
 
-        // 3. Failed, open: its error is the last thing in its lane.
         store.agentSpawned(id: "a3", name: "Port tests to the timeline", type: "general-purpose", model: "haiku", tool: nil,
                            at: now.addingTimeInterval(-85))
         tool("a3-1", "Bash", "swift test", input: "swift test --filter Transcript", summary: "Run the transcript tests",
@@ -326,7 +303,6 @@ enum DevTimelineGallery {
         store.agentFinished(id: "a3", status: .failed, result: "Couldn't run the tests: XCTest isn't installed with the Command Line Tools.",
                             at: now.addingTimeInterval(-60))
 
-        // 4. A Codex child, closed.
         store.agentSpawned(id: "a5", name: "count_lines", type: nil, model: "gpt-6-luna", tool: nil, at: now.addingTimeInterval(-58))
         tool("a5-1", "Bash", "wc -l a.txt", input: "wc -l a.txt", out: "3 a.txt", agent: "a5")
         store.agentFinished(id: "a5", status: .finished, result: "3", at: now.addingTimeInterval(-52))
@@ -337,4 +313,3 @@ enum DevTimelineGallery {
         for id in ["a1", "a4", "a3"] { store.toggle(agent: id) }
     }
 }
-

@@ -10,12 +10,9 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A tailnet whose `listen` binds real loopback TCP on every address its status gives (or hands
-/// over a sidecar's socket, or fails as told), so `MacNet`'s real accept path runs.
 final class LoopbackTailnet: Tailnet {
     struct Held {
         var ips = ["127.0.0.1"]
-        /// The port `listen` binds (0: the kernel's pick, kept for the next binds).
         var port: UInt16 = 0
         var handoff: Int32?
         var failure: (any Error)?
@@ -29,7 +26,6 @@ final class LoopbackTailnet: Tailnet {
 
     init(whoKey: String = "nodekey:pixel") { self.whoKey = whoKey }
 
-    /// WhoIs waits from now until `open()`.
     func hold() { gate.withLock { $0 = DispatchSemaphore(value: 0) } }
     func open() {
         guard let gate = gate.withLock({ g in defer { g = nil }; return g }) else { return }
@@ -44,8 +40,6 @@ final class LoopbackTailnet: Tailnet {
     }
     func events() -> AsyncStream<TailnetEvent> { AsyncStream { $0.finish() } }
     func listen(port: UInt16) throws -> [TailnetListenSocket] {
-        // A handoff socket goes once: the listener closes what it was given, so a later listen
-        // never gets a number closed already.
         let (ips, fixed, handoff, failure) = held.withLock { h in
             defer { h.handoff = nil }
             return (h.ips, h.port, h.handoff, h.failure)
@@ -71,7 +65,6 @@ final class LoopbackTailnet: Tailnet {
     func dial(_ address: String, port: UInt16) throws -> Int32 { throw TailnetError.notTailnet(address) }
     var port: UInt16 { held.withLock { $0.port } }
 
-    /// A port free on both 127.0.0.1 and ::1, for the binds from now on.
     func reserveBothFamilies() throws {
         for _ in 0..<20 {
             let six = try Sockets.listenTCP("::1", port: 0)
@@ -85,7 +78,6 @@ final class LoopbackTailnet: Tailnet {
     }
 }
 
-/// Waits, yielding (never sleeping), until `check` holds; false after 5 s.
 @MainActor
 func eventually(_ check: () -> Bool) async -> Bool {
     let end = ContinuousClock.now + .seconds(5)
@@ -96,8 +88,6 @@ func eventually(_ check: () -> Bool) async -> Bool {
     return true
 }
 
-/// Whether the phone's session came up within 5 s. The wait runs in a task of its own, polled: a
-/// welcome that never comes fails the test instead of hanging the run.
 @MainActor
 func comesUp(_ end: LiveEnd) async -> Bool {
     let up = Mutex(false)
@@ -107,7 +97,6 @@ func comesUp(_ end: LiveEnd) async -> Bool {
     return came
 }
 
-/// The phone listener on this Mac, swept: each test fails on the code before its fix.
 @Suite("korenet sweep, mac listener", .serialized)
 @MainActor
 struct MacNetSweepTests {
@@ -125,7 +114,6 @@ struct MacNetSweepTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             host = StubMacHost(folder: folder, tailnet: tailnet)
             self.clock = clock
-            // A clock that moves a minute per look: the limiter turns no one away.
             let function: @Sendable () -> Date
             if moving {
                 let minutes = Mutex(clock.now)
@@ -161,7 +149,6 @@ struct MacNetSweepTests {
 
         func count(_ what: String) -> Int { changes.filter { $0 == what }.count }
 
-        /// The phone over real TCP to the bound port.
         func dialPhone() throws -> LiveEnd {
             let fd = try Sockets.connectTCP(IPAddress("127.0.0.1")!, port: tailnet.port)
             let book = DeviceBook(url: folder.appendingPathComponent("phone/devices.json"))
@@ -179,8 +166,6 @@ struct MacNetSweepTests {
         }
     }
 
-    /// The sidecar's handoff socket at its end (the helper died): the listener closes, instead of
-    /// a read source that stays readable firing on the accept queue forever.
     @Test func handoffEOFClosesTheListenerInsteadOfSpinning() async throws {
         let rig = try Rig(withPhone: false)
         defer { rig.finish() }
@@ -193,8 +178,6 @@ struct MacNetSweepTests {
         #expect(!rig.net.listening)
     }
 
-    /// KoreNet off while 16 handshakes were under way, then on again: a phone still gets its
-    /// welcome (the handshake count started again at the stop).
     @Test func stopDuringHandshakesDoesNotLockOutLaterPhones() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -202,7 +185,6 @@ struct MacNetSweepTests {
         #expect(await eventually { rig.count("listening") == 1 })
         var halves: [Int32] = []
         defer { halves.forEach(Sockets.closeFD) }
-        // Each its own node: one node or address holds at most `PreAuthLimiter.atOnce`.
         for i in 0..<MacNet.maxHandshakes {
             let (a, b) = try Sockets.pair()
             halves.append(a)
@@ -217,8 +199,6 @@ struct MacNetSweepTests {
         #expect(await comesUp(end), "a phone after stop() never got its welcome: the handshake count leaked")
     }
 
-    /// Tailscale added an address that overlaps the one held: the old sockets go first, so the
-    /// new bind isn't refused by this Mac's own listener (which used to leave none at all).
     @Test func anOverlappingRebindTakesTheNewAddresses() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -230,12 +210,10 @@ struct MacNetSweepTests {
         rig.net.refresh()
         #expect(await eventually { rig.count("listening") == 2 }, "\(rig.changes)")
         #expect(rig.net.listening && rig.net.bound == ["127.0.0.1", "::1"])
-        // And it answers there.
         let end = try rig.dialPhone()
         #expect(await comesUp(end))
     }
 
-    /// A rebind that fails for any other reason keeps the working listener.
     @Test func aFailedRebindKeepsTheWorkingListener() async throws {
         let rig = try Rig()
         defer { rig.finish() }
@@ -252,8 +230,6 @@ struct MacNetSweepTests {
         #expect(await comesUp(end))
     }
 
-    /// WhoIs lookups under way count against the 16 handshakes: a flood waiting on a slow
-    /// LocalAPI is closed at the door, not queued as threads.
     @Test func whoisUnderWayCountsAgainstTheRoom() async throws {
         let rig = try Rig(moving: true)
         defer {
@@ -261,7 +237,6 @@ struct MacNetSweepTests {
             rig.finish()
         }
         rig.tailnet.hold()
-        // On loopback every connection is one source: no cap per source here, the room is the test.
         let minutes = Mutex(Date(timeIntervalSince1970: 0))
         rig.net.limiter = PreAuthLimiter(clock: { minutes.withLock { $0 = $0.addingTimeInterval(61); return $0 } }, atOnce: .max)
         rig.net.refresh()

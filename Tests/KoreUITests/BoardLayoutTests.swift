@@ -5,15 +5,10 @@ import Testing
 
 @testable import KoreUI
 
-/// The board's pure layout (dynamic-tab.html §2, §3, §7): the solver covers the tab exactly at
-/// any size, keeps minimums and stacks what can't fit; gutters push to minimums, snap and pin
-/// chips; every edit keeps every tile; undo walks back to the start; and it all round-trips
-/// through Codable.
 struct BoardLayoutTests {
     static let wide = CGSize(width: 1296, height: 720)
     static let narrow = CGSize(width: 880, height: 720)
 
-    /// Two sections side by side: Backend (a full tile over two), Reviews (three in a row).
     static func ops() -> (Board, [UUID]) {
         let t = (0..<6).map { _ in UUID() }
         let backend = BoardSection(
@@ -26,7 +21,6 @@ struct BoardLayoutTests {
         return (board, t)
     }
 
-    /// No two tiles overlap, and each is inside its section's body.
     static func strict(_ board: Board, _ frames: BoardFrames) -> Bool {
         let rects = Array(frames.tiles.values)
         for i in rects.indices {
@@ -41,14 +35,11 @@ struct BoardLayoutTests {
         return true
     }
 
-    // MARK: Solver
-
     @Test func sectionsCoverTheTabExactly() {
         let (board, _) = Self.ops()
         let frames = board.solve(in: Self.wide)
         let sections = board.sections.compactMap { frames.sections[$0.id] }
         let area = sections.map { $0.width * $0.height }.reduce(0, +)
-        // Two sections and one 1pt line.
         #expect(abs(area + Size.Board.sectionGap * Self.wide.height - Self.wide.width * Self.wide.height) < 1)
         #expect(Self.strict(board, frames))
         #expect(frames.content == Self.wide)
@@ -59,25 +50,21 @@ struct BoardLayoutTests {
         let wide = board.solve(in: Self.wide)
         let narrow = board.solve(in: Self.narrow)
         #expect(Density.of(wide.tiles[t[0]]!.size) == .full)
-        // Backend at 44% of 880 is under 420 wide: the same tile is a card.
         #expect(Density.of(narrow.tiles[t[0]]!.size) == .card)
         #expect(Density.of(CGSize(width: 300, height: 30)) == .chip)
         #expect(Density.of(CGSize(width: 300, height: 63)) == .chip)
         #expect(Density.of(CGSize(width: 419, height: 600)) == .card)
         #expect(Density.of(CGSize(width: 420, height: 300)) == .full)
-        // Fractions, not points: the shares hold at both sizes.
         let ratio = { (f: BoardFrames) in f.sections[board.sections[0].id]!.width / f.content.width }
         #expect(abs(ratio(wide) - ratio(narrow)) < 0.01)
     }
 
     @Test func aRowTooNarrowForItsMinimumsStacks() {
         let (board, t) = Self.ops()
-        // Reviews' three tiles need 3 × 140 + 2 × 8; at 420 wide its row can't keep them.
         let frames = board.solve(in: CGSize(width: 420, height: 640))
         #expect(frames.stacked > 0)
         #expect(Self.strict(board, frames))
         for id in t { #expect(frames.tiles[id]!.width >= Size.Board.tileMin.width) }
-        // Stacked, it scrolls up and down, never sideways.
         #expect(frames.content.width == 420)
     }
 
@@ -99,8 +86,6 @@ struct BoardLayoutTests {
             #expect(board.solve(in: size).tiles[t[1]]!.height == Size.Board.chip)
         }
     }
-
-    // MARK: Gutters
 
     @Test func aGutterStopsAtItsNeighboursMinimum() {
         let (board, _) = Self.ops()
@@ -136,14 +121,11 @@ struct BoardLayoutTests {
         #expect(Density.of(board.solve(in: Self.wide).tiles[t[1]]!.size) == .chip)
     }
 
-    // MARK: Edits
-
     @Test func autoPlacementSplitsTheLargestTileAlongItsLongerSide() {
         var (board, t) = Self.ops()
         let new = UUID()
         board.attach(new, to: board.sections[0].id, in: Self.wide)
         let frames = board.solve(in: Self.wide)
-        // t[0] was the largest, wider than tall: it's now beside the new one.
         #expect(abs(frames.tiles[new]!.minY - frames.tiles[t[0]]!.minY) < 0.5)
         #expect(frames.tiles[new]!.minX > frames.tiles[t[0]]!.minX)
         #expect(board.tiles.count == 7)
@@ -159,7 +141,6 @@ struct BoardLayoutTests {
         board.remove(t[2])
         let frames = board.solve(in: Self.wide)
         #expect(board.tiles.count == 5)
-        // t[1] took the whole row.
         #expect(abs(frames.tiles[t[1]]!.width - frames.tiles[t[0]]!.width) < 0.5)
         board.remove(t[1])
         board.remove(t[0])
@@ -169,19 +150,16 @@ struct BoardLayoutTests {
 
     @Test func moveSplitsSwapsAndMakesSections() {
         var (board, t) = Self.ops()
-        // Onto the right edge of a review: a split there, and the origin collapses.
         board.move(t[1], to: .beside(t[3], .right), in: Self.wide)
         var frames = board.solve(in: Self.wide)
         #expect(board.section(of: t[1])?.name == "Reviews")
         #expect(abs(frames.tiles[t[1]]!.minY - frames.tiles[t[3]]!.minY) < 0.5)
         #expect(frames.tiles[t[1]]!.minX > frames.tiles[t[3]]!.minX)
-        // Swap: each in the other's place.
         let before = frames.tiles
         board.move(t[0], to: .swap(t[5]), in: Self.wide)
         frames = board.solve(in: Self.wide)
         #expect(frames.tiles[t[0]] == before[t[5]])
         #expect(frames.tiles[t[5]] == before[t[0]])
-        // The tab's edge: a new section holding it.
         board.move(t[4], to: .newSection(.right), in: Self.wide)
         #expect(board.sections.count == 3)
         #expect(board.sections.last?.tiles.map(\.id) == [t[4]])
@@ -197,7 +175,6 @@ struct BoardLayoutTests {
         #expect(board.sections.count == 1)
         #expect(board.sections[0].name == "Backend")
         #expect(Set(board.tiles.map(\.id)) == ids)
-        // The merged tiles are a new row at the bottom.
         let frames = board.solve(in: Self.wide)
         #expect(Self.strict(board, frames))
 
@@ -229,7 +206,6 @@ struct BoardLayoutTests {
         let carded = board.setDensity(t[1], .card, in: Self.wide)
         #expect(carded)
         #expect(Density.of(board.solve(in: Self.wide).tiles[t[1]]!.size) == .card)
-        // A lone tile has no split to take room from.
         var single = Board()
         let only = UUID()
         single.attach(only, to: single.sections[0].id, in: Self.wide)
@@ -245,15 +221,12 @@ struct BoardLayoutTests {
         #expect(board.neighbour(of: t[0], toward: .left, in: frames) == nil)
     }
 
-    // MARK: Undo and persistence
-
     @Test func eachEditIsOneUndoStepBackToTheStart() {
         let (start, t) = Self.ops()
         var history = BoardHistory(start)
         let size = Self.wide
         history.apply { $0.move(t[1], to: .beside(t[3], .right), in: size) }
         history.apply { $0.mergeSection($0.sections[1].id, into: $0.sections[0].id) }
-        // A change that changes nothing isn't a step.
         let none = history.apply { $0.rename($0.sections[0].id, to: "") }
         #expect(!none)
         #expect(history.undoStack.count == 2)
@@ -284,13 +257,10 @@ struct BoardLayoutTests {
         let back = try JSONDecoder().decode(Workspace.Saved.self, from: data)
         #expect(back.tabs[0].board == saved)
         #expect(back.tabs[0].board?.history.undoStack.count == 2)
-        // Older saves, with no board, still read.
         let old = try JSONDecoder().decode(Workspace.Saved.self, from: Data(#"{"tabs":[{"provider":"claude"}],"active":0}"#.utf8))
         #expect(old.tabs[0].board == nil)
     }
 
-    /// Drop zones by nearest edge: the outer ring cut by its diagonals, so a point near a top
-    /// corner splits down, not sideways; the middle half swaps; a chip splits only sideways.
     @Test func dropZonesByNearestEdge() {
         let tile = CGRect(x: 0, y: 0, width: 800, height: 400)
         #expect(BoardFrames.side(of: CGPoint(x: 150, y: 20), in: tile) == .top)
@@ -305,8 +275,6 @@ struct BoardLayoutTests {
         #expect(BoardFrames.side(of: CGPoint(x: 20, y: 2), in: chip) == .left)
     }
 
-    /// The preview is the board after the drop, solved once: the dropped chat below the tile,
-    /// the tile above, and the board itself unchanged.
     @Test func dropPreviewIsTheResult() {
         let (board, t) = Self.ops()
         let before = board

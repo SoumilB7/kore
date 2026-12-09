@@ -4,12 +4,6 @@ import KoreLink
 import KoreUI
 import src
 
-// A phone closes a Mac window (`window.close`, owner 0.3.11: "closing a Mac window from the phone
-// doesn't work", logged ok while the window stayed). The phone hears done only once the window
-// has closed, as its own close button closes it; a working chat makes it ask (`confirm.close`)
-// and force closes it then. A box's window on this Mac closes the same way.
-
-/// What the phone heard, by ask.
 @MainActor
 final class PhoneHeard {
     var answers: [String: String] = [:]
@@ -20,7 +14,6 @@ final class PhoneHeard {
 enum PhoneClose {
     @MainActor static func heard(_ story: StoryContext) -> PhoneHeard { story.stash(PhoneHeard.self) { PhoneHeard() } }
 
-    /// The window the phone closes: the other folder's (or a box's).
     static func pick(_ label: String, _ workspace: @escaping @MainActor @Sendable (StoryContext) throws -> Workspace) -> Do {
         Do("The phone sees \(label)") { story in
             let picked = try workspace(story)
@@ -31,7 +24,6 @@ enum PhoneClose {
         }
     }
 
-    /// The phone's `window.close` for it, `force` or not.
     static func ask(_ key: String, force: Bool = false) -> BoxStep {
         BoxStep("The phone closes it" + (force ? ", with force" : "")) { story in
             let heard = heard(story)
@@ -44,7 +36,6 @@ enum PhoneClose {
         Expect("the phone hears “\(code)”", found: { heard($0).answers[key] ?? "nothing" }) { heard($0).answers[key] == code }
     }
 
-    /// Gone from the screen and from the phone's windows.
     static func gone() -> Expect {
         Expect(
             "the window closed, and the phone's windows don't list it", timeout: .seconds(5),
@@ -67,8 +58,6 @@ enum PhoneClose {
     static let other: @MainActor @Sendable (StoryContext) throws -> Workspace = { story in try TabPaste.windows(story).otherWorkspace() }
 }
 
-/// Another folder's window, closed from the phone: done, and the window's gone. Opened again (the
-/// same folder, the same window id) and closed from the phone again: that one goes too.
 final class PhoneClosesWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -89,8 +78,6 @@ final class PhoneClosesWindow: ChatStoryline {
     }
 }
 
-/// A chat working in the other window: the phone's close asks (`confirm.close`) and the window and
-/// its turn stay; with force it closes, and the chat ends.
 final class PhoneClosesBusyWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var script: CLIScript { CLIScript(turns: [[.startTurn, .stream(.answer, "Working on it."), .wait(.interrupt)]]) }
@@ -127,9 +114,6 @@ final class PhoneClosesBusyWindow: ChatStoryline {
     }
 }
 
-/// A box's window open on this Mac is the box's (owner, 2026-12-06: a device's windows never show
-/// as another device's): the phone lists it under the box, from the box's own link, not under
-/// this Mac, and a close sent to this Mac for it changes nothing here.
 final class PhoneClosesBoxWindow: Storyline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }

@@ -1,9 +1,6 @@
 import SwiftUI
 import src
 
-/// After a rollback past the turn that opened them: the chats this one opened then that still
-/// work, in one quiet line over the composer (the owner via Kore-main, 2026-11-30). Stop them
-/// stops each, as kore_stop does; Keep leaves them going, no longer reporting back.
 struct RollbackOrphansLine: View {
     let chat: Chat
     let line: String
@@ -26,7 +23,6 @@ struct RollbackOrphansLine: View {
     }
 }
 
-/// One of the line's words as a button: brighter on hover.
 private struct QuietAction: View {
     let title: String
     let id: StoryID
@@ -48,8 +44,6 @@ private struct QuietAction: View {
 }
 
 extension StoryID.Composer {
-    /// After a rollback: Stop them, for the chats it opened in the cut turns that still work.
     package static let rollbackStop = StoryID(.composer, "rollback.stop")
-    /// After a rollback: Keep them going, unlinked.
     static let rollbackKeep = StoryID(.composer, "rollback.keep")
 }

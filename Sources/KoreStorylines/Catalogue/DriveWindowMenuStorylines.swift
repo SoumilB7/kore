@@ -4,16 +4,6 @@ import KoreCore
 import KoreUI
 import src
 
-// The menu bar's commands that no other storyline uses as a person does: Zoom Out, Close
-// Window, Go to Tab, Move Tab Right and Left, Save All, Auto Save, Go to Line, Account's ⌘,,
-// Stay Awake and its modes, and Quit. An item that doesn't need the window in front is picked
-// from the real menu bar (or its own shortcut pressed); one that acts on the front window runs
-// as its item runs it for the storyline's window (`Command`), with its shortcut checked in the
-// menu bar.
-
-// MARK: - Zoom, windows and tabs
-
-/// View ▸ Zoom Out (⌘-) makes the whole window a step smaller; ⌘0 gives it back its own size.
 final class DriveWindowZoomOut: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -31,7 +21,6 @@ final class DriveWindowZoomOut: ChatStoryline {
     }
 }
 
-/// File ▸ Close Window (⇧⌘W) closes the folder's window, its tabs with it.
 final class DriveWindowCloseWindow: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -46,7 +35,6 @@ final class DriveWindowCloseWindow: ChatStoryline {
     }
 }
 
-/// File ▸ Go to Tab: Tab 1 to Tab 8 on ⌘1–⌘8 and Last Tab on ⌘9, each showing its tab.
 final class DriveWindowGoToTab: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -70,8 +58,6 @@ final class DriveWindowGoToTab: ChatStoryline {
     }
 }
 
-/// File ▸ Move Tab Left (⌃⇧PgUp) and Move Tab Right (⌃⇧PgDn) move the tab in front one place,
-/// and it stays in front.
 final class DriveWindowMoveTab: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -103,9 +89,6 @@ final class DriveWindowMoveTab: ChatStoryline {
     }
 }
 
-// MARK: - Files
-
-/// Auto Save off, two files edited: File ▸ Save All (⌥⌘S) writes both.
 final class DriveWindowSaveAll: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -131,7 +114,6 @@ final class DriveWindowSaveAll: FilesStoryline {
     }
 }
 
-/// File ▸ Auto Save, picked in the menu bar, turns it on; picked again, off.
 final class DriveWindowAutoSaveMenu: FilesStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -154,7 +136,6 @@ final class DriveWindowAutoSaveMenu: FilesStoryline {
     }
 }
 
-/// Go ▸ Go to Line… (⌃G): a line number and Return put the caret on that line.
 final class DriveWindowGoToLine: EditorStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -171,10 +152,6 @@ final class DriveWindowGoToLine: EditorStoryline {
     }
 }
 
-// MARK: - Account
-
-/// Kore ▸ Account… (⌘,): the chat's Account popup opens, as the / menu's Account does; Esc
-/// closes it.
 final class DriveWindowAccountKey: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -194,10 +171,6 @@ final class DriveWindowAccountKey: ChatStoryline {
     }
 }
 
-// MARK: - Stay Awake
-
-/// Kore ▸ Stay Awake (⌥⌘A) turns it on in its mode and off again, from the menu bar and by its
-/// key; Kore ▸ Stay Awake Mode's items turn it on in theirs, the one on ticked.
 final class DriveWindowStayAwakeMenu: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -243,10 +216,6 @@ private final class DriveWindowAwakeReset: StoryFinishing {
     func finish() { StoryAwake.reset() }
 }
 
-// MARK: - Quit
-
-/// Kore ▸ Quit Kore (⌘Q): the first ⌘Q only says so, the second quits; picked from the menu
-/// bar it quits at once. Quitting is only counted here.
 final class DriveWindowQuitMenu: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -262,8 +231,6 @@ final class DriveWindowQuitMenu: ChatStoryline {
         ] + super.steps() + [
             DriveWindowMenu.bound("Quit Kore", key: "q", modifiers: .command, shown: "⌘Q"),
             Expect("nothing quit yet") { _ in quits.count == 0 && !QuitGuard.shared.armed },
-            // Handed to the menu in process, it isn't the app's current event, so it quits as a
-            // menu's pick does. The first press's notice is QuitGuard's own (`byKey`).
             Key(.cmd("q")),
             Expect("⌘Q reached Quit Kore", found: { _ in "\(quits.count) quits" }) { _ in quits.count == 1 && !QuitGuard.shared.armed },
             Do("the key guard, as a real key presses it") { _ in QuitGuard.shared.press(byKey: true, hasWindow: true) },
@@ -282,7 +249,6 @@ final class DriveWindowQuitMenu: ChatStoryline {
     }
 }
 
-/// Quits counted; quitting as it was once the storyline ends.
 private final class DriveWindowQuits: StoryFinishing {
     var count = 0
     var before = 0
@@ -292,14 +258,10 @@ private final class DriveWindowQuits: StoryFinishing {
     }
 }
 
-// MARK: - Shared
-
-/// Auto Save as it was, put back when the storyline ends.
 @MainActor
 final class DriveWindowAutoSave: StoryFinishing {
     private var was = false
 
-    /// Auto Save off for the storyline, as a person may have it.
     static func off() -> Do {
         Do("Auto Save off") { story in
             let kept = story.stash(DriveWindowAutoSave.self) { DriveWindowAutoSave() }
@@ -311,8 +273,6 @@ final class DriveWindowAutoSave: StoryFinishing {
     func finish() { FileAutoSave.shared.isEnabled = was }
 }
 
-/// Picks an item of the menu bar, by its titles from a menu down: the app's own menus, as a
-/// click on them runs the item.
 struct DriveWindowMenuPick: Step {
     let path: [String]
     var label: String { "Pick “\(path.joined(separator: " ▸ "))” in the menu bar" }
@@ -330,10 +290,8 @@ struct DriveWindowMenuPick: Step {
     }
 }
 
-/// The menu bar, as storylines read it.
 @MainActor
 enum DriveWindowMenu {
-    /// The item at `path` (titles from any menu down), and the menu holding it.
     static func find(_ path: [String], in menu: NSMenu? = nil) -> (menu: NSMenu, index: Int)? {
         guard let menu = menu ?? NSApp.mainMenu, let first = path.first else { return nil }
         menu.delegate?.menuNeedsUpdate?(menu)
@@ -351,21 +309,18 @@ enum DriveWindowMenu {
         find(path).map { $0.menu.items[$0.index] }
     }
 
-    /// A submenu's items, by its title.
     static func submenu(_ title: String) -> [NSMenuItem]? {
         guard let menu = item([title])?.submenu else { return nil }
         menu.delegate?.menuNeedsUpdate?(menu)
         return menu.items.filter { !$0.isSeparatorItem }
     }
 
-    /// The item's shortcut, with ⇧ taken from an uppercase key as AppKit does.
     static func shortcut(_ item: NSMenuItem) -> (key: String, modifiers: NSEvent.ModifierFlags) {
         var mask = item.keyEquivalentModifierMask.intersection([.command, .shift, .option, .control])
         if item.keyEquivalent != item.keyEquivalent.lowercased() { mask.insert(.shift) }
         return (item.keyEquivalent.lowercased(), mask)
     }
 
-    /// The menu bar's item titled `title` has the shortcut.
     static func bound(_ title: String, key: String, modifiers: NSEvent.ModifierFlags, shown: String) -> Expect {
         Expect("“\(title)” in the menu bar on \(shown)", found: { _ in
             item([title]).map { "“\($0.keyEquivalent)” with mask \($0.keyEquivalentModifierMask.rawValue)" } ?? "no such item"
@@ -376,7 +331,6 @@ enum DriveWindowMenu {
         }
     }
 
-    /// Tab `n` (from 1) is the one in front.
     static func active(_ n: Int) -> Expect {
         Expect("tab \(n) in front", found: { story in
             story.app.workspace.map { w in "tab \((w.tabs.firstIndex { $0 === w.activeTab } ?? -1) + 1) of \(w.tabs.count)" }
@@ -387,7 +341,6 @@ enum DriveWindowMenu {
     }
 }
 
-/// Picks the open option popup's item titled `title`.
 struct DriveWindowOption: Step {
     let title: String
     var label: String { "Pick “\(title)” in the popup" }
@@ -400,8 +353,6 @@ struct DriveWindowOption: Step {
     }
 }
 
-/// The key of the first registered element named `name[key]` with nothing after it but
-/// `suffix` (an element named only once the storyline runs: a turn's, a zoom's).
 @MainActor
 func driveWindowKey(_ name: String, suffix: String = "") -> String? {
     let prefix = name + "["
@@ -413,7 +364,6 @@ func driveWindowKey(_ name: String, suffix: String = "") -> String? {
     }.first
 }
 
-/// An element named only once the storyline runs, its name made from the key found.
 @MainActor
 func driveWindowNamed(_ what: String, _ name: String, suffix: String = "", _ make: @escaping @MainActor (String) -> StoryID) -> Locator {
     Locator(what) { _ in
@@ -422,10 +372,6 @@ func driveWindowNamed(_ what: String, _ name: String, suffix: String = "", _ mak
     }
 }
 
-// MARK: - Open Folder…
-
-/// File ▸ Open Folder…, picked in the menu bar: the picker asks once ("Open"), and the folder
-/// picked opens in a window of its own.
 final class DriveWindowOpenFolderMenu: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -435,7 +381,6 @@ final class DriveWindowOpenFolderMenu: ChatStoryline {
     }
 }
 
-/// ⌘O, Open Folder…'s shortcut, does the same.
 final class DriveWindowOpenFolderKey: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -446,7 +391,6 @@ final class DriveWindowOpenFolderKey: ChatStoryline {
     }
 }
 
-/// The Welcome's Open Folder… on this Mac: the folder picked opens, and Welcome goes.
 final class DriveWindowOpenFolderWelcome: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -459,8 +403,6 @@ final class DriveWindowOpenFolderWelcome: ChatStoryline {
     }
 }
 
-/// A folder made under the storyline's own, given to the folder picker; its window closed when
-/// the storyline ends.
 @MainActor
 final class DriveWindowOpenFolder: StoryFinishing {
     private var name = ""
@@ -469,7 +411,6 @@ final class DriveWindowOpenFolder: StoryFinishing {
         Workspace.all.allObjects.first { !$0.isClosed && $0.folder.lastPathComponent == name && $0.window?.isVisible == true }
     }
 
-    /// The folder made and given to the picker, `open` run, and what it should do.
     static func steps(_ name: String, by open: any Step) -> [any Step] {
         [
             Do("A folder for the picker to give") { story in

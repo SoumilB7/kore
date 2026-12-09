@@ -1,13 +1,5 @@
 import Foundation
 
-/// Debug hooks for file tabs, for snapshots of what keys would otherwise reach (in-process keys
-/// don't get to the editor in a snapshot run):
-///   KORE_FIND=<query>         open find with that query in the first file tab that shows its text
-///   KORE_CONVERT=tabs|spaces  convert that tab's indentation first
-///   KORE_FOLD=<line>[,<line>...]  fold the regions starting on those lines (1-based)
-///   KORE_TREE_MOVE=<path>|<folder>[|copy]  drop that item on that folder in the explorer, 2s in
-///   KORE_TREE_COLLISION=replace|keep|cancel  the answer when its name is taken (no alert)
-///   KORE_TREE_UNDO=1          undo it 2s later, through the window's undo manager
 @MainActor
 enum DevFileHooks {
     private static var done = false

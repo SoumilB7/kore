@@ -1,14 +1,9 @@
 import AppKit
 import KoreUI
 
-/// Navigation numbers, in-process: building answer rows offscreen, switching between three
-/// chats of long markdown answers, and scrolling one from end to top and back. Nothing is
-/// asserted; the numbers go to `nav.notes` in the run's folder, so a change and the main it
-/// starts from are measured by the same code.
 final class NavCost: Storyline {
     override class var tags: Set<Tag> { [.chat] }
 
-    /// Six typical answer blocks: a heading, paragraphs, a list, code and a table each.
     static func answer(_ chat: Int, turn: Int) -> String {
         (0..<6).map { DevNavProbe.sample(chat * 100 + turn * 10 + $0) }.joined(separator: "\n\n")
     }
@@ -29,7 +24,6 @@ final class NavCost: Storyline {
 }
 
 struct MeasureNav: Step {
-    /// After the storyline's name on each line, when it measures more than once.
     var tag: String?
     var label: String { "Measure row building, tab switching and scrolling" + (tag.map { " (\($0))" } ?? "") }
     var timeout: Duration? { .seconds(240) }
@@ -42,17 +36,14 @@ struct MeasureNav: Step {
         func median(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
         func p95(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[min(v.count - 1, Int((Double(v.count - 1) * 0.95).rounded()))] }
 
-        // Rows: 40 answers, a warm-up, then 12 builds.
         _ = DevNavProbe.buildRows(40)
         let builds = (0..<12).map { _ in ms(DevNavProbe.buildRows(40)) }
         lines.append("rows: 40 answers median \(f(median(builds))) ms (\(String(format: "%.2f", median(builds) / 40)) ms/row), min \(f(builds.min() ?? 0)), max \(f(builds.max() ?? 0))")
 
-        // Tabs: a warm-up lap (each chat shown once), then 30 switches.
         _ = await DevNavProbe.switchTabs(workspace, rounds: 3)
         let tabs = await DevNavProbe.switchTabs(workspace, rounds: 30)
         lines.append("switch: \(tabs.ms.count) switches median \(f(median(tabs.ms))) ms, p95 \(f(p95(tabs.ms))), max \(f(tabs.ms.max() ?? 0)); frames \(tabs.frames), over 33 ms \(tabs.over33), frame p95 \(f(tabs.p95)) ms")
 
-        // Scrolling: end to top and back, twice.
         for round in 1...2 {
             let s = await DevNavProbe.scroll(workspace)
             lines.append("scroll \(round): \(Int(s.px)) px, frames \(s.frames), over 33 ms \(s.over33), frame p95 \(f(s.p95)) ms, worst \(f(s.worst)) ms")
@@ -70,8 +61,6 @@ struct MeasureNav: Step {
     }
 }
 
-/// Navigation with forty tabs open: switching along them, and a new tab opened and closed at
-/// the end of the strip. Nothing is asserted; the numbers go to `nav.notes`, as `NavCost`'s do.
 final class ManyTabsCost: Storyline {
     override class var tags: Set<Tag> { [.chat] }
 
@@ -80,7 +69,6 @@ final class ManyTabsCost: Storyline {
     }
 }
 
-/// Starts a chat in each of `count` new tabs.
 struct OpenTabs: Step {
     let count: Int
     var label: String { "Open \(count) more chat tabs" }
@@ -108,7 +96,6 @@ struct MeasureTabs: Step {
         func f(_ v: Double) -> String { String(format: "%.1f", v) }
         func median(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[v.count / 2] }
         func p95(_ v: [Double]) -> Double { v.isEmpty ? 0 : v.sorted()[min(v.count - 1, Int((Double(v.count - 1) * 0.95).rounded()))] }
-        // A warm-up lap shows every chat once.
         _ = await DevNavProbe.switchTabs(workspace, rounds: workspace.tabs.count)
         let costs = await DevNavProbe.tabCosts(workspace, rounds: 20)
         let lines = costs.map { name, ms in
@@ -126,8 +113,6 @@ struct MeasureTabs: Step {
     }
 }
 
-/// NavCost's tab switching and scrolling with the Devices pane closed, then open beside the
-/// chats, then the same again: the two in one run, so the machine's load weighs on both alike.
 final class NavCostDevicesOpen: Storyline {
     override class var tags: Set<Tag> { [.chat] }
 

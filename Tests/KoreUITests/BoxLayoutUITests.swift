@@ -8,9 +8,6 @@ import Testing
 @testable import KoreUI
 @testable import src
 
-/// A box window while its box lays out its windows (S6): its tabs take the box's order and
-/// groups, a change made here is said to the box (this Mac's keys hold only the box's copy), and
-/// the box's layout written back into this Mac's keys reads as it was.
 @Suite("A box window the box lays out", .serialized) @MainActor
 struct BoxLayoutUITests {
     final class Dials { var scripts: [PairedBoxTests.Script] = [] }
@@ -62,13 +59,11 @@ struct BoxLayoutUITests {
             rev: 1, windows: [boxWindow(["c2", "c1"], grouped: ["c2"])], chats: [base.meta("c1", "One"), base.meta("c2", "Two")],
             extras: LinkExtras(layout: LayoutState(mode: "active", generation: 1))))
 
-        // The box's order and group, here.
         func ids() -> [String] { workspace.tabs.compactMap { ($0.chat?.services as? BoxChatServices)?.chatId } }
         #expect(await until { box.connection.isOnline && workspace.boxLaysOut && ids() == ["c2", "c1"] })
         let group = try #require(workspace.tabGroups.groups.first)
         #expect(group.name == "Ops" && group.color == .teal && workspace.tabGroups.member[workspace.tabs[0].id] == group.id)
 
-        // Renamed here: said to the box by its id there, and the box's word stands.
         workspace.rename(group: group.id, to: "Fix")
         let edit = try #require(await script.command("group.edit"))
         let cmd = try #require(edit["cmd"] as? [String: Any])
@@ -76,16 +71,12 @@ struct BoxLayoutUITests {
         script.send(.delta(rev: 2, windows: [boxWindow(["c2", "c1"], grouped: ["c2"], name: "Fix")], chats: nil, removed: nil))
         script.send(.result(.init(id: try #require(edit["id"] as? String), ok: true)))
         #expect(await until { workspace.tabGroups.groups.first?.name == "Fix" && !box.syncing })
-        // This Mac's keys hold only the box's copy (the 30 days after a switch it saw): its group by
-        // the box's id, as the box has it.
         #expect(await until {
             let kept = Workspace.keptGroups(box.key)
             return kept?.groups.map(\.name) == ["Fix"] && kept?.groups.first?.id == BoxLayouts.uuid("g1") && kept?.members.map(\.chat) == ["c2"]
         })
     }
 
-    /// The box's boards here (its chats on them, not as tabs), a group's maker kept; a chat taken
-    /// off here and a new board are said to the box, and its word stands.
     @Test func theBoxsBoardsShowHereAndChangesGoThere() async throws {
         let dials = Dials()
         let alias = "boards-\(UUID().uuidString.prefix(6))"
@@ -131,7 +122,6 @@ struct BoxLayoutUITests {
         #expect(boardTab.board?.board.sections.map(\.name) == ["Ops"])
         #expect(workspace.tabGroups.groups.first?.madeBy == "c1")
 
-        // c3 off the board here: back to a tab after it, and said so.
         let tile = try #require(boardTab.board?.board.tiles.first)
         workspace.detach(tile.id, from: boardTab, select: false)
         let detach = try #require(await script.command("board.detach"))
@@ -141,7 +131,6 @@ struct BoxLayoutUITests {
         script.send(.result(.init(id: try #require(detach["id"] as? String), ok: true)))
         #expect(await until { !box.syncing && strip() == ["c1", "board", "c3", "c2"] && onBoard(boardTab).isEmpty })
 
-        // A new board: the box makes it, and its first section takes the name here.
         workspace.newBoard()
         let made = try #require(await script.command("board.new"))
         #expect((made["cmd"] as? [String: Any])?["windowId"] as? String == BoxFolder.windowId(Self.folder))
@@ -156,7 +145,6 @@ struct BoxLayoutUITests {
         #expect(await until { !box.syncing && workspace.boardTabs.count == 2 && strip() == ["c1", "board", "c3", "c2", "board"] })
     }
 
-    /// The box's layout into this Mac's keys reads back as the box has it.
     @Test func theBoxsLayoutWrittenBackReadsAsItWas() {
         var window = LayoutWindow(folder: "/srv/app", chatIds: ["c1", "c2"], editedAt: 1)
         window.groups = [LayoutGroup(id: "g1", name: "Ops", color: "rose", folded: true, tabIds: [LayoutWindow.chatTab("c2")])]

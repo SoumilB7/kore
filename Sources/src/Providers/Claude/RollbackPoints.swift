@@ -1,8 +1,6 @@
 import Foundation
 
-/// Claude sessions cut back and not yet continued: the session's id and the message it's cut back
-/// to. Kept across launches, because the session's file doesn't show the cut until the next
-/// message is written.
+// Persist cut points: Claude's session file doesn't show a rollback until the next message is written.
 package enum RollbackPoints {
     private static let key = "rollbackPoints"
 

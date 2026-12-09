@@ -1,21 +1,15 @@
 import AppKit
 import KoreUI
 
-/// A folder of a few files, written into the run's scratch folder and opened. Its subclasses
-/// name the files and what happens next.
 class FilesStoryline: Storyline {
     override class var isFamily: Bool { self == FilesStoryline.self }
-    /// The folder's files, relative to it.
     class var files: [(path: String, text: String)] { [] }
 
     override func steps() -> [any Step] { [WriteFiles(Self.files), OpenFolder()] }
 }
 
-/// A file opened from the explorer with a click (a preview tab), and a click in its text that
-/// puts the caret at its start. Its subclasses name the file.
 class EditorStoryline: FilesStoryline {
     override class var isFamily: Bool { self == EditorStoryline.self }
-    /// The file it opens: one of `files`.
     class var file: String { files.first?.path ?? "" }
 
     override func steps() -> [any Step] {
@@ -31,12 +25,9 @@ class EditorStoryline: FilesStoryline {
     }
 }
 
-/// A committed file edited and saved shows its change bar; a commit from outside (the
-/// terminal) clears it without reopening the file. Its subclasses name the repository's folder.
 class GitMarksStoryline: EditorStoryline {
     override class var isFamily: Bool { self == GitMarksStoryline.self }
     override class var tags: Set<Tag> { [.editor] }
-    /// The repository's folder in the storyline's folder ("" for the folder itself).
     class var repo: String { "" }
     override class var files: [(path: String, text: String)] {
         [((repo as NSString).appendingPathComponent("notes.txt"), "one\ntwo\nthree\n")]
@@ -57,17 +48,13 @@ class GitMarksStoryline: EditorStoryline {
     }
 }
 
-/// The folder's own repository.
 final class GitMarksClearOnCommit: GitMarksStoryline {}
 
-/// A repository in a dot folder of the folder's repository (as `.agents` is): its commits
-/// move its own `HEAD`, not the folder's.
 final class GitMarksClearInNestedRepo: GitMarksStoryline {
     override class var repo: String { ".agents" }
     override class var files: [(path: String, text: String)] { super.files + [("README.md", "outer\n")] }
 
     override func steps() -> [any Step] {
-        // After the files are written, before the folder opens.
         var steps = super.steps()
         let outer: [any Step] = [RunGit("init", "-q"), RunGit("add", "README.md"), RunGit("commit", "-qm", "outer")]
         steps.insert(contentsOf: outer, at: 1)
@@ -75,8 +62,6 @@ final class GitMarksClearInNestedRepo: GitMarksStoryline {
     }
 }
 
-/// Find, replace one and then the rest, save, fold, and undo: the editor's find bar and its
-/// keys, the gutter, and the file on disk.
 final class EditorFindReplace: EditorStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     static let original = """
@@ -114,7 +99,6 @@ final class EditorFindReplace: EditorStoryline {
             Expect.editor("line 5 replaced, “1 of 2” left") {
                 $0.text == Self.replacedOne && $0.find?.label == "1 of 2" && $0.find?.matchLines == [6, 11]
             },
-            // Replace All's own shortcut: a view's key equivalent, not the editor's.
             Key(KeyChord(.returnKey, [.command, .option])),
             Expect.editor("every “Hello” replaced, unsaved") {
                 $0.text == Self.replacedAll && $0.find?.label == "No results" && $0.isDirty
@@ -142,8 +126,6 @@ final class EditorFindReplace: EditorStoryline {
     }
 }
 
-/// Go to File with a fuzzy query opens a kept tab with the caret in it; Search finds a line, and
-/// its result opens the file there in a preview tab.
 final class QuickOpenAndSearch: FilesStoryline {
     override class var tags: Set<Tag> { [.files, .gate] }
     override class var files: [(path: String, text: String)] {
@@ -165,7 +147,6 @@ final class QuickOpenAndSearch: FilesStoryline {
             Key(.returnKey),
             Expect("quick open closed") { $0.app.workspace?.storyQuickOpenShown == false },
             Expect.fileTabs("Greet.swift in a kept tab") { $0 == [StoryFileTab(path: "Sources/Greet.swift", preview: false, active: true)] },
-            // The caret goes to the file, as its editor comes up: typing lands in it.
             WaitForFocus(.editor),
             TypeText("@"),
             Expect.editor("“@” typed into Greet.swift") { $0.path == "Sources/Greet.swift" && $0.text.hasPrefix("@func greet()") },
@@ -190,15 +171,11 @@ final class QuickOpenAndSearch: FilesStoryline {
     }
 }
 
-/// Search's results open what they show, as VS Code's do: a click on a match line opens its
-/// file at that line with the match selected (a preview tab), a click on a file's row opens it at
-/// its first match, the chevron alone folds the matches, and Enter on a result keeps its tab.
 final class SearchOpensResults: FilesStoryline {
     override class var tags: Set<Tag> { [.files, .gate] }
     override class var files: [(path: String, text: String)] {
         [
             ("Sources/Greet.swift", "func greet() {\n    // TODO: say hello\n    print(\"Hello\")\n}\n"),
-            // The match far down, so opening it has to scroll.
             ("Long.txt", (1...69).map { "line \($0)" }.joined(separator: "\n") + "\nthe TODO at the end\n"),
         ]
     }
@@ -227,7 +204,6 @@ final class SearchOpensResults: FilesStoryline {
             Expect.fileTabs("the chevron opened nothing") { $0 == [StoryFileTab(path: "Sources/Greet.swift", preview: true, active: true)] },
             Snapshot("search-open-file"),
 
-            // ↓ from the query onto the first result, then Enter keeps its file.
             Command(.search),
             WaitForFocus(.id(StoryID.Search.field)),
             Key(.down),
@@ -239,8 +215,6 @@ final class SearchOpensResults: FilesStoryline {
     }
 }
 
-/// A double click on a file in the explorer keeps its tab and puts the caret in it, though both
-/// clicks come before the file's editor is built.
 final class ExplorerDoubleClick: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [("Notes.txt", "first line\nsecond line\n")] }
@@ -257,9 +231,6 @@ final class ExplorerDoubleClick: FilesStoryline {
     }
 }
 
-/// A chain's row ("a / b") picks the folder a new item goes in, as VS Code's compact folders do:
-/// a click on "a" selects it and underlines it, and New File lands in "a", not in "b". A right
-/// click on another chain's upper name targets it too.
 final class ExplorerChainSegment: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     override class var files: [(path: String, text: String)] { [("a/b/inner.txt", ""), ("x/y/inner.txt", "")] }
@@ -283,7 +254,6 @@ final class ExplorerChainSegment: FilesStoryline {
             Expect("and not in “b”") { $0.app.workspace?.storyHasFile("a/b/new.txt") == false },
 
             RightClick(.id(StoryID.Explorer.segment("x"))), WaitForElement(.id(StoryID.Options.panel)),
-            // New Folder…
             Press(.id(StoryID.Options.item(1))),
             WaitForFocus(.id(StoryID.Explorer.namefield)),
             TypeText("made"),
@@ -293,13 +263,9 @@ final class ExplorerChainSegment: FilesStoryline {
     }
 }
 
-/// A ten-folder chain picks any of its names, the last too, as VS Code's compact folders do: a
-/// click underlines the name it hits, ← and → step the underline along the chain, and New File
-/// lands in the underlined folder. Compress on a name zips that folder beside it.
 final class ExplorerChainDeep: FilesStoryline {
     override class var tags: Set<Tag> { [.files] }
     static let chain = (1...10).map { "d\($0)" }
-    /// The chain's folder `depth` names down: "d1/d2/…".
     static func folder(_ depth: Int) -> String { chain.prefix(depth).joined(separator: "/") }
     override class var files: [(path: String, text: String)] { [(folder(10) + "/f.txt", "")] }
 
@@ -330,7 +296,6 @@ final class ExplorerChainDeep: FilesStoryline {
             Expect("new.txt made in “d5”") { $0.app.workspace?.storyHasFile(Self.folder(5) + "/new.txt") == true },
             Expect("and not in “d10”") { $0.app.workspace?.storyHasFile(Self.folder(10) + "/new.txt") == false },
 
-            // Compress on a chain's name zips that folder beside it, as Finder does.
             TreeMenuItem(Self.folder(3), "Compress", on: .id(StoryID.Explorer.segment(Self.folder(3)))),
             Expect("d3.zip made beside “d3”, not empty", found: { "\($0.app.workspace?.storyFileSize(Self.folder(2) + "/d3.zip") ?? 0) bytes" }) {
                 ($0.app.workspace?.storyFileSize(Self.folder(2) + "/d3.zip") ?? 0) > 0
@@ -341,8 +306,6 @@ final class ExplorerChainDeep: FilesStoryline {
 }
 
 
-/// A folder's right-click menu shows whole, Copy Path and Copy Relative Path included, without
-/// scrolling; a new Markdown file made from it opens as its text, ready to write in.
 final class ExplorerNewMarkdownRaw: FilesStoryline {
     override class var tags: Set<Tag> { [.files, .gate] }
     override class var files: [(path: String, text: String)] { [("docs/readme.md", "# Hi\n")] }
@@ -364,7 +327,6 @@ final class ExplorerNewMarkdownRaw: FilesStoryline {
     }
 }
 
-/// The right-click menu's last item sits inside its panel: nothing left to scroll to.
 private struct MenuShowsWhole: Step {
     let row: String
     let last: String

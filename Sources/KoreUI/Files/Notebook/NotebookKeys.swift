@@ -1,9 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Command mode's keys (design §6): a view behind the cells that holds the keyboard while no
-/// cell is being edited, so single letters act on cells and never type. Edit mode's keys are the
-/// cell editor's (`NotebookTextView`). Keys reach it only while its tab's window has it.
 struct NotebookKeys: NSViewRepresentable {
     let editor: NotebookEditor
 
@@ -16,7 +13,6 @@ struct NotebookKeys: NSViewRepresentable {
 
     func updateNSView(_ view: NotebookKeyView, context: Context) {
         view.editor = editor
-        // Read so a new token reaches here.
         let token = editor.focusToken
         if token != view.token {
             view.token = token
@@ -41,7 +37,6 @@ final class NotebookKeyView: NSView {
         if !handled { super.keyDown(with: event) }
     }
 
-    /// One key in command mode; false lets it go on (⌘W, ⌘T…).
     @MainActor static func handle(_ event: NSEvent, _ editor: NotebookEditor) -> Bool {
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = (event.charactersIgnoringModifiers ?? "").lowercased()

@@ -5,14 +5,9 @@ import Testing
 
 @testable import HostClient
 
-/// The owner, 0.3.10: once a box is linked on KoreNet, everything goes over KoreNet; SSH is for
-/// first setup, or a fallback while the link is down. Its machine look, agent and tool installs
-/// and git identity go over the link (`host.job`); a host key's Trust and Set up never show while
-/// it's linked. mybox's SSH is dead here (a stale tunnel): any SSH call fails the test.
 @MainActor
 @Suite(.serialized)
 struct BoxJobsOverNetTests {
-    /// What the box's link was asked, and how it answers each job.
     @MainActor final class FakeJobs {
         var asks: [JobWire.Ask] = []
         var answer: (JobWire.Ask) -> JobWire.Result? = { JobWire.Result(id: $0.id, status: 0, output: "") }
@@ -27,7 +22,6 @@ struct BoxJobsOverNetTests {
         }
     }
 
-    /// What a Linux box's look prints (`BoxMachine.script`), with `more` lines added.
     static func detected(_ more: [String] = []) -> String {
         (["uname=Linux x86_64", "uid=0", "home=/home/me", "hostname=mybox", "os.ID=ubuntu", "has.curl=/usr/bin/curl", "has.bash=/bin/bash",
           "has.tar=/usr/bin/tar", "has.git=/usr/bin/git", "has.apt-get=/usr/bin/apt-get", "has.npm=/usr/bin/npm"] + more).joined(separator: "\n") + "\n"
@@ -35,7 +29,6 @@ struct BoxJobsOverNetTests {
 
     private func deadSSH() throws -> FakeSSH { try FakeSSH(status: 255, said: "ssh: connect to host 100.91.66.71 port 22: Operation timed out") }
 
-    /// A list whose SSH is dead, its box linked on KoreNet with `jobs` (nil: not linked there).
     private func list(_ fake: FakeSSH, jobs: FakeJobs?) throws -> BoxList {
         let defaults = try #require(UserDefaults(suiteName: "boxjobs-\(UUID().uuidString)"))
         let list = BoxList(defaults: defaults, hosts: { [] }, cacheRoot: fake.root.appendingPathComponent("cache"), connection: { alias in
@@ -62,7 +55,6 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// A probe on KoreNet never looks over SSH beside the link: the link looks once it's up.
     @Test func aProbeOnKoreNetLooksOverTheLinkNotSSH() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }
@@ -75,8 +67,6 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// claude and codex alike: the box builds the install from what it has, never this Mac's
-    /// script over SSH; then it's looked at again, over the link too.
     @Test(arguments: [BoxAgent.claude, .codex])
     func anAgentInstallsOverKoreNet(_ agent: BoxAgent) async throws {
         let fake = try deadSSH()
@@ -102,8 +92,6 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// The box's own words when its install fails; a box whose kore-host takes no jobs needs an
-    /// update (over KoreNet too), and SSH isn't tried either way.
     @Test(arguments: [BoxAgent.claude, .codex])
     func aFailedOrUnsupportedInstallOverKoreNetSaysWhy(_ agent: BoxAgent) async throws {
         let fake = try deadSSH()
@@ -123,9 +111,6 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// 0.3.10b (O1, live): a box linked on KoreNet whose kore-host takes no jobs (0.3.10), never
-    /// looked at (its look needs jobs too): an install said "Check mybox first", which can only fail
-    /// the same way. It says the update it needs; nothing runs, over the link or SSH.
     @Test(arguments: [BoxAgent.claude, .codex])
     func anInstallOnAnOlderLinkedBoxNeverLookedAtSaysItNeedsAnUpdate(_ agent: BoxAgent) async throws {
         let fake = try deadSSH()
@@ -155,8 +140,6 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// A host key's Trust and Set up are SSH's: while the box is linked on KoreNet they never show
-    /// (nor wait on anything); once it isn't, they do, as before.
     @Test func trustAndSetUpNeverShowWhileLinkedOnKoreNet() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }
@@ -175,14 +158,11 @@ struct BoxJobsOverNetTests {
         #expect(apart.box("mybox")?.status == .notSetUp)
         apart.injectStatus("mybox", .failed(offer.line, .trust(offer)))
         #expect(apart.box("mybox")?.status == .failed(offer.line, .trust(offer)))
-        // Lines that aren't SSH's own stay while linked.
         linked.injectStatus("mybox", .failed("mybox didn't update · no room", .update))
         #expect(linked.box("mybox")?.status == .failed("mybox didn't update · no room", .update))
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// A list whose only box is one claimed over KoreNet (no SSH alias: its id is its only name),
-    /// its link up while `jobs.up`.
     private func netOnly(_ fake: FakeSSH, _ jobs: FakeJobs) throws -> (BoxList, String) {
         let defaults = try #require(UserDefaults(suiteName: "boxjobs-\(UUID().uuidString)"))
         let directory = NodeDirectory(defaults: defaults)
@@ -201,9 +181,6 @@ struct BoxJobsOverNetTests {
         return (list, device.uuidString.lowercased())
     }
 
-    /// 0.3.10b (NS2/NS4): with a KoreNet-only box's link down, its look and git went to SSH with
-    /// its id as the alias. Never now: they wait for the link, then say it's down; Set up, Start and
-    /// Update say the same. Once the link is back, all of it goes over the link (claude and codex).
     @Test(arguments: [BoxAgent.claude, .codex])
     func aBoxReachedOverKoreNetOnlyNeverGoesToSSH(_ agent: BoxAgent) async throws {
         let fake = try deadSSH()
@@ -225,10 +202,8 @@ struct BoxJobsOverNetTests {
         #expect(list.box(id)?.status == .failed(down, .tryAgain))
         await list.act(.start, on: id)
         #expect(list.box(id)?.status == .failed(down, .tryAgain))
-        // An install with nothing looked at says the same at once.
         #expect(await list.install(agent, on: id)?.message == down)
         #expect(fake.calls.isEmpty, "SSH to a KoreNet-only box: \(fake.calls)")
-        // The link back while a look waits for it: the look goes over it, then the install.
         let looking = Task { await list.look(id) }
         try await Task.sleep(for: .milliseconds(100))
         jobs.up = true
@@ -238,8 +213,6 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// 0.3.10b (L2): Check again on a box Devices names by its KoreNet id, claimed there and not
-    /// listed yet: it's listed, and its card says how it went (it was blank).
     @Test func checkAgainOnAKoreNetBoxGivesItsCardALine() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }
@@ -254,7 +227,6 @@ struct BoxJobsOverNetTests {
         #expect(fake.calls.isEmpty, "\(fake.calls)")
     }
 
-    /// Not linked on KoreNet (the link down): SSH is the fallback, as before.
     @Test func withoutTheLinkSSHIsTheFallback() async throws {
         let fake = try deadSSH()
         defer { fake.finish() }

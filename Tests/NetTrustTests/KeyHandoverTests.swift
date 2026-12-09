@@ -2,7 +2,6 @@ import Foundation
 import KoreTrust
 import Testing
 
-/// The key handover (RC1): its signed bytes, and what a peer's book takes or refuses.
 @Suite("key handover")
 struct KeyHandoverTests {
     let old = SoftwareIdentity()
@@ -19,7 +18,6 @@ struct KeyHandoverTests {
         try RekeyWire.Ask(id: "a1", device: mac, old: old ?? self.old, new: new ?? self.new, at: at ?? now)
     }
 
-    /// The bytes both keys sign, laid out as agreed (the phone checks the same hex).
     @Test func theSignedBytesAreLaidOutAsAgreed() {
         let handover = KeyHandover(
             device: UUID(uuidString: "00112233-4455-6677-8899-AABBCCDDEEFF")!, oldKey: Data([1, 2]), newKey: Data([3]),
@@ -29,8 +27,6 @@ struct KeyHandoverTests {
             + "00000002" + "0102" + "00000001" + "03" + "000000006b49d200")
     }
 
-    /// `rekey.json` (made by an independent generator from bind.json's keys): the same bytes, and
-    /// its signatures take.
     @Test func theFixtureVectorChecks() throws {
         let fixture = try TestKit.fixture("rekey.json")
         let data = try JSONSerialization.data(withJSONObject: fixture["ask"]!)
@@ -74,19 +70,16 @@ struct KeyHandoverTests {
         var forged = try ask()
         forged.newSig = try SoftwareIdentity().sign(forged.handover.digest)
         #expect(throws: RekeyWire.Refusal.badSignature) { try RekeyWire.check(forged, proven: mac, records: records(old), now: now) }
-        // Signed by a key the record doesn't hold: a stolen session can't name its own old key.
         let stranger = SoftwareIdentity()
         #expect(throws: RekeyWire.Refusal.notTheCurrentKey) {
             try RekeyWire.check(ask(old: stranger), proven: mac, records: records(old), now: now)
         }
-        // Any field changed after signing.
         var moved = try ask()
         moved.handover.at = now.addingTimeInterval(1)
         #expect(throws: RekeyWire.Refusal.badSignature) { try RekeyWire.check(moved, proven: mac, records: records(old), now: now) }
         #expect(throws: RekeyWire.Refusal.badSignature) { try RekeyWire.check(ask(new: old), proven: mac, records: records(old), now: now) }
     }
 
-    /// Five minutes either way; past that the sender reads its clock is off, which way and by how much.
     @Test func aClockOffByMoreThanFiveMinutesSaysSo() throws {
         #expect(try RekeyWire.check(ask(at: now.addingTimeInterval(300)), proven: mac, records: records(old), now: now) == .swap)
         #expect(try RekeyWire.check(ask(at: now.addingTimeInterval(-300)), proven: mac, records: records(old), now: now) == .swap)
@@ -97,29 +90,23 @@ struct KeyHandoverTests {
         #expect(RekeyWire.Refusal.clockOff(by: -3600).description == "This Mac's clock is off by 60 min behind; set it right and try again.")
     }
 
-    /// R1-N1: a record marked an enclave key (enrolled with one, or after its one handover) takes
-    /// no handover, whatever both keys signed: only its owner changes it.
     @Test func anEnclaveKeyNeverMovesByAHandover() throws {
         var book = records(old)
         book[0].enclaveKey = true
         #expect(throws: RekeyWire.Refusal.ownerNeeded) { try RekeyWire.check(ask(), proven: mac, records: book, now: now) }
-        // Its own answer again still reads ok (the record holds the new key).
         book[0].identityKey = new.publicKey
         #expect(try RekeyWire.check(ask(), proven: mac, records: book, now: now) == .already)
-        // A file key said so at enroll, or a record from before 0.3.12: once.
         for marked in [false, nil] as [Bool?] {
             var file = records(old)
             file[0].enclaveKey = marked
             #expect(try RekeyWire.check(ask(), proven: mac, records: file, now: now) == .swap)
         }
-        // The mark survives the record's JSON.
         let json = try TrustJSON.encoder().encode(book[0])
         #expect(try TrustJSON.decoder().decode(DeviceRecord.self, from: json).enclaveKey == true)
     }
 
-    /// The one plain line every owner device shows, in local time.
     @Test func aKeyChangeIsSaidPlainly() {
-        let at = Date(timeIntervalSince1970: 1_800_000_000)  // 08:00 UTC
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
         let change = RekeyWire.Changed(device: mac, name: "MacBook", at: at)
         #expect(change.line(zone: TimeZone(identifier: "UTC")!) == "MacBook's key changed at 08:00. If this wasn't you, remove it.")
         #expect(change.line(zone: TimeZone(identifier: "Asia/Kolkata")!) == "MacBook's key changed at 13:30. If this wasn't you, remove it.")

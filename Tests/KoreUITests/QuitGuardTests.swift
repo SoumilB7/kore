@@ -34,7 +34,6 @@ import Testing
     @Test func itDisarmsByItself() async throws {
         let (guardian, quits) = counted()
         guardian.press(byKey: true, hasWindow: true)
-        // Its timer waits its turn on a busy main thread: a late disarm still counts.
         try await Task.sleep(for: .seconds(1))
         #expect(guardian.armed)
         for _ in 0..<80 where guardian.armed { try await Task.sleep(for: .milliseconds(100)) }

@@ -3,7 +3,6 @@ import Testing
 
 @testable import KoreUI
 
-/// A message pins once its row is above its header, however it got there.
 @MainActor
 struct StickyTrackerTests {
     @Test func pinsWhenTheRowCrossesTheHeader() {
@@ -17,7 +16,6 @@ struct StickyTrackerTests {
         #expect(!tracker.stuck.contains("m"))
     }
 
-    /// A long output arrived at once: the row's last frame was still on screen when it left.
     @Test func pinsWhenTheRowLeavesInOneJump() {
         let tracker = StickyTracker()
         tracker.header("m", 0)

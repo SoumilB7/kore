@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// `system/peer_message_hold` as claude 2.1.318 wrote it (haiku probe, 2026-11-18): held, then
-/// released or dropped. A frame without the message's uuid stays raw.
 @Suite("Claude held peer messages")
 struct PeerHoldEventTests {
     static func event(_ line: String) throws -> ClaudeEvent {

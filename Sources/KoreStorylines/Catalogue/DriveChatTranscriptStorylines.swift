@@ -4,11 +4,7 @@ import KoreCore
 import KoreUI
 import src
 
-// Every chat control driven once, its effect checked (`--tag drive`): the transcript's rows,
-// the live rows under a turn, the changes view, the message rail and a message's actions.
-
 @MainActor enum DriveTranscript {
-    /// A control on the row of the active chat's first turn.
     static func turn(_ what: String, _ id: @escaping @MainActor (String) -> StoryID) -> Locator {
         Locator(what) { app in
             guard let turn = app.chat?.storyTranscript.turns.first else { return .failure(LocatorMiss("no turn yet", pending: true)) }
@@ -16,7 +12,6 @@ import src
         }
     }
 
-    /// The thinking row of the active chat.
     static let thinking = Locator("the thinking row") { app in
         guard let entry = app.chat?.storyTranscript.entries.first(where: { $0.kind == .thinking }) else {
             return .failure(LocatorMiss("no thinking yet", pending: true))
@@ -24,7 +19,6 @@ import src
         return .success(StoryID.Transcript.thinking(entry.id))
     }
 
-    /// A row of the changes view, by the file's name: its folder as the view writes it.
     static func changedFile(_ name: String) -> Locator {
         Locator("the changes view's \(name)") { _ in
             let prefix = "changes.file["
@@ -35,13 +29,11 @@ import src
         }
     }
 
-    /// Whether a row's line (as `rowLines` reads it) is open.
     static func open(_ story: StoryContext, _ kind: String) -> Bool? {
         guard let line = story.app.chat?.storyTranscript.rowLines.first(where: { $0.hasPrefix(kind + "|") }) else { return nil }
         return line.hasSuffix("|true")
     }
 
-    /// A resumed history of `count` short turns.
     static func history(_ count: Int) -> Do {
         Do("a history of \(count) turns") { story in
             try story.activeChat().storyTranscript.replay((1...count).map { (message: "Message \($0)", answer: "Answer \($0).") })
@@ -49,9 +41,6 @@ import src
     }
 }
 
-// MARK: - Live rows
-
-/// A stalled turn's Stop: the CLI is told, and the turn ends stopped.
 final class DriveStalledStop: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -73,7 +62,6 @@ final class DriveStalledStop: ChatStoryline {
     }
 }
 
-/// Three reads in a row, as one "Explored 3": a click opens it to the reads, another closes it.
 final class DriveExploredToggle: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -92,7 +80,6 @@ final class DriveExploredToggle: ChatStoryline {
             WaitForEvent("the third read") { if case .toolFinished(let id, _, _, _) = $0 { id == "r3" } else { false } },
             WaitForElement(row),
             Expect("closed: the reads folded into it") { story in DriveTranscript.open(story, "explored") == false },
-            // Clicked, not pressed: the row's press is its toggle; the click lands on its button.
             Click(row),
             Expect("open: the reads under it") { story in DriveTranscript.open(story, "explored") == true },
             WaitForElement(.id(read)),
@@ -104,7 +91,6 @@ final class DriveExploredToggle: ChatStoryline {
     }
 }
 
-/// A long resumed history opens on its last turns: "Load earlier turns" brings more in.
 final class DriveLoadEarlier: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -116,8 +102,6 @@ final class DriveLoadEarlier: ChatStoryline {
                 guard let first = story.app.chat?.storyTranscript.entries.first(where: { $0.kind == .user }) else { return false }
                 return story.app.chat?.storyTranscript.isBuilt(first.id) == false
             },
-            // Within a screen of the top the turns load as the row's press loads them, so the row
-            // is gone before a press: its effect is checked, the press itself isn't driven.
             Scroll(.answer(turn: 60), to: .top),
             Expect("the earliest turns shown") { story in
                 guard let first = story.app.chat?.storyTranscript.entries.first(where: { $0.kind == .user }) else { return false }
@@ -127,7 +111,6 @@ final class DriveLoadEarlier: ChatStoryline {
     }
 }
 
-/// A fork's "Forked from …" line goes to the original chat while it's open.
 final class DriveForkOriginal: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -148,9 +131,6 @@ final class DriveForkOriginal: ChatStoryline {
     }
 }
 
-// MARK: - Timeline rows
-
-/// A turn that failed while the Mac slept: Continue asks the chat to carry on.
 final class DriveSleptContinue: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -171,7 +151,6 @@ final class DriveSleptContinue: ChatStoryline {
     }
 }
 
-/// "Thought for …": a click opens the thinking, another closes it.
 final class DriveThinkingToggle: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -200,7 +179,6 @@ final class DriveThinkingToggle: ChatStoryline {
     }
 }
 
-/// An answer's Copy, from its accessibility actions: the answer on the pasteboard.
 final class DriveAnswerCopyAction: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -217,7 +195,6 @@ final class DriveAnswerCopyAction: ChatStoryline {
     }
 }
 
-/// An answer's Fork, from its accessibility actions: a fork through that turn, in a new tab.
 final class DriveAnswerForkAction: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.codex] }
@@ -242,9 +219,6 @@ final class DriveAnswerForkAction: ChatStoryline {
     }
 }
 
-// MARK: - Changes view
-
-/// A turn that changed two files, and its changes view open on them.
 class DriveChangesView: ChatStoryline {
     override class var isFamily: Bool { self == DriveChangesView.self }
     override class var tags: Set<Tag> { [.drive] }
@@ -266,7 +240,6 @@ class DriveChangesView: ChatStoryline {
     }
 }
 
-/// A file in the list: a click picks it.
 final class DriveChangesSelect: DriveChangesView {
     override class var variants: [Variant] { [.claude] }
 
@@ -282,7 +255,6 @@ final class DriveChangesSelect: DriveChangesView {
     }
 }
 
-/// Done closes the view, and the composer has the keys again.
 final class DriveChangesDone: DriveChangesView {
     override class var variants: [Variant] { [.codex] }
 
@@ -295,9 +267,6 @@ final class DriveChangesDone: DriveChangesView {
     }
 }
 
-// MARK: - Message rail
-
-/// A click on another message's tick brings that message up: its tick is the lit one.
 final class DriveRailClick: ChatStoryline {
     override class var tags: Set<Tag> { [.drive] }
     override class var variants: [Variant] { [.claude] }
@@ -312,7 +281,6 @@ final class DriveRailClick: ChatStoryline {
             else { throw StoryFailure.modelMissing("a tick on the rail besides the lit one") }
             let element = try await story.element(.id(StoryID.Transcript.rail))
             guard let frame = element.frame else { throw StoryFailure.other("the rail has no frame") }
-            // Ticks are placed down from the rail's top; the window's y runs up.
             try await story.input.pointerClick(element, offset: CGVector(dx: 0, dy: frame.height / 2 - tick.y))
             do {
                 try await story.until("message \(tick.index + 1) read", timeout: .seconds(8)) { transcript.railCurrent == tick.index }

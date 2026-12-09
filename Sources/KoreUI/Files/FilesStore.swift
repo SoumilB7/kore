@@ -3,10 +3,6 @@ import HostClient
 import KoreCore
 import Observation
 
-/// The folder's files as the explorer shows them: folders listed when first opened, a chain
-/// of single-folder folders shown as one row, git states, and one FSEvents stream for the
-/// window that keeps listings, git states and open files current while agents edit.
-/// Made when the explorer first opens or a file tab first shows, not with the window.
 @MainActor @Observable
 final class FilesStore {
     struct Node: Equatable, Sendable {
@@ -15,30 +11,24 @@ final class FilesStore {
         let isFolder: Bool
     }
 
-    /// A visible row: one file or folder, or a chain of folders that each hold one folder.
     struct Row: Identifiable, Equatable {
         enum Kind: Equatable { case node, newFile, newFolder }
 
-        /// The path the row acts on (the chain's last folder).
         let id: String
-        /// The chain's names, root-most first; one name for most rows.
         let names: [String]
         let depth: Int
         let isFolder: Bool
         let isOpen: Bool
         var kind = Kind.node
 
-        /// The folder each name stands for, root-most first; the last is `id`.
         var paths: [String] {
             var paths = [id]
             for _ in names.dropLast() { paths.insert((paths[0] as NSString).deletingLastPathComponent, at: 0) }
             return paths
         }
 
-        /// The row is `path`, or a chain with `path` as one of its folders.
         func shows(_ path: String) -> Bool { id == path || (names.count > 1 && paths.contains(path)) }
 
-        /// The chain's folder `offset` names on from `path` (← and → step through them), if there's one.
         func path(_ offset: Int, from path: String) -> String? {
             guard names.count > 1 else { return nil }
             let paths = self.paths
@@ -55,83 +45,50 @@ final class FilesStore {
 
     let root: String
     private(set) var rows: [Row] = []
-    /// Each path a row shows (a chain's every folder) to that row's place in `rows`.
     @ObservationIgnored private var places: [String: Int] = [:]
     private(set) var git = GitStatus.empty
     private(set) var rootLoaded = false
     private(set) var rootError = false
-    /// Any rows to show; the explorer's frame reads this, not `rows`, so a folder opening
-    /// redraws only the list.
     private(set) var hasRows = false
-    /// The row the keys are on (VS Code's focus). With one item chosen, also the choice.
     var selection: String? {
         didSet {
-            // Moved off the chosen rows (a plain click, an arrow, a rename): back to one.
             if !picked.isEmpty, selection.map(picked.contains) != true { picked = [] }
         }
     }
-    /// The rows chosen with ⌘ or ⇧ (VS Code's multi-select), the selection among them; empty
-    /// while one row is chosen.
     private(set) var picked: Set<String> = []
-    /// Storylines: the tree has the keys (type to find, ⌘A).
     @ObservationIgnored var storyHasKeys = false
-    /// Where a ⇧ range starts: the last row clicked without ⇧.
     @ObservationIgnored private(set) var anchor: String?
-    /// The row a click chose: it's in view, so the list doesn't scroll to it (the keys' and a
-    /// reveal's selection does).
     @ObservationIgnored var pointed: String?
-    /// Counts reveals and clicks: a reveal still listing its folders when a later one or a click
-    /// comes doesn't take the selection back.
     @ObservationIgnored private var choices = 0
-    /// ⌘C / ⌘X in the tree: the paths and whether ⌘V moves them.
     @ObservationIgnored var clipboard: (paths: [String], cut: Bool)?
-    /// The window's undo manager, from the explorer that shows this tree (for storylines' ⌘Z).
     @ObservationIgnored weak var undo: UndoManager?
-    /// The folder a drag is over: it and its open rows fill (look §3).
     var dropTarget: String? { dropping.target }
-    /// A drag over the tree: its target, badge and the folders it sprang open.
     @ObservationIgnored let dropping = TreeDropping()
     var edit: Edit? {
         didSet { if edit != oldValue { rebuild() } }
     }
-    /// Tells the workspace which paths changed on disk (for its open files).
     @ObservationIgnored var onChange: (([String]) -> Void)?
-    /// Tells the workspace which work trees (this folder's or one nested in it) moved `HEAD`,
-    /// the index or a branch: commit, checkout, reset, stash, pull. Their open files' change
-    /// bars are against a `HEAD` that's gone.
     @ObservationIgnored var onGitMove: (([String]) -> Void)?
-    /// The root itself was renamed, moved or deleted, or can't be listed: the window checks
-    /// where its folder went.
     @ObservationIgnored var onRootMoved: (() -> Void)?
 
-    /// A folder listed or dropped tells the watcher's scope; a listing read again doesn't.
     @ObservationIgnored private var children: [String: [Node]] = [:] {
         didSet { if children.count != scopeCount { noteScope() } }
     }
     @ObservationIgnored private var scopeCount = 0
-    /// What the watcher's queue keeps for main (`worth`): the listed folders, the open files.
     @ObservationIgnored private let scope = WatchScope()
     @ObservationIgnored private var expanded: Set<String> = []
     @ObservationIgnored private var watcher: FolderWatcher?
     @ObservationIgnored private var gitRefresh: Task<Void, Never>?
-    /// Git is running for `gitRefresh`; a change meanwhile sets `gitAgain` for one more read.
     @ObservationIgnored private var gitReading = false
     @ObservationIgnored private var gitAgain = false
     @ObservationIgnored private var moved: Set<String> = []
     @ObservationIgnored private var movedReport: Task<Void, Never>?
-    /// Folders to list again, and the pass listing them: reloads asked for meanwhile join it,
-    /// and the rows are rebuilt once at its end.
     @ObservationIgnored private var reloadQueue: Set<String> = []
-    /// Folders whose listing `place` or `unplace` changed since it was last read from disk.
     @ObservationIgnored private var placed: Set<String> = []
     @ObservationIgnored private var reloading: Task<Void, Never>?
-    /// The last paste, duplicate or drop: the next waits for it, so its " copy" names see the
-    /// files the one before made.
     @ObservationIgnored private var fileWork: Task<Void, Never>?
-    /// Pastes, duplicates and drops running or waiting.
     @ObservationIgnored private(set) var fileWorks = 0
 
-    /// `.git` and Finder's litter are hidden; other dotfiles show (VS Code's `files.exclude`).
     nonisolated private static let hidden: Set<String> = [".git", ".DS_Store", ".svn", ".hg"]
 
     init(folder: URL) {
@@ -158,18 +115,12 @@ final class FilesStore {
         scope.folders = Set(children.keys)
     }
 
-    /// The files open in this window's tabs: a change to one always reaches it, wherever it is.
     func watch(open files: Set<String>) {
         scope.files = files
     }
 
-    /// Folders a package manager or a build fills with thousands of files: what changes in them
-    /// reaches main only when it's shown (the folder listed in the Explorer) or open.
     nonisolated static let churned: Set<String> = ["node_modules", ".build", "target", "dist", "build", ".next", "DerivedData"]
 
-    /// Paths `changed` needs, sorted on the watcher's queue: git's index, `HEAD` and refs (no
-    /// other `.git` churn), whatever is in an open file or a listed folder, and anything else
-    /// outside the churned folders (it may change what git says). Each path once.
     nonisolated static func worth(_ paths: [String], root: String, scope: (folders: Set<String>, files: Set<String>)) -> [String] {
         var seen: Set<String> = []
         var kept: [String] = []
@@ -186,8 +137,6 @@ final class FilesStore {
         return kept
     }
 
-    /// Whether a folder on `path` below `root` (the last name too) is one of `churned`; the
-    /// root's own place (a project under ~/build) never counts.
     nonisolated static func inChurned(_ path: String, root: String) -> Bool {
         let below = path.hasPrefix(root + "/") ? path.dropFirst(root.count + 1) : Substring(path)
         return below.split(separator: "/").contains { churned.contains(String($0)) }
@@ -201,15 +150,12 @@ final class FilesStore {
         path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : path
     }
 
-    // MARK: - Opening folders
-
     func toggle(_ path: String) {
         if expanded.contains(path) { collapse(path) } else { expand(path) }
     }
 
     func expand(_ path: String) {
         expanded.insert(path)
-        // The chevron turns at once; a folder not listed yet fills in when its listing comes.
         rebuild()
         if children[path] == nil { Task { await load(path) } }
     }
@@ -224,10 +170,8 @@ final class FilesStore {
         rebuild()
     }
 
-    /// The tree shows `path` selected already (the file a click in it opened).
     func shows(_ path: String) -> Bool { selection == path && row(showing: path)?.id == path }
 
-    /// Opens the folders down to `path` and selects it (a file opened elsewhere, the path row).
     func reveal(_ path: String) async {
         guard !shows(path) else { return }
         choices += 1
@@ -251,14 +195,11 @@ final class FilesStore {
         refreshGit()
     }
 
-    /// Lists a folder off the main thread. A folder holding just one folder lists that one too,
-    /// so the chain shows as one row.
     private func load(_ folder: String, rebuilding: Bool = true) async {
         var listed: [Node]?
         repeat {
             placed.remove(folder)
             listed = await Task.detached { Self.list(folder) }.value
-            // Changed here meanwhile (a restore, a rename): this listing is older than that; again.
         } while placed.contains(folder)
         if folder == root {
             rootLoaded = true
@@ -278,7 +219,6 @@ final class FilesStore {
         if rebuilding { rebuild() }
     }
 
-    /// A folder's entries, folders first (the path row's menu lists them too).
     nonisolated static func list(_ folder: String) -> [Node]? {
         let url = URL(fileURLWithPath: folder, isDirectory: true)
         let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey]
@@ -289,18 +229,15 @@ final class FilesStore {
             let name = url.lastPathComponent
             guard !hidden.contains(name), !FileCarry.isStaging(name) else { return nil }
             let values = try? url.resourceValues(forKeys: Set(keys))
-            // Packages (.app, .xcodeproj) are folders here, as in VS Code.
             return Node(path: folder + "/" + name, name: name, isFolder: values?.isDirectory == true)
         }
         .sorted(by: ordered)
     }
 
-    /// The tree's order: folders first, then by name as Finder sorts.
     nonisolated private static func ordered(_ a: Node, _ b: Node) -> Bool {
         a.isFolder != b.isFolder ? a.isFolder : a.name.localizedStandardCompare(b.name) == .orderedAscending
     }
 
-    /// Lists `folders` again (those shown or listed before) and rebuilds the rows once.
     private func reload(_ folders: Set<String>) {
         reloadQueue.formUnion(folders)
         guard reloading == nil else { return }
@@ -317,10 +254,6 @@ final class FilesStore {
         }
     }
 
-    // MARK: - Listings changed in place
-
-    /// What we just made, renamed, moved or trashed shows at once: the listings we hold change
-    /// here, and the folder's listing from disk follows. Only folders listed already change.
     private func place(_ path: String, isFolder: Bool) {
         let folder = parent(of: path)
         guard var list = children[folder], !list.contains(where: { $0.path == path }) else { return }
@@ -336,14 +269,11 @@ final class FilesStore {
         placed.insert(folder)
     }
 
-    /// Whether `path` is a folder: its listed row's kind, else the disk's.
     private func isFolder(_ path: String) -> Bool {
         if let node = children[parent(of: path)]?.first(where: { $0.path == path }) { return node.isFolder }
         var folder: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &folder) && folder.boolValue
     }
-
-    // MARK: - Rows
 
     private func rebuild() {
         var rows: [Row] = []
@@ -369,7 +299,6 @@ final class FilesStore {
                 rows.append(Row(id: node.path, names: [node.name], depth: depth, isFolder: false, isOpen: false))
                 continue
             }
-            // Compact a chain of folders that each hold only one folder (not while renaming in it).
             var names = [node.name]
             var path = node.path
             while expanded.contains(path), let inner = children[path], inner.count == 1, let only = inner.first, only.isFolder,
@@ -384,7 +313,6 @@ final class FilesStore {
         }
     }
 
-    /// A folder's entries and those on their way into it (`FileCarries`), in the tree's order.
     private func withPending(_ listed: [Node]?, in folder: String) -> [Node] {
         guard let listed else { return [] }
         let coming = FileCarries.shared.pending(in: .mac(folder))
@@ -394,10 +322,8 @@ final class FilesStore {
         return (listed + extra).sorted(by: Self.ordered)
     }
 
-    /// Entries on their way came or went.
     func carriesChanged() { rebuild() }
 
-    /// A carry landed these here: their folders listed again, the last one chosen.
     func landed(_ paths: [String]) async {
         for folder in Set(paths.map(parent(of:))) where folder == root || children[folder] != nil {
             await load(folder, rebuilding: false)
@@ -409,13 +335,10 @@ final class FilesStore {
         rebuild()
     }
 
-    /// The parent folder rows show their guide brighter for (the selection's folder).
     func parent(of path: String) -> String { (path as NSString).deletingLastPathComponent }
 
-    /// The row showing `path`: its own, or the chain it's a folder of.
     func row(showing path: String) -> Row? { index(showing: path).map { rows[$0] } }
 
-    /// Where that row is in `rows`.
     func index(showing path: String) -> Int? { places[path] }
 
     static func places(_ rows: [Row]) -> [String: Int] {
@@ -427,9 +350,6 @@ final class FilesStore {
         return places
     }
 
-    /// The folder whose name is underlined: a chain's selected folder (its last when the row
-    /// is picked as a whole), or the folder a new item's field goes in when that field split it
-    /// from its chain or sits under it.
     var markedFolder: String? {
         switch edit {
         case .newFile(let parent), .newFolder(let parent):
@@ -443,8 +363,6 @@ final class FilesStore {
         }
     }
 
-    // MARK: - Changes on disk
-
     private func changed(_ paths: [String]) {
         var folders: Set<String> = []
         var gitChanged = false
@@ -452,16 +370,12 @@ final class FilesStore {
         var trees: Set<String> = []
         for path in paths {
             if let git = path.range(of: "/.git/") ?? path.range(of: "/.git", options: [.anchored, .backwards]) {
-                // Commits, staging, checkouts; not object churn.
                 if path.hasSuffix("/index") || path.hasSuffix("/HEAD") || path.contains("/refs/") {
                     gitChanged = true
                     trees.insert(String(path[..<git.lowerBound]))
                 }
                 continue
             }
-            // Under an ignored folder (a build, node_modules, a venv) nothing git reports can
-            // change, and builds and tests write thousands of files there: those don't ask git
-            // again. `.gitignore` itself is never under one.
             if !gitChanged, git.state(of: path) != .ignored { gitChanged = true }
             files.append(path)
             let parent = (path as NSString).deletingLastPathComponent
@@ -474,7 +388,6 @@ final class FilesStore {
         if !files.isEmpty { onChange?(files) }
     }
 
-    /// A commit writes the index, a ref and `HEAD` over a few events: one report once they stop.
     private func report(moved trees: Set<String>) {
         moved.formUnion(trees)
         movedReport?.cancel()
@@ -488,11 +401,8 @@ final class FilesStore {
         }
     }
 
-    /// Git states, at most every half second while files keep changing. A change that comes in
-    /// while git runs gets one more read after it, so the last change is never missed.
     private func refreshGit() {
         guard gitRefresh == nil else {
-            // Before git starts, the coming read takes this change in already.
             if gitReading { gitAgain = true }
             return
         }
@@ -509,8 +419,6 @@ final class FilesStore {
         }
     }
 
-    // MARK: - File operations
-
     enum Failure: Error, Equatable {
         case exists(String)
         case invalid
@@ -525,7 +433,6 @@ final class FilesStore {
         }
     }
 
-    /// Whether `name` would clash in `folder` (for the inline field's outline).
     func clash(_ name: String, in folder: String, except: String? = nil) -> Failure? {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         if trimmed.isEmpty || trimmed.contains("/") { return .invalid }
@@ -534,7 +441,6 @@ final class FilesStore {
         return nil
     }
 
-    /// Creates the file or folder the inline field named; the new path on success.
     func create(_ name: String, folder: Bool, in parent: String) -> Result<String, Failure> {
         if let failure = clash(name, in: parent) { return .failure(failure) }
         let path = parent + "/" + name.trimmingCharacters(in: .whitespaces)
@@ -557,12 +463,11 @@ final class FilesStore {
         let parent = (path as NSString).deletingLastPathComponent
         let target = parent + "/" + name.trimmingCharacters(in: .whitespaces)
         if target == path { return .success(path) }
-        // A case-only rename is the same file on macOS.
+        // macOS file systems are case-insensitive: a case-only rename is the same file.
         if target.lowercased() != path.lowercased(), let failure = clash(name, in: parent) { return .failure(failure) }
         do { try FileManager.default.moveItem(atPath: path, toPath: target) } catch {
             return .failure(.system(error.localizedDescription))
         }
-        // The new name shows at once, not after the folder is listed again.
         follow(path, to: target)
         if selection == path { selection = target }
         rebuild()
@@ -574,7 +479,6 @@ final class FilesStore {
         trash([path]).failure
     }
 
-    /// Sends `paths` to the Trash; what went, and where it is now, so undo can bring it back.
     func trash(_ paths: [String]) -> (done: [Trashed], failure: Failure?) {
         var done: [Trashed] = []
         var failure: Failure?
@@ -593,13 +497,11 @@ final class FilesStore {
         return (done, failure)
     }
 
-    /// One item in the Trash and where it came from.
     struct Trashed: Sendable {
         let path: String
         let trashed: URL
     }
 
-    /// Brings trashed items back where they were (undo of a trash, last first).
     func restore(_ items: [Trashed]) -> Failure? {
         var failure: Failure?
         for item in items.reversed() {
@@ -618,41 +520,30 @@ final class FilesStore {
         reload(Set(paths.map(parent(of:))))
     }
 
-    // MARK: - Choosing several (VS Code's ⌘ and ⇧ clicks)
-
-    /// The chosen paths in the tree's order: the picked rows, or the one selection.
     var chosen: [String] {
         guard !picked.isEmpty else { return selection.map { [$0] } ?? [] }
         let order = rows.map(\.id)
         return order.filter(picked.contains) + picked.subtracting(order).sorted()
     }
 
-    /// The chosen paths without any that sit inside another chosen folder (what a trash, move
-    /// or copy acts on).
     var chosenTops: [String] { Self.tops(chosen) }
 
     nonisolated static func tops(_ paths: [String]) -> [String] {
         paths.filter { path in !paths.contains { $0 != path && path.hasPrefix($0 + "/") } }
     }
 
-    /// Whether `row` is among the chosen.
     func isChosen(_ row: Row) -> Bool {
         if picked.isEmpty { return selection.map(row.shows) ?? false }
         return picked.contains(row.id)
     }
 
-    /// A plain click or arrow: just this row.
     func pickOnly(_ path: String?) {
-        // Unchanged is left alone: a write tells every row that reads it to draw again.
         choices += 1
         if !picked.isEmpty { picked = [] }
         anchor = path
         if selection != path { selection = path }
     }
 
-    /// Esc in the tree steps back, as VS Code's: several chosen to the one with the keys, then
-    /// that one to nothing (New File then goes in the folder itself). False when nothing was
-    /// chosen, so Esc goes on to whatever else it does.
     @discardableResult func stepBack() -> Bool {
         if !picked.isEmpty {
             pickOnly(selection)
@@ -664,7 +555,6 @@ final class FilesStore {
         return true
     }
 
-    /// ⌘-click: this row in or out of the choice; the keys go to it.
     func pickToggle(_ path: String) {
         var next = picked.isEmpty ? Set(selection.map { [$0] } ?? []) : picked
         if next.contains(path) { next.remove(path) } else { next.insert(path) }
@@ -678,7 +568,6 @@ final class FilesStore {
         }
     }
 
-    /// ⇧-click or ⇧-arrow: every row from the anchor to `path`.
     func pickRange(to path: String) {
         let from = anchor ?? selection ?? path
         let span = Self.span(rows.map(\.id), from: from, to: path)
@@ -691,7 +580,6 @@ final class FilesStore {
         if selection != path { selection = path }
     }
 
-    /// ⌘A: every row shown.
     func pickAll() {
         let all = rows.filter { $0.kind == .node }.map(\.id)
         guard all.count > 1 else { return }
@@ -700,15 +588,8 @@ final class FilesStore {
         if selection.map(picked.contains) != true { selection = all.first }
     }
 
-    // MARK: - Sticky folders (VS Code's Sticky Scroll)
-
-    /// At most this many folders are pinned over the tree.
     nonisolated static let stickyLimit = 5
 
-    /// The open folders to pin over the tree while `rows[top]` is its top visible row: the
-    /// folders it sits in, root-most first, whose own rows have scrolled off (the innermost
-    /// `stickyLimit`). Empty at depth 0. Rows are walked back by depth, so the cost is the
-    /// distance to the outermost parent, not the tree's size.
     nonisolated static func stickyFolders<R: TreeRowShape>(rows: [R], top: Int) -> [R] {
         guard rows.indices.contains(top) else { return [] }
         var depth = rows[top].depth
@@ -717,7 +598,6 @@ final class FilesStore {
         while depth > 0, i >= 0 {
             let row = rows[i]
             if row.depth < depth {
-                // Only an open folder holds rows; anything else means the walk lost its way.
                 guard row.isFolder, row.isOpen else { break }
                 chain.append(row)
                 depth = row.depth
@@ -727,16 +607,11 @@ final class FilesStore {
         return Array(chain.prefix(stickyLimit).reversed())
     }
 
-    /// The rows between two (both included), in the tree's order; just `to` when `from` isn't shown.
     nonisolated static func span(_ ids: [String], from: String, to: String) -> [String] {
         guard let a = ids.firstIndex(of: from), let b = ids.firstIndex(of: to) else { return [to] }
         return Array(ids[min(a, b)...max(a, b)])
     }
 
-    // MARK: - Compressing (Finder's Compress)
-
-    /// Where Finder's Compress puts the zip of `paths`: "X.zip" beside one item X ("X 2.zip",
-    /// "X 3.zip"… when that's taken), "Archive.zip" in the common folder of several.
     nonisolated static func zipPath(for paths: [String]) -> String {
         let folder: String
         let base: String
@@ -759,9 +634,6 @@ final class FilesStore {
         }
     }
 
-    /// Zips `paths` as Finder's Compress does. ditto runs off the main thread into a scratch
-    /// folder on the same disk, and the zip is renamed into place when it's done, then shown and
-    /// selected; a failure leaves nothing behind.
     func compress(_ paths: [String]) async -> Failure? {
         guard !paths.isEmpty else { return nil }
         let id = String(UUID().uuidString.prefix(8))
@@ -796,7 +668,6 @@ final class FilesStore {
         var source = paths[0]
         var keepParent = true
         if paths.count > 1 {
-            // Several: copies (clones on APFS) in one folder, zipped without it.
             let staged = scratch.appendingPathComponent("Archive").path
             do {
                 try files.createDirectory(atPath: staged, withIntermediateDirectories: false)
@@ -817,42 +688,29 @@ final class FilesStore {
         do { try process.run() } catch { return .failure(failed) }
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { return .failure(failed) }
-        // The name again: another zip may have taken it meanwhile.
         let target = zipPath(for: paths)
         do { try files.moveItem(atPath: temp, toPath: target) } catch { return .failure(failed) }
         return .success(target)
     }
 
-    // MARK: - Moving and copying (drag in the tree)
-
-    /// What to do when a dropped item's name is taken in the folder.
     enum Collision { case replace, keepBoth, cancel }
 
-    /// One move or copy that was done, with what undoing it needs.
     struct Transfer: Sendable {
         let from: String
         let to: String
         let copied: Bool
-        /// What was at `to` before, now in the Trash (a replace).
         let replaced: URL?
     }
 
-    /// Whether `source` can go into `folder`: never into itself or below it; a move into its
-    /// own folder does nothing (a copy there makes a "copy").
     func canDrop(_ source: String, into folder: String, copy: Bool) -> Bool {
         guard folder != source, !folder.hasPrefix(source + "/") else { return false }
         return copy || (source as NSString).deletingLastPathComponent != folder
     }
 
-    /// Moves or copies each of `sources` into `folder`, asking `collision` when a name is
-    /// taken (Cancel stops the rest). Moved folders stay open; the selection follows the last
-    /// item; `moved` is told each move so open tabs follow. The copying and moving run off the
-    /// main thread (a big folder takes a while), one transfer after another.
     func transfer(
         _ sources: [String], into folder: String, copy: Bool, collision: (String) async -> Collision,
         moved: (String, String) -> Void
     ) async -> (done: [Transfer], failure: Failure?) {
-        // In turn: this one's end is what the next waits for.
         let (end, ended) = AsyncStream<Void>.makeStream()
         let previous = fileWork
         fileWork = Task { for await _ in end {} }
@@ -897,7 +755,6 @@ final class FilesStore {
             }
             if case .failure(let error) = result {
                 failure = error
-                // What the replace sent to the Trash goes back where it was.
                 if let replaced { try? manager.moveItem(at: replaced, to: URL(fileURLWithPath: target)) }
                 continue
             }
@@ -918,15 +775,12 @@ final class FilesStore {
         return (done, failure)
     }
 
-    /// File work on a background thread; its error as a failure.
     nonisolated private static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> Result<T, Failure> {
         await Task.detached(priority: .userInitiated) {
             do { return .success(try work()) } catch { return .failure(.system(error.localizedDescription)) }
         }.value
     }
 
-    /// Puts transfers back: a copy goes to the Trash, a move goes home, and what a replace sent
-    /// to the Trash comes back. Last first. `moved` is told each move back.
     func undo(_ transfers: [Transfer], moved: (String, String) -> Void) -> Failure? {
         var failure: Failure?
         let manager = FileManager.default
@@ -951,7 +805,6 @@ final class FilesStore {
         return failure
     }
 
-    /// Does transfers again after an undo, the way they were done.
     func redo(_ transfers: [Transfer], moved: (String, String) -> Void) -> (done: [Transfer], failure: Failure?) {
         var done: [Transfer] = []
         var failure: Failure?
@@ -983,8 +836,6 @@ final class FilesStore {
         return (done, failure)
     }
 
-    /// A renamed or moved item shows at its new place at once, and a moved folder keeps its
-    /// open folders and listings, at their new paths.
     private func follow(_ old: String, to new: String) {
         let folder = isFolder(old)
         unplace(old)
@@ -1000,7 +851,6 @@ final class FilesStore {
                 Node(path: new + $0.path.dropFirst(old.count), name: $0.name, isFolder: $0.isFolder)
             }
         }
-        // Renamed: as many folders, under new names.
         noteScope()
     }
 
@@ -1008,7 +858,6 @@ final class FilesStore {
         reload(Set(transfers.flatMap { [parent(of: $0.from), parent(of: $0.to)] }))
     }
 
-    /// "name copy.ext", then "name copy 2.ext"…, as VS Code names a kept or duplicated item.
     nonisolated static func unusedName(for name: String, in folder: String) -> String {
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
@@ -1028,7 +877,6 @@ final class FilesStore {
         rebuild()
     }
 
-    /// The folder new items go in: the selection's folder, or the root.
     func targetFolder() -> String {
         guard let selection else { return root }
         if row(showing: selection)?.isFolder == true { return selection }
@@ -1042,7 +890,6 @@ final class FilesStore {
     }
 }
 
-/// A tree row as sticky folders read it (the Files and box explorers' rows).
 protocol TreeRowShape {
     var id: String { get }
     var depth: Int { get }
@@ -1052,8 +899,6 @@ protocol TreeRowShape {
 
 extension FilesStore.Row: TreeRowShape {}
 
-/// The listed folders and open files, as the watcher's queue reads them (`FilesStore.worth`):
-/// set on main, read under a lock.
 final class WatchScope: @unchecked Sendable {
     private let lock = NSLock()
     private var _folders: Set<String> = []

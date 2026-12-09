@@ -6,10 +6,6 @@ import LinkProtocol
 import src
 
 extension Chat {
-    /// Where an agent's fork of this chat starts, as the fork on a message's or an answer's menu
-    /// makes it: at the user message `at` names (its row id, its text, or a part only it has), which
-    /// goes back to the fork's composer, or after the last answer. `-N` is the Nth user message from
-    /// the end, as the message scroller counts them while the pointer is over it (`-1` the last).
     package func arsenalForkStart(at ref: String?) async -> Result<(start: ForkStart, draft: String), ArsenalRefusal> {
         if let ref, let back = Self.fromEnd(ref) {
             switch await scrollerMessage(back) {
@@ -34,19 +30,15 @@ extension Chat {
         return .success((start, entry.kind == .user ? entry.text : ""))
     }
 
-    /// "-3" → 3; nil for anything else.
     static func fromEnd(_ ref: String) -> Int? {
         let ref = ref.trimmingCharacters(in: .whitespaces)
         guard ref.hasPrefix("-"), let n = Int(ref.dropFirst()), n > 0 else { return nil }
         return n
     }
 
-    /// The scroller's message `back` from the end, read in from disk first if it isn't loaded, as a
-    /// click on its mark reads it in.
     private func scrollerMessage(_ back: Int) async -> Result<TranscriptLog.Entry, ArsenalRefusal> {
         let store = transcript
         if store.earlierAvailable, store.earlierMarks.isEmpty { await readEarlierMessages() }
-        // A chat nobody sees builds its rows only as it shows: its marks are counted from them.
         store.catchUp()
         var marks = store.messageMarks
         guard back <= marks.count else {
@@ -70,9 +62,6 @@ extension Chat {
 }
 
 extension Workspace {
-    /// A fork as a person opens one: a tab of its own right after the chat's, in front, in its mode
-    /// (so no freer than a caller that reaches it), the same model unless `model` names another it
-    /// lists, its Arsenal off. With `message`, the composer is left empty for it.
     package func arsenalOpenFork(_ chat: Chat, _ start: ForkStart, draft: String, model: String?, message: Bool) -> Result<Chat, ArsenalRefusal> {
         var launch: String?
         if let model {
@@ -82,8 +71,6 @@ extension Workspace {
             case .failure(let refusal): return .failure(refusal)
             }
         }
-        // An imported chat's fork from its start is written again by Kore and opens later, out of
-        // the limits' sight: the user's to make.
         if case .fresh = start, chat.imported != nil {
             return .failure(.init("This chat was imported: only you fork it from its start (its menu's Fork). Fork after a later message instead."))
         }
@@ -98,21 +85,11 @@ extension Workspace {
         return .success(fork)
     }
 
-    /// A new chat as a person opens one: a tab of its own in front, the CLI picked, the model as
-    /// the picker would launch it. Its mode is the CLI's usual one when that's no freer than the
-    /// caller's, else the highest one that is, or `mode` when asked for and allowed. Its Arsenal is off.
-    /// A Codex chat's Plan is its switch, and its permissions still have to pass: Plan restricts
-    /// nothing. `model`, when given, is one the CLI lists in an open chat of Kore's. `quiet`: its
-    /// tab goes at the end and the one in front stays (`--silent`).
-    /// In a box's window it starts no higher than a box chat goes from Arsenal (Auto,
-    /// `LinkPolicy.raiseCap`); with no `mode`, in the highest mode within that and the caller's,
-    /// as the box chat's own usual mode (Manual) would leave it waiting on cards no one sees.
     package func arsenalNewChat(provider id: String, model: String?, mode: String?, under caller: Chat, quiet: Bool = false) -> Result<Chat, ArsenalRefusal> {
         let rank = caller.arsenalRank
         let cap = { (mode: String) in Chat.noFreer(mode, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed) }
         guard let provider = Registry.provider(id) else { return .failure(.init("Kore runs claude or codex.")) }
         let boxCap = { (mode: String) in self.box == nil || LinkPolicy.cappedMode(mode, provider: provider.id) == mode }
-        // Codex's Read only isn't in the menu, but a chat can start in it here.
         let modes = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }
         let named = { (option: ModeOption, name: String) in option.id.lowercased() == name.lowercased() || option.label.lowercased() == name.lowercased() }
         var wanted: ModeOption?
@@ -139,7 +116,6 @@ extension Workspace {
         if let model {
             let known = arsenalModels(provider.id, caller: caller)
             guard !known.isEmpty else {
-                // A box's CLIs list their own: they come with its next snapshot.
                 guard box == nil else { return .failure(.init("\(provider.name) here hasn't listed its models yet: open it without a model.")) }
                 ArsenalModels.fetch(provider.id, folder: folder)
                 return .failure(.init("Kore is still reading \(provider.name)'s models: ask again in a moment, or open it without a model."))
@@ -161,11 +137,7 @@ extension Workspace {
         return .success(chat)
     }
 
-    /// A fork into the other CLI, as Import in a new chat makes one: a new chat of `provider` in a
-    /// tab of its own in front, its mode no freer than the caller's (as `chat.new`'s), the whole
-    /// conversation carried by Kore's handoff, and the tab carrying on in it. Its Arsenal off.
     package func arsenalForkAcross(_ chat: Chat, to provider: String, model: String?, under caller: Chat) async -> Result<Chat, ArsenalRefusal> {
-        // Import carries a history file on this Mac: a box's chats aren't, so none opens there for it.
         if let box { return .failure(.init("A chat on \(NodeNames.name(box.alias)) forks into its own CLI only: leave out provider.")) }
         guard let session = chat.sessionId else { return .failure(.init("Nothing to fork yet: it hasn't started.")) }
         guard !chat.status.isRunning else { return .failure(.init("It's working: fork it into \(Registry.provider(provider)?.name ?? provider) once it's idle.")) }
@@ -183,23 +155,12 @@ extension Workspace {
         return .success(carried)
     }
 
-    /// The models a CLI lists, from a chat of it in this window that has them (the caller's first,
-    /// when it runs where this window's chats do), else as any chat of it last listed them in this
-    /// run (`ArsenalModels`); a box window's, as its box last listed them.
     func arsenalModels(_ provider: String, caller: Chat) -> [ModelOption] {
         let chats = (caller.services.onBox == (box != nil) ? [caller] : []) + tabs.compactMap(\.chat)
         if let found = chats.first(where: { $0.provider.id == provider && !$0.controls.models.isEmpty }) { return found.controls.models }
         return boxModels(provider) ?? ArsenalModels.seen[provider] ?? []
     }
 
-    /// A past chat of this window's, opened as a click in History opens it: its tab in front if it's
-    /// open already, else a tab of its own. `session` is its id, or its short id or the start of it
-    /// (`ShortID.names`) only one has; several are refused, each named.
-    /// Opened, its mode is capped as a new chat's is (no freer than the caller's), and its Arsenal
-    /// stays off whatever it had: a tier is the user's to give it back. In a box's window it opens
-    /// on the box, as that window's History does. `quiet`: the tab in front stays (`--silent`).
-    /// `caller` nil: a service's (`kore send --as`), which the owner allowed: opened at its own
-    /// mode, as History opens it.
     package func arsenalOpen(session: String, under caller: Chat?, quiet: Bool = false) async -> Result<(chat: Chat, opened: Bool), ArsenalRefusal> {
         let wanted = session.trimmingCharacters(in: .whitespaces).lowercased()
         func lookup() -> [SessionSummary] {
@@ -207,7 +168,6 @@ extension Workspace {
             return chats.filter { ids.contains($0.id) }
         }
         var found = lookup()
-        // A box's History is read over the link: read again once before saying it has no such chat.
         if found.isEmpty, box != nil {
             await refresh()
             found = lookup()
@@ -227,19 +187,15 @@ extension Workspace {
             guard let rank else { return true }
             return Chat.noFreer(mode, unreviewed: false, than: rank.id, unreviewed: rank.unreviewed)
         }
-        // As a new chat's: Codex's Read only isn't in the menu, but a chat can be put in it here.
         let capped = provider.modes.filter { $0.listed || $0.id == CodexModes.readOnly }.filter { cap($0.id) }
         guard !capped.isEmpty else {
             let callerMode: String = caller?.controls.activeMode.label ?? ""
             return .failure(.init("Only you can open a \(provider.name) chat from this one: its lowest mode does more on its own than \(callerMode)."))
         }
-        // No freer than the caller from its first start: its history may end higher, and its
-        // replay never takes it there (`ModeCeilings`, here or on the box); the user's pick still can.
         let highest: Int? = capped.map(\.level).max().map { max($0, 1) }
         let ceiling: Int? = caller == nil ? nil : highest
         let chat: Chat
         if let box {
-            // On the box, as its History opens it (a closed chat back on the box, or a session its CLI keeps).
             guard let shown = await openBoxSession(summary, quiet: quiet, ceiling: ceiling) else {
                 return .failure(.init("\(NodeNames.name(box.alias)) didn't open that chat."))
             }
@@ -261,14 +217,11 @@ extension Workspace {
         return .success((chat, true))
     }
 
-    /// The past chats this window's History lists, as `arsenalOpen` looks them up: read once if
-    /// they haven't been yet, or again with `fresh` (a box's, over its link).
     package func arsenalPast(fresh: Bool) async -> [SessionSummary] {
         if fresh || !loaded { await refresh() }
         return chats
     }
 
-    /// The chat's tab to the front, as a click on it.
     package func arsenalShow(_ chat: Chat) -> Bool {
         guard let tab = tab(of: chat) else { return false }
         select(tab)
@@ -276,13 +229,9 @@ extension Workspace {
     }
 }
 
-/// Codex's models read once from a short-lived app-server, for Drive on this Mac.
 extension ArsenalModels {
     private static var fetching: Set<String> = []
 
-    /// Codex's models, read off the main thread once in a run; nothing for a CLI that can't list
-    /// them without a chat, and nothing in a storyline (its CLIs are scripted). Given up after
-    /// `patience`, the app-server closed; a later Drive or model asked for tries again.
     static func fetch(_ provider: String, folder: URL) {
         guard provider == "codex", seen[provider] == nil, !fetching.contains(provider), StorylineSeams.backend == nil else { return }
         fetching.insert(provider)
@@ -291,7 +240,6 @@ extension ArsenalModels {
             let patience = Self.patience
             let work = Task.detached { () -> [JSONValue] in
                 guard let server = try? await CodexAppServer.start(cwd: folder) else { return [] }
-                // Closing it ends the process, which fails the request still waiting.
                 let list = await withTaskCancellationHandler {
                     (try? await server.request("model/list"))?["data"]?.array ?? []
                 } onCancel: {

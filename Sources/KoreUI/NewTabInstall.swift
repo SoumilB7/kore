@@ -2,13 +2,6 @@ import AppKit
 import KoreCore
 import SwiftUI
 
-// New tab's install flow (cli-install.html): a CLI that isn't on the Mac shows the not-installed
-// mark in the provider bar; a click grows the bar upward into the install card, a progress line
-// runs along its top edge while it installs, and "✓ … installed" folds back into the bar.
-
-/// The not-installed mark (cli-missing-mark.html, option 1 "Arrow notch"): the logo dimmed in its
-/// own colour with a ↓ cut into its bottom-right corner, turning accent while hovered. Drawn on a
-/// 24-unit logo whose 28-unit box overhangs it, so the bar keeps its layout.
 struct MissingLogo: View {
     let provider: Provider
     let size: CGFloat
@@ -36,7 +29,6 @@ struct MissingLogo: View {
     }
 }
 
-/// The ↓ in the notch, in the mark's 28-unit box.
 private struct NotchArrow: Shape {
     func path(in rect: CGRect) -> Path {
         let unit = rect.width / 28
@@ -51,7 +43,6 @@ private struct NotchArrow: Shape {
     }
 }
 
-/// The card above the provider row: offer, installing, installed or failed.
 struct InstallCard: View {
     let provider: Provider
     let card: CLIInstalls.Card
@@ -121,7 +112,6 @@ struct InstallCard: View {
     }
 }
 
-/// The progress line along the bar's top edge, inset to clear its rounded corners.
 struct InstallProgressLine: View {
     let fraction: Double
 
@@ -140,8 +130,6 @@ struct InstallProgressLine: View {
     }
 }
 
-/// "Install ⌄": Install runs the official installer; ⌄, shown only when the Mac has Homebrew or
-/// npm, lists the ways it has (a Kore popup).
 private struct InstallButton: View {
     let provider: String
     let methods: [CLIInstaller.Method]
@@ -178,7 +166,6 @@ private struct InstallButton: View {
         .fixedSize()
     }
 
-    /// The ways, opening upward from the button.
     private func showMenu() {
         guard let view = anchor.value.view, let window = view.window else { return }
         let installs = CLIInstalls.shared
@@ -206,7 +193,6 @@ private struct InstallButton: View {
     }
 }
 
-/// A quiet underlined text button (Locate…, Cancel, Copy command).
 private struct InstallLink: View {
     let title: String
     let id: StoryID
@@ -232,7 +218,6 @@ private struct InstallLink: View {
     }
 }
 
-/// The card's one strong action: accent fill, dark words.
 private struct AccentButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

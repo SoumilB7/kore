@@ -2,17 +2,12 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
-/// Audio and video in AVKit's player (VS Code's media preview): video fitted with the inline
-/// controls; audio as its name over the controls. It never plays on its own, pauses when the
-/// tab is left (or the chat's viewer closes), and comes back at the same time.
 struct MediaFileView: View {
     let file: FileInfo
     let context: RendererContext
-    /// The player, once made (the chat's viewer plays and pauses it with Space).
     var playerMade: (AVPlayer) -> Void = { _ in }
     @StateObject private var player = Local<AVPlayer?>(nil)
     @StateObject private var state = Local(MediaState.loading)
-    /// The video's own size (points), which it's never scaled past.
     @StateObject private var natural = Local<CGSize?>(nil)
     @StateObject private var duration = Local<String?>(nil)
     private var url: URL { file.url }
@@ -86,7 +81,6 @@ struct MediaFileView: View {
         RenderTiming.ready(MediaRenderer.id)
     }
 
-    /// 0:42, 3:07, 1:02:09.
     static func clock(_ seconds: Double) -> String {
         let total = Int(seconds.rounded())
         let (h, m, s) = (total / 3600, total / 60 % 60, total % 60)
@@ -94,7 +88,6 @@ struct MediaFileView: View {
     }
 }
 
-/// Where each file was left, for coming back to its tab.
 @MainActor private var positions: [URL: CMTime] = [:]
 
 private struct PlayerHost: NSViewRepresentable {

@@ -10,24 +10,18 @@ import Testing
 @testable import KoreLink
 @testable import KoreUI
 
-/// A box chat at Device (the owner, 2026-12-07, on Edge Cases' FG2-1 to FG2-3): given only at the
-/// Mac with Touch ID, for 24 hours, then Window with a quiet "Device ended · give again"; never by
-/// the link or a move; a Mac chat's Device as it was. An Arsenal-off chat read from another device
-/// says so once an hour at most; closed or archived from there, only on the owner's card.
 extension AgentChannelTests {
     @MainActor
     @Suite("a box chat's Device: Touch ID, 24 hours; Arsenal-off chats across devices", .serialized)
     struct BoxDeviceTests {
         typealias Rig = MacPlaceTests.Rig
 
-        /// The hand clock, the owner at the Mac (answering as `here` says), and the timers set.
         @MainActor final class Owner {
             var now = Date(timeIntervalSince1970: 2_000_000_000)
             var here = true
             var asked: [String] = []
             var timers: [(at: Date, work: @MainActor () -> Void)] = []
 
-            /// The timers due by now, run.
             func tick() {
                 let due = timers.filter { $0.at <= now }
                 timers.removeAll { $0.at <= now }
@@ -35,7 +29,6 @@ extension AgentChannelTests {
             }
         }
 
-        /// The rig with Arsenal as Kore installs it, on its own defaults, the owner and clock faked.
         static func rig(_ cli: String) throws -> (Rig, Owner, () -> Void) {
             let rig = try Rig(cli)
             let owner = Owner()
@@ -73,10 +66,6 @@ extension AgentChannelTests {
 
         static func lines(_ chat: Chat, _ prefix: String) -> Int { chat.transcript.entries.count { $0.text.hasPrefix(prefix) } }
 
-        // MARK: Touch ID, 24 hours
-
-        /// Device for a box's chat: Touch ID first (refused: it stays, and says so); given, for 24
-        /// hours, then Window at once on the channel and on the tab, the popup offering it again.
         @Test(arguments: ["claude", "codex"])
         func touchIDGivesABoxChatDeviceFor24Hours(cli: String) async throws {
             let (rig, owner, done) = try Self.rig(cli)
@@ -97,13 +86,11 @@ extension AgentChannelTests {
             await Self.until(box.arsenal == .device)
             #expect(owner.asked.count == 2 && box.arsenal == .device && AgentGrants.tier(chat: id) == .device)
             #expect(owner.timers.map(\.at) == [owner.now.addingTimeInterval(Arsenal.deviceLease)])
-            // Its end goes to the box with the tier, so the box ends it then itself.
             let ends = Int64(owner.now.addingTimeInterval(Arsenal.deviceLease).timeIntervalSince1970 * 1000)
             #expect(Arsenal.shared.deviceEnds(box) == ends)
 
             owner.now += Arsenal.deviceLease - 1
             #expect(AgentGrants.tier(chat: id) == .device)
-            // Its time up: Window on the channel at once, the timer not run yet (a Mac asleep).
             owner.now += 1
             #expect(AgentGrants.tier(chat: id) == .own)
             owner.tick()
@@ -113,18 +100,15 @@ extension AgentChannelTests {
             let again = try #require(Arsenal.shared.tierItems(box).first)
             #expect(again.title == Arsenal.deviceEndedLine)
 
-            // Given again: Touch ID again, the cue gone.
             again.action?()
             await Self.until(box.arsenal == .device)
             #expect(owner.asked.count == 3 && box.arsenal == .device && !Arsenal.shared.deviceEnded.contains(box.id))
-            // Lowered by the owner: Device needs Touch ID again after.
             Arsenal.shared.choose(.drive, box)
             Arsenal.shared.choose(.device, box)
             await Self.until(owner.asked.count == 4)
             #expect(owner.asked.count == 4)
         }
 
-        /// A Mac chat's Device: no Touch ID, no end.
         @Test(arguments: ["claude", "codex"])
         func aMacChatsDeviceIsAsItWas(cli: String) async throws {
             let (rig, owner, done) = try Self.rig(cli)
@@ -138,8 +122,6 @@ extension AgentChannelTests {
             #expect(AgentGrants.tier(chat: mac.id.uuidString) == .device && mac.arsenal == .device)
         }
 
-        /// Never by the link (a phone, the box's other clients: refused, the box told the tier it
-        /// has), never carried in by a move or a fork: Window there, saying so.
         @Test(arguments: ["claude", "codex"])
         func neverByTheLinkNorAMove(cli: String) async throws {
             let (rig, owner, done) = try Self.rig(cli)
@@ -148,7 +130,6 @@ extension AgentChannelTests {
             let said = LinkControlActions.setArsenal("device", box)
             #expect(!said.ok && said.message == Arsenal.deviceHereLine && box.arsenal == nil, "\(said)")
             #expect(!Arsenal.shared.linkSet(.device, box) && box.arsenal == nil)
-            // A Mac chat by the link: as before.
             let mac = try #require(rig.chats(rig.mac("app")).first)
             if cli == "codex" { mac.setMode(CodexModes.fullAccess, remember: false) }
             #expect(LinkControlActions.setArsenal("device", mac).ok && mac.arsenal == .device)
@@ -158,7 +139,6 @@ extension AgentChannelTests {
             #expect(owner.asked.isEmpty)
         }
 
-        /// Kept across a restart while its time runs; past it, back at Window, saying so.
         @Test(arguments: ["claude", "codex"])
         func keptAcrossARestartUntilItsTime(cli: String) async throws {
             let (rig, owner, done) = try Self.rig(cli)
@@ -169,28 +149,21 @@ extension AgentChannelTests {
             let key = try #require(ArsenalMemory.key(box))
             #expect(ArsenalMemory.deviceUntil(key: key) == owner.now.addingTimeInterval(Arsenal.deviceLease))
 
-            // A restart, an hour on: Device again, its timer set again.
             func restart() {
                 box.arsenal = nil
                 Arsenal.shared.deviceUntil = [:]
                 owner.timers = []
-                // An older box's chat (S1's rest): its tier as this Mac kept it.
                 Arsenal.shared.restore(box, kept: true)
             }
             owner.now += 60 * 60
             restart()
             #expect(box.arsenal == .device && owner.timers.count == 1 && owner.asked.count == 1)
-            // A day on: Window.
             owner.now += Arsenal.deviceLease
             restart()
             #expect(box.arsenal == .own && Arsenal.shared.deviceEnded.contains(box.id) && ArsenalMemory.deviceUntil(key: key) == nil)
             #expect(owner.asked.count == 1)
         }
 
-        // MARK: Arsenal-off chats across devices
-
-        /// A unit test never puts a card on the screen: the real panel denies it at once, named for
-        /// the rigs' check (2026-12-07: a test's card reached the owner's screen).
         @Test func aTestNeverPutsACardOnTheScreen() {
             DeviceCardPanel.refusedInTests = []
             defer { DeviceCardPanel.refusedInTests = [] }
@@ -199,8 +172,6 @@ extension AgentChannelTests {
             #expect(DeviceCardPanel.inUnitTest && allowed == false && !DeviceCardPanel.isOpen && DeviceCardPanel.refusedInTests == ["Close \u{201C}x\u{201D}?"])
         }
 
-        /// Read from another device, an Arsenal-off chat says so: once an hour at most. Not from
-        /// its own device, nor when its Arsenal is on.
         @Test(arguments: ["claude", "codex"])
         func anArsenalOffChatSaysItWasReadFromAfar(cli: String) async throws {
             let (rig, owner, done) = try Self.rig(cli)
@@ -217,25 +188,20 @@ extension AgentChannelTests {
             owner.now += AgentChannel.readCueEvery
             _ = await rig.said("kore_read_chat", ["chat": short])
             #expect(Self.lines(mac, line) == 2)
-            // Its Arsenal on: read as Arsenal lets any chat read it.
             let open = try #require(rig.chats(rig.mac("lit")).first)
             AgentGrants.set(.watch, chat: open.id.uuidString)
             _ = await rig.said("kore_read_chat", ["chat": AgentReads.short(open.id.uuidString)])
             #expect(Self.lines(open, "Read by") == 0)
-            // From its own device: nothing to say.
             let home = try #require(rig.chats(rig.mac("home")).first)
             AgentGrants.set(.device, chat: home.id.uuidString)
             let other = try #require(rig.chats(rig.mac("other")).first)
             let near = await rig.said(home, "kore_read_chat", ["chat": AgentReads.short(other.id.uuidString)])
             #expect(near.ok && Self.lines(other, "Read by") == 0, "\(near.text)")
-            // A Mac chat reading a box's: the box chat says so.
             let peer = try rig.boxChat(in: rig.box, "bc2")
             _ = await rig.said(home, "kore_read_chat", ["chat": AgentReads.short(peer.id.uuidString)])
             #expect(Self.lines(peer, "Read by \u{201C}\(AgentReads.title(home.title))\u{201D} on this Mac") == 1)
         }
 
-        /// The owner's card for closing or archiving an Arsenal-off chat from another device: no
-        /// closes nothing, allow closes it; one with Arsenal on closes at once.
         @Test(arguments: ["claude", "codex"])
         func closingOrArchivingFromAfarAsksTheOwner(cli: String) async throws {
             let (rig, _, done) = try Self.rig(cli)
@@ -247,7 +213,6 @@ extension AgentChannelTests {
             asks.schedule = { _, _ in {} }
             AgentChannel.serviceAsks = { asks }
             AgentGrants.set(.device, chat: rig.boxChat.id.uuidString)
-            // Each with a second tab: closing one never takes the window (a test's isn't Kore's).
             func twoTabs(_ folder: String) throws -> Chat {
                 let window = rig.mac(folder)
                 let tab = ChatTab()
@@ -275,19 +240,16 @@ extension AgentChannelTests {
             let yes = await close(short, then: true)
             #expect(yes?.ok == true && cards.count == 2 && AgentReads.workspace(of: mac) == nil, "\(yes?.text ?? "-")")
 
-            // Its Arsenal on: no card.
             let lit = try twoTabs("lit")
             AgentGrants.set(.watch, chat: lit.id.uuidString)
             let closed = await close(AgentReads.short(lit.id.uuidString), then: nil)
             #expect(closed?.ok == true && cards.count == 2, "\(closed?.text ?? "-")")
-            // One it opened there: its own to close, no card.
             let mine = try twoTabs("mine")
             mine.arsenalOrigins = Chat.origins(madeBy: rig.boxChat)
             mine.opener = ArsenalOpener(by: Workspace.openerKey(rig.boxChat), turn: nil)
             let own = await close(AgentReads.short(mine.id.uuidString), then: nil)
             #expect(own?.ok == true && cards.count == 2, "\(own?.text ?? "-")")
 
-            // A Mac chat archiving a box's: the same card, from the other side.
             let home = try #require(rig.chats(rig.mac("home")).first)
             AgentGrants.set(.device, chat: home.id.uuidString)
             let peer = try rig.boxChat(in: rig.box, "bc2")

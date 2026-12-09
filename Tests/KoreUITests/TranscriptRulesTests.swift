@@ -4,7 +4,6 @@ import Testing
 
 @testable import KoreUI
 
-/// The transcript's placement rules (look.md §5, §8, §10, §11), from short event sequences.
 @MainActor
 @Suite("Transcript rules")
 struct TranscriptRulesTests {
@@ -14,7 +13,6 @@ struct TranscriptRulesTests {
         .modeChanged(ModeChange(mode: to, previous: from, source: source, at: Date()))
     }
 
-    /// A first turn finished, a second running a Bash call.
     private func running() -> Script {
         let s = Script()
         s.turn("t1", "first")
@@ -24,8 +22,6 @@ struct TranscriptRulesTests {
         return s
     }
 
-    // MARK: Queued messages (§10)
-
     @Test func aQueuedMessageWaitsAfterTheSpinner() {
         let s = running()
         let before = s.sections.count
@@ -34,8 +30,6 @@ struct TranscriptRulesTests {
         #expect(s.sections.count == before)
     }
 
-    /// It lands after its anchor, in the turn, and starts a section there: the latest message
-    /// is the one that sticks (owner, 2026-10-26).
     @Test func inTurnLandsAfterItsAnchorInASectionOfItsOwn() {
         let s = running()
         s.on(.messageQueued(id: "q", text: "waiting", attachments: []))
@@ -43,7 +37,6 @@ struct TranscriptRulesTests {
         s.on(.queuedMessage(id: "q", .inTurn(after: "b1")))
         #expect(s.lines.suffix(4) == ["tool Bash running", "§ waiting", "user waiting", "spinner"])
         #expect(s.sections.count == before + 1)
-        // Pinned: it stays in sight, above the answer, when the turn folds.
         s.done("b1")
         s.say("a2", "answer")
         s.finish("t2")
@@ -68,10 +61,6 @@ struct TranscriptRulesTests {
         #expect(!s.lines.contains { $0.hasSuffix("never sent") })
     }
 
-    // MARK: Stop
-
-    /// Both CLIs fold interrupted work alike. Any earlier assistant write-up stays readable;
-    /// Codex's command completes after the turn ends and stays stopped.
     @Test func aStoppedTurnFoldsTheSameForBothCLIs() throws {
         func folded(_ name: String) throws -> [String] {
             let s = Script(name.hasPrefix("codex") ? .codex : .claude)
@@ -91,8 +80,6 @@ struct TranscriptRulesTests {
         #expect(s.lines.contains("tool Bash stopped"))
         #expect(!s.lines.contains("spinner"))
     }
-
-    // MARK: Modes (§8)
 
     @Test func theUsersChangesMergeAndCancelOut() {
         let s = Script()
@@ -127,8 +114,6 @@ struct TranscriptRulesTests {
         #expect(s.lines.contains("fold now \(label("plan"))"))
     }
 
-    /// A new chat's first turn starts before the CLI names its mode. Plan entered and approved
-    /// back to that mode is no change: no " · now".
     @Test func aRoundTripOnTheFirstTurnIsNoChange() throws {
         let s = Script()
         try Recorded.events("claude-plan").forEach(s.store.apply)
@@ -142,8 +127,6 @@ struct TranscriptRulesTests {
         s.on(mode("default", from: "acceptEdits", .refused))
         #expect(s.lines.contains("notice Couldn't switch to \(label("acceptEdits")) · staying on \(label("default"))"))
     }
-
-    // MARK: Compaction, fork, actions (§5, §11)
 
     @Test func aCompactionLeavesItsDividerThenTheSummary() throws {
         let s = Script()
@@ -167,8 +150,6 @@ struct TranscriptRulesTests {
         #expect(divider?.source == TranscriptStore.forkSource)
     }
 
-    /// One answer shows its actions always: the newest finished one. The running turn's message
-    /// can't be forked from.
     @Test func actionsFollowTheNewestAnswer() {
         let s = Script()
         s.turn("t1", "first")
@@ -194,9 +175,6 @@ struct TranscriptRulesTests {
         #expect(s.items.filter { $0.actions?.always == true }.count == 1)
     }
 
-    /// A second width step with the reader's row kept: its frames still at the width before are
-    /// the lazy stack's guesses and move nobody; its first frame at the new width moves the view
-    /// by as much as it moved.
     @Test func quickWidthStepWaitsForTheRowsNewWidth() {
         let hold = WidthHold()
         let offset: CGFloat = 4257
@@ -213,8 +191,6 @@ struct TranscriptRulesTests {
         #expect(y(hold.placed("row", CGRect(x: 36, y: 2398, width: 728, height: 2374), offset: 1817, inset: 0, visible: 623, following: false)) == offset - 402)
     }
 
-    /// The first width step: another row's frame still at the old width comes between, and the
-    /// row kept's next frame at the old width is a guess too; its first at the new width says.
     @Test func firstWidthStepWaitsForTheRowsNewWidth() {
         let hold = WidthHold()
         let offset: CGFloat = 4267
@@ -228,15 +204,11 @@ struct TranscriptRulesTests {
         _ = hold.placed("next", CGRect(x: 40, y: 6300, width: 912, height: 900), offset: offset, inset: 0, visible: 623, following: false)
         #expect(hold.placed("row", CGRect(x: 40, y: 4400, width: 912, height: 2374), offset: offset, inset: 0, visible: 623, following: false) == nil)
         #expect(hold.holding)
-        // Carried out of the built rows before it's laid out at the new width: held, not sought.
         #expect(hold.left("row") == nil)
         #expect(hold.seeking == nil)
         #expect(y(hold.placed("row", CGRect(x: 36, y: 2400, width: 820, height: 2374), offset: offset, inset: 0, visible: 623, following: false)) == offset - 400)
     }
 
-    /// The row kept leaves the built rows before it's laid out at the new width, the rows above
-    /// it laid out anew by estimates: the rows after it, laid out at the old width some time
-    /// (their heights known), say where it went by where they are at the new one.
     @Test func rowsAfterTheRowKeptSayWhereItWent() {
         let hold = WidthHold()
         hold.order = { ["a1", "u2", "row", "u3", "a3"] }
@@ -245,7 +217,6 @@ struct TranscriptRulesTests {
             if case .hold(.offset(let y)) = put { return y }
             return nil
         }
-        // Laid out at the old width, the end first: the rows after it aren't built any more.
         _ = hold.placed("u3", CGRect(x: 40, y: 5330, width: 912, height: 68), offset: 5000, inset: 0, visible: 623, following: false)
         _ = hold.placed("a3", CGRect(x: 40, y: 5398, width: 912, height: 2374), offset: 5000, inset: 0, visible: 623, following: false)
         _ = hold.left("u3")
@@ -253,14 +224,10 @@ struct TranscriptRulesTests {
         _ = hold.placed("row", CGRect(x: 40, y: 2956, width: 912, height: 2374), offset: offset, inset: 0, visible: 623, following: false)
         hold.rest = (offset, false)
         hold.resized()
-        // The new width: a row after it first, at a place of the lazy stack's.
         #expect(y(hold.placed("a4", CGRect(x: 40, y: 5244, width: 820, height: 2374), offset: offset, inset: 0, visible: 623, following: false)) == offset)
-        // Its own frame still at the old width, a guess, and the view carried off it.
         #expect(hold.placed("row", CGRect(x: 40, y: 4557, width: 912, height: 2374), offset: offset, inset: 0, visible: 623, following: false) == nil)
         #expect(hold.left("row") == nil)
-        // The row after it, laid out at the new width: the view goes as far as that row went.
         #expect(y(hold.placed("a3", CGRect(x: 40, y: 2802, width: 820, height: 2374), offset: offset, inset: 0, visible: 623, following: false)) == offset - 2596)
-        // And then by its own frame at the new width.
         #expect(y(hold.placed("row", CGRect(x: 40, y: 360, width: 820, height: 2374), offset: 1821, inset: 0, visible: 623, following: false)) == offset - 2596)
     }
 }

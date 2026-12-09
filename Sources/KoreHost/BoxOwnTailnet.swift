@@ -4,21 +4,13 @@ import LinkProtocol
 import Tailnet
 
 extension HostPaths {
-    /// Kore's own tailnet as last heard on this box (0600): signed in as whom, its key's expiry.
     var tailnetOwn: URL { state.appendingPathComponent("tailnet-own.json") }
-    /// kore-tailnet's SHA-256 as kore-host put it in place (an update) or first ran it: checked
-    /// before every start (`BoxTailnet.verify`), 0600 in kore-host's state.
     var tailnetPin: URL { state.appendingPathComponent("kore-tailnet.sha256") }
 }
 
-/// Kore's own tailnet on this box, kept so it's known while it isn't running (installed Tailscale
-/// overrides): signed in or out, and when its node key runs out.
 package struct BoxOwnRecord: Codable, Equatable, Sendable {
     package var own: NetNodeWire.Own
     package var expiry: Date?
-    /// Its node's key as last seen running (signed in beside Tailscale, or carrying the box):
-    /// told to the owner's Macs in `net.node`, so they know that node is this box before the
-    /// box moves onto it. Kept while it's stopped; replaced when it signs in as a new node.
     package var nodeKey: String?
 
     package init(own: NetNodeWire.Own, expiry: Date? = nil, nodeKey: String? = nil) {
@@ -38,8 +30,6 @@ package struct BoxOwnRecord: Codable, Equatable, Sendable {
         try? PrivateFile.write(data, to: paths.tailnetOwn)
     }
 
-    /// The record once it's signed in, or (`untilSignedIn` false) has a sign-in page; at most
-    /// `within` seconds (the daemon starts Kore's own and hears its control server meanwhile).
     package static func wait(
         _ paths: HostPaths, within: TimeInterval, untilSignedIn: Bool, now: () -> Date = Date.init, pause: () -> Void = { usleep(250_000) }
     ) -> BoxOwnRecord? {
@@ -53,10 +43,6 @@ package struct BoxOwnRecord: Codable, Equatable, Sendable {
         return last
     }
 
-    /// `kore-host join` on a box whose tailnet is Kore's own: until it's signed in the box isn't on
-    /// any tailnet, so no Mac can find it. Its page is said here (signed in with the owner's
-    /// account, from any device), and join waits for the sign-in before it gives its code.
-    /// `wait(seconds, untilSignedIn)` reads the daemon's record; false when it never signed in.
     @discardableResult
     package static func join(wait: (TimeInterval, Bool) -> BoxOwnRecord?, say: (String) -> Void) -> Bool {
         guard let first = wait(25, false)?.own else {
@@ -81,34 +67,26 @@ package struct BoxOwnRecord: Codable, Equatable, Sendable {
         return true
     }
 
-    /// Its sealed state couldn't be opened and was started afresh: signed out until signed in again.
     package static func unreadable(_ paths: HostPaths) {
         BoxOwnRecord(own: .signedOut(.unreadable)).write(paths)
     }
 }
 
-// MARK: Kore's own tailnet on this box, as its owner is shown it
-
 extension HostDaemon {
-    /// Kore's own tailnet here as last heard (nil: no `kore-tailnet`, or never started).
     package var ownTailnet: NetNodeWire.Own? { ownRecord?.own }
 
-    /// What Kore's own node's status says, while it runs (in use, or signing in beside Tailscale).
     func ownStatus(_ status: TailnetStatus) {
         let before = ownRecord?.own
         let page = status.authURL.flatMap { $0.hasPrefix("https://") ? $0 : nil }
         guard let own = NetNodeWire.Own.heard(
             running: status.backendState == .running, needsLogin: status.backendState == .needsLogin, login: status.login, page: page,
             keyExpiry: status.selfNode?.keyExpiry, before: before, now: now()) else { return }
-        // A fresh sign-in after the key change keeps saying why until it's signed in.
         var said = own
         if !own.signedIn, before?.why == .unreadable { said.why = .unreadable }
         let key = status.backendState == .running ? status.selfNode?.publicKey : nil
         ownHeard(said, expiry: own.signedIn ? status.selfNode?.keyExpiry : nil, nodeKey: key)
     }
 
-    /// Kore's own changed: kept, journaled, and every full link hears `net.node` again at once
-    /// (its node key among the box's, the moment it's known).
     package func ownHeard(_ own: NetNodeWire.Own, expiry: Date? = nil, nodeKey: String? = nil) {
         let next = BoxOwnRecord(own: own, expiry: own.signedIn ? (expiry ?? ownRecord?.expiry) : nil, nodeKey: nodeKey ?? ownRecord?.nodeKey)
         guard next != ownRecord else { return }
@@ -120,13 +98,9 @@ extension HostDaemon {
         }
         armOwnExpiry()
         netNodeChanged()
-        // Signed out while installed Tailscale carries the box (its key ran out, or it was
-        // logged out): it signs in again on standby at once, so it's ready the moment it's
-        // needed; its page reaches the owner's Macs in `net.node`.
         if was?.signedIn == true, !own.signedIn, koreTailnet == nil, net?.tailnet != nil { prepareOwn() }
     }
 
-    /// A signed-in node's key running out is a sign-out, said when it happens (no polling).
     func armOwnExpiry() {
         ownExpiryTimer?.cancel()
         ownExpiryTimer = nil
@@ -140,14 +114,9 @@ extension HostDaemon {
             }
         }
         ownExpiryTimer = timer
-        // Days away at most a few months: a timer that long is fine on the main queue.
         DispatchQueue.main.asyncAfter(deadline: .now() + min(wait, 400 * 86400), execute: timer)
     }
 
-    /// Installed Tailscale's peers, while it overrides: Kore's own node, signed in and stopped,
-    /// is listed among them; gone from the list, it was removed in the admin console. Then it's
-    /// signed out (said to the owner's Macs at once) and starts to sign in again, its page
-    /// reaching the Mac. Never on an empty list (a status still filling in).
     func ownStillListed(_ status: TailnetStatus) {
         guard let record = ownRecord, record.own.signedIn, let key = record.nodeKey, !status.peers.isEmpty,
               koreTailnet == nil, ownStandby == nil, !ownPreparing, config.netOn, boxTailnet?.forced != true,
@@ -159,22 +128,14 @@ extension HostDaemon {
         prepareOwn()
     }
 
-    // MARK: Signed in beside installed Tailscale
-
-    /// Installed Tailscale runs and Kore's own isn't signed in here: Kore's own starts only to
-    /// sign in (its page reaches the owner's Mac in `net.node`); once its node runs it stops, its
-    /// state kept. It listens for nothing meanwhile: one node carries traffic (Tailscale's).
     func prepareOwn() {
         guard let box = boxTailnet, !box.forced, ownStandby == nil, !ownPreparing, config.netOn else { return }
-        // Signed in and its node known: nothing to do. Signed in before its key was kept (0.3.8):
-        // started once to read it, so the owner's Macs know that node before the box needs it.
         if ownRecord?.own.signedIn == true, ownRecord?.nodeKey != nil { return }
         guard let helper = box.helper() else { return }
         ownPreparing = true
         let mine = tailnetChoices
         let stopping = koreStopping
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            // After Kore's own still stopping in the same folder (`stopKoreTailnet`).
             stopping.wait()
             let made = try? box.start(helper, try box.key())
             DispatchQueue.main.async {
@@ -185,7 +146,6 @@ extension HostDaemon {
                     }
                     self.ownPreparing = false
                     if let read = BoxOwnRecord.read(self.paths), read != self.ownRecord {
-                        // The start found its sealed state unreadable and began afresh.
                         self.ownRecord = read
                         self.netNodeChanged()
                     }
@@ -221,7 +181,6 @@ extension HostDaemon {
                     continue
                 }
                 if self.ownStandbyLoggedIn(status) { return }
-                // Not running yet: read again shortly, a few times.
                 for wait in TailnetEvent.signInRereads {
                     try? await Task.sleep(for: wait)
                     guard !Task.isCancelled, mine == self.tailnetChoices else { return }
@@ -231,8 +190,6 @@ extension HostDaemon {
         }
     }
 
-    /// After a finished sign-in (`loginFinished`): signed in once its status says so
-    /// (`TailnetStatus.loggedIn`). True once signed in (and stopping).
     private func ownStandbyLoggedIn(_ status: TailnetStatus?) -> Bool {
         guard let status else { return false }
         if ownStandbyHeard(status) { return true }
@@ -243,7 +200,6 @@ extension HostDaemon {
         return true
     }
 
-    /// True once it's signed in (and stopping).
     private func ownStandbyHeard(_ status: TailnetStatus?) -> Bool {
         guard let status else { return false }
         ownStatus(status)
@@ -253,8 +209,6 @@ extension HostDaemon {
         return true
     }
 
-    /// Ends the standby; how its node stops (run it off the main thread, before Kore's own
-    /// starts for real: they share a folder).
     func takeOwnStandby() -> (@Sendable () -> Void)? {
         ownStandbyWatch?.cancel()
         ownStandbyWatch = nil

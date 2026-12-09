@@ -3,8 +3,6 @@ import Testing
 
 @testable import KoreCore
 
-/// Kore's record of the forks it made: listed until the CLI lists them under their title, one
-/// entry either way, and kept across a restart.
 @Suite("Kore forks")
 struct KoreForksTests {
     let folder = URL(fileURLWithPath: "/tmp/kore-forks-project")
@@ -29,7 +27,6 @@ struct KoreForksTests {
         let shown = forks.merged([session("other", "Other")], cli: "claude", agent: .claude, folder: folder)
         #expect(shown.map(\.id) == ["other", "f1"])
         #expect(shown.last?.title == "Refactor (fork)")
-        // Another CLI's list or another folder's has none of it.
         #expect(forks.merged([], cli: "codex", agent: .codex, folder: folder).isEmpty)
         #expect(forks.merged([], cli: "claude", agent: .claude, folder: URL(fileURLWithPath: "/tmp/elsewhere")).isEmpty)
         #expect(forks.find(cli: "claude", id: "f1")?.made == false)
@@ -49,10 +46,8 @@ struct KoreForksTests {
         let (forks, url) = store()
         defer { try? FileManager.default.removeItem(at: url) }
         forks.add(fork("claude", key: "f1"))
-        // The CLI wrote the first message before the fork's name.
         let shown = forks.merged([session("f1", "fix the theme")], cli: "claude", agent: .claude, folder: folder)
         #expect(shown.map(\.title) == ["Refactor (fork)"])
-        // Listed: the CLI has the session, so it opens as itself from here.
         #expect(forks.find(cli: "claude", id: "f1")?.made == true)
     }
 
@@ -62,7 +57,6 @@ struct KoreForksTests {
         forks.add(fork("codex", key: "k1"))
         #expect(forks.merged([], cli: "codex", agent: .codex, folder: folder).map(\.id) == ["k1"])
         forks.identified(cli: "codex", key: "k1", as: "thread-9")
-        // Found by either id, made once the CLI named it.
         #expect(forks.find(cli: "codex", id: "k1")?.id == "thread-9")
         #expect(forks.find(cli: "codex", id: "thread-9")?.made == true)
         let shown = forks.merged([session("thread-9", "Refactor (fork)", agent: .codex)], cli: "codex", agent: .codex, folder: folder)

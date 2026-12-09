@@ -1,12 +1,8 @@
 import AppKit
 import KoreUI
 
-// Kore's own questions and tips where macOS's alerts and tooltips were (`KoreAsk`, `KoreTip`):
-// each opens in the window, Esc and Return answer it, and the answer does what it says.
-
 @MainActor private var card: Locator { .id(StoryID.Ask.card) }
 
-/// The question up now is `key`, its answers these words.
 @MainActor private func asking(_ key: String, _ choices: [String]? = nil) -> [any Step] {
     [
         WaitForElement(card),
@@ -16,14 +12,12 @@ import KoreUI
 
 @MainActor private var answered: [any Step] { [ExpectElement(card, .absent), Expect("no question up") { _ in KoreAsk.storyOpen == nil }] }
 
-/// Lets time pass (a tip's rest), with nothing to wait for.
 struct Rest: Step {
     let milliseconds: Int
     var label: String { "Wait \(milliseconds) ms" }
     func run(_ story: StoryContext) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }
 }
 
-/// Picks the open option popup's item titled `title`.
 struct PickOption: Step {
     let title: String
     var label: String { "Pick “\(title)”" }
@@ -38,8 +32,6 @@ struct PickOption: Step {
     }
 }
 
-/// The chat tab's Rename…: Kore's question with the name in its field. Return renames, Esc and
-/// Cancel leave the name.
 final class AskRenameChat: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
 
@@ -68,8 +60,6 @@ final class AskRenameChat: ChatStoryline {
     }
 }
 
-/// A file tab with unsaved edits closing: Save, Don't Save or Cancel, in Kore's card. Esc keeps
-/// the tab and its edits; Don't Save closes it and leaves the disk; Return saves and closes.
 final class AskUnsavedTab: FilesStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -85,7 +75,6 @@ final class AskUnsavedTab: FilesStoryline {
             story.stash(Saved.self) { Saved() }.autoSave = FileAutoSave.shared.isEnabled
             FileAutoSave.shared.isEnabled = false
         }] + super.steps() + [
-            // A chat tab beside it: closing the file's tab isn't closing the window.
             Command(.newTab), Command(.toggleExplorer),
             Press(.treeRow(Self.path)), Click(.editor), WaitForFocus(.editor), Key(KeyChord(.up, .command)),
             TypeText("edit "),
@@ -118,7 +107,6 @@ final class AskUnsavedTab: FilesStoryline {
     }
 }
 
-/// A window with unsaved edits closing asks first, in its own card; Esc keeps the window.
 final class AskUnsavedWindow: EditorStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -146,7 +134,6 @@ final class AskUnsavedWindow: EditorStoryline {
     }
 }
 
-/// Move to Trash asks once, in Kore's card: Esc leaves the file, Return trashes it.
 final class AskTrashFile: FilesStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -172,8 +159,6 @@ final class AskTrashFile: FilesStoryline {
     }
 }
 
-/// A drop of several asks first; a name already there asks Replace, Keep Both or Cancel with
-/// "Apply to all". Esc moves nothing; Return moves; Keep Both keeps both.
 final class AskMoveAndCollision: FilesStoryline {
     override class var tags: Set<Tag> { [.editor, .gate] }
     override class var variants: [Variant] { [.claude, .codex] }
@@ -208,8 +193,6 @@ final class AskMoveAndCollision: FilesStoryline {
     }
 }
 
-/// Quitting with work running asks in Kore's card (asked here without quitting): Esc and
-/// Cancel say no, Quit says yes.
 final class AskQuitWhileWorking: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.only] }
@@ -245,8 +228,6 @@ final class AskQuitWhileWorking: ChatStoryline {
     }
 }
 
-/// Closing a terminal running a command asks in Kore's card: Esc keeps it, Stop and Close
-/// says yes; Tab moves the ring and Return picks what it's on.
 final class AskTerminalClose: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.only] }
@@ -278,8 +259,6 @@ final class AskTerminalClose: ChatStoryline {
     }
 }
 
-/// Kore's hover tip: it shows after the pointer rests, one at a time, and goes at a key or the
-/// pointer leaving. Nothing shows while a question is up.
 final class KoreTipShows: ChatStoryline {
     override class var tags: Set<Tag> { [.chat, .gate] }
     override class var variants: [Variant] { [.only] }

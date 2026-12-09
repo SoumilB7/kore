@@ -4,11 +4,6 @@ import LinkProtocol
 import src
 import SwiftUI
 
-/// The box row's one popup: a line per agent (claude, codex, gh) with its one action (Install,
-/// Sign in), then what else differs from this Mac, each with its safe fix (Update, Use mine,
-/// Copy) or listed only (MCP servers, skills: they can carry secrets, so nothing is copied).
-/// Opened from the row's line or its menu; one Kore popup at a time, in the window, closed by a
-/// click outside or Esc.
 @MainActor
 final class BoxCard {
     static let shared = BoxCard()
@@ -19,7 +14,6 @@ final class BoxCard {
     private var origin = CGPoint.zero
     private weak var anchor: NSView?
 
-    /// The agents popup for `alias`, under `anchor`.
     func showAgents(_ alias: String, under anchor: NSView?) {
         guard let anchor, let window = anchor.window, let content = window.contentView else { return }
         close()
@@ -45,8 +39,6 @@ final class BoxCard {
                 MainActor.assumeIsolated { self?.close() }
             })
         }
-        // The Welcome fits its content, so what the card does can resize it (a sign-in line comes):
-        // the card stays, under its anchor.
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.follow() }
         })
@@ -80,7 +72,6 @@ final class BoxCard {
     }
 }
 
-/// An NSView under a SwiftUI view, handed to `set`, for placing a popup by it.
 struct BoxAnchor: NSViewRepresentable {
     let set: (NSView) -> Void
     func makeNSView(context: Context) -> NSView {
@@ -91,26 +82,22 @@ struct BoxAnchor: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { set(view) }
 }
 
-/// What the agents popup shows: the agents, the differences, and Check again.
 struct BoxAgentsView: View {
     let alias: String
     let resized: (CGSize) -> Void
     let close: () -> Void
     @StateObject private var connection = Local<HostConnection?>(nil)
-    /// An agent's install under way, or why it failed: by agent or difference id.
     @StateObject private var working = Local<[String: String]>([:])
     @StateObject private var failed = Local<[String: BoxSetup.Failure]>([:])
     @StateObject private var checking = Local(false)
 
     private var list: BoxList { .shared }
-    /// Check again's own failure, among `failed`.
     private static let checkKey = "check"
 
     var body: some View {
         let box = list.box(alias)
         let machine = box?.machine
         VStack(alignment: .leading, spacing: Space.sm) {
-            // The one essential line: what the machine is, and the route its link is on now.
             let route = Devices.shared.boxRoute(alias)
             Text([machine?.kind ?? NodeNames.name(alias), route?.line].compactMap { $0 }.joined(separator: " · "))
                 .font(Chrome.caption).foregroundStyle(Theme.tertiary).lineLimit(1)
@@ -123,7 +110,6 @@ struct BoxAgentsView: View {
             if !rest.isEmpty || !notes.isEmpty {
                 Rectangle().fill(Theme.border).frame(height: Stroke.hairline)
                 ForEach(rest) { difference in differenceLine(difference) }
-                // Said, not counted: what Fix doesn't change (a newer CLI there, setup listed only).
                 ForEach(notes) { note in differenceLine(note, quiet: true) }
             }
             HStack(spacing: Space.sm) {
@@ -153,9 +139,6 @@ struct BoxAgentsView: View {
         }
     }
 
-    // MARK: Kore's tailnet
-
-    /// Kore's own tailnet there, as the box last said: signed in as whom, or signed out · Sign in.
     @ViewBuilder private func ownLine() -> some View {
         let _ = KoreNetSwitch.shared?.nodeRevision
         if let own = NodeDirectory.shared.entry(forKey: alias)?.own {
@@ -173,14 +156,10 @@ struct BoxAgentsView: View {
         }
     }
 
-    /// Its page when the box has one (opened here, for this Mac's account), else Kore's own there
-    /// signs in afresh and its page opens.
     private func signInOwn(_ own: NetNodeWire.Own) {
         if let page = own.page, let url = URL(string: page) { return Devices.shared.openURL(url) }
         BoxUpgrades.shared.relogin(alias)
     }
-
-    // MARK: Agents
 
     @ViewBuilder private func agentLine(_ agent: BoxAgent, machine: BoxMachine?) -> some View {
         let installed = machine?.has(agent.rawValue) == true
@@ -213,14 +192,10 @@ struct BoxAgentsView: View {
             let why = await list.install(agent, on: alias)
             working.value[key] = nil
             failed.value[key] = why
-            // Failed or not, the card says what's there now: the logins read again, and compared.
             await readLogins()
         }
     }
 
-    // MARK: Differences
-
-    /// The lines the agent lines don't already say (a missing CLI, a login).
     private func differences(_ lines: [BoxParity.Difference]?) -> [BoxParity.Difference] {
         (lines ?? []).filter { difference in
             !(difference.id.hasPrefix("login.") || BoxAgent.allCases.contains { difference.id == "tool." + $0.rawValue })
@@ -264,9 +239,6 @@ struct BoxAgentsView: View {
         }
     }
 
-    // MARK: Logins
-
-    /// Each side's logins, then the compare again with them.
     private func readLogins(refresh: Bool = false) async {
         guard let accounts = connection.value?.accounts, let machine = list.box(alias)?.machine else { return }
         var boxLogins: [String: BoxLogin] = [:]
@@ -295,7 +267,6 @@ struct BoxAgentsView: View {
     }
 }
 
-/// Copy, for a command the user runs in their own Terminal; "Copied" for a moment after.
 struct CopyButton: View {
     let text: String
     @StateObject private var copied = Local(false)
@@ -316,6 +287,5 @@ struct CopyButton: View {
 }
 
 extension StoryID.Boxes {
-    /// The agents card's Copy for a command, by the command (storylines).
     package static func copyCommand(_ command: String) -> StoryID { StoryID(.titlebar, "boxes.copy", key: command) }
 }
