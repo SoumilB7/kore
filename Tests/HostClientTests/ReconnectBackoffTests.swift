@@ -161,24 +161,24 @@ struct ReconnectBackoffTests {
         // backoff's first wait cut short), and fails; the failures before never park the next.
         let burst = 8
         for n in 1...burst {
-            #expect(await until(5) { dials.hosts.count == n && clock.waiting > 0 && !connection.dialing }, "dial \(n) failed with no wait after it")
+            #expect(await until { dials.hosts.count == n && clock.waiting > 0 && !connection.dialing }, "dial \(n) failed with no wait after it")
             if n < burst { connection.networkChanged() }
         }
         // IPv4 back: its change's dial fails too (the tailnet node isn't up yet), and then a quick
         // try (at most `quickWait`), not a parked 120 s.
         let before = clock.asked.count
         connection.networkChanged()
-        #expect(await until(5) { dials.hosts.count == burst + 1 })
-        #expect(await until(5) { clock.asked.dropFirst(before).contains { $0 <= HostConnection.quickWait || $0 == connection.parkedRetry } })
+        #expect(await until { dials.hosts.count == burst + 1 })
+        #expect(await until { clock.asked.dropFirst(before).contains { $0 <= HostConnection.quickWait || $0 == connection.parkedRetry } })
         #expect(!clock.asked.dropFirst(before).contains(connection.parkedRetry), "parked after one dial on the network back")
         #expect(!connection.parked)
         // The node comes up: the next quick try reaches it, within seconds.
         node.up = true
         clock.advance(HostConnection.quickWait)
-        #expect(await until(5) { dials.hosts.count == burst + 2 })
+        #expect(await until { dials.hosts.count == burst + 2 })
         guard dials.hosts.count == burst + 2 else { return connection.release(.window) }
         _ = await dials.hosts.last!.handshake(windows: [], chats: [])
-        #expect(await until(5) { connection.isOnline })
+        #expect(await until { connection.isOnline })
         connection.release(.window)
     }
 
@@ -199,7 +199,7 @@ struct ReconnectBackoffTests {
         connection.parkedRetry = .seconds(120)
         connection.sleep = clock.sleep
         connection.retain(.window)
-        #expect(await until(5) { dials.hosts.count == 1 && clock.waiting > 0 })
+        #expect(await until { dials.hosts.count == 1 && clock.waiting > 0 })
         // A change every 10 s for 10 min; time moves a second at a time, each dial's failure in.
         for _ in 0..<60 {
             connection.networkChanged()
@@ -249,7 +249,7 @@ struct ReconnectBackoffTests {
         // The box's node comes online for real: its first dial is refused, its listener is up 3 s on.
         let before = dials.hosts.count
         connection.peerOnline()
-        #expect(await until(5) { dials.hosts.count == before + 1 && clock.waiting > 0 && !connection.dialing })
+        #expect(await until { dials.hosts.count == before + 1 && clock.waiting > 0 && !connection.dialing })
         #expect(!connection.parked, "parked 120 s after a box-online dial was refused")
         var waited = Duration.zero
         var linked = false
@@ -259,7 +259,7 @@ struct ReconnectBackoffTests {
             if waited == .seconds(3) { box.listening = true }
             if dials.hosts.count > before + 1, let host = dials.hosts.last, !host.closed {
                 _ = await host.handshake(windows: [], chats: [])
-                linked = await until(5) { connection.isOnline }
+                linked = await until { connection.isOnline }
             }
             _ = await until(1) { clock.waiting > 0 && !connection.dialing }
         }

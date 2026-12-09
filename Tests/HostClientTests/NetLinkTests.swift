@@ -315,7 +315,7 @@ struct NetLinkTests {
         defer { connection.release() }
         await welcome112(await dials.next())
         var welcomed = 1
-        #expect(await until(5) { connection.isOnline && connection.route != .net })
+        #expect(await until { connection.isOnline && connection.route != .net })
         // Each SSH dial a move's failure makes is answered as the box would.
         func answerSSH() async {
             while dials.hosts.count > welcomed {
@@ -339,7 +339,7 @@ struct NetLinkTests {
         // The first failure falls back, the second holds 30 s, its end tries once more: 3 at most.
         #expect(tries <= 3, "\(tries) KoreNet tries in a minute of status reads")
         #expect(downs <= 3, "the SSH link went down \(downs) times")
-        #expect(await until(5) { connection.isOnline })
+        #expect(await until { connection.isOnline })
     }
 
     /// A KoreNet dial the link let go while its `open` ran (a relink, a switch) never says hello:
@@ -606,7 +606,7 @@ struct NetLinkTests {
         // Waiting its backoff: Running again (already known as Running) dials it now.
         await clock.pending(Self.backoff[0])
         local.push(.state(.running))
-        #expect(await until(5) { dials.hosts.count == 2 }, "Running didn't redial the waiting link")
+        #expect(await until { dials.hosts.count == 2 }, "Running didn't redial the waiting link")
         // A whole status that says Running does too.
         guard dials.hosts.count == 2 else { return connection.release() }
         dials.hosts[1].close()
@@ -614,7 +614,7 @@ struct NetLinkTests {
         var running = local.held.withLock { $0.status }
         running.backendState = .running
         local.push(.status(running))
-        #expect(await until(5) { dials.hosts.count == 3 }, "a Running status didn't redial the waiting link")
+        #expect(await until { dials.hosts.count == 3 }, "a Running status didn't redial the waiting link")
         connection.release()
         switcher.set(false)
     }

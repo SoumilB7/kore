@@ -74,7 +74,7 @@ struct LinkZipTests {
         put("stop", 100, urgent: true)
         #expect(wire.order == ["stop"])
         gate.signal()
-        #expect(await until(5) { wire.order.count == 3 })
+        #expect(await until { wire.order.count == 3 })
         #expect(wire.order == ["stop", "big", "small"])
         #expect(lane.bytes.sent["big"]?.wire ?? .max < 2000 && lane.bytes.sent["small"]?.wire == lane.bytes.sent["small"]?.raw)
     }
