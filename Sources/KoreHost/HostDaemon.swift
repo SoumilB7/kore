@@ -32,6 +32,10 @@ package final class HostDaemon {
     package private(set) var closedChats: [HostChat] = []
     /// 0.3.14 (S4): who lays out the box's windows, and its windows as it keeps them (dormant).
     package private(set) lazy var layoutStore = HostLayoutStore(state: paths.state, writer: Self.version)
+    /// 0.3.14 (S4c, F12): the one wait for the box's reminders, armed from the switch on.
+    let boxReminders = BoxReminderClock()
+    /// 0.3.14 (S4c, F16): box chats' asks of each other as the box keeps them from the switch on.
+    package private(set) lazy var askLedger = HostAskLedger(state: paths.state)
     /// This box's folders' last work (`last-work.json` in its state folder): which of its chats last
     /// edited a file there, and when. Read off the main thread at first use; the Mac asks (`fs.work`).
     package private(set) lazy var lastWork: LastWorkFile = {
@@ -496,6 +500,7 @@ package final class HostDaemon {
         hc.markClosed(at: Date())
         hc.stream.close()
         edits[hc.id] = nil
+        askLedger.gone(hc.id)
         chats.removeAll { $0 === hc }
         // Kept, hidden, so it can be reopened: the last `keptClosed`, and none past a month.
         closedChats.append(hc)

@@ -1,5 +1,6 @@
 import Foundation
 import LinkProtocol
+import src
 
 /// Who lays out a box's windows (0.3.14, S4; the replica plan's §6, INV-13, INV-14, F24, F29, L4):
 /// `legacy` (the Mac, as before), `frozen` (a switch under way) or `active` (the box), with a
@@ -82,6 +83,8 @@ package final class HostLayoutStore {
     let authorityURL: URL
     let windowsURL: URL
     let batchURL: URL
+    /// `windows.json` as last written whole (D14): what a lost or unreadable one is restored from.
+    let backupURL: URL
     let writer: String
     let now: () -> Int64
     package private(set) var authority: BoxAuthority
@@ -95,6 +98,7 @@ package final class HostLayoutStore {
         authorityURL = state.appendingPathComponent("authority.json")
         windowsURL = state.appendingPathComponent("windows.json")
         batchURL = state.appendingPathComponent("close-batch.json")
+        backupURL = state.appendingPathComponent("windows.json.prev")
         self.writer = writer
         self.now = now
         authority = .legacy(writer)
@@ -120,12 +124,22 @@ package final class HostLayoutStore {
             authorityExtra = extra
         }
         var rebuild = false
+        var restored = false
         switch Self.read(windowsURL, as: BoxLayout.self) {
         case .missing:
-            rebuild = true
+            // Lost (D14): its last good copy first, else made again from the chats.
+            if case .read(let kept, let extra) = Self.read(backupURL, as: BoxLayout.self) {
+                (layout, layoutExtra, restored) = (kept, extra, true)
+            } else {
+                rebuild = true
+            }
         case .bad:
             bad.append(Self.setAside(windowsURL, at: now()))
-            rebuild = true
+            if case .read(let kept, let extra) = Self.read(backupURL, as: BoxLayout.self) {
+                (layout, layoutExtra, restored) = (kept, extra, true)
+            } else {
+                rebuild = true
+            }
         case .read(let kept, let extra) where kept.version <= BoxLayout.current:
             layout = kept
             layoutExtra = extra
@@ -139,13 +153,15 @@ package final class HostLayoutStore {
             authority.dryRun = nil
             rebuild = true
         }
-        if !bad.isEmpty {
-            note = "Rebuilt its window list from its chats (a file didn't read; kept aside)"
-            HostJournal.note("state rebuilt", ["files": bad.joined(separator: ",")])
+        if !bad.isEmpty || restored {
+            note = restored && !rebuild ? Self.restoredNote : Self.rebuiltNote
+            HostJournal.note(restored && !rebuild ? "state restored" : "state rebuilt", ["files": bad.joined(separator: ","), "from": restored ? backupURL.lastPathComponent : "chats"])
         }
         let at = now()
         if rebuild, layout.version <= BoxLayout.current {
             layout = BoxLayout(windows: windows.map { $0.with(editedAt: at) })
+            saveLayout()
+        } else if restored, layout.version <= BoxLayout.current {
             saveLayout()
         }
         authority.writer = writer
@@ -171,7 +187,8 @@ package final class HostLayoutStore {
     /// before the switch), then a window the box made and changed after the Mac's, then the Mac's.
     /// A folder the box doesn't serve, a reminder for a chat it doesn't have, and every board
     /// (until the switch, F37) are refused. A dry run writes only that it ran.
-    func dryRun(_ export: LayoutExport, serves: (String) -> Bool, has: (String) -> Bool) -> LayoutReceipt {
+    /// A held message is taken once (F18): one the chat holds or held already is the box's.
+    func dryRun(_ export: LayoutExport, serves: (String) -> Bool, has: (String) -> Bool, holds: (String, String) -> Bool) -> LayoutReceipt {
         let mine = Dictionary(layout.windows.map { ($0.folder, $0) }, uniquingKeysWith: { a, _ in a })
         var items: [LayoutReceipt.Item] = []
         for window in export.windows {
@@ -195,12 +212,36 @@ package final class HostLayoutStore {
                     ? .init(kind: "reminder", ref: reminder.chatId, outcome: .take)
                     : .init(kind: "reminder", ref: reminder.chatId, outcome: .refuse, why: "No such chat on the box."))
         }
+        for item in export.held ?? [] { items.append(Self.heldOutcome(item, has: has, holds: holds)) }
         let count = { (outcome: LayoutReceipt.Outcome) in items.filter { $0.outcome == outcome }.count }
         authority.dryRun = .init(export: export.export, at: now(), writer: writer, taken: count(.take), kept: count(.keepBox), refused: count(.refuse))
         authority.writer = writer
         saveAuthority()
         HostJournal.note("layout dry run", ["export": export.export, "take": "\(count(.take))", "keep": "\(count(.keepBox))", "refuse": "\(count(.refuse))"])
         return LayoutReceipt(export: export.export, dryRun: true, items: items)
+    }
+
+    /// Called once the mode changed (the box's reminders arm or disarm).
+    var modeChanged: (() -> Void)?
+
+    /// The switch's commit (S6), or the owner's way back to the Mac's layout: the mode, under a
+    /// new generation, kept and journaled.
+    func commit(_ mode: BoxAuthority.Mode) {
+        authority.mode = mode
+        authority.generation += 1
+        authority.writer = writer
+        saveAuthority()
+        HostJournal.note("layout authority", ["mode": mode.rawValue, "generation": "\(authority.generation)"])
+        modeChanged?()
+    }
+
+    /// What the switch does with one held message: refused for a chat the box doesn't have or
+    /// one with files, the box's own when it holds or held it already, else taken.
+    static func heldOutcome(_ item: LayoutHeld, has: (String) -> Bool, holds: (String, String) -> Bool) -> LayoutReceipt.Item {
+        if !has(item.chatId) { return .init(kind: "held", ref: item.id, outcome: .refuse, why: "No such chat on the box.") }
+        if (item.files ?? 0) > 0 { return .init(kind: "held", ref: item.id, outcome: .refuse, why: LayoutHeld.filesStay) }
+        if holds(item.chatId, item.id) { return .init(kind: "held", ref: item.id, outcome: .keepBox, why: "On the box already.") }
+        return .init(kind: "held", ref: item.id, outcome: .take)
     }
 
     // MARK: A window close's batch (F23)
@@ -234,7 +275,14 @@ package final class HostLayoutStore {
 
     private func saveAuthority() { Self.save(authority, extra: authorityExtra, to: authorityURL) }
 
-    private func saveLayout() { Self.save(layout, extra: layoutExtra, to: windowsURL) }
+    private func saveLayout() {
+        guard Self.save(layout, extra: layoutExtra, to: windowsURL) else { return }
+        Self.save(layout, extra: layoutExtra, to: backupURL)
+    }
+
+    static let rebuiltNote = "Rebuilt its window list from its chats (a file didn't read; kept aside)"
+    static let restoredNote = "Restored its window list from its last good copy"
+
 
     static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -264,13 +312,16 @@ package final class HostLayoutStore {
 
     /// Written whole (0600, atomically), with the fields kept from a newer kore-host. A failed write
     /// is journaled; the next change writes again.
-    static func save(_ value: some Encodable, extra: [String: Any], to url: URL) {
+    @discardableResult
+    static func save(_ value: some Encodable, extra: [String: Any], to url: URL) -> Bool {
         do {
             var object = (try JSONSerialization.jsonObject(with: encoder.encode(value)) as? [String: Any]) ?? [:]
             for (key, kept) in extra where object[key] == nil { object[key] = kept }
             try HostChat.write(JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]), url)
+            return true
         } catch {
             HostJournal.note("state not saved", ["file": url.lastPathComponent, "error": "\(error)"])
+            return false
         }
     }
 
@@ -304,7 +355,10 @@ extension HostDaemon {
     func loadLayout(_ all: [HostChat]) {
         let unmarked = all.filter(\.loadedUnmarked)
         layoutStore.load(windows: layoutWindows) { had in had && !unmarked.isEmpty }
+        layoutStore.modeChanged = { [weak self] in self?.armReminders() }
         for chat in unmarked { try? chat.saveRecord() }
+        askLedger.load()
+        armReminders()
         guard let batch = layoutStore.unfinished() else { return }
         let open = chats.filter { batch.chatIds.contains($0.id) }
         for chat in open { close(chat, prune: false) }
@@ -319,7 +373,33 @@ extension HostDaemon {
         guard export.dryRun else { return LayoutResult(id: id, ok: false, code: .invalid, message: LayoutResult.dryRunOnly) }
         let receipt = layoutStore.dryRun(
             export, serves: { folder in config.folders.contains { Self.standard($0) == Self.standard(folder) } && !HostConfig.missing(folder) },
-            has: { chat($0) != nil })
+            has: { chat($0) != nil }, holds: { chatId, id in heldRecord(chatId)?.holds(id) ?? false })
         return LayoutResult(id: id, ok: true, receipt: receipt)
+    }
+
+    /// A box chat's held messages and those it took before (`ArsenalRecord`): its live chat's, else
+    /// as kept under its session; nil for a chat that never started (it holds none).
+    func heldRecord(_ chatId: String) -> ArsenalRecord? {
+        guard let hc = chat(chatId) else { return nil }
+        if let live = hc.chat { return live.arsenalRecord }
+        return hc.record.session.flatMap(ArsenalRecords.read) ?? ArsenalRecord()
+    }
+
+    /// The Mac's held messages for box chats drained into the box's queues (F18, M5; the switch's
+    /// commit, S6): each taken once by its id, in its place by when it was sent, and goes as the
+    /// chat's work ends. A receipt per item: the Mac removes an item only on its receipt, so one
+    /// drained again after a crash is the box's already, never a second message.
+    func drainHeld(_ held: [LayoutHeld]) -> [LayoutReceipt.Item] {
+        held.map { item in
+            let outcome = HostLayoutStore.heldOutcome(item, has: { chat($0) != nil }, holds: { heldRecord($0)?.holds($1) ?? false })
+            guard outcome.outcome == .take, let hc = chat(item.chatId) else { return outcome }
+            guard let live = live(hc) else {
+                return .init(kind: "held", ref: item.id, outcome: .refuse, why: "Too many CLIs are running on this box: try again.")
+            }
+            guard live.takeDrained(item.send) else { return .init(kind: "held", ref: item.id, outcome: .keepBox, why: "On the box already.") }
+            HostJournal.note("held drained", ["chat": hc.id, "id": item.id])
+            broadcast(chats: [hc])
+            return outcome
+        }
     }
 }

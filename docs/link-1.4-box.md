@@ -1104,7 +1104,9 @@ fields a newer one wrote are kept when this one rewrites a file.
   `editedAt` (ms since 1970, moved on when the window changes). It's dormant: made from the box's
   own state, every entry a default (`byBox` absent), which never beats a Mac's layout.
 - A file that doesn't read is kept aside as `<name>.bad-<ms>`, with one journal line. The window
-  list is made again from the box's chats, and the authority loads as `legacy`. The welcome's
+  list comes back from `windows.json.prev` (its last good copy, written with it), else is made
+  again from the box's chats; a lost `windows.json` comes back the same way. The authority loads
+  as `legacy`. The welcome's
   snapshot then says `stateNote` (one line) for that run, and the Mac shows it on the box's row in
   Devices.
 - Each chat's `meta.json` carries `writer`, which an older kore-host drops when it rewrites the
@@ -1113,12 +1115,14 @@ fields a newer one wrote are kept when this one rewrites a file.
 
 `layout.import {layout}` (full control; a box that takes it says `layout` in its welcome's `caps`) takes a
 Mac's `LayoutExport`: `export` (its id), `dryRun`, `windows [{folder, chatIds, boards?,
-editedAt}]` and `reminders [{chatId, reminder}]`. At most 64 windows a call and 500 tabs, boards
-or sections each. Only `dryRun: true` is taken; anything else is refused (`invalid`) until the
-switch. The answer's `receipt` has an item per window, board and reminder: `take`, `keepBox` (a
-window made on the box and changed after the Mac's `editedAt`), or `refuse`, with `why`. A folder
-the box doesn't serve, a reminder for a chat it doesn't have, and every board (until the switch)
-are refused. A dry run writes only that it ran.
+editedAt}]`, `reminders [{chatId, reminder}]` and `held [{chatId, id, text, at, sender?, files?}]`
+(the messages the Mac holds for box chats). At most 64 windows a call and 500 tabs, boards or
+sections each, and 1,000 held messages. Only `dryRun: true` is taken; anything else is refused
+(`invalid`) until the switch. The answer's `receipt` has an item per window, board, reminder and
+held message: `take`, `keepBox` (a window made on the box and changed after the Mac's `editedAt`;
+a held message the chat holds or held already, by its id), or `refuse`, with `why`. A folder the
+box doesn't serve, a reminder or held message for a chat it doesn't have, a held message with
+files, and every board (until the switch) are refused. A dry run writes only that it ran.
 
 A window closed by a box chat's Arsenal is kept first as one batch of exactly the chats checked
 (`close-batch.json`). A close a restart cut short finishes at the next start; a batch that can't
@@ -1127,3 +1131,16 @@ be saved stops the close before anything is closed.
 A chat's reminder goes with it in `ChatSettings.reminder {at, note?, by?}` on a move, a cut and a
 send back, never on a copy. The box keeps it in the chat's record, dormant, until it shows its own
 reminders.
+
+From the switch on, the box keeps one reminder slot per chat, in its record with a generation
+that each set and clear moves on (a cleared slot keeps it). A slot fires once at its instant
+(`at`; `zone` names where it was set, for its label only): the fire is written as `firedAt` before
+it's said, so a restart never fires it twice, and one fired over a minute late (the box was down)
+is `late`. It's a dot only, in the chat's `meta.reminder` to every viewer, never in History. One
+journal line per set, clear and fire. Before the switch nothing fires and `meta.reminder` is
+absent.
+
+Also from the switch, the box keeps its chats' asks of each other in `asks.json`: each kept before
+it goes, its asker's reach checked again at delivery (`withdrawn` if lowered since), ended
+`answered`, `expired` (30 minutes), `gone` (a chat closed) or `interrupted` (open when the box
+stopped, marked at the next start). Until then box chats' asks go to the Mac.

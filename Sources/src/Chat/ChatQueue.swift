@@ -89,6 +89,21 @@ extension Chat {
         return item.id
     }
 
+    /// A message a Mac held for this chat, drained into its queue (F18): taken once by its id,
+    /// in its place by when it was sent; it goes as the work ends, as any held message does.
+    package func takeDrained(_ item: HeldSend) -> Bool {
+        var took = false
+        changeArsenalRecord { record in
+            took = record.takeDrained(item)
+            return took
+        }
+        guard took else { return false }
+        if let sender = item.sender { tagHeld(item, sender) }
+        showQueuedRows()
+        releaseHeldSoon()
+        return true
+    }
+
     /// A message its CLI let go unsent (its process ended or started again, a Stop dropped it, a
     /// send that failed): Kore holds it, in its place by when it was sent. Never the composer's.
     func holdAgain(id: String, text: String, files: [Attachment], at: Date) {

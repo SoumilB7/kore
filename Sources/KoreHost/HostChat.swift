@@ -73,6 +73,10 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// 0.3.14 (F17): the reminder a move brought, kept with the chat for its next move. Dormant: the
     /// box shows and fires its own reminders from the layout switch (S6; a dot only, D9).
     package var reminder: LinkReminder?
+    /// 0.3.14 (F12): the reminder slot's generation once the box owns it (S6): moved on by each set
+    /// and clear, so a fire claimed for an older one never counts; a cleared slot keeps it (the
+    /// box's tombstone). Nil: the slot isn't the box's, and nothing here fires or shows it.
+    package var reminderGen: Int?
     /// 0.3.14 (L4): the kore-host that last wrote it. An older one drops the field as it rewrites
     /// the file, so a record without it says an older box wrote since (`HostLayoutStore.load`).
     package var writer: String?
@@ -1331,6 +1335,12 @@ package final class HostChat {
 
     /// A returning chat's reminder as its Mac left it (F17), set or none; saved with the move.
     func keepReminder(_ reminder: LinkReminder?) { record.reminder = reminder }
+
+    /// Its reminder slot as the box keeps it (F12): the reminder and the slot's generation.
+    func setReminderSlot(_ reminder: LinkReminder?, gen: Int?) {
+        record.reminder = reminder
+        record.reminderGen = gen
+    }
 
     /// What came with a new chat (a copy, a move, a fork), kept before its CLI starts on it. Not a
     /// client's change: the time stays as it was.

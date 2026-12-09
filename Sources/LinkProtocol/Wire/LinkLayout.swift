@@ -1,4 +1,5 @@
 import Foundation
+import src
 
 /// 0.3.14 (S4; §6 of the replica plan): a Mac's layout of a box's windows as it would hand it to
 /// the box at the layout switch (S6), and the box's receipt per item. Until then only a dry run
@@ -11,12 +12,16 @@ package struct LayoutExport: Codable, Sendable, Equatable {
     package var windows: [LayoutWindow]
     /// Box chats' reminders this Mac keeps (F17's `BoxReminders`), one slot per chat (F42).
     package var reminders: [LayoutReminder]?
+    /// Messages this Mac holds for box chats (F18): drained into each chat's queue on the box at
+    /// the switch, each taken once by its id.
+    package var held: [LayoutHeld]?
 
-    package init(export: String, dryRun: Bool = true, windows: [LayoutWindow], reminders: [LayoutReminder]? = nil) {
+    package init(export: String, dryRun: Bool = true, windows: [LayoutWindow], reminders: [LayoutReminder]? = nil, held: [LayoutHeld]? = nil) {
         self.export = export
         self.dryRun = dryRun
         self.windows = windows
         self.reminders = reminders
+        self.held = held
     }
 
     /// In a welcome's caps: the box takes `layout.import` (a dry run).
@@ -25,11 +30,16 @@ package struct LayoutExport: Codable, Sendable, Equatable {
     /// Windows one call may carry, and tabs in each (F42).
     package static let windowsMax = 64
     package static let tabsMax = 500
+    /// Held messages one call may carry, over all its chats.
+    package static let heldMax = 1000
 
     /// Within bounds, every id and name one plain line.
     package var plain: Bool {
-        guard LinkPolicy.plainID(export), windows.count <= Self.windowsMax, (reminders?.count ?? 0) <= Self.windowsMax * Self.tabsMax else { return false }
+        guard LinkPolicy.plainID(export), windows.count <= Self.windowsMax, (reminders?.count ?? 0) <= Self.windowsMax * Self.tabsMax,
+            (held?.count ?? 0) <= Self.heldMax
+        else { return false }
         return windows.allSatisfy(\.plain) && (reminders ?? []).allSatisfy { LinkPolicy.plainID($0.chatId) && $0.reminder.plain }
+            && (held ?? []).allSatisfy(\.plain)
     }
 }
 
@@ -89,15 +99,46 @@ package struct LayoutReminder: Codable, Sendable, Equatable {
     }
 }
 
+/// A message a Mac holds for a box chat (`HeldSend`), as an export carries it: its id (the box
+/// takes each once), when it was sent (its place among the box's own), its text, its sender
+/// (another chat's; nil: the owner's) and how many files it has (those stay on the Mac: refused).
+package struct LayoutHeld: Codable, Sendable, Equatable {
+    package var chatId: String
+    package var id: String
+    package var text: String
+    package var at: Int64
+    package var sender: MessageSender?
+    package var files: Int?
+
+    package init(chatId: String, id: String, text: String, at: Int64, sender: MessageSender? = nil, files: Int? = nil) {
+        self.chatId = chatId
+        self.id = id
+        self.text = text
+        self.at = at
+        self.sender = sender
+        self.files = files
+    }
+
+    var plain: Bool { LinkPolicy.plainID(chatId) && LinkPolicy.plainID(id) && text.utf8.count <= ArsenalRules.textMax && at > 0 }
+
+    /// Why a held message with files stays on the Mac.
+    package static let filesStay = "Its files are on the Mac: send it from there."
+
+    /// As the box's queue holds it.
+    package var send: HeldSend {
+        HeldSend(id: id, text: text, sender: sender, at: Date(timeIntervalSince1970: Double(at) / 1000))
+    }
+}
+
 /// What the box does with each item of an export: takes it, keeps its own (newer, made on the
 /// box), or refuses it, saying why.
 package struct LayoutReceipt: Codable, Sendable, Equatable {
     package enum Outcome: String, Codable, Sendable { case take, keepBox, refuse }
 
     package struct Item: Codable, Sendable, Equatable {
-        /// `window`, `board` or `reminder`.
+        /// `window`, `board`, `reminder` or `held`.
         package var kind: String
-        /// The window's folder, the board's tab, the reminder's chat.
+        /// The window's folder, the board's tab, the reminder's chat, the held message's id.
         package var ref: String
         package var outcome: Outcome
         package var why: String?

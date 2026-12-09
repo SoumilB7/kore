@@ -597,6 +597,9 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     /// 0.3.14: reports waiting for the chat while its Arsenal is off (its tab's dot); omitted
     /// when none, and by a box from before.
     package var reportsHeld: Int?
+    /// 0.3.14 (F12, from the layout switch): the chat's reminder as the box keeps it, fired or to
+    /// come; a dot only (D9). Omitted when none, and before the switch.
+    package var reminder: LinkReminder?
 
     /// `last`'s longest, in characters.
     static let lastCap = 120

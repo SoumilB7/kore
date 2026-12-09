@@ -59,6 +59,9 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
     package var carried: String?
     /// Messages Kore holds for this chat until its work has ended (`Chat.queueSend`), in order.
     package var queue: [HeldSend] = []
+    /// The ids of held messages taken from a Mac's own queue for this chat (F18, M5), at most
+    /// `limit`: the same one drained again is taken no more, held still or sent.
+    package var drained: [String] = []
 
     /// The most messages (and chips) kept: the oldest go first.
     package static let limit = 500
@@ -78,9 +81,23 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
         chips = try c.decodeIfPresent([Chip].self, forKey: .chips) ?? []
         carried = try c.decodeIfPresent(String.self, forKey: .carried)
         queue = try c.decodeIfPresent([HeldSend].self, forKey: .queue) ?? []
+        drained = try c.decodeIfPresent([String].self, forKey: .drained) ?? []
     }
 
-    package var isEmpty: Bool { messages.isEmpty && reportTo == nil && pending.isEmpty && chips.isEmpty && queue.isEmpty }
+    package var isEmpty: Bool { messages.isEmpty && reportTo == nil && pending.isEmpty && chips.isEmpty && queue.isEmpty && drained.isEmpty }
+
+    /// Holds or held `id` already: in its queue, drained before, or a message it bound.
+    package func holds(_ id: String) -> Bool { drained.contains(id) || queue.contains { $0.id == id } || sender(for: id) != nil }
+
+    /// A message a Mac held for this chat, drained into its queue once (by its id), in its place
+    /// by when it was sent among the messages held here. False: it had it already.
+    package mutating func takeDrained(_ item: HeldSend) -> Bool {
+        guard !holds(item.id) else { return false }
+        queue.insert(item, at: queue.firstIndex { $0.at > item.at } ?? queue.endIndex)
+        drained.append(item.id)
+        if drained.count > Self.limit { drained.removeFirst(drained.count - Self.limit) }
+        return true
+    }
 
     package func sender(for id: String) -> MessageSender? {
         messages.last { $0.ids.contains(id) }?.sender
@@ -200,6 +217,8 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
         out.pending += pending.filter { !out.pending.contains($0) }
         out.chips += chips.filter { !out.chips.contains($0) }
         out.queue += queue.filter { mine in !out.queue.contains { $0.id == mine.id } }
+        out.drained += drained.filter { !out.drained.contains($0) }
+        if out.drained.count > Self.limit { out.drained.removeFirst(out.drained.count - Self.limit) }
         return out
     }
 }

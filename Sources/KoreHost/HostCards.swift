@@ -145,6 +145,8 @@ enum HostMeta {
         made.last = hc.record.last
         made.sessionId = chat?.sessionId ?? hc.record.session
         if let chat, chat.arsenalReportsHeld { made.reportsHeld = chat.pendingReports.count }
+        // A slot the box owns (from the switch, F12): a dot only, to every viewer (D9).
+        if hc.record.reminderGen != nil { made.reminder = hc.record.reminder }
         if !hc.ownedHere { made.can.send = false }
         // The composer's controls and Arsenal tier go to every client: an ask grant (a phone)
         // changes model, effort, draft and tier too (raises signed); `raise` widens modes and cards.

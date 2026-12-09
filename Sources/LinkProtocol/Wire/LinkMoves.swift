@@ -280,18 +280,31 @@ extension ChatSettings {
 }
 
 /// A chat's reminder as a move carries it (`ChatReminder`): when (ms since 1970: a fixed instant,
-/// D10), its one line, and who set it (nil: the owner; else the chat, by its name).
+/// D10), its one line, and who set it (nil: the owner; else the chat, by its name). From the
+/// layout switch (S6) the box keeps one per chat (F12): the zone it was set in, shown beside the
+/// instant, and when the box fired it (its dot shows until it's cleared).
 package struct LinkReminder: Codable, Sendable, Equatable {
     package var at: Int64
     package var note: String?
     package var by: String?
+    /// The time zone it was set in (an IANA name), for its label only: it comes at `at` wherever
+    /// the viewer is (D10).
+    package var zone: String?
+    /// When the box fired it, claimed before it's said (ms since 1970).
+    package var firedAt: Int64?
 
     package static let maxLine = 300
+    /// Fired this long after its instant (the box was down), it's labelled late.
+    package static let lateAfter: Int64 = 60_000
 
-    package init(at: Int64, note: String? = nil, by: String? = nil) {
+    /// Fired late, past `lateAfter`.
+    package var late: Bool { firedAt.map { $0 - at > Self.lateAfter } ?? false }
+
+    package init(at: Int64, note: String? = nil, by: String? = nil, zone: String? = nil) {
         self.at = at
         self.note = note
         self.by = by
+        self.zone = zone
     }
 
     package init(_ reminder: ChatReminder) {
@@ -308,6 +321,8 @@ package struct LinkReminder: Codable, Sendable, Equatable {
     /// One line each, within bounds, and a time a date can hold.
     package var plain: Bool {
         guard at > 0, at < 32_503_680_000_000 else { return false }
+        guard zone.map({ (1...64).contains($0.count) && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "/_+-".contains($0)) } }) ?? true
+        else { return false }
         return [note, by].allSatisfy { line in line.map { $0.utf8.count <= Self.maxLine && ChatReminder.line($0) == $0 } ?? true }
     }
 }
