@@ -5,13 +5,14 @@ import QuartzCore
 /// The main thread's stack while it's held past `after`, taken once from a background thread:
 /// the frames of what held it, for the `stall` line written when it lets go. Nothing runs while
 /// the main thread turns: the run loop's observer stamps each step (`step`/`idle`, a lock and a
-/// store), and a timer on its own queue looks at the stamp once a second. Only a step older
-/// than `after` is sampled: the main thread is suspended for the frame-pointer walk (into a
+/// store), and a timer on its own queue looks at the stamp once a `period`, or every
+/// `quickPeriod` for a while after `quicken` (Kore coming to the front, where most stalls are).
+/// Only a step older than `after` is sampled: the main thread is suspended for the frame-pointer walk (into a
 /// buffer made beforehand: no allocation, no lock while it's stopped), then resumed, and the
 /// addresses become image, offset and symbol names. Symbols and offsets only, never contents.
 /// A period with no step at all puts the timer to sleep; the next step wakes it, so an idle
 /// Kore isn't woken once a second.
-final class StallStacks: @unchecked Sendable {
+package final class StallStacks: @unchecked Sendable {
     static let shared = StallStacks()
 
     let after: Double
@@ -34,17 +35,24 @@ final class StallStacks: @unchecked Sendable {
     private var lookedStep: UInt64 = 0
     /// Times the timer went to sleep (tests).
     private(set) var sleeps = 0
+    private let quickPeriod: Double
+    /// Until when the timer looks every `quickPeriod`; 0 at its own pace.
+    private var quickUntil: Double = 0
     private let buffer = UnsafeMutablePointer<UInt>.allocate(capacity: StallStacks.depth)
     private static let depth = 64
+    /// Frames kept of a stack, newest first, system ones too (a stall in AppKit or SwiftUI is
+    /// named by theirs).
+    static let kept = 30
 
-    init(after: Double = 2.0, period: Double = 1.0, perMinute: Int = 3) {
+    package init(after: Double = 0.3, period: Double = 1.0, quickPeriod: Double = 0.05, perMinute: Int = 3) {
         self.after = after
         self.period = period
+        self.quickPeriod = quickPeriod
         self.perMinute = perMinute
     }
 
     /// On the main thread: the thread it samples is the one that calls this.
-    func start() {
+    package func start() {
         guard timer == nil else { return }
         thread = mach_thread_self()
         // Its own queue at the main thread's own priority: under load a utility queue is the
@@ -58,11 +66,34 @@ final class StallStacks: @unchecked Sendable {
         timer.resume()
     }
 
-    func stop() {
+    /// Looks every `quickPeriod` for `seconds`, then once a `period` again; a sleeping timer is
+    /// woken for it.
+    package func quicken(for seconds: Double) {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        guard let timer else { return }
+        let quick = quickUntil > 0
+        quickUntil = CACurrentMediaTime() + seconds
+        if !quick { timer.schedule(deadline: .now() + quickPeriod, repeating: quickPeriod, leeway: .milliseconds(Int(quickPeriod * 200))) }
+        if asleep {
+            asleep = false
+            timer.resume()
+        }
+    }
+
+    /// Looking at the quick pace now (tests).
+    var isQuick: Bool {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return quickUntil > 0
+    }
+
+    package func stop() {
         os_unfair_lock_lock(&lock)
         let timer = self.timer
         if asleep { timer?.resume() }
         asleep = false
+        quickUntil = 0
         self.timer = nil
         os_unfair_lock_unlock(&lock)
         timer?.cancel()
@@ -71,7 +102,7 @@ final class StallStacks: @unchecked Sendable {
     }
 
     /// The run loop started a step (`now`: its clock).
-    func step(_ now: Double) {
+    package func step(_ now: Double) {
         os_unfair_lock_lock(&lock)
         stepAt = now
         step &+= 1
@@ -83,14 +114,14 @@ final class StallStacks: @unchecked Sendable {
     }
 
     /// The run loop is about to wait: nothing is held.
-    func idle() {
+    package func idle() {
         os_unfair_lock_lock(&lock)
         stepAt = 0
         os_unfair_lock_unlock(&lock)
     }
 
     /// The stack taken while the main thread was last held, once: nil when none was.
-    func take() -> [String]? {
+    package func take() -> [String]? {
         os_unfair_lock_lock(&lock)
         defer { pending = nil; os_unfair_lock_unlock(&lock) }
         return pending
@@ -99,6 +130,12 @@ final class StallStacks: @unchecked Sendable {
     private func look() {
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(&lock)
+        // Its quick while over: back to its own pace (a sleeping timer is woken at the quick one
+        // by a step, and slows here on its next look).
+        if quickUntil > 0, now > quickUntil, let timer {
+            quickUntil = 0
+            timer.schedule(deadline: .now() + period, repeating: period, leeway: .milliseconds(Int(period * 500)))
+        }
         if stepAt == 0, step == lookedStep, !asleep, let timer {
             asleep = true
             sleeps += 1
@@ -168,26 +205,21 @@ final class StallStacks: @unchecked Sendable {
         #endif
     }
 
-    /// Kore's own frames (any image outside the system's), up to 12, as `symbol image+offset`;
-    /// the top three of any image when none is Kore's.
+    /// The stack's frames, newest first, up to `kept`, as `symbol image+offset`: the system's too,
+    /// so a stall in AppKit, SwiftUI or Core Animation says where (Kore's own frames alone named
+    /// only `main` there).
     static func frames(_ addresses: UnsafeBufferPointer<UInt>) -> [String] {
-        var own: [String] = []
-        var any: [String] = []
+        var frames: [String] = []
         for address in addresses {
             var info = Dl_info()
             guard dladdr(UnsafeRawPointer(bitPattern: address), &info) != 0, let file = info.dli_fname else { continue }
-            let path = String(cString: file)
-            let image = (path as NSString).lastPathComponent
+            let image = (String(cString: file) as NSString).lastPathComponent
             let offset = address - UInt(bitPattern: info.dli_fbase)
             let symbol = info.dli_sname.map { demangle(String(cString: $0)) } ?? "?"
-            let frame = "\(symbol) \(image)+0x\(String(offset, radix: 16))"
-            if any.count < 3 { any.append(frame) }
-            if !path.hasPrefix("/usr/lib/"), !path.hasPrefix("/System/") {
-                own.append(frame)
-                if own.count == 12 { break }
-            }
+            frames.append("\(symbol) \(image)+0x\(String(offset, radix: 16))")
+            if frames.count == kept { break }
         }
-        return own.isEmpty ? any : own
+        return frames
     }
 
     private typealias Demangle = @convention(c) (

@@ -28,7 +28,8 @@ struct KoreAskTests {
         StorylineSeams.confirm = { _ in false }
         let no = await KoreAsk.confirm("Quit?", yes: "Quit", danger: true, cancelFirst: true, key: "quit")
         #expect(!no)
-        #expect(!KoreAsk.shared.isOpen)
+        // Neither card was shown. The one card is shared, and another test may have its own up.
+        #expect(KoreAsk.shared.question.map { ["move", "quit"].contains($0.key) } != true)
     }
 
     @Test func aLossLeansToCancelAndATrashToItsAction() async {

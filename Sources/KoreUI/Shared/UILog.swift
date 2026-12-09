@@ -161,9 +161,13 @@ package enum UILog {
     private static let stallAfter: Double = 0.25
 
     private static func watchStalls() {
-        // A step held past 2 s also leaves the main thread's frames (`stall-stack`).
+        // A step held long enough to be sampled leaves the main thread's frames (`stall-stack`);
+        // looked for closely just after Kore comes to the front, where most stalls were.
         let stacks = StallStacks.shared
         stacks.start()
+        NotificationCenter.default.addObserver(forName: NSApplication.willBecomeActiveNotification, object: nil, queue: .main) { _ in
+            stacks.quicken(for: 3)
+        }
         var began = 0.0, last = 0.0, worst = 0.0
         let steps: CFRunLoopActivity = [.afterWaiting, .beforeTimers, .beforeSources, .beforeWaiting]
         // Last of each step's observers: the commit before waiting counts as the work it is.
@@ -191,7 +195,8 @@ package enum UILog {
                 // What held it, when it was held long enough to be sampled: symbols and offsets.
                 if let frames = stacks.take() {
                     log.write(.warn, "stall-stack", [
-                        "frames": frames.prefix(6).joined(separator: " < "), "frames2": frames.dropFirst(6).joined(separator: " < "),
+                        "frames": frames.prefix(10).joined(separator: " < "), "frames2": frames.dropFirst(10).prefix(10).joined(separator: " < "),
+                        "frames3": frames.dropFirst(20).joined(separator: " < "),
                     ])
                 }
             }
