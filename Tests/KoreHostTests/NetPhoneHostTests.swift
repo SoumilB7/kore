@@ -22,14 +22,15 @@ struct NetPhoneHostTests {
     }
 
     /// The device dials the box over a socketpair: the box's half through `HostNet.greet`.
-    func dial(_ rig: NetRig, _ device: Device, resume: NetControl.Resume? = nil) throws -> LiveEnd {
+    func dial(_ rig: NetRig, _ device: Device, resume: NetControl.Resume? = nil, linkCaps: [String]? = nil) throws -> LiveEnd {
         let (a, b) = try Sockets.pair()
         let book = DeviceBook(url: rig.rig.root.appendingPathComponent("devices-\(device.id.uuidString)-\(UUID().uuidString).json"))
         try book.update { $0 = [rig.boxRecord] }
         let local = NetLocal(device: device.id, kind: device.kind, nodeKey: device.nodeKey, signer: device.key)
-        let setup = NetSession.Client(
+        var setup = NetSession.Client(
             local: local, route: .tailnet, peer: NetPeerFacts(nodeKey: "nodekey:box", userId: 7), book: book, server: rig.identity.device,
             service: "link", resume: resume)
+        setup.linkCaps = linkCaps
         let end = LiveEnd(NetSession(fd: a, role: .client(setup), clock: { [clock = rig.clock] in clock.now }))
         let who = FakeTailnet.who(key: device.nodeKey)
         rig.net.greet(b, route: .tailnet, facts: HostNet.facts(who), whois: who)

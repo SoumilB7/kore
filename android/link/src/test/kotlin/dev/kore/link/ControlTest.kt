@@ -19,6 +19,15 @@ class ControlTest {
         assertEquals("""{"t":"cmd","id":"1","cmd":{"type":"chat.stop","chatId":"c"}}""", Control.envelope("1", Control.stop("c")).toString())
     }
 
+    /** S6: a box chat's reminder at an instant (its zone for the label), or cleared. */
+    @Test fun aReminderIsSetAtAnInstantOrCleared() {
+        assertEquals("""{"type":"chat.reminder","chatId":"c","reminder":{"at":4000000000000,"zone":"Asia/Kolkata"}}""",
+            Control.reminder("c", 4_000_000_000_000L, zone = "Asia/Kolkata").toString())
+        assertEquals("""{"type":"chat.reminder","chatId":"c"}""", Control.reminder("c", null).toString())
+        assertEquals("""{"type":"tab.move","windowId":"w","tabId":"chat:c","index":2}""", Control.tabMove("w", "chat:c", 2).toString())
+        assertEquals("""{"type":"window.reopen"}""", Control.windowReopen().toString())
+    }
+
     @Test fun renameIsOneLineOfAtMost200() {
         val t = Control.rename("c", "a\nb" + "x".repeat(300))
         assertEquals(200, t["title"].toString().trim('"').length)

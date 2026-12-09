@@ -271,6 +271,50 @@ class NodeClientTest {
         assertTrue(gaps.toString(), gaps.zipWithNext().all { (x, y) -> y >= x * 8 / 10 })
     }
 
+    /** D7: a box out of reach keeps a message a day (queued), refuses its layout and closing at once, and lets the rest wait as ever. */
+    @Test fun aBoxAwayQueuesMessagesADayAndRefusesLayoutAtOnce() = runTest {
+        val rig = Rig(this, listOf({ PeerOffline() }), device = box())
+        val results = mutableListOf<JsonObject>()
+        backgroundScope.launch { rig.client.results.collect { results += it } }
+        rig.client.start()
+        runCurrent()
+        assertTrue(rig.client.state.value is State.Away)
+        val message = rig.client.send("c1", "when you're back")
+        val moved = rig.client.command(dev.kore.link.node.Control.tabMove("w1", "chat:c1", 0))
+        val closed = rig.client.command(dev.kore.link.node.Control.close("c1"))
+        val stop = rig.client.stop("c1")
+        runCurrent()
+        // Refused at once, saying why; nothing of them queued.
+        assertEquals(listOf(moved, closed), results.map { it.s("id") })
+        assertTrue(results.all { it.s("code") == dev.kore.link.node.BoxAway.CODE && it.s("message")!!.contains("out of reach") })
+        assertEquals(setOf(message, stop), rig.client.queued.value)
+        // The stop goes after its 30 s; the message waits on.
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals(setOf(message), rig.client.queued.value)
+        advanceTimeBy(dev.kore.link.node.BoxAway.QUEUE_MS - 32_000)
+        runCurrent()
+        assertEquals(setOf(message), rig.client.queued.value)
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(emptySet<String>(), rig.client.queued.value)
+        assertEquals("expired", results.last { it.s("id") == message }.s("code"))
+    }
+
+    /** A Mac's commands are as ever: a message waits 30 s, a layout change waits too. */
+    @Test fun aMacAwayKeepsItsThirtySeconds() = runTest {
+        val rig = Rig(this, listOf({ PeerOffline() }))
+        rig.client.start()
+        runCurrent()
+        val message = rig.client.send("c1", "hi")
+        val moved = rig.client.command(dev.kore.link.node.Control.tabMove("w1", "chat:c1", 0))
+        runCurrent()
+        assertEquals(setOf(message, moved), rig.client.queued.value)
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertEquals(emptySet<String>(), rig.client.queued.value)
+    }
+
     @Test fun aCallThatTimedOutIsNeverSentWhenTheNodeComesBack() = runTest {
         val link = link()
         val clock = { testScheduler.currentTime }

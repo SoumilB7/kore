@@ -216,4 +216,13 @@ class DeviceListTest {
         assertTrue(row!!.pinned)
         assertFalse(DeviceList.chatRow(chat, null, "", false, now, none)!!.pinned)
     }
+
+    /** D9: a box reminder that came is a dot on the chat's row; one still to come isn't. */
+    @Test fun aReminderThatCameIsADotOnTheRow() {
+        val came = DeviceList.chatRow(o("""{"id":"a","reminder":{"at":1,"firedAt":2}}"""), "w1", "", false, now, none)!!
+        val waits = DeviceList.chatRow(o("""{"id":"b","reminder":{"at":9000000000000}}"""), "w1", "", false, now, none)!!
+        val none2 = DeviceList.chatRow(o("""{"id":"c"}"""), "w1", "", false, now, none)!!
+        assertTrue(came.reminded)
+        assertFalse(waits.reminded || none2.reminded)
+    }
 }

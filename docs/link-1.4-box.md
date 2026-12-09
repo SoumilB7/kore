@@ -1196,8 +1196,8 @@ forgotten?}` (`legacy`, `frozen` or `active`; `by` the Mac whose export switched
   group's tabs stay side by side: a tab moved inside another group's run joins it, one moved out of
   its own group's run leaves it, and `group.set` with no group puts the tab after its old group.
 - `chat.reminder {chatId, reminder?}` sets a box chat's reminder, or clears it (and its dot).
-- A current Mac or phone says `layout-authority` in its `hello` caps. A device whose caps lack it
-  gets `invalid` with "update Kore on this
+- A current Mac says `layout-authority` in its `hello` caps, a current phone in its KoreNet
+  session's `linkCaps`. A device whose caps lack it gets `invalid` with "update Kore on this
   device" for those layout commands (D17); its chats work as before.
 
 Before the switch, these commands are refused (`invalid`): each Mac lays out box windows.

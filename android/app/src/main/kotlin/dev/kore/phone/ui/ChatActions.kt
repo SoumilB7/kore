@@ -650,6 +650,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         // Sent: the draft goes everywhere (after the message, so it never goes first).
         drafts.sent(clock())
         scheduleDraft()
+        // A reminder that came is done with once a message goes (as on the Mac).
+        if (Reminders.came(chat)) run("reminder", dev.kore.link.node.Control.reminder(chatId, null))
     }
 
     // Attachments: picked with the system's own pickers, uploaded at once, sent with the message.
@@ -1145,10 +1147,36 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         // A box chat: while a Mac shows its window (D1), as a Mac's own chat.
         val shownOn = snapshot?.objs("windows")?.firstOrNull { w -> w.objs("tabs").any { it.str("chatId") == chatId } }?.str("shownOn")
         if (link().hasControl(snapshot) && (!box || shownOn != null)) item("Show on the Mac", glyph = "⇢") { run("select", dev.kore.link.node.Control.select(chatId)); dismiss() }
+        // A box laying out its windows keeps its chats' reminders (S6): set here, a dot once it comes.
+        if (box && Offers.laid(activity.kore.mesh.caps(link()), snapshot)) {
+            val zone = java.time.ZoneId.systemDefault()
+            val at = Reminders.at(chat)
+            when {
+                Reminders.came(chat) -> item("Clear reminder", glyph = "●", detail = at?.let { "came ${Reminders.whenText(it, System.currentTimeMillis(), zone)}" }) {
+                    dismiss(); run("reminder", dev.kore.link.node.Control.reminder(chatId, null))
+                }
+                else -> item(if (at != null) "Reminder" else "Remind me", glyph = "⌛", detail = at?.let { Reminders.whenText(it, System.currentTimeMillis(), zone) }, chevron = true) {
+                    dismiss(); reminderSheet(at != null)
+                }
+            }
+        }
         // As Arsenal's close: refused, with its reason, while closing would lose work (this composer's too).
         if (CloseHold.offered(chat, box)) item("Close tab", glyph = "×", danger = true) {
             dismiss()
             activity.closeChat(chat, field.text.toString(), attachments.size) { activity.finish() }
+        }
+    }
+
+    /** The Mac's picks for a box chat's reminder, and Clear when one is set. */
+    private fun reminderSheet(set: Boolean) {
+        lateinit var s: Sheet
+        s = Sheet(activity).show {
+            title("Remind me", chat?.str("title"))
+            val zone = java.time.ZoneId.systemDefault()
+            for ((name, at) in Reminders.picks(System.currentTimeMillis(), zone)) item(name) {
+                s.dismiss(); run("reminder", dev.kore.link.node.Control.reminder(chatId, at, zone = zone.id))
+            }
+            if (set) item("Clear reminder", danger = true) { s.dismiss(); run("reminder", dev.kore.link.node.Control.reminder(chatId, null)) }
         }
     }
 
@@ -1622,7 +1650,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         /** As the Mac and a box refuse a phone's raise to Device (`LinkPolicy.deviceAtMacLine`). */
         const val DEVICE_AT_MAC = "Arsenal's Device is turned on at your Mac, with Touch ID."
         val CONTROL = setOf("mode", "plan", "model", "effort", "fast", "autoCompact", "compact", "rename", "close", "select", "fork",
-            "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert", "draftFiles")
+            "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert", "draftFiles", "reminder")
     }
 
     /**

@@ -28,6 +28,20 @@ class OffersTest {
         assertFalse(Offers.boards(box))
     }
 
+    /** S6 (D4 C): a box laying out its own windows offers what a Mac's do, and moves its tabs; until it switches, tabs only. */
+    @Test fun aBoxLayingOutItsWindowsOffersGroupsBoardsAndOrder() {
+        val current = box + "layout-authority"
+        val active = Json.parseToJsonElement("""{"layout":{"mode":"active","generation":1}}""").jsonObject
+        val legacy = Json.parseToJsonElement("""{"layout":{"mode":"legacy","generation":0}}""").jsonObject
+        assertTrue(Offers.laid(current, active))
+        assertFalse(Offers.laid(current, legacy) || Offers.laid(box, active) || Offers.laid(current, null))
+        assertEquals(listOf("Rename…", "Move up", "Move down", "Group", "Attach to board", "Close tab"),
+            Offers.tabItems(current, box = true, hasBoards = true, closable = true, laid = true, up = true, down = true))
+        assertEquals(listOf("Rename…", "Move down", "Group"), Offers.tabItems(current, box = true, hasBoards = false, closable = false, laid = true, up = false, down = true))
+        assertEquals(listOf("Board", "Reopen closed tab"), Offers.newItems(current, canReopen = true, laid = true))
+        assertEquals(listOf("Rename…", "Close tab"), Offers.tabItems(current, box = true, hasBoards = true, closable = true, laid = false, up = true, down = true))
+    }
+
     /** The capability drives it: a box that said it does groups would get them. */
     @Test fun theWelcomeNotTheKindDecides() {
         assertTrue("Group" in Offers.tabItems(box + "group", box = true, hasBoards = false, closable = false))

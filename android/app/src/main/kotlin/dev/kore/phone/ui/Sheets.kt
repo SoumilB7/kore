@@ -516,6 +516,7 @@ fun codeWords(code: String?): String = when {
     code == "rateLimited" -> "Too fast. Try again in a moment."
     code == "expired" -> "Not sent: connection lost."
     code == "offline" -> "Not connected."
+    code == dev.kore.link.node.BoxAway.CODE -> "The box is out of reach: that waits until it's back."
     code == "timeout" -> "No answer. Try again."
     code == "invalid" -> "Kore there doesn't take that yet."
     code == "confirm.close" -> "It's working: stop it first."

@@ -114,13 +114,16 @@ class NetDialer(
             cursors = resume?.cursors,
             enroll = enroll,
             commandLists = resume?.commandLists,
-            // 0.3.14: the phone reads deflated bodies (NetConnection), the node's welcome and snapshot too.
-            linkCaps = listOf(LinkZip.CAP),
+            // 0.3.14: the phone reads deflated bodies (NetConnection), the node's welcome and snapshot too;
+            // and lays out a box's windows through the box (S6, D17: a device that doesn't say it is told to update).
+            linkCaps = listOf(LinkZip.CAP, LAYOUT_CAP),
         )
         return NetConnection(conn, session, scope, clock, io).handshake(windowMs) { if (enroll != null) enrolling() }
     }
 
     companion object {
+        /** The link cap that says this phone lays out a box's windows through the box. */
+        const val LAYOUT_CAP = "layout-authority"
         /** How long a dial may block (the shim's own cap). */
         const val DIAL_MS = 20_000L
         /** Other Macs tried for one that moved, at most. */

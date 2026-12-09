@@ -79,7 +79,7 @@ class SingleFlight(private val inner: RaiseSigner) : RaiseSigner {
 /**
  * One node (a Mac or a box) and the phone's link to it (phase 18 §5): dials when its
  * [NodeMachine] says so, keeps the snapshot current from deltas, queues commands made while it's
- * out of reach ([Outbox], 30 s each), and re-follows open transcripts on every new link. No
+ * out of reach ([Outbox], 30 s each; a box's messages a day, its layout and closing refused: [BoxAway]), and re-follows open transcripts on every new link. No
  * periodic timers: a link quiet for over 15 s gets a probe only when something asks (the app
  * opening, the network changing), and is abandoned when nothing comes back within 5 s.
  * Messages come up as raw JSON in the wire's shapes (link 1.11 bodies).
@@ -563,7 +563,7 @@ class NodeClient(
     }
 
     /** Sends a [Control] command; returns the id its `result` carries. */
-    fun command(cmd: JsonObject): String = issue { cmd.toString() }
+    fun command(cmd: JsonObject): String = issue(type = cmd.str("type")) { cmd.toString() }
 
     /**
      * Sends a [Control] command and waits for its `result`. A command queued while the node is
@@ -573,7 +573,7 @@ class NodeClient(
     suspend fun call(cmd: JsonObject, timeoutMs: Long = 45_000): JsonObject {
         val id = UUID.randomUUID().toString()
         val answer = scope.async(start = CoroutineStart.UNDISPATCHED) { resultFlow.first { it.str("id") == id } }
-        issue(id) { cmd.toString() }
+        issue(id, cmd.str("type")) { cmd.toString() }
         return withTimeoutOrNull(timeoutMs) { answer.await() } ?: run {
             answer.cancel()
             if (outbox.remove(id)) {
@@ -746,13 +746,22 @@ class NodeClient(
         return dev.kore.link.update.AppPiece(at, total, data)
     }
 
-    /** Sends now when the link is up, else queues it (see [queued]). */
-    private fun issue(id: String = UUID.randomUUID().toString(), make: suspend (LinkSession) -> String?): String {
+    /** Sends now when the link is up, else queues it (see [queued]), as [BoxAway] says for a box's [type]. */
+    private fun issue(id: String = UUID.randomUUID().toString(), type: String? = null, make: suspend (LinkSession) -> String?): String {
         val link = session
         if (link != null && machine.state == NodeMachine.State.Up) {
             scope.launch { sendNow(link, id, make) }
         } else {
-            outbox.add(id, make)
+            val box = deviceFlow.value.kind == dev.kore.link.trust.NodeKind.BOX
+            when (BoxAway.way(type, box)) {
+                // Said after the caller has the id, as any answer comes.
+                BoxAway.Way.REFUSE -> {
+                    scope.launch { resultFlow.emit(failure(id, BoxAway.CODE, BoxAway.line(name))) }
+                    return id
+                }
+                BoxAway.Way.QUEUE -> outbox.add(id, make, BoxAway.QUEUE_MS)
+                BoxAway.Way.WAIT -> outbox.add(id, make)
+            }
             queuedFlow.value = outbox.ids()
             armExpiry()
         }
@@ -786,8 +795,9 @@ class NodeClient(
         resultFlow.tryEmit(failure(id, code))
     }
 
-    private fun failure(id: String, code: String): JsonObject = buildJsonObject {
+    private fun failure(id: String, code: String, message: String? = null): JsonObject = buildJsonObject {
         put("t", "result"); put("id", id); put("ok", false); put("code", code)
+        if (message != null) put("message", message)
     }
 
     /** The card as last seen (its `digest`). */
@@ -1023,7 +1033,7 @@ class NodeClient(
                     "rev" to (delta["rev"] ?: snapshot["rev"] ?: JsonNull),
                     "windows" to (delta["windows"] ?: snapshot["windows"] ?: JsonArray(emptyList())),
                     "chats" to JsonArray(chats.values.toList()),
-                ) + listOf("mac", "clis", "extras", "ghSignedIn").mapNotNull { k -> delta[k]?.let { k to it } }
+                ) + listOf("mac", "clis", "extras", "ghSignedIn", "layout").mapNotNull { k -> delta[k]?.let { k to it } }
             ))
         }
 

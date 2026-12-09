@@ -24,8 +24,10 @@ class WindowActivity : NodeActivity() {
 
     private var more: android.view.View? = null
     private val isBox get() = link?.device?.value?.kind == dev.kore.link.trust.NodeKind.BOX
-    /** What the device says it does (groups and boards are a Mac's). */
+    /** What the device says it does (groups and boards are a Mac's, and a box's laying out its windows). */
     private fun caps(): Set<String> = kore.mesh.caps(link)
+    /** A box laying out its own windows (S6): its tabs move, group and go on boards as a Mac's do. */
+    private fun laid(): Boolean = isBox && Offers.laid(caps(), snapshot)
 
     override fun body(): View {
         more = barButton(barTitle, "⋮", "More") { windowSheet() }.apply { visibility = View.GONE }
@@ -213,7 +215,11 @@ class WindowActivity : NodeActivity() {
         items += PopMenu.Item("Rename…", enabled = can?.bool("rename") != false) { renameSheet(chat.str("title").orEmpty()) { act(Control.rename(chatId, it)) } }
         // A box's window: while a Mac shows it (D1).
         if (!isBox || w.str("shownOn") != null) items += PopMenu.Item("Show on the Mac") { act(Control.select(chatId)) { Quiet.say(this, "Shown on ${w.str("shownOn") ?: "the Mac"}") } }
-        val offered = Offers.tabItems(caps(), isBox, boards.isNotEmpty(), CloseHold.offered(chat, isBox))
+        val tabs = w.objs("tabs")
+        val at = tabs.indexOfFirst { it.str("id") == tabId }
+        val offered = Offers.tabItems(caps(), isBox, boards.isNotEmpty(), CloseHold.offered(chat, isBox), laid(), up = at > 0, down = at in 0 until tabs.size - 1)
+        if ("Move up" in offered) items += PopMenu.Item("Move up") { act(Control.tabMove(windowId, tabId, at - 1)) }
+        if ("Move down" in offered) items += PopMenu.Item("Move down") { act(Control.tabMove(windowId, tabId, at + 1)) }
         if ("Group" in offered) items += PopMenu.Item("Group", sub = {
             groups.map { g ->
                 PopMenu.Item(g.str("name")?.ifBlank { null } ?: "Group", dot = groupColor(g.str("color")), checked = g.str("id") == tab.str("groupId")) {
@@ -330,7 +336,7 @@ class WindowActivity : NodeActivity() {
                 setOnClickListener { choosingModel = id; refresh() }
             }
         }
-        val more = Offers.newItems(caps(), w.bool("canReopenTab"))
+        val more = Offers.newItems(caps(), w.bool("canReopenTab"), laid())
         if ("Board" in more) item("Board", glyph = "▦") { dismiss(); act(Control.boardNew(windowId)) { Quiet.say(this@WindowActivity, "New board on $macName") } }
         val boards = w.objs("tabs").filter { it.str("kind") == "board" }
         val groups = w.objs("groups")

@@ -386,6 +386,13 @@ class DeviceActivity : NodeActivity() {
                     openBoxWindow(wid)
                 }
             }
+            // A box laying out its own windows reopens its last closed one (S6).
+            if (Offers.laid(kore.mesh.caps(link), snap)) item("Reopen closed window", glyph = "↺") {
+                s.dismiss()
+                act(dev.kore.link.node.Control.windowReopen()) { res ->
+                    res.str("windowId")?.let { startActivity(Intent(this@DeviceActivity, WindowActivity::class.java).putExtra("window", it)) }
+                }
+            }
             say("Folders open on $macName. Update kore-host there to open any folder from here.")
             return
         }

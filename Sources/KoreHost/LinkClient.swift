@@ -165,6 +165,8 @@ final class LinkClient {
             proven = true
             clisHeld = (socket as? NetLinkWire)?.clisHash
             listsHeld = (socket as? NetLinkWire)?.commandLists.map(Set.init)
+            // A device says its caps in its KoreNet hello (a phone's `layout-authority`, S6d).
+            caps = Set((socket as? NetLinkWire)?.linkCaps ?? [])
             // 0.3.14: a client whose KoreNet hello says it reads deflated frames gets them from
             // the welcome on (no link message can come before it).
             if host.offersDeflate, (socket as? NetLinkWire)?.linkCaps.contains(LinkZip.cap) == true { zipOut = true }

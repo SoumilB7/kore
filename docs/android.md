@@ -7,6 +7,12 @@ The phone app shows the chats on your Mac and your boxes over KoreNet. It needs 
 - The composer's draft is shared with the chat on your Mac or box: what you type on one shows on the other. Pictures are shared too. A picture you add on the phone shows in the chat's composer there, and one pasted there shows here as a thumbnail. Each picture crosses the network once, and removing it anywhere removes it everywhere.
 - Raising a chat's mode asks for your fingerprint. With it, the phone can raise a chat up to its CLI's top mode, Full access (Claude's bypass mode, Codex's Full access). A chat you reopen from the phone in Full access stays in Full access.
 - Arsenal's Device isn't turned on from the phone. It's turned on at the Mac, with Touch ID.
+- A box chat's ⋮ menu sets a reminder (15 min to tomorrow 9:00). When it comes, the chat's row shows a dot until you clear it or send a message in it. Reminders never show in History.
+
+## A box's windows
+
+- The phone lays out a box's windows as the Mac does: a tab's menu moves it up or down, groups it and attaches it to a board, and the box's screen reopens a closed window. Every Mac and phone sees the change. A box from before 0.3.14 gets these from each Mac, as before.
+- While a box is out of reach, a message to one of its chats waits for it a day and shows as queued. Moving, grouping, closing, reopening, rolling back and reminders are refused at once with "out of reach", so nothing lands on a layout that changed meanwhile.
 
 ## Install
 

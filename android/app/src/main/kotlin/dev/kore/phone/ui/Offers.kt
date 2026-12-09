@@ -4,8 +4,9 @@ import kotlinx.serialization.json.JsonObject
 
 /**
  * What a device says it does in its welcome (`caps`), for the menus that offer it: tab groups and
- * boards are a Mac's ("group", "board"); a box ("box") has neither, so its windows offer only
- * tabs. Files go where "blob" is said.
+ * boards are a Mac's ("group", "board"); a box ("box") offers them once it lays out its own windows
+ * ([laid]: `layout-authority`, its layout `active`; S6, D4 C), its tabs' order too; before that its
+ * windows offer only tabs. Files go where "blob" is said.
  */
 object Offers {
     fun caps(welcome: JsonObject?): Set<String> = welcome?.strs("caps").orEmpty().toSet()
@@ -16,25 +17,38 @@ object Offers {
      */
     fun caps(welcome: JsonObject?, last: Set<String>?): Set<String> = if (welcome != null) caps(welcome) else last.orEmpty()
 
-    fun groups(caps: Set<String>): Boolean = "group" in caps || unsaid(caps)
-    fun boards(caps: Set<String>): Boolean = "board" in caps || unsaid(caps)
+    fun groups(caps: Set<String>, laid: Boolean = false): Boolean = laid || "group" in caps || unsaid(caps)
+    fun boards(caps: Set<String>, laid: Boolean = false): Boolean = laid || "board" in caps || unsaid(caps)
+
+    /** A box that lays out its own windows: it says so in its welcome, and its layout is active. */
+    fun laid(caps: Set<String>, snapshot: JsonObject?): Boolean =
+        LAYOUT in caps && (snapshot?.get("layout") as? JsonObject)?.str("mode") == "active"
+
+    const val LAYOUT = "layout-authority"
     fun uploads(caps: Set<String>): Boolean = "blob" in caps || "upload" in caps
 
     /** A Mac from before 0.3.5 did groups and boards without saying so; every box says "box". */
     private fun unsaid(caps: Set<String>): Boolean = caps.isNotEmpty() && "box" !in caps && "group" !in caps && "board" !in caps
 
-    /** A tab's long-press items, by label, in order. */
-    fun tabItems(caps: Set<String>, box: Boolean, hasBoards: Boolean, closable: Boolean): List<String> = listOfNotNull(
+    /**
+     * A tab's long-press items, by label, in order. A box laying out its windows moves a tab
+     * ([up], [down]: there's a tab before or after it).
+     */
+    fun tabItems(
+        caps: Set<String>, box: Boolean, hasBoards: Boolean, closable: Boolean, laid: Boolean = false, up: Boolean = false, down: Boolean = false,
+    ): List<String> = listOfNotNull(
         "Rename…",
         "Show on the Mac".takeIf { !box },
-        "Group".takeIf { groups(caps) },
-        "Attach to board".takeIf { boards(caps) && hasBoards },
+        "Move up".takeIf { laid && up },
+        "Move down".takeIf { laid && down },
+        "Group".takeIf { groups(caps, laid) },
+        "Attach to board".takeIf { boards(caps, laid) && hasBoards },
         "Close tab".takeIf { closable },
     )
 
     /** ＋'s rows past the chats, by label. */
-    fun newItems(caps: Set<String>, canReopen: Boolean): List<String> = listOfNotNull(
-        "Board".takeIf { boards(caps) },
+    fun newItems(caps: Set<String>, canReopen: Boolean, laid: Boolean = false): List<String> = listOfNotNull(
+        "Board".takeIf { boards(caps, laid) },
         "Reopen closed tab".takeIf { canReopen },
     )
 

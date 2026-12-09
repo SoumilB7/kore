@@ -41,6 +41,8 @@ object DeviceList {
         /** What this phone pins it by ([pinKeys], the one to pin by first), and that it's pinned here: a pin glyph, at the list's top. */
         val pinKeys: List<String> = emptyList(),
         val pinned: Boolean = false,
+        /** Its box reminder came (S6, D9): a dot until it's cleared. Not in History. */
+        val reminded: Boolean = false,
     )
 
     /** Which chats moved since this phone last showed them: unread (its own record, nothing on the wire). */
@@ -183,6 +185,7 @@ object DeviceList {
             arsenalTier = chat.str("arsenal")?.takeIf { arsenalOn(it) },
             pinKeys = pinKeys,
             pinned = pinKeys.any(pins::pinned),
+            reminded = Reminders.came(chat),
         )
         return row
     }

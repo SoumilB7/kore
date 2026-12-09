@@ -137,6 +137,14 @@ object Control {
 
     fun tabMove(windowId: String, tabId: String, index: Int) = cmd("tab.move") { put("windowId", windowId); put("tabId", tabId); put("index", index) }
     fun tabReopen(windowId: String) = cmd("tab.reopen") { put("windowId", windowId) }
+    /**
+     * 0.3.14 (S6, a box laying out its windows): the chat's reminder at [at] (ms since 1970, the
+     * zone it was set in for its label only), or cleared with its dot when [at] is null.
+     */
+    fun reminder(chatId: String, at: Long?, note: String? = null, zone: String? = null) = cmd("chat.reminder") {
+        put("chatId", chatId)
+        if (at != null) put("reminder", buildJsonObject { put("at", at); putOpt("note", note); putOpt("zone", zone) })
+    }
     /** [groupId]: an id, null to take the tab out of its group, or [NEW_GROUP]. */
     fun groupSet(windowId: String, tabId: String, groupId: String?) = cmd("group.set") {
         put("windowId", windowId); put("tabId", tabId); put("groupId", groupId?.let(::JsonPrimitive) ?: JsonNull)
