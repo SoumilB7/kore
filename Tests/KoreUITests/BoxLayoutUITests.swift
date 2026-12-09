@@ -78,6 +78,78 @@ struct BoxLayoutUITests {
         #expect(Workspace.keptGroups(box.key) == nil)
     }
 
+    /// The box's boards here (its chats on them, not as tabs), a group's maker kept; a chat taken
+    /// off here and a new board are said to the box, and its word stands.
+    @Test func theBoxsBoardsShowHereAndChangesGoThere() async throws {
+        let dials = Dials()
+        let alias = "boards-\(UUID().uuidString.prefix(6))"
+        let cacheRoot = FileManager.default.temporaryDirectory.appendingPathComponent("kore-boards-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        HostConnection.adopt(
+            HostConnection(alias: alias, cache: HostCache(alias: alias, root: cacheRoot)) {
+                let toHost = Pipe(), toMac = Pipe()
+                dials.scripts.append(PairedBoxTests.Script(PipeTransport(input: toHost.fileHandleForReading, output: toMac.fileHandleForWriting)))
+                return PipeTransport(input: toMac.fileHandleForReading, output: toHost.fileHandleForWriting)
+            })
+        let base = PairedBoxTests()
+        let box = BoxBinding(alias: alias, folder: Self.folder)
+        let workspace = Workspace.forBox(box)
+        box.windowOpened()
+        defer { box.windowClosed() }
+        #expect(await until { dials.scripts.count == 1 })
+        let script = try #require(dials.scripts.first)
+        script.send(.challenge(nonce: "bm9uY2U="))
+        _ = try #require(await script.next("hello"))
+        script.send(json: [
+            "t": "welcome", "proto": ["major": 1, "minor": 10], "epoch": "e1", "host": ["name": alias, "koreVersion": "1", "kind": "box"],
+            "providers": [], "policy": ["sendMaxLevel": 4, "control": "full"], "caps": ["tx", "control", "stream", "history", LayoutExport.authorityCap],
+        ])
+        func chat(_ id: String, group: String? = nil) -> LinkTab {
+            LinkTab(id: LayoutWindow.chatTab(id), kind: .chat, title: id, chatId: id, groupId: group)
+        }
+        func board(_ id: String, _ sections: [LinkTab.Section]) -> LinkTab { LinkTab(id: id, kind: .board, title: "Board", board: .init(sections: sections)) }
+        func window(_ tabs: [LinkTab]) -> LinkWindow {
+            LinkWindow(
+                id: BoxFolder.windowId(Self.folder), name: "app", path: Self.folder, tabs: tabs, activeTabId: nil,
+                groups: [LinkGroup(id: "g1", name: "Agents", color: "teal", folded: false, madeBy: "c1")])
+        }
+        script.send(.snapshot(
+            rev: 1, windows: [window([chat("c1", group: "g1"), board("b1", [.init(id: "s1", name: "Ops", chatIds: ["c3"])]), chat("c2")])],
+            chats: [base.meta("c1", "One"), base.meta("c2", "Two"), base.meta("c3", "Three")],
+            extras: LinkExtras(layout: LayoutState(mode: "active", generation: 1))))
+
+        func strip() -> [String] { workspace.tabs.map { $0.board != nil ? "board" : Workspace.boxChatId($0.chat) ?? "?" } }
+        func onBoard(_ tab: ChatTab?) -> [String] { tab?.board?.orderedChats.compactMap { Workspace.boxChatId($0) } ?? [] }
+        #expect(await until { workspace.boxLaysOut && strip() == ["c1", "board", "c2"] && onBoard(workspace.boardTabs.first) == ["c3"] })
+        let boardTab = try #require(workspace.boardTabs.first)
+        #expect(boardTab.board?.board.sections.map(\.name) == ["Ops"])
+        #expect(workspace.tabGroups.groups.first?.madeBy == "c1")
+
+        // c3 off the board here: back to a tab after it, and said so.
+        let tile = try #require(boardTab.board?.board.tiles.first)
+        workspace.detach(tile.id, from: boardTab, select: false)
+        let detach = try #require(await script.command("board.detach"))
+        let cmd = try #require(detach["cmd"] as? [String: Any])
+        #expect(cmd["boardTabId"] as? String == "b1" && cmd["chatId"] as? String == "c3")
+        script.send(.delta(rev: 2, windows: [window([chat("c1", group: "g1"), board("b1", [.init(id: "s1", name: "Ops", chatIds: [])]), chat("c3"), chat("c2")])], chats: nil, removed: nil))
+        script.send(.result(.init(id: try #require(detach["id"] as? String), ok: true)))
+        #expect(await until { !box.syncing && strip() == ["c1", "board", "c3", "c2"] && onBoard(boardTab).isEmpty })
+
+        // A new board: the box makes it, and its first section takes the name here.
+        workspace.newBoard()
+        let made = try #require(await script.command("board.new"))
+        #expect((made["cmd"] as? [String: Any])?["windowId"] as? String == BoxFolder.windowId(Self.folder))
+        let after = [chat("c1", group: "g1"), board("b1", [.init(id: "s1", name: "Ops", chatIds: [])]), chat("c3"), chat("c2")]
+        script.send(.delta(rev: 3, windows: [window(after + [board("b2", [.init(id: "s9", name: "", chatIds: [])])])], chats: nil, removed: nil))
+        script.send(.result(.init(id: try #require(made["id"] as? String), ok: true, windowId: BoxFolder.windowId(Self.folder), tabId: "b2")))
+        let named = try #require(await script.command("board.section"))
+        let section = try #require(named["cmd"] as? [String: Any])
+        #expect(section["boardTabId"] as? String == "b2" && section["sectionId"] as? String == "s9" && section["name"] as? String == "Section 1")
+        script.send(.delta(rev: 4, windows: [window(after + [board("b2", [.init(id: "s9", name: "Section 1", chatIds: [])])])], chats: nil, removed: nil))
+        script.send(.result(.init(id: try #require(named["id"] as? String), ok: true)))
+        #expect(await until { !box.syncing && workspace.boardTabs.count == 2 && strip() == ["c1", "board", "c3", "c2", "board"] })
+    }
+
     /// The box's layout into this Mac's keys reads back as the box has it.
     @Test func theBoxsLayoutWrittenBackReadsAsItWas() {
         var window = LayoutWindow(folder: "/srv/app", chatIds: ["c1", "c2"], editedAt: 1)

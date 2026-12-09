@@ -795,6 +795,7 @@ package final class Workspace {
         // A box chat's tab closes its chat there (D7): not while a box that lays out its
         // windows is away.
         if tab.chat?.services is BoxChatServices, boxLayoutHeld() { return }
+        if tab.board != nil, boxBoardHeld() { return }
         tab.file?.flushAutoSave()
         // Unsaved edits ask first (Kore's own question); the tab closes once it's answered.
         if !asked, let file = tab.file, file.isDirty {
@@ -808,6 +809,8 @@ package final class Workspace {
         }
         // Closing a board gives its chats back to the strip, where it was.
         if let board = tab.board {
+            // The box keeps its boards: this one stays away here while it's empty there.
+            if let box, let id = box.layoutState.boards.removeValue(forKey: tab.id) { box.layoutState.closedBoards.insert(id) }
             let chats = board.orderedChats
             board.close()
             returnToStrip(chats, after: tab, select: false)
@@ -2044,10 +2047,10 @@ extension Workspace {
     /// there would be gone after a relaunch.
     package static let boxBoardLine = "Boards are for Mac windows for now: a box window's board wouldn't be kept."
 
-    /// A new board after the tabs: one empty section, its name field up and its picker below. None
-    /// in a box window (`boxBoardLine`).
+    /// A new board after the tabs: one empty section, its name field up and its picker below. In a
+    /// box window only while the box lays it out (`boxBoardLine`), and is there.
     func newBoard() {
-        guard box == nil else { return UILog.event("board-refused", ["box": "true"]) }
+        guard box == nil || (boxLaysOut && !boxLayoutHeld()) else { return UILog.event("board-refused", ["box": "true"]) }
         let tab = ChatTab()
         tab.board = BoardModel()
         bindBoard(tab)
@@ -2072,6 +2075,7 @@ extension Workspace {
     /// into a section by auto placement. On a tile's middle it takes the tile, and the tile's
     /// chat comes to the strip in the tab's place.
     package func attach(_ tab: ChatTab, to boardTab: ChatTab, section: UUID? = nil, slot: UUID? = nil, drop: BoardDrop? = nil) {
+        guard !boxBoardHeld() else { return }
         guard let board = boardTab.board, let chat = tab.chat, tab.agent == nil, tab !== boardTab else { return }
         var displaced: ChatTab?
         if slot == nil, case .swap(let target)? = drop, let old = board.chats[target] {
@@ -2095,7 +2099,7 @@ extension Workspace {
 
     /// A new chat of the provider on a board.
     func startChat(_ provider: Provider, on boardTab: ChatTab, section: UUID?, slot: UUID?, drop: BoardDrop? = nil) {
-        guard let board = boardTab.board else { return }
+        guard let board = boardTab.board, !boxBoardHeld() else { return }
         place(box?.newChat(provider) ?? Chat(provider: provider, folder: folder), on: board, section: section, slot: slot, drop: drop)
         save()
     }
@@ -2119,14 +2123,14 @@ extension Workspace {
     /// A tile's chat back in the strip as its own tab, right after the board: the tile goes and
     /// its neighbour takes the room. `select`: the tab shows (Move to Its Own Tab).
     func detach(_ tile: UUID, from boardTab: ChatTab, select: Bool = true) {
-        guard let board = boardTab.board else { return }
+        guard let board = boardTab.board, !boxBoardHeld() else { return }
         let chats = board.edit { $0.remove(tile) }
         returnToStrip(chats, after: boardTab, select: select)
     }
 
     /// A section out: its chats merge into its neighbour; the last section's go to the strip.
     func removeSection(_ id: UUID, from boardTab: ChatTab) {
-        guard let board = boardTab.board else { return }
+        guard let board = boardTab.board, !boxBoardHeld() else { return }
         returnToStrip(board.edit { $0.removeSection(id) }, after: boardTab, select: false)
     }
 
@@ -2157,7 +2161,10 @@ extension Workspace {
 
     /// Saving follows the board's edits and its chats' drafts.
     func bindBoard(_ tab: ChatTab) {
-        tab.board?.onChange = { [weak self] in self?.save() }
+        tab.board?.onChange = { [weak self] in
+            self?.save()
+            if self?.boxLaysOut == true { self?.boxLayoutSoon() }
+        }
     }
 
     /// A chat as a saved tab, with its draft.

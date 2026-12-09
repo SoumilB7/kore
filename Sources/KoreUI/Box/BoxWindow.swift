@@ -152,7 +152,9 @@ final class BoxBinding {
         // F30: what the box says needs the user in a chat this Mac doesn't follow, for the phones
         // this Mac serves (its tab's mark reads the connection itself).
         connection.onAttention(key) { [weak self] chatId, ended in
-            guard let self, let tap = self.attentionTap(), let chat = self.shownChat(chatId) else { return }
+            guard let self else { return }
+            self.seenInFront(chatId)
+            guard let tap = self.attentionTap(), let chat = self.shownChat(chatId) else { return }
             tap(chat, ended)
         }
         // 1.10: where each chat lives (a replica's dimmed tab and pill).
@@ -250,6 +252,8 @@ final class BoxBinding {
             return tab
         }
         guard let first = tabs.first else { return }
+        // Not said to the box as they are here until they're where the box has them.
+        if workspace.boxLaysOut { layoutState.unplaced.formUnion(tabs.compactMap { Workspace.boxChatId($0.chat) }) }
         if workspace.tabs.count == 1, workspace.tabs[0].isEmpty {
             workspace.tabs = tabs
             workspace.select(first)
@@ -319,7 +323,18 @@ final class BoxBinding {
 
     /// D1: the tab this window shows, said to the box (none of its chats for any other tab).
     func tabShown(_ tab: ChatTab) {
-        connection.sayShown(connection.windowId(of: folder), chatId: tab.agent == nil ? (tab.chat?.services as? BoxChatServices)?.chatId : nil)
+        let chatId = tab.agent == nil ? (tab.chat?.services as? BoxChatServices)?.chatId : nil
+        connection.sayShown(connection.windowId(of: folder), chatId: chatId)
+        // A board shows each of its chats.
+        for id in [chatId].compactMap(\.self) + (tab.board?.orderedChats.compactMap { Workspace.boxChatId($0) } ?? []) { connection.sawAttention(id) }
+    }
+
+    /// A turn ended in the chat this window has in front while the user is at it: seen (F30).
+    private func seenInFront(_ chatId: String) {
+        guard let workspace, NSApp.isActive, workspace.window?.isKeyWindow == true, Workspace.boxChatId(workspace.activeTab.chat) == chatId
+                || workspace.activeTab.board?.orderedChats.contains(where: { Workspace.boxChatId($0) == chatId }) == true
+        else { return }
+        connection.sawAttention(chatId)
     }
 
     /// The folder label's hover line: "mybox · ~/Code/app · synced locally to ~/Desktop/app".

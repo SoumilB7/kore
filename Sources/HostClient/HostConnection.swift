@@ -384,6 +384,9 @@ package final class HostConnection {
     @ObservationIgnored private var attentionWatchers: [String: @MainActor (_ chatId: String, _ ended: AttnTurn?) -> Void] = [:]
     /// What in the box's chats needs the user, from its `attn.*` (F30).
     package private(set) var attention = BoxAttention()
+    /// F30 (S6c): each box chat's last attention id for a turn end this Mac hasn't said it saw.
+    @ObservationIgnored private var unacked: [String: Int] = [:]
+    @ObservationIgnored private var acking: [String: Int] = [:]
     /// Box windows' open explorer folders (1.8 `fs.watch`), by window, and who hears their changes.
     @ObservationIgnored var fileWatchers: [String: (folders: Set<String>, changed: (@MainActor (BoxChange) -> Void)?)] = [:]
     /// Running box copies' progress (1.11 `fs.progress`), by command id.
@@ -691,6 +694,18 @@ package final class HostConnection {
 
     private func attentionChanged(_ chatId: String, _ ended: AttnTurn?) {
         for watcher in attentionWatchers.values { watcher(chatId, ended) }
+    }
+
+    /// The chat showed here: the box hears this Mac saw its turn ends so far (`attn.ack`), and every
+    /// viewer drops them (F30). Only to a box that keeps them (0.3.14); once for each.
+    package func sawAttention(_ chatId: String) {
+        guard let seen = unacked[chatId], acking[chatId] != seen, isOnline, caps.contains(LayoutExport.authorityCap) else { return }
+        acking[chatId] = seen
+        Task { @MainActor [weak self] in
+            guard let result = await self?.command({ HostWire.command(id: $0, .control(.attnAck, ControlArgs(chatId: chatId, seen: seen))) }) else { return }
+            if self?.acking[chatId] == seen { self?.acking[chatId] = nil }
+            if result.ok, self?.unacked[chatId] == seen { self?.unacked[chatId] = nil }
+        }
     }
 
     func onSync(_ folder: String, _ read: (@MainActor (Data) -> Void)?) { syncReaders[folder] = read }
@@ -1443,13 +1458,15 @@ package final class HostConnection {
             // A reconnect's catch-up stands in for the snapshot: the link is up from here.
             if since != nil { return linkedUp(changed: []) }
             saveSoon()
-        case .attnState(_, let open, let recent):
+        case .attnState(let aid, let open, let recent):
+            for turn in recent { unacked[turn.chatId] = aid }
             let before = Set(attention.openChats)
             let news = attention.state(open: open, recent: recent, followed: isFollowed)
             let ended = Dictionary(news.map { ($0.chatId, $0) }, uniquingKeysWith: { _, b in b })
             for id in before.union(attention.openChats).union(ended.keys).sorted() { attentionChanged(id, ended[id]) }
             saveSoon()
-        case .attnEvent(_, let op, let item, let key, let turn):
+        case .attnEvent(let aid, let op, let item, let key, let turn):
+            if op == .turn, let turn { unacked[turn.chatId] = aid }
             let chatId = item?.chatId ?? turn?.chatId ?? key.map { key in String(key.prefix { $0 != "/" }) }
             let news = attention.event(op, item: item, key: key, turn: turn, followed: isFollowed)
             if let chatId { attentionChanged(chatId, news) }
@@ -2617,10 +2634,12 @@ package final class HostConnection {
     /// The chats the box has in a folder, in its tab order: its window's tabs.
     package func chats(in folder: String) -> [ChatMeta] { Self.chats(in: folder, windows: windows, folders: folders) { chats[$0] } }
 
-    /// A folder's window's chats, in its tab order, from a box's windows and its chats by id.
+    /// A folder's window's chats, in its tab order (a board's at its place), from a box's windows
+    /// and its chats by id.
     package nonisolated static func chats(in folder: String, windows: [LinkWindow], folders: [BoxFolder], _ chat: (String) -> ChatMeta?) -> [ChatMeta] {
         let window = windowId(of: folder, folders)
-        return windows.filter { $0.id == window || $0.path == folder }.flatMap { $0.tabs.compactMap(\.chatId) }.compactMap(chat)
+        return windows.filter { $0.id == window || $0.path == folder }
+            .flatMap { $0.tabs.flatMap { tab in tab.chatId.map { [$0] } ?? tab.board?.sections.flatMap(\.chatIds) ?? [] } }.compactMap(chat)
     }
 
     /// A CLI's models, as its pickers list them.

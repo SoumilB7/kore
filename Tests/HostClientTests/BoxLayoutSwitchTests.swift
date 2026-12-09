@@ -134,6 +134,54 @@ struct BoxLayoutSwitchTests {
         #expect(BoxLayoutPlan.steps(changed, box: box, made: ["n": "g9"]).contains(.set(tabId: "t3", groupId: "g9", newKey: nil)))
     }
 
+    /// Boards: a new one made, a section matched by its chats or as the box's empty one, a chat
+    /// onto a board from a tab or across from another, one back to a tab, a section removed here.
+    /// Chats this Mac doesn't show are left where the box has them; the order waits for the boards.
+    @Test func theBoardsSayWhatDiffers() {
+        func chat(_ id: String) -> LinkTab { LinkTab(id: LayoutWindow.chatTab(id), kind: .chat, title: id, chatId: id) }
+        func board(_ id: String, _ sections: [LinkTab.Section]) -> LinkTab {
+            LinkTab(id: id, kind: .board, title: "Board", board: .init(sections: sections))
+        }
+        let box = LinkWindow(
+            id: "w", name: "w", path: "/w",
+            tabs: [chat("c1"), board("b1", [.init(id: "s1", name: "", chatIds: []), .init(id: "s2", name: "Old", chatIds: ["c4"])]), chat("c2"),
+                   board("b2", [.init(id: "s3", name: "X", chatIds: ["c3", "c5"])])],
+            activeTabId: nil)
+        let none = BoxLayoutPlan.Wanted(order: [], member: [:], groups: [], boards: [.init(key: "k", boxId: nil, sections: [])])
+        #expect(BoxLayoutPlan.steps(none, box: box, made: [:]) == [.boardNew(key: "k")])
+
+        // c1 onto the new board's first section (the box's empty one, named here), c3 across
+        // from b2; s2 removed here and c4 back to a tab; c5 (closed here only) stays on b2.
+        let wanted = BoxLayoutPlan.Wanted(
+            order: [LayoutWindow.chatTab("c2"), "k", LayoutWindow.chatTab("c4")], member: [:], groups: [],
+            boards: [
+                .init(key: "k", boxId: nil, sections: [.init(key: "m1", boxId: nil, name: "Section 1", chatIds: ["c1", "c3"])], seen: ["s2"]),
+                .init(key: "k2", boxId: "b2", sections: [.init(key: "m3", boxId: "s3", name: "X", chatIds: [])], seen: ["s3"]),
+            ])
+        #expect(BoxLayoutPlan.steps(wanted, box: box, made: ["k": "b1"]) == [
+            .section(boardTabId: "b1", sectionId: "s2", name: nil),
+            .section(boardTabId: "b1", sectionId: "s1", name: "Section 1"),
+            .detach(boardTabId: "b2", chatId: "c3"),
+            .detach(boardTabId: "b1", chatId: "c4"),
+            .attach(boardTabId: "b1", chatId: "c1", sectionId: "s1"),
+            .attach(boardTabId: "b1", chatId: "c3", sectionId: "s1"),
+        ])
+
+        // A new section's first chat goes on with the box making it; the rest once it has.
+        var split = wanted
+        split.boards[0].sections = [.init(key: "m1", boxId: "s1", name: "", chatIds: []), .init(key: "m2", boxId: nil, name: "", chatIds: ["c1", "c2"])]
+        split.boards[0].seen = ["s1"]
+        split.boards[1].sections[0].chatIds = ["c3", "c5"]
+        let box2 = LinkWindow(id: "w", name: "w", path: "/w", tabs: [chat("c1"), chat("c2"), board("b1", [.init(id: "s1", name: "", chatIds: [])]), box.tabs[3]], activeTabId: nil)
+        #expect(BoxLayoutPlan.steps(split, box: box2, made: ["k": "b1"]) == [.attach(boardTabId: "b1", chatId: "c1", sectionId: nil)])
+
+        // Nothing left on the boards: the order's turn (the board by the id the box gave it).
+        var settled = split
+        settled.order = ["k", LayoutWindow.chatTab("c2")]
+        settled.boards[0].sections = [.init(key: "m1", boxId: "s1", name: "", chatIds: [])]
+        #expect(BoxLayoutPlan.steps(settled, box: box2, made: ["k": "b1"]) == [.move(tabId: "b1", index: 1)])
+    }
+
     /// A layout command's result carries its receipt or the box's layout to this Mac.
     @Test func theResultCarriesTheReceiptAndTheLayout() throws {
         var result = LinkMessage.Result(id: "1", ok: true)

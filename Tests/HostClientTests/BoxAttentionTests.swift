@@ -72,4 +72,50 @@ struct BoxAttentionTests {
         let again = HostConnection(alias: "attn", cache: HostCache(alias: "attn", root: root)) { FakeHost.pair().client }
         #expect(again.attention.heardAt == 20)
     }
+
+    /// S6c: a box chat shown here says so to the box, with the last attention id heard for it, once
+    /// a turn end is waiting; a box before 0.3.14 isn't asked.
+    @Test func aChatShownHereTellsTheBoxItWasSeen() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("boxack-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (client, host) = FakeHost.pair()
+        let connection = HostConnection(alias: "ack", cache: HostCache(alias: "ack", root: root)) { client }
+        connection.retain()
+        defer { connection.release() }
+        _ = await host.handshake(windows: [], chats: [], caps: ["tx", "control", "stream", LayoutExport.authorityCap])
+        #expect(await until { connection.isOnline })
+        func ack() async -> [String: Any]? {
+            guard let sent = await host.next("cmd", within: 5), let cmd = sent["cmd"] as? [String: Any], cmd["type"] as? String == "attn.ack" else { return nil }
+            host.send(.result(.init(id: sent["id"] as? String ?? "", ok: true)))
+            return cmd
+        }
+        // Nothing ended: nothing to say.
+        connection.sawAttention("b")
+        #expect(await host.next("cmd", within: 0.3) == nil)
+
+        host.send(.attnState(aid: 7, open: [], recent: [Self.turn("b", "t1", at: 10)]))
+        #expect(await until { connection.attention.heardAt == 10 })
+        connection.sawAttention("b")
+        let first = try #require(await ack())
+        #expect(first["chatId"] as? String == "b" && first["seen"] as? Int == 7)
+        // Said once; a later turn end is said with its own id.
+        connection.sawAttention("b")
+        #expect(await host.next("cmd", within: 0.3) == nil)
+        host.send(.attnEvent(aid: 9, op: .turn, item: nil, key: nil, turn: Self.turn("b", "t2", at: 20)))
+        #expect(await until { connection.attention.heardAt == 20 })
+        connection.sawAttention("b")
+        #expect(try #require(await ack())["seen"] as? Int == 9)
+
+        // An older box: not asked.
+        let (oldClient, oldHost) = FakeHost.pair()
+        let old = HostConnection(alias: "ack-old", cache: HostCache(alias: "ack-old", root: root)) { oldClient }
+        old.retain()
+        defer { old.release() }
+        _ = await oldHost.handshake(windows: [], chats: [])
+        #expect(await until { old.isOnline })
+        oldHost.send(.attnEvent(aid: 2, op: .turn, item: nil, key: nil, turn: Self.turn("c", "t3", at: 30)))
+        #expect(await until { old.attention.heardAt == 30 })
+        old.sawAttention("c")
+        #expect(await oldHost.next("cmd", within: 0.3) == nil)
+    }
 }

@@ -13,8 +13,8 @@ extension Workspace {
     package func can(_ command: WorkspaceCommand) -> Bool {
         switch command {
         case .newTab, .closeTab, .nextTab, .previousTab, .moveTabRight, .moveTabLeft: true
-        // Not in a box window yet: it wouldn't be kept (`boxBoardLine`).
-        case .newBoard: box == nil
+        // In a box window only while the box lays it out: else it wouldn't be kept (`boxBoardLine`).
+        case .newBoard: box == nil || boxLaysOut
         // A box's files aren't read from here yet, and its chats reload from the box.
         case .goToFile, .toggleExplorer, .search, .reloadTab, .reload: box == nil
         case .reopenClosedTab: canReopenClosedTab

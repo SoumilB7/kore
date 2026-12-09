@@ -126,7 +126,9 @@ extension KeptTabGroups {
     /// A box window's groups as the box lays them out.
     init(_ window: LayoutWindow) {
         let groups = (window.groups ?? []).map { group in
-            TabGroup(id: BoxLayouts.uuid(group.id), name: group.name, color: TabGroupColor(rawValue: group.color) ?? .grey, folded: group.folded)
+            TabGroup(
+                id: BoxLayouts.uuid(group.id), name: group.name, color: TabGroupColor(rawValue: group.color) ?? .grey, folded: group.folded,
+                madeBy: group.madeBy)
         }
         let members = (window.groups ?? []).flatMap { group in
             group.tabIds.compactMap { tab in
@@ -142,8 +144,13 @@ extension KeptTabGroups {
         made.groups = groups.map { group in
             LayoutGroup(
                 id: group.id.uuidString.lowercased(), name: group.name, color: group.color.rawValue, folded: group.folded,
-                tabIds: members.filter { $0.group == group.id }.map { LayoutWindow.chatTab($0.chat) })
+                tabIds: members.filter { $0.group == group.id }.map { LayoutWindow.chatTab($0.chat) }, madeBy: BoxLayouts.maker(group))
         }.filter { !$0.tabIds.isEmpty }
         return made
     }
+}
+
+extension BoxLayouts {
+    /// A group's maker as the box keeps it (a box chat's opener key is its id there).
+    nonisolated static func maker(_ group: TabGroup) -> String? { group.madeBy.flatMap { LinkPolicy.plainID($0) ? $0 : nil } }
 }

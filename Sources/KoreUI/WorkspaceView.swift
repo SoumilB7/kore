@@ -2089,9 +2089,10 @@ enum TabMenu {
 }
 
 extension Workspace {
-    /// The + menu's New Board: in a box window, greyed with why (`boxBoardLine`).
+    /// The + menu's New Board: in a box window the box doesn't lay out, greyed with why
+    /// (`boxBoardLine`).
     var newBoardItem: OptionItem {
-        guard box != nil else { return OptionItem("New Board") { self.newBoard() } }
+        guard box != nil, !boxLaysOut else { return OptionItem("New Board") { self.newBoard() } }
         return OptionItem("New Board", enabled: false, key: "Mac windows only")
     }
 }
