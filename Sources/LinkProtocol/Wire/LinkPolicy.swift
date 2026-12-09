@@ -665,8 +665,9 @@ package enum LinkPolicy {
     }
 
     /// The highest a full-control client may raise a mode: Auto, or Full access for a Mac with
-    /// full control of a box (`fullAccess`, owner 2026-11-22). Phones, act and standard grants and
-    /// Arsenal stay at Auto.
+    /// full control of a box (`fullAccess`, owner 2026-11-22) and for a phone's mode raise its
+    /// fingerprint signed (D13, owner 2026-12-09: "the last mode of the terminal the CLI inside
+    /// it"). A phone's unsigned change, act and standard grants and Arsenal stay at Auto.
     package static func raiseTop(_ fullAccess: Bool) -> ModeLevel { fullAccess ? .danger : raiseCap }
     /// A new chat from a session's message (a fork), as a link may make it: its history may end
     /// higher than it starts, so its ceiling (`ModeCeilings`) is what the link may start one at.
@@ -679,6 +680,9 @@ package enum LinkPolicy {
         held.settings = settings
         return held
     }
+
+    /// A phone's raise to Arsenal's Device on a box: given only at a Mac, with Touch ID (D13 keeps it).
+    package static let deviceAtMacLine = "Arsenal's Device is turned on at your Mac, with Touch ID."
 
     /// What a box says in its welcome when a Mac with full control may put its chats in Full access.
     package static let fullAccessCap = "fullAccess"

@@ -123,15 +123,20 @@ struct BoxFullAccessTests {
     }
 
     @Test(arguments: [("claude", "bypassPermissions", "auto"), ("codex", "fullAccess", "approveForMe")])
-    func onlyAFullMacRaisesABoxChatToFullAccess(_ cli: String, _ full: String, _ cap: String) throws {
+    func aFullMacOrAPhonesFingerprintRaisesABoxChatToFullAccess(_ cli: String, _ full: String, _ cap: String) throws {
         let rig = try started()
         defer { rig.finish() }
         let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: cli, modelId: nil, mode: cap))
-        func set(_ control: GrantControl, phone: Bool = false) -> LinkMessage.Result? {
-            rig.host.apply(.setMode(chatId: hc.id, modeId: full), id: "m", control: control, phone: phone) { _ in }
+        func set(_ control: GrantControl, phone: Bool = false, fingerprint: Bool = false) -> LinkMessage.Result? {
+            rig.host.apply(.setMode(chatId: hc.id, modeId: full), id: "m", control: control, phone: phone, fingerprint: fingerprint) { _ in }
         }
-        // An act grant, and a phone even with a full grant (its signed raise): refused, as before.
+        // An act grant, and a phone without its fingerprint: refused, as before.
         #expect(set(.act)?.code == .raiseMode && set(.full, phone: true)?.code == .raiseMode)
+        #expect(hc.record.mode == cap)
+        // D13: a phone's raise its fingerprint signed reaches the CLI's own top mode.
+        #expect(set(.full, phone: true, fingerprint: true)?.ok == true && hc.record.mode == full)
+        #expect(set(.act)?.ok == true)
+        _ = rig.host.apply(.setMode(chatId: hc.id, modeId: cap), id: "l", control: .act) { _ in }
         #expect(hc.record.mode == cap)
         // A forwarded call the same: a standard grant, a phone's.
         let facts = HostMeta.facts(hc, raise: true)

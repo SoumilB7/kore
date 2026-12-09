@@ -820,13 +820,18 @@ final class LinkClient {
             if signed.modeId == LinkRaiseWire.revokeMac, let phone = device {
                 return host.revokeMac(id, mac: signed.chatId, by: phone) { send(.result($0)) }
             }
+            let tier = LinkRaiseGate.arsenalTier(signed.modeId)
+            // Arsenal's Device is the Mac's to give, with Touch ID there: a phone's never takes it.
+            if tier == "device" { return send(.result(.init(id: id, ok: false, code: .raiseMode, message: LinkPolicy.deviceAtMacLine))) }
             let command: LinkCommand =
-                if let tier = LinkRaiseGate.arsenalTier(signed.modeId) {
+                if let tier {
                     .control(.chatSetArsenal, Self.phoneTier(signed.chatId, tier, rev: bound.flatMap { host.chat(signed.chatId)?.id == $0.chatId ? $0.rev : nil }))
                 } else {
                     .setMode(chatId: signed.chatId, modeId: signed.modeId)
                 }
-            if let result = host.apply(command, id: id, control: .full, phone: true, reply: { [weak self] result in self?.send(.result(result)) }) {
+            // A mode raise with the fingerprint reaches the CLI's own top mode (D13); a tier keeps
+            // Arsenal's rules (Device needs the Mac's Touch ID).
+            if let result = host.apply(command, id: id, control: .full, phone: true, fingerprint: tier == nil, reply: { [weak self] result in self?.send(.result(result)) }) {
                 send(.result(result))
             }
         case .key(let id, _):

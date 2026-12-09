@@ -228,10 +228,14 @@ package final class PhoneLink {
             }
             NetAudit.line("raise", ["device": who, "mode": signed.modeId, "ok": "1"])
             if let tier = LinkRaiseGate.arsenalTier(signed.modeId) {
+                // Arsenal's Device is given here, with Touch ID: never by a phone's fingerprint (D13).
+                if tier == ArsenalTier.device.rawValue {
+                    return client.sink.send(.result(.init(id: id, ok: false, code: .raiseMode, message: LinkPolicy.deviceAtMacLine)))
+                }
                 peer.performControl(id, .chatSetArsenal, ControlArgs(chatId: signed.chatId, tier: tier), raised: true)
             } else {
-                // A mode up to Auto (never Bypass or Codex's Full access): the full control rule.
-                client.sink.send(.result(peer.perform(id, .setMode(chatId: signed.chatId, modeId: signed.modeId), control: .full)))
+                // A mode up to the CLI's own top one (Full access, D13): the fingerprint's raise.
+                client.sink.send(.result(peer.perform(id, .setMode(chatId: signed.chatId, modeId: signed.modeId), control: .full, fullAccess: true)))
                 net.feed.poke()
             }
         case .key(let id, let pub):

@@ -1212,13 +1212,16 @@ package final class HostDaemon {
     /// What a grant may do: `watch` reads, `act` works in chats and folders, `full` also the accounts.
     /// The command's result; nil when it comes later, through `reply` (an account's call).
     /// `phone`: the client is a phone (its device's kind), whose folder adds stay in the home.
+    /// `fingerprint`: a phone's mode raise its `kore_raise` signature checked (D13).
     package func apply(
-        _ command: LinkCommand, id: String, control: GrantControl, phone: Bool = false, reply: @escaping @MainActor (LinkMessage.Result) -> Void
+        _ command: LinkCommand, id: String, control: GrantControl, phone: Bool = false, fingerprint: Bool = false,
+        reply: @escaping @MainActor (LinkMessage.Result) -> Void
     ) -> LinkMessage.Result? {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         guard control != .watch else { return fail(.deniedControl, LinkPolicy.watchOnly) }
-        // A Mac with full control may raise into Full access; a phone stays at Auto.
-        let fullAccess = control == .full && !phone
+        // A Mac with full control may raise into Full access, and a phone with its fingerprint
+        // (D13, the CLI's own top mode; Arsenal's tiers keep their own rules); else up to Auto.
+        let fullAccess = control == .full && (!phone || fingerprint)
         let hc = command.chatId.flatMap(chat)
         if let ref = command.chatId, hc == nil {
             let missing = missing(ref)
@@ -1389,10 +1392,10 @@ package final class HostDaemon {
             setClosed(folder, false)
             return .init(id: id, ok: true, windowId: Self.windowID(folder))
         case .tabReopen:
-            // As History's open (`commitOpen`): a phone's, or a grant's without full control, no
-            // freer than Auto (T3).
+            // As History's open (`commitOpen`): a grant's without full control no freer than Auto
+            // (T3); a phone's in the mode it was left in, Full access too (D13).
             guard let ref = args.sourceId, closedChats.contains(where: { $0.id == ref }) || chat(ref) != nil else { return fail(.goneChat, "That chat isn't kept any more.") }
-            let cap = phone || control != .full ? LinkPolicy.raiseCap.rawValue : nil
+            let cap = !phone && control != .full ? LinkPolicy.raiseCap.rawValue : nil
             switch commitOpen(ref, provider: nil, folder: nil, title: nil, ceiling: cap, unarchives: true, terms: { _ in .success(nil) }) {
             case .failure(let refused): return fail(refused.code, refused.message)
             case .success(let (hc, _)): return .init(id: id, ok: true, chatId: hc.id, windowId: Self.windowID(hc.record.folder))

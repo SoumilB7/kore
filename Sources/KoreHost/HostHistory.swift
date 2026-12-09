@@ -81,8 +81,9 @@ extension HostDaemon {
     }
 
     /// `history.open`, `history.rename`, `history.archive`: a closed box chat, or a past session of
-    /// the folder's CLIs. The result of an open names the chat (`chatId`, `windowId`). A phone's
-    /// open, or a grant's without full control, starts no freer than Auto (T3).
+    /// the folder's CLIs. The result of an open names the chat (`chatId`, `windowId`). A grant's
+    /// without full control starts no freer than Auto (T3); a phone's opens it in the mode it was
+    /// left in, Full access too (D13: the phone may raise a chat's CLI that far with its fingerprint).
     func historyOp(
         _ kind: ControlKind, _ args: ControlArgs, id: String, phone: Bool = false, full: Bool = true,
         reply: @escaping @MainActor (LinkMessage.Result) -> Void
@@ -93,7 +94,7 @@ extension HostDaemon {
         switch kind {
         case .historyOpen:
             // A ceiling with it only ever lowers one.
-            let cap = phone || !full ? LinkPolicy.raiseCap.rawValue : nil
+            let cap = !phone && !full ? LinkPolicy.raiseCap.rawValue : nil
             let ceiling = [args.settings?.modeCeiling, cap].compactMap { $0 }.min()
             func answer(_ outcome: Result<(HostChat, OpenOutcome), OpenRefusal>) -> LinkMessage.Result {
                 switch outcome {

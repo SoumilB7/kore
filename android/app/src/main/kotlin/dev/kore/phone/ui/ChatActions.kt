@@ -938,7 +938,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         for (m in modes) {
             val id = m.str("id") ?: continue
             val level = m["level"].int() ?: 1
-            // Above what the phone may choose but at most Auto: a raise, with the fingerprint.
+            // Above what the phone may choose: a raise, with the fingerprint (up to Full access, D13).
             val raise = id !in allowed && level <= RAISE_CAP
             item(m.str("label") ?: id, dot = modeColor(level), checked = id == current?.str("id"), enabled = id in allowed || raise,
                 detail = if (raise && id != current?.str("id")) "fingerprint" else null, tag = "mode $id") {
@@ -1005,7 +1005,12 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         }
         val tiers = arsenalTiers()
         segmented(tiers.map { it to arsenalShort(it) }, current, marked = tiers.filter { C.arsenalRaises(current, it) }.toSet()) { t ->
-            if (C.arsenalRaises(current, t)) { dismiss(); raisePrompt(C.arsenalName(t), "arsenal.$t") } else run("arsenal", C.setArsenal(chatId, t))
+            when {
+                // Device is turned on at the Mac, with Touch ID: the phone says so, no fingerprint asked (D13).
+                t == "device" && C.arsenalRaises(current, t) -> { dismiss(); quiet(DEVICE_AT_MAC) }
+                C.arsenalRaises(current, t) -> { dismiss(); raisePrompt(C.arsenalName(t), "arsenal.$t") }
+                else -> run("arsenal", C.setArsenal(chatId, t))
+            }
         }
         if (current != "off") item("Stop agent control", glyph = "■", danger = true, tag = "arsenal stop") { run("arsenalStop", C.arsenalStopAll()) }
     }
@@ -1560,8 +1565,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
     companion object {
         /** A card's body past this is cut (a text view's own limit, far past any plan or command). */
         const val MAX_CARD_BODY = 100_000
-        /** The highest mode level a raise from the phone asks for (Auto); Bypass and Full access never. */
-        const val RAISE_CAP = 3
+        /** The highest mode level a raise from the phone asks for: the CLI's top mode (Full access, D13), with the fingerprint. */
+        const val RAISE_CAP = 4
         const val PICK = 41
         /** What a paste attaches rather than inserts: any file but plain text. */
         val PASTE_TYPES = arrayOf("image/*", "video/*", "audio/*", "application/*")
@@ -1570,6 +1575,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         private val thumbs = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
         private val noThumb: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
         /** Commands of KoreLink 1.2 sent from a chat; their results go to [controlResult]. */
+        /** As the Mac and a box refuse a phone's raise to Device (`LinkPolicy.deviceAtMacLine`). */
+        const val DEVICE_AT_MAC = "Arsenal's Device is turned on at your Mac, with Touch ID."
         val CONTROL = setOf("mode", "plan", "model", "effort", "fast", "autoCompact", "compact", "rename", "close", "select", "fork",
             "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert")
     }

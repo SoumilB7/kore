@@ -463,9 +463,10 @@ struct HostArsenalCommitTests {
 
     // MARK: Today's bugs (T3, T5, T6, T9, T10, T17, T19)
 
-    /// T3: a phone's History open (or tab reopen) of a chat last run at Full access starts no
-    /// freer than Auto.
-    @Test func aPhonesReopenStartsNoFreerThanAuto() async throws {
+    /// D13 (replaces 0.3.13's T3 for phones): a phone's History open of a chat last run at Full
+    /// access opens it in Full access, as the phone may raise it there with its fingerprint; a
+    /// grant's without full control still starts no freer than Auto.
+    @Test func aPhonesReopenKeepsFullAccessAGrantsStartsAtAuto() async throws {
         let made = Made()
         let (rig, _, target) = try kit.rig(made)
         defer { rig.finish() }
@@ -473,6 +474,10 @@ struct HostArsenalCommitTests {
         rig.host.close(target)
         let said = rig.host.historyOp(.historyOpen, ControlArgs(sessionId: target.id), id: "p1", phone: true, full: false) { _ in }
         #expect(said?.ok == true)
+        #expect(target.record.mode == "bypassPermissions", "\(target.record.mode ?? "")")
+        rig.host.close(target)
+        let grant = rig.host.historyOp(.historyOpen, ControlArgs(sessionId: target.id), id: "g1", phone: false, full: false) { _ in }
+        #expect(grant?.ok == true)
         #expect(target.record.mode == "auto" && (target.record.modeCeiling ?? .max) <= LinkPolicy.raiseCap.rawValue, "\(target.record.mode ?? "")")
     }
 

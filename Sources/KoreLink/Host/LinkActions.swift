@@ -21,9 +21,10 @@ enum LinkActions {
         static func failed(_ code: ResultCode, _ message: String) -> Outcome { Outcome(ok: false, code: code, message: message) }
     }
 
-    /// `files`: a send's blobs, already saved where Kore keeps attachments.
-    static func apply(_ command: LinkCommand, chat: Chat?, files: [URL] = [], control: LinkControlLevel = .standard) -> Outcome {
-        if case .deny(let code, let message) = LinkPolicy.check(command, chat.map(LinkSnapshot.facts), control: control) {
+    /// `files`: a send's blobs, already saved where Kore keeps attachments. `fullAccess`: a
+    /// phone's mode raise its fingerprint signed, which may reach the CLI's top mode (D13).
+    static func apply(_ command: LinkCommand, chat: Chat?, files: [URL] = [], control: LinkControlLevel = .standard, fullAccess: Bool = false) -> Outcome {
+        if case .deny(let code, let message) = LinkPolicy.check(command, chat.map(LinkSnapshot.facts), control: control, fullAccess: fullAccess) {
             return .failed(code, message)
         }
         switch command {

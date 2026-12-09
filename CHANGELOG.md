@@ -18,6 +18,9 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   time, so the link no longer flips back and forth after a network change. Needs the box updated.
 - A box that moves to another tailnet node while Kore is still dialling its old one is dialled
   again at once on the new node, instead of KoreNet waiting 30 s.
+- Your phone can raise a chat all the way to Full access (Claude's bypass mode, Codex's Full
+  access) with your fingerprint, on the Mac and on a box. Reopening such a chat from the phone
+  keeps it in Full access. Arsenal's Device still needs Touch ID on the Mac.
 - Your phone uses less data coming back to Kore: it takes the chat you're looking at, and each
   other open chat only when you look at it, with just what changed meanwhile.
 - The link to a box and to the phone sends large frames deflated (raw DEFLATE over 2 KB, only

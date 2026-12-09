@@ -207,7 +207,7 @@ final class LinkPeer {
 
     /// A plain command: under the companion's control, or ask's for a phone (a card's Allow, any
     /// card's, is one of these: no signature).
-    func perform(_ id: String, _ command: LinkCommand, control: LinkControlLevel? = nil) -> LinkMessage.Result {
+    func perform(_ id: String, _ command: LinkCommand, control: LinkControlLevel? = nil, fullAccess: Bool = false) -> LinkMessage.Result {
         guard commands.take() else { return .init(id: id, ok: false, code: .rateLimited) }
         if case .send = command, !sends.take() { return .init(id: id, ok: false, code: .rateLimited) }
         let chat = command.chatId.flatMap { LinkSnapshot.chatsByID()[$0] }
@@ -223,7 +223,7 @@ final class LinkPeer {
             case .companion: control ?? .standard
             case .phone: control ?? .standard
             }
-        let outcome = LinkActions.apply(command, chat: chat, files: files, control: level)
+        let outcome = LinkActions.apply(command, chat: chat, files: files, control: level, fullAccess: fullAccess)
         if outcome.ok, case .send(_, _, let blobs) = command { for blob in blobs { self.blobs[blob] = nil } }
         UILog.event("link-cmd", ["type": command.type, "chat": command.chatId, "code": outcome.code?.rawValue ?? "ok", "by": phone ? "phone" : nil])
         if outcome.ok { did(LinkHost.describe(command, chat: chat ?? outcome.newChat)) }
