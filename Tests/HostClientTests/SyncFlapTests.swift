@@ -10,7 +10,8 @@ import Testing
 /// The box keeps its watch through each drop and the Mac takes it up again, so a drop costs a few
 /// bytes, not the folder's whole list and a round, and opens no pipe. A watch the box couldn't
 /// keep is listed again once, after the link has held. A kore-host in this process; the link
-/// drops as a network does; rsync and the pipe are stand-ins that count.
+/// drops as a network does; rsync (a copy between this Mac's folders) and the pipe are stand-ins
+/// that count.
 @MainActor
 @Suite("sync through a flapping link", .serialized, .timeLimit(.minutes(2)))
 struct SyncFlapTests {
@@ -107,9 +108,33 @@ struct SyncFlapTests {
             sync.stableAfter = stableAfter
             // No SSH master to a box that isn't there: rounds go straight to the stand-in.
             sync.heldConnection = false
-            sync.runRsync = { _, _ in
+            sync.runRsync = { arguments, _ in
                 await MainActor.run { wire.rsyncs += 1 }
+                Self.copy(arguments, alias: alias)
                 return SyncProcess.Output(status: 0, out: "", err: "")
+            }
+        }
+
+        /// rsync as a round runs it, between two folders of this Mac: each file its `--files-from`
+        /// names, from the source folder to the destination's, times kept (`-a`); the box's side
+        /// is `alias:'path'`. A pull that copied nothing would leave the Mac's old copy, and the
+        /// round's own echo (the pulled file's quarantine mark) would push it back.
+        nonisolated static func copy(_ arguments: [String], alias: String) {
+            guard arguments.count >= 2, let list = arguments.first(where: { $0.hasPrefix("--files-from=") }),
+                let names = try? String(contentsOfFile: String(list.dropFirst("--files-from=".count)), encoding: .utf8)
+            else { return }
+            func folder(_ spec: String) -> URL {
+                var path = spec.hasPrefix(alias + ":") ? String(spec.dropFirst(alias.count + 1)) : spec
+                if path.count >= 2, path.hasPrefix("'"), path.hasSuffix("'") { path = String(path.dropFirst().dropLast()) }
+                return URL(fileURLWithPath: path)
+            }
+            let (from, to) = (folder(arguments[arguments.count - 2]), folder(arguments[arguments.count - 1]))
+            for name in names.split(separator: "\n").map(String.init) where !name.isEmpty {
+                let (source, target) = (from.appendingPathComponent(name), to.appendingPathComponent(name))
+                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: target)
+                try? FileManager.default.copyItem(at: source, to: target)
             }
         }
 
@@ -122,9 +147,9 @@ struct SyncFlapTests {
         }
 
         /// The Mac's watch drained: FSEvents gives a stream's events in order, and one from
-        /// writing the files above can still come after the watch began (a round of its own, which
-        /// with an rsync that copies nothing pushes the Mac's old copy back). A mark made now (an
-        /// ignored name, never synced) is heard only after all of them; then the sync is idle.
+        /// writing the files above can still come after the watch began (a round of its own). A
+        /// mark made now (an ignored name, never synced) is heard only after all of them; then the
+        /// sync is idle.
         func settle() async {
             let mark = "settle-\(UUID().uuidString.prefix(8)).tmp"
             var heard = false
