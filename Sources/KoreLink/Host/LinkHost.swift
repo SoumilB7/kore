@@ -280,6 +280,7 @@ package final class LinkHost {
         case .groupClose: "Closed a tab group"
         case .boardNew: "Made a board"
         case .boardAttach, .boardDetach, .boardSection: "Changed a board"
+        case .boardClose: "Closed a board"
         case .windowOpen: "Opened a folder"
         case .windowReopen: "Reopened a window"
         case .windowClose: "Closed a window"

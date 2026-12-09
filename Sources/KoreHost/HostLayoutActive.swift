@@ -223,8 +223,9 @@ extension HostDaemon {
     }
 
     /// One board change: a chat onto a section (a new one for "new", the first when none named),
-    /// off it to a tab after the board, or a section renamed or removed (its chats to its
-    /// neighbour, or back to tabs when it's the only one).
+    /// off it to a tab after the board, a section renamed or removed (its chats to its
+    /// neighbour, or back to tabs when it's the only one), or the board closed (its chats back to
+    /// tabs where it was, as a Mac's).
     static func board(_ kept: inout BoxLayout.Window, _ op: LayoutIntent.Board, _ boardTab: String, _ args: ControlArgs) {
         guard let b = kept.boards?.firstIndex(where: { $0.tabId == boardTab }), var board = kept.boards?[b] else { return }
         var order = kept.order ?? []
@@ -233,6 +234,15 @@ extension HostDaemon {
             order.insert(contentsOf: ids.map(LayoutWindow.chatTab), at: min(at, order.count))
         }
         switch op {
+        case .close:
+            let moving = board.board.sections.flatMap(\.chatIds)
+            let at = order.firstIndex(of: boardTab) ?? order.count
+            order.removeAll { $0 == boardTab }
+            order.insert(contentsOf: moving.map(LayoutWindow.chatTab), at: min(at, order.count))
+            kept.boards?.remove(at: b)
+            kept.chatIds += moving
+            kept.order = order
+            return
         case .attach:
             guard let chatId = args.chatId else { return }
             // Off any other board of the window first.
@@ -335,6 +345,6 @@ extension HostDaemon {
 
 /// The layout intents the box takes once it lays out its windows.
 enum LayoutIntent: Equatable {
-    enum Board { case attach, detach, section }
+    enum Board { case attach, detach, section, close }
     case windowReopen, tabMove, groupSet, groupEdit, groupUngroup, groupClose, boardNew, board(Board)
 }

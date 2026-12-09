@@ -14,7 +14,7 @@ package enum LinkAsk {
         switch kind {
         case .chatRename, .chatClose, .chatSelect, .chatSetModel, .chatSetEffort, .chatSetFast, .chatCompact, .chatSetAutoCompact, .chatFork,
             .chatRetry, .chatContinue, .chatSendAtReset, .chatCancelContinue, .chatNew, .chatSetDraft, .tabMove, .tabReopen, .groupSet, .groupEdit,
-            .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .windowOpen, .windowReopen, .windowClose, .historyOpen,
+            .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .boardClose, .windowOpen, .windowReopen, .windowClose, .historyOpen,
             .historyRename, .historyArchive, .macStayAwake, .chatSetArsenal, .arsenalStopAll,
             // Cap "copyVia": a copy the Mac runs with its own grants (owner, 2026-11-24); a box refuses it.
             .chatCopyVia,

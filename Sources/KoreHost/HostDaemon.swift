@@ -1592,6 +1592,7 @@ package final class HostDaemon {
         case .boardAttach: return layoutIntent(.board(.attach), args, id: id)
         case .boardDetach: return layoutIntent(.board(.detach), args, id: id)
         case .boardSection: return layoutIntent(.board(.section), args, id: id)
+        case .boardClose: return layoutIntent(.board(.close), args, id: id)
         case .windowReopen: return layoutIntent(.windowReopen, args, id: id)
         case .chatReminder:
             return chatReminder(args, id: id)

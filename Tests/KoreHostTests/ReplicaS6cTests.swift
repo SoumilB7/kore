@@ -208,6 +208,29 @@ struct ReplicaS6cTests {
         #expect(result.ok && tabs(rig).count == 2 && tabs(rig).first == lead.id && win(rig)?.groups == nil)
     }
 
+    /// `board.close` (as a Mac's board tab closing): the board goes, its chats back to tabs where
+    /// it was, still open; any viewer may, as with the other board commands.
+    @Test func aClosedBoardGivesItsChatsBack() throws {
+        let rig = try rig()
+        defer { rig.finish() }
+        let a = try new(rig)
+        let b = try new(rig)
+        let c = try new(rig)
+        switched(rig, [a, b, c])
+        let windowId = try #require(win(rig)?.id)
+        let made = apply(rig, .boardNew, ControlArgs(windowId: windowId))
+        let board = try #require(made.tabId)
+        #expect(apply(rig, .boardAttach, ControlArgs(chatId: b.id, boardTabId: board)).ok)
+        #expect(apply(rig, .tabMove, ControlArgs(tabId: board, index: 1)).ok)
+        #expect(win(rig)?.tabs.map(\.id) == [LayoutWindow.chatTab(a.id), board, LayoutWindow.chatTab(c.id)])
+        #expect(apply(rig, .boardClose, ControlArgs(boardTabId: board)).ok)
+        #expect(win(rig)?.tabs.map(\.id) == [LayoutWindow.chatTab(a.id), LayoutWindow.chatTab(b.id), LayoutWindow.chatTab(c.id)])
+        #expect(rig.host.layoutStore.layout.windows.first?.boards?.isEmpty != false && rig.host.chat(b.id) != nil)
+        #expect(apply(rig, .boardClose, ControlArgs(boardTabId: board)).code == .goneTab)
+        #expect(ControlKind.boardClose.route == .window(.boardClose) && LinkAsk.allows(.boardClose))
+        #expect(LinkPolicy.checkBox(.boardClose, ControlArgs(), nil, control: .standard) != .allow)
+    }
+
     /// The strip's rules, as the Mac's: a tab dropped inside another group's run lands past it;
     /// a group's tabs past its first run leave it; a group with no tabs goes.
     @Test func theStripKeepsGroupsTogether() {

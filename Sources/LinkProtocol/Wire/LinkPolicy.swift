@@ -225,7 +225,7 @@ package enum LinkPolicy {
             if tier != "off", let why = chat?.arsenalUnavailable { return .deny(.busy, why) }
         case .chatClose, .chatSelect, .chatSetModel, .chatSetEffort, .chatSetFast, .chatCompact, .chatFork, .chatRollback, .chatRetry, .chatContinue,
             .chatCancelContinue, .chatNew, .tabMove, .tabReopen, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach,
-            .boardDetach, .boardSection, .windowOpen, .windowReopen, .windowClose, .windowShown, .historyOpen, .historyArchive, .macStayAwake,
+            .boardDetach, .boardSection, .boardClose, .windowOpen, .windowReopen, .windowClose, .windowShown, .historyOpen, .historyArchive, .macStayAwake,
             .accountList, .chatSetPlanAllow, .arsenalStopAll, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch,
             .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .chatReminder, .attnAck, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch,
             .fsWatch, .fsCopy, .fsCount,
@@ -655,6 +655,8 @@ package enum LinkPolicy {
             guard plainID(args.boardTabId), plainID(args.sectionId) else { return .deny(.invalid, "Name the board and the section.") }
             if let name = args.name, name.count > maxTitle || name.contains(where: \.isNewline) { return .deny(.invalid, "A section's name is one line.") }
             return (args.name != nil) != (args.remove == true) ? .allow : .deny(.invalid, "One change at a time: a name, or remove.")
+        case .boardClose:
+            return plainID(args.boardTabId) ? .allow : .deny(.invalid, "Name the board.")
         case .windowReopen:
             return .allow
         case .macStayAwake, .accountRemove, .accountPrivacy, .chatCopyVia:

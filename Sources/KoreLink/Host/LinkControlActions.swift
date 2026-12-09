@@ -194,7 +194,7 @@ enum LinkControlActions {
         case .windowShown:
             return unknown
         case .chatNew, .windowClose, .tabMove, .tabReopen, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach,
-            .boardSection:
+            .boardSection, .boardClose:
             break
         }
         guard let workspace = ownWorkspace(args) else { return notOwnWindow(args) }
@@ -280,6 +280,10 @@ enum LinkControlActions {
             guard let chat = args.chatId.flatMap({ LinkSnapshot.chatsByID()[$0] }), workspace.linkDetach(chat, from: board, toTab: args.toTab == true) else {
                 return .failed(.goneChat, "That chat isn't on that board.")
             }
+        case .boardClose:
+            guard let board = args.boardTabId.flatMap({ tabs[$0] }), board.board != nil else { return .failed(.goneTab, "That board isn't open any more.") }
+            // Its chats back to tabs where it was, still running (`Workspace.close`).
+            if case .gone = workspace.linkClose(board, force: true) { return .failed(.goneTab, "That board isn't open any more.") }
         case .boardSection:
             guard let board = args.boardTabId.flatMap({ tabs[$0] }), board.board != nil,
                 let section = args.sectionId.flatMap(UUID.init(uuidString:))

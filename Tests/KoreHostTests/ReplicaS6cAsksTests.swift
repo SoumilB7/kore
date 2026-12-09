@@ -65,8 +65,12 @@ struct ReplicaS6cAsksTests {
         let wrong = await s6c.call(rig, lead, "kore_reply", ["ask": id, "text": "me"])
         #expect(!wrong.ok && wrong.message == "Not answered: that ask is to another chat")
 
+        // A wait held open hears the answer when it comes, not at its timeout.
+        let held = Task { @MainActor in await s6c.call(rig, lead, "kore_wait", ["ask": id, "timeout": 1]).data["timedOut"] as? Bool }
+        try await until { rig.host.boxArsenal.askWaits[id]?.isEmpty == false }
         let answered = await s6c.call(rig, other, "kore_reply", ["ask": id, "text": "main"])
         #expect(answered.ok && answered.message == "Answered “\(HostDaemon.title(lead.title))”.", "\(answered.message)")
+        #expect(await held.value == false)
         let again = await s6c.call(rig, other, "kore_reply", ["ask": id, "text": "main"])
         #expect(!again.ok && again.message == "Not answered: that ask was answered already")
         let waited = await s6c.call(rig, lead, "kore_wait", ["ask": id])

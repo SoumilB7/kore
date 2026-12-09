@@ -1205,7 +1205,8 @@ forgotten?}` (`legacy`, `frozen` or `active`; `by` the Mac whose export switched
   rose violet grey`), `group.ungroup {groupId}`, `group.close {groupId, force?}`, `board.new
   {windowId}` (its tab id in `tabId`), `board.attach {boardTabId, chatId, sectionId?: id | "new"}`,
   `board.detach {boardTabId, chatId}` (back to a tab after the board), `board.section {boardTabId,
-  sectionId, name | remove}`, `window.reopen`, and `chat.new`'s `place {groupId | boardTabId,
+  sectionId, name | remove}`, `board.close {boardTabId}` (the board goes, its chats back to tabs
+  where it was, still open, as a Mac's board tab closing), `window.reopen`, and `chat.new`'s `place {groupId | boardTabId,
   sectionId}`. Each is made on the box (`editedAt` now) and every viewer gets the windows. A
   group's tabs stay side by side: a tab moved inside another group's run joins it, one moved out of
   its own group's run leaves it, and `group.set` with no group puts the tab after its old group.

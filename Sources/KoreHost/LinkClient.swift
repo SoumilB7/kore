@@ -1294,7 +1294,7 @@ final class LinkClient {
 
     /// A box window's layout changes a device makes once the box lays them out: refused, saying
     /// to update, from one whose Kore is older than the switch (D17).
-    static let layoutOps: Set<WindowControl> = [.tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection]
+    static let layoutOps: Set<WindowControl> = [.tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .boardClose]
 
     /// 0.3.14 `sync.tree {folder, watch, folders}`: the tree watch's folders (`SyncWatch.treeListing`),
     /// as a result with `tree`. Not ready, or a folder too big: `busy`, and the client lists as before.

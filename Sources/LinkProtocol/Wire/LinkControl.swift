@@ -41,6 +41,8 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case boardAttach = "board.attach"
     case boardDetach = "board.detach"
     case boardSection = "board.section"
+    /// 0.3.14 (S6c): a board tab closed, its chats back to tabs where it was (as a Mac's).
+    case boardClose = "board.close"
     case windowOpen = "window.open"
     case windowReopen = "window.reopen"
     case windowClose = "window.close"

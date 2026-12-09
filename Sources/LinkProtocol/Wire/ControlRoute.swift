@@ -48,6 +48,7 @@ extension ControlKind {
         case .boardAttach: .window(.boardAttach)
         case .boardDetach: .window(.boardDetach)
         case .boardSection: .window(.boardSection)
+        case .boardClose: .window(.boardClose)
         case .windowOpen: .window(.windowOpen)
         case .windowReopen: .window(.windowReopen)
         case .windowClose: .window(.windowClose)
@@ -118,7 +119,7 @@ package enum ChatControl: Sendable, Equatable, CaseIterable {
 }
 
 package enum WindowControl: Sendable, Equatable, CaseIterable {
-    case chatNew, tabMove, tabReopen, groupSet, groupEdit, groupUngroup, groupClose, boardNew, boardAttach, boardDetach, boardSection, windowOpen, windowReopen, windowClose, windowShown
+    case chatNew, tabMove, tabReopen, groupSet, groupEdit, groupUngroup, groupClose, boardNew, boardAttach, boardDetach, boardSection, boardClose, windowOpen, windowReopen, windowClose, windowShown
 }
 
 package enum HistoryControl: Sendable, Equatable, CaseIterable {
