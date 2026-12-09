@@ -116,7 +116,7 @@ extension StoryID {
         package static let hiddenTabs = StoryID(.titlebar, "overflow.list")
         package static func hiddenTab(_ id: UUID) -> StoryID { StoryID(.titlebar, "overflow.tab", key: id.uuidString) }
         /// The number `»N` shows, as its key.
-        package static func hiddenCount(_ n: Int) -> StoryID { StoryID(.titlebar, "overflow.count", key: String(n)) }
+        static func hiddenCount(_ n: Int) -> StoryID { StoryID(.titlebar, "overflow.count", key: String(n)) }
         /// The active tab's name before a strip of tabs too narrow for theirs.
         package static let tabName = StoryID(.titlebar, "tabname")
         /// A box window's Sync button.
@@ -262,7 +262,7 @@ extension StoryID {
         /// A report's chip, by its row's entry and its place among that row's chips (a wake's several).
         package static func report(_ entry: UUID, _ index: Int) -> StoryID { StoryID(.transcript, "report", key: "\(entry.uuidString)/\(index)") }
         /// The tag at the start of the rail's card, for another chat's message.
-        package static let railTag = StoryID(.transcript, "railTag")
+        static let railTag = StoryID(.transcript, "railTag")
         /// A wake's reports, one group.
         package static func reports(_ entry: UUID) -> StoryID { StoryID(.transcript, "reports", key: entry.uuidString) }
         /// An image or file chip on a sent message, by its name; right-click opens its menu.
@@ -392,13 +392,13 @@ extension StoryID {
         package static let newfile = StoryID(.explorer, "newfile")
         package static let newfolder = StoryID(.explorer, "newfolder")
         package static let refresh = StoryID(.explorer, "refresh")
-        package static let collapse = StoryID(.explorer, "collapse")
+        static let collapse = StoryID(.explorer, "collapse")
         package static let namefield = StoryID(.explorer, "namefield")
         /// The header's folder name (a click clears the selection).
         package static let title = StoryID(.explorer, "title")
         /// A folder pinned over the tree while its rows scroll (sticky folders).
         package static func sticky(_ relativePath: String) -> StoryID { StoryID(.explorer, "sticky", key: relativePath) }
-        package static let filesTab = StoryID(.explorer, "tab.files")
+        static let filesTab = StoryID(.explorer, "tab.files")
         package static let searchTab = StoryID(.explorer, "tab.search")
         /// The sash between the sidebar and the content.
         package static let sash = StoryID(.explorer, "sash")
@@ -419,7 +419,7 @@ extension StoryID {
             /// The chevron that shows or hides the replace row.
             package static let toggleReplace = StoryID(.editor, "find").part(.toggle)
             package static let replace = StoryID(.editor, "find").part(.replace)
-            package static let replaceAll = StoryID(.editor, "find").part(.replaceall)
+            static let replaceAll = StoryID(.editor, "find").part(.replaceall)
             /// The matches' ticks beside the scroller.
             package static let ticks = StoryID(.editor, "find").part(.ticks)
         }
@@ -565,24 +565,24 @@ extension View {
     /// Names this element for storylines (and gives it the accessibility identifier). `press`
     /// performs it without a pointer, for a control whose action isn't a plain click. Registered
     /// only while a storyline host runs; in the owner's app it's the identifier alone.
-    package func storyID(_ id: StoryID, press: (@MainActor () -> Void)? = nil) -> some View {
+    func storyID(_ id: StoryID, press: (@MainActor () -> Void)? = nil) -> some View {
         modifier(StoryTag(id: id.raw, press: press))
     }
 
     /// The optional form, for a view whose name depends on what it shows (a timeline row).
-    package func storyID(_ id: StoryID?, press: (@MainActor () -> Void)? = nil) -> some View {
+    func storyID(_ id: StoryID?, press: (@MainActor () -> Void)? = nil) -> some View {
         modifier(StoryTag(id: id?.raw, press: press))
     }
 
     /// A part of this row with no view of its own until hover (Fork, Copy, "Open in tab"):
     /// registered for storylines only. In the owner's app it adds nothing.
-    package func storyAction(_ id: StoryID, press: @escaping @MainActor () -> Void) -> some View {
+    func storyAction(_ id: StoryID, press: @escaping @MainActor () -> Void) -> some View {
         modifier(StoryPart(id: id.raw, press: press))
     }
 
     /// A drawn part with nothing to press (the agent map's wires): registered for storylines
     /// only, so they can find it. In the owner's app it adds nothing.
-    package func storyMark(_ id: StoryID) -> some View {
+    func storyMark(_ id: StoryID) -> some View {
         modifier(StoryPart(id: id.raw, press: nil))
     }
 }
@@ -610,7 +610,7 @@ private struct StoryPart: ViewModifier {
 
 /// Where a call site's registration lives: one concrete view, so the check for a storyline host
 /// is made here once instead of as a branch in every view that's named. Empty in the owner's app.
-package struct StoryAnchor: View {
+struct StoryAnchor: View {
     let id: String?
     let press: (@MainActor () -> Void)?
 
@@ -621,7 +621,7 @@ package struct StoryAnchor: View {
 
 extension NSView {
     /// The AppKit side: the editor's text view, and the gutter's and fold chips' elements.
-    package func setStoryID(_ id: StoryID) {
+    func setStoryID(_ id: StoryID) {
         setAccessibilityIdentifier(id.raw)
         if StoryHost.installed { registerStory(id.raw) }
     }
@@ -640,15 +640,15 @@ extension StoryID {
         package static let kernel = StoryID(.notebook, "kernel")
         package static let picker = StoryID(.notebook, "picker")
         package static func pickerSpec(_ name: String) -> StoryID { StoryID(.notebook, "picker.spec", key: name) }
-        package static func pickerRunning(_ id: String) -> StoryID { StoryID(.notebook, "picker.running", key: id) }
+        static func pickerRunning(_ id: String) -> StoryID { StoryID(.notebook, "picker.running", key: id) }
         package static let pickerOther = StoryID(.notebook, "picker.other")
         /// Back to Kore's own Jupyter from a server.
-        package static let pickerKore = StoryID(.notebook, "picker.kore")
+        static let pickerKore = StoryID(.notebook, "picker.kore")
         package static let pickerExisting = StoryID(.notebook, "picker.existing")
-        package static func pickerServer(_ address: String) -> StoryID { StoryID(.notebook, "picker.server", key: address) }
+        static func pickerServer(_ address: String) -> StoryID { StoryID(.notebook, "picker.server", key: address) }
         package static let serverAddress = StoryID(.notebook, "server.address")
         package static let serverToken = StoryID(.notebook, "server.token")
-        package static let serverRemember = StoryID(.notebook, "server.remember")
+        static let serverRemember = StoryID(.notebook, "server.remember")
         package static let serverConnect = StoryID(.notebook, "server.connect")
         package static let install = StoryID(.notebook, "picker").part(.install)
         package static let notice = StoryID(.notebook, "notice")
@@ -668,7 +668,7 @@ extension StoryID {
         /// The left edge that folds the input.
         package static func edge(_ id: String) -> StoryID { StoryID(.notebook, "cell.edge", key: id) }
         package static func folded(_ id: String) -> StoryID { StoryID(.notebook, "cell.folded", key: id) }
-        package static func outputsFolded(_ id: String) -> StoryID { StoryID(.notebook, "cell.outputsfolded", key: id) }
+        static func outputsFolded(_ id: String) -> StoryID { StoryID(.notebook, "cell.outputsfolded", key: id) }
         /// The hover toolbar's buttons: "runabove", "runbelow", "split", "up", "down", "delete", "more".
         package static func tool(_ id: String, _ action: String) -> StoryID { StoryID(.notebook, "cell.tool.\(action)", key: id) }
         /// "More"'s rows, by their words in lowercase.

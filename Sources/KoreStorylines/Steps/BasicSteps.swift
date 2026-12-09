@@ -8,7 +8,7 @@ import src
 // in CLI/.
 
 /// Opens the storyline's folder in its own window, sized and placed by the runner.
-package struct OpenFolder: Step {
+struct OpenFolder: Step {
     package var label: String { "Open the folder" }
     package var timeout: Duration? { .seconds(15) }
     package init() {}
@@ -28,7 +28,7 @@ package struct OpenFolder: Step {
 }
 
 /// Starts a chat in the active tab: the variant's provider unless one is named.
-package struct StartChat: Step {
+struct StartChat: Step {
     let provider: String?
     package var label: String { "Start a \(provider ?? "variant's") chat" }
     package init(_ provider: String? = nil) { self.provider = provider }
@@ -90,7 +90,7 @@ package struct WaitForEvent: Step {
 }
 
 /// Waits until the app settles: no chat event for three run-loop passes.
-package struct WaitIdle: Step {
+struct WaitIdle: Step {
     package var label: String { "Wait until it settles" }
     package init() {}
     package func run(_ story: StoryContext) async throws { try await story.idle() }

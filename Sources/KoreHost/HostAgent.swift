@@ -262,13 +262,13 @@ extension HostDaemon {
     }
 
     /// A box chat's reminders while no Mac is linked.
-    package static let remindLine = "Reminders for a chat on this box are kept by Kore on your Mac for now, and it isn't connected: set it once it is."
+    static let remindLine = "Reminders for a chat on this box are kept by Kore on your Mac for now, and it isn't connected: set it once it is."
 
     /// Why a chat's shell can't change this box's devices.
-    nonisolated package static let adminInChatLine = "Devices are allowed and removed from your own shell on this box (SSH or its console), never from a Kore chat's."
+    nonisolated static let adminInChatLine = "Devices are allowed and removed from your own shell on this box (SSH or its console), never from a Kore chat's."
 
     /// Why a shell kore-host can't place is refused device changes (FC3-1: closed, not open).
-    nonisolated package static let adminUnknownLine = "kore-host couldn't tell this shell isn't a Kore chat's, so it changes no devices: use your own SSH or console shell."
+    nonisolated static let adminUnknownLine = "kore-host couldn't tell this shell isn't a Kore chat's, so it changes no devices: use your own SSH or console shell."
 
     /// A device change asked by the process `peer` (`kore-host devices …`): never from under a
     /// Kore chat's CLI (T5, F28), nor from a process kore-host can't trace, nor from one still in
@@ -378,7 +378,7 @@ extension HostDaemon {
     }
 
     /// The chat whose CLI `pid` runs under, by its ancestry (`GuardRoots`).
-    package static func chatByAncestry(_ pid: Int32) -> String? {
+    static func chatByAncestry(_ pid: Int32) -> String? {
         guard pid > 1, case .chat(let id)? = GuardRoots.shared.owner(under: pid, process: GuardHere.process) else { return nil }
         return id
     }

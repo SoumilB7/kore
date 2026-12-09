@@ -8,8 +8,8 @@ import src
 /// never carried by a move. A Mac chat's Device is as it was.
 extension Arsenal {
     /// How long Touch ID's Device lasts for a box's chat.
-    package static let deviceLease: TimeInterval = 24 * 60 * 60
-    package static let deviceEndedLine = "Device ended · give again"
+    static let deviceLease: TimeInterval = 24 * 60 * 60
+    static let deviceEndedLine = "Device ended · give again"
     /// A link's ask for it (a phone, the box's other clients).
     package static let deviceHereLine = "A box chat's Device is given on the Mac, with Touch ID."
 
@@ -19,7 +19,7 @@ extension Arsenal {
         tier == .device && chat.services.onBox && !hasLease(chat)
     }
 
-    package func hasLease(_ chat: Chat) -> Bool { deviceUntil(chat).map { now() < $0 } ?? false }
+    func hasLease(_ chat: Chat) -> Bool { deviceUntil(chat).map { now() < $0 } ?? false }
 
     /// When its Device ends: this run's, or the one kept across a restart.
     func deviceUntil(_ chat: Chat) -> Date? {
@@ -30,7 +30,7 @@ extension Arsenal {
     }
 
     /// A box chat at Device: when it ends (ms since 1970), said to its box with the tier.
-    package func deviceEnds(_ chat: Chat) -> Int64? {
+    func deviceEnds(_ chat: Chat) -> Int64? {
         guard chat.arsenal == .device, chat.services.onBox, let until = deviceUntil(chat) else { return nil }
         return Int64((until.timeIntervalSince1970 * 1000).rounded(.down))
     }

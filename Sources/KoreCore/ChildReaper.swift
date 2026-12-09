@@ -15,7 +15,7 @@ package final class ChildReaper: @unchecked Sendable {
     package static let shared = ChildReaper(grace: graceAfterTerm)
     /// How long a child has after SIGTERM before it and its tree are killed: within this of Kore
     /// going, none of its CLIs is left (a Kore started meanwhile waits for it: `LastKore`).
-    package static let graceAfterTerm: Duration = .seconds(5)
+    static let graceAfterTerm: Duration = .seconds(5)
 
     private let grace: Duration
     private let lock = NSLock()

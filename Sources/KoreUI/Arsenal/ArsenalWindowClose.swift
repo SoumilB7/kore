@@ -28,7 +28,7 @@ extension Workspace {
     /// Why closing the window now would lose something, first one first; nil when nothing would.
     /// A chat's own holds (it works, a card waits, text or files unsent, sub-agents or commands
     /// running, its box away), then a busy terminal, then a file's unsaved edits.
-    package func arsenalWindowHold() -> String? {
+    func arsenalWindowHold() -> String? {
         for chat in arsenalChats {
             var hold = chat.arsenalCloseHold
             if let box { hold.boxAway = !box.connection.isOnline }
@@ -64,5 +64,5 @@ extension Workspace {
     }
 
     /// The windows open now, as `openWindows` has them (tests: a world of their own).
-    package static var arsenalOpenWindows: @MainActor () -> [Workspace] = { openWindows() }
+    static var arsenalOpenWindows: @MainActor () -> [Workspace] = { openWindows() }
 }

@@ -40,7 +40,7 @@ package final class HostRelease {
     package static let shared = HostRelease()
 
     /// Nil until GitHub has answered.
-    package private(set) var hasScript: Bool?
+    private(set) var hasScript: Bool?
     /// GitHub's answer for the latest release: its status and body; nil when it didn't answer
     /// (storylines: never asked unless a storyline says what to answer).
     @ObservationIgnored package var fetch: @Sendable () async -> (status: Int, data: Data)?
@@ -72,7 +72,7 @@ package final class HostRelease {
     package func forget() { hasScript = nil }
 
     /// 200: whether its assets name `kore-host.sh`; 404 (no release yet): false; else unknown.
-    nonisolated package static func hasScript(status: Int, data: Data) -> Bool? {
+    nonisolated static func hasScript(status: Int, data: Data) -> Bool? {
         switch status {
         case 200:
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }

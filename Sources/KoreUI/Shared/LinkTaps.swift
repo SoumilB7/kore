@@ -78,8 +78,8 @@ extension StoryID {
         package static let allowFull = StoryID(.welcome, "link.card.full")
         package static let deny = card.part(.deny)
         /// Phase 18: a device asking (a phone joining, a new fingerprint key): `StoryID.Net.card`.
-        package static let deviceCard = StoryID.Net.card
-        package static let deviceAllow = StoryID.Net.allow
-        package static let deviceDeny = StoryID.Net.deny
+        static let deviceCard = StoryID.Net.card
+        static let deviceAllow = StoryID.Net.allow
+        static let deviceDeny = StoryID.Net.deny
     }
 }

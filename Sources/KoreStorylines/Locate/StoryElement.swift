@@ -24,7 +24,7 @@ package struct StoryElement {
     package var window: NSWindow? { entry.window }
     /// In the window's base coordinates; nil once the element has left its window.
     package var frame: CGRect? { entry.frame }
-    package var hasPress: Bool { entry.press != nil }
+    var hasPress: Bool { entry.press != nil }
     package var press: (@MainActor () -> Void)? { entry.press }
 
     /// The view that registered it, wherever the element is scrolled to.

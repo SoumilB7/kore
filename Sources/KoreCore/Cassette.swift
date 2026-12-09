@@ -187,7 +187,7 @@ package final class CassetteRecorder: @unchecked Sendable {
 }
 
 /// One CLI process's part of a cassette.
-package final class CassetteTrack: Sendable {
+final class CassetteTrack: Sendable {
     private let index: Int
     private let start = Date()
     private let recorder: CassetteRecorder

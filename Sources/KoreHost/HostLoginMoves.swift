@@ -28,11 +28,11 @@ package final class HostLoginMoves {
     /// Codex's one login's folder on the box.
     private let codexHome: URL
     /// The chats whose CLI runs on a login now.
-    package var chatsOn: (String) -> Int = { _ in 0 }
+    var chatsOn: (String) -> Int = { _ in 0 }
     /// The Codex chats whose CLI runs now (the box's one Codex login).
-    package var codexChats: () -> Int = { 0 }
+    var codexChats: () -> Int = { 0 }
     /// Whether Codex reads its login signed in: asked only after a commit, one copy left.
-    package var codexSignedIn: () async -> Bool = {
+    var codexSignedIn: () async -> Bool = {
         guard let ops = Registry.provider("codex")?.account, let reply = try? await ops.calls.status() else { return false }
         if case .signedIn = ops.parse(reply) { return true }
         return false
@@ -79,13 +79,13 @@ package final class HostLoginMoves {
     }
 
     /// A placed login's first use: its marker keeps the move's id, and says it's been used.
-    nonisolated package static func markUsed(_ dir: URL) {
+    nonisolated static func markUsed(_ dir: URL) {
         guard var from = from(dir), from.used != true else { return }
         from.used = true
         if let data = try? JSONEncoder().encode(from) { try? LoginVault.writePrivate(data, to: dir.appendingPathComponent(fromFile)) }
     }
 
-    nonisolated package static let fromFile = ".kore-from"
+    nonisolated static let fromFile = ".kore-from"
 
     private func staging(_ moveId: String) -> URL { accounts.root.appendingPathComponent(".incoming-\(moveId)", isDirectory: true) }
 

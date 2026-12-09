@@ -68,7 +68,7 @@ final class TransferProgress {
 
     private(set) var items: [Item] = []
     /// Storylines: every bar shows its rows, as under the pointer (a storyline's pointer can't hover).
-    package var storyExpanded = false
+    var storyExpanded = false
     @ObservationIgnored private var cancels: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var retries: [UUID: @MainActor () -> Void] = [:]
     @ObservationIgnored private var pauses: [UUID: @MainActor () -> Void] = [:]

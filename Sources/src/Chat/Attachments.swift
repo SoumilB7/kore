@@ -171,7 +171,7 @@ package enum Attachments {
     }
 
     /// Kore's text naming a Codex message's attached files: an item of its own, from "[file: /".
-    package static func isFileNote(_ text: String) -> Bool {
+    static func isFileNote(_ text: String) -> Bool {
         ["[file: /", "[video: /", "[audio: /"].contains { text.hasPrefix($0) }
     }
 

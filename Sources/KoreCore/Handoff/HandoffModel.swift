@@ -17,7 +17,7 @@ public struct HandoffImage: Sendable, Hashable, Codable {
         self.data = data
     }
 
-    public var dataURL: String { "data:\(mediaType);base64,\(data)" }
+    var dataURL: String { "data:\(mediaType);base64,\(data)" }
 
     /// From a `data:` URL; nil for any other.
     public init?(dataURL: String) {
@@ -53,7 +53,7 @@ public struct HandoffStep: Sendable, Hashable, Codable {
     /// A command's exit code, when the source says.
     public var exitCode: Int?
     /// The source's id for the call (Claude's tool_use id), to find it again.
-    public var callId: String?
+    var callId: String?
     /// Lines added and removed, for an edit's condensed line.
     public var added = 0
     public var removed = 0
@@ -95,7 +95,7 @@ public struct HandoffTurn: Sendable, Hashable, Codable {
     /// The last source item of the turn (the cutoff, when it's the newest).
     public var lastItem: String
     /// PDFs sent with the prompt, carried as documents into a target that takes them (Claude).
-    public var pdfs: [HandoffImage]?
+    var pdfs: [HandoffImage]?
     /// How the target was given it, in the history Kore keeps of an import (nil before).
     public var carriedAs: HandoffPlan.Level?
 
@@ -107,7 +107,7 @@ public struct HandoffTurn: Sendable, Hashable, Codable {
     }
 
     /// The assistant's last words: the reply, else its last text (a turn that ended in a call).
-    public var finalText: String {
+    var finalText: String {
         reply.isEmpty ? steps.last { $0.kind == .text }?.output ?? "" : reply
     }
 
@@ -160,7 +160,7 @@ public struct HandoffSegment: Sendable, Codable {
         self.turns = turns
     }
 
-    public var firstItem: String? { turns.first?.id }
+    var firstItem: String? { turns.first?.id }
     public var lastItem: String? { turns.last?.lastItem }
     /// Nothing in it to carry.
     public var isEmpty: Bool { turns.isEmpty && summary == nil }

@@ -10,7 +10,7 @@ package struct CompactionBackstop: Equatable {
     package enum Switch: Equatable { case on, off }
 
     /// What Kore last told this process; false for a fresh launch.
-    package private(set) var cliOn = false
+    private(set) var cliOn = false
     private var inTurn = false
 
     package init() {}
@@ -52,11 +52,11 @@ package struct CompactionBackstop: Equatable {
 
 /// A turn that ended because the context was full: the CLI's own rescue is off (`CompactionPin`),
 /// so Kore compacts and continues it, once, with one plain line in place of the CLI's error.
-package enum ContextOverflow {
+enum ContextOverflow {
     /// What the chat says as it compacts and goes on.
     package static let line = "The context filled up mid-turn · compacting and continuing"
     /// What it says when the turn after that fills it again.
-    package static let stillFull = "The context is still full after compacting · send again to go on"
+    static let stillFull = "The context is still full after compacting · send again to go on"
 
     /// Claude's "Prompt is too long" (and the API's other wordings of it), Codex's
     /// `contextWindowExceeded` line.

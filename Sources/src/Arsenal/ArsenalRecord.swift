@@ -64,7 +64,7 @@ package struct ArsenalRecord: Codable, Equatable, Sendable {
     package static let limit = 500
 
     /// How far apart a message read back and the one Kore sent may be for a text match.
-    package static let textWindow: TimeInterval = 600
+    static let textWindow: TimeInterval = 600
 
     package init() {}
 

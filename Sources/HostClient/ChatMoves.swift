@@ -74,13 +74,13 @@ package final class MovedChats {
         save()
     }
 
-    package func noteMirrored(_ session: String, _ count: Int) {
+    func noteMirrored(_ session: String, _ count: Int) {
         guard let at = all.firstIndex(where: { $0.session == session }), all[at].mirrored != count else { return }
         all[at].mirrored = count
         save()
     }
 
-    package func noteRolledBack(_ session: String) {
+    func noteRolledBack(_ session: String) {
         guard let at = all.firstIndex(where: { $0.session == session }), all[at].rolledBack != true else { return }
         all[at].rolledBack = true
         save()

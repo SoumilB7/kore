@@ -37,7 +37,7 @@ package struct DevicesPicture: Equatable, Sendable {
     /// This Mac's own name ("MacBook").
     package var macName: String
     /// Its name on the tailnet ("macbook").
-    package var tailnetName: String?
+    var tailnetName: String?
     package var macKeyExpiry: Date?
     /// This Mac waits for a Tailnet Lock signature.
     package var lockedOut = false
@@ -134,9 +134,9 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     /// A box that said another identity key under its id: refused until it's forgotten.
     package var identityChanged = false
     /// Its keys' prints then: "was a1b2 c3d4 e5f6 · now 9f8e 7d6c 5b4a".
-    package var identityPrints: String?
+    var identityPrints: String?
     /// A box's SSH → KoreNet upgrade under way: "Upgrading mybox… · joining the tailnet".
-    package var upgrading: String?
+    var upgrading: String?
     /// Its upgrade stopped (or is on with a catch): the one line, and its action.
     package var upgradeNote: String?
     package var upgradeFix: BoxFix?
@@ -157,7 +157,7 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     /// A box's SSH route: the alias (or destination) it was set up by, kept as a fallback.
     package var ssh: String?
     /// The tailnet its link goes over: "Kore's tailnet" or "Tailscale".
-    package var tailnetName: String?
+    var tailnetName: String?
     /// The tailnet node its link reaches: "mybox-kore · 100.87.122.76".
     package var node: String?
 
@@ -520,7 +520,7 @@ package enum DevicesWords {
     /// The Add device window once a device it let in is up.
     package static func joined(_ name: String) -> String { name + " joined" }
     /// After the browser opened, until the node runs.
-    package static let finishSignIn = "Finish signing in — it's open in your browser"
+    static let finishSignIn = "Finish signing in — it's open in your browser"
 
     /// ⋯ Remove's one item: a box only reached over SSH is forgotten on this Mac; a box this Mac
     /// enrolled, and a phone, leave KoreNet here. Either way nothing of it stays on this Mac.

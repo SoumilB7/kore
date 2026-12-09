@@ -5,14 +5,14 @@ import Foundation
 /// object per frame with `channel` (shell, iopub, stdin, control), `header`, `parent_header`,
 /// `metadata`, `content`, `buffers`. Pure: frames in, `KernelEvent`s and state out, so tests run on
 /// recorded frames with no kernel.
-package enum KernelProtocol {
+enum KernelProtocol {
     /// One frame from the socket.
     package struct Frame: Sendable, Hashable {
         package let channel: String
-        package let msgType: String
-        package let msgID: String
+        let msgType: String
+        let msgID: String
         /// The request this answers (`parent_header.msg_id`); nil for unsolicited messages.
-        package let parentID: String?
+        let parentID: String?
         package let content: [String: NotebookJSON]
         package let metadata: [String: NotebookJSON]
 
@@ -95,7 +95,7 @@ package enum KernelProtocol {
     }
 
     /// Whether this frame is the kernel going idle after `parentID` (the end of its outputs).
-    package static func isIdle(_ f: Frame, after parentID: String) -> Bool {
+    static func isIdle(_ f: Frame, after parentID: String) -> Bool {
         f.msgType == "status" && f.parentID == parentID && f.content["execution_state"]?.string == "idle"
     }
 
@@ -119,7 +119,7 @@ package enum KernelProtocol {
         case close(commID: String)
     }
 
-    package static func widgetChange(_ f: Frame) -> WidgetChange? {
+    static func widgetChange(_ f: Frame) -> WidgetChange? {
         let c = f.content
         guard let comm = c["comm_id"]?.string else { return nil }
         switch f.msgType {
@@ -148,7 +148,7 @@ package enum KernelProtocol {
 
     /// Code that defines the Variables pane's reader in the kernel (Python only), and the
     /// expression that returns its rows as JSON.
-    package static let variablesSetup = """
+    static let variablesSetup = """
         def __kore_variables():
             import json
             ip = get_ipython()
@@ -171,22 +171,22 @@ package enum KernelProtocol {
                 rows.append([name, kind, size, text])
             return json.dumps(rows)
         """
-    package static let variablesExpression = "__kore_variables()"
+    static let variablesExpression = "__kore_variables()"
 
     /// Code defining the CSV reader for "Open in the grid", and the expression for one variable.
-    package static let csvSetup = """
+    static let csvSetup = """
         def __kore_csv(name, limit=10000):
             value = get_ipython().user_ns[name]
             if not hasattr(value, 'to_csv'):
                 raise TypeError('%s is a %s, not a table' % (name, type(value).__name__))
             return value.head(limit).to_csv() if hasattr(value, 'head') else value.to_csv()
         """
-    package static func csvExpression(_ name: String) -> String {
+    static func csvExpression(_ name: String) -> String {
         "__kore_csv(\(NotebookJSON.string(name).pythonJSON()))"
     }
 
     /// A `user_expressions` answer's string value, or its error in one line.
-    package static func expressionString(_ f: Frame, key: String) -> Result<String, NotebookEngineError>? {
+    static func expressionString(_ f: Frame, key: String) -> Result<String, NotebookEngineError>? {
         guard f.msgType == "execute_reply", let v = f.content["user_expressions"]?[key] else { return nil }
         if v["status"]?.string != "ok" {
             return .failure(NotebookEngineError("\(v["ename"]?.string ?? "Error"): \(v["evalue"]?.string ?? "")"))
@@ -208,7 +208,7 @@ package enum KernelProtocol {
     }
 
     /// The value of a Python string literal (`'…'` or `"…"`), as `repr(str)` writes it.
-    package static func pythonStringLiteral(_ s: String) -> String? {
+    static func pythonStringLiteral(_ s: String) -> String? {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard t.count >= 2, let q = t.first, q == "'" || q == "\"", t.last == q else { return nil }
         var out = ""

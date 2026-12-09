@@ -715,7 +715,7 @@ package final class ScriptedBackend: ChatBackend {
     }
 }
 
-package enum ScriptedError: LocalizedError {
+enum ScriptedError: LocalizedError {
     case noSuchMessage(String)
     case ambiguous(String)
     case noUsage

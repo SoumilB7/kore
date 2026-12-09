@@ -14,7 +14,7 @@ package struct NodeID: Codable, Hashable, Sendable, Comparable, CustomStringConv
     /// A box known only by its SSH alias.
     package init(legacyAlias alias: String) { raw = Self.legacyPrefix + alias }
 
-    package static let legacyPrefix = "ssh-"
+    static let legacyPrefix = "ssh-"
 
     /// The SSH alias of a box known only by it; nil for a KoreNet node.
     package var legacyAlias: String? { raw.hasPrefix(Self.legacyPrefix) ? String(raw.dropFirst(Self.legacyPrefix.count)) : nil }

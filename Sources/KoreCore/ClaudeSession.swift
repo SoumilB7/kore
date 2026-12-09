@@ -31,7 +31,7 @@ public actor ClaudeSession {
         public var fastMode: Bool?
         /// Session id from a previous `SessionInfo`, to continue that conversation.
         public var resume: String?
-        public var thinkingSummaries: Bool
+        var thinkingSummaries: Bool
         /// Explicit binary path; otherwise resolved from the login shell's PATH.
         public var executable: URL?
         public var extraArgs: [String]
@@ -49,7 +49,7 @@ public actor ClaudeSession {
         public var allowBypass = false
         /// The CLI's own compaction pinned (`CompactionPin`): auto-compact and idle compaction off,
         /// the window at its largest. Off only for a process that never runs a chat's turns.
-        public var pinCompaction = true
+        var pinCompaction = true
 
         public init(
             cwd: URL,
@@ -322,7 +322,7 @@ public actor ClaudeSession {
 
     /// Starts a sign-in (`claude_authenticate`): `loginWithClaudeAi` and any other field the
     /// method sends. Answers `{manualUrl, automaticUrl}`; the CLI opens no browser.
-    public func authenticate(_ fields: [String: JSONValue]) async throws -> JSONValue {
+    func authenticate(_ fields: [String: JSONValue]) async throws -> JSONValue {
         try await control("claude_authenticate", fields)
     }
 
@@ -332,7 +332,7 @@ public actor ClaudeSession {
     }
 
     /// Waits for the sign-in started above to finish in the browser; answers `{account}`.
-    public func waitForSignIn() async throws -> JSONValue {
+    func waitForSignIn() async throws -> JSONValue {
         try await control("claude_oauth_wait_for_completion")
     }
 

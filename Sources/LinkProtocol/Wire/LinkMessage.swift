@@ -647,7 +647,7 @@ package enum LinkFrame {
     }
 }
 
-package enum LinkFrameError: Error, Equatable { case tooLarge(Int) }
+enum LinkFrameError: Error, Equatable { case tooLarge(Int) }
 
 /// The hello's proof: HMAC-SHA256 over "kore-link/1|" and the challenge's nonce as sent, keyed by
 /// the secret from the doorbell's reply. The secret itself never travels on the socket.

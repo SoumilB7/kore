@@ -1,7 +1,7 @@
 import AppKit
 
 /// What a run did, step by step: `report.json` and `report.txt` in the run's output folder.
-package struct RunReport: Codable {
+struct RunReport: Codable {
     package struct StepResult: Codable {
         package enum Outcome: String, Codable { case pass, fail, skip }
         package let label: String
@@ -9,7 +9,7 @@ package struct RunReport: Codable {
         package var ms: Int = 0
         package var error: String? = nil
         /// The longest the main run loop went without a pass during the step, when over 2 s.
-        package var stalledMs: Int? = nil
+        var stalledMs: Int? = nil
     }
 
     package struct StoryResult: Codable {

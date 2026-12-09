@@ -24,12 +24,12 @@ package final class CLIModes {
     /// Where cassettes are read (process mode) and written (`record`).
     package let cassettes: URL
     /// `kore-fake-cli`, for process mode.
-    package let fakeCLI: URL?
+    let fakeCLI: URL?
     /// Live mode only: record each storyline's CLI sessions as cassettes.
     package let record: Bool
 
     package var codexHome: URL { run.appendingPathComponent("codex-home") }
-    package var claudeStore: URL { run.appendingPathComponent("claude-store") }
+    var claudeStore: URL { run.appendingPathComponent("claude-store") }
 
     /// The storyline running and its folder, between `begin` and `end`.
     private var current: (name: String, folder: URL)?
@@ -43,7 +43,7 @@ package final class CLIModes {
     }
 
     /// Once, before any chat starts.
-    package func installRun() throws {
+    func installRun() throws {
         let files = FileManager.default
         try files.createDirectory(at: codexHome, withIntermediateDirectories: true)
         try files.createDirectory(at: claudeStore, withIntermediateDirectories: true)
@@ -129,7 +129,7 @@ package final class CLIModes {
     }
 
     /// After the run.
-    package func finishRun() {
+    func finishRun() {
         StdioProcess.recorder.value = nil
         CLIExecutable.standIns.value = [:]
         if CLIExecutable.places.value != nil { CLIExecutable.look(in: nil) }
@@ -144,7 +144,7 @@ package final class CLIModes {
     }
 }
 
-package enum CLIModeError: LocalizedError {
+enum CLIModeError: LocalizedError {
     case noFakeCLI
     case noCassette(String)
     case outsideRun(String, String)
@@ -162,7 +162,7 @@ package enum CLIModeError: LocalizedError {
 /// What a live Claude session leaves in `~/.claude` for a scratch folder: its project dir
 /// (`projects/<the folder's real path, encoded>`), and per session `session-env/<id>` and
 /// `file-history/<id>`. Nothing else there is touched.
-package enum ClaudeTraces {
+enum ClaudeTraces {
     /// Removes those for `folders`, each only after its real path proves to be one of them, and
     /// only for folders inside the run's scratch folder `run`: a real project's transcripts are
     /// never touched. Returns what it removed.
@@ -193,7 +193,7 @@ package enum ClaudeTraces {
     }
 
     /// `folder` exists and its real path (links resolved) is strictly inside `run`'s.
-    package static func isInside(_ folder: URL, run: URL) -> Bool {
+    static func isInside(_ folder: URL, run: URL) -> Bool {
         guard let folder = resolved(folder.path), let run = resolved(run.path) else { return false }
         return folder.hasPrefix(run.hasSuffix("/") ? run : run + "/") && folder != run
     }
@@ -205,7 +205,7 @@ package enum ClaudeTraces {
         return String(cString: real)
     }
 
-    package static var defaultHome: URL {
+    static var defaultHome: URL {
         ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude")
     }
@@ -231,11 +231,11 @@ package enum ClaudeTraces {
 
 /// Recorded sessions as fixtures (plan §5): stored with their folder, home and Codex home
 /// scrubbed (`CassettePaths`), installed into a run with this run's paths put back.
-package enum SessionFixtures {
+enum SessionFixtures {
     /// A Claude transcript into `store/projects/<folder>/<id>.jsonl`, where Kore (reading
     /// `CLAUDE_CONFIG_DIR`) finds it for `folder`. Returns the session id.
     @discardableResult
-    package static func installClaude(_ fixture: URL, folder: URL, store: URL) throws -> String {
+    static func installClaude(_ fixture: URL, folder: URL, store: URL) throws -> String {
         let id = fixture.deletingPathExtension().lastPathComponent
         let paths = CassettePaths(work: folder)
         let project = store.appendingPathComponent("projects").appendingPathComponent(CassettePaths.encoded(ClaudeTraces.realPath(folder.path)))
@@ -247,7 +247,7 @@ package enum SessionFixtures {
 
     /// A Codex rollout into `codexHome/sessions/…`, under its own name. Codex builds its turn
     /// index from it the first time the thread is read.
-    package static func installCodex(_ fixture: URL, folder: URL, codexHome: URL) throws {
+    static func installCodex(_ fixture: URL, folder: URL, codexHome: URL) throws {
         let paths = CassettePaths(work: folder, codexHome: codexHome)
         let day = codexHome.appendingPathComponent("sessions/2026/01/01")
         try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)

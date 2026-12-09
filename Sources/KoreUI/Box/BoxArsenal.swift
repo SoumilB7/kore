@@ -35,7 +35,7 @@ extension Workspace {
     }
 
     /// The Mac folder a box folder syncs with (tests put their own).
-    package static var syncPair: (_ alias: String, _ box: String) -> SyncPair? = { SyncPairs.pair(alias: $0, box: $1) }
+    static var syncPair: (_ alias: String, _ box: String) -> SyncPair? = { SyncPairs.pair(alias: $0, box: $1) }
 
     /// The open Mac window a caller's folder names: its path (`~` for home, "mac:" before it
     /// allowed), else the one window whose folder has that name.

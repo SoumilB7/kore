@@ -65,7 +65,7 @@ public actor CodexSession {
         public var untrusted = false
         /// Codex's own early compactions pinned (`CompactionPin`): the post-turn one off, and its
         /// auto-compact limit at `compactWindow`, the model's effective window, when known.
-        public var pinCompaction = true
+        var pinCompaction = true
         public var compactWindow: Int?
 
         /// Every thread/start, thread/resume and thread/fork's params, made here and only here:
@@ -137,7 +137,7 @@ public actor CodexSession {
 
     /// The rollout is on disk. Codex writes a thread's rollout with its first turn: before that
     /// the thread is only in memory, and can be neither resumed nor compacted.
-    public var hasRollout: Bool { Self.rolloutExists(rolloutPath) }
+    var hasRollout: Bool { Self.rolloutExists(rolloutPath) }
 
     public nonisolated static func rolloutExists(_ path: String?) -> Bool {
         guard let path else { return false }
@@ -318,7 +318,7 @@ public actor CodexSession {
     }
 
     /// A thread's metadata (nickname, role, rollout path…) without its turns.
-    public func threadInfo(_ id: String) async throws -> JSONValue {
+    func threadInfo(_ id: String) async throws -> JSONValue {
         try await server.request("thread/read", ["threadId": .string(id), "includeTurns": false])["thread"] ?? .null
     }
 

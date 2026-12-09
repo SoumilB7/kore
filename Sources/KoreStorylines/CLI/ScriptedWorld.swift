@@ -18,7 +18,7 @@ package final class ScriptedWorld {
     package var rate: Double?
 
     /// What each CLI's model list reads as now (`listModels`), by provider id; nil: it can't say.
-    package var modelLists: [String: [ModelOption]] = [:]
+    var modelLists: [String: [ModelOption]] = [:]
     /// Every backend made, oldest first.
     package private(set) var backends: [ScriptedBackend] = []
     /// What each session played, by session id.
@@ -124,7 +124,7 @@ package final class ScriptedWorld {
 
     /// Codex sessions as Codex makes them, UUIDv7s, all from one millisecond, so their first 8
     /// letters are the same (`ShortID`).
-    package var timeOrderedCodex = false
+    var timeOrderedCodex = false
     private let timeOrderedAt = UInt64(Date().timeIntervalSince1970 * 1000)
 
     func newSession(_ provider: String) -> String {

@@ -87,12 +87,12 @@ package final class SyncTree: @unchecked Sendable {
     package static let overrides = ".koresync"
 
     /// Folders left out by default: build output and common caches.
-    package static let noisyFolders: Set<String> = [
+    static let noisyFolders: Set<String> = [
         "build", "dist", "DerivedData", ".next", ".nuxt", ".turbo", ".parcel-cache", ".gradle", ".cache", ".sass-cache",
         "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".venv",
     ]
     /// Files left out by default: logs, temp and swap files, compiled Python.
-    package static let noisySuffixes = [".log", ".tmp", ".temp", ".swp", ".swo", ".pyc", "~"]
+    static let noisySuffixes = [".log", ".tmp", ".temp", ".swp", ".swo", ".pyc", "~"]
 
     /// Left out unless a rule takes it back: a noisy folder, or a log, temp or editor's swap file.
     package static func noisy(_ name: String, isDirectory dir: Bool) -> Bool {
@@ -359,7 +359,7 @@ package final class SyncTree: @unchecked Sendable {
 
     /// One `.gitignore`'s rules, the plain names and paths among them (most of a long file) found
     /// by lookup, the patterns tried in turn: the last that matches wins, as in git.
-    package struct RuleSet: Sendable {
+    struct RuleSet: Sendable {
         let rules: [Rule]
         private var byName: [String: [Int]] = [:]
         private var byPath: [String: [Int]] = [:]

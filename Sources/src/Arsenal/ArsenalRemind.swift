@@ -5,8 +5,8 @@ import Foundation
 /// due the chat shows its dot, for the user: nothing is sent to the chat, so no agent wakes. A
 /// reminder the user set stays the user's.
 extension Chat {
-    package static let remindShortest: TimeInterval = 60
-    package static let remindLongest: TimeInterval = 7 * 24 * 3600
+    static let remindShortest: TimeInterval = 60
+    static let remindLongest: TimeInterval = 7 * 24 * 3600
     package static let remindNoteMax = 200
 
     static let remindWhenLine = "Say when: after (45m, 2h, 1h30m, 1d) or at (17:30, or an ISO time like 2026-12-01T09:00)."
@@ -14,7 +14,7 @@ extension Chat {
 
     /// The time `after` (a span: "45m", "1h30m") or `at` (a clock time today, or tomorrow once it's
     /// passed: "17:30", "5pm"; or an ISO date and time) names from `now`, or why not.
-    package static func remindTime(after: String?, at: String?, now: Date, calendar: Calendar = .current) -> Result<Date, ArsenalRefusal> {
+    static func remindTime(after: String?, at: String?, now: Date, calendar: Calendar = .current) -> Result<Date, ArsenalRefusal> {
         let after = after?.trimmingCharacters(in: .whitespaces).nonEmpty
         let at = at?.trimmingCharacters(in: .whitespaces).nonEmpty
         let date: Date

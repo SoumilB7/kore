@@ -13,7 +13,7 @@ public enum TextDecoding {
     }
 
     /// How far into a file NUL bytes are looked for.
-    public static let sniffLength = 8000
+    static let sniffLength = 8000
 
     public static func decode(_ data: Data) -> Decoded? {
         if data.starts(with: [0xFE, 0xFF]) {

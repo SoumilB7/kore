@@ -364,7 +364,7 @@ package struct NodeRenames: Sendable {
 /// box (`NodeMigration`), dropped when it's forgotten (`BoxForget`), so a box added again starts
 /// with none of it. The names are the stores' own (KoreUI's `BoxReminders`, `BoxOpeners`,
 /// `BoxWelcome`, `Workspace`'s kept groups, `ArsenalMemory`, `HostSync`).
-package enum BoxChatStores {
+enum BoxChatStores {
     /// One value per box: `<prefix><key>`.
     static let prefixes = ["boxReminders.", "boxOpeners.", "boxRecentsForgotten."]
     /// A box window's kept groups: `boxTabGroups.box:<key>:<folder>`.

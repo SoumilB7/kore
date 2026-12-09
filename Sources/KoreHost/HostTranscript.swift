@@ -143,7 +143,7 @@ package final class HostTranscript: ChatTranscript, TranscriptLogView {
 
 /// The projector's reads on the box: a message's files by name, and no rendering (`blocks` is
 /// nil), so the client renders the text.
-package struct HostReading: LinkReading {
+struct HostReading: LinkReading {
     package init() {}
     package func chips(_ entry: TranscriptLog.Entry) -> [Attachment] { HostTranscript.files(entry) }
     package func blocks(_ markdown: String) -> [Block]? { nil }

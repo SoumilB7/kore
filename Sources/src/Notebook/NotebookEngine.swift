@@ -182,7 +182,7 @@ extension NotebookEngine {
 }
 
 /// An engine failure, said in one line for the notice bar.
-package struct NotebookEngineError: Error, Hashable, Sendable, CustomStringConvertible {
+struct NotebookEngineError: Error, Hashable, Sendable, CustomStringConvertible {
     package let description: String
     package init(_ description: String) { self.description = description }
 }

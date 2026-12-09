@@ -26,5 +26,5 @@ extension LinkPolicy {
         return .allow
     }
 
-    package static let hiddenRefused = "Hidden folders aren't opened from a phone."
+    static let hiddenRefused = "Hidden folders aren't opened from a phone."
 }

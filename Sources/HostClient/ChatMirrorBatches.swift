@@ -46,7 +46,7 @@ package final class ChatMirrorBatches {
     package private(set) var batches: [String: Int] = [:]
     package private(set) var caughtUp: [String: Date] = [:]
     /// Told after each batch (the mirror tabs read their copy again).
-    package var onBatch: (@MainActor (String) -> Void)?
+    var onBatch: (@MainActor (String) -> Void)?
 
     package init(link: any MirrorLink, folder: String, synced: @escaping @MainActor (String) -> Bool) {
         self.link = link
@@ -108,7 +108,7 @@ package final class ChatMirrorBatches {
     }
 
     /// Running loops (tests).
-    package var looping: Set<String> { Set(loops.keys) }
+    var looping: Set<String> { Set(loops.keys) }
 
     private func loop(_ id: String) -> Task<Void, Never> {
         let sleep = sleep

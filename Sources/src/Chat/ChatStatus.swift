@@ -66,7 +66,7 @@ package final class ChatStatus {
 /// What a chat goes by before it has a name: its first prompt with whitespace collapsed, cut to
 /// 60 characters. That's the Codex extension's own fallback title, which Kore also saves as the
 /// name of a Codex thread it started, so every list shows the same one.
-package enum FallbackTitle {
+enum FallbackTitle {
     package static let limit = 60
 
     package static func from(_ prompt: String) -> String? {

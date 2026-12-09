@@ -15,8 +15,8 @@ package struct UpdateState: Codable, Equatable, Sendable {
     package var checked: Date?
     package var latest: String?
     package var released: Date?
-    package var keptBy: String?
-    package var keptAt: Date?
+    var keptBy: String?
+    var keptAt: Date?
     package var pushed: Pushed?
 
     package struct Pushed: Codable, Equatable, Sendable {
@@ -108,7 +108,7 @@ extension HostUpdate {
 
     /// The latest release's `SHA256SUMS` and its `.sig` into `folder`, kept with the server's
     /// time (when the release went up). Throws `HostUpdateError.failed` when it can't be reached.
-    package func fetchManifest(into folder: URL, from base: String) throws {
+    func fetchManifest(into folder: URL, from base: String) throws {
         for name in ["SHA256SUMS", "SHA256SUMS.sig"] {
             let ran = run(["curl", "-fsSLR", "--retry", "2", "-o", folder.appendingPathComponent(name).path, base + "/" + name])
             guard ran.ok else { throw HostUpdateError.failed("downloading \(name)", ran.status == 127 ? "needs curl" : ran.lastLine) }
@@ -116,7 +116,7 @@ extension HostUpdate {
     }
 
     /// This platform's asset into `folder`.
-    package func fetchAsset(into folder: URL, from base: String) throws -> URL {
+    func fetchAsset(into folder: URL, from base: String) throws -> URL {
         let file = folder.appendingPathComponent(asset)
         let ran = run(["curl", "-fsSL", "--retry", "2", "-o", file.path, base + "/" + asset])
         guard ran.ok else { throw HostUpdateError.failed("downloading \(asset)", ran.status == 127 ? "needs curl" : ran.lastLine) }
@@ -192,11 +192,11 @@ package struct UpdateFlow {
 
     /// The box's disk filled while the update unpacked or copied (ENOSPC, Foundation's out-of-space
     /// error, or a tool that said so): one plain line, not the error's own words.
-    package static func diskFull(_ error: Error) -> Bool {
+    static func diskFull(_ error: Error) -> Bool {
         HostJournal.code(error) == ENOSPC || HostJobs.diskFull("\(error)")
     }
 
-    package static let fullLine = "the box's disk is full · nothing changed"
+    static let fullLine = "the box's disk is full · nothing changed"
 
     private func refused(_ error: Error) -> Int32 {
         if Self.diskFull(error) { return refuse(Self.fullLine) }

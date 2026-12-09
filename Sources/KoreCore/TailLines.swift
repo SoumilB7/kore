@@ -4,7 +4,7 @@ import Foundation
 /// page of a long transcript without reading what comes before it. A last line with no newline
 /// yet (still being written) is left out, as a forward read leaves it for later. Lines keep any
 /// `\r` before their newline; empty lines are skipped. Blocking reads: call it off the main thread.
-public struct TailLines: ~Copyable {
+struct TailLines: ~Copyable {
     private let fd: Int32
     private let chunk: Int
     /// Where the whole lines end: just after the file's last newline.

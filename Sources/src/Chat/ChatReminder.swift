@@ -34,7 +34,7 @@ package struct ChatReminder: Codable, Equatable, Sendable {
 
     /// The time left at which `left` next shows something else (it changes as the time left
     /// reaches it): nil once it's due.
-    package static func nextChange(_ seconds: TimeInterval) -> TimeInterval? {
+    static func nextChange(_ seconds: TimeInterval) -> TimeInterval? {
         guard seconds > 0 else { return nil }
         let minutes = (seconds / 60).rounded(.up)
         if minutes < 60 { return (minutes - 1) * 60 }
@@ -68,7 +68,7 @@ package final class Reminders {
     /// come, or sooner where a tab's time left would read differently.
     @ObservationIgnored package private(set) var waitsUntil: Date?
     /// How many waits it has made (tests: one per change, never one per chat).
-    @ObservationIgnored package private(set) var waitsMade = 0
+    @ObservationIgnored private(set) var waitsMade = 0
     /// The time the tabs' time left is drawn for: moved only as a label changes, so only the
     /// tabs with a reminder draw again, and only then.
     package private(set) var labelsAt: Date
@@ -167,7 +167,7 @@ extension Chat {
 }
 
 /// A chat's reminder and whether it came.
-package struct ReminderState: Equatable {
+struct ReminderState: Equatable {
     var reminder: ChatReminder
     var due = false
 }

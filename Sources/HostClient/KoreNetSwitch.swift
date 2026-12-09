@@ -428,10 +428,10 @@ package final class KoreNetSwitch: NetRouter {
 
     /// Kore's own tailnet lost its sign-in with its state (the key change): one line until it's
     /// signed in again. Kept across launches.
-    package static let signInAgainKey = "koreNetTailnetSignInAgain"
+    static let signInAgainKey = "koreNetTailnetSignInAgain"
     package static let signInAgainLine = "Kore's tailnet needs signing in again after the key change"
 
-    package var tailnetSignInAgain: Bool {
+    var tailnetSignInAgain: Bool {
         get {
             access(keyPath: \.tailnetSignInAgain)
             return defaults.bool(forKey: Self.signInAgainKey)
@@ -443,14 +443,14 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     /// The line, while Kore's own tailnet waits for that sign-in.
-    package var tailnetNote: String? {
+    var tailnetNote: String? {
         guard tailnetSignInAgain, state == .sidecar, status?.backendState != .running else { return nil }
         return Self.signInAgainLine
     }
 
     /// The sign-in line's words when Kore's own lost its sign-in with the key change (as the
     /// Mac's node, or signing in while Tailscale runs).
-    package var signInAgainNote: String? {
+    var signInAgainNote: String? {
         guard tailnetSignInAgain, state == .sidecar || state == .installed else { return nil }
         return Self.signInAgainLine
     }
@@ -466,7 +466,7 @@ package final class KoreNetSwitch: NetRouter {
     // MARK: Kore's own on this Mac, as its row says it
 
     nonisolated package static let ownKey = "koreNetOwnTailnet"
-    nonisolated package static let ownExpiryKey = "koreNetOwnTailnetExpiry"
+    nonisolated static let ownExpiryKey = "koreNetOwnTailnetExpiry"
 
     /// Kore's own as last heard while it ran: signed in as whom, or signed out and why. Kept
     /// across launches, so it's known while Tailscale overrides.
@@ -745,7 +745,7 @@ package final class KoreNetSwitch: NetRouter {
     @ObservationIgnored private var besideRetryCancel: (() -> Void)?
     /// When the app's daemon isn't answering beside Kore's own (quit, or not up yet at login):
     /// looked at again this many seconds apart, then only when the app is launched.
-    package static let besideRetrySteps: [TimeInterval] = [2, 5, 15, 60]
+    static let besideRetrySteps: [TimeInterval] = [2, 5, 15, 60]
 
     private func watchRunning(_ env: NetEnvironment?) {
         runWatch?()
@@ -924,7 +924,7 @@ package final class KoreNetSwitch: NetRouter {
     /// The helper ended while a choice was being made: the choice is acted on as an end.
     @ObservationIgnored private var exitedWhileChoosing = false
     /// Starts after an end (tests).
-    @ObservationIgnored package private(set) var helperRestarts = 0
+    @ObservationIgnored private(set) var helperRestarts = 0
 
     private func helperExited(_ how: String) {
         HostLog.note("korenet", "own tailnet helper ended", how)
@@ -1044,7 +1044,7 @@ package final class KoreNetSwitch: NetRouter {
     /// (Kore's own just started, Tailscale at login) holds the bus, window or none, until a state
     /// or status says it runs or waits on its user. So its Running reaches the links and the
     /// status without a read; never a timer.
-    package static let startHold = "korenet.start"
+    static let startHold = "korenet.start"
 
     /// The tailnet still coming up (no state yet, or starting): its bus is held for it.
     private func holdWhileStarting(_ backend: BackendState) {
@@ -1059,7 +1059,7 @@ package final class KoreNetSwitch: NetRouter {
     /// A bus that ended by itself while held (Tailscale restarted, its LocalAPI went away) is
     /// held again after each of these, then at the last apart for as long as something holds it
     /// (0.3.10b: never deaf for good, its Running and peers online are what redial the links).
-    package static let busRetrySteps: [TimeInterval] = [1, 5, 30, 120]
+    static let busRetrySteps: [TimeInterval] = [1, 5, 30, 120]
     @ObservationIgnored private var busRetry = 0
     @ObservationIgnored private var busRetryCancel: (() -> Void)?
     /// Runs `work` after `seconds` (tests: virtual time); the closure it gives back cancels.
@@ -1069,7 +1069,7 @@ package final class KoreNetSwitch: NetRouter {
         return { item.cancel() }
     }
     /// Buses held so far (tests).
-    @ObservationIgnored package private(set) var busesHeld = 0
+    @ObservationIgnored private(set) var busesHeld = 0
 
     private func holdBus(again: Bool = false) {
         guard bus == nil, let tailnet else { return }
@@ -1152,7 +1152,7 @@ package final class KoreNetSwitch: NetRouter {
     }
 
     /// The tailnet didn't answer (a status read, a dial's): said once, and links stay on SSH.
-    package func tailnetUnanswered() {
+    func tailnetUnanswered() {
         guard !unanswered, env != nil else { return }
         unanswered = true
         HostLog.note("korenet", "tailnet not answering", "box links stay on SSH")
@@ -1347,7 +1347,7 @@ package final class KoreNetSwitch: NetRouter {
 
     /// A box forgotten on this Mac, by every key it went by: an enroll under way for it is
     /// dropped when it ends, and no join sheet hears it.
-    package func forgetBox(_ keys: Set<String>) {
+    func forgetBox(_ keys: Set<String>) {
         for key in keys {
             upgrading.remove(key)
             nodeWatchers[key] = nil
@@ -1357,7 +1357,7 @@ package final class KoreNetSwitch: NetRouter {
 
     /// A forgotten box's records left this Mac's book: phones hear the directory without it, and
     /// boxes the record was issued to hear it went.
-    package func boxForgotten(issued: Bool) {
+    func boxForgotten(issued: Bool) {
         directoryChanged?()
         if issued { issuedChanged?() }
     }
@@ -1469,7 +1469,7 @@ package final class KoreNetSwitch: NetRouter {
     /// Says in hosts.log how a link reaches its box's node now, from a fresh read: direct, or
     /// over a relay (DERP), which is what a slow copy over KoreNet usually is (0.3.10b: 0.8 MB/s
     /// on a LAN, while the pipe itself carries 38 MB/s on loopback).
-    package func notePath(_ connection: HostConnection, why: String) {
+    func notePath(_ connection: HostConnection, why: String) {
         guard let tailnet, let key = linkNode[connection.alias] ?? directory.entry(forKey: connection.alias)?.nodeKey else { return }
         let alias = connection.alias
         offMain {
@@ -1696,12 +1696,12 @@ package final class KoreNetSwitch: NetRouter {
 
     /// Why SSH to a box can't go now: its alias's host is on the tailnet, and only installed
     /// Tailscale routes this Mac's own connections there.
-    nonisolated package static let sshNeedsTailscale = "SSH goes over Tailscale, which isn't running on this Mac"
+    nonisolated static let sshNeedsTailscale = "SSH goes over Tailscale, which isn't running on this Mac"
     /// Boxes whose SSH host can't be reached now for that reason, by link key.
     @ObservationIgnored package private(set) var sshNoRoute: Set<String> = []
 
     /// The address an SSH dial went to instead of its alias's host, by link key (nil: the alias's).
-    @ObservationIgnored package private(set) var sshVia: [String: String?] = [:]
+    @ObservationIgnored private(set) var sshVia: [String: String?] = [:]
 
     /// An enrolled box whose pin left this Mac's book (a Remove cut short, another Kore over the
     /// same folder): its proof can't be checked here, so every dial would end at its challenge.
@@ -1826,9 +1826,9 @@ package final class KoreNetSwitch: NetRouter {
         return "\(box) has this Mac's old key · on \(box) run \(remove), then kore-host join, and Allow it here"
     }
 
-    package func watchNode(_ key: String, _ watcher: (@MainActor (NetNodeWire.Node) -> Void)?) { nodeWatchers[key] = watcher }
-    package func watchesNode(_ key: String) -> Bool { nodeWatchers[key] != nil }
-    package func watchEnroll(_ key: String, _ watcher: (@MainActor (Bool) -> Void)?) { enrollWatchers[key] = watcher }
+    func watchNode(_ key: String, _ watcher: (@MainActor (NetNodeWire.Node) -> Void)?) { nodeWatchers[key] = watcher }
+    func watchesNode(_ key: String) -> Bool { nodeWatchers[key] != nil }
+    func watchEnroll(_ key: String, _ watcher: (@MainActor (Bool) -> Void)?) { enrollWatchers[key] = watcher }
 
     package func said(_ node: NetNodeWire.Node, on connection: HostConnection) {
         guard let env else { return }

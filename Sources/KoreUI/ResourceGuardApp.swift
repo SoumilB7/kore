@@ -30,7 +30,7 @@ package final class ResourceGuardApp {
     private let origin = ContinuousClock.now
     private var tracking = 0
     /// What the last tick decided (storylines and tests).
-    package private(set) var lastActions: [GuardAction] = []
+    private(set) var lastActions: [GuardAction] = []
 
     private struct WeakChat { weak var chat: Chat? }
     private struct WeakTerminal { weak var terminal: TerminalShell? }

@@ -192,7 +192,7 @@ package struct BackendOptions {
     package var forkTitle: String?
     /// An imported chat: rows Kore wrote into its history (shown from the source instead), and
     /// another agent's instruction file it gets at each launch.
-    package var hiddenRows: Set<String> = []
+    var hiddenRows: Set<String> = []
     package var instructions: URL?
     /// The chat's pass for Kore's agent channel, in its CLI's environment (`AgentPasses`).
     package var agentPass: String?
@@ -202,7 +202,7 @@ package struct BackendOptions {
     /// The variables naming its chat to Kore's resource guard (`GuardOwner.chatVariable`): every
     /// process the CLI starts inherits them, so the guard can end a runaway command and stop only
     /// that chat's turn.
-    package var guardVariables: [String: String] = [:]
+    var guardVariables: [String: String] = [:]
     /// Variables the CLI starts with, read at each start, so a relaunch takes a change
     /// (`Chat.launchEnvironment`).
     package var environment: (@MainActor () throws -> [String: String])?
@@ -260,7 +260,7 @@ package struct ForkPoint: Sendable {
     }
 }
 
-package enum ForkError: LocalizedError {
+enum ForkError: LocalizedError {
     case notFound
     /// Found only by its text, which more than one message has.
     case ambiguous
@@ -480,14 +480,14 @@ package final class TurnFiles: @unchecked Sendable {
 
     /// Codex's patch item (`fileChange`'s `changes`), applied already: turned back at the turn's
     /// end where there's no git snapshot.
-    package func keepPatch(_ changes: JSONValue?) {
+    func keepPatch(_ changes: JSONValue?) {
         guard let changes else { return }
         lock.withLock { patches.append(changes) }
     }
 
     /// The CLI's diff of the whole turn so far (replaces any earlier one). Kept as text: it
     /// grows with the turn and comes again after each edit, and git usually answers instead.
-    package func setTurnDiff(_ diff: String) { lock.withLock { turnDiff = diff } }
+    func setTurnDiff(_ diff: String) { lock.withLock { turnDiff = diff } }
 
     /// Drops a turn that never reached the CLI: nothing to diff, so no end snapshot.
     package func discard() {
@@ -649,7 +649,7 @@ package enum EventLog {
 
     /// KORE_LOAD_AGENTS=1: loads every agent a replay names through `agentHistory`, logging its
     /// events under `history <id>` (checks sub-agent loading without a card to open).
-    package static func loadAgents(_ event: ChatEvent, from backend: any ChatBackend) {
+    static func loadAgents(_ event: ChatEvent, from backend: any ChatBackend) {
         guard handle != nil, ProcessInfo.processInfo.environment["KORE_LOAD_AGENTS"] == "1",
             case .replayed(let events) = event
         else { return }

@@ -27,7 +27,7 @@ package final class ClaudePeerHolds {
         package let title: String
         package let senders: [Approval.HeldSender]
         /// The hold comes from a setting a flag can't override (managed, repo, invalid): only Deny.
-        package let refuseOnly: Bool
+        let refuseOnly: Bool
         package let allowNote: String?
     }
 

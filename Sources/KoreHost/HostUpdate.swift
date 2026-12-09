@@ -47,7 +47,7 @@ package struct HostUpdate {
     }
 
     /// Kore's own tailnet for this platform, as the release carries it (Linux's compressed).
-    package var tailnetAsset: String { "kore-tailnet-\(platform)" + (platform.hasPrefix("linux-") ? ".xz" : "") }
+    var tailnetAsset: String { "kore-tailnet-\(platform)" + (platform.hasPrefix("linux-") ? ".xz" : "") }
     /// Where it goes: beside kore-host, where the daemon looks for it.
     package var tailnetTarget: URL { target.deletingLastPathComponent().appendingPathComponent(BoxTailnet.helperName) }
 
@@ -55,7 +55,7 @@ package struct HostUpdate {
     /// from `base`, checked against the signed manifest and put in place in one rename. What it
     /// did, in a few words; nil when the release has none. Never throws: kore-host's update
     /// stands without it (the box then offers Tailscale's lines).
-    package func placeTailnet(_ manifest: ReleaseManifest, folder: URL, base: String?, pin: URL? = nil) -> String? {
+    func placeTailnet(_ manifest: ReleaseManifest, folder: URL, base: String?, pin: URL? = nil) -> String? {
         guard manifest.files[tailnetAsset] != nil else { return nil }
         let file = folder.appendingPathComponent(tailnetAsset)
         if !FileManager.default.fileExists(atPath: file.path) {
@@ -141,7 +141,7 @@ package struct HostUpdate {
     /// Mac said (`sha256`), it mustn't be older than this one unless `downgrade`, and it must run
     /// here saying `want` before it replaces anything. The one it replaces stays as `previous`.
     /// Nothing changes on a failure.
-    package func applyUnsigned(_ file: URL, want: String, sha256: String, downgrade: Bool) throws -> Outcome {
+    func applyUnsigned(_ file: URL, want: String, sha256: String, downgrade: Bool) throws -> Outcome {
         guard try ReleaseManifest.sha256(file) == sha256.lowercased() else { throw ReleaseError.mismatch(file.lastPathComponent) }
         if !downgrade, ReleaseManifest.newer(current, than: want) { throw ReleaseError.downgrade(want, current) }
         let staged = target.deletingLastPathComponent().appendingPathComponent(".kore-host.new-\(getpid())")
@@ -258,7 +258,7 @@ package struct HostUpdate {
     }
 }
 
-package enum HostUpdateError: Error, Equatable, CustomStringConvertible {
+enum HostUpdateError: Error, Equatable, CustomStringConvertible {
     case failed(String, String)
     package var description: String {
         switch self {

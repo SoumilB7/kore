@@ -14,10 +14,10 @@ package struct BoxMachine: Codable, Equatable, Sendable {
     /// `uname -m`: x86_64, aarch64, arm64.
     package var arch = ""
     /// The distribution's own name ("Ubuntu 24.04.1 LTS"), or "macOS 15.2".
-    package var distro: String?
+    var distro: String?
     /// os-release's `ID` and `ID_LIKE` (debian, ubuntu, fedora, alpine…).
-    package var distroID: String?
-    package var distroLike: String?
+    var distroID: String?
+    var distroLike: String?
     /// `sw_vers -productVersion` on a Mac.
     package var macOS: String?
     /// The tools found, by name: their paths.
@@ -25,7 +25,7 @@ package struct BoxMachine: Codable, Equatable, Sendable {
     /// Each CLI's `--version` line, by name.
     package var versions: [String: String] = [:]
     /// A systemd user manager answers (`systemctl --user`).
-    package var systemdUser = false
+    var systemdUser = false
     package var root = false
     package var shell: String?
     package var home: String?
@@ -167,7 +167,7 @@ package struct BoxMachine: Codable, Equatable, Sendable {
     }
 
     /// The oldest macOS kore-host runs on.
-    package static let oldestMacOS = 15
+    static let oldestMacOS = 15
 
     /// Why kore-host can't run here, in a line; nil when it can.
     package func unsupported(_ name: String) -> String? {

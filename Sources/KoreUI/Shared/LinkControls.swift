@@ -152,10 +152,10 @@ extension Chat {
 
 extension TranscriptStore {
     /// The latest turn ended because the Mac slept.
-    package var linkLatestSlept: Bool { latestTurnSlept }
+    var linkLatestSlept: Bool { latestTurnSlept }
 
     /// When a limit's automatic Continue goes, if one is set.
-    package var linkContinuesAt: Date? { continuation?.at }
+    var linkContinuesAt: Date? { continuation?.at }
 
     /// Its entries' ids, for a fork's anchor.
     package func linkEntry(_ id: String) -> Entry? { entries.first { $0.id.uuidString == id } }

@@ -22,7 +22,7 @@ package final class PinchZoom {
         package let actualOrigin: CGPoint
         package let unavoidableDrift: CGVector
         package var horizontalClamped: Bool { abs(unavoidableDrift.dx) > 0.5 }
-        package var verticalClamped: Bool { abs(unavoidableDrift.dy) > 0.5 }
+        var verticalClamped: Bool { abs(unavoidableDrift.dy) > 0.5 }
     }
 
     /// A pinch only zooms in: the page never goes below the size ⌘+ / ⌘− set (110%, say).
@@ -511,7 +511,7 @@ package final class PinchZoom {
         if let scroll = session.scroll { ScrollShift.endZoom(in: scroll, resumeFollowing: resumeFollowing) }
     }
 
-    package static func selectTab(in window: NSWindow?, id: UUID, openTabs: [UUID]) {
+    static func selectTab(in window: NSWindow?, id: UUID, openTabs: [UUID]) {
         guard let window else { return }
         windows.object(forKey: window)?.setActiveTab(id, openTabs: openTabs)
     }

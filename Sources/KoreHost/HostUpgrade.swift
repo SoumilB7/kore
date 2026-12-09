@@ -66,7 +66,7 @@ package struct HostUpgrade {
     /// The daemon's own word on the port after a reload (`net.state`), waited on briefly.
     package var listen: (_ since: Date?) -> String?
     /// Who holds the port, when it's another user.
-    package var portHolder: () -> UInt32?
+    var portHolder: () -> UInt32?
     package var now: () -> Date = Date.init
 
     package init(

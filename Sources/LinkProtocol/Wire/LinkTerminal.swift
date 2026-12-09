@@ -220,7 +220,7 @@ package enum PtyWire {
     /// goodbye (Kore quitting): they wait for the next.
     package static let listCap = "ptyList"
     /// The largest window either way.
-    package static let sizeMax = 4000
+    static let sizeMax = 4000
 
     package static func validSize(_ cols: Int, _ rows: Int) -> Bool { (1...sizeMax).contains(cols) && (1...sizeMax).contains(rows) }
 }

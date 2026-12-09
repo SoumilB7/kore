@@ -16,8 +16,8 @@ package enum LinkPipe {
     /// Pipes a device holds at once on a box, tickets not yet spent included.
     package static let perDevice = 2
     /// The words of a remote command, and the bytes of one.
-    package static let argvMax = 64
-    package static let wordMax = 4096
+    static let argvMax = 64
+    static let wordMax = 4096
 
     package static func check(_ kind: ControlKind, _ args: ControlArgs) -> LinkPolicy.Verdict {
         switch kind {

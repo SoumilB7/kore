@@ -16,7 +16,7 @@ package enum LinkRaiseWire {
     package static let challenge = "raise.chal"
     package static let raise = "raise"
     package static let key = "raise.key"
-    package static let arsenalPrefix = "arsenal."
+    static let arsenalPrefix = "arsenal."
 
     package struct Challenge: Codable, Equatable, Sendable {
         package var t = LinkRaiseWire.challenge
@@ -31,7 +31,7 @@ package enum LinkRaiseWire {
         }
     }
 
-    package struct ChallengeReply: Codable, Equatable, Sendable {
+    struct ChallengeReply: Codable, Equatable, Sendable {
         package var t = LinkRaiseWire.challenge
         package var id: String
         package var nonce: String

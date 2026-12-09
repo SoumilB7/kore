@@ -81,9 +81,9 @@ package struct ActiveCommand: Identifiable, Sendable, Equatable, Codable {
         package var human: String?
         package var recurring: Bool
         /// Kept across the CLI's restarts (written to its scheduled tasks file).
-        package var durable: Bool
+        var durable: Bool
         package var next: Date?
-        package var lastFired: Date?
+        var lastFired: Date?
         /// When a recurring job ages out: it fires once more, then it's deleted.
         package var expires: Date?
 

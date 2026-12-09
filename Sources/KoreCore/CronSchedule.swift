@@ -10,7 +10,7 @@ public struct CronSchedule: Sendable, Equatable {
     public let hours: Set<Int>
     public let days: Set<Int>
     public let months: Set<Int>
-    public let weekdays: Set<Int>
+    let weekdays: Set<Int>
     private let anyDay: Bool
     private let anyWeekday: Bool
 

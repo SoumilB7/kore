@@ -18,7 +18,7 @@ public enum GuardOwner: Hashable, Sendable, CustomStringConvertible {
     /// name the owner. Kore reads them where it starts the process (`GuardRoots.started`); macOS
     /// shows no other process's environment, so what the CLI starts is placed by ancestry.
     public static let chatVariable = "KORE_CHAT"
-    public static let terminalVariable = "KORE_TERMINAL"
+    static let terminalVariable = "KORE_TERMINAL"
 
     public init?(environment: [String: String]) {
         if let id = environment[Self.chatVariable], !id.isEmpty { self = .chat(id) }
@@ -47,17 +47,17 @@ public struct GuardReading: Sendable, Equatable {
     /// The kernel's pressure level: 1 normal, 2 warn, 4 critical.
     public var pressure: Int
     /// The kernel's free-memory percentage (`kern.memorystatus_level`).
-    public var freePercent: Int
-    public var swapUsed: Int64
+    var freePercent: Int
+    var swapUsed: Int64
     public var compressed: Int64
     /// Free bytes on the volume swap lives on.
-    public var diskFree: Int64
+    var diskFree: Int64
     /// Linux: memory left before the OOM killer (MemAvailable + SwapFree, or the memory cgroup's
     /// max − current when lower). Swap there is a fixed partition or file, not the disk's room,
     /// so this is the room the signature measures. nil on the Mac.
-    public var memoryLeft: Int64?
+    var memoryLeft: Int64?
     /// Linux: the swap there is (SwapTotal; 0 without swap). nil on the Mac.
-    public var swapTotal: Int64?
+    var swapTotal: Int64?
 
     public init(at: Double, pressure: Int, freePercent: Int, swapUsed: Int64, compressed: Int64, diskFree: Int64,
                 memoryLeft: Int64? = nil, swapTotal: Int64? = nil) {
@@ -109,30 +109,30 @@ public struct GuardProcess: Sendable, Hashable {
 public struct GuardThresholds: Sendable, Equatable {
     public var ram: Int64
     /// How long pressure must hold before anything counts.
-    public var sustain: Double = 30
+    var sustain: Double = 30
     /// The window growth is measured over.
     public var window: Double = 60
     /// Swap or disk-room use per minute that counts as growth.
-    public var growthPerMinute: Int64
+    var growthPerMinute: Int64
     /// Minutes left (as seconds) at which Kore stops the work, and at which it only says so.
-    public var stopWithin: Double = 180
-    public var noticeWithin: Double = 480
+    var stopWithin: Double = 180
+    var noticeWithin: Double = 480
     /// Disk kept back: swap can't use it all.
     public var reserve: Int64 = 2 << 30
     /// A culprit's share of the growth: at least this fraction, or `culpritBytes`.
-    public var culpritShare: Double = 1.0 / 3
-    public var culpritBytes: Int64
+    var culpritShare: Double = 1.0 / 3
+    var culpritBytes: Int64
     /// After a stop, how long before the next culprit.
     public var cooldown: Double = 15
     /// How long a verdict must hold before it counts: a big file copied in a second moves the
     /// disk's free space as fast as a runaway does, but not for long.
     public var confirm: Double = 10
     /// Swap past this and still growing is a thrash even with disk to spare.
-    public var thrashSwap: Int64
+    var thrashSwap: Int64
     /// Linux: memory kept back before the OOM killer acts, and swap this nearly full is a thrash
     /// (of SwapTotal: a box's swap is fixed, often smaller than its RAM, or none).
-    public var memoryReserve: Int64
-    public var thrashSwapShare: Double = 0.9
+    var memoryReserve: Int64
+    var thrashSwapShare: Double = 0.9
     /// Linux: memory left is read without the disk's noise (no file copies move it), so its
     /// window and holds are shorter (PSI's avg10 is a 10 s average already). A projection alone
     /// (running out within `noticeWithin`) only says so: a stop needs a real stall (PSI some ≥ 10
@@ -141,13 +141,13 @@ public struct GuardThresholds: Sendable, Equatable {
     /// anonymous memory without swap stalls nothing before the OOM, so a fast runaway's only
     /// sign is how fast it goes; mybox, 10 MB/s in 1 GB: stopped with ~200 MB left). A
     /// normal heavy build is never stopped on a projection.
-    public var linuxWindow: Double = 30
-    public var linuxSustain: Double = 4
-    public var linuxConfirm: Double = 4
-    public var floorSeconds: Double = 20
+    var linuxWindow: Double = 30
+    var linuxSustain: Double = 4
+    var linuxConfirm: Double = 4
+    var floorSeconds: Double = 20
 
     /// Linux: memory left under this, still growing, is a stop at once.
-    public func stopFloor(_ m: GuardMargins) -> Int64 {
+    func stopFloor(_ m: GuardMargins) -> Int64 {
         max(memoryReserve, Int64(floorSeconds * Double(max(m.growthPerMinute, m.recentPerMinute, 0)) / 60))
     }
     /// SIGTERM, then SIGKILL this long after for what's left.
@@ -165,20 +165,20 @@ public struct GuardThresholds: Sendable, Equatable {
 /// How close the Mac is to the edge, from its readings over the window.
 public struct GuardMargins: Sendable, Equatable, CustomStringConvertible {
     /// Seconds memory has been short without a break.
-    public var pressuredFor: Double
+    var pressuredFor: Double
     /// Swap + compressor growth, or disk room lost (whichever is faster), per minute, over the window.
-    public var growthPerMinute: Int64
+    var growthPerMinute: Int64
     /// The same over the window's last third: still growing?
-    public var recentPerMinute: Int64
+    var recentPerMinute: Int64
     /// Seconds until swap has no room left at this rate; nil when nothing is shrinking it.
-    public var secondsLeft: Double?
-    public var swapUsed: Int64
-    public var diskFree: Int64
+    var secondsLeft: Double?
+    var swapUsed: Int64
+    var diskFree: Int64
     /// Linux: memory left before OOM, and the swap there is (growth above is that memory's loss).
-    public var memoryLeft: Int64? = nil
-    public var swapTotal: Int64? = nil
+    var memoryLeft: Int64? = nil
+    var swapTotal: Int64? = nil
     /// Linux: seconds of real stall (PSI some ≥ 10) without a break.
-    public var stalledFor: Double? = nil
+    var stalledFor: Double? = nil
 
     public var description: String {
         let gb = { (b: Int64) in String(format: "%.2f", Double(b) / 1_073_741_824) }
@@ -330,7 +330,7 @@ public struct GuardUnit: Sendable, Equatable {
     /// Footprint growth plus bytes written, over the window.
     public var growth: Int64
     /// The process that grew most: what the line names.
-    public var grower: GuardProcess
+    var grower: GuardProcess
     /// The process the line names the work by (the first that isn't a shell or wrapper on the way
     /// from the top to the grower).
     public var named: GuardProcess
@@ -440,7 +440,7 @@ public enum GuardAttribution {
     }
 
     /// The culprit: the unit that grew most, when it grew by enough of the system's growth.
-    public static func culprit(_ units: [GuardUnit], systemGrowth: Int64, thresholds: GuardThresholds) -> GuardUnit? {
+    static func culprit(_ units: [GuardUnit], systemGrowth: Int64, thresholds: GuardThresholds) -> GuardUnit? {
         guard let top = units.first, top.growth > 0 else { return nil }
         let share = Int64(Double(max(systemGrowth, 0)) * thresholds.culpritShare)
         return top.growth >= min(max(share, 1), thresholds.culpritBytes) ? top : nil
@@ -659,7 +659,7 @@ public enum GuardLines {
     public static let mac = "the Mac"
     public static let box = "the box"
     /// How a stop's line starts (after "⚠ "): a box chat's line, read on the Mac, marks its tab.
-    public static let stoppedLead = "Kore stopped `"
+    static let stoppedLead = "Kore stopped `"
     public static func isStop(_ notice: String) -> Bool { notice.hasPrefix("⚠ " + stoppedLead) }
 }
 

@@ -21,11 +21,11 @@ package final class MacPeerLink {
     /// What the other Mac can ask of this one.
     package static let caps = [LinkLogins.cap, usageCap]
     /// It serves its usage ledger (`usage.since`).
-    nonisolated package static let usageCap = "usage"
+    nonisolated static let usageCap = "usage"
     /// The ledger it serves (tests give their own).
     package static var ledger: @MainActor () -> MacUsageLedger = { MacUsageLedger.shared }
     /// The commands it answers.
-    package static let loginKinds = Set(ControlKind.allCases.filter { if case .login = $0.route { true } else { false } })
+    static let loginKinds = Set(ControlKind.allCases.filter { if case .login = $0.route { true } else { false } })
     /// The answer to anything else.
     package static let refusal = "Between Macs, only a login moves."
 

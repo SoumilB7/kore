@@ -36,15 +36,15 @@ package struct ClaudeCommands {
     /// Kore asked the turn to stop: a foreground command killed meanwhile was interrupted.
     package var interrupting = false
 
-    package static let commandTools: Set<String> = ["Bash", "Monitor", "CronCreate", "CronDelete", "TaskStop", "KillShell", "KillBash"]
+    static let commandTools: Set<String> = ["Bash", "Monitor", "CronCreate", "CronDelete", "TaskStop", "KillShell", "KillBash"]
     /// Recurring jobs fire one last time after this, then the CLI deletes them.
-    package static let jobLifetime: TimeInterval = 7 * 24 * 3600
+    static let jobLifetime: TimeInterval = 7 * 24 * 3600
 
     package func knows(_ id: String) -> Bool { tracked[id] != nil }
 
     package func isLive(_ id: String) -> Bool { tracked[id]?.state.isLive == true }
     /// Something it ran still runs (a shell, a monitor, an armed job): it ends with the process.
-    package var anyLive: Bool { tracked.values.contains { $0.state.isLive } }
+    var anyLive: Bool { tracked.values.contains { $0.state.isLive } }
 
     /// The Bash call a live foreground command came from (what `background_tasks` takes).
     package func toolId(of id: String) -> String? { tracked[id]?.toolId }
@@ -139,7 +139,7 @@ package struct ClaudeCommands {
             toolId: tool, folder: folder, at: call?.at ?? at, file: file, into: &out)
     }
 
-    package mutating func taskUpdated(_ json: JSONValue, at: Date, into out: inout [ChatEvent]) {
+    mutating func taskUpdated(_ json: JSONValue, at: Date, into out: inout [ChatEvent]) {
         guard let task = json["task_id"]?.string, tracked[task] != nil, let patch = json["patch"] else { return }
         if patch["is_backgrounded"]?.bool == true { background(task, at: at, into: &out) }
         let ended = patch["end_time"]?.double.map { Date(timeIntervalSince1970: $0 / 1000) } ?? at
@@ -175,7 +175,7 @@ package struct ClaudeCommands {
 
     /// `background_tasks_changed`: every live background task. One of ours missing from it ended
     /// unheard (its notification may still come, saying more).
-    package mutating func liveTasks(_ tasks: [String], at: Date, into out: inout [ChatEvent]) {
+    mutating func liveTasks(_ tasks: [String], at: Date, into out: inout [ChatEvent]) {
         let live = Set(tasks)
         for (id, command) in tracked.sorted(by: { $0.key < $1.key })
         where command.state.isLive && command.kind != .scheduled && !command.foreground && !live.contains(id) {
@@ -204,9 +204,9 @@ package struct ClaudeCommands {
 
     // MARK: - Kore's actions and lifecycle
 
-    package mutating func stopRequested(_ id: String) { stopAsked.insert(id) }
+    mutating func stopRequested(_ id: String) { stopAsked.insert(id) }
 
-    package mutating func stopRefused(_ id: String) { stopAsked.remove(id) }
+    mutating func stopRefused(_ id: String) { stopAsked.remove(id) }
 
     /// A stop the CLI answered "not running": it had ended unheard, done.
     package mutating func gone(_ id: String, at: Date, into out: inout [ChatEvent]) {
@@ -215,7 +215,7 @@ package struct ClaudeCommands {
     }
 
     /// A stopped turn: the foreground commands it ran end with it (background ones go on).
-    package mutating func turnInterrupted(at: Date, into out: inout [ChatEvent]) {
+    mutating func turnInterrupted(at: Date, into out: inout [ChatEvent]) {
         interrupting = false
         for (id, command) in tracked.sorted(by: { $0.key < $1.key }) where command.state.isLive && command.foreground {
             end(id, .interrupted, at: at, into: &out)
@@ -223,7 +223,7 @@ package struct ClaudeCommands {
     }
 
     /// The CLI ended (or a replay did): what it ran ended with it, armed jobs too.
-    package mutating func endAll(at: Date, preserving observed: Set<String> = [], state: ActiveCommand.State = .ended, into out: inout [ChatEvent]) {
+    mutating func endAll(at: Date, preserving observed: Set<String> = [], state: ActiveCommand.State = .ended, into out: inout [ChatEvent]) {
         for (id, command) in tracked.sorted(by: { $0.key < $1.key })
         where command.state.isLive && command.owner.sub.map(observed.contains) != true {
             end(id, state, at: at, into: &out)
@@ -231,7 +231,7 @@ package struct ClaudeCommands {
     }
 
     /// What `agents` ran, ended: work read from their last lines after their CLI ended.
-    package mutating func endAll(of agents: Set<String>, at: Date, into out: inout [ChatEvent]) {
+    mutating func endAll(of agents: Set<String>, at: Date, into out: inout [ChatEvent]) {
         for (id, command) in tracked.sorted(by: { $0.key < $1.key })
         where command.state.isLive && command.owner.sub.map(agents.contains) == true {
             end(id, .ended, at: at, into: &out)
@@ -298,7 +298,7 @@ package struct ClaudeCommands {
     }
 
     /// The file a Bash result says its output goes to ("Output is being written to: <path>").
-    package static func outputPath(in text: String) -> String? {
+    static func outputPath(in text: String) -> String? {
         guard let range = text.range(of: "Output is being written to: ") else { return nil }
         let rest = text[range.upperBound...]
         guard let end = rest.range(of: ".output") else { return nil }

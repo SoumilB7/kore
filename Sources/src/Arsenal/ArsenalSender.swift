@@ -50,10 +50,10 @@ package struct MessageSender: Codable, Equatable, Sendable {
     }
 
     /// The most of a report's last line the CLI reads, \u{2026} included.
-    package static let lastMax = 80
+    static let lastMax = 80
 
     /// The most of a report's last line kept for its chip.
-    package static let lastKept = 400
+    static let lastKept = 400
 
     /// One report as the parent's agent reads it: the other chat, how its work ended, its last
     /// line when there is one, and how to read the rest.
@@ -63,7 +63,7 @@ package struct MessageSender: Codable, Equatable, Sendable {
     }
 
     /// A single report as a line of its own (Kore's words).
-    package static func reportLine(title: String, short: String, outcome: Outcome, last: String?) -> String {
+    static func reportLine(title: String, short: String, outcome: Outcome, last: String?) -> String {
         "From Kore: " + reportItem(title: title, short: short, outcome: outcome, last: last)
     }
 
@@ -74,7 +74,7 @@ package struct MessageSender: Codable, Equatable, Sendable {
     }
 
     /// The one message that wakes an idle chat for its pending reports.
-    package static func wakeText(_ reports: [MessageSender]) -> String {
+    static func wakeText(_ reports: [MessageSender]) -> String {
         ([KoreReportWords.wakeHead] + reports.compactMap(\.item)).joined(separator: "\n")
     }
 

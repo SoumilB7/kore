@@ -363,7 +363,7 @@ public final class KoreLog: @unchecked Sendable {
 
 /// One line per `every` seconds for a noisy event: the first goes at once, those after it within
 /// `every` are counted, and the next one past it goes with the count (`n`, itself included).
-public struct LogThrottle: Sendable {
+struct LogThrottle: Sendable {
     private var last: [String: (at: Date, held: Int)] = [:]
 
     public init() {}

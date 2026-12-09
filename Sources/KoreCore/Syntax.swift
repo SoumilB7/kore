@@ -672,7 +672,7 @@ extension UInt16 {
     public static let semicolon: UInt16 = 0x3B
     public static let less: UInt16 = 0x3C
     public static let equals: UInt16 = 0x3D
-    public static let greater: UInt16 = 0x3E
+    static let greater: UInt16 = 0x3E
     public static let question: UInt16 = 0x3F
     public static let at: UInt16 = 0x40
     public static let bracketOpen: UInt16 = 0x5B

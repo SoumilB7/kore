@@ -6,7 +6,7 @@ import KoreCore
 /// "Continue" once; still limited, it moves to the next reset and sends nothing. The ×, the owner
 /// sending, and Stay awake turned off cancel it.
 @MainActor
-package final class LimitContinuation {
+final class LimitContinuation {
     package struct Pending: Equatable {
         package let turn: String
         package var at: Date
@@ -25,7 +25,7 @@ package final class LimitContinuation {
     /// as long each time it still says none, up to `recheckCap`: each look reads the plan's limits,
     /// a CLI started for it when the chat's own isn't running.
     package static let recheck: TimeInterval = 30 * 60
-    package static let recheckCap: TimeInterval = 4 * 60 * 60
+    static let recheckCap: TimeInterval = 4 * 60 * 60
     /// Limits that can't be read (the network not back after a wake) are tried again after this,
     /// up to `retries` times; then it continues anyway, and a new limit failure starts it over.
     package static let retry: TimeInterval = 60

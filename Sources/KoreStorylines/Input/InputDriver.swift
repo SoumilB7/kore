@@ -50,7 +50,7 @@ package final class InputDriver {
     }
 
     /// A right-click through the app's own dispatch, its event monitors first, whatever view is under it.
-    package func pointerRightClick(_ element: StoryElement) async throws {
+    func pointerRightClick(_ element: StoryElement) async throws {
         let (window, point) = try await aim(element)
         for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
             if let event = mouseEvent(type, at: point, in: window) { NSApp.sendEvent(event) }
@@ -65,12 +65,12 @@ package final class InputDriver {
     }
 
     /// A right-click at a window point (an empty stretch no element names).
-    package func rightClick(at point: CGPoint, in window: NSWindow) async {
+    func rightClick(at point: CGPoint, in window: NSWindow) async {
         click(.rightMouseDown, .rightMouseUp, at: point, in: window)
         await pass()
     }
 
-    package func rightClick(_ element: StoryElement) async throws {
+    func rightClick(_ element: StoryElement) async throws {
         let (window, point) = try await aim(element)
         click(.rightMouseDown, .rightMouseUp, at: point, in: window)
         await pass()
@@ -129,7 +129,7 @@ package final class InputDriver {
     /// such as a test runner on a plain run loop, would have its main loop end and the process
     /// exit mid-run, so there the event is posted inside a short nested run that takes the stop.
     /// The last click's point, the view under it, and whether it skipped the app's dispatch.
-    @MainActor package static var lastRoute = ""
+    @MainActor static var lastRoute = ""
 
     private static func enqueue(_ event: NSEvent) {
         if NSApp.isRunning {
@@ -201,13 +201,13 @@ package final class InputDriver {
     /// hit-testing, none handed to a view directly. The window is made key and main first, but
     /// the app isn't activated (the owner keeps focus), and an inactive app's window doesn't
     /// become key: the press is then a first click, the stricter case (checked 2026-10-29).
-    package func pointerClick(_ element: StoryElement, count: Int = 1, offset: CGVector = .zero) async throws {
+    func pointerClick(_ element: StoryElement, count: Int = 1, offset: CGVector = .zero) async throws {
         let (window, point) = try await pointerAim(element, offset)
         await click(at: point, in: window, count: count, apart: true)
     }
 
     /// The same press, moved by `delta` (window space: y up) in steps and released.
-    package func pointerDrag(_ element: StoryElement, by delta: CGVector, offset: CGVector = .zero, steps: Int = 12) async throws {
+    func pointerDrag(_ element: StoryElement, by delta: CGVector, offset: CGVector = .zero, steps: Int = 12) async throws {
         let (window, start) = try await pointerAim(element, offset)
         await drag(from: start, to: CGPoint(x: start.x + delta.dx, y: start.y + delta.dy), in: window, steps: steps)
     }
@@ -234,7 +234,7 @@ package final class InputDriver {
     }
 
     /// The pointer moved with no button down.
-    package func movedFree(to point: CGPoint, in window: NSWindow) async {
+    func movedFree(to point: CGPoint, in window: NSWindow) async {
         mouse(.mouseMoved, at: point, in: window)
         await pass()
     }
@@ -318,7 +318,7 @@ package final class InputDriver {
     /// A sideways (and/or vertical) scroll over what shows of the element: a few continuous
     /// wheel events, in-process, as a mouse's or trackpad's deltas arrive. `dx` > 0 moves the view
     /// right (the content left).
-    package func scrollSideways(_ element: StoryElement, dx: CGFloat, dy: CGFloat = 0) async throws {
+    func scrollSideways(_ element: StoryElement, dx: CGFloat, dy: CGFloat = 0) async throws {
         // A scroll view's document is wider or taller than the window: aim at what shows of it.
         guard let window = element.window, let content = window.contentView, let frame = element.frame else {
             throw StoryFailure.modelMissing("\(element.id)'s window")
@@ -480,7 +480,7 @@ package final class InputDriver {
     }
 
     /// A click with the real pointer: for what only a real click shows.
-    package func realClick(_ element: StoryElement, count: Int = 1) async throws {
+    func realClick(_ element: StoryElement, count: Int = 1) async throws {
         guard let real else { throw StoryFailure.needsRealInput("a real click on \(element.id)") }
         let (window, point) = try await aim(element)
         try await real.click(at: point, in: window, count: count)
@@ -488,7 +488,7 @@ package final class InputDriver {
 
     /// A real key press, through the window server: a menu command's shortcut as the user
     /// presses it (focused-value commands answer only real focus). Needs `--real-keys`.
-    package func realKey(_ chord: KeyChord) async throws {
+    func realKey(_ chord: KeyChord) async throws {
         guard let real else { throw StoryFailure.needsRealInput("the real key \(chord)") }
         try await real.key(chord, in: try keyWindow())
     }

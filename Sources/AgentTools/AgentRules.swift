@@ -233,7 +233,7 @@ package enum AgentRules {
     }
 
     /// The hook's check: a Bash call in a folder with a record, matched by an agent's rule there.
-    package static func hookReason(_ command: String, folder: String, cwd: String?, environment: [String: String]) -> String? {
+    static func hookReason(_ command: String, folder: String, cwd: String?, environment: [String: String]) -> String? {
         guard let rule = match(command, in: claude(folder: folder)) else { return nil }
         return recheck(command, rule: rule, cwd: cwd ?? folder, environment: environment)
     }

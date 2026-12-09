@@ -83,7 +83,7 @@ final class OptionsMenu {
     @ObservationIgnored private var anchor = CGPoint.zero
     /// Where the last menu opened, and in which window: a choice that opens a popup of its own
     /// (a folder's Info) opens it there.
-    package var lastPlace: (point: CGPoint, window: NSWindow)? { lastWindow.map { (anchor, $0) } }
+    var lastPlace: (point: CGPoint, window: NSWindow)? { lastWindow.map { (anchor, $0) } }
     @ObservationIgnored private weak var lastWindow: NSWindow?
     /// Told once when this menu closes, however it does (a count it shows stops).
     @ObservationIgnored private var closed: (() -> Void)?

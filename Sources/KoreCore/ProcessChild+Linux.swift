@@ -73,7 +73,7 @@ package struct ProcessChild: Sendable, Equatable {
         }
     }
 
-    package func stoppedTree() -> [ProcessChild] {
+    func stoppedTree() -> [ProcessChild] {
         guard alive, Self.info(pid)?.ppid == getpid() else { return [] }
         signal(SIGSTOP)
         return descendants(stopping: true) + [self]

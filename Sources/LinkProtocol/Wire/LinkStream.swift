@@ -218,7 +218,7 @@ package enum StreamWire {
     /// A frame of events stays under this (the client reads up to `LinkFrame.outboundMax`).
     package static let frameBudget = 512 * 1024
     /// An item larger than this has its long text cut (`trimmed`).
-    package static let itemMax = 640 * 1024
+    static let itemMax = 640 * 1024
 
     package static func encode<T: Encodable>(_ value: T) -> Data {
         let encoder = JSONEncoder()

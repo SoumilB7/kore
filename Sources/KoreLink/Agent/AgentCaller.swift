@@ -9,7 +9,7 @@ import LinkProtocol
 /// chat the tree does. The kernel's token names the process that last used the socket, with its
 /// pid and pid version (so a pid used again, or an `exec`, doesn't match), and is read as it is at
 /// each ask: not the connecting process's, if it has handed the socket on.
-package enum AgentCaller {
+enum AgentCaller {
     /// What a connection's peer is, before its hello says anything.
     package struct Peer: Sendable, Equatable {
         package let pid: pid_t

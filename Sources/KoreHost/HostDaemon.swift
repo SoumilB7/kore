@@ -16,17 +16,17 @@ package final class HostDaemon {
     package let services = HostServices()
     /// Reads deflated frames and sends them to a client that says it does (`LinkZip`); a test
     /// makes this box one from before.
-    package var offersDeflate = true
+    var offersDeflate = true
     /// Keeps a Mac's new KoreNet link standing by beside its live one until it takes over
     /// (`LinkStandby`); a test makes this box one from before.
-    package var offersStandby = true
+    var offersStandby = true
     package private(set) var config: HostConfig
     /// The name this box says on KoreNet (`net.node`): its host name's first label. Tests that run
     /// several boxes in one process name each.
     package var deviceName = String(ProcessInfo.processInfo.hostName.split(separator: ".").first ?? "box")
     /// The owner's name for this box (S5, `BoxName`): what its welcome and its own lines say once
     /// an owner Mac sent one; nil until then (the host name, as before).
-    package var ownerName: String?
+    var ownerName: String?
     package private(set) var chats: [HostChat] = []
     /// Chats whose tabs were closed, oldest first: hidden from every client's state, kept to reopen.
     package private(set) var closedChats: [HostChat] = []
@@ -67,8 +67,8 @@ package final class HostDaemon {
     /// gets a snapshot, not a catch-up.
     var linkedControl: [String: GrantControl] = [:]
     /// A chat's CLI stops after this long with nothing to do; the next send resumes it.
-    package var idleAfter: TimeInterval = 600
-    package var maxRunning = 3
+    var idleAfter: TimeInterval = 600
+    var maxRunning = 3
     private var idleStops: [String: DispatchWorkItem] = [:]
     private var signIns: [String: SignInHandle] = [:]
     /// Whether `gh` is signed in, as last read: on a connect and after `auth.gh`.
@@ -113,9 +113,9 @@ package final class HostDaemon {
     /// When a chat's past page last came back with nothing: not asked again for `pastRetry` (a
     /// Codex read starts an app-server).
     var pastFailed: [String: Date] = [:]
-    package var pastRetry: TimeInterval = 600
+    var pastRetry: TimeInterval = 600
     /// `kore-host mcp`'s binary: this one (a test runs the built one).
-    package var mcpCommand = URL(fileURLWithPath: HostService.executable())
+    var mcpCommand = URL(fileURLWithPath: HostService.executable())
     package static let version = HostVersion.string
     /// `chats.state` as last written (`HostUpdates`), and the update a Mac asked for while it runs.
     var chatsNoted: [Int]?
@@ -125,11 +125,11 @@ package final class HostDaemon {
     /// `dropRevokedBuild` started its update (once per daemon: the release restarts it).
     var droppingBuild = false
     /// The release file this box runs (tests name another).
-    package var updateAsset = HostUpdate(target: URL(fileURLWithPath: "/")).asset
+    var updateAsset = HostUpdate(target: URL(fileURLWithPath: "/")).asset
     /// Where a Mac's files land before `kore-host update --file` reads them.
-    package var updateInbox = FileManager.default.temporaryDirectory.appendingPathComponent("kore-host-update-in", isDirectory: true)
+    var updateInbox = FileManager.default.temporaryDirectory.appendingPathComponent("kore-host-update-in", isDirectory: true)
     /// Starts `kore-host update --by <Mac>` apart from this process (tests run a stand-in).
-    package var updateSpawn: (_ arguments: [String], _ out: URL) -> pid_t? = { HostDaemon.spawnDetached(HostService.executable(), $0, out: $1) }
+    var updateSpawn: (_ arguments: [String], _ out: URL) -> pid_t? = { HostDaemon.spawnDetached(HostService.executable(), $0, out: $1) }
     /// A Mac's setup job (`host.job`) that installs, while it runs: one at a time.
     var installing = false
     /// Runs a job's program apart from this process (tests run a stand-in).
@@ -169,7 +169,7 @@ package final class HostDaemon {
     /// This box's tailnet as `BoxTailnet` chooses it, off the main thread, while the box is on
     /// KoreNet: installed Tailscale, or Kore's own `kore-tailnet` (started then, stopped with
     /// KoreNet off or the daemon). Tests set their own, or none.
-    package lazy var boxTailnet: BoxTailnet? = KoreLog.isTestProcess ? nil : BoxTailnet.standard(paths)
+    lazy var boxTailnet: BoxTailnet? = KoreLog.isTestProcess ? nil : BoxTailnet.standard(paths)
     /// Kore's own tailnet while it runs: whether it still does, and how it stops.
     var koreTailnet: (alive: @Sendable () -> Bool, stop: @Sendable () -> Void)?
     /// A choice under way, and each choice's number (an older one's result is dropped).
@@ -237,7 +237,7 @@ package final class HostDaemon {
     nonisolated static func codexReading() async throws -> PlanReading { try await PlanUsage.codex() }
 
     /// The CLIs as the link carries them: their models and their logins' usage.
-    package var linkClis: [CLIState] { planUsage.carried(clis) }
+    var linkClis: [CLIState] { planUsage.carried(clis) }
 
     /// 1.14: logins moved in and out by the owner's Mac.
     package lazy var loginMoves: HostLoginMoves = {
@@ -526,7 +526,7 @@ package final class HostDaemon {
 
     /// A folder's last work as the Mac shows it: its chat's title now (open or kept closed); none
     /// when that chat is gone.
-    package func lastWorkSeen(_ folder: String) -> LastWorkSeen? {
+    func lastWorkSeen(_ folder: String) -> LastWorkSeen? {
         guard let entry = lastWork.entry(folder),
               let hc = chats.first(where: { $0.id == entry.chat }) ?? closedChats.first(where: { $0.id == entry.chat })
         else { return nil }
@@ -909,7 +909,7 @@ package final class HostDaemon {
     /// back to it (Kore's own stops).
     private var besideWatch: TailscaleBesideWatch?
     /// Its looks' spacing (tests: at once).
-    package var besideWait: @Sendable (Int) -> TimeInterval = TailscaleBesideWatch.wait
+    var besideWait: @Sendable (Int) -> TimeInterval = TailscaleBesideWatch.wait
 
     private func watchBeside(_ box: BoxTailnet, _ local: (any Tailnet)?) {
         besideWatch?.stop()
@@ -923,7 +923,7 @@ package final class HostDaemon {
     /// Installed Tailscale went down (stopped, signed out) under KoreNet: Kore's own takes over
     /// beside it, when it's here (`HostNet` says, on the change).
     @discardableResult
-    package func installedTailscaleWentDown() -> Bool {
+    func installedTailscaleWentDown() -> Bool {
         guard let box = boxTailnet, box.helper() != nil, !box.forced, config.netOn, net?.tailnet != nil else { return false }
         // Kore's own takes over even when it was never signed in: only a running node has a
         // sign-in page for the row's "Sign in", and once signed in it carries the box. Tailscale
@@ -953,19 +953,19 @@ package final class HostDaemon {
     /// Kore's own tailnet ended by itself (its helper killed or crashed: its listen went from
     /// under the port): started again after each of these, journaled (0.3.10b R3: the box stayed off
     /// KoreNet until kore-host restarted). The steps start over once it has run 5 minutes.
-    package var ownRestartWaits: [TimeInterval] = [1, 2, 5, 10, 30, 60]
+    var ownRestartWaits: [TimeInterval] = [1, 2, 5, 10, 30, 60]
     private var ownRestarts = 0
     private var ownRestartedAt: Date?
     private var ownRestart: DispatchWorkItem?
 
     /// Kore's own helper ended by itself: journaled with how, and started again as when its listen
     /// breaks (whichever is heard first; the other finds nothing left to do).
-    package func ownHelperExited(_ how: String) {
+    func ownHelperExited(_ how: String) {
         HostJournal.note("korenet own helper exited", ["how": how])
         ownTailnetEnded()
     }
 
-    package func ownTailnetEnded(lookedAgain: Bool = false) {
+    func ownTailnetEnded(lookedAgain: Bool = false) {
         guard config.netOn, let net, net.tailnet != nil, net.userspace, let kore = koreTailnet else { return }
         // Its listen went with the helper still running (a sign-out there may close it): its own
         // news says what comes next. A helper just killed can read as running for a moment, until
@@ -1793,7 +1793,7 @@ package final class HostDaemon {
 
     /// The chat runs on `login` from now on: its work stops (as a switch on the Mac stops a
     /// login's chats), then its CLI starts again resuming its session, as that account.
-    package func switchAccount(_ hc: HostChat, to login: String) {
+    func switchAccount(_ hc: HostChat, to login: String) {
         let account: String? = login == LinkAccount.main ? nil : login
         guard hc.record.account != account else { return }
         hc.setAccount(account)
@@ -1828,7 +1828,7 @@ package final class HostDaemon {
 
     /// A CLI's account status, or why it couldn't be read (one plain line; nil when the error
     /// has none); `lapsed`: the read said the login lapsed (`LoginLapse`), so it's signed out.
-    package static func readAccount(
+    static func readAccount(
         _ status: () async throws -> KoreCore.JSONValue
     ) async -> (reply: KoreCore.JSONValue?, why: String?, lapsed: Bool) {
         do { return (try await status(), nil, false) } catch { return (nil, AccountReason.of(error), LoginLapse.of(error)) }

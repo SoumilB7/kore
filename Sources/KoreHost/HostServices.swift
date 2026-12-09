@@ -9,15 +9,15 @@ import src
 package final class HostServices: ChatServices {
     package var onEvent: ((Chat, ChatEvent) -> Void)?
     /// A chat's transcript was built again in a new store: the box follows that one.
-    package var onTranscript: ((Chat) -> Void)?
+    var onTranscript: ((Chat) -> Void)?
     /// A CLI's model list came: its session's start, or a turn's end read it again (`ModelCatalog`).
-    package var onModels: ((String, [ModelOption]) -> Void)?
+    var onModels: ((String, [ModelOption]) -> Void)?
     /// Makes the backend; tests set a stand-in.
     package var backend: (ProviderDescriptor, BackendOptions) -> any ChatBackend = { $0.makeBackend($1) }
     /// What a Claude chat's CLI starts with for its account (`HostAccounts.environment`).
-    package var accountEnvironment: ((String?) throws -> [String: String])?
+    var accountEnvironment: ((String?) throws -> [String: String])?
     /// What a Codex chat's CLI starts with: refused while the box's Codex login moves (1.14).
-    package var codexEnvironment: (() throws -> [String: String])?
+    var codexEnvironment: (() throws -> [String: String])?
 
     /// The box's paragraph for every chat (`HostDaemon` writes it): where it runs, and when
     /// Kore's tools are there.
@@ -48,7 +48,7 @@ package final class HostServices: ChatServices {
     }
 
     /// Told with the `kore_app` server, after the box's paragraph.
-    package static let toolInstructions = """
+    static let toolInstructions = """
         Kore gives you `kore_app` tools (and a `kore` command on PATH) to act on Kore: on this machine's chats, and on the user's \
         Mac's while Kore there is connected. kore_new_chat opens a new tab with a claude \
         or codex chat (on this machine, or with place mac on the Mac), kore_send sends a message to another chat, \
@@ -71,7 +71,7 @@ package final class HostServices: ChatServices {
         return backend(provider, options)
     }
     /// A turn's plan windows (`HostPlanUsage`): what the box pushes as its logins' usage.
-    package var onPlanWindows: ((String, PlanSnapshot?) -> Void)?
+    var onPlanWindows: ((String, PlanSnapshot?) -> Void)?
     package func planWindows(_ cli: String, _ snapshot: PlanSnapshot?) { onPlanWindows?(cli, snapshot) }
     package func makeTranscript() -> any ChatTranscript { HostTranscript() }
     package func makeViewState() -> AnyObject { HostViewState.shared }
@@ -81,19 +81,19 @@ package final class HostServices: ChatServices {
     package func modelsListed(_ cli: String, _ models: [ModelOption]) { onModels?(cli, models) }
     package func arsenalFollowMode(_ chat: Chat) {}
     /// Set by the daemon: marks its chats that read the rule `chat` kept.
-    package var onAlwaysKept: ((Chat) -> Void)?
+    var onAlwaysKept: ((Chat) -> Void)?
     package func alwaysKept(_ chat: Chat) { onAlwaysKept?(chat) }
     /// The box's own tier note (`HostDaemon.tierNote`).
-    package var onTierNote: ((Chat) -> String?)?
+    var onTierNote: ((Chat) -> String?)?
     package func tierNote(_ chat: Chat) -> String? { onTierNote?(chat) }
     /// Kore-host's state folder: Codex's agent rules and the folders with Claude's (`AgentRules`).
     package var agentRulesHome: URL?
-    package var onAgentRulesChanged: ((Chat) -> Void)?
+    var onAgentRulesChanged: ((Chat) -> Void)?
     package func agentRulesChanged(_ chat: Chat) { onAgentRulesChanged?(chat) }
     package func tap(_ chat: Chat, _ event: ChatEvent) { onEvent?(chat, event) }
     package func transcriptReplaced(_ chat: Chat) { onTranscript?(chat) }
     /// A rollback cut a chat's history, asked by any client: the box starts its log again.
-    package var onRollback: ((Chat, [ChatEvent], Bool) -> Void)?
+    var onRollback: ((Chat, [ChatEvent], Bool) -> Void)?
     package func rolledBack(_ chat: Chat, to events: [ChatEvent], more: Bool) { onRollback?(chat, events, more) }
     package func log(_ name: String, _ fields: KeyValuePairs<String, String?>) {}
     package var timeReplay: Bool { false }

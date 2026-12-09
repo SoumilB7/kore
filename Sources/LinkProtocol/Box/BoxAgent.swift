@@ -86,7 +86,7 @@ package enum BoxAgent: String, CaseIterable, Sendable, Codable {
         """#
 
     /// codex's standalone build for a platform.
-    package static func codexTarget(_ platform: String?) -> String? {
+    static func codexTarget(_ platform: String?) -> String? {
         switch platform {
         case "linux-x86_64": "x86_64-unknown-linux-musl"
         case "linux-aarch64": "aarch64-unknown-linux-musl"

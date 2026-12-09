@@ -27,7 +27,7 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// Its tab was closed on a client: it's no longer one of the box's chats, and when (seconds
     /// since 1970).
     package var closed: Bool?
-    package var closedAt: Double?
+    var closedAt: Double?
     /// 1.9: the composer's draft a client keeps here, its auto-compact point as the chat's own
     /// (0 for off; nil: none of its own), and a closed chat archived from a client's history.
     package var draft: String?
@@ -71,13 +71,13 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// How high its mode may go without its owner (`ModeCeilings`), kept with the chat.
     package var modeCeiling: Int?
     /// Renamed while its CLI slept: the title goes to the CLI's session at its next start.
-    package var renamePending: Bool?
+    var renamePending: Bool?
     /// Kore's rename its CLI hasn't taken yet: sent as it starts, and the chat's title until the
     /// CLI has it (its start-time title, the session's old one, doesn't undo it). Nil in a record
     /// from before: `title` is sent.
-    package var pendingTitle: String?
+    var pendingTitle: String?
     /// A CLI was started for it and hasn't been seen to end.
-    package var cliStarted: Bool?
+    var cliStarted: Bool?
     /// When a client last changed its settings here, ms since 1970: a send back's newer wins.
     package var settingsAt: Int64?
     /// 0.3.13: the freest mode it may carry on in without its owner, exactly: a chat a box chat's
@@ -91,39 +91,39 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// fork, Device's end, Stop all) or a lowering, so a client that names no version can't
     /// raise it back.
     package var arsenalRev: Int?
-    package var arsenalByBox: Bool?
+    var arsenalByBox: Bool?
     /// 0.3.13: the box chats whose agents made it, nearest first (`HostChat.arsenalOrigins`),
     /// and an archive its agent asked for as its turn ends (`HostArsenal.archiveAtEnd`): kept
     /// across a restart.
     package var origins: [String]?
-    package var archiveAtEnd: Bool?
+    var archiveAtEnd: Bool?
     /// 0.3.13: when it was opened again from History (seconds since 1970): its place among the
     /// open chats after a restart (T14).
-    package var openedAt: Double?
+    var openedAt: Double?
 }
 
 /// 0.3.14 (M1): a chat's tier as the box holds it, in `authority.json` beside its meta, which an
 /// older kore-host never reads or rewrites. `meta.json` keeps a copy of the tier for an older
 /// box; one that differs on load was changed by an older box meanwhile, and is taken as the box's
 /// own (`HostChat.reconcile`). `versioned`: a client has written it naming a version (M2).
-package struct ChatAuthority: Codable, Equatable, Sendable {
+struct ChatAuthority: Codable, Equatable, Sendable {
     package var arsenal: String?
     package var arsenalUntil: Int64?
     package var rev: Int
-    package var byBox: Bool?
+    var byBox: Bool?
     package var versioned: Bool?
     /// How many times the owner took the chat over (S1's rest): an opener said before the last
     /// take-over isn't taken.
     package var openerGen: Int?
     /// Device's own clock (F25): how much of it this box has counted.
-    package var deviceClock: DeviceClock?
+    var deviceClock: DeviceClock?
 }
 
 /// Device on a box by a clock no one sets (S2, F25; INV-12): what it was given, and how much of
 /// it the box's monotonic clock has counted, kept across restarts (a reboot's downtime isn't
 /// counted; the wall clock still bounds it). Device ends at the earlier of the two, so a wall
 /// clock set back doesn't lengthen it.
-package struct DeviceClock: Codable, Equatable, Sendable {
+struct DeviceClock: Codable, Equatable, Sendable {
     /// The boot the mark was taken in (`/proc/sys/kernel/random/boot_id`).
     package var boot: String
     /// The monotonic clock at the last mark, ms.
@@ -191,7 +191,7 @@ package final class HostChat {
     private var wakeBase: Int?
     /// The chat, while it lives (from a send, or a command that needs it, until idle).
     package private(set) var chat: Chat?
-    package private(set) var lastUsed = Date()
+    private(set) var lastUsed = Date()
     /// The log's file handle, open while the host runs.
     private var log: FileHandle?
 
@@ -310,23 +310,23 @@ package final class HostChat {
     package private(set) var versioned: Bool?
     /// A lower that isn't saved yet (M3): since when. Every raise of the chat is refused until it
     /// is; it's tried again, and journaled, and its line shows where the tier does.
-    package private(set) var lowerHeld: Date?
+    private(set) var lowerHeld: Date?
     /// The take-over generation (`ChatAuthority.openerGen`), kept in `authority.json`.
     package private(set) var openerGen: Int?
     /// Device's own clock (`DeviceClock`), while it's Device.
-    package private(set) var deviceClock: DeviceClock?
+    private(set) var deviceClock: DeviceClock?
     /// The box's monotonic clock and its boot: tests move their own.
     package static var mono: @MainActor () -> (boot: String, ms: Int64) = { HostClock.mono() }
     /// The tier its agent was last told (a note with a message, F25): nil before any.
     var arsenalTold: String??
     /// A held lower came or was saved: its line shows, or goes, on every client.
-    package var heldChanged: ((HostChat) -> Void)?
+    var heldChanged: ((HostChat) -> Void)?
     /// Its tier was set (or its Device ended): its agent's Always rules kept at a higher one lapse.
-    package var tierChanged: ((HostChat) -> Void)?
+    var tierChanged: ((HostChat) -> Void)?
     /// Kore-host's state folder, where Codex's agent rules are (`AgentRules`).
     package var agentRulesHome: URL?
     /// An agent's rule it follows was taken back: its clients hear, its hook follows.
-    package var rulesChanged: ((HostChat) -> Void)?
+    var rulesChanged: ((HostChat) -> Void)?
 
     /// The Always rules agents kept that it follows: its folder's (Claude's), or its own (Codex's).
     package var agentRules: [AgentRules.Rule] {
@@ -378,7 +378,7 @@ package final class HostChat {
     }
 
     /// A held lower, saved again: kept, or tried again later.
-    package func retryHeld() {
+    func retryHeld() {
         guard lowerHeld != nil else { return }
         if saveTier() { return }
         retryHeldSoon()
@@ -435,7 +435,7 @@ package final class HostChat {
         HostJournal.note("arsenal device ended", ["chat": id])
     }
     /// What gave way when it was made with carried settings (a login not here, a tier capped).
-    package var carriedNote: String?
+    var carriedNote: String?
     /// The box chats whose agents made it, nearest first, while kore-host runs: none of them
     /// allows its commands (`Chat.arsenalOrigins`).
     package var arsenalOrigins: [String] = [] {

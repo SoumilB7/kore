@@ -37,7 +37,7 @@ extension Workspace {
     /// The tab of the chat a message's tag or a report's chip names, to the front, in its own
     /// window: found by its key, else (a report Kore kept no record of) by its short id or name.
     @discardableResult
-    package static func showSender(_ sender: MessageSender) -> Bool {
+    static func showSender(_ sender: MessageSender) -> Bool {
         // A service has no tab.
         guard !sender.isService else { return false }
         let windows = openWindows()

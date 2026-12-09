@@ -8,7 +8,7 @@ import KoreCore
 package enum BoxLanding {
     /// rsync's options for a copy that lands on this Mac: links that lead out of the tree, and
     /// special files, aren't made.
-    package static let rsyncSafety = ["--safe-links", "--no-specials", "--no-devices"]
+    static let rsyncSafety = ["--safe-links", "--no-specials", "--no-devices"]
 
     /// Walks what landed at `path` (a file or a folder) with `lstat`, following nothing: a link
     /// that leads out of `path` and anything not a file, folder or link is removed; every file
@@ -60,7 +60,7 @@ package enum BoxLanding {
 
     /// A sync round's pull of `paths` (relative to `root`, as its `--files-from` list names
     /// them): the folders it will make, those above each path not there yet. Blocking file IO.
-    package static func missingFolders(_ paths: [String], under root: URL) -> Set<String> {
+    static func missingFolders(_ paths: [String], under root: URL) -> Set<String> {
         let tree = SyncTree(root: root)
         var missing: Set<String> = []
         for path in paths where tree.plain(path) {

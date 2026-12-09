@@ -6,7 +6,7 @@ import os
 
 /// A Codex chat: one `codex app-server` process (JSON-RPC), one thread.
 @MainActor
-package final class CodexBackend: ChatBackend {
+final class CodexBackend: ChatBackend {
     package let events: AsyncStream<ChatEvent>
     private let sink: AsyncStream<ChatEvent>.Continuation
     private var options: BackendOptions
@@ -67,7 +67,7 @@ package final class CodexBackend: ChatBackend {
     private var terminalPollRun = 0
     /// Seconds between lists while nothing changes. A terminal's end comes as its item's event
     /// anyway: a list only catches what no event said (a process's id, one that ended unheard).
-    package static let pollBackoff: [Int] = [10, 30, 60, 120]
+    static let pollBackoff: [Int] = [10, 30, 60, 120]
     /// A pane listing commands is open: they're read more often.
     private var watching = false
     /// Each model's fast service tier (`model/list`), for those that have one.
@@ -440,7 +440,7 @@ package final class CodexBackend: ChatBackend {
 
     /// Codex's own "/" commands, before its skills. Its TUI's /clear starts another thread, which
     /// the app-server has no request for: not listed.
-    package nonisolated static let builtinCommands = [
+    nonisolated static let builtinCommands = [
         SlashCommand(name: "plan", description: "Plan mode", hint: "", kind: .command),
         SlashCommand(name: "compact", description: "Summarize the thread to free up context", hint: "", kind: .command),
         SlashCommand(name: "goal", description: "Set a goal Codex keeps working toward until it is done", hint: "[objective|clear]", kind: .command),
@@ -477,14 +477,14 @@ package final class CodexBackend: ChatBackend {
     }
 
     /// The thread's goal as one line, or how to set one.
-    package nonisolated static func goalLine(_ goal: JSONValue?) -> String {
+    nonisolated static func goalLine(_ goal: JSONValue?) -> String {
         guard let objective = goal?["objective"]?.string else { return "No goal set. Usage: /goal <objective>, or /goal clear" }
         let status = goal?["status"]?.string.map { " (\($0))" } ?? ""
         return "Goal: \(objective)\(status)"
     }
 
     /// Codex's TUI's /init prompt (codex-cli 0.170.0), word for word.
-    package nonisolated static let initPrompt = """
+    nonisolated static let initPrompt = """
         Generate a file named AGENTS.md that serves as a contributor guide for this repository.
         Before writing, check whether AGENTS.md already exists in the current working directory. If it does, do not overwrite or modify it.
         Your goal is to produce a clear, concise, and well-structured document with descriptive headings and actionable explanations for each section.

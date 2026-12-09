@@ -22,7 +22,7 @@ package final class JupyterEngine: NotebookEngine {
     private var starting: Task<JupyterServer, Error>?
     private var sessions: [String: (session: JupyterKernel, sessionID: String?)] = [:]
     /// Existing servers the owner connected ("Select another kernel…"), and their tokens.
-    package let remotes: JupyterRemotes
+    let remotes: JupyterRemotes
     private var life: ServerLifetime!
     private var python: String?
 
@@ -168,7 +168,7 @@ package final class JupyterEngine: NotebookEngine {
     }
 
     /// Stops the server now (and its kernels): the last notebook's grace ran out, or Kore quits.
-    package func stopServer() async {
+    func stopServer() async {
         life.reset()
         for (_, entry) in sessions { entry.session.disconnect() }
         sessions = [:]
@@ -204,7 +204,7 @@ package final class JupyterEngine: NotebookEngine {
 }
 
 /// Finding Python and Jupyter on the login shell's PATH, and the kernel specs, with no server.
-package enum JupyterLocator {
+enum JupyterLocator {
     /// Python interpreters to try, in order: Kore's own venv (the Install card makes it), then the
     /// login shell's `python3`.
     package static func candidates(home: URL = FileManager.default.homeDirectoryForCurrentUser, path: String) -> [String] {
@@ -255,7 +255,7 @@ package enum JupyterLocator {
     }
 
     /// Kernel specs from `kernelspec list --json` or GET /api/kernelspecs (same shape per spec).
-    package static func parseSpecs(_ specs: [String: NotebookJSON]) -> [KernelSpecInfo] {
+    static func parseSpecs(_ specs: [String: NotebookJSON]) -> [KernelSpecInfo] {
         specs.compactMap { name, value -> KernelSpecInfo? in
             guard let spec = value["spec"]?.object else { return nil }
             return KernelSpecInfo(name: name, displayName: spec["display_name"]?.string ?? name,
@@ -372,7 +372,7 @@ extension String {
 /// When the server runs: from the first notebook opened until `grace` after the last one closed.
 /// A notebook opened within the grace keeps it. `sleep` is the clock (virtual in tests).
 @MainActor
-package final class ServerLifetime {
+final class ServerLifetime {
     package var grace: Duration
     package private(set) var open = 0
     private let sleep: @Sendable (Duration) async throws -> Void

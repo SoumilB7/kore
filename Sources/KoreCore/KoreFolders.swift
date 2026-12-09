@@ -41,28 +41,28 @@ package enum KoreFolders {
     }
 
     /// The defaults domains of the owner's Kore, and kore-host's on a box.
-    package static let ownerDomains: Set<String> = ["dev.kore.Kore", "kore-host"]
+    static let ownerDomains: Set<String> = ["dev.kore.Kore", "kore-host"]
 
     /// Kore Dev's bundle identifier and name (`scripts/build-app.sh --dev`): a dev build never
     /// shares the owner's settings, folders, keys or sockets, and macOS (Battery, Activity
     /// Monitor) shows it apart from the owner's Kore.
-    package static let devBundleID = "dev.kore.KoreDev"
-    package static let devName = "Kore Dev"
+    static let devBundleID = "dev.kore.KoreDev"
+    static let devName = "Kore Dev"
 
     /// Kore Dev's defaults domains: its app's, and the `Kore` binary run as built.
-    package static let devDomains: Set<String> = [devBundleID, "Kore", devName]
+    static let devDomains: Set<String> = [devBundleID, "Kore", devName]
 
     /// This process's defaults domain (`UserDefaults.standard`'s): its bundle's identifier, else
     /// its executable's name.
     package static let domain: String = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
 
     /// Whether this process is the owner's Kore (and so keeps the owner's folders).
-    package static var isOwner: Bool { isOwner(domain: domain, testing: KoreLog.isTestProcess) }
+    static var isOwner: Bool { isOwner(domain: domain, testing: KoreLog.isTestProcess) }
 
     /// Whether this process is Kore Dev.
     package static var isDev: Bool { !KoreLog.isTestProcess && devDomains.contains(domain) }
 
-    package static func isOwner(domain: String, testing: Bool) -> Bool { !testing && ownerDomains.contains(domain) }
+    static func isOwner(domain: String, testing: Bool) -> Bool { !testing && ownerDomains.contains(domain) }
 
     /// The folders the others go in: Application Support, Logs and Caches.
     package struct Bases: Equatable, Sendable {

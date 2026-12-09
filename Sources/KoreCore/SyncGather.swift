@@ -11,7 +11,7 @@ package struct SyncGather: Sendable, Equatable {
     package let steps: [TimeInterval]
     package private(set) var level = 0
     /// When the last gathered batch went.
-    package private(set) var lastSent: TimeInterval?
+    private(set) var lastSent: TimeInterval?
 
     package init(steps: [TimeInterval] = SyncGather.steps) {
         precondition(!steps.isEmpty)

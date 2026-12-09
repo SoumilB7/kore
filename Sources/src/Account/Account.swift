@@ -63,7 +63,7 @@ package struct SignInMethod: Identifiable, Hashable, Sendable {
     /// Providers that admit it (`allowedProviders`); nil: any.
     package let providers: [String]?
     /// Listed only when an `awsAuthRefresh` is configured.
-    package let needsAwsRefresh: Bool
+    let needsAwsRefresh: Bool
 
     package init(
         id: String, label: String, hint: String? = nil, group: Group? = nil, kind: Kind, mechanism: Mechanism, separated: Bool = false,
@@ -455,7 +455,7 @@ extension AccountOps {
 }
 
 /// Claude's sign-ins by mechanism.
-package enum ClaudeSignIn {
+enum ClaudeSignIn {
     package static func start(_ mechanism: SignInMethod.Mechanism, _ context: SignInContext) async throws -> SignInHandle {
         switch mechanism {
         case .claudeAuthenticate(let fields):
@@ -539,11 +539,11 @@ package enum ClaudeSettingsStore {
         try? FileManager.default.removeItem(at: file)
     }
 
-    package struct NotJSON: LocalizedError {
+    struct NotJSON: LocalizedError {
         package var errorDescription: String? { "Claude's settings.json isn't valid JSON." }
     }
 
-    package struct KeyNotSaved: LocalizedError {
+    struct KeyNotSaved: LocalizedError {
         package let words: String
         package var errorDescription: String? { "Kore couldn't save the key (\(words))" }
     }
@@ -590,7 +590,7 @@ extension AccountOps {
         stamp: nil)
 }
 
-package struct AccountUnavailable: LocalizedError {
+struct AccountUnavailable: LocalizedError {
     package var errorDescription: String? { "Kore can't run this sign-in" }
 }
 
@@ -721,7 +721,7 @@ package extension AccountText {
     static func keyCaption(_ provider: String) -> String { provider == "codex" ? "Stored by Codex." : "Kept in a file only you can read." }
 
     /// A key Kore kept in the Keychain before 0.3.7: one line, the owner enters it again.
-    package static let oldKeyNotice = "Enter your API key again: Kore no longer uses the Keychain"
+    static let oldKeyNotice = "Enter your API key again: Kore no longer uses the Keychain"
     static func keyPrompt(_ provider: String) -> String { provider == "codex" ? "OpenAI API key" : "Anthropic API key" }
 
     static func askSignOut(_ product: String) -> String { "Sign out of \(product)?" }

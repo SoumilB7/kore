@@ -87,7 +87,7 @@ public struct TextFile: Sendable {
     }
 
     /// Text files up to this size open in the editor.
-    public static let editLimit = FileCap.text
+    static let editLimit = FileCap.text
 
     public static func read(_ url: URL) -> TextFile { readWithBytes(url).file }
 

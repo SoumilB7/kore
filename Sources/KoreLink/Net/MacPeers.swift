@@ -20,9 +20,9 @@ package final class MacPeers {
         package var id: UUID
         package var name: String
         package var online: Bool
-        package var takesLoginMove: Bool
+        var takesLoginMove: Bool
         /// Whether its caps were heard yet (a dial since launch).
-        package var capsKnown: Bool
+        var capsKnown: Bool
 
         package init(id: UUID, name: String, online: Bool, takesLoginMove: Bool, capsKnown: Bool = true) {
             (self.id, self.name, self.online, self.takesLoginMove, self.capsKnown) = (id, name, online, takesLoginMove, capsKnown)
@@ -42,7 +42,7 @@ package final class MacPeers {
     /// How long a session stays after its last command.
     package static var idle: TimeInterval = 60
     /// How long one command waits for its answer (a commit reads the login with its CLI).
-    package static var answerWithin: TimeInterval = 60
+    static var answerWithin: TimeInterval = 60
 
     private var online: [UUID: Bool] = [:]
     private var caps: [UUID: [String]] = [:]
@@ -113,13 +113,13 @@ package final class MacPeers {
 
     /// Each request a paired Mac's Kore chats made, as this Mac's forwarded usage (awaited, so the
     /// card splits a limit only once it's in).
-    package static var requestSink: @Sendable (ForwardedRequest) async -> Void = { await KoreUsage.shared.forwarded($0) }
+    static var requestSink: @Sendable (ForwardedRequest) async -> Void = { await KoreUsage.shared.forwarded($0) }
     /// Each plan reading a paired Mac heard, as evidence for that login here.
     package static var planSink: @Sendable (PlanSnapshot) -> Void = { PlanSnapshotLog.shared.append($0) }
     /// Where each paired Mac's ledger was read to, by its id (`usage/peer-cursors.json`).
-    package var cursorsFile: URL? = KoreFolders.support.appendingPathComponent("usage/peer-cursors.json")
+    var cursorsFile: URL? = KoreFolders.support.appendingPathComponent("usage/peer-cursors.json")
     /// How long one page waits for its answer.
-    package static var pageWithin: TimeInterval = 15
+    static var pageWithin: TimeInterval = 15
     private var pulling: [UUID: Task<Void, Never>] = [:]
 
     /// Every paired Mac's usage brought up to date (the usage card opening): one pull each, in

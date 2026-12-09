@@ -61,7 +61,7 @@ package enum RekeyWire {
         package var t = RekeyWire.ask
         package var id: String
         package var handover: KeyHandover
-        package var oldSig: Data
+        var oldSig: Data
         package var newSig: Data
 
         package init(id: String, handover: KeyHandover, oldSig: Data, newSig: Data) {
@@ -122,7 +122,7 @@ package enum RekeyWire {
     }
 
     /// The one plain line every owner device shows for a key change.
-    package static func changedLine(_ name: String, at: Date, zone: TimeZone = .current) -> String {
+    static func changedLine(_ name: String, at: Date, zone: TimeZone = .current) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let parts = calendar.dateComponents([.hour, .minute], from: at)

@@ -49,7 +49,7 @@ extension Locator {
     }
 
     /// The card of the sub-agent with this name (its description, as the card shows it).
-    package static func agentCard(name: String) -> Locator {
+    static func agentCard(name: String) -> Locator {
         entry("agent “\(name)”") { transcript in
             let agents = transcript.entries.filter { $0.kind == .agent }
             guard let agent = agents.last(where: { $0.agentName == name }), let id = agent.agentID else {

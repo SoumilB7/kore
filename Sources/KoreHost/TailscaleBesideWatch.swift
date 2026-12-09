@@ -31,7 +31,7 @@ package final class TailscaleBesideWatch: @unchecked Sendable {
     }
 
     /// The quick looks after the daemon's socket folder changed (it takes a moment to answer).
-    package static let quickLooks: [TimeInterval] = [0, 1, 2, 5]
+    static let quickLooks: [TimeInterval] = [0, 1, 2, 5]
 
     /// Starts hearing installed Tailscale (`local`: its client, when its daemon answers).
     package func start(_ local: (any Tailnet)?) {

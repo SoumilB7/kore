@@ -403,7 +403,7 @@ extension AgentChannel {
 
     /// A phone of the owner's linked to this Mac now, that can sign a service's approval with
     /// its fingerprint key (in this Mac's book).
-    package struct ServicePhone {
+    struct ServicePhone {
         package let device: UUID
         package let name: String
         package let key: Data

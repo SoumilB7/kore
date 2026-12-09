@@ -24,7 +24,7 @@ package struct SessionLog: Sendable {
     }
 
     /// The last Kore's CLIs were waited out before this session's started (`LastKore`).
-    package func waitedOut(_ cli: String, chat: String?, _ time: Duration) {
+    func waitedOut(_ cli: String, chat: String?, _ time: Duration) {
         guard time > .zero else { return }
         log.write("waited-out", ["cli": cli, "chat": chat ?? "-", "ms": String(Int(time / .milliseconds(1)))])
     }
@@ -130,13 +130,13 @@ package struct SessionLog: Sendable {
         log.write("relaunch", ["cli": cli, "chat": chat ?? "-", "reason": reason])
     }
 
-    package func replayStart(_ cli: String, chat: String?, read: String) {
+    func replayStart(_ cli: String, chat: String?, read: String) {
         log.write("replay-start", ["cli": cli, "chat": chat ?? "-", "read": read])
     }
 
     /// `lines`: the entries (Claude) or turns (Codex) replayed; `bytes`: what was read of the
     /// file for them; `ms`: from start to end; `shown`: until the rows were handed over.
-    package func replayEnd(
+    func replayEnd(
         _ cli: String, chat: String?, read: String, lines: Int, bytes: UInt64?, ms: Double, shown: Double? = nil,
         corrected: Bool = false
     ) {
@@ -206,7 +206,7 @@ package enum LogTurns {
 /// What a CLI wrote to stderr (and stdout lines that weren't JSON), for its exit line. Only a
 /// classified reason and a byte count reach the log, never the text: it can hold prompts, file
 /// contents, paths or tokens. The tail stays in memory.
-package struct StderrTail {
+struct StderrTail {
     package static let limit = 600
     package private(set) var text = ""
     package private(set) var bytes = 0

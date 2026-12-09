@@ -177,7 +177,7 @@ public struct UsageCueBook: Sendable, Equatable {
     }
 
     /// The step dismissed in this window, if any.
-    public func dismissedStep(_ account: String, _ limit: Limit, _ resetsAt: Date?) -> Int? {
+    func dismissedStep(_ account: String, _ limit: Limit, _ resetsAt: Date?) -> Int? {
         dismissed.filter { matches($0.key, account, limit, resetsAt) }.values.max()
     }
 

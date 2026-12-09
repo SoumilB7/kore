@@ -61,7 +61,7 @@ extension BoxDevicesLink {
 
 /// Audit lines (phase 18 §1 "Audit"): `audit <event>` in hosts.log, ids and kinds only, never content.
 @MainActor
-package enum NetAudit {
+enum NetAudit {
     /// Tests: each watcher hears every line, as `event key=value…` (suites run side by side, so
     /// one global slot let one suite's teardown silence another's).
     private static var watchers: [UUID: (String) -> Void] = [:]
@@ -104,17 +104,17 @@ package final class MacNet {
 
     nonisolated package static let port = NetListener.macPort
     /// The Add device window's length.
-    package static var addWindowLength: TimeInterval = 600
+    static var addWindowLength: TimeInterval = 600
     /// How long "<Phone> joined" shows before the Add device window closes itself.
     package static var joinedFor: TimeInterval = 4
     /// How long a held stranger waits (a little past its card).
-    package static var holdFor: TimeInterval { DeviceAsks.wait + 10 }
+    static var holdFor: TimeInterval { DeviceAsks.wait + 10 }
     /// Handshakes under way at once; more are closed.
     package static let maxHandshakes = 16
     /// What a phone was sent, kept this long for its resume.
-    package static var keepProjectors: TimeInterval = 120
+    static var keepProjectors: TimeInterval = 120
     /// Nodes whose first knock is remembered (a card's "first seen").
-    package static let firstSeenCap = 64
+    static let firstSeenCap = 64
 
     package let host: any MacNetHost
     package let feed: LinkFeed
@@ -189,9 +189,9 @@ package final class MacNet {
 
     /// Tests: takes the phones this Mac issued instead of the box links (Kore: nil, every box
     /// link that takes a merging `devices.set` hears).
-    package var pushDevices: (@MainActor ([DeviceRecord]) -> Void)?
+    var pushDevices: (@MainActor ([DeviceRecord]) -> Void)?
     /// The box links held now (tests: fakes).
-    package var boxLinks: @MainActor () -> [any BoxDevicesLink] = { HostConnection.held }
+    var boxLinks: @MainActor () -> [any BoxDevicesLink] = { HostConnection.held }
     /// Pushes sent and not answered yet, by the set's id.
     private var sent: [String: Sent] = [:]
     /// When each `devices.vouch` box last took a push from here: one goes again after
@@ -205,8 +205,8 @@ package final class MacNet {
     /// The last re-allow's refusal, by box and device: said on its line until the box's next word.
     private var reallowNotes: [UUID: [UUID: String]] = [:]
     /// What signs a re-allow: this Mac's approval key, at the owner's Touch ID (tests: their own).
-    package static var reallowSigner: @MainActor () async -> (any ServiceApprover)? = { await AgentChannel.serviceApprover() }
-    package static var vouchEvery: TimeInterval = 6 * 3600
+    static var reallowSigner: @MainActor () async -> (any ServiceApprover)? = { await AgentChannel.serviceApprover() }
+    static var vouchEvery: TimeInterval = 6 * 3600
     /// The hourly look that keeps linked boxes vouched for; armed by the first catch-up.
     private var vouchTimer: (() -> Void)?
 
@@ -266,7 +266,7 @@ package final class MacNet {
 
     /// Phones this Mac allowed (its book's; paused ones too: they're refused, not forgotten).
     /// Read from memory until the book's file changes; a read that fails keeps the last good one.
-    package func allowedPhones() -> [DeviceRecord] {
+    func allowedPhones() -> [DeviceRecord] {
         if bookCache?.book.url != host.book.url { bookCache = DeviceBookCache(host.book) }
         return (bookCache?.read().devices ?? []).filter { $0.kind == .phone }
     }
@@ -286,7 +286,7 @@ package final class MacNet {
     static func notAllowed(_ box: String) -> String { "This phone isn't allowed on \(box)" }
 
     /// The owner's other Macs paired with this one (kind mac, owner, in its own book; never itself).
-    package func pairedMacs() -> [DeviceRecord] {
+    func pairedMacs() -> [DeviceRecord] {
         if bookCache?.book.url != host.book.url { bookCache = DeviceBookCache(host.book) }
         let me = device
         return (bookCache?.read().devices ?? []).filter { $0.kind == .mac && $0.owner && $0.id != me }
@@ -488,7 +488,7 @@ package final class MacNet {
     /// After a look that wanted the port and got none, the next looks come after these; then it
     /// waits for an event (Tailscale's bus, wake, a network change, the Devices popup, a phone
     /// allowed), each of which starts them again. Never a poll.
-    nonisolated package static let retrySteps: [TimeInterval] = [1, 5, 30, 120]
+    nonisolated static let retrySteps: [TimeInterval] = [1, 5, 30, 120]
     /// The next retry's step.
     private var retryStep = 0
     private var retryCancel: (() -> Void)?
@@ -508,7 +508,7 @@ package final class MacNet {
     /// Whether a one-shot ran (main actor only).
     private final class Ran: @unchecked Sendable { var done = false }
     /// The queue the listening sockets' sources run on (tests hold it to keep a close pending).
-    package var listenQueue: DispatchQueue { acceptQueue }
+    var listenQueue: DispatchQueue { acceptQueue }
 
     private func retryLater(_ problem: String) {
         cancelRetry()
@@ -1068,7 +1068,7 @@ package final class MacNet {
     static var servicePhonesChanged: (@MainActor () -> Void)?
 
     /// The phones changed: the boxes hear (merging, only what this Mac issued), the port follows.
-    package func phonesChanged() {
+    func phonesChanged() {
         Self.servicePhonesChanged?()
         if let pushDevices {
             pushDevices(issued()?.records ?? [])
@@ -1084,9 +1084,9 @@ package final class MacNet {
     /// answered it, or after `reachFor`.
     private var reaching: [UUID: (hold: Int, release: () -> Void)] = [:]
     private var holds = 0
-    package static var reachFor: TimeInterval = 30
+    static var reachFor: TimeInterval = 30
     /// Holds a box's link until released (Kore: its connection, retained; its link-up catches it up).
-    package var reachBox: @MainActor (String) -> (() -> Void)? = { key in
+    var reachBox: @MainActor (String) -> (() -> Void)? = { key in
         let connection = HostConnection.named(key)
         connection.retain()
         return { connection.release() }
@@ -1142,7 +1142,7 @@ package final class MacNet {
     nonisolated static func isEnclave(_ signer: any IdentitySigner) -> Bool { MacIdentity.isEnclave(signer) }
 
     /// This Mac's key handover under way (RC1): its signer, while some device holds the old key.
-    package var keyHandover: MacKeyHandover? { signer as? MacKeyHandover }
+    var keyHandover: MacKeyHandover? { signer as? MacKeyHandover }
 
     /// Paired from this side: another Mac's Allow card took this Mac's knock, and its record is
     /// pinned here. That Mac's own knock, waiting here for a card, is welcomed as it is now (one
@@ -1183,7 +1183,7 @@ package final class MacNet {
     }
 
     /// Phones that keep the Mac awake: linked and served (a parked one, taken offline, doesn't).
-    package var awakePhones: Int { phones.values.count { !$0.ended && !$0.parked } }
+    var awakePhones: Int { phones.values.count { !$0.ended && !$0.parked } }
 
     /// A link parked or brought back: Stay awake hears.
     func phoneParked() { StayAwakePhones.connected(awakePhones) }
@@ -1215,7 +1215,7 @@ package final class MacNet {
     }
 
     /// When each phone's link last went, since launch (`MacNetDevices`: a row's "last seen").
-    package private(set) var linkWent: [UUID: Date] = [:]
+    private(set) var linkWent: [UUID: Date] = [:]
 
     /// What `id` was last sent, when it's still kept and at `rev`.
     func retained(_ id: UUID, rev: Int) -> LinkProjector? {
@@ -1280,7 +1280,7 @@ package final class MacNet {
     }
 
     /// Every box link up now hears what it owes.
-    package func catchUpBoxes() {
+    func catchUpBoxes() {
         for link in boxLinks() { catchUp(link) }
     }
 
@@ -1430,7 +1430,7 @@ package final class MacNet {
     /// This Mac's directory (itself, its boxes on the tailnet) to every phone linked now, as a
     /// `devices.set` a phone takes from a Mac: a box that joined, gained a node key, was renamed,
     /// taken offline or removed, or now holds the phones, reaches them at once.
-    package func pushDirectory() {
+    func pushDirectory() {
         let live = phones.values.filter { !$0.ended }
         guard !live.isEmpty, let records = Self.directory(state: shared.withLock { $0 }, book: host.book) else { return }
         let set = DevicesWire.Set(id: UUID().uuidString, rev: (try? host.book.read().rev) ?? 0, records: records)
@@ -1478,7 +1478,7 @@ package final class MacNet {
 
     /// Why a device naming itself `name` gets no card (`NameCheck`): against this Mac's name and
     /// every device it knows but `id` itself.
-    package func refusesName(_ name: String, id: UUID?) -> String? {
+    func refusesName(_ name: String, id: UUID?) -> String? {
         let book = ((try? host.book.read().devices) ?? []).filter { $0.id != id }.map(\.name)
         let boxes = host.directory.all.values.filter { $0.device != id }.map(\.name)
         return NameCheck.refusal(name, others: [host.macName] + book + boxes)
@@ -1507,7 +1507,7 @@ package final class MacNet {
 
     /// Handshakes under way that aren't waiting on the owner's card: work still running (a WhoIs,
     /// the proofs), each inside its pre-auth window.
-    package var handshakesRunning: Int { shaking.keys.count { held[$0] == nil } }
+    var handshakesRunning: Int { shaking.keys.count { held[$0] == nil } }
 
     /// What `id` was last sent is kept for its resume.
     package func keeps(_ id: UUID) -> Bool { kept[id] != nil }

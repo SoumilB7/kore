@@ -32,7 +32,7 @@ package final class NodeDirectory: Sendable {
         /// It said another identity key under the same id: refused until it's forgotten.
         package var identityChanged = false
         /// The other identity key it said (0.3.12): Devices shows both prints, to check on the box.
-        package var changedKey: Data?
+        var changedKey: Data?
         /// What this Mac last pushed there and the box took (`devices.set{merge}`): a box link that
         /// comes up is caught up only when something changed since.
         package var pushed: Pushed?
@@ -210,7 +210,7 @@ package final class NodeDirectory: Sendable {
     }
 
     /// Whether a store key is a KoreNet node's id (a device id), not an alias.
-    package static func isNodeKey(_ key: String) -> Bool { UUID(uuidString: key) != nil }
+    static func isNodeKey(_ key: String) -> Bool { UUID(uuidString: key) != nil }
 
     /// The SSH alias behind a store key: the alias itself, or a rekeyed box's.
     package func sshAlias(forKey key: String) -> String? {
@@ -235,7 +235,7 @@ package final class NodeDirectory: Sendable {
 
     // MARK: Host names found by setup
 
-    package static let foundKey = "koreNodeHostnames"
+    static let foundKey = "koreNodeHostnames"
     private let foundNames = Mutex<[String: String]?>(nil)
 
     /// The host name a box's setup found (`BoxMachine.hostname`), by the alias it was found over.
@@ -270,7 +270,7 @@ package final class NodeDirectory: Sendable {
 
     // MARK: Names given in Devices
 
-    package static let namesKey = "koreNodeNames"
+    static let namesKey = "koreNodeNames"
     private let names = Mutex<[String: String]?>(nil)
 
     /// The name the owner gave a box in Devices (Rename), by any key it goes by.

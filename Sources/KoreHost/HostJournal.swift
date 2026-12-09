@@ -69,7 +69,7 @@ package enum HostJournal {
     }
 
     /// A write that failed: a full disk by name, else the system's reason.
-    package static func writeFailed(_ url: URL, _ code: Int32) {
+    static func writeFailed(_ url: URL, _ code: Int32) {
         note(code == ENOSPC ? "disk full" : "write failed", ["path": url.path, "reason": String(cString: strerror(code))], level: .error)
     }
 }

@@ -53,7 +53,7 @@ package final class Workspace {
     @ObservationIgnored private var identity: FolderIdentity
     /// Where this folder was before renames in this run, oldest first: the CLIs keep its
     /// earlier chats under those paths, so history lists them too.
-    package private(set) var earlierFolders: [URL] = []
+    private(set) var earlierFolders: [URL] = []
     /// The folder is gone (deleted, in the Trash, or its volume ejected): the explorer offers
     /// Locate….
     package private(set) var folderLost = false
@@ -88,7 +88,7 @@ package final class Workspace {
     /// brings them all back.
     @ObservationIgnored var closingBatch: UUID?
     /// The local link's mark while a companion is linked; nil otherwise.
-    package var linkMark: LinkMark?
+    var linkMark: LinkMark?
     /// A window whose chats live on a box (`BoxBinding`); nil for a folder on this Mac.
     @ObservationIgnored let box: BoxBinding?
     /// A chat move's sheet (Bring to this Mac, Send back), over the window while it's open.
@@ -684,7 +684,7 @@ package final class Workspace {
     }
 
     /// A fork's title without its "(fork)" / "(fork n)"; nil when it isn't one.
-    nonisolated package static func forkBase(_ title: String) -> String? {
+    nonisolated static func forkBase(_ title: String) -> String? {
         guard title.hasSuffix(")"), let open = title.range(of: " (fork", options: .backwards) else { return nil }
         let number = title[open.upperBound..<title.index(before: title.endIndex)]
         guard number.isEmpty || (number.first == " " && Int(number.dropFirst()).map { $0 > 1 } == true) else { return nil }
@@ -1260,7 +1260,7 @@ package final class Workspace {
     /// Workspaces made so far: each one's place in the order its window opened.
     private static var made = 0
     /// Its place in the order windows opened (a phone lists them so, not in `all`'s hash order).
-    @ObservationIgnored package private(set) var openedOrder = 0
+    @ObservationIgnored private(set) var openedOrder = 0
 
     func remember(_ path: String) {
         recentFiles.removeAll { $0 == path }

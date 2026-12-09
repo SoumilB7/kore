@@ -31,14 +31,14 @@ extension Workspace {
     private var trustPlace: (box: String, path: String)? { box.map { ($0.alias, $0.folder) } }
 
     /// What was decided for this window's folder; nil while it hasn't been.
-    package var trustState: FolderTrust.State? {
+    var trustState: FolderTrust.State? {
         if let said = boxTrust { return said }
         if let place = trustPlace { return FolderTrust.shared.state(box: place.box, folder: place.path) }
         return FolderTrust.shared.state(folder)
     }
 
     /// Its folder's own settings stay off (restricted, or not decided yet).
-    package var folderRestricted: Bool {
+    var folderRestricted: Bool {
         if let said = boxTrust { return said != .trusted }
         if let place = trustPlace { return FolderTrust.shared.isRestricted(box: place.box, folder: place.path) }
         return FolderTrust.shared.isRestricted(folder)

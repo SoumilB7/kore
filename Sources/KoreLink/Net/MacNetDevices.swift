@@ -18,7 +18,7 @@ package final class MacNetDevices: PhoneDevices {
 
     /// The book as the rows read it (`MacNet.allowedPhones`: from memory until its file changes,
     /// since the title-row icon asks on every look; a read that fails shows the last good one).
-    package func allowedPhones(_ mac: MacNet) -> [DeviceRecord] { mac.allowedPhones() }
+    func allowedPhones(_ mac: MacNet) -> [DeviceRecord] { mac.allowedPhones() }
 
     /// At launch: Devices reads phones through this.
     package static func install() {

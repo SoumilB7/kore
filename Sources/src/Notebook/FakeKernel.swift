@@ -26,7 +26,7 @@ package final class FakeKernel: KernelSession {
     package private(set) var executionCount = 0
     /// Every code run, in order.
     package private(set) var executed: [String] = []
-    package private(set) var inputsReceived: [String] = []
+    private(set) var inputsReceived: [String] = []
 
     private var running: (continuation: AsyncStream<KernelEvent>.Continuation, task: Task<Void, Never>)?
     private var inputWaiter: CheckedContinuation<String?, Never>?
@@ -142,10 +142,10 @@ package final class FakeNotebookEngine: NotebookEngine {
     /// Called for each kernel it makes, to script it.
     package var prepare: (FakeKernel) -> Void
     /// Seconds a kernel takes to start (the picker's "Starting python3…").
-    package var startDelay: Duration
+    var startDelay: Duration
     package private(set) var open: [FakeKernel] = []
     /// What `install()` does: nil succeeds (and makes Jupyter ready), a reason fails with it.
-    package var installFailure: String?
+    var installFailure: String?
     package var others: [KernelSpecInfo] = []
     package private(set) var paths: [String: URL] = [:]
     /// nil: Kore's own server; else the existing server this fake stands for.
@@ -154,7 +154,7 @@ package final class FakeNotebookEngine: NotebookEngine {
     package var servers: [String: (token: String, engine: FakeNotebookEngine)] = [:]
     package private(set) var known: [URL] = []
     /// Kernels `close` shut down (it never shuts down one it joined).
-    package private(set) var shutDown: [String] = []
+    private(set) var shutDown: [String] = []
     private var joined: Set<ObjectIdentifier> = []
 
     package init(specs: [KernelSpecInfo] = [KernelSpecInfo(name: "python3", displayName: "Python 3 (ipykernel)", language: "python", interpreter: "python")],
@@ -213,7 +213,7 @@ package final class FakeNotebookEngine: NotebookEngine {
         return others
     }
     /// What each "Select another kernel…" said of the folder's trust (storylines).
-    package private(set) var askedTrusted: [Bool] = []
+    private(set) var askedTrusted: [Bool] = []
 
     package func close(_ session: any KernelSession) async {
         if joined.remove(ObjectIdentifier(session)) != nil { return }

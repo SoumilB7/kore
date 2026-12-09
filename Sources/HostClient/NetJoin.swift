@@ -104,7 +104,7 @@ package final class BoxNetJoin {
     /// A failure's one action (Try again, Update, Copy, Set up).
     package private(set) var fix: BoxFix?
     /// The box's Tailscale sign-in page, opened on this Mac.
-    package private(set) var loginURL: String?
+    private(set) var loginURL: String?
     /// A catch to say once it's on (linger off), and its line to copy.
     package private(set) var warning: String?
     /// The box runs Kore's own tailnet (no root).
@@ -137,7 +137,7 @@ package final class BoxNetJoin {
     /// The command that installs Tailscale on a box, for "Copy line".
     nonisolated package static let installLine = "curl -fsSL https://tailscale.com/install.sh | sh"
     /// The command that keeps kore-host running after the last logout.
-    nonisolated package static let lingerLine = "sudo loginctl enable-linger $USER"
+    nonisolated static let lingerLine = "sudo loginctl enable-linger $USER"
     /// The command that signs a Linux box's Tailscale in with another account.
     nonisolated package static let loginLine = "sudo tailscale login"
 
@@ -417,9 +417,9 @@ package final class BoxNetJoinRun: BoxNetJoinRunner {
     package var relogin = false
 
     /// How long the link may take to reach the tailnet once the box is on (U4–U5).
-    package static let linkLimit: Duration = .seconds(90)
+    static let linkLimit: Duration = .seconds(90)
     /// How long a sign-in on the box is waited for.
-    package static let signInLimit: Duration = .seconds(600)
+    static let signInLimit: Duration = .seconds(600)
 
     package init(
         connection: HostConnection, net: KoreNetSwitch, directory: NodeDirectory = .shared, shell: BoxUpgradeShell = .standard, auto: Bool = false,

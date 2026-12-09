@@ -78,7 +78,7 @@ public protocol FolderWalkSource {
 /// The running totals of a count.
 public struct FolderCount: Sendable {
     /// How many of the folder's biggest entries the Info shows.
-    public static let biggestShown = 3
+    static let biggestShown = 3
 
     private var usage = FolderUsage()
     private var tops: [String: (bytes: Int64, folder: Bool)] = [:]

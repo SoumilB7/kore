@@ -41,7 +41,7 @@ package struct Command: Step {
 /// A menu command that is the window's own, not the workspace's, run as its item runs it, on the
 /// storyline's window in place of the key one: File ▸ Close Window (⇧⌘W) closes it, asking first
 /// when it would lose work.
-package struct WindowCommand: Step {
+struct WindowCommand: Step {
     package enum Item: Sendable { case closeWindow }
     let item: Item
     package var label: String {

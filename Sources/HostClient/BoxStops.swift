@@ -80,7 +80,7 @@ package final class BoxStops {
     /// The box chats turned on again here after a Stop all their box is owed, by box: it leaves
     /// them on (T2). Kept as long as the raise itself waits (`LinkChatBackend`'s, not across a
     /// quit); no clock is compared (FC2-2).
-    package private(set) var raisedAway: [String: Set<String>] = [:]
+    private(set) var raisedAway: [String: Set<String>] = [:]
 
     /// A box chat's tier said here while its box is away: on, it's spared by the Stop all owed
     /// there (made after it); off, it isn't.

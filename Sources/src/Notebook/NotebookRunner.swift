@@ -200,7 +200,7 @@ package final class NotebookRunner {
 
     /// A terminal's carriage return and backspace, as Jupyter front ends apply them to streams:
     /// `\r` rewrites the current line (tqdm's plain bar), `\b` erases a character.
-    package static func applyControl(_ text: String) -> String {
+    static func applyControl(_ text: String) -> String {
         guard text.contains("\r") || text.contains("\u{8}") else { return text }
         var lines: [String] = []
         var line: [Character] = []

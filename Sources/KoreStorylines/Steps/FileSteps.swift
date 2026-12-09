@@ -5,7 +5,7 @@ import KoreUI
 // and the disk. Opening, typing and pressing go through the generic input steps (Input/).
 
 /// Writes files into the storyline's scratch folder, before the folder opens: its fixture.
-package struct WriteFiles: Step {
+struct WriteFiles: Step {
     let files: [(path: String, text: String)]
     package var label: String { "Write \(files.map(\.path).joined(separator: ", "))" }
     package init(_ files: [(path: String, text: String)]) { self.files = files }
@@ -21,7 +21,7 @@ package struct WriteFiles: Step {
 
 /// Runs git in the storyline's folder (or a folder in it), as the terminal would: with a
 /// throwaway identity on the command line, never the user's config.
-package struct RunGit: Step {
+struct RunGit: Step {
     let folder: String
     let args: [String]
     package var label: String { "Run git \(args.joined(separator: " ")) in \(folder.isEmpty ? "the folder" : folder)" }
@@ -53,7 +53,7 @@ package struct RunGit: Step {
 /// Waits until the element has the window's keyboard focus: the view itself (the editor's
 /// text), or a text view over it (a text field's field editor, the composer's own text). Typing goes to the focus,
 /// so a storyline waits for it before typing into a field that has just appeared.
-package struct WaitForFocus: Step {
+struct WaitForFocus: Step {
     let target: Locator
     package var label: String { "Wait for focus in \(target)" }
     package init(_ target: Locator) { self.target = target }
@@ -87,7 +87,7 @@ extension Expect {
     }
 
     /// A check on the window's file tabs.
-    package static func fileTabs(_ what: String, _ check: @escaping @MainActor ([StoryFileTab]) -> Bool) -> Expect {
+    static func fileTabs(_ what: String, _ check: @escaping @MainActor ([StoryFileTab]) -> Bool) -> Expect {
         Expect(what, found: { story in story.app.workspace.map { "\($0.storyFileTabs)" } }) { story in
             story.app.workspace.map { check($0.storyFileTabs) } ?? false
         }

@@ -40,7 +40,7 @@ package final class MacUsageLedger: @unchecked Sendable {
     package static let keep: TimeInterval = 7 * 86400
     package static let pageMax = 500
     /// The sources of this Mac's own readings: a turn's report, a read Kore made.
-    package static let ownSources: Set<String> = ["stream", "read"]
+    static let ownSources: Set<String> = ["stream", "read"]
 
     // On `queue` only.
     private var _now: @Sendable () -> Date = { Date() }
@@ -54,7 +54,7 @@ package final class MacUsageLedger: @unchecked Sendable {
 
     /// What the last page looked at: its search's steps and the lines it walked. A page is found,
     /// not walked to (tests count it, as a loaded Mac's clock can't say).
-    package var lastPageSteps: Int { queue.sync { _lastPageSteps } }
+    var lastPageSteps: Int { queue.sync { _lastPageSteps } }
 
     package init(url: URL) {
         self.url = url

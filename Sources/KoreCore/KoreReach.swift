@@ -77,7 +77,7 @@ public enum KoreReach {
 
     /// claude's: the server inline (its environment, the chat's pass with it, is the CLI's), and its
     /// tools allowed without a card: each call is checked against the chat's tier in Kore.
-    public static func claudeArguments(_ server: Server = mac) -> [String] {
+    static func claudeArguments(_ server: Server = mac) -> [String] {
         guard let command = server.command else { return [] }
         let config: [String: Any] = ["mcpServers": [Self.server: ["type": "stdio", "command": command.path, "args": server.arguments]]]
         guard let data = try? JSONSerialization.data(withJSONObject: config, options: [.sortedKeys, .withoutEscapingSlashes]) else { return [] }
@@ -122,7 +122,7 @@ public enum KoreReach {
     /// chat's agent (Edge Cases, 2026-12-04).
     public static let agentPrefix = "KORE_AGENT_"
 
-    public static func isAgentCredential(_ name: String) -> Bool { name.hasPrefix(agentPrefix) }
+    static func isAgentCredential(_ name: String) -> Bool { name.hasPrefix(agentPrefix) }
 
     public static func withoutAgentCredentials(_ env: [String: String]) -> [String: String] {
         env.filter { !isAgentCredential($0.key) }
@@ -136,7 +136,7 @@ public enum KoreReach {
 
     /// install.sh's and build-app.sh's own settings: the `open` that starts Kore after an install
     /// or an update passes them on, and Kore reads none of them.
-    public static let installVariables: Set<String> = [
+    static let installVariables: Set<String> = [
         "KORE_BUILD_SHA", "KORE_SOURCE_COMMIT", "KORE_RELEASE_TAG", "KORE_SIGN_IDENTITY", "KORE_RELEASES",
         "KORE_RELEASE_KEY", "KORE_REPO", "KORE_DIR", "KORE_APP", "KORE_FORCE", "KORE_NO_BUILD", "KORE_NO_OPEN",
     ]
@@ -195,7 +195,7 @@ public enum KoreReach {
         return "\(notePrefix) Arsenal is now \(tier) for this chat (\(short)): the kore tools act within that tier."
     }
 
-    public static let notePrefix = "Kore note:"
+    static let notePrefix = "Kore note:"
 
     /// A note Kore put before the user's words (Claude: a text block of its own).
     public static func isNote(_ text: String) -> Bool { text.hasPrefix(notePrefix) }

@@ -512,7 +512,7 @@ package struct SlashCommand: Identifiable, Hashable, Sendable, Codable {
     }
 
     /// Longer than this, a summary is cut at its first joining word.
-    package static let summaryLength = 32
+    static let summaryLength = 32
 }
 
 // MARK: - Sub-agents
@@ -677,7 +677,7 @@ package struct Approval: Identifiable, Sendable, Codable {
     package var retryMessage: String? = nil
     /// What its Always allow keeps: a Claude `Bash(…)` rule's content (`sudo apt install *`,
     /// `KoreAlwaysRule`) or Codex's proposed prefix (`sudo apt install *`), shown on the button.
-    package var alwaysRule: String? = nil
+    var alwaysRule: String? = nil
     /// An Auto-asks card's shell command and the folder it runs in, for Arsenal's check that it
     /// isn't a critical removal (`KoreAlwaysRule.critical`). Nil where it isn't a command.
     package var command: String? = nil

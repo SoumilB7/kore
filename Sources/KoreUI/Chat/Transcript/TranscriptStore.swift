@@ -495,7 +495,7 @@ package final class TranscriptStore {
     private(set) var folded: (turn: String, answer: String, seq: Int)?
 
     /// User turns before the shown window: the "Load earlier turns" row shows while any are.
-    package private(set) var hiddenTurns = 0
+    private(set) var hiddenTurns = 0
 
     /// Every user message of the chat, loaded or not.
     private(set) var messageMarks: [MessageMark] = []

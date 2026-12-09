@@ -266,7 +266,7 @@ extension PlanReading {
     /// Whether `get_usage`'s answer says this account has a session window: true or false when
     /// it says (the list, or a measured `five_hour`), nil when it can't tell (`five_hour: null`
     /// without the list, an unavailable reading).
-    public static func claudeHasSession(_ usage: JSONValue) -> Bool? {
+    static func claudeHasSession(_ usage: JSONValue) -> Bool? {
         guard usage["rate_limits_available"]?.bool != false, let limits = usage["rate_limits"] else { return nil }
         if let listed = limits["limits"]?.array { return listed.contains(where: isSession) }
         return limits["five_hour"]?["utilization"]?.double != nil ? true : nil
@@ -288,7 +288,7 @@ extension PlanReading {
     }
 
     /// Whether `initialize`'s account names anyone: logged out, it doesn't.
-    public static func claudeSignedIn(_ account: JSONValue?) -> Bool {
+    static func claudeSignedIn(_ account: JSONValue?) -> Bool {
         [account?["email"], account?["subscriptionType"], account?["organization"]].contains { !($0?.string ?? "").isEmpty }
     }
 
@@ -626,7 +626,7 @@ public enum PlanUsage {
 
     /// `account/rateLimitResetCredit/consume`'s params: the attempt's key (the same on a retry of
     /// that attempt, so a credit is never used twice), and the credit (nil: Codex picks).
-    public static func resetParams(credit: String?, attempt: UUID) -> JSONValue {
+    static func resetParams(credit: String?, attempt: UUID) -> JSONValue {
         var params: [String: JSONValue] = ["idempotencyKey": .string(attempt.uuidString.lowercased())]
         if let credit { params["creditId"] = .string(credit) }
         return .object(params)

@@ -126,7 +126,7 @@ extension Chat {
 
     /// The mode menu.
     package func storySetMode(_ id: String) { setMode(id) }
-    package func storyOpenAccount() { openAccount() }
+    func storyOpenAccount() { openAccount() }
     /// Codex's plan switch.
     package var storyPlanMode: Bool { controls.planMode }
     /// Claude's Plan mode, or Codex's Plan switch on.
@@ -388,7 +388,7 @@ extension Chat {
         account.toggleLoginMenu(id)
         account.signIn()
     }
-    package var storyAccountGeneration: Int { accountStore.generation(provider.id) }
+    var storyAccountGeneration: Int { accountStore.generation(provider.id) }
 
     /// The turn whose refused login shows its notice, newest first.
     package var storySignInNoticeTurn: String? {
@@ -411,7 +411,7 @@ extension Workspace {
     package func storyRefreshHistory() async { await refresh() }
     /// The tab asking before its close stops its turn, and whether its Yes (or a second ⌘W)
     /// would go yet: a double click's time after it asked.
-    package var storyClosingTab: UUID? { tabs.first(where: asking)?.id }
+    var storyClosingTab: UUID? { tabs.first(where: asking)?.id }
     package var storyCloseConfirmable: Bool {
         closing.map { ProcessInfo.processInfo.systemUptime - $0.at >= NSEvent.doubleClickInterval } ?? false
     }

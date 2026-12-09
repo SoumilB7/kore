@@ -15,7 +15,7 @@ public enum CLILocator {
         public let source: String
         /// It sits in a bin folder with the tools it may need (an npm install's `node`): that
         /// folder joins its PATH.
-        public let inBinFolder: Bool
+        let inBinFolder: Bool
     }
 
     /// The places' roots: the real ones in Kore, a temp tree in tests.

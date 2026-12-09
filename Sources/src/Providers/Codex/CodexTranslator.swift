@@ -16,7 +16,7 @@ package final class CodexTranslator {
     package private(set) var mode: String?
     private var planKnown = false
     /// Kore asked for the compaction now running (`compact()`); a compaction Codex starts by itself is auto.
-    package var compactRequested = false
+    var compactRequested = false
     /// A request failed and Codex is trying it again (`error` with `willRetry`): said until the
     /// model streams.
     private var retrying = false
@@ -40,17 +40,17 @@ package final class CodexTranslator {
     /// Distinct user receipts in this turn, counted once across started/completed notifications.
     private var turnUserItems: Set<String> = []
     /// Messages Kore steered into the running turn, not yet taken (their `clientId` is Kore's id).
-    package var pendingSteer: Set<String> = []
+    var pendingSteer: Set<String> = []
     /// Requests still awaiting a transport reply. An earlier turn ending cannot drop them.
     private var queuedInFlight: Set<String> = []
     private var lastEndedTurn: String?
     /// A queued message sent with turn/start. It may instead join work already running.
-    package var nextTurnQueued: String?
+    var nextTurnQueued: String?
     /// The codex CLI's remote control is on: its remote clients can start turns on the thread
     /// and steer them, and their messages show as the user's own.
-    package var remoteActive = false
+    var remoteActive = false
     /// Kore sent turn/start: the next turn to start is Kore's, its first user message Kore's.
-    package var ownTurnSent = false
+    var ownTurnSent = false
     /// The running turn was started by a remote client.
     private var remoteTurn = false
     /// Per item: its phase (agentMessage), whether text or output streamed, its changes.
@@ -105,7 +105,7 @@ package final class CodexTranslator {
     }
 
     /// Events waiting for `take`.
-    package var hasPending: Bool { !out.isEmpty }
+    var hasPending: Bool { !out.isEmpty }
 
     package func take() -> (events: [ChatEvent], changes: [(TurnID, Task<[FileChange], Never>)]) {
         defer {
@@ -117,7 +117,7 @@ package final class CodexTranslator {
 
     package func request(_ id: String) -> CodexApproval? { pending.removeValue(forKey: id) }
 
-    package func childTurn(_ thread: String) -> String? { childTurns[thread] }
+    func childTurn(_ thread: String) -> String? { childTurns[thread] }
 
     /// What the chat's turns `turns` started that still runs: terminals that outlived them, and
     /// child threads (theirs too) at work.
@@ -412,20 +412,20 @@ package final class CodexTranslator {
     }
 
     /// Register before writing. The RPC reply names the target but is not a delivery receipt.
-    package func queuedRequest(_ id: String, startsTurn: Bool = false) {
+    func queuedRequest(_ id: String, startsTurn: Bool = false) {
         pendingSteer.insert(id)
         queuedInFlight.insert(id)
         if startsTurn { nextTurnQueued = id }
     }
 
-    package func queuedAccepted(_ id: String, turn: String?) {
+    func queuedAccepted(_ id: String, turn: String?) {
         queuedInFlight.remove(id)
         // Its receipt may already have arrived before the RPC resumed its caller.
         guard pendingSteer.contains(id), let turn, lastEndedTurn == turn else { return }
         dropQueued(id, via: "accepted-after-turn-ended")
     }
 
-    package func queuedRejected(_ id: String) {
+    func queuedRejected(_ id: String) {
         pendingSteer.remove(id)
         queuedInFlight.remove(id)
         if nextTurnQueued == id { nextTurnQueued = nil }
@@ -676,20 +676,20 @@ package final class CodexTranslator {
         out.append(.agentFinished(id: thread, status, result: lastText[thread] ?? info?.result))
     }
 
-    package func isFinished(_ thread: String) -> Bool { finished.contains(thread) }
+    func isFinished(_ thread: String) -> Bool { finished.contains(thread) }
 
     // MARK: - Commands
 
     /// A thread's `backgroundTerminals/list`.
-    package func terminalsListed(_ terminals: [JSONValue], owner: AgentID) { commands.listed(terminals, owner: owner, at: .now, into: &out) }
+    func terminalsListed(_ terminals: [JSONValue], owner: AgentID) { commands.listed(terminals, owner: owner, at: .now, into: &out) }
 
     /// Kore asked to terminate it: its kill is Kore's doing.
-    package func stopRequested(_ id: String) { commands.stopRequested(id) }
+    func stopRequested(_ id: String) { commands.stopRequested(id) }
 
-    package func stopRefused(_ id: String) { commands.stopRefused(id) }
+    func stopRefused(_ id: String) { commands.stopRefused(id) }
 
     /// `terminate` said it wasn't running any more.
-    package func commandGone(_ id: String) { commands.gone(id, at: .now, into: &out) }
+    func commandGone(_ id: String) { commands.gone(id, at: .now, into: &out) }
 
     /// The app-server ends without an `.exited` (a relaunch): its terminals, and the messages
     /// steered or queued into it and not yet taken, end with it.
@@ -703,14 +703,14 @@ package final class CodexTranslator {
 
     /// The app-server's process ended: the child threads it ran end with it, stopped. Observed
     /// ones (another client's) go on.
-    package func cliExited(observed: Set<String>) {
+    func cliExited(observed: Set<String>) {
         for id in unfinishedAgents() where !observed.contains(id) {
             finish(id, .stopped, source: .cliExited)
         }
     }
 
     /// Clear only the transport and work this app-server owned, retaining observed children.
-    package func accountStopped(observed: Set<String>) {
+    func accountStopped(observed: Set<String>) {
         for id in unfinishedAgents() where !observed.contains(id) {
             finish(id, .stopped, source: .accountSwitch)
         }
@@ -738,13 +738,13 @@ package final class CodexTranslator {
     }
 
     /// Child threads the history never saw end.
-    package func unfinishedAgents() -> [String] {
+    func unfinishedAgents() -> [String] {
         spawned.subtracting(finished).sorted()
     }
 
     /// A child thread another client runs ended, as its rollout says: its last answer and
     /// totals come with it.
-    package func agentEnded(_ thread: String, _ status: AgentStatus, _ info: CodexAgentThread, source: AgentLog.Source, via: String? = nil) {
+    func agentEnded(_ thread: String, _ status: AgentStatus, _ info: CodexAgentThread, source: AgentLog.Source, via: String? = nil) {
         guard spawned.contains(thread) else { return }
         agentThreads[thread] = info
         finish(thread, status, source: source, via: via)
@@ -781,7 +781,7 @@ package final class CodexTranslator {
     }
 
     /// Child threads this event names that haven't been looked up yet.
-    package func unseenAgents(in event: CodexEvent) -> [String] {
+    func unseenAgents(in event: CodexEvent) -> [String] {
         let ids: [String] =
             switch event {
             case .itemStarted(let item), .itemCompleted(let item): Self.agents(in: item)
@@ -861,7 +861,7 @@ package final class CodexTranslator {
 
     /// A child thread's turns (`thread/read`) as events of that agent. Its instructions aren't
     /// among them (multi-agent v2 sends them encrypted); user messages are forked history.
-    package func agentTurns(_ turns: [JSONValue], agent thread: String) -> [ChatEvent] {
+    func agentTurns(_ turns: [JSONValue], agent thread: String) -> [ChatEvent] {
         let pending = out
         out = []
         replaying = true
@@ -890,16 +890,16 @@ package final class CodexTranslator {
     // MARK: - Modes
 
     /// The user picked a preset in Kore; Codex runs the next turn with it.
-    package func userChanged(mode id: String) { setMode(id, .user, at: .now) }
+    func userChanged(mode id: String) { setMode(id, .user, at: .now) }
 
     /// The user picked a model: its window at once, before a turn on it reports one.
-    package func userChanged(window: Int) {
+    func userChanged(window: Int) {
         contextWindow = window
         if let contextUsed { reportContext(contextUsed, at: .now) }
     }
 
     /// The user toggled Plan in Kore (the toggle or `/plan`).
-    package func userChanged(plan on: Bool) { setPlan(on, .user, at: .now) }
+    func userChanged(plan on: Bool) { setPlan(on, .user, at: .now) }
 
     private func apply(_ settings: CodexTurnSettings, _ source: ModeSource, at date: Date) {
         setMode(settings.permissions.rawValue, source, at: date)
@@ -927,7 +927,7 @@ package final class CodexTranslator {
     package struct Carried: Sendable {
         package var mode: String?
         package var planMode: Bool
-        package var planKnown: Bool
+        var planKnown: Bool
         package var spawned: Set<String>
         package var finished: Set<String>
         package var background: Set<String> = []
@@ -1146,5 +1146,5 @@ package final class CodexTranslator {
     }
 
     /// Codex errors often carry the API's JSON body: its message (`CodexError`).
-    package static func cleanError(_ raw: String) -> String { CodexError.readable(raw) }
+    static func cleanError(_ raw: String) -> String { CodexError.readable(raw) }
 }

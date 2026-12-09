@@ -59,7 +59,7 @@ package enum BoxAsk: Sendable, Equatable {
         }
     }
 
-    package var isGit: Bool {
+    var isGit: Bool {
         switch self {
         case .gitStatus, .gitUnwatch, .gitDiff, .gitLineChanges: true
         default: false

@@ -83,7 +83,7 @@ package final class Chat: Identifiable {
     }
 
     /// Its cards are answered on the other side (a box's chat on this Mac): rules there decide.
-    package var answeredThere: Bool { backend?.followsUpThere == true }
+    var answeredThere: Bool { backend?.followsUpThere == true }
     /// Storylines: the CLI's backend now (the same one while the chat isn't reloaded).
     package var storyBackend: AnyObject? { backend }
     @ObservationIgnored private let resume: SessionSummary?
@@ -104,7 +104,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored private var importedEvents: [ChatEvent]?
     /// A past session's history hasn't been shown yet; messages sent meanwhile wait in `held`,
     /// so they come after it rather than above it.
-    @ObservationIgnored package private(set) var awaitingHistory: Bool
+    @ObservationIgnored private(set) var awaitingHistory: Bool
     @ObservationIgnored private var held: [ChatEvent] = []
     /// Messages sent while a turn ran, by Kore's id, until the CLI takes or drops them.
     @ObservationIgnored private var waiting: [String: (text: String, files: [Attachment], at: Date)] = [:]
@@ -191,7 +191,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored var arsenalReported: (to: UUID, at: Date)?
     /// This turn's report-to was taken up again for a turn the chat started by itself: its end
     /// reports once more, then it's dropped.
-    @ObservationIgnored package var arsenalRearmed = false
+    @ObservationIgnored var arsenalRearmed = false
     /// Kore's wake for waiting reports went (`arsenalWake`): the next turn is the chat's own.
     @ObservationIgnored var arsenalWakeTurnDue = false
     /// The last wake's message id: its echo isn't a message from someone.
@@ -233,13 +233,13 @@ package final class Chat: Identifiable {
     @ObservationIgnored private var fileGuardSync: Task<Void, Never>?
     @ObservationIgnored package var onOpenerChanged: (() -> Void)?
     /// What this chat's agent did through Arsenal, by turn, for a rollback's "Still done" line.
-    @ObservationIgnored package var arsenalDeeds: [ArsenalDeed] = []
+    @ObservationIgnored var arsenalDeeds: [ArsenalDeed] = []
     /// This chat's agent archived it (`kore_archive .`): done once its turn ends (`arsenalArchiveDone`).
     @ObservationIgnored package var arsenalArchiveAtEnd = false
     /// The chats this chat's agent archived, by their History ids: its agent puts these back.
     @ObservationIgnored package var arsenalArchived: [String] = []
     /// After a rollback: the chats it opened in the cut turns that still work (Stop them · Keep).
-    package internal(set) var rollbackOrphans: [Chat] = []
+    var rollbackOrphans: [Chat] = []
     @ObservationIgnored private var compactedInTurn = false
     /// Stop came while a compaction ran: however it ends short of done is said as stopped, not
     /// failed. Both CLIs report the cancel as a failure (`compactionFailed`).
@@ -293,7 +293,7 @@ package final class Chat: Identifiable {
     /// Its tab closed: nothing of it counts as running any more.
     package private(set) var closed = false
     /// Its reminder, and whether it came (`ChatReminder.swift`).
-    package internal(set) var reminderState: ReminderState?
+    var reminderState: ReminderState?
     /// Its reminder was set or cleared: its window keeps it with the tab.
     @ObservationIgnored package var onReminderChanged: (() -> Void)?
     /// The one timer every chat's reminder is on (tests: their own).
@@ -720,7 +720,7 @@ package final class Chat: Identifiable {
     }
 
     /// How long a message sent before the history came waits for it.
-    package static let heldPatience: Duration = .seconds(8)
+    static let heldPatience: Duration = .seconds(8)
 
     /// A message held for the history: shown after `heldPatience` if the history hasn't come.
     private func hold(_ message: ChatEvent) {
@@ -1833,7 +1833,7 @@ package final class Chat: Identifiable {
     }
 
     /// Opened as a fork of a chat here: its wheel shows before it has a session of its own.
-    @ObservationIgnored package private(set) var openedAsFork = false
+    @ObservationIgnored private(set) var openedAsFork = false
 
     /// The composer's context wheel shows: once the chat has a session, and a fork's from the
     /// moment it opens (its original's reading until its own, `seedForkContext`).
@@ -2008,7 +2008,7 @@ package final class Chat: Identifiable {
     }
 
     /// Messages sent during a compaction waiting for it to end.
-    package var heldForCompactionCount: Int { heldForCompaction.count }
+    var heldForCompactionCount: Int { heldForCompaction.count }
 
     /// The compaction is over (done, failed, stopped, or its CLI ended) and no turn runs: what was
     /// sent meanwhile goes now, under the ids its queued rows showed. A chat that can't take it
@@ -2113,7 +2113,7 @@ package final class Chat: Identifiable {
     /// this one's as a `historyReplaced` the taps see, and the services follow the cut (a box
     /// starts its log again, so every follower takes it; a Mac holding a box's chat sends it
     /// back whole).
-    package func adoptRollback(_ events: [ChatEvent], more: Bool) {
+    func adoptRollback(_ events: [ChatEvent], more: Bool) {
         sinceReplay = []
         dispatch(.historyReplaced(events))
         dispatch(.earlierHistory(more))
@@ -2288,7 +2288,7 @@ package final class Chat: Identifiable {
     }
 
     /// Stop all: every live command but the armed jobs.
-    package func stopAllCommands() {
+    func stopAllCommands() {
         for command in commands.stoppable { stopCommand(command.id) }
     }
 
@@ -2451,7 +2451,7 @@ package final class Chat: Identifiable {
     @ObservationIgnored private var modeInEffect: String?
 
     /// Until every mode pick made so far has reached the CLI.
-    package func modeSettled() async {
+    func modeSettled() async {
         while let changing = modeChanging { await changing.value }
     }
 
@@ -2673,7 +2673,7 @@ extension Chat: ModelListHolder {
 }
 
 /// Why a forwarded message didn't go, in a line.
-package struct CallRefusal: LocalizedError, CustomStringConvertible {
+struct CallRefusal: LocalizedError, CustomStringConvertible {
     package let message: String
     package init(_ message: String) { self.message = message }
     package var errorDescription: String? { message }

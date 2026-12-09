@@ -26,10 +26,10 @@ package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
 
     package static func key(_ c: Character) -> KeyChord { KeyChord(.character(c)) }
     package static func cmd(_ c: Character) -> KeyChord { KeyChord(.character(c), .command) }
-    package static func cmdShift(_ c: Character) -> KeyChord { KeyChord(.character(c), [.command, .shift]) }
-    package static func cmdOption(_ c: Character) -> KeyChord { KeyChord(.character(c), [.command, .option]) }
+    static func cmdShift(_ c: Character) -> KeyChord { KeyChord(.character(c), [.command, .shift]) }
+    static func cmdOption(_ c: Character) -> KeyChord { KeyChord(.character(c), [.command, .option]) }
     package static func ctrl(_ c: Character) -> KeyChord { KeyChord(.character(c), .control) }
-    package static let returnKey = KeyChord(.returnKey)
+    static let returnKey = KeyChord(.returnKey)
     package static let escape = KeyChord(.escape)
     package static let tab = KeyChord(.tab)
     package static let up = KeyChord(.up)
@@ -38,7 +38,7 @@ package struct KeyChord: Sendable, Equatable, CustomStringConvertible {
     package static let right = KeyChord(.right)
 
     /// A key equivalent: what menus and `.keyboardShortcut` answer, not the focused field.
-    package var isEquivalent: Bool { !modifiers.isDisjoint(with: [.command, .control]) }
+    var isEquivalent: Bool { !modifiers.isDisjoint(with: [.command, .control]) }
 
     /// ⌃⌥⇧⌘, in the order menus show them.
     package static func symbols(_ modifiers: NSEvent.ModifierFlags) -> String {

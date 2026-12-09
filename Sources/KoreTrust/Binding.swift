@@ -7,7 +7,7 @@ import Crypto
 
 /// Fields hashed together, each as a 4-byte big-endian length and its bytes, so no two field
 /// lists give the same input (`Tests/Fixtures/link/v2/bind.json` shows the bytes).
-package struct Prefixed: Sendable {
+struct Prefixed: Sendable {
     package private(set) var bytes = Data()
 
     package init() {}

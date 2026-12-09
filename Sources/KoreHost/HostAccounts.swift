@@ -41,7 +41,7 @@ package final class HostAccounts {
     package var paused: (String) -> Bool = { _ in false }
 
     /// The accounts as last listed (none before a list).
-    package var lastListed: [LinkAccount] { read?.accounts ?? [] }
+    var lastListed: [LinkAccount] { read?.accounts ?? [] }
 
     /// The next list reads every account again (one came, or went).
     package func forget() { read = nil }
@@ -210,7 +210,7 @@ package final class HostAccounts {
         defaults[folder].flatMap { exists($0) && $0 != LinkAccount.main ? $0 : nil }
     }
 
-    package func setFolderDefault(_ folder: String, _ id: String) {
+    func setFolderDefault(_ folder: String, _ id: String) {
         let value: String? = id == LinkAccount.main ? nil : id
         guard defaults[folder] != value else { return }
         defaults[folder] = value

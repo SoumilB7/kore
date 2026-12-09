@@ -13,20 +13,20 @@ import KoreCore
 package final class ClaudeAutoStops {
     nonisolated package static let idPrefix = "autostop-"
     /// The CLI's own words (claude 2.1.318) for its refusals in Auto.
-    nonisolated package static let classifierDenial = "Permission for this action was denied by the Claude Code auto mode classifier"
-    nonisolated package static let safetyDenial = "Permission for this command was denied by a built-in Claude Code safety check"
-    nonisolated package static let otherDenial = "Permission for this action has been denied. Reason: "
+    nonisolated static let classifierDenial = "Permission for this action was denied by the Claude Code auto mode classifier"
+    nonisolated static let safetyDenial = "Permission for this command was denied by a built-in Claude Code safety check"
+    nonisolated static let otherDenial = "Permission for this action has been denied. Reason: "
     /// A critical removal's card: no Run once, no Always allow.
     nonisolated package static let criticalLine = "Only you, in Manual mode."
     /// How long a Run once pass waits for its command.
-    nonisolated package static let passLife: TimeInterval = 600
+    nonisolated static let passLife: TimeInterval = 600
 
     nonisolated package static func title(_ command: String) -> String { "Claude stopped: it needs `\(oneLine(command, max: 120))`" }
     /// What the chat is sent after Run once or Always allow.
     nonisolated package static func continueMessage(_ command: String) -> String { "You may run `\(command)` once now; continue." }
 
     /// A refused call's error text, in the CLI's words.
-    nonisolated package static func isRefusal(_ text: String) -> Bool {
+    nonisolated static func isRefusal(_ text: String) -> Bool {
         text.hasPrefix(classifierDenial) || text.hasPrefix(safetyDenial) || text.hasPrefix(otherDenial)
     }
 
@@ -115,7 +115,7 @@ package final class ClaudeAutoStops {
     }
 
     /// Run once on the card `id`: a pass for exactly its command in this chat, once, for `passLife`.
-    package func runOnce(_ id: String) -> KoreAskList.Pass? {
+    func runOnce(_ id: String) -> KoreAskList.Pass? {
         guard let card, card.id == id, !card.critical else { return nil }
         self.card = nil
         pass = KoreAskList.Pass(command: card.command, cwd: card.cwd, until: now().addingTimeInterval(Self.passLife))
@@ -123,7 +123,7 @@ package final class ClaudeAutoStops {
     }
 
     /// The pass, while it is open (an expired one is gone).
-    package var openPass: KoreAskList.Pass? {
+    var openPass: KoreAskList.Pass? {
         if let pass, now().timeIntervalSince1970 >= pass.until { self.pass = nil }
         return pass
     }

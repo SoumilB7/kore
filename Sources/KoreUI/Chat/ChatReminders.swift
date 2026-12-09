@@ -85,7 +85,7 @@ package enum ChatReminders {
     }
 
     /// 9:00 the next morning.
-    package static func tomorrowNine(after now: Date, calendar: Calendar = .current) -> Date {
+    static func tomorrowNine(after now: Date, calendar: Calendar = .current) -> Date {
         let day = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
         return calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
     }

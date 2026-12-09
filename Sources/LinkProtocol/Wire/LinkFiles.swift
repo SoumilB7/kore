@@ -197,7 +197,7 @@ package enum LinkFiles {
     /// A write's text above this goes as an upload (`blob`): a frame from the client is 256 KiB.
     package static let inlineMax = 160 * 1024
     /// A path's longest form on the wire.
-    package static let pathMax = 4096
+    static let pathMax = 4096
 
     /// A path the box takes: absolute, no NUL or newline, not too long.
     package static func plainPath(_ path: String?) -> Bool {

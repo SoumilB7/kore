@@ -123,7 +123,7 @@ package struct FolderRewrite: Sendable, Equatable {
     package private(set) var ids: (from: [UInt8], to: [UInt8])?
     /// A copy of a running chat: a last row the CLI is still writing (no newline, not JSON yet)
     /// is left out rather than copied torn.
-    package var dropsPartial = false
+    var dropsPartial = false
 
     package static func == (a: FolderRewrite, b: FolderRewrite) -> Bool {
         a.pairs.map(\.from) == b.pairs.map(\.from) && a.pairs.map(\.to) == b.pairs.map(\.to) && a.ids?.from == b.ids?.from

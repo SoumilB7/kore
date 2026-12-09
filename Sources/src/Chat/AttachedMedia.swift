@@ -16,8 +16,8 @@ package struct AttachedMedia: Sendable {
     /// The frames, as JPEG files in a folder of Kore's own (Codex takes images by path).
     package let frames: [URL]
 
-    package static let maxFrames = 8
-    package static let secondsPerFrame = 3.0
+    static let maxFrames = 8
+    static let secondsPerFrame = 3.0
 
     /// Whether `url` is a video or audio file (by its type), and which.
     package static func kind(of url: URL) -> (video: Bool, audio: Bool) {

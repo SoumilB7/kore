@@ -127,10 +127,10 @@ final class FolderInfo {
     // MARK: Storylines
 
     /// The open Info's lines, "title value", and whether its count is done.
-    package static var storyLines: [String] {
+    static var storyLines: [String] {
         OptionsMenu.shared.items.filter(\.fact).map { [$0.title, $0.key].compactMap { $0 }.joined(separator: " ") }
     }
-    package static var storyDone: Bool { current?.usage.done == true || current?.failure != nil }
+    static var storyDone: Bool { current?.usage.done == true || current?.failure != nil }
 }
 
 /// The Mac's count's totals to the main thread at most ten times a second (the last word goes

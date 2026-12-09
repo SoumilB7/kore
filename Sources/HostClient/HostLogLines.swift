@@ -17,7 +17,7 @@ extension HostLog {
     }
 
     /// A link's end: one wide `link` line when it was up (`up`: since when), else `dropped`.
-    package static func linkEnded(_ alias: String, id: String?, route: HostRoute?, up: Date?, reason: String?) {
+    static func linkEnded(_ alias: String, id: String?, route: HostRoute?, up: Date?, reason: String?) {
         let end = ending(reason)
         guard let up, let id else { return KoreLog.named("hosts").write(.warn, "dropped", ["host": alias, "end": end]) }
         let routeName: String? = switch route {

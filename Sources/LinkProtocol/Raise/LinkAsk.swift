@@ -29,7 +29,7 @@ package enum LinkAsk {
     }
 
     /// Arsenal's tiers from lowest ("off") up: a move up is a raise.
-    package static func arsenalRaises(from current: String?, to tier: String) -> Bool {
+    static func arsenalRaises(from current: String?, to tier: String) -> Bool {
         let order = ["off"] + LinkPolicy.arsenalTiers
         guard let to = order.firstIndex(of: tier) else { return true }
         return to > (order.firstIndex(of: current ?? "off") ?? 0)

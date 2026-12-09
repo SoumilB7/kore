@@ -100,7 +100,7 @@ public enum CodexAuth {
 
     /// What `account/login/start` answers: the page to open, and for a device code, the code.
     public struct Prompt: Sendable, Equatable {
-        public let loginId: String
+        let loginId: String
         public let url: URL
         public let userCode: String?
 

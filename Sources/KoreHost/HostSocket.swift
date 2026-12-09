@@ -148,7 +148,7 @@ private enum Glue {
     }
 }
 
-package enum HostSocketError: Error, CustomStringConvertible {
+enum HostSocketError: Error, CustomStringConvertible {
     case failed(String)
     package var description: String {
         switch self {
@@ -186,7 +186,7 @@ extension HostSocket: LinkWire {}
 package final class HostSocket {
     package let fd: Int32
     /// The process at the other end when it connected (a Unix socket's peer), 0 when unknown.
-    package let peerPid: Int32
+    let peerPid: Int32
     /// What `fd` is open on: a number something else closed and the system gave out again is
     /// never read or written as this socket (a blocking read there would hold the main thread).
     private let identity: Sockets.Identity?
@@ -201,8 +201,8 @@ package final class HostSocket {
     package var drained: (@MainActor () -> Void)?
     private let cue = DrainCue()
 
-    package static let outboundCap = 8 * 1024 * 1024
-    package static let lowWater = 256 * 1024
+    static let outboundCap = 8 * 1024 * 1024
+    static let lowWater = 256 * 1024
 
     init(fd: Int32) {
         self.fd = fd

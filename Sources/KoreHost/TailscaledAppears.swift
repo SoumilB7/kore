@@ -12,7 +12,7 @@ import Musl
 /// folder changing (systemd makes `/run/tailscale` again, tailscaled binds its socket there).
 /// inotify on Linux (the folder and its parent, since the unit's `RuntimeDirectory` goes with the
 /// daemon), a vnode source on a Mac box. Nothing polls; the closure it gives back stops it.
-package enum TailscaledAppears {
+enum TailscaledAppears {
     package static func watch(socket: String = BoxOS.here == .macos ? LocalAPIDiscovery.macSocket : LocalAPIDiscovery.linuxSocket, _ changed: @escaping @Sendable () -> Void) -> (@Sendable () -> Void)? {
         let folder = (socket as NSString).deletingLastPathComponent
         #if canImport(Darwin)

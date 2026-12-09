@@ -163,7 +163,7 @@ package enum JupyterAddress {
     /// The one line to show before connecting over plain http to a host that isn't this Mac or
     /// on the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48, `*.ts.net`); nil for https and those.
     /// A name is looked up (each address it has must be local or tailnet).
-    package static func plainWarning(_ address: String) async -> String? {
+    static func plainWarning(_ address: String) async -> String? {
         guard let (base, _) = parse(address), base.scheme == "http", let host = base.host,
               !isPrivate(host: host, addresses: []) else { return nil }
         let addresses = await Task.detached(priority: .userInitiated) { resolve(host) }.value
@@ -270,7 +270,7 @@ package final class JupyterRemotes {
     /// Kore is quitting: the kernels Kore started on these servers end (its sessions only, all
     /// at once), and the main thread waits at most `seconds`. Any left are ended at the next
     /// connect (`endLeftovers`).
-    package func endKoreSessions(within seconds: Double = 1) {
+    func endKoreSessions(within seconds: Double = 1) {
         let group = DispatchGroup()
         for engine in Array(engines.values) + retired { engine.endKoreSessions(group) }
         _ = group.wait(timeout: .now() + seconds)

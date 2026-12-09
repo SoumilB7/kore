@@ -15,13 +15,13 @@ import src
 package final class ArsenalAsks {
     package static let shared = ArsenalAsks()
     package static let lifetime: TimeInterval = 30 * 60
-    package static let asksPerHour = 20
+    static let asksPerHour = 20
     package static let fetchesPerHour = FetchRules.fetchesPerHour
 
     /// The clock: tests move it.
     package var now: () -> Date = Date.init
     /// How often a held ask looks again for its chat to be idle.
-    package var deliverEvery: Duration = .milliseconds(300)
+    var deliverEvery: Duration = .milliseconds(300)
 
     package enum End: Equatable, Sendable { case answered, expired, gone, cancelled, withdrawn }
 
@@ -29,8 +29,8 @@ package final class ArsenalAsks {
         package let id: String
         package let asker: String
         package let target: String
-        package let askerName: String
-        package let targetName: String
+        let askerName: String
+        let targetName: String
         package let question: String
         package let created: Date
         /// The asker's turn it was asked in (`Chat.arsenalTurn`): a rollback past it cancels it.
@@ -77,7 +77,7 @@ package final class ArsenalAsks {
     /// Why `asker` can't ask `target` now (after "Not asked: "); nil when it can. The target at
     /// Window or above in the asker's window, at Workspace or above in another (it answers back
     /// across windows), never itself, never while it's answering an ask (one hop), 20 an hour.
-    package func askRefusal(asker: String, target: String, targetName: String, targetTier: AgentTier, sameWindow: Bool = true) -> String? {
+    func askRefusal(asker: String, target: String, targetName: String, targetTier: AgentTier, sameWindow: Bool = true) -> String? {
         if asker == target { return "a chat doesn't ask itself" }
         if let open = answering(asker) { return "this chat is answering \(open.askerName)'s ask, so it asks no one until it has (one hop)" }
         let needs: AgentTier = sameWindow ? .own : .drive
@@ -89,7 +89,7 @@ package final class ArsenalAsks {
     }
 
     /// Why `chat` can't answer ask `id` (after "Not answered: "); nil when it can.
-    package func replyRefusal(_ id: String, from chat: String) -> String? {
+    func replyRefusal(_ id: String, from chat: String) -> String? {
         expireDue()
         guard let ask = asks[id] else { return "no ask has the id \u{201C}\(id.prefix(40))\u{201D}" }
         guard ask.target == chat else { return "that ask is to another chat" }
@@ -104,12 +104,12 @@ package final class ArsenalAsks {
     }
 
     /// Why `chat` can't fetch now (after "Not fetched: "); nil when it can.
-    package func fetchRefusal(_ chat: String) -> String? {
+    func fetchRefusal(_ chat: String) -> String? {
         guard let free = fetchBudgets[chat]?.nextFree(at: now()) else { return nil }
         return "\(Self.fetchesPerHour) fetches an hour at most: " + AgentChannel.freesUp(free, now: now())
     }
 
-    package func spentFetch(_ chat: String) {
+    func spentFetch(_ chat: String) {
         _ = fetchBudgets[chat, default: RateLimiter(limit: Self.fetchesPerHour, per: 3600)].take(at: now())
     }
 
@@ -182,7 +182,7 @@ package final class ArsenalAsks {
 
     /// Asks past their 30 minutes end, their waiters told; long-ended ones are let go.
     @discardableResult
-    package func expireDue() -> [Ask] {
+    func expireDue() -> [Ask] {
         let now = now()
         var ended: [Ask] = []
         for (id, var ask) in asks {
@@ -199,7 +199,7 @@ package final class ArsenalAsks {
     }
 
     /// `done` once the ask ends (now, when it has).
-    package func whenEnded(_ id: String, _ done: @escaping @MainActor (Ask) -> Void) {
+    func whenEnded(_ id: String, _ done: @escaping @MainActor (Ask) -> Void) {
         expireDue()
         guard let ask = asks[id] else { return }
         if ask.open { waiters[id, default: []].append(done) } else { done(ask) }
@@ -251,7 +251,7 @@ package final class ArsenalAsks {
 
     /// Held asks go to their chats once each is idle: no turn, nothing queued, nothing waiting
     /// for the network. One look now, then every `deliverEvery` while any is held.
-    package func deliverHeld() {
+    func deliverHeld() {
         expireNoticed()
         let held = asks.values.filter { $0.open && !$0.delivered }.sorted { $0.created < $1.created }
         guard !held.isEmpty else {

@@ -431,10 +431,10 @@ package struct BoxSetup: Sendable {
     }
 
     /// A new host key's line before its fingerprint is known (the box list then looks for it).
-    package static func newKeyLine(_ name: String, _ ssh: String) -> String { "\(name)'s host key is new · \(ssh) once in Terminal" }
+    static func newKeyLine(_ name: String, _ ssh: String) -> String { "\(name)'s host key is new · \(ssh) once in Terminal" }
 
     /// A line that's a new host key's (`newKeyLine`), for the SSH name or destination it's about.
-    package static func isNewKey(_ line: String) -> Bool { line.contains("'s host key is new · ") && line.hasSuffix(" once in Terminal") }
+    static func isNewKey(_ line: String) -> Bool { line.contains("'s host key is new · ") && line.hasSuffix(" once in Terminal") }
 
     // MARK: This Mac's grant
 
@@ -454,7 +454,7 @@ package struct BoxSetup: Sendable {
         defaults?.string(forKey: grantKey(alias)) ?? macGrantName()
     }
 
-    package static func setGrant(_ grant: String, for alias: String, defaults: UserDefaults? = .standard) {
+    static func setGrant(_ grant: String, for alias: String, defaults: UserDefaults? = .standard) {
         defaults?.set(grant, forKey: grantKey(alias))
     }
 

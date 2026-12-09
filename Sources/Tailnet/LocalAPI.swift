@@ -53,16 +53,16 @@ package struct LocalAPIDiscovery: Sendable {
     package static let linuxSocket = "/var/run/tailscale/tailscaled.sock"
     /// Where Linux packages put tailscaled: installed, its socket gone, is stopped (never a
     /// second node of Kore's own beside it).
-    package static let linuxDaemons = ["/usr/sbin/tailscaled", "/usr/bin/tailscaled", "/usr/local/sbin/tailscaled", "/usr/local/bin/tailscaled"]
+    static let linuxDaemons = ["/usr/sbin/tailscaled", "/usr/bin/tailscaled", "/usr/local/sbin/tailscaled", "/usr/local/bin/tailscaled"]
     package static let macSocket = "/var/run/tailscaled.socket"
-    package static let macPortLink = "/Library/Tailscale/ipnport"
-    package static let macTokenPrefix = "/Library/Tailscale/sameuserproof-"
+    static let macPortLink = "/Library/Tailscale/ipnport"
+    static let macTokenPrefix = "/Library/Tailscale/sameuserproof-"
     package static let macApp = "/Applications/Tailscale.app"
     /// Open-source tailscaled installed as a system daemon (`tailscaled install-system-daemon`).
-    package static let macDaemon = "/Library/LaunchDaemons/com.tailscale.tailscaled.plist"
+    static let macDaemon = "/Library/LaunchDaemons/com.tailscale.tailscaled.plist"
     /// The two builds of the Mac app, by bundle id.
-    package static let standaloneID = "io.tailscale.ipn.macsys"
-    package static let appStoreID = "io.tailscale.ipn.macos"
+    static let standaloneID = "io.tailscale.ipn.macsys"
+    static let appStoreID = "io.tailscale.ipn.macos"
 
     /// The Mac app as found in /Applications.
     package enum MacApp: Equatable, Sendable {

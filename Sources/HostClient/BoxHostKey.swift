@@ -97,7 +97,7 @@ package enum BoxHostKey {
     }
 
     /// The name ssh looks a host up by in known_hosts, from `ssh -G`.
-    package static func knownHostsName(config: String) -> String? {
+    static func knownHostsName(config: String) -> String? {
         var said: [String: String] = [:]
         for line in config.split(whereSeparator: \.isNewline) {
             let words = line.split(separator: " ").map(String.init)
@@ -120,20 +120,20 @@ package enum BoxHostKey {
     }
 
     /// The line for a box that shows another key than it had: never a Trust.
-    package static func differentLine(_ ssh: String, _ fingerprints: [String]) -> String {
+    static func differentLine(_ ssh: String, _ fingerprints: [String]) -> String {
         "This could be an attack: \(ssh) shows a different key than before, so Kore won't trust it · check with the box · "
             + (fingerprints.first ?? "a key Kore couldn't read")
     }
 
     /// The known_hosts file ssh writes for `alias` (`ssh -G`'s first `userknownhostsfile`, `~`
     /// expanded); `~/.ssh/known_hosts` when it doesn't say.
-    package static func knownHostsFile(_ alias: String, shell: BoxShell, home: String = NSHomeDirectory()) async -> String {
+    static func knownHostsFile(_ alias: String, shell: BoxShell, home: String = NSHomeDirectory()) async -> String {
         let address = BoxAddress(alias)
         let said = await BoxShell.process(shell.ssh, ["-G"] + (address?.options ?? []) + ["--", address?.host ?? alias], limit: shell.reach)
         return knownHostsFile(config: said.ok ? said.output : "", home: home)
     }
 
-    package static func knownHostsFile(config: String, home: String) -> String {
+    static func knownHostsFile(config: String, home: String) -> String {
         let fallback = home + "/.ssh/known_hosts"
         for line in config.split(whereSeparator: \.isNewline) {
             let words = line.split(separator: " ").map(String.init)

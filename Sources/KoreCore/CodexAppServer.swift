@@ -127,7 +127,7 @@ public actor CodexAppServer {
         try write(["id": id, "result": result])
     }
 
-    public func respondError(to id: JSONValue, code: Int = -32601, message: String) throws {
+    func respondError(to id: JSONValue, code: Int = -32601, message: String) throws {
         try write(["id": id, "error": ["code": .number(Double(code)), "message": .string(message)]])
     }
 

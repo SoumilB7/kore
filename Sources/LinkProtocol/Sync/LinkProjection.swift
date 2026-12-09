@@ -130,7 +130,7 @@ package enum LinkProjection {
     }
 
     /// An attachment's ref: its message's id and its place there. It names nothing on disk.
-    package static func attachmentRef(entryId: String, index: Int) -> String { "\(entryId)/\(index)" }
+    static func attachmentRef(entryId: String, index: Int) -> String { "\(entryId)/\(index)" }
 
     package static func attachmentKind(_ kind: Attachment.Kind) -> LinkAttachment.Kind {
         switch kind {

@@ -48,26 +48,26 @@ package final class ScriptedAccounts {
     /// A login folder's own reply, by "<cli>/<login>" ("main": the CLI's own folder): it answers
     /// in place of `status` while that login is the one read (the one a sign-in is for, else the
     /// active one), so another login read meanwhile keeps its own.
-    package var statusOf: [String: JSONValue] = [:]
+    var statusOf: [String: JSONValue] = [:]
     package var start: [String: Start] = [:]
     /// A sign-out that fails, with the CLI's words.
-    package var signOutFails: [String: String] = [:]
+    var signOutFails: [String: String] = [:]
     /// A status read that fails, with the CLI's words (Codex's lapsed login fails `account/read`).
-    package var statusFails: [String: String] = [:]
+    var statusFails: [String: String] = [:]
     /// Added to each CLI's status: its policy (`forcedLoginMethod`, `allowedProviders`,
     /// `awsAuthRefresh`), as Kore reads it.
     package var policy: [String: JSONValue] = [:]
     /// The next typed key is refused, with the CLI's words.
-    package var keyFails: [String: String] = [:]
+    var keyFails: [String: String] = [:]
     /// The key each CLI last took: for a check that it arrived (a storyline's made-up key).
     package private(set) var keys: [String: String] = [:]
     /// What an open panel picks.
-    package var chosenFile: URL?
+    var chosenFile: URL?
     /// CLIs whose status first looks for the binary, as the real CLIs' does (`CLIExecutable`,
     /// in a storyline's own `places`): not found, the status read fails as the real one would.
     package var lookup: Set<String> = []
     /// The CLIs' own login files while storylines run: never the real ones.
-    package let loginVault = MemoryLoginVault()
+    let loginVault = MemoryLoginVault()
     /// The sign-in waiting for the browser, by provider.
     private var waiting: [String: CheckedContinuation<JSONValue?, any Error>] = [:]
 
@@ -142,7 +142,7 @@ package final class ScriptedAccounts {
     }
 
     /// Whether a sign-in waits for the browser.
-    package func isWaiting(_ provider: String) -> Bool { waiting[provider] != nil }
+    func isWaiting(_ provider: String) -> Bool { waiting[provider] != nil }
 
     private func calls(_ provider: String) -> AccountCalls {
         AccountCalls(

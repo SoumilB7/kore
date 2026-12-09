@@ -146,7 +146,7 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case pipeSend = "pipe.send"
 
     /// A file command (1.7, 1.8, 1.12's `sync.apply`): answered with a `FilesResult`, full grants only.
-    package var onFiles: Bool {
+    var onFiles: Bool {
         switch route {
         case .files, .pipe: true
         default: false
@@ -248,7 +248,7 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var sectionId: String?
     package var toTab: Bool?
     package var swatch: String?
-    package var mergeInto: String?
+    var mergeInto: String?
     package var remove: Bool?
     package var recentId: String?
     package var sessionId: String?

@@ -50,7 +50,7 @@ public enum CLIExecutable {
 
         /// The first line with words in it: a JSON line's error message (none: skipped), any other
         /// line as it is, without terminal colours, at most 200 characters.
-        public static func firstError(_ output: String) -> String? {
+        static func firstError(_ output: String) -> String? {
             for raw in output.split(whereSeparator: \.isNewline) {
                 let line = raw.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
                     .trimmingCharacters(in: .whitespaces)

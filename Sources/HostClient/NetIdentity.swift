@@ -85,7 +85,7 @@ package struct FileSecrets: NetSecrets {
     }
 
     /// Out of Time Machine: the folder and what's in it (the flag is the folder's own, kept).
-    package func excludeFromBackup() { BackupExclusion.exclude(folder) }
+    func excludeFromBackup() { BackupExclusion.exclude(folder) }
 }
 
 /// Keeps Kore's secrets and the tailnet's state out of backups: a backup is a copy off this Mac.
@@ -147,7 +147,7 @@ package struct EnclaveKeys: Sendable {
 /// A P-256 identity key in this Mac's Secure Enclave: what's kept is CryptoKit's encrypted blob,
 /// which only this chip can use. Copied off the Mac it signs nothing; on this Mac, a process of
 /// the same user can still ask the enclave to sign with it.
-package struct EnclaveIdentity: IdentitySigner {
+struct EnclaveIdentity: IdentitySigner {
     package let blob: Data
     package let publicKey: Data
 
@@ -383,7 +383,7 @@ package struct MacIdentity: Sendable {
 }
 
 /// The stand-in enclave's key (tests): a software key that isn't a file key.
-package struct StandInEnclave: IdentitySigner {
+struct StandInEnclave: IdentitySigner {
     package let key: SoftwareIdentity
     package var publicKey: Data { key.publicKey }
     package func sign(_ message: Data) throws -> Data { try key.sign(message) }
@@ -421,7 +421,7 @@ package final class MacKeyHandover: PeerSigner {
     package func signer(for peer: UUID) -> any IdentitySigner { moved.contains(peer) || trying(peer) ? new : old }
 
     /// `peer` turned the old key away: its next proof is with the new key.
-    package func tryNew(_ peer: UUID) { _ = tried.withLock { $0.insert(peer) } }
+    func tryNew(_ peer: UUID) { _ = tried.withLock { $0.insert(peer) } }
     package func trying(_ peer: UUID) -> Bool { tried.withLock { $0.contains(peer) } }
 
     /// The peers that took the new key.

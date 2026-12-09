@@ -17,7 +17,7 @@ public final class PlanWindowBook: @unchecked Sendable {
     }
 
     /// Nil: this account's answers haven't said yet.
-    public func hasSession(_ account: String) -> Bool? {
+    func hasSession(_ account: String) -> Bool? {
         lock.withLock { loaded()[account] }
     }
 

@@ -173,7 +173,7 @@ package final class BoxList {
     /// The box as its link knows it while that link is up (on KoreNet or SSH's), for Update.
     /// Kore's list (`shared`) asks the alias's live link; any other list (a test's) has none
     /// unless it sets its own, so another test's link to the same alias is never its.
-    @ObservationIgnored package var netBox: @MainActor (String) -> BoxUpdates.Box? = { _ in nil }
+    @ObservationIgnored var netBox: @MainActor (String) -> BoxUpdates.Box? = { _ in nil }
     /// Whether the box's link is up on KoreNet, else on SSH's route (`shared`: the live link's).
     @ObservationIgnored package var linkOnNet: @MainActor (String) -> Bool = { _ in true }
     /// A box's setup jobs over its link while that link is up, on KoreNet or SSH's route; nil
@@ -197,13 +197,13 @@ package final class BoxList {
     /// This Kore's version (tests: theirs).
     @ObservationIgnored package var appVersion: () -> String? = { HostWire.appVersion }
     /// This Kore's source commit, for the push's audit (tests: theirs).
-    @ObservationIgnored package var buildCommit: () -> String? = { BoxHostBuild.here.commit }
+    @ObservationIgnored var buildCommit: () -> String? = { BoxHostBuild.here.commit }
     /// This Mac's kore-host for a box's platform, to push over the link (tests: theirs).
     @ObservationIgnored package var pushBinary: @Sendable (String) async throws -> (url: URL, temporary: Bool) = { platform in
         try await BoxBinary.local(BoxBinary.Request(platform: platform))
     }
     /// How often an update over KoreNet is looked at while it runs.
-    @ObservationIgnored package var updateTick: Duration = .seconds(1)
+    @ObservationIgnored var updateTick: Duration = .seconds(1)
 
     /// The box's link on KoreNet: up there now, or asleep and last up there (`before`: the up it
     /// was last). Nil when it isn't.
@@ -951,10 +951,10 @@ package final class BoxList {
     @ObservationIgnored package var keygen = BoxHostKey.keygen
     /// Looks for a new host key's fingerprint (`BoxHostKey.scan`); tests set their own, and a test
     /// process without one never runs ssh for it.
-    @ObservationIgnored package var scanKey: (@Sendable (String, BoxShell, String) async -> (fingerprints: [String], lines: [String])?)? =
+    @ObservationIgnored var scanKey: (@Sendable (String, BoxShell, String) async -> (fingerprints: [String], lines: [String])?)? =
         KoreLog.isTestProcess ? nil : { @Sendable alias, shell, keygen in await BoxHostKey.scan(alias, shell: shell, keygen: keygen) }
     /// Where Trust writes (tests: theirs); nil: the file ssh's config names.
-    @ObservationIgnored package var knownHosts: String?
+    @ObservationIgnored var knownHosts: String?
 
     /// The keys ssh trusts a box with (`BoxHostKey.known`); tests set their own, as `scanKey`.
     @ObservationIgnored package var knownKeys: (@Sendable (String, BoxShell, String) async -> Set<String>)? =
@@ -963,7 +963,7 @@ package final class BoxList {
 
     /// The SSH keys a box last had over `ssh`: what a new one is compared with. None for a box
     /// Kore hasn't reached over it since it keeps them, or one forgotten.
-    package func keysSeen(_ ssh: String) -> Set<String> { Set(defaults?.stringArray(forKey: Self.keysKey + ssh) ?? []) }
+    func keysSeen(_ ssh: String) -> Set<String> { Set(defaults?.stringArray(forKey: Self.keysKey + ssh) ?? []) }
 
     /// ssh just reached the box, so its key is one known_hosts holds: kept, for when its address changes.
     private func noteKeys(_ alias: String) {

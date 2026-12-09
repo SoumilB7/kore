@@ -15,11 +15,11 @@ package class Storyline: NSObject {
     package class var variants: [Variant] { [.only] }
     /// Families (classes that only exist to be subclassed) aren't run themselves. A family says
     /// so for itself only (`self == ChatStoryline.self`), since subclasses inherit the answer.
-    package class var isFamily: Bool { false }
+    class var isFamily: Bool { false }
 
     /// Its windows read as covered, as AppKit reports the harness's off-screen windows: for the
     /// stories that test what a covered window draws. The rest count them as on screen.
-    package class var seesOcclusion: Bool { tags.contains(.energy) }
+    class var seesOcclusion: Bool { tags.contains(.energy) }
 
     /// The variant this run tells.
     package internal(set) var variant: Variant = .only
@@ -30,7 +30,7 @@ package class Storyline: NSObject {
     package func steps() -> [any Step] { [] }
 
     /// The name in reports and `--name`.
-    package class var storyName: String { String(describing: self) }
+    class var storyName: String { String(describing: self) }
 }
 
 /// A label for picking storylines to run.
@@ -56,7 +56,7 @@ package struct Tag: Hashable, Sendable, ExpressibleByStringLiteral, CustomString
     package static let live: Tag = "live"
     /// Presses real shortcuts through the window server: runs only with `--real-input` (the
     /// owner OKs each such run in chat), and reports as skipped otherwise.
-    package static let realInput: Tag = "realinput"
+    static let realInput: Tag = "realinput"
 }
 
 /// One telling of a storyline.

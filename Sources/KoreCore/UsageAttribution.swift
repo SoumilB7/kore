@@ -108,7 +108,7 @@ extension UsageAttribution {
 public struct UsageCopy<Value: Sendable>: Sendable {
     public var key: UInt64
     /// When its file was made: the oldest file owns the request.
-    public var born: Date
+    var born: Date
     public var time: Date
     public var value: Value
 
@@ -461,7 +461,7 @@ extension UsageAttribution {
 
     /// Kore's requests' points summed per chat, sub-agents and background agents into their
     /// chat; largest first.
-    public static func rollup(_ requests: [UsageRequest], points: [Double]) -> [ChatShare] {
+    static func rollup(_ requests: [UsageRequest], points: [Double]) -> [ChatShare] {
         var chats: [String: ChatShare] = [:]
         var agents: [String: Set<String>] = [:]
         for (request, share) in zip(requests, points) where request.kore {

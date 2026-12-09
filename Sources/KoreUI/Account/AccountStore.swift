@@ -178,7 +178,7 @@ package final class AccountStore {
 
     /// Which login a sign-in is for: the active one, a new one, or another listed one (nil:
     /// main), signed in again in its own folder.
-    package enum Aim: Equatable {
+    enum Aim: Equatable {
         case active
         case new
         case login(String?)
@@ -266,7 +266,7 @@ package final class AccountStore {
     func flow(_ provider: String) -> Flow? { flows[provider] }
     func generation(_ provider: String) -> Int { generations[provider] ?? 0 }
     func isReading(_ provider: String) -> Bool { reading.contains(provider) }
-    package func isMissing(_ provider: String) -> Bool { missing.contains(provider) }
+    func isMissing(_ provider: String) -> Bool { missing.contains(provider) }
 
     /// The CLI's login operations: a storyline host's scripted ones, else the CLI's own.
     private func ops(_ provider: String) -> AccountOps? {
@@ -797,7 +797,7 @@ package final class AccountStore {
     /// What a box says is signed in there (`account.list`): a login Kore moved there that it no
     /// longer lists isn't on it any more. The same email signed in there is never taken for a
     /// move: signed in there on its own, it has its own tokens.
-    package func noteBox(_ box: String, cli: String, signedIn emails: [String]) {
+    func noteBox(_ box: String, cli: String, signedIn emails: [String]) {
         guard !onBox else { return }
         if CLIProfiles.noteGone(cli, box: box, signedIn: Set(emails)) { loginsVersion += 1 }
     }

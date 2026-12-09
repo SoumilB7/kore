@@ -327,7 +327,7 @@ package struct DropPreview: Equatable, Sendable {
     package var incoming: CGRect
     /// The tile it lands on (dimmed), and that tile's place after: outlined and named.
     package var target: UUID?
-    package var targetPlace: CGRect?
+    var targetPlace: CGRect?
     /// A tile whose chat would go to the strip: its ghost tab shows there.
     package var displaced: UUID?
 }

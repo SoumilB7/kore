@@ -284,7 +284,7 @@ package struct BoardGutter: Equatable, Sendable {
     package let lengths: [CGFloat]
     package let mins: [CGFloat]
     /// Each child can be pinned to a chip's height.
-    package let pinnable: [Bool]
+    let pinnable: [Bool]
     package let gap: CGFloat
 
     /// Its middle along the axis.
@@ -309,7 +309,7 @@ package struct BoardFrames: Equatable, Sendable {
     package var tiles: [UUID: CGRect] = [:]
     package var gutters: [BoardGutter] = []
     /// Splits that stacked to fit (their stored axis was a row).
-    package var stacked = 0
+    var stacked = 0
 
     package func gutter(_ id: GutterID) -> BoardGutter? { gutters.first { $0.id == id } }
 }
@@ -501,7 +501,7 @@ extension Board {
 // MARK: - Gutters
 
 /// A gutter's drag: the lengths its split's children take with it moved.
-package enum GutterDrag {
+enum GutterDrag {
     /// What a snapped gutter lines up with, for its label.
     package enum Snap: Equatable, Sendable {
         case share(String)
@@ -567,7 +567,7 @@ package enum GutterDrag {
 /// A grip pulled (board-resize-2.html, option A): the edge on the side it's pulled toward
 /// follows the pointer, the other stays, and the room between becomes a slot once it's at least
 /// a tile's least (`tileMin`) along the axis.
-package struct RoomPull: Equatable, Sendable {
+struct RoomPull: Equatable, Sendable {
     package let gutter: BoardGutter
     /// Along the axis, as far as the shrinking side can give; forward is right or down.
     package let delta: CGFloat
@@ -703,7 +703,7 @@ extension Board {
 
     /// A slot in the room a grip opened: after the gutter's child in its split, which takes
     /// `lengths` (one more than it had).
-    package mutating func openSlot(_ gutter: GutterID, lengths: [CGFloat], slot: UUID) {
+    mutating func openSlot(_ gutter: GutterID, lengths: [CGFloat], slot: UUID) {
         guard let section = gutter.section, let body = self.section(section)?.body,
             case .split(let axis, var children)? = body.node(at: gutter.path), children.count + 1 == lengths.count,
             children.indices.contains(gutter.index)
@@ -714,7 +714,7 @@ extension Board {
     }
 
     /// A slot out: its room goes back to its siblings in proportion, as they were.
-    package mutating func closeSlot(_ slot: UUID) {
+    mutating func closeSlot(_ slot: UUID) {
         guard let section = section(of: slot), let path = section.body?.path(where: { $0.id == slot }) else { return }
         updateBody(of: section.id) { $0?.removing(at: path, spread: true) }
     }
@@ -892,7 +892,7 @@ extension Board {
 
     /// A section out: its tiles merge into its neighbour, so no chat goes with it. The last
     /// section only empties.
-    package mutating func removeSection(_ id: UUID) {
+    mutating func removeSection(_ id: UUID) {
         guard let path = root.path(where: { $0.id == id }) else { return }
         guard let index = path.last, case .split(_, let children)? = root.node(at: Array(path.dropLast())) else {
             updateSection(id) { $0.body = nil }
@@ -939,7 +939,7 @@ extension Board {
 package struct BoardHistory: Codable, Equatable, Sendable {
     package private(set) var board: Board
     package private(set) var undoStack: [Board] = []
-    package private(set) var redoStack: [Board] = []
+    private(set) var redoStack: [Board] = []
 
     package init(_ board: Board) { self.board = board }
 
@@ -957,7 +957,7 @@ package struct BoardHistory: Codable, Equatable, Sendable {
     }
 
     package var canUndo: Bool { !undoStack.isEmpty }
-    package var canRedo: Bool { !redoStack.isEmpty }
+    var canRedo: Bool { !redoStack.isEmpty }
 
     package mutating func undo() {
         guard let last = undoStack.popLast() else { return }

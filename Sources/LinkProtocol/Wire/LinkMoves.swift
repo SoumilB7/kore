@@ -285,7 +285,7 @@ package enum LinkMoves {
     }
 
     /// A session id: what the CLIs make (uuids), nothing that could name a path.
-    package static func plainSession(_ id: String?) -> Bool {
+    static func plainSession(_ id: String?) -> Bool {
         guard let id, (1...128).contains(id.count) else { return false }
         return id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }

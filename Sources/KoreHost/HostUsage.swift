@@ -40,7 +40,7 @@ package final class UsageLedger {
     /// The plan's windows as a turn reported them (or a quiet read), for `account`: a line of their
     /// own, naming the box chat whose request the report came before (`chat`, as the request
     /// lines name it; nil for a read). A report that doesn't name its login isn't kept.
-    package func appendPlan(provider: String, account: String?, chat: String? = nil, _ snapshot: PlanSnapshot) {
+    func appendPlan(provider: String, account: String?, chat: String? = nil, _ snapshot: PlanSnapshot) {
         guard let account, !account.hasPrefix("plan:"), !snapshot.windows.isEmpty else { return }
         let lines = loadIfNeeded()
         let n = next ?? 1

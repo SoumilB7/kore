@@ -101,7 +101,7 @@ package enum KoreAskList {
     }
 
     /// The folder whose agents' Always rules the hook checks (`--agent-rules <base64>`).
-    package static func agentRulesArgument(_ arguments: [String]) -> String? {
+    static func agentRulesArgument(_ arguments: [String]) -> String? {
         guard let at = arguments.firstIndex(of: AgentRules.flag), at + 1 < arguments.count else { return nil }
         return AgentRules.folder(argument: arguments[at + 1])
     }

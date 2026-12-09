@@ -190,7 +190,7 @@ package enum HostJobs {
     }
 
     /// Words a tool says when the disk filled under it.
-    package static func diskFull(_ said: String) -> Bool {
+    static func diskFull(_ said: String) -> Bool {
         let text = said.lowercased()
         return ["no space left on device", "disk quota exceeded", "enospc"].contains { text.contains($0) }
     }

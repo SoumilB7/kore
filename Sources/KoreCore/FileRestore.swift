@@ -116,9 +116,9 @@ public struct FileRestorePlan: Codable, Sendable, Equatable {
 }
 
 public enum FileRestore {
-    public static let maxTurns = 20
+    static let maxTurns = 20
     public static let maxBytes = 50 << 20
-    public static let maxFile = 10 << 20
+    static let maxFile = 10 << 20
 
     /// Where the chats' folders go instead: a storyline run's or a test's scratch folder.
     package static let root = HostSetting<URL?>(nil)

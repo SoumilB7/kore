@@ -70,7 +70,7 @@ package final class HostPipes: Sendable {
     package let forced: [String]
 
     /// rsync before this has known holes on the receiving side (CVE-2022-29154, fixed in 3.2.5).
-    package static let minimumRsync = [3, 2, 5]
+    static let minimumRsync = [3, 2, 5]
 
     package init(
         home: String, rsync: String? = HostPipes.findRsync(), forced: [String] = PipeArgv.forced,
@@ -360,7 +360,7 @@ package final class HostPipes: Sendable {
     // MARK: rsync
 
     /// The rsync on the PATH (or the usual places), when it's at least `minimumRsync`.
-    package static func findRsync() -> String? {
+    static func findRsync() -> String? {
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
         let dirs = path.split(separator: ":").map(String.init) + ["/usr/bin", "/usr/local/bin", "/bin", "/opt/homebrew/bin"]
         guard let found = dirs.map({ $0 + "/rsync" }).first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }

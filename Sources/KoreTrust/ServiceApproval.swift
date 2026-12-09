@@ -88,7 +88,7 @@ package struct ServiceApproval: Codable, Equatable, Sendable {
         return raise
     }
 
-    package static let phoneLabel = "kore.service-approver-phone.v1"
+    static let phoneLabel = "kore.service-approver-phone.v1"
 
     /// What a Mac's approval key signs to let a phone allow its services: the label, the phone's
     /// id and its fingerprint key, length-prefixed, hashed once. A new fingerprint key needs it again.
@@ -109,7 +109,7 @@ package struct ServiceApproval: Codable, Equatable, Sendable {
         }.joined(separator: " ")
     }
 
-    package static let keyLabel = "kore.service-approval-key.v1"
+    static let keyLabel = "kore.service-approval-key.v1"
 
     /// What a Mac's identity key signs to give a box its approval key: the label, the Mac's id
     /// and the key, length-prefixed, hashed once.

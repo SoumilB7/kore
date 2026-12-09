@@ -98,7 +98,7 @@ package struct BoxLogins: LoginMove.Remote {
 
 extension HostConnection {
     /// One 1.14 command: the box's raw `LoginMoveResult`, or the link's own failure.
-    package func loginCommand(_ kind: ControlKind, _ args: ControlArgs) async -> LoginMoveResult {
+    func loginCommand(_ kind: ControlKind, _ args: ControlArgs) async -> LoginMoveResult {
         let (result, raw) = await commandRaw { id in HostWire.command(id: id, .control(kind, args)) }
         if let raw, let decoded = try? JSONDecoder().decode(LoginMoveResult.self, from: raw) { return decoded }
         return LoginMoveResult(id: result.id, ok: result.ok, code: result.code, message: result.message)

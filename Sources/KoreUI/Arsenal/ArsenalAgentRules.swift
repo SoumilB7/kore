@@ -9,7 +9,7 @@ import src
 /// what tier, when, and Revoke. A box chat's are the box's (`ChatMeta.agentRules`); its Revoke
 /// goes to the box.
 @MainActor
-package enum ArsenalAgentRules {
+enum ArsenalAgentRules {
     package struct Row: Equatable {
         package let rule: String
         package let by: String

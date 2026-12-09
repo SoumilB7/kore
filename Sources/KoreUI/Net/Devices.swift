@@ -106,7 +106,7 @@ package final class Devices {
     /// This Mac's name as Devices says it.
     @ObservationIgnored package var macNameOverride: String?
     /// "Get logs" didn't get an answer: one line in the popup for a few seconds.
-    package private(set) var logsNote: String?
+    private(set) var logsNote: String?
     /// A claim that didn't take (a wrong code, a closed window): one line until the next claim.
     package var claimNote: String?
     /// Opens a page in the browser, or an app (storylines: recorded, nothing opens).
@@ -140,9 +140,9 @@ package final class Devices {
     package private(set) var signatures: [SignatureRow] = []
     /// Signs under way, and those that didn't take, by node key.
     package private(set) var signing: Set<String> = []
-    package private(set) var signFailed: Set<String> = []
+    private(set) var signFailed: Set<String> = []
 
-    package static let nudgedKey = "koreNetNudged"
+    static let nudgedKey = "koreNetNudged"
     /// Where "Get the phone app" goes.
     package static let phoneAppURL = URL(string: "https://github.com/SoumilB7/kore/releases/latest")!
     /// The install line New box… copies.
@@ -278,7 +278,7 @@ package final class Devices {
 
     // MARK: Actions
 
-    package func setOn(_ on: Bool) {
+    func setOn(_ on: Bool) {
         net?.set(on)
         if !on {
             phoneWaiting?.cancel()
@@ -301,7 +301,7 @@ package final class Devices {
     /// first, as its switch does, and the window opens once KoreNet runs. Stopped on the way (a
     /// sign-in, Tailscale off, couldn't start) it waits there, the pane's line saying why as after
     /// the switch; it opens when KoreNet then runs, unless KoreNet is turned off meanwhile.
-    package func addPhone() {
+    func addPhone() {
         phoneWaiting?.cancel()
         phoneWaiting = nil
         if picture().net.adds { return openAddWindow() }
@@ -364,7 +364,7 @@ package final class Devices {
     }
 
     /// The line's action.
-    package func cueAction(_ cue: OwnCue, box key: String?) {
+    func cueAction(_ cue: OwnCue, box key: String?) {
         switch cue.action {
         case .signIn?: if let key { signInBox(key) } else { signIn() }
         case .cancel?: cancelSignIn()
@@ -374,7 +374,7 @@ package final class Devices {
 
     /// A box's Sign in on its first page: its page opens here (or it signs in afresh), and its
     /// line follows it to "signed in as …" (`BoxOwnFollow`, as after a claim).
-    package func signInBox(_ key: String) {
+    func signInBox(_ key: String) {
         guard let row = boxRow(key) else { return }
         let open = openURL
         BoxOwnFollow.shared.follow(row.id, name: row.name, own: row.own) { open($0) }
@@ -434,9 +434,9 @@ package final class Devices {
     @ObservationIgnored package var sleepShown: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(BoxOwnFollow.shownFor)) }
 
     /// The nudge shows once: the popup closing after it was seen ends it.
-    package func nudgeSeen() { nudge = false }
+    func nudgeSeen() { nudge = false }
 
-    package func openTailscale() { openTailscaleApp() }
+    func openTailscale() { openTailscaleApp() }
 
     /// "KoreNet's helper keeps stopping · Restart".
     package func restartHelper() {
@@ -450,7 +450,7 @@ package final class Devices {
         openTailscale()
     }
 
-    package func getPhoneApp() { openURL(Self.phoneAppURL) }
+    func getPhoneApp() { openURL(Self.phoneAppURL) }
 
     // MARK: Kore's own tailnet couldn't start (G12)
 
@@ -478,7 +478,7 @@ package final class Devices {
     }
 
     /// Does the unavailable line's action: KoreNet off and on again, or Tailscale's download page.
-    package func unavailableAction(_ why: String) {
+    func unavailableAction(_ why: String) {
         switch Self.unavailable(why) {
         case .tryAgain:
             net?.set(false)
@@ -525,7 +525,7 @@ package final class Devices {
 
     /// ⋯ Forget this SSH route: only while the tailnet carries the box and its stores are keyed by
     /// its id; never by itself. The SSH config is left as it is.
-    package func canForgetSSH(_ row: DeviceRow) -> Bool {
+    func canForgetSSH(_ row: DeviceRow) -> Bool {
         guard row.kind == .box, row.ssh != nil, DevicesWords.sshNotNeeded(row) != nil else { return false }
         return forgetsSSH?(row.id) ?? (NodeDirectory.shared.entry(forKey: row.id)?.rekeyed == true)
     }
@@ -544,7 +544,7 @@ package final class Devices {
 
     /// A box's route on the first page: "Kore's tailnet", "SSH (mybox-cf)", with its hover (the
     /// node; the SSH route not needed now). Nil while it isn't connected.
-    package func boxRoute(_ key: String) -> (line: String, help: String?)? {
+    func boxRoute(_ key: String) -> (line: String, help: String?)? {
         _ = revision
         guard let row = boxRow(key), row.status == .connected, !row.paused, let line = DevicesWords.route(row) else { return nil }
         return (line, DevicesWords.help(row))
@@ -583,7 +583,7 @@ package final class Devices {
     // MARK: Tailnet Lock (G16)
 
     /// Reads Tailnet Lock's kept-out nodes once, off the main actor (the popup opening).
-    package func readLock() async {
+    func readLock() async {
         guard let lock = lock() else {
             signatures = []
             return
@@ -630,7 +630,7 @@ package final class Devices {
         runner.start(join)
     }
 
-    package var joinRunnerNow: (any BoxNetJoinRunner)? { joinRun }
+    var joinRunnerNow: (any BoxNetJoinRunner)? { joinRun }
 
     /// The sheet went (Cancel, Done, Stay on SSH, or closed after its end).
     package func endJoin() {
@@ -705,7 +705,7 @@ extension StoryID {
         package static func welcomePeer(_ key: String) -> StoryID { StoryID(.welcome, "net.add.peer", key: key) }
         package static let newBox = StoryID(.welcome, "net.add.newbox")
         package static let useSSH = StoryID(.welcome, "net.add.ssh")
-        package static let newBoxPopup = StoryID(.welcome, "net.newbox")
+        static let newBoxPopup = StoryID(.welcome, "net.newbox")
         package static let copyInstall = newBoxPopup.part(.copy)
         /// Devices' Add a box (from the header +): its alias field, an SSH host under it, and the
         /// added box's line and that line's action.

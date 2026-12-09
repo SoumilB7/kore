@@ -20,14 +20,14 @@ package enum LinkPolicy {
     /// "/" commands the link always refuses: Kore's own entries (they open Kore's popups) and the
     /// CLI's sign-in, usage and remote commands they stand in for, which only work in a terminal.
     /// Any other command the chat offers may be sent, as on the Mac (owner, 2026-11-01).
-    package static let koreOnly: Set<String> = ["usage", "account", "login", "logout", "remote-control"]
+    static let koreOnly: Set<String> = ["usage", "account", "login", "logout", "remote-control"]
     /// "/" commands the link refuses as reaching past the chat it's sent to: the claude CLI's
     /// /config (its settings, the default mode of every chat among them) and /heapdump (a dump of
     /// the CLI's memory on disk). Never listed to the link.
     package static let refused: Set<String> = ["config", "heapdump"]
     /// Typed controls Kore takes itself (`Chat.typedControl`): with full control only, as their
     /// `chat.setModel`, `chat.setEffort` and `chat.setFast`.
-    package static let controlCommands: Set<String> = ["model", "effort", "fast"]
+    static let controlCommands: Set<String> = ["model", "effort", "fast"]
 
     /// Whether a chat's command is listed to the link.
     package static func listed(_ name: String) -> Bool { !koreOnly.contains(name) && !refused.contains(name) }
@@ -83,7 +83,7 @@ package enum LinkPolicy {
         }
 
         /// What the agent may do now: a plan switch that's on means planning, whatever the mode.
-        package var effectiveLevel: ModeLevel { planOn ? .plan : level }
+        var effectiveLevel: ModeLevel { planOn ? .plan : level }
     }
 
     package enum Verdict: Sendable, Equatable {
@@ -94,7 +94,7 @@ package enum LinkPolicy {
     /// The longest title a rename may set.
     package static let maxTitle = SlashCommand.maxTitle
     /// The longest code a sign-in takes back from its manual page.
-    package static let maxSignInInput = 4096
+    static let maxSignInInput = 4096
     /// Arsenal's built tiers, lowest first: what `chat.setArsenal` takes besides "off". Full isn't
     /// built, so it is refused.
     package static let arsenalTiers = ["watch", "own", "drive", "device"]
@@ -175,7 +175,7 @@ package enum LinkPolicy {
 
     /// Leaving plan goes back to the chat's own mode: allowed where tools still ask, or up to Auto
     /// with full control (Full access too with `fullAccess`).
-    package static func mayLeavePlan(_ chat: ChatFacts, control: LinkControlLevel, fullAccess: Bool = false) -> Bool {
+    static func mayLeavePlan(_ chat: ChatFacts, control: LinkControlLevel, fullAccess: Bool = false) -> Bool {
         chat.level <= leavePlanMaxLevel || (control == .full && chat.level <= raiseTop(fullAccess))
     }
 
@@ -325,7 +325,7 @@ package enum LinkPolicy {
     }
 
     /// A full grant's Always allow on `card`: a permission that offers it, not a critical removal.
-    package static func mayAlwaysAllow(_ card: ChatFacts.Card?) -> Verdict {
+    static func mayAlwaysAllow(_ card: ChatFacts.Card?) -> Verdict {
         guard let card, card.kind == .permission, card.canAlwaysAllow else { return .deny(.alwaysAllow, boxNoAlwaysLine) }
         if let command = card.command, KoreAlwaysRule.critical(command, cwd: card.cwd) { return .deny(.alwaysAllow, boxCriticalAlwaysLine) }
         return .allow
@@ -346,7 +346,7 @@ package enum LinkPolicy {
     /// A model or effort as a box takes it: a short plain id, so nothing odd reaches the CLI's
     /// arguments (the box also checks it against its CLI's list when it has one).
     /// An opener a link carries: its chat's plain id, and its turn's one line of at most 256 bytes.
-    package static func plainOpener(_ opener: ArsenalOpener) -> Bool {
+    static func plainOpener(_ opener: ArsenalOpener) -> Bool {
         plainID(opener.by) && opener.turn.map { $0.utf8.count <= 256 && !$0.contains(where: \.isNewline) } ?? true
     }
 
@@ -670,7 +670,7 @@ package enum LinkPolicy {
 
     /// Allow commands in Plan on: it ranks like Auto (`PlanAllowRails`), so a link turns it on
     /// where it may raise a chat's mode to Auto: with full control.
-    package static func mayAllowInPlan(control: LinkControlLevel, fullAccess: Bool) -> Bool {
+    static func mayAllowInPlan(control: LinkControlLevel, fullAccess: Bool) -> Bool {
         control == .full && ModeLevel.auto <= raiseTop(fullAccess)
     }
 
@@ -678,7 +678,7 @@ package enum LinkPolicy {
     /// full control of a box (`fullAccess`, owner 2026-11-22) and for a phone's mode raise its
     /// fingerprint signed (D13, owner 2026-12-09: "the last mode of the terminal the CLI inside
     /// it"). A phone's unsigned change, act and standard grants and Arsenal stay at Auto.
-    package static func raiseTop(_ fullAccess: Bool) -> ModeLevel { fullAccess ? .danger : raiseCap }
+    static func raiseTop(_ fullAccess: Bool) -> ModeLevel { fullAccess ? .danger : raiseCap }
     /// A new chat from a session's message (a fork), as a link may make it: its history may end
     /// higher than it starts, so its ceiling (`ModeCeilings`) is what the link may start one at.
     package static func forkHeld(_ args: ControlArgs, control: LinkControlLevel, fullAccess: Bool) -> ControlArgs {
@@ -716,7 +716,7 @@ package enum LinkPolicy {
     /// Always allow on a box chat this Mac only watches or acts in: a full grant's.
     package static let boxAlwaysAllowFull = "Always allow needs full control of this box"
     /// Always allow on a card that has none of its own (or is gone).
-    package static let boxNoAlwaysLine = "That card doesn't offer Always allow"
+    static let boxNoAlwaysLine = "That card doesn't offer Always allow"
     /// Always allow on a forced removal of the folder, a parent, a home or a system path.
     package static let boxCriticalAlwaysLine = "Always allow never covers a removal like this"
     /// A CLI's sign-in in a box chat: not answered from here.

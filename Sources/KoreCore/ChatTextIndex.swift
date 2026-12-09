@@ -98,7 +98,7 @@ public final class ChatTextIndex: @unchecked Sendable {
     }
 
     /// The bytes of text held, for the memory it costs.
-    public var heldBytes: Int {
+    var heldBytes: Int {
         lock.withLock { texts.values.reduce(0) { sum, text in sum + text.lock.withLock { text.raw.count } } }
     }
 

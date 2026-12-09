@@ -88,7 +88,7 @@ package struct ProcessChild: Sendable, Equatable {
 
     /// Freeze this direct child and each descendant before visiting its children. The
     /// caller must signal/resume every returned identity, including already-stopped jobs.
-    package func stoppedTree() -> [ProcessChild] {
+    func stoppedTree() -> [ProcessChild] {
         guard alive, Self.info(pid)?.pbi_ppid == UInt32(getpid()) else { return [] }
         signal(SIGSTOP)
         return descendants(stopping: true) + [self]

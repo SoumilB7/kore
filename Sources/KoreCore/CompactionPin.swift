@@ -17,10 +17,10 @@ import Foundation
 /// when Kore knows it. Passed per thread, never written to `~/.codex`.
 public enum CompactionPin {
     /// The largest window the CLI takes (`autoCompactWindow`: 100,000 to 1,000,000).
-    public static let claudeWindow = 1_000_000
+    static let claudeWindow = 1_000_000
 
     /// The `--settings` fields every Claude launch carries.
-    public static let claudeLaunch = [
+    static let claudeLaunch = [
         #""autoCompactEnabled":false"#, #""idleCompaction":false"#, #""autoCompactWindow":\#(claudeWindow)"#,
     ]
 
@@ -28,13 +28,13 @@ public enum CompactionPin {
     public static let claudeKeys = ["autoCompactEnabled", "idleCompaction", "autoCompactWindow"]
 
     /// `apply_flag_settings`' params turning Claude's own auto-compact on or off in place.
-    public static func claudeSwitch(_ on: Bool) -> [String: JSONValue] {
+    static func claudeSwitch(_ on: Bool) -> [String: JSONValue] {
         ["settings": ["autoCompactEnabled": .bool(on)]]
     }
 
     /// A Codex thread's config fields: the post-turn compaction off, and its auto-compact limit at
     /// `window` (the model's effective window) when known.
-    public static func codexConfig(window: Int?) -> [String: JSONValue] {
+    static func codexConfig(window: Int?) -> [String: JSONValue] {
         var config: [String: JSONValue] = ["model_post_turn_compact_threshold_percent": 100]
         if let window, window > 0 { config["model_auto_compact_token_limit"] = .number(Double(window)) }
         return config

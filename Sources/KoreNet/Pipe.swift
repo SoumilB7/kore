@@ -105,9 +105,9 @@ package final class PipeSplice: @unchecked Sendable {
     }
 
     /// The session's unsent bytes past which `input` isn't read.
-    package static let sendHigh = 1 << 20
+    static let sendHigh = 1 << 20
     /// `output`'s unwritten bytes past which the socket isn't read.
-    package static let receiveHigh = 1 << 20
+    static let receiveHigh = 1 << 20
 
     /// A peer silent this long is asked (`ping`), and one silent for `gone` has gone: a box that
     /// vanished leaves no hang-up, and an rsync waits on its remote shell for good.

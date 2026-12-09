@@ -15,7 +15,7 @@ package final class LinkHost {
     package private(set) static var current: LinkHost?
 
     /// How long a ring's socket waits for its client before it's removed.
-    package static var connectWithin: TimeInterval = 30
+    static var connectWithin: TimeInterval = 30
     /// How long a new connection has to prove itself.
     static let helloWithin: TimeInterval = 10
 

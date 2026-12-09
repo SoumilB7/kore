@@ -9,7 +9,7 @@ package struct Notebook: Hashable, Sendable {
     /// The notebook's `metadata` (kernelspec, language_info, widgets, …), kept whole.
     package var metadata: [String: NotebookJSON]
     package var nbformat: Int
-    package var nbformatMinor: Int
+    var nbformatMinor: Int
     /// Top-level keys nbformat doesn't name, kept as read.
     private var rest: [String: NotebookJSON]
 

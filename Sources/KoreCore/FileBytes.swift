@@ -27,9 +27,9 @@ public enum FileCap {
     /// would hash and copy it before every send).
     public static let snapshot = 10 << 20
     /// A file git diffs line by line; a bigger one is "binary" to it (`core.bigFileThreshold`).
-    public static let diffText = 8 << 20
+    static let diffText = 8 << 20
     /// What Kore takes from one git run (a diff, a blob).
-    public static let gitOutput = 64 << 20
+    static let gitOutput = 64 << 20
     /// Pixels a thumbnail is made from: past it the picture isn't decoded (a 400 KB PNG can say
     /// 20000 × 20000).
     public static let thumbPixels = 100_000_000

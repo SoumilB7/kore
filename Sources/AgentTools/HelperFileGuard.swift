@@ -17,12 +17,12 @@ package enum HelperFileGuard {
     package static let flag = "--guard-files"
     /// The flag before 0.3.12, still taken for one version: a CLI started by an older Kore or
     /// box keeps its hook line.
-    package static let oldFlag = "--guard-deletes"
-    package static func isFlag(_ argument: String) -> Bool { argument == flag || argument == oldFlag }
+    static let oldFlag = "--guard-deletes"
+    static func isFlag(_ argument: String) -> Bool { argument == flag || argument == oldFlag }
 
     /// The hook's answer for a guarded chat's call (the PreToolUse input): its reason when a Bash
     /// line deletes or replaces files, so the CLI asks the owner; nil otherwise.
-    package static func hookReason(
+    static func hookReason(
         _ input: [String: Any], exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
     ) -> String? {
         guard input["tool_name"] as? String == "Bash", let command = (input["tool_input"] as? [String: Any])?["command"] as? String,
@@ -37,7 +37,7 @@ package enum HelperFileGuard {
         package var deletes: [String] = []
         package var replaces: [String] = []
         /// A deletion whose paths come from its input (`xargs rm`).
-        package var deletesInput = false
+        var deletesInput = false
 
         package init(deletes: [String] = [], replaces: [String] = [], deletesInput: Bool = false) {
             self.deletes = deletes

@@ -153,7 +153,7 @@ package struct CarryBox {
     /// A carry's own partial copy (a landing) gone: to the box's trash, by the box
     /// (`fs.delete {landing}`, 1.12), never `rm` over SSH. An older box, or one not linked now,
     /// keeps it hidden (a later carry to the same place finishes it) and says why in hosts.log.
-    package func removeLanding(_ path: String) async {
+    func removeLanding(_ path: String) async {
         guard files.fsOps2 else { return HostLog.note(alias, "carry landing kept", BoxRequests.unanswered(files)) }
         _ = await files.trashLanding(path)
     }
@@ -174,7 +174,7 @@ package struct CarryItem: Sendable, Equatable {
 }
 
 /// Why a step didn't go, in words for the line.
-package struct CarryWhy: Error, Equatable, ExpressibleByStringInterpolation {
+struct CarryWhy: Error, Equatable, ExpressibleByStringInterpolation {
     package let text: String
     package init(_ text: String) { self.text = text }
     package init(stringLiteral text: String) { self.text = text }
@@ -251,7 +251,7 @@ package final class FileCarry {
     /// How often the checkpoint is written while the bytes move.
     package var saveEvery: TimeInterval = 5
     /// rsync gives up after this long without a byte either way (a link that died quietly).
-    package var rsyncTimeout = 60
+    var rsyncTimeout = 60
     /// Measures the bytes at a place in place of `landedBytes` (tests).
     package var measure: (@MainActor (FilePlace) async -> Int64?)?
     /// Measures taken so far (tests).
@@ -1079,14 +1079,14 @@ package final class Spawn: @unchecked Sendable {
 
     /// The last run's exit status (the first stage's that failed), and its last few error lines,
     /// for the log.
-    package var lastStatus: Int32 { lock.withLock { status } }
-    package var lastErrors: String { lock.withLock { errorLines } }
+    var lastStatus: Int32 { lock.withLock { status } }
+    var lastErrors: String { lock.withLock { errorLines } }
 
     package var isStopped: Bool { lock.withLock { stopped } }
     private var stopHooks: [@Sendable () -> Void] = []
 
     /// Runs `action` on `stop` (at once when stopped already): a wait for a pipe slot ends with it.
-    package func whenStopped(_ action: @escaping @Sendable () -> Void) {
+    func whenStopped(_ action: @escaping @Sendable () -> Void) {
         let now = lock.withLock { () -> Bool in
             if stopped { return true }
             stopHooks.append(action)

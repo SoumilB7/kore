@@ -25,7 +25,7 @@ package final class PhoneLink {
     /// Bring online reaches the phone at once (`bye online`, and it dials straight back).
     package private(set) var parked = false
     /// What a parked phone hears when it's brought online: dial again now.
-    package static let onlineReason = "online"
+    static let onlineReason = "online"
 
     init(net: MacNet, record: DeviceRecord, connection: PhoneConnection, binding: Data, resumed: Bool) {
         self.net = net

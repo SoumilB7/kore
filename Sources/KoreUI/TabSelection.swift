@@ -37,7 +37,7 @@ extension Workspace {
 
     /// The tabs a drag, the menu or ⌘W acts on: the picked ones in the strip's order, else the
     /// active tab alone.
-    package var selectedTabs: [ChatTab] {
+    var selectedTabs: [ChatTab] {
         selection.isEmpty ? [activeTab] : tabs.filter { selection.contains($0.id) }
     }
 
@@ -48,7 +48,7 @@ extension Workspace {
 
     /// ⇧-click: the tabs in view from the active one to `tab`, both ends too. A folded group's
     /// tabs out of view aren't picked.
-    package func selectRange(to tab: ChatTab) {
+    func selectRange(to tab: ChatTab) {
         let shown = stripTabs
         guard let from = shown.firstIndex(where: { $0.id == activeID }), let to = shown.firstIndex(where: { $0 === tab }) else { return }
         let picked = Set(shown[min(from, to)...max(from, to)].map(\.id))
@@ -56,7 +56,7 @@ extension Workspace {
     }
 
     /// ⌘-click: `tab` added, or taken away if it's picked; the active tab stays.
-    package func toggleSelected(_ tab: ChatTab) {
+    func toggleSelected(_ tab: ChatTab) {
         guard tab.id != activeID, tabs.contains(where: { $0 === tab }) else { return }
         var picked = selection.isEmpty ? [activeID] : selection
         if picked.contains(tab.id) { picked.remove(tab.id) } else { picked.insert(tab.id) }
@@ -66,7 +66,7 @@ extension Workspace {
     /// Storylines: `tab` in front, as its click puts it.
     package func storySelect(_ tab: ChatTab) { select(tab) }
 
-    package func clearSelection() {
+    func clearSelection() {
         if !selection.isEmpty { selection = [] }
     }
 
@@ -86,7 +86,7 @@ extension Workspace {
 
     /// ⌘W or the menu's Close N Tabs: a running chat among them asks once, in its tab, and its
     /// Stop (or a second ⌘W) closes them all.
-    package func requestClose(_ many: [ChatTab]) {
+    func requestClose(_ many: [ChatTab]) {
         guard many.count > 1 else {
             if let tab = many.first { requestClose(tab, window: isLast(tab)) }
             return

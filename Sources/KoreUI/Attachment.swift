@@ -59,7 +59,7 @@ extension Attachment {
     func readyThumbnail() async -> NSImage? { await pictures?.preview?.ready() }
 
     /// The chip shows a picture (a thumbnail, or a poster once made), for storylines.
-    @MainActor package var showsPicture: Bool { thumbnail != nil || poster?.image != nil }
+    @MainActor var showsPicture: Bool { thumbnail != nil || poster?.image != nil }
 
     /// The picture, for the viewer: its file, else the data it was sent as. Only its header is
     /// read here; it's decoded at the size it's shown (`Picture`), never whole.

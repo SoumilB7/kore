@@ -96,7 +96,7 @@ public struct SessionInfo: Sendable {
     public let cwd: String?
     public let permissionMode: String?
     public let tools: [String]
-    public let slashCommands: [String]
+    let slashCommands: [String]
     public let raw: JSONValue
 
     init(_ json: JSONValue) {

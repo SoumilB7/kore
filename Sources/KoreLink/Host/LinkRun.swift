@@ -27,17 +27,17 @@ package final class LinkRun {
 
     package let name: String
     /// The card's "Allow with full control": link 1.2's commands and state, for this run only.
-    package let fullControl: Bool
+    let fullControl: Bool
     package var control: LinkControlLevel { fullControl ? .full : .standard }
     /// The companion as the log names it: an opaque id of its code requirement, never its name.
-    package var companionID: String { StableID.of(key, prefix: "c_") }
+    var companionID: String { StableID.of(key, prefix: "c_") }
     let requirement: SecRequirement
     /// The requirement's text: the key a Deny is remembered by.
     let key: String
     /// Proves a re-ring for this run; discarded on Disconnect.
     package let runSecret: Data
     /// The companion's app, from the audit token at Allow: what "Open <name>" opens.
-    package let appURL: URL?
+    let appURL: URL?
     /// What the companion offered in its last hello.
     package private(set) var commands: [LinkMessage.CompanionCommand] = []
     /// The title row's mark while connected; its recent actions last the whole run.
@@ -160,7 +160,7 @@ package final class LinkRun {
     }
 
     /// The app holding `token`'s code, for "Open <name>".
-    package static func appURL(auditToken: Data) -> URL? {
+    static func appURL(auditToken: Data) -> URL? {
         guard let code = LinkIdentity.code(auditToken: auditToken) else { return nil }
         var staticCode: SecStaticCode?
         guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }

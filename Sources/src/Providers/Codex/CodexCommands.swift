@@ -38,9 +38,9 @@ package struct CodexCommands {
     }
 
     /// The live rows' owners, whose lists to read.
-    package var liveOwners: Set<AgentID> { Set(rows.values.filter(\.live).map(\.owner)) }
+    var liveOwners: Set<AgentID> { Set(rows.values.filter(\.live).map(\.owner)) }
 
-    package var hasLive: Bool { rows.values.contains(where: \.live) }
+    var hasLive: Bool { rows.values.contains(where: \.live) }
 
     /// What `terminate` takes for a live row.
     package func terminal(_ id: String) -> (process: String, owner: AgentID)? {
@@ -99,9 +99,9 @@ package struct CodexCommands {
         }
     }
 
-    package mutating func stopRequested(_ id: String) { stopAsked.insert(id) }
+    mutating func stopRequested(_ id: String) { stopAsked.insert(id) }
 
-    package mutating func stopRefused(_ id: String) { stopAsked.remove(id) }
+    mutating func stopRefused(_ id: String) { stopAsked.remove(id) }
 
     /// `terminate` answered that it wasn't running: it ended unheard, done.
     package mutating func gone(_ id: String, at: Date, into out: inout [ChatEvent]) {
@@ -110,7 +110,7 @@ package struct CodexCommands {
     }
 
     /// The app-server ended: its processes did too.
-    package mutating func endAll(at: Date, preserving observed: Set<String> = [], state: ActiveCommand.State = .ended, into out: inout [ChatEvent]) {
+    mutating func endAll(at: Date, preserving observed: Set<String> = [], state: ActiveCommand.State = .ended, into out: inout [ChatEvent]) {
         running = running.filter { $0.value.owner.sub.map(observed.contains) == true }
         for (id, row) in rows.sorted(by: { $0.key < $1.key })
         where row.live && row.owner.sub.map(observed.contains) != true { end(id, state, at: at, into: &out) }

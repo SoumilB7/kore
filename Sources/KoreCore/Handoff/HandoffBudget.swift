@@ -27,15 +27,15 @@ public struct HandoffPlan: Sendable, Codable {
     /// Source items that couldn't be carried (types the reader doesn't know).
     public let unknown: Int
     /// The source's last item at the handoff.
-    public let cutoff: String?
+    let cutoff: String?
     /// The estimate of what's carried, and the budget it was fitted to.
     public var tokens: Int
     public let budget: Int
     /// The folder the source ran in, when it says.
-    public var sourceFolder: String?
+    var sourceFolder: String?
     /// The user's requests in turns not carried, oldest first, one trimmed line each: what
     /// the chat was about before what's carried, with no summary to say it.
-    public var earlierRequests: [String]?
+    var earlierRequests: [String]?
 
     public func count(_ level: Level) -> Int { entries.count { $0.level == level } }
     public var carried: Int { entries.count }
@@ -49,13 +49,13 @@ public struct HandoffPlan: Sendable, Codable {
 /// each and about 1.5k an image.
 public struct HandoffBudget: Sendable {
     public static let share = 0.4
-    public static let charsPerToken = 4
-    public static let imageTokens = 1500
+    static let charsPerToken = 4
+    static let imageTokens = 1500
     /// Codex reports 258,400 for most models (475,000 for some); `model/list` has no windows, so
     /// the window a model last reported in a chat is kept (`rememberCodexWindow`) and used.
-    public static let codexWindow = 258_400
+    static let codexWindow = 258_400
 
-    public static func codexWindow(model: String?) -> Int {
+    static func codexWindow(model: String?) -> Int {
         guard let model else { return codexWindow }
         let known = UserDefaults.standard.integer(forKey: "codexWindow." + model)
         return known > 0 ? known : codexWindow
@@ -69,7 +69,7 @@ public struct HandoffBudget: Sendable {
     static let summaryShare = 0.3
 
     /// Claude's window: 1M for a `[1m]` model, else 200k.
-    public static func claudeWindow(model: String?) -> Int {
+    static func claudeWindow(model: String?) -> Int {
         model?.lowercased().contains("[1m]") == true ? 1_000_000 : 200_000
     }
 
@@ -118,7 +118,7 @@ public struct HandoffBudget: Sendable {
     }
 
     /// Whether another turn is still worth reading.
-    public var isFull: Bool { stopped }
+    var isFull: Bool { stopped }
 
     /// The most an older turn can now be carried at: levels only step down going back, so a
     /// reader can skip what that level leaves out (outputs past Full, steps past Condensed).
@@ -202,7 +202,7 @@ public enum HandoffRender {
         public let user: String
         public let images: [HandoffImage]
         /// Documents a Claude target takes as they were (PDFs); others have their line.
-        public var pdfs: [HandoffImage] = []
+        var pdfs: [HandoffImage] = []
         public let assistant: [String]
     }
 
@@ -214,7 +214,7 @@ public enum HandoffRender {
     /// the smallest budget (Claude's 200k window), so no one message can overflow the target.
     static let messageChars = 80_000
     /// A text document sent with a prompt keeps about this much of itself.
-    public static let documentChars = 20_000
+    static let documentChars = 20_000
     /// The most images a turn's tools made that it carries as images.
     static let toolImages = 3
 

@@ -68,7 +68,7 @@ package final class PhoneConnection: @unchecked Sendable {
     }
 
     /// Bytes waiting for a phone before it's dropped as too slow (as the local link's).
-    package static let backlogMax = 8 << 20
+    static let backlogMax = 8 << 20
     static let stream: UInt32 = 1
 
     package let queue: DispatchQueue
@@ -282,5 +282,5 @@ package final class PhoneConnection: @unchecked Sendable {
     // MARK: Tests
 
     /// Pumps now (tests drive sessions without waiting on sources).
-    package func pumpNow() { queue.sync { pump() } }
+    func pumpNow() { queue.sync { pump() } }
 }

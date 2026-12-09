@@ -93,7 +93,7 @@ package struct ServiceLimits: Sendable {
     /// Failed tries a minute from one process.
     package static let failuresPerMinute = 10
     /// A burst of refusals is one journal line, then one a minute with how many more.
-    package static let refusalQuiet: TimeInterval = 60
+    static let refusalQuiet: TimeInterval = 60
 
     private var each: [String: RateLimiter] = [:]
     private var failures: [Int32: RateLimiter] = [:]

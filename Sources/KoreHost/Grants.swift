@@ -67,7 +67,7 @@ package struct Grant: Codable, Sendable, Equatable {
     package func expired(at now: Date) -> Bool { expires.map { Double($0) <= now.timeIntervalSince1970 } ?? false }
 
     /// How long an upgraded grant keeps working.
-    package static let upgradeGrace: TimeInterval = 30 * 86400
+    static let upgradeGrace: TimeInterval = 30 * 86400
 
     /// Letters, digits and `._-`, up to 64: a name that is a file name.
     package static func valid(_ name: String) -> Bool {

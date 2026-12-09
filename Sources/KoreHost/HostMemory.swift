@@ -33,7 +33,7 @@ package enum HostMemory {
     }
 
     /// Whether this process is dumpable (Linux; nil elsewhere).
-    package static var dumpable: Bool? {
+    static var dumpable: Bool? {
         #if os(Linux)
         kore_dumpable() == 1
         #else
@@ -42,7 +42,7 @@ package enum HostMemory {
     }
 
     /// Once, after what's running now has let go of its memory.
-    package static func releaseSoon() {
+    static func releaseSoon() {
         #if os(Linux)
         guard !due else { return }
         due = true

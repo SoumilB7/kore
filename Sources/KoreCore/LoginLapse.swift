@@ -28,7 +28,7 @@ public enum LoginLapse {
 
     /// Whether Claude's `initialize` account is a CLI with no login: first-party, no token, no
     /// key, no one named. A key, a cloud platform or a named account is never it.
-    public static func claudeAccount(_ account: JSONValue?) -> Bool {
+    static func claudeAccount(_ account: JSONValue?) -> Bool {
         guard let account, account["tokenSource"]?.string == "none" else { return false }
         let provider = account["apiProvider"]?.string
         guard provider == nil || provider == "firstParty" else { return false }

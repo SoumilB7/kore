@@ -24,7 +24,7 @@ package struct PipeArgv: Equatable, Sendable {
     /// which never writes through a folder link it finds.
     package static let forced = ["--no-specials", "--no-devices"]
     /// The far end's own I/O timeout when the client gave none (openrsync never passes one).
-    package static let serverTimeout = 60
+    static let serverTimeout = 60
 
     /// Letters a short option (or the part of rsync 3's cluster before its `e.`) may hold. Not
     /// L, k, K, H (links followed or kept as hard links out of place), nor s (the paths would come

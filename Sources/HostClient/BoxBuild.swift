@@ -17,7 +17,7 @@ package struct BoxHostBuild: Sendable {
     package static let swift = "6.4.2"
     package static let repository = "https://github.com/SoumilB7/kore.git"
     /// The Info.plist key build-app.sh writes the source's full commit into.
-    package static let commitKey = "KoreSourceCommit"
+    static let commitKey = "KoreSourceCommit"
     /// Who signs swiftly's installer.
     static let swiftlySigner = "Developer ID Installer: Swift Open Source (V9AUD2URP3)"
     static let swiftlyPackage = "https://download.swift.org/swiftly/darwin/swiftly.pkg"
@@ -67,7 +67,7 @@ package struct BoxHostBuild: Sendable {
     }
 
     /// The Linux kit isn't here and the user hasn't said yes to it.
-    package struct KitNeeded: Error, Equatable {}
+    struct KitNeeded: Error, Equatable {}
 
     // MARK: The cache
 

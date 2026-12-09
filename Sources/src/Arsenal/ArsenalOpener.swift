@@ -32,7 +32,7 @@ package struct ArsenalDeed: Equatable, Sendable {
 extension Chat {
     /// What names a turn: its first message's id in the CLI's history (Kore's own id for one sent
     /// in this run), else the row's.
-    package static func turnKey(_ entry: TranscriptLog.Entry) -> String { entry.source ?? entry.id.uuidString }
+    static func turnKey(_ entry: TranscriptLog.Entry) -> String { entry.source ?? entry.id.uuidString }
 
     /// The turn this chat is in (or last was): its first message's key. Nil before any message.
     package var arsenalTurn: String? {
@@ -71,7 +71,7 @@ extension Chat {
 
     /// From the cut turns' tool rows (finished, not failed or stopped) and Arsenal's deeds:
     /// "Still done: 2 commits, 1 push, 3 messages to other chats, 1 tab closed".
-    package static func stillDoneLine(tools: [TranscriptLog.Entry], deeds: [ArsenalDeed]) -> String? {
+    static func stillDoneLine(tools: [TranscriptLog.Entry], deeds: [ArsenalDeed]) -> String? {
         var commits = 0
         var pushes = 0
         // Shell commands only (Claude's Bash, Codex's Run): a search or a read that mentions git isn't one.
@@ -95,7 +95,7 @@ extension Chat {
     /// each command in it (split at `;`, `&&`, `||`, `|`, a new line) that starts with `git`
     /// (after `VAR=value`s), its options skipped, whose subcommand is `verb`. Words that only
     /// mention it (`echo git commit`) don't count.
-    package static func gitRuns(_ verb: String, in command: String) -> Int {
+    static func gitRuns(_ verb: String, in command: String) -> Int {
         let commands = command.split(whereSeparator: { ";&|\n".contains($0) })
         var runs = 0
         for part in commands {

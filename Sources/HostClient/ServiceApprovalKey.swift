@@ -93,7 +93,7 @@ package struct EnclaveApprovalKey: ServiceApprover {
     private static let tokenObject = "toid"
 
     /// The rule of a key Kore makes now (`make`), read once: what a kept key's must be.
-    package static let koreRule: String? = (try? make()).flatMap { rule(of: $0.blob) }
+    static let koreRule: String? = (try? make()).flatMap { rule(of: $0.blob) }
 
     private init(blob: Data, publicKey: Data) {
         (self.blob, self.publicKey) = (blob, publicKey)

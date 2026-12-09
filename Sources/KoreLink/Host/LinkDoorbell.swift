@@ -17,7 +17,7 @@ package enum LinkDoorbell {
     }
 
     /// How long a ring waits for the user before it's answered `denied`.
-    package static var replyWait: TimeInterval = 120
+    static var replyWait: TimeInterval = 120
     /// Senders denied in this run, by their designated requirement's text.
     private static var refused = Set<String>()
 

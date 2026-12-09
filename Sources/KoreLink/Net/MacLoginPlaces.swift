@@ -10,7 +10,7 @@ import LinkProtocol
 /// move back: only a Kore that takes moves can pair at all.
 extension MacPeers {
     /// At launch: the Account popup's ⋯ lists the paired Macs, and its opening asks them again.
-    package static func installLoginPlaces() {
+    static func installLoginPlaces() {
         LoginMoves.shared.macs = { MacPeers.shared.paired().map { MacPeers.place($0) } }
         LoginMoves.shared.lookAgain = { MacPeers.shared.refresh() }
     }

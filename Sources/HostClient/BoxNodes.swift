@@ -109,7 +109,7 @@ package enum BoxNodes {
         }
     }
 
-    package enum RaceError: Error { case none }
+    enum RaceError: Error { case none }
 
     /// Whether a tailnet host name is one a box called one of `names` gets: the name itself,
     /// Kore's own node's `<name>-kore`, and either with the `-N` Tailscale adds to a name taken.

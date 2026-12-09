@@ -377,7 +377,7 @@ package final class ClaudeBackend: ChatBackend {
     /// Entries the CLI lists that are broken or internal headless: its TUI's focus view and
     /// colour, a heap dump, its own `__` and workflow plumbing, and ones it marks "(removed)".
     /// (/fast stays: Kore's own fast switch takes it, `Chat.typedControl`.)
-    package nonisolated static let hiddenNames: Set<String> = ["focus", "color", "heapdump", "workflow-launch-exec"]
+    nonisolated static let hiddenNames: Set<String> = ["focus", "color", "heapdump", "workflow-launch-exec"]
 
     package nonisolated static func hidden(_ name: String, description: String) -> Bool {
         hiddenNames.contains(name) || name.hasPrefix("__") || description.localizedCaseInsensitiveContains("(removed)")
@@ -402,7 +402,7 @@ package final class ClaudeBackend: ChatBackend {
     /// The CLI lists no 1M-context models, though it takes `opus[1m]` and `sonnet[1m]` (and a
     /// settings file may start a chat on one): each listed beside its model, "Opus 5.5 · 1M",
     /// and the one a chat runs on when it's another's.
-    package nonisolated static func withLongContext(_ models: [ModelOption], applied: String?) -> [ModelOption] {
+    nonisolated static func withLongContext(_ models: [ModelOption], applied: String?) -> [ModelOption] {
         let suffix = "[1m]"
         var bases: Set<String> = ["opus", "sonnet"]
         if let applied, applied.hasSuffix(suffix), let base = models.first(where: { $0.resolved + suffix == applied }) { bases.insert(base.id) }
@@ -421,9 +421,9 @@ package final class ClaudeBackend: ChatBackend {
     private var remoteWanted = false
     /// The remote session claude.ai/code shows (`bridge_session_id`): a relaunch continues it.
     private var remoteSession: String?
-    package static let remotePlace = "claude.ai/code"
+    static let remotePlace = "claude.ai/code"
     package static let remoteUnavailable = "Not available for this login"
-    package static let remotePaused = "paused until the chat runs again"
+    static let remotePaused = "paused until the chat runs again"
 
     package func setRemoteControl(_ on: Bool) async throws {
         if on { try await start() }
@@ -920,7 +920,7 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     /// `wrote`: its transcript grew while followed; `since`: when following began.
-    package static func stopSource(_ state: ClaudeHistory.Subagent, wrote: Bool, since: Date?) -> AgentLog.Source? {
+    static func stopSource(_ state: ClaudeHistory.Subagent, wrote: Bool, since: Date?) -> AgentLog.Source? {
         guard state.interrupted, wrote, let modified = state.modified,
             modified >= (since ?? .distantPast).addingTimeInterval(-resumeLead)
         else { return nil }
@@ -1348,7 +1348,7 @@ package final class ClaudeBackend: ChatBackend {
     }
 
     /// What a launch adds for its folder's trust: restricted, the user's settings only.
-    package static func trustArguments(restricted: Bool) -> [String] { restricted ? ["--setting-sources", "user"] : [] }
+    static func trustArguments(restricted: Bool) -> [String] { restricted ? ["--setting-sources", "user"] : [] }
 
     /// The hook a chat in `mode` runs: Kore's, in Auto with a Run once pass open, or in any mode
     /// for a helper's deletes (`guardFiles`); none otherwise (a hook process runs for each Bash call).

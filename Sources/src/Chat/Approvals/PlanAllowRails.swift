@@ -58,7 +58,7 @@ package enum PlanAllowRails {
 
     /// A shell line Auto's rails stop (without the helper's guard): Claude's Always allow on its
     /// card keeps the kind (`KoreAlwaysRule`), as Auto's does.
-    package static func railed(_ command: String, cwd: String) -> Bool {
+    static func railed(_ command: String, cwd: String) -> Bool {
         KoreAskList.reason(for: command, cwd: cwd) != nil || KoreAlwaysRule.critical(command, cwd: cwd)
     }
 

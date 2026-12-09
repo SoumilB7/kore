@@ -55,7 +55,7 @@ public struct ServiceCaller: Sendable {
     /// A cgroup path that is exactly `unit`'s: under this user's manager
     /// (`/user.slice/user-<uid>.slice/user@<uid>.service/`, then only slices) or a system slice
     /// (`/system.slice/`), ending in the unit itself.
-    public static func unitPath(_ path: String, is unit: String, uid: UInt32) -> Bool {
+    static func unitPath(_ path: String, is unit: String, uid: UInt32) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         guard parts.last == unit, !path.contains("//") else { return false }
         let user = ["user.slice", "user-\(uid).slice", "user@\(uid).service"]

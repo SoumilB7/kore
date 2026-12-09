@@ -154,13 +154,13 @@ package enum LinkPanel {
         DeviceCardPanel.show(info, answer: answer)
     }
 
-    package static func closeDeviceCard() { DeviceCardPanel.close() }
+    static func closeDeviceCard() { DeviceCardPanel.close() }
 
     /// The device stopped waiting before an answer: the card says so, then closes.
     package static func deviceStoppedWaiting() { DeviceCardPanel.stopWaiting() }
 
     /// A device card is up.
-    package static var deviceCardOpen: Bool { DeviceCardPanel.isOpen }
+    static var deviceCardOpen: Bool { DeviceCardPanel.isOpen }
 
     /// The open card's Allows take a press: its moment has passed since the card was drawn.
     package fileprivate(set) static var allowsReady = false

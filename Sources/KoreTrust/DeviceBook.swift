@@ -61,7 +61,7 @@ package struct DeviceBook: Sendable {
     package func vouches() -> [UUID: Vouch] { (try? readVouches()) ?? [:] }
 
     /// Each owner Mac's last vouch; a file that's there but can't be read throws (LS3-6).
-    package func readVouches() throws -> [UUID: Vouch] {
+    func readVouches() throws -> [UUID: Vouch] {
         guard let data = try PrivateFile.read(vouchFile) else { return [:] }
         guard let kept = try? TrustJSON.decoder().decode(VouchFile.self, from: data), kept.v == 1 else { throw TrustError.io("vouches unreadable") }
         return Dictionary(kept.macs.compactMap { key, value in UUID(uuidString: key).map { ($0, value) } }, uniquingKeysWith: { a, _ in a })

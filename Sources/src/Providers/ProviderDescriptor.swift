@@ -19,7 +19,7 @@ package struct ProviderDescriptor: Identifiable, Sendable {
     /// The modes to offer with this model.
     package let availableModes: @Sendable (_ model: ModelOption?) -> [ModeOption]
     /// Shift+Tab, as in the CLI.
-    package let nextMode: @Sendable (_ mode: String, _ planMode: Bool, _ available: [ModeOption]) -> ModeStep
+    let nextMode: @Sendable (_ mode: String, _ planMode: Bool, _ available: [ModeOption]) -> ModeStep
     package let makeBackend: @MainActor @Sendable (BackendOptions) -> any ChatBackend
     /// The folder's chats; nil when the CLI couldn't be asked.
     package let sessions: @Sendable (_ folder: URL) async -> [SessionSummary]?

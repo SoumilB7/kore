@@ -32,7 +32,7 @@ package typealias HostRunner = @Sendable ([String]) -> HostRan
 /// no service manager, started on demand by `attach`; removing each, and telling systemd the
 /// socket is up (`Type=notify`).
 package enum HostService {
-    package static let unitName = "kore-host.service"
+    static let unitName = "kore-host.service"
 
     /// Where the service looks for the CLIs, before the login shell's PATH is read: their usual
     /// installs (claude's native installer, npm and bun user prefixes, system packages).
@@ -161,7 +161,7 @@ package enum HostService {
     }
 
     /// Linger off and not ours to turn on: what `install-service` says (Set up's card warns).
-    package static func lingerOff(_ user: String) -> String {
+    static func lingerOff(_ user: String) -> String {
         "linger is off, so kore-host can't start at boot: it runs on its own now, and Kore starts it after a restart (`sudo loginctl enable-linger \(user)` makes it a service)"
     }
 
@@ -176,9 +176,9 @@ package enum HostService {
 
     // MARK: launchd
 
-    package static let agentLabel = "dev.kore.kore-host"
+    static let agentLabel = "dev.kore.kore-host"
 
-    package static func agentFile(home: URL) -> URL { home.appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist") }
+    static func agentFile(home: URL) -> URL { home.appendingPathComponent("Library/LaunchAgents/\(agentLabel).plist") }
 
     /// The CLIs' usual folders on a Mac, Homebrew's included.
     static func agentPath(home: String) -> String {
@@ -423,7 +423,7 @@ package enum HostService {
     }
 }
 
-package enum HostServiceError: Error, CustomStringConvertible {
+enum HostServiceError: Error, CustomStringConvertible {
     case noSystemd
     case badPath(String)
     case failed(String, String)

@@ -68,12 +68,12 @@ package final class CommandsStore {
     }
 
     /// A streamed command's output, its last `lines` lines from at most its last `maxBytes`.
-    package func streamedTail(_ id: String, lines: Int, maxBytes: Int = 256 * 1024) -> [String] {
+    func streamedTail(_ id: String, lines: Int, maxBytes: Int = 256 * 1024) -> [String] {
         streams[id]?.lines(lines, maxBytes: maxBytes) ?? []
     }
 
     /// A streamed command's news for `follower` since its last read; nil when nothing was kept.
-    package func followStream(_ id: String, _ follower: inout OutputFollower) -> OutputFollower.Step? {
+    func followStream(_ id: String, _ follower: inout OutputFollower) -> OutputFollower.Step? {
         guard let buffer = streams[id] else { return nil }
         return follower.read(stream: buffer.kept, base: buffer.base)
     }
@@ -197,7 +197,7 @@ package final class CommandsStore {
 
 /// A command's streamed output, its last `limit` bytes, and how many bytes were trimmed from its
 /// front so far (`base`), so a reader can ask only for what came after what it has.
-package final class OutputBuffer {
+final class OutputBuffer {
     private var bytes: [UInt8] = []
     private let limit: Int
     /// Bytes of the whole stream trimmed from the front.

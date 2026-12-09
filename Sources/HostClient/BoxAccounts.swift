@@ -37,8 +37,8 @@ package final class BoxAccounts {
     /// The box's Claude accounts as last listed (`account.list`, Claude only: Codex keeps one
     /// login on a box), the account each chat runs on as last said, and each folder's default.
     package private(set) var claude: [LinkAccount] = []
-    package private(set) var chatLogins: [String: String] = [:]
-    package private(set) var folderLogins: [String: String] = [:]
+    private(set) var chatLogins: [String: String] = [:]
+    private(set) var folderLogins: [String: String] = [:]
     /// The chat whose Account popup shows the accounts (nil: a chat not made on the box yet), and
     /// its folder there: a status read is that chat's account's.
     package var viewing: (chatId: String?, folder: String?) = (nil, nil)

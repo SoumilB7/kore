@@ -20,7 +20,7 @@ package struct NetScheduler: Sendable {
     private var lanes: [NetFrame.Queue: [Lane]] = [.interactive: [], .stream: []]
     /// Stream-queue payload bytes the peer will still take.
     package private(set) var credit: Int
-    package private(set) var queuedBytes: [NetFrame.Queue: Int] = [.interactive: 0, .stream: 0]
+    private(set) var queuedBytes: [NetFrame.Queue: Int] = [.interactive: 0, .stream: 0]
 
     package init(credit: Int) { self.credit = credit }
 

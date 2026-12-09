@@ -4,7 +4,7 @@ import KoreCore
 /// After a Kore turn ends, the usage index reads what the turn wrote, a few seconds later and
 /// once for a run of turns, at low priority: the next Usage popup then has little left to read.
 @MainActor
-package enum KoreUsageRefresh {
+enum KoreUsageRefresh {
     private static var pending: [String: Task<Void, Never>] = [:]
     /// How long after the last turn ends.
     package static let delay: Duration = .seconds(5)

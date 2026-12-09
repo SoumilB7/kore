@@ -77,7 +77,7 @@ package struct ServiceGrant: Codable, Sendable, Equatable {
     }
 
     /// A systemd unit's name: `<name>.service` or `<name>.scope`.
-    package static func isUnit(_ from: String) -> Bool {
+    static func isUnit(_ from: String) -> Bool {
         (from.hasSuffix(".service") || from.hasSuffix(".scope")) && from.count <= 256
             && from.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || ":_.@-\\".unicodeScalars.contains($0)) }
     }
@@ -160,7 +160,7 @@ package struct ServiceGrantStore: Sendable {
         return Set(hashes)
     }
 
-    package static let revokedMost = 1024
+    static let revokedMost = 1024
     private var revokedFile: URL { folder.appendingPathComponent(".revoked") }
     private var floorsFile: URL { folder.appendingPathComponent(".floors") }
 
@@ -174,13 +174,13 @@ package struct ServiceGrantStore: Sendable {
     }
 
     /// Per name, when its newest revoked or replaced pass was made (Unix seconds).
-    package func floors() -> [String: Int] {
+    func floors() -> [String: Int] {
         guard let data = try? Data(contentsOf: floorsFile) else { return [:] }
         return (try? JSONDecoder().decode([String: Int].self, from: data)) ?? [:]
     }
 
     /// The most names `.floors` keeps (the newest); far beyond `ServiceLimits.most` services.
-    package static let floorsMost = 4096
+    static let floorsMost = 4096
 
     private func tombstone(_ grant: ServiceGrant) throws {
         let hash = grant.passHash

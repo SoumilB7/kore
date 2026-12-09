@@ -112,10 +112,10 @@ package enum AgentGrants {
     package static var wanted: Bool { enabled && (!tiers.isEmpty || external != .off || ownReminders) || hasServices() }
 
     /// Whether any service's file is there (read when the socket's state is decided).
-    package static var hasServices: @MainActor () -> Bool = { AgentChannel.serviceGrants.count > 0 }
+    static var hasServices: @MainActor () -> Bool = { AgentChannel.serviceGrants.count > 0 }
 
     /// A service made, replaced or revoked: the socket opens or closes for it.
-    package static func servicesChanged() { AgentChannel.sync() }
+    static func servicesChanged() { AgentChannel.sync() }
 
     /// A chat sets its own reminder at Off (`AgentCommand.atOff`), so the socket stays while the
     /// switch is on, every chat Off or not: Kore sets it at launch (`main.swift`). Off in tests and

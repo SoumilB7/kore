@@ -76,7 +76,7 @@ package enum SyncPairs {
 
     /// Whether two keys name one box: the same key, or its SSH alias and the KoreNet id its
     /// stores moved to (a pair kept by id, a window still on the alias).
-    package static func sameBox(_ a: String, _ b: String, directory: NodeDirectory = .shared) -> Bool {
+    static func sameBox(_ a: String, _ b: String, directory: NodeDirectory = .shared) -> Bool {
         if a == b { return true }
         let entries = directory.all
         guard !entries.isEmpty else { return false }
@@ -362,7 +362,7 @@ package enum SyncProcess {
 /// rsync's `--files-from` lists go in batches: the Mac's openrsync stalls sending a long one to
 /// the box (61k paths never finished; 20k took 10 s, 2k 4 s), so no list it's given holds more
 /// than `size` paths. Batches run one after another; a list is read in pieces, never held whole.
-package enum SyncBatch {
+enum SyncBatch {
     package static let size = 5_000
 
     /// Runs `run` on `list` (a path a line) cut into files of at most `size` lines in `scratch`,
@@ -429,7 +429,7 @@ package enum SyncBatch {
 
 /// "path\tsize\tmtime" a line, sorted by the path's bytes (sort(1) under LC_ALL=C): the agreed
 /// list and the two sides' lists are read as streams, never held whole.
-package enum SyncLines {
+enum SyncLines {
     /// 0.3.14: a fourth field, the content hash, where one is known.
     static func line(_ path: String, _ stat: SyncStat) -> String {
         "\(path)\t\(stat.size)\t\(stat.mtime)" + (stat.hash.map { "\t" + $0 } ?? "") + "\n"
@@ -630,7 +630,7 @@ package final class HostSync {
     @ObservationIgnored package private(set) var channel: SyncChannel?
     @ObservationIgnored private let channelFolder: URL
     /// Rounds share one held connection (tests and the measurement: off, each round its own).
-    @ObservationIgnored package var heldConnection = true
+    @ObservationIgnored var heldConnection = true
     /// The Mac's changes gather 0.3 s when quiet (the watch's latency), wider while they keep coming.
     @ObservationIgnored package private(set) var gather = SyncGather()
     /// The wait past the watch's latency, while a gather is wider than it.
@@ -662,8 +662,8 @@ package final class HostSync {
     @ObservationIgnored package var stableAfter: Duration = .seconds(30)
     @ObservationIgnored private var steady: Task<Void, Never>?
     /// What came for this pair (tests; the log): `sync.changed` bytes, whole lists, watches taken up.
-    @ObservationIgnored package private(set) var syncBytes = 0
-    @ObservationIgnored package private(set) var wholeLists = 0
+    @ObservationIgnored private(set) var syncBytes = 0
+    @ObservationIgnored private(set) var wholeLists = 0
     @ObservationIgnored package private(set) var resumes = 0
     /// 0.3.14 (`SyncTreeWire`): this Mac's content hashes, read only for a file whose time moved.
     @ObservationIgnored private let hashes = SyncHashCache()
@@ -674,14 +674,14 @@ package final class HostSync {
     /// Off: the whole list always (tests: as with a box from before trees).
     @ObservationIgnored package var trees = true
     /// Tree compares (tests; the log): roots heard, roots equal, `sync.tree` asks, files they listed.
-    @ObservationIgnored package private(set) var treeRoots = 0
-    @ObservationIgnored package private(set) var treeEqual = 0
-    @ObservationIgnored package private(set) var treeAsks = 0
-    @ObservationIgnored package private(set) var treeFiles = 0
+    @ObservationIgnored private(set) var treeRoots = 0
+    @ObservationIgnored private(set) var treeEqual = 0
+    @ObservationIgnored private(set) var treeAsks = 0
+    @ObservationIgnored private(set) var treeFiles = 0
     /// Folders one `sync.tree` asks for at most.
     static let treeAsk = 500
     /// Files this Mac read for a hash (tests).
-    package var macHashed: Int { hashes.hashed }
+    var macHashed: Int { hashes.hashed }
     /// No round, list or compare under way (tests).
     package var idle: Bool { !running && listing == nil && descent == nil && listed == nil }
     /// The next round may delete in bulk (the user said so).
@@ -690,7 +690,7 @@ package final class HostSync {
     @ObservationIgnored package private(set) var carried = 0
     @ObservationIgnored package private(set) var rounds = 0
     /// After each round (tests).
-    @ObservationIgnored package var onRound: (() -> Void)?
+    @ObservationIgnored var onRound: (() -> Void)?
     /// The Mac's watch latency: changes gathered for this long go together.
     @ObservationIgnored package var settle: TimeInterval = 0.3
     /// Runs one rsync of a round (tests: a stand-in that records each argv).
@@ -698,7 +698,7 @@ package final class HostSync {
         await SyncProcess.run("/usr/bin/rsync", $0, low: $1)
     }
     /// Paused on a box SSH can't reach: the next route change, link up or `routeRetry` tries again.
-    @ObservationIgnored package private(set) var waitingRoute = false
+    @ObservationIgnored private(set) var waitingRoute = false
     @ObservationIgnored private var routeRetryTask: Task<Void, Never>?
     /// A round waiting for a slot on the box's pipes (`PipeSlots`): a stop ends the wait.
     @ObservationIgnored private var slotWait: Task<Bool, Never>?
@@ -706,7 +706,7 @@ package final class HostSync {
     @ObservationIgnored package var slots: PipeSlots = .shared
     @ObservationIgnored private var routeObserver: NSObjectProtocol?
     /// While it waits, it tries again this often anyway (a box that answers again by itself).
-    package static var routeRetry: Duration = .seconds(60)
+    static var routeRetry: Duration = .seconds(60)
 
     /// Paths one rsync's list holds at most (tests: fewer).
     @ObservationIgnored var batch = SyncBatch.size
@@ -840,7 +840,7 @@ package final class HostSync {
     }
 
     /// What's gathered goes now (a move waits on it: `ChatMoves.flush`).
-    package func hurry() {
+    func hurry() {
         guard gathering != nil else { return }
         gathering?.cancel()
         gathering = nil
@@ -1386,7 +1386,7 @@ package final class HostSync {
     /// box through `--rsync-path`) rather than hanging the sync for good. Compressed (`-z`, 0.3.13:
     /// a flaky, slow network): macOS's openrsync deflates what it sends and reads (a JSON file went
     /// over as 1/125 of its size), and the box's pipe has always allowed `-z`.
-    package static func rsyncArguments(_ box: SyncBox, low: Bool) -> [String] {
+    static func rsyncArguments(_ box: SyncBox, low: Bool) -> [String] {
         ["-a", "-z", "--timeout=\(rsyncTimeout)"] + box.rsyncOptions(low, remoteTimeout: boxRsyncTimeout)
     }
 
@@ -1399,7 +1399,7 @@ package final class HostSync {
     /// left alone, a folder is never deleted, and folders left empty go. Never a shell over SSH
     /// (the owner's rule: this Mac doesn't own the box): an older box, or one not linked now, says
     /// so. Nil when done, else what went wrong.
-    package static func deleteOnBox(_ paths: [String], in folder: String, files: any BoxFileSource) async -> String? {
+    static func deleteOnBox(_ paths: [String], in folder: String, files: any BoxFileSource) async -> String? {
         guard files.fsOps2 else { return BoxRequests.unanswered(files) }
         switch await files.syncApply(root: folder, deletes: paths, mkdirs: []) {
         case .success: return nil
@@ -1699,7 +1699,7 @@ extension HostSync {
 
     /// Asked about above this.
     package static let askBytes: Int64 = 1 << 30
-    package static let askFiles = 20_000
+    static let askFiles = 20_000
 
     package static let mergeQuestion = "Both have files · Merge (keeps both on conflicts)"
 
@@ -1849,7 +1849,7 @@ package final class SyncPairList {
     @ObservationIgnored private var kept: [String: (pair: SyncPair, sync: HostSync, connection: HostConnection)] = [:]
     @ObservationIgnored private var keeping = false
     /// The pairs kept syncing now, by Mac folder (tests).
-    package var keptPairs: Set<String> { Set(kept.keys) }
+    var keptPairs: Set<String> { Set(kept.keys) }
     /// A pair's sync on its box's link (tests: their own box and link).
     @ObservationIgnored package var makeSync: @MainActor (SyncPair, HostConnection) -> HostSync? = { pair, connection in
         HostSync(pair: pair, connection: connection)
@@ -1960,7 +1960,7 @@ package final class SyncPairList {
     package func mirrors(mac: String) -> ChatMirrorBatches? { mirrors[mac] }
 
     /// Mirrors run for each running sync of a level-2 pair, and stop with it.
-    package func followMirrors() {
+    func followMirrors() {
         for (mac, mirror) in mirrors {
             let pair = pairs.first { $0.mac == mac }
             if pair?.syncsChats != true || HostSync.live[mac]?.isRunning != true || pair.map({ HostSync.live[mac]?.pair.sameFolders($0) != true }) ?? true {

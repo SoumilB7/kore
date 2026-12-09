@@ -20,7 +20,7 @@ import Musl
 /// - `fs.delete {landing}`: a carry's landing to the box's trash (never removed for good).
 extension HostFiles {
     /// What one `sync.apply` did.
-    package struct Applied: Equatable, Sendable {
+    struct Applied: Equatable, Sendable {
         package var deleted = 0
         package var made = 0
         /// Left alone: a link or a file among its folders, or a folder where a file was named.
@@ -51,7 +51,7 @@ extension HostFiles {
     }
 
     /// `fs.stat`: a folder in the home or a served one; `gone.file` when it isn't there.
-    package func statFolder(id: String, path: String) -> FilesResult {
+    func statFolder(id: String, path: String) -> FilesResult {
         let place: (path: String, real: String)
         switch self.place(path, .homeOrServed) {
         case .failure(let refusal): return .refused(id, refusal.code, refusal.message)

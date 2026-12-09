@@ -74,7 +74,7 @@ package final class ImportedHistory {
 
 /// Neutral turns as Kore's events, the same whichever agent they came from: the prompt, each
 /// step as a tool row, the reply.
-package enum ImportedEvents {
+enum ImportedEvents {
     package static func events(_ turns: [HandoffTurn]) -> [ChatEvent] {
         var events: [ChatEvent] = []
         var level: HandoffPlan.Level?

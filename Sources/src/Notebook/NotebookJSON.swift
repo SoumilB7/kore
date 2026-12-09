@@ -38,7 +38,7 @@ package enum NotebookJSON: Hashable, Sendable {
     }
 
     /// Python's `str.splitlines(keepends=True)`: \n, \r, \r\n, \v, \f, \x1c–\x1e, \x85, \u{2028}, \u{2029}.
-    package static func splitLines(_ s: String) -> [String] {
+    static func splitLines(_ s: String) -> [String] {
         var out: [String] = []
         var current = String.UnicodeScalarView()
         var scalars = s.unicodeScalars.makeIterator()
@@ -63,7 +63,7 @@ package enum NotebookJSON: Hashable, Sendable {
 // MARK: Reading
 
 extension NotebookJSON {
-    package struct ParseError: Error, CustomStringConvertible {
+    struct ParseError: Error, CustomStringConvertible {
         package let offset: Int
         package let reason: String
         package var description: String { "not JSON at byte \(offset): \(reason)" }
@@ -198,7 +198,7 @@ extension NotebookJSON {
 
 extension NotebookJSON {
     /// Python's `json.dumps(self, indent=1, sort_keys=True, ensure_ascii=False)`.
-    package func pythonJSON() -> String {
+    func pythonJSON() -> String {
         var out = ""
         write(into: &out, level: 0)
         return out

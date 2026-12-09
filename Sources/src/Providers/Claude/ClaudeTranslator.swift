@@ -29,7 +29,7 @@ package final class ClaudeTranslator {
     /// Replaying a transcript: no snapshots; a turn's files come from its tool edits.
     private var replaying = false
     /// Names Kore asked the CLI for (`rename_session`): each one's frame is a rename.
-    package var askedTitles: [String] = []
+    var askedTitles: [String] = []
     /// A turn of this process has ended: from then a name the CLI says unasked is a rename.
     private var turnEnded = false
     /// The running turn's login was refused: the CLI's line, for its failed notice.
@@ -63,12 +63,12 @@ package final class ClaudeTranslator {
     /// The main agent's last tool call or text block this turn: where a queued message lands.
     private var lastItem: String?
     /// Messages Kore sent while a turn ran, not yet taken by the CLI (their uuid is Kore's id).
-    package var pendingQueued: Set<String> = []
+    var pendingQueued: Set<String> = []
     /// Queued messages the CLI took mid-turn: their `command_lifecycle` start opens nothing.
     private var deliveredQueued: Set<String> = []
     /// The CLI's remote control is on: messages typed on claude.ai/code or the Claude app reach
     /// this CLI too, and show as the user's own.
-    package var remoteActive = false
+    var remoteActive = false
     /// Kore's own messages while it's on, stamped so their echoes aren't taken for remote ones.
     private var ownSends: Set<String> = []
     /// Remote messages whose `command_lifecycle` start opened their turn, waiting for their echo.
@@ -92,7 +92,7 @@ package final class ClaudeTranslator {
     /// Finished agents, and whether their result text was given yet.
     private var finished: [String: Bool] = [:]
     /// Agent tool_use id → the CLI's agent id (its `subagents/agent-<id>.jsonl`).
-    package private(set) var agentFiles: [String: String] = [:]
+    private(set) var agentFiles: [String: String] = [:]
     /// SendMessage calls not yet answered → the agent they're to.
     private var sendCalls: [String: String] = [:]
     /// A SendMessage call that ran a stopped or finished agent again → that agent's Agent call:
@@ -122,7 +122,7 @@ package final class ClaudeTranslator {
     private var modeCalls: [String: (tool: String, agent: AgentID)] = [:]
     private var replayTime = Date()
     private var replayExitMode: String?
-    package static let modeTools: Set<String> = ["EnterPlanMode", "ExitPlanMode"]
+    static let modeTools: Set<String> = ["EnterPlanMode", "ExitPlanMode"]
 
     // Context. `used` is the main agent's last model call: input + cache creation + cache read +
     // output tokens, as Claude's VS Code extension counts it.
@@ -134,7 +134,7 @@ package final class ClaudeTranslator {
     private var autoCompacts: Bool?
     private var reportedContext: ContextUsage?
     /// Kore asked for this compaction (`compact()` or a typed /compact): not an automatic one.
-    package var compactRequested = false
+    var compactRequested = false
     /// Kore's own /compact (`ClaudeBackend.compact`) opens no turn and ends with a result of its
     /// own, after its boundary and summary. A message sent once the compaction ended (the chat's
     /// "Continue", one held while it ran) opens its turn before that result comes: the result is
@@ -161,7 +161,7 @@ package final class ClaudeTranslator {
     }
 
     /// Kore's own /compact went to the CLI (`compactResultDue`); `sent` false when it didn't go.
-    package func compactSent(_ sent: Bool = true) {
+    func compactSent(_ sent: Bool = true) {
         compactRequested = sent
         compactResultDue = sent
         openedBeforeCompactResult = nil
@@ -171,7 +171,7 @@ package final class ClaudeTranslator {
 
     package func taskId(forAgent id: String) -> String? { taskTool.first { $0.value == id }?.key }
 
-    package func isFinished(_ agent: String) -> Bool { finished[agent] != nil }
+    func isFinished(_ agent: String) -> Bool { finished[agent] != nil }
 
     // MARK: - Turns
 
@@ -195,7 +195,7 @@ package final class ClaudeTranslator {
     /// firing, one it began before Kore was listening): its own agent's output, or its model
     /// request, with none open. One opens, its origin read from the transcript, so the chat is at
     /// work until the CLI's result ends it, whatever started it.
-    package func openCLITurn() {
+    func openCLITurn() {
         guard turn == nil, !replaying else { return }
         openTurn(.cli)
         if let turn { followups.append(.cliTurn(turn, startedAt: turnStart)) }
@@ -212,7 +212,7 @@ package final class ClaudeTranslator {
 
     /// The id a message Kore sends goes with (the CLI keeps it as the message's uuid). While
     /// remote control is on, its echo is then known as Kore's.
-    package func ownSend(_ id: String = UUID().uuidString.lowercased()) -> String {
+    func ownSend(_ id: String = UUID().uuidString.lowercased()) -> String {
         if remoteActive { ownSends.insert(id) }
         return id
     }
@@ -246,7 +246,7 @@ package final class ClaudeTranslator {
     package func launching() { turnEnded = false }
 
     /// Closes a turn that never reached the CLI (the send failed).
-    package func abandonTurn() {
+    func abandonTurn() {
         guard let turn else { return }
         out.append(.turnFinished(turn, .completed, duration: nil))
         files.discard()
@@ -720,14 +720,14 @@ package final class ClaudeTranslator {
     }
 
     /// Agents the transcript never saw end, and whether each runs in the background.
-    package func unfinishedAgents() -> [(id: String, background: Bool)] {
+    func unfinishedAgents() -> [(id: String, background: Bool)] {
         spawned.filter { finished[$0] == nil }.map { ($0, background.contains($0)) }
     }
 
     /// An agent ended with no notification to say so: as its own files say (one another client
     /// runs, or one a stop ended), with the time they span and its last model call's tokens when
     /// known, the tokens marked approximate; or with its stopped turn. `source`: what said so.
-    package func agentEnded(
+    func agentEnded(
         _ id: String, _ status: AgentStatus, duration: Duration? = nil, tokens: Int? = nil, source: AgentLog.Source, via: String? = nil
     ) {
         guard spawned.contains(id), finished[id] == nil else { return }
@@ -782,14 +782,14 @@ package final class ClaudeTranslator {
 
     /// The CLI's `<task-notification>` prompt, which starts the turn after a background agent
     /// stops: its status, result and totals (stdout's `task_notification` lacks the result).
-    package func taskNotification(_ entry: JSONValue) {
+    func taskNotification(_ entry: JSONValue) {
         if let text = ClaudeHistory.notificationText(entry) { taskNotification(text: text) }
     }
 
     /// One without a tool-use id isn't an agent's own: a shell command's, or the CLI's scan at
     /// launch for tasks the previous process didn't see finish ("stopped", several task ids),
     /// which says nothing of agents another client still runs.
-    package func taskNotification(text: String) {
+    func taskNotification(text: String) {
         guard text.contains("<task-notification>") else { return }
         if let task = Self.tag("task-id", in: text), commands.knows(task) {
             // A command's, not an agent's.
@@ -822,7 +822,7 @@ package final class ClaudeTranslator {
         return String(text[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    package static func agentStatus(_ status: String) -> AgentStatus? {
+    static func agentStatus(_ status: String) -> AgentStatus? {
         switch status {
         case "completed", "success", "done": .completed
         case "failed", "error", "errored": .failed
@@ -834,23 +834,23 @@ package final class ClaudeTranslator {
     // MARK: - Commands
 
     /// The transcript entry a cron job fired (`turnOrigin: scheduled`, its prompt as content).
-    package func cronFired(_ entry: JSONValue) {
+    func cronFired(_ entry: JSONValue) {
         let content = entry["message"]?["content"]
         guard let prompt = content?.string ?? Self.promptText(content) else { return }
         commands.fired(prompt: prompt, at: Self.date(entry["timestamp"]) ?? eventTime, into: &out)
     }
 
     /// Kore asked the CLI to stop a command (`stop_task`): its kill is Kore's doing.
-    package func stopRequested(_ id: String) { commands.stopRequested(id) }
+    func stopRequested(_ id: String) { commands.stopRequested(id) }
 
     /// The CLI refused: its kill, if one comes, isn't Kore's.
-    package func stopRefused(_ id: String) { commands.stopRefused(id) }
+    func stopRefused(_ id: String) { commands.stopRefused(id) }
 
     /// The CLI said it wasn't running any more.
-    package func commandGone(_ id: String) { commands.gone(id, at: .now, into: &out) }
+    func commandGone(_ id: String) { commands.gone(id, at: .now, into: &out) }
 
     /// Kore asked the turn to stop: a foreground command killed meanwhile was interrupted.
-    package func interruptRequested() { commands.interrupting = true }
+    func interruptRequested() { commands.interrupting = true }
 
     /// The CLI's process ends without an `.exited` (a relaunch): what it ran, and the messages
     /// still queued in it, end with it.
@@ -863,7 +863,7 @@ package final class ClaudeTranslator {
 
     /// The CLI's process ended: the agents it ran in it end with it, stopped. Observed ones
     /// (another client's) go on.
-    package func cliExited(observed: Set<String>) {
+    func cliExited(observed: Set<String>) {
         for (id, _) in unfinishedAgents() where !observed.contains(id) {
             agentEnded(id, .stopped, source: .cliExited)
             finished[id] = true
@@ -871,12 +871,12 @@ package final class ClaudeTranslator {
     }
 
     /// What those agents' last lines started (a scheduled job) ended with the process too.
-    package func cliExitRead(agents: Set<String>) {
+    func cliExitRead(agents: Set<String>) {
         commands.endAll(of: agents, at: .now, into: &out)
     }
 
     /// The old transport is gone; observed agents and their commands belong to other clients.
-    package func accountStopped(observed: Set<String>) {
+    func accountStopped(observed: Set<String>) {
         for (id, _) in unfinishedAgents() where !observed.contains(id) {
             agentEnded(id, .stopped, source: .accountSwitch)
             finished[id] = true  // a late old-process notification cannot revive this run
@@ -951,7 +951,7 @@ package final class ClaudeTranslator {
     /// What Always allow keeps for a person-only Bash ask: the CLI's own prefix rule when it
     /// suggests one, else the kind Kore derives (`KoreAlwaysRule`); nil where the CLI suppresses
     /// it or the command is a critical removal.
-    package static func alwaysRule(_ r: PermissionRequest, in folder: URL) -> String? {
+    static func alwaysRule(_ r: PermissionRequest, in folder: URL) -> String? {
         guard r.toolName == "Bash", r.raw["suppress_always_allow_rule"]?.bool != true, let command = r.input["command"]?.string else { return nil }
         let suggested = r.suggestions.filter { $0["type"]?.string == "addRules" && $0["behavior"]?.string == "allow" }
             .flatMap { $0["rules"]?.array ?? [] }.filter { $0["toolName"]?.string == "Bash" }.compactMap { $0["ruleContent"]?.string }
@@ -997,7 +997,7 @@ package final class ClaudeTranslator {
     /// first entry is the prompt it was given, which `AgentInfo` already holds.
     /// `live`: a running agent's new lines, kept apart from what stdout already gave. A card's
     /// full history (`live` false) is complete each time.
-    package func agentEntries(_ entries: [JSONValue], agent id: String, skippingPrompt: Bool, live: Bool) -> [ChatEvent] {
+    func agentEntries(_ entries: [JSONValue], agent id: String, skippingPrompt: Bool, live: Bool) -> [ChatEvent] {
         let pending = out
         out = []
         reading = true
@@ -1044,7 +1044,7 @@ package final class ClaudeTranslator {
 
     /// The CLI's own count (`get_context_usage`): when it comes up, and after a compaction. Its
     /// `autoCompactThreshold` is the effective window (967,000 of haiku's 1,000,000).
-    package func contextReported(_ json: JSONValue) {
+    func contextReported(_ json: JSONValue) {
         guard let used = json["totalTokens"]?.int else { return }
         if let threshold = json["autoCompactThreshold"]?.int {
             contextWindow = threshold
@@ -1063,7 +1063,7 @@ package final class ClaudeTranslator {
     }
 
     /// Whether the CLI compacted by itself: the boundary's `trigger` ("auto" / "manual").
-    package static func autoCompacted(_ boundary: JSONValue) -> Bool? {
+    static func autoCompacted(_ boundary: JSONValue) -> Bool? {
         (boundary["compact_metadata"]?["trigger"] ?? boundary["compactMetadata"]?["trigger"])?.string.map { $0 == "auto" }
     }
 
@@ -1086,17 +1086,17 @@ package final class ClaudeTranslator {
     // MARK: - Modes
 
     /// Kore asked the CLI for a mode; its status confirms it.
-    package func requestMode(_ id: String) { requestedMode = id }
+    func requestMode(_ id: String) { requestedMode = id }
 
     /// The CLI started again in the mode the user picked (Full access): said as a pick the CLI
     /// confirmed, since a launch reports its mode only with the next turn.
-    package func modeLaunched(_ id: String) {
+    func modeLaunched(_ id: String) {
         requestedMode = nil
         setMode(id, .user, at: .now)
     }
 
     /// The CLI rejected the mode Kore asked for and kept its own.
-    package func modeRefused() {
+    func modeRefused() {
         guard let asked = requestedMode else { return }
         requestedMode = nil
         guard let mode else { return }
@@ -1131,14 +1131,14 @@ package final class ClaudeTranslator {
     /// about (a background agent finishing later) or open (their transcripts).
     package struct Carried: Sendable {
         package var mode: String?
-        package var toolAgent: [String: AgentID]
-        package var agentInputs: [String: JSONValue]
-        package var taskTool: [String: String]
+        var toolAgent: [String: AgentID]
+        var agentInputs: [String: JSONValue]
+        var taskTool: [String: String]
         package var spawned: Set<String>
         package var background: Set<String>
         package var finished: [String: Bool]
-        package var agentFiles: [String: String]
-        package var resumedBy: [String: String]
+        var agentFiles: [String: String]
+        var resumedBy: [String: String]
         package var contextUsed: Int?
     }
 
@@ -1197,7 +1197,7 @@ package final class ClaudeTranslator {
     /// The mode a prompt of the user's was sent in. Prompts the CLI writes for itself (a
     /// background task's notification, a peer's message) record the mode the CLI was launched in,
     /// not one anybody picked, so they say nothing about it.
-    package static func promptMode(_ message: JSONValue) -> String? {
+    static func promptMode(_ message: JSONValue) -> String? {
         guard message["type"]?.string == "user", let mode = message["permissionMode"]?.string else { return nil }
         if let origin = message["origin"]?["kind"]?.string { return origin == "human" ? mode : nil }
         if message["isMeta"]?.bool == true { return nil }
@@ -1337,7 +1337,7 @@ package final class ClaudeTranslator {
 
     /// What a transcript entry said, as its row shows it: a peer's message, or the user's text,
     /// whatever it starts with (Kore's notes of attached files included).
-    package static func sentText(_ entry: JSONValue) -> String? {
+    static func sentText(_ entry: JSONValue) -> String? {
         if let peer = PeerMessage(entry: entry) { return peer.text }
         guard entry["type"]?.string == "user" else { return nil }
         let content = entry["message"]?["content"]
@@ -1379,7 +1379,7 @@ package final class ClaudeTranslator {
     // MARK: - Wording
 
     /// Tools that only read (the extension's "Explored" group).
-    package static let readOnlyTools: Set<String> = ["Read", "Grep", "Glob", "LS"]
+    static let readOnlyTools: Set<String> = ["Read", "Grep", "Glob", "LS"]
 
     package static func toolCall(_ id: String, _ name: String, _ input: JSONValue, in folder: URL) -> ToolCall {
         let path = input["file_path"]?.string ?? input["notebook_path"]?.string
@@ -1422,7 +1422,7 @@ package final class ClaudeTranslator {
     /// What the CLI puts in the result of a call cut off by an interrupt, as an error ("…The
     /// tool use was rejected…, STOP what you are doing…"). Kore's own denials carry Kore's
     /// message instead.
-    package static let stoppedCall = "The user doesn't want to proceed with this tool use."
+    static let stoppedCall = "The user doesn't want to proceed with this tool use."
 
     /// The start of Kore's own denial (`ClaudeBackend.respond`).
     package static let deniedCall = "The user denied this tool call."

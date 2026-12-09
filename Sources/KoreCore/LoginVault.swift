@@ -64,9 +64,9 @@ package final class MemoryLoginVault: LoginVaultStore, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [LoginVault.Place: Data] = [:]
     /// Reads that would prompt are denied.
-    package var denyPrompts = false
+    var denyPrompts = false
     /// Reads that may not prompt are denied.
-    package var denySilent = false
+    var denySilent = false
 
     /// Every read so far, by place: what a test counts (a Mac never reads a Claude login).
     private var readPlaces: [LoginVault.Place] = []

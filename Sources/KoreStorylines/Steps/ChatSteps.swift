@@ -8,13 +8,13 @@ import src
 
 extension StoryContext {
     /// The active chat's events since the storyline began.
-    package func chatEvents(_ chat: Chat? = nil) -> [ChatEvent] {
+    func chatEvents(_ chat: Chat? = nil) -> [ChatEvent] {
         guard let id = (chat ?? app.chat)?.id else { return [] }
         return events.filter { $0.chat == id }.map(\.event)
     }
 
     /// The active chat, or a failure naming what's missing.
-    package func activeChat() throws -> Chat {
+    func activeChat() throws -> Chat {
         guard let chat = app.chat else { throw StoryFailure.modelMissing("a chat in the active tab") }
         return chat
     }
@@ -22,7 +22,7 @@ extension StoryContext {
 
 /// Sets what the scripted CLI plays for the chats this storyline starts. Set it before the chat
 /// connects (before `StartChat`'s chat sends).
-package struct UseScript: Step {
+struct UseScript: Step {
     let script: CLIScript
     let provider: String?
     package var label: String { "Use the script" + (provider.map { " for \($0)" } ?? "") }
@@ -95,7 +95,7 @@ package struct Stop: Step {
 }
 
 /// Waits until the active chat has finished `n` turns since the storyline began.
-package struct TurnFinished: Step {
+struct TurnFinished: Step {
     let n: Int
     package var label: String { "Wait for turn \(n) to finish" }
     package init(_ n: Int = 1) { self.n = n }
@@ -148,8 +148,8 @@ package struct Fork: Step {
         }
     }
 
-    package static func fromMessage(_ n: Int) -> Fork { Fork(from: .message(n)) }
-    package static func fromAnswer(_ n: Int) -> Fork { Fork(from: .answer(n)) }
+    static func fromMessage(_ n: Int) -> Fork { Fork(from: .message(n)) }
+    static func fromAnswer(_ n: Int) -> Fork { Fork(from: .answer(n)) }
 
     package func run(_ story: StoryContext) async throws {
         guard let workspace = story.app.workspace else { throw StoryFailure.modelMissing("the folder's workspace") }
@@ -179,7 +179,7 @@ extension Expect {
 }
 
 /// Picks a mode in the mode menu; waits until the composer shows it.
-package struct SetMode: Step {
+struct SetMode: Step {
     let id: String
     package var label: String { "Switch the mode to \(id)" }
     package init(_ id: String) { self.id = id }
@@ -221,7 +221,7 @@ package struct Release: Step {
 
 extension StoryContext {
     /// The scripted backend of the active chat (`--cli scripted`).
-    package func scriptedBackend() throws -> ScriptedBackend {
+    func scriptedBackend() throws -> ScriptedBackend {
         let chat = try activeChat()
         guard let backend = ScriptedWorld.shared.backend(session: chat.sessionId) else {
             throw StoryFailure.modelMissing("a scripted backend for this chat")
@@ -234,7 +234,7 @@ extension StoryContext {
 /// `file` (its lines) where the storyline keeps its outputs, outside the folder, and waits for
 /// the tab to carry on in the imported chat. `refused`: the import is expected to be refused
 /// so, and the chat to stay as it was.
-package struct ImportHistory: Step {
+struct ImportHistory: Step {
     let name: String
     let lines: [String]
     let refused: ImportRefusal?

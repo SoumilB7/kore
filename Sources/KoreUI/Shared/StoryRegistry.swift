@@ -145,7 +145,7 @@ package enum StoryRegistry {
         return next
     }
 
-    package static func unregister(_ token: Token) {
+    static func unregister(_ token: Token) {
         for (id, list) in entries where list.contains(where: { $0.token == token }) {
             let rest = list.filter { $0.token != token }
             entries[id] = rest.isEmpty ? nil : rest
@@ -171,14 +171,14 @@ package enum StoryRegistry {
 extension NSView {
     /// Registers this AppKit view as a whole (the editor's text view) under `raw`, replacing
     /// what it registered before. Storyline hosts only: callers check `StoryHost.installed`.
-    @MainActor package func registerStory(_ raw: String, press: (@MainActor () -> Void)? = nil) {
+    @MainActor func registerStory(_ raw: String, press: (@MainActor () -> Void)? = nil) {
         StoryRegistry.registerWhole(self, raw, press: press)
     }
 }
 
 /// The host-only half of `.storyID` and `.storyAction`: a background that covers its view,
 /// registers while it's in a window, and never takes a click.
-package struct StoryRegistrar: NSViewRepresentable {
+struct StoryRegistrar: NSViewRepresentable {
     let id: String
     let press: (@MainActor () -> Void)?
 

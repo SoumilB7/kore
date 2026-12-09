@@ -75,7 +75,7 @@ extension Chat {
     /// Moved by another chat's agent (`caller`, Window or above), up or down: to any mode that leaves
     /// it no freer than the caller (the owner, 2026-11-15: "only when the chat is on the same
     /// level"; a chat in Edit automatically can't put another in Auto). Its own chat only lowers.
-    package func arsenalMayMove(to id: String, under caller: Chat? = nil) -> Bool {
+    func arsenalMayMove(to id: String, under caller: Chat? = nil) -> Bool {
         // A box's chat: never above Auto by Arsenal (`ControlsStore.arsenalCap`).
         if let cap = controls.arsenalCap, let level = provider.modes.first(where: { $0.id == id })?.level, level > cap { return false }
         if let caller, caller !== self {
@@ -216,7 +216,7 @@ extension Chat {
     }
 
     /// Why Allow commands in Plan stays off.
-    package static let planAllowLine = "Allow commands in Plan ranks like Auto: only a chat at Auto or above turns it on."
+    static let planAllowLine = "Allow commands in Plan ranks like Auto: only a chat at Auto or above turns it on."
 
     /// Its own chat: only to a mode at or below the one it's in, raising one stays the user's.
     /// Another's (`caller`): any mode leaving it no freer than the caller.

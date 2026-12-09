@@ -46,7 +46,7 @@ package struct ResumeOffer: Equatable {
         }
 
         /// The same, shorter, for a narrow window.
-        package var shortDoing: String {
+        var shortDoing: String {
             if waiting { return "waiting" }
             if agents > 0 || turn { return "working" }
             if commands > 0 { return commands == 1 ? "1 command" : "\(commands) commands" }
@@ -58,7 +58,7 @@ package struct ResumeOffer: Equatable {
     package var items: [Item]
 
     /// "Resume with sub-agents" while a picked chat had them running.
-    package var withAgents: Bool { items.contains { $0.picked && $0.agents > 0 } }
+    var withAgents: Bool { items.contains { $0.picked && $0.agents > 0 } }
     package var picked: Int { items.filter(\.picked).count }
 
     /// The popup's question.
@@ -174,7 +174,7 @@ extension Workspace {
 
     /// Resume: each picked chat is sent its note, as if typed (queued if it's busy); the offer goes.
     /// Soon after a crash, each chat's CLI waits out the last Kore's as it starts (`LastKore`).
-    package func resumeWork(_ ticked: Set<UUID>? = nil) {
+    func resumeWork(_ ticked: Set<UUID>? = nil) {
         guard let offer = resumeOffer else { return }
         resumeOffer = nil
         save()
@@ -187,7 +187,7 @@ extension Workspace {
 
     /// Not now (Esc, a click beside it): nothing sent, and the offer never comes back (saved
     /// now, the tabs note nothing working).
-    package func dismissResume() {
+    func dismissResume() {
         guard resumeOffer != nil else { return }
         resumeOffer = nil
         save()

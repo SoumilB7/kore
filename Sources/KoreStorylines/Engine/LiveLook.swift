@@ -9,7 +9,7 @@ import Vision
 
 extension Tag {
     /// The live check's tour: one storyline per area. (`live` is taken: it means a live model.)
-    package static let liveCheck: Tag = "livecheck"
+    static let liveCheck: Tag = "livecheck"
 }
 
 /// Vision's answer, handed from its queue.

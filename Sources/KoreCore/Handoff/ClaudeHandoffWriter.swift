@@ -90,7 +90,7 @@ public struct ClaudeHandoffWriter: HandoffWriter {
     }
 
     /// Writes the transcript as `<Claude's store>/projects/<folder key>/<new session id>.jsonl`.
-    public static func writeFile(
+    static func writeFile(
         _ plan: HandoffPlan, folder: URL, version: String, title: String, plan planMode: Bool
     ) throws -> (session: String, file: URL, rows: [String]) {
         let sessionId = UUID().uuidString.lowercased()
@@ -129,7 +129,7 @@ public struct ClaudeHandoffWriter: HandoffWriter {
     }
 }
 
-public enum HandoffError: LocalizedError {
+enum HandoffError: LocalizedError {
     case cantWrite(String, String)
 
     public var errorDescription: String? {

@@ -60,7 +60,7 @@ package struct IPAddress: Hashable, Sendable, CustomStringConvertible {
         return Array(bytes.prefix(6)) == [0xFD, 0x7A, 0x11, 0x5C, 0xA1, 0xE0]
     }
 
-    package var isLoopback: Bool {
+    var isLoopback: Bool {
         if isV4 { return bytes[0] == 127 }
         return bytes == Array(repeating: 0, count: 15) + [1]
     }
@@ -146,7 +146,7 @@ package enum Sockets {
 
     /// How long a TCP connect waits before giving up (a peer the tailnet calls online whose port
     /// is filtered would otherwise hold the caller for the kernel's ~75 s).
-    package static let connectTimeoutMs: Int32 = 5000
+    static let connectTimeoutMs: Int32 = 5000
 
     /// A blocking TCP connection, given up after `timeoutMs`.
     package static func connectTCP(_ host: IPAddress, port: UInt16, timeoutMs: Int32 = connectTimeoutMs) throws -> Int32 {

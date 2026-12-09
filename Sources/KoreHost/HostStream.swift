@@ -67,8 +67,8 @@ package final class StreamLog {
     /// When streamed items last went: a stream's first piece after a gap goes at once.
     private var flushedAt: ContinuousClock.Instant?
     /// A tool's or a command's output logged in full, then its tail once a second.
-    package static let outputBudget = 1024 * 1024
-    package static let heldKept = 64 * 1024
+    static let outputBudget = 1024 * 1024
+    static let heldKept = 64 * 1024
     /// A streamed item's text at most: a longer run of pieces goes as several items.
     nonisolated static let pieceMax = 256 * 1024
 

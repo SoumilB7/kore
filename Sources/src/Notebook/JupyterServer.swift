@@ -11,7 +11,7 @@ import KoreCore
 /// server sees those folders only and a kernel starts in its notebook's folder. It records
 /// itself and its kernels in `home`, so a launch after a crash can stop what a SIGKILL left (a
 /// kernel's own child processes outlive a killed server).
-package final class JupyterServer: @unchecked Sendable {
+final class JupyterServer: @unchecked Sendable {
     package let port: Int
     let token: String
     let home: URL
@@ -33,7 +33,7 @@ package final class JupyterServer: @unchecked Sendable {
     }
 
     package var pid: pid_t { process.processIdentifier }
-    package var isAlive: Bool { child?.alive ?? process.isRunning }
+    var isAlive: Bool { child?.alive ?? process.isRunning }
 
     // MARK: Starting
 

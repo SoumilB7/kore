@@ -106,7 +106,7 @@ extension Chat {
     /// A closed tab may retain its attachments in memory to reuse their IDs and thumbnails;
     /// after relaunch, file URLs rebuild the chips. Metadata is sufficient before controls load.
     @discardableResult
-    package func restoreComposerDraft(_ saved: ChatDraft, keeping files: [Attachment] = []) -> Bool {
+    func restoreComposerDraft(_ saved: ChatDraft, keeping files: [Attachment] = []) -> Bool {
         guard saved.provider == provider.id, saved.folder.isFileURL,
               saved.folder.standardizedFileURL == folder.standardizedFileURL else { return false }
         let before = composerDraft

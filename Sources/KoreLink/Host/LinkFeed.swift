@@ -92,7 +92,7 @@ package final class LinkFeed {
     /// Transcripts followed at once.
     static let followMax = 8
     /// After the last phone goes, attention is kept this long for its resume.
-    package static var keepAfterPhones: TimeInterval = 120
+    static var keepAfterPhones: TimeInterval = 120
 
     /// What a client is sent: the doorbell's standard grant (1.1's state), a phone's ask (the
     /// controls it may change, the Mac's recents and Arsenal tiers, the CLIs' models without their
@@ -109,13 +109,13 @@ package final class LinkFeed {
         /// The local link's companion (the doorbell): served as it always was, a tick four times a
         /// second and every window, chat and the Mac's state read again once a second, so fields
         /// that change without an event (elapsed time, context %) keep coming.
-        package let sweeps: Bool
+        let sweeps: Bool
         /// Its user is looking at it (`presence`); a client that never says is on screen.
         package fileprivate(set) var onScreen = true
         /// The chat open on it now, as its `presence` said (Devices shows it in the phone's row).
         package fileprivate(set) var watching: String?
         /// It has nothing yet, or came back on screen: every chat's meta at the next tick.
-        package fileprivate(set) var needsAll = true
+        fileprivate(set) var needsAll = true
         /// Waiting for its cursors: nothing goes to it yet.
         package var holding = false
         package fileprivate(set) var subs: [String: Sub] = [:]
@@ -173,7 +173,7 @@ package final class LinkFeed {
     /// Ticks run (tests).
     package private(set) var ticks = 0
     /// Called when the windows changed (the doorbell shows its mark in new ones).
-    package var layoutChanged: (() -> Void)?
+    var layoutChanged: (() -> Void)?
 
     /// Whether this feed installs Kore's taps (`LinkTaps`); a test's feeds are handed events by
     /// hand, so they never take the running app's.
@@ -194,9 +194,9 @@ package final class LinkFeed {
     }
 
     /// A chat's composer changed (`LinkTaps.draft`; tests call it by hand).
-    package func draftTyped(_ chat: Chat) { drafts.typed(chat) }
+    func draftTyped(_ chat: Chat) { drafts.typed(chat) }
     /// Keeps the drafts typed so far now, without waiting for typing to rest (tests).
-    package func keepDrafts() { drafts.keep() }
+    func keepDrafts() { drafts.keep() }
 
     // MARK: Clients
 
@@ -217,7 +217,7 @@ package final class LinkFeed {
     }
 
     /// The companion's tick (four a second); every fourth reads everything again.
-    package func sweepTick() {
+    func sweepTick() {
         sweepCount += 1
         sweepNow = sweepCount % Int(1 / Self.rate) == 0
         if sweepNow { swept?() }
@@ -322,7 +322,7 @@ package final class LinkFeed {
     }
 
     /// Phones whose app is on screen now: only these keep the Mac awake (Stay awake).
-    package var phonesOnScreen: Int { clients.count(where: { $0.phone && $0.onScreen }) }
+    var phonesOnScreen: Int { clients.count(where: { $0.phone && $0.onScreen }) }
 
     private func phonesShown() {
         guard self === Self.shared else { return }
@@ -333,10 +333,10 @@ package final class LinkFeed {
     package func poke() { tick() }
 
     /// What needs the user now, and the turn ends after `after` (nil: none of those).
-    package func attentionState(after: Int?) -> LinkMessage { attention.ledger.state(after: after) }
+    func attentionState(after: Int?) -> LinkMessage { attention.ledger.state(after: after) }
 
     /// The attention id a resume's cursor names, if this run of Kore made it.
-    package func attentionResume(_ aid: Int?) -> Int? {
+    func attentionResume(_ aid: Int?) -> Int? {
         guard let aid, aid <= attention.ledger.aid else { return nil }
         return aid
     }
@@ -397,7 +397,7 @@ package final class LinkFeed {
 
     func transcriptMarked() { schedule(now: false) }
 
-    package func markLayout() {
+    func markLayout() {
         layoutDirty = true
         // A window opened or closed (Kore's tap): the next look observes the windows as they are
         // now. Observed only as they were, a window opened later never sent its renames, tabs or
@@ -476,7 +476,7 @@ package final class LinkFeed {
     /// A tick is due (tests).
     package var due: Bool { scheduled != nil || immediate }
     /// Tests: a tick was scheduled.
-    package var onScheduled: (() -> Void)?
+    var onScheduled: (() -> Void)?
 
     // MARK: The tick
 

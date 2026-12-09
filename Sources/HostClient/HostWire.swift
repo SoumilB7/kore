@@ -153,7 +153,7 @@ package enum HostWire {
     }
 
     /// A `sync.tree` answer's folders: their listings, or nil for one the box doesn't have.
-    package static func syncTreeReply(_ raw: Data) -> [String: SyncFolders.Listing?]? {
+    static func syncTreeReply(_ raw: Data) -> [String: SyncFolders.Listing?]? {
         guard let object = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], let tree = object["tree"] as? [String: Any] else { return nil }
         var out: [String: SyncFolders.Listing?] = [:]
         for (path, value) in tree {
@@ -178,10 +178,10 @@ package enum HostWire {
     }
     package static func syncUnwatch(id: String, folder: String) -> Data { command(id: id, type: "sync.unwatch", ["folder": folder]) }
 
-    package static let syncChanged = "sync.changed"
+    static let syncChanged = "sync.changed"
 
     /// `sync.changed`'s folder, to find its reader.
-    package static func syncFolder(_ raw: Data) -> String? { (try? JSONDecoder().decode(SyncPeek.self, from: raw))?.folder }
+    static func syncFolder(_ raw: Data) -> String? { (try? JSONDecoder().decode(SyncPeek.self, from: raw))?.folder }
 
     /// `sync.changed {folder, paths, all?, more?, watching?, limit?}`.
     package struct SyncChanged: Decodable, Sendable {
@@ -216,7 +216,7 @@ package enum HostWire {
         package var files: Int?
     }
 
-    package static func syncChanged(_ raw: Data) -> SyncChanged? { try? JSONDecoder().decode(SyncChanged.self, from: raw) }
+    static func syncChanged(_ raw: Data) -> SyncChanged? { try? JSONDecoder().decode(SyncChanged.self, from: raw) }
 
     private struct SyncPeek: Decodable { var folder: String? }
 
@@ -280,7 +280,7 @@ package enum HostWire {
     }
 
     /// `auth.gh`'s result.
-    package static func gitHubPage(_ raw: Data?) -> Page? {
+    static func gitHubPage(_ raw: Data?) -> Page? {
         guard let raw, let peek = try? JSONDecoder().decode(PagePeek.self, from: raw), let url = peek.url.flatMap(URL.init(string:)) else { return nil }
         return Page(url: url, code: peek.authCode)
     }

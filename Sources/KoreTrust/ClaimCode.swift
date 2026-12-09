@@ -11,8 +11,8 @@ import Crypto
 /// lookalike's key was fixed before the six were printed, so it can't be made to fit.
 package enum ClaimCode {
     /// The secret's digits, and the check's.
-    package static let secretDigits = 6
-    package static let checkDigits = 4
+    static let secretDigits = 6
+    static let checkDigits = 4
 
     /// The four check digits for `key` and `secret`.
     package static func check(key: Data, secret: String) -> String {

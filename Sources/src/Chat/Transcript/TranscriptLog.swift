@@ -86,7 +86,7 @@ package final class TranscriptLog {
         package var mode: ModeMark?
         package var modeLead: String?
         /// A user's divider: the mode before this run of changes (back on it, the divider goes).
-        package var modeFrom: String?
+        var modeFrom: String?
         /// A notice with a warning dot (a mode the CLI refused).
         package var warning = false
         /// A user message the CLI took into a running turn (look.md §10): it doesn't open a section.
@@ -101,7 +101,7 @@ package final class TranscriptLog {
         package var sender: MessageSender?
         /// A message taken into a running turn: the id it waited under (Kore's while live, the
         /// CLI's in a replay), which its sender's record knows it by.
-        package var takenID: String?
+        var takenID: String?
 
         package static func == (a: Self, b: Self) -> Bool {
             a.id == b.id && a.kind == b.kind && a.text == b.text && a.result == b.result && a.done == b.done
@@ -188,7 +188,7 @@ package final class TranscriptLog {
     package var keptLanes: Set<String> = []
 
     /// The changes last read, for a modal open on a turn that left memory.
-    package var changesRead: (turn: String, changes: [FileChange])?
+    var changesRead: (turn: String, changes: [FileChange])?
 
     /// The latest turn's tools changed, so `fileTouches` is due again.
     package var touchesDirty = false
@@ -235,7 +235,7 @@ package final class TranscriptLog {
 
     /// A report given to the chat's agent with a tool's result: a chip here, in the running
     /// turn's place (Kore's own row: no CLI message is made).
-    package func reportChip(_ report: MessageSender) {
+    func reportChip(_ report: MessageSender) {
         guard let item = report.item else { return }
         var entry = Entry(kind: .notice, text: item)
         entry.sender = report
@@ -247,7 +247,7 @@ package final class TranscriptLog {
     /// Reports given earlier, back where they were given: after the message `anchor` names (or
     /// in the turn `turn` names), at the end of its turn; before any message when it names none.
     /// Ones already shown, or whose message isn't read in yet, aren't placed.
-    package func placeChips(_ chips: [ArsenalRecord.Chip]) {
+    func placeChips(_ chips: [ArsenalRecord.Chip]) {
         for chip in chips {
             guard let item = chip.report.item,
                 !entries.contains(where: { $0.kind == .notice && $0.sender == chip.report && $0.text == item })
@@ -324,7 +324,7 @@ package final class TranscriptLog {
     package var loadingHistory = false
 
     /// Pending approvals asked for by sub-agents: approval id → agent id.
-    package var askedBy: [String: String] = [:]
+    var askedBy: [String: String] = [:]
 
     /// When the chat's first turn began, and the time its finished turns took.
     package var workedBefore: TimeInterval = 0
@@ -548,7 +548,7 @@ package final class TranscriptLog {
     }
 
     /// Claude frames a sub-agent's report with a first line of its own; the report is the rest.
-    package static func handBack(_ output: String) -> String {
+    static func handBack(_ output: String) -> String {
         guard output.hasPrefix("[Subagent hand-back]"), let newline = output.firstIndex(of: "\n") else { return output }
         return String(output[output.index(after: newline)...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -572,7 +572,7 @@ package final class TranscriptLog {
         updateAgent(agent) { $0.waiting = max(0, $0.waiting - 1) }
     }
 
-    package func settleAll() {
+    func settleAll() {
         for approval in Array(askedBy.keys) { approvalSettled(approval) }
     }
 
@@ -692,7 +692,7 @@ package final class TranscriptLog {
     /// Streamed output kept on a running tool's row: its last `streamedKept` bytes, trimmed once
     /// it's twice that, so a command printing without end costs memory and time in step with what
     /// it prints now, not with all it has printed.
-    package static let streamedKept = 256 * 1024
+    static let streamedKept = 256 * 1024
     static let streamedCut = "… (earlier output cut)\n"
 
     package func toolOutput(id: String, _ text: String) {
@@ -726,7 +726,7 @@ package final class TranscriptLog {
 
     /// An agent's open calls end as stopped, and its own agents with them. `date`: when, for the
     /// stopped agents' time (nil leaves it unknown, as for a replayed session).
-    package func stopLane(_ agent: String, at date: Date? = nil, preserving observed: Set<String> = []) {
+    func stopLane(_ agent: String, at date: Date? = nil, preserving observed: Set<String> = []) {
         guard var lane = lanes[agent] else { return }
         for i in lane.indices {
             if lane[i].kind == .tool, !lane[i].done {
@@ -807,10 +807,10 @@ package final class TranscriptLog {
     package var planOn = false
 
     /// A change the user made while a turn ran: it shows when the turn ends, between turns.
-    package var heldModeChange: (from: String, to: String)?
+    var heldModeChange: (from: String, to: String)?
 
     /// The mode shown: a plan toggle that's on (Codex), else the permissions mode.
-    package var effectiveMode: String? { planOn ? provider?.planToggle?.id ?? permissionsMode : permissionsMode }
+    var effectiveMode: String? { planOn ? provider?.planToggle?.id ?? permissionsMode : permissionsMode }
 
     package func option(_ id: String) -> ModeOption? {
         provider?.modes.first { $0.id == id } ?? provider?.planToggle.flatMap { $0.id == id ? $0 : nil }
@@ -854,7 +854,7 @@ package final class TranscriptLog {
     }
 
     /// Between turns: one divider for a run of changes, gone when it comes back to where it was.
-    package func userChanged(from: String, to: String) {
+    func userChanged(from: String, to: String) {
         if turnIsOpen {
             let start = heldModeChange?.from ?? from
             heldModeChange = start == to ? nil : (start, to)
@@ -880,7 +880,7 @@ package final class TranscriptLog {
     }
 
     /// One of the agent's steps, on its turn's line (or its card's, for a sub-agent).
-    package func agentChanged(_ cause: ModeCause, from: String?, to: String, agent: AgentID) {
+    func agentChanged(_ cause: ModeCause, from: String?, to: String, agent: AgentID) {
         let (lead, shown): (String, String) =
             switch cause {
             case .enteredPlanMode: ("Entered", to)
@@ -1018,14 +1018,14 @@ package final class TranscriptLog {
 
     /// The answer block in progress ends when another block or a tool starts: it's no longer
     /// streaming, so all of it shows.
-    package func endAnswer() {
+    func endAnswer() {
         guard let last = entries.indices.last, entries[last].kind == .answer, !entries[last].done else { return }
         entries[last].done = true
         mark(last)
     }
 
     /// The thinking block in progress ends when anything else starts.
-    package func endThinking() {
+    func endThinking() {
         guard let last = entries.indices.last, entries[last].kind == .thinking, entries[last].duration == nil,
             let start = entries[last].startedAt
         else { return }
@@ -1113,7 +1113,7 @@ package final class TranscriptLog {
         changed(at: at)
     }
 
-    package func updateAgent(_ id: String, _ change: (inout AgentInfo) -> Void) {
+    func updateAgent(_ id: String, _ change: (inout AgentInfo) -> Void) {
         agentsChanged()
         if let card = agentCards[id], let i = position[card], entries[i].agent != nil {
             change(&entries[i].agent!)
@@ -1131,13 +1131,13 @@ package final class TranscriptLog {
         changed(at: cardIndex(id))
     }
 
-    package func laneAppend(agent: String, _ entry: Entry) {
+    func laneAppend(agent: String, _ entry: Entry) {
         lanes[agent, default: []].append(entry)
         agentsChanged()
         touchesDirty = true
     }
 
-    package func laneText(agent: String, block: String, kind: Entry.Kind, text: String) {
+    func laneText(agent: String, block: String, kind: Entry.Kind, text: String) {
         let key = "\(agent)/\(block)"
         if let id = blocks[key], let i = lanes[agent]?.firstIndex(where: { $0.id == id }) {
             lanes[agent]![i].text += text

@@ -106,7 +106,7 @@ package final class HostConnection {
     /// a Kore started again holds the cache, not a revision, and takes a snapshot.
     @ObservationIgnored package private(set) var boxAt: LinkMessage.Cursor?
     /// The next link names no revision, so it takes a snapshot (as after a Kore start).
-    package func forgetBoxAt() { boxAt = nil }
+    func forgetBoxAt() { boxAt = nil }
     /// The welcome's epoch, until a snapshot or delta gives this side a revision in it.
     @ObservationIgnored private var boxEpoch: String?
     /// A move's held frames being taken (`swap`): the revision the new link's hello named.
@@ -120,7 +120,7 @@ package final class HostConnection {
     @ObservationIgnored package private(set) var arsenalOff = false
     @ObservationIgnored package private(set) var arsenalSwitchRev: Int?
     /// 1.10: the last move command's bytes on the link, both ways (a move's cost).
-    @ObservationIgnored package var lastMoveBytes = 0
+    @ObservationIgnored var lastMoveBytes = 0
     @ObservationIgnored package private(set) var control: LinkControlLevel?
     /// The welcome's caps and control as the link would take them (tests).
     package func welcomed(caps: [String], control: LinkControlLevel?) {
@@ -129,14 +129,14 @@ package final class HostConnection {
     }
     @ObservationIgnored package private(set) var cache: HostCache
     /// The CLIs whose login its chats' usage asked for (`LinkChatBackend`): once each.
-    @ObservationIgnored package var loginsAsked: Set<String> = []
+    @ObservationIgnored var loginsAsked: Set<String> = []
 
     /// A link up this long counts as stable: the next drop dials again from the shortest wait.
     @ObservationIgnored package var stableAfter: Duration = .seconds(30)
     /// Waits before each dial after the link went, the last repeating.
     @ObservationIgnored package var backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30), .seconds(60)]
     /// A dial that hasn't had its welcome by then is given up.
-    @ObservationIgnored package var handshakeLimit: Duration = .seconds(20)
+    @ObservationIgnored var handshakeLimit: Duration = .seconds(20)
 
     /// The route the link is on (or dialling) now; nil while down.
     package private(set) var route: HostRoute?
@@ -201,9 +201,9 @@ package final class HostConnection {
     @ObservationIgnored private var refusedOnNet = false
     /// The order this link last came up on KoreNet in (every link's ups counted): an upgrade
     /// that gave up before it ("Can't reach Tailscale") has nothing left to say.
-    @ObservationIgnored package private(set) var netUpAt: Int?
-    package private(set) static var netUps = 0
-    @ObservationIgnored package var netRetryAfter: Duration = .seconds(30)
+    @ObservationIgnored private(set) var netUpAt: Int?
+    private(set) static var netUps = 0
+    @ObservationIgnored var netRetryAfter: Duration = .seconds(30)
     @ObservationIgnored private var redialNow = false
     /// Done backing off (`triesAtLongest` at the longest wait): an event dials again at once, and
     /// with none it's tried again every `parkedRetry` (0.3.10b, the owner: never waiting for ever;
@@ -221,18 +221,18 @@ package final class HostConnection {
     package static let giveUpDials = 16
     /// After a network change: this many dials, `quickWait` apart at most (about a minute), before
     /// the backoff's longer waits and parking.
-    package static let quickTriesAfterNetwork = 12
+    static let quickTriesAfterNetwork = 12
     package static let quickWait: Duration = .seconds(5)
     @ObservationIgnored private var quickTries = 0
     /// After the box came online (`peerOnline`): a dial refused tries again after each of these.
-    package static let onlineWaits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+    static let onlineWaits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
     @ObservationIgnored private var onlineTries: [Duration] = []
     /// The pace (backoff step, quick tries) starts afresh on an event (a network change, the box's
     /// node online) at most this often: flapping Wi-Fi never keeps a box that's down dialled every 5 s.
-    package static let freshAtMostEvery: Duration = .seconds(120)
+    static let freshAtMostEvery: Duration = .seconds(120)
     /// Quick dials (a network change's own, and its quick tries) at most this many per `quickSpan`.
-    package static let quickDialsMax = 24
-    package static let quickSpan: Duration = .seconds(600)
+    static let quickDialsMax = 24
+    static let quickSpan: Duration = .seconds(600)
     @ObservationIgnored private var freshAt: ContinuousClock.Instant?
     @ObservationIgnored private var quickDials: [ContinuousClock.Instant] = []
     @ObservationIgnored private var failedDials = 0
@@ -268,16 +268,16 @@ package final class HostConnection {
     /// Bytes moved within this long: the box is alive, however slow its answer.
     @ObservationIgnored package var bulkAlive: Duration = .seconds(20)
     /// How many times an unanswered probe is asked again while bytes move, each wait twice the last.
-    package static let bulkAsksMax = 3
+    static let bulkAsksMax = 3
     /// Probes that ask again before the link counts as dead, each wait twice the last: a network
     /// change's (a roam or a dip). With no window showing the box, `patientAsksMax` more times
     /// (5 + 10 + 20 s); with one, `patientAsksShown` (5 + 10 s), so a dead link on screen falls
     /// back to SSH within 20 s even after a network change (the on-screen beat waits while a
     /// probe is out). The beat itself, a wake, a command or the app coming forward end a dead link
     /// on their first wait.
-    package static let patientProbes: Set<String> = ["network"]
-    package static let patientAsksMax = 2
-    package static let patientAsksShown = 1
+    static let patientProbes: Set<String> = ["network"]
+    static let patientAsksMax = 2
+    static let patientAsksShown = 1
 
     /// A copy with the box moved bytes (its meter): the box is alive. On a slow uplink a copy's
     /// bytes queue ahead of the link's own frames, and a probe's answer comes late; that's no
@@ -305,12 +305,12 @@ package final class HostConnection {
     /// After a box's `restart` while on KoreNet: the waits (from the restart) before each dial
     /// of every node it's known on at once, whatever the tailnet says of them (its control
     /// server is seconds late with a node coming online). SSH only after the last.
-    package static let restartDials: [Duration] = [.zero, .seconds(1), .seconds(2), .seconds(5)]
+    static let restartDials: [Duration] = [.zero, .seconds(1), .seconds(2), .seconds(5)]
     /// The waits left, each from the dial before.
     @ObservationIgnored private var restartWaits: [Duration] = []
     @ObservationIgnored private var everyNodeNext = false
     /// The dial under way tries every known node of the box at once (`restartDials`).
-    @ObservationIgnored package private(set) var everyNode = false
+    @ObservationIgnored private(set) var everyNode = false
 
     /// Bytes on the link by frame type, each way, as sent and as they went (`LinkZip`), over every
     /// dial of this connection.
@@ -319,7 +319,7 @@ package final class HostConnection {
     /// them; urgent ones (a Stop, a lower) never wait behind it.
     @ObservationIgnored private var lane = LinkZipLane()
     /// Says it reads deflated frames to a box that does (a test makes this Mac one from before).
-    @ObservationIgnored package var takesDeflate = true
+    @ObservationIgnored var takesDeflate = true
 
     /// Every frame this Mac sends, through this dial's lane.
     private func put(_ payload: Data, urgent: Bool = false) {
@@ -379,7 +379,7 @@ package final class HostConnection {
     /// What in the box's chats needs the user, from its `attn.*` (F30).
     package private(set) var attention = BoxAttention()
     /// Box windows' open explorer folders (1.8 `fs.watch`), by window, and who hears their changes.
-    @ObservationIgnored package var fileWatchers: [String: (folders: Set<String>, changed: (@MainActor (BoxChange) -> Void)?)] = [:]
+    @ObservationIgnored var fileWatchers: [String: (folders: Set<String>, changed: (@MainActor (BoxChange) -> Void)?)] = [:]
     /// Running box copies' progress (1.11 `fs.progress`), by command id.
     @ObservationIgnored var fileCopies: [String: BoxCopyRun] = [:]
     /// Running folder Info counts' totals (`fs.usage`), by command id.
@@ -623,7 +623,7 @@ package final class HostConnection {
 
     package var isOnline: Bool { phase == .online && ready }
     /// A command sent and never answered, the link gone: the box may or may not have run it.
-    package var lostLine: String { "Lost \(NodeNames.name(alias)) before it answered" }
+    var lostLine: String { "Lost \(NodeNames.name(alias)) before it answered" }
     /// A dial is under way (a KoreNet dial that failed falls back to SSH at once, its phase still
     /// `.offline`): what waits for the link waits on, rather than taking it for an end.
     package var dialing: Bool { transport != nil && !ready }
@@ -634,7 +634,7 @@ package final class HostConnection {
     /// Which dial the link is on now: a link that dropped and came back is another.
     package var dialNumber: Int { transportDial }
     /// The box said who it is (`net.node`) on the link up now.
-    package var nodeHeardOnLink: Bool { transport != nil && nodeDial == transportDial }
+    var nodeHeardOnLink: Bool { transport != nil && nodeDial == transportDial }
 
     /// A link that takes a merging `devices.set` is ready (every route, every time): an owner Mac
     /// catches the box up on what it issued (KoreLink's `MacNet`).
@@ -660,7 +660,7 @@ package final class HostConnection {
     }
 
     /// Runs `action` after each snapshot (each time the link comes up); nil stops it.
-    package func onSnapshot(_ key: String, _ action: (@MainActor () -> Void)?) { snapshotWatchers[key] = action }
+    func onSnapshot(_ key: String, _ action: (@MainActor () -> Void)?) { snapshotWatchers[key] = action }
 
     /// Told, by key, when the link comes up (true, the box's state in) or goes (false): what a
     /// transfer waiting on the box resumes on, with no polling of its own.
@@ -684,7 +684,7 @@ package final class HostConnection {
         for watcher in attentionWatchers.values { watcher(chatId, ended) }
     }
 
-    package func onSync(_ folder: String, _ read: (@MainActor (Data) -> Void)?) { syncReaders[folder] = read }
+    func onSync(_ folder: String, _ read: (@MainActor (Data) -> Void)?) { syncReaders[folder] = read }
 
     // MARK: Following chats
 
@@ -777,7 +777,7 @@ package final class HostConnection {
     }
 
     /// A command whose result's own bytes are wanted too (fields 1.4's types don't read).
-    package func commandRaw(_ payload: (String) -> Data, resend: Bool = false) async -> (LinkMessage.Result, Data?) {
+    func commandRaw(_ payload: (String) -> Data, resend: Bool = false) async -> (LinkMessage.Result, Data?) {
         await commandRaw(payload, resending: resend)
     }
 
@@ -1295,7 +1295,7 @@ package final class HostConnection {
 
     /// 0.3.13: the "/" lists a new link starts with, said in its hello: those the chats here
     /// name (the rest are let go first, so a box never names one this side dropped mid-link).
-    package func listsForHello() -> [String] {
+    func listsForHello() -> [String] {
         let named = Set(chats.values.compactMap(\.commandsHash))
         commandLists = commandLists.filter { named.contains($0.key) }
         return commandLists.keys.sorted()
@@ -1770,7 +1770,7 @@ package final class HostConnection {
 
     /// This Mac's tailnet status changed: a link that wanted KoreNet while it couldn't dial moves now
     /// if it can.
-    package func netDialable() {
+    func netDialable() {
         guard netWhenDialable else { return }
         preferNet()
     }
@@ -2167,7 +2167,7 @@ package final class HostConnection {
 
     /// `net.set{on}` to the box, as its owner Mac (turning it on takes the SSH route): its answer,
     /// or nil when the link isn't up or goes before it comes.
-    package func setBoxNet(_ on: Bool) async -> NetSwitchWire.Result? {
+    func setBoxNet(_ on: Bool) async -> NetSwitchWire.Result? {
         guard ready, transport != nil else { return nil }
         serial += 1
         let id = "n\(serial).\(tag)"
@@ -2195,7 +2195,7 @@ package final class HostConnection {
     }
 
     /// The box took this Mac's key (an enroll over `attach --proto 2`): KoreNet may be tried again.
-    package func keyTaken() {
+    func keyTaken() {
         guard refusedOnNet else { return }
         refusedOnNet = false
         HostLog.note(alias, "korenet", "re-keyed over SSH")
@@ -2261,18 +2261,18 @@ package final class HostConnection {
     @ObservationIgnored private var retiring: Retiring?
     /// Read by the router as it makes a KoreNet transport: this one stands by beside the live link
     /// (its hello says `beside`).
-    @ObservationIgnored package private(set) var dialsBeside = false
+    @ObservationIgnored private(set) var dialsBeside = false
     /// How long a move's old link may take to answer what it owes; what's left after goes again
     /// on the new link (a forwarded call: the box runs each id once) or says it was lost.
-    @ObservationIgnored package var retireAfter: Duration = .seconds(30)
+    @ObservationIgnored var retireAfter: Duration = .seconds(30)
     /// What a standby link may bring before its probe is answered; past it, it gives up.
-    package static let standbyHeldMax = 8 << 20
+    static let standbyHeldMax = 8 << 20
     /// Moves made over to KoreNet with no drop (tests and the log).
-    @ObservationIgnored package private(set) var netMoves = 0
+    @ObservationIgnored private(set) var netMoves = 0
     /// A KoreNet link is standing by beside this one (tests).
-    package var standingBy: Bool { standby != nil }
+    var standingBy: Bool { standby != nil }
     /// A move's old link is still open for what it owes (tests).
-    package var retiringOpen: Bool { retiring != nil }
+    var retiringOpen: Bool { retiring != nil }
 
     /// Dials KoreNet beside the live SSH link. The live link is left as it is: if the new one
     /// never answers, nothing on screen changed.
@@ -2527,7 +2527,7 @@ package final class HostConnection {
     package func holdCache() { cacheHeld = true }
 
     /// The move didn't happen: what waited goes to the copy where it was.
-    package func releaseCache() {
+    func releaseCache() {
         cacheHeld = false
         flushHeld()
     }

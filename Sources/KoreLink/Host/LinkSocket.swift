@@ -5,7 +5,7 @@ import Security
 import Tailnet
 
 /// A requirement to check peers against on the link's queue (a SecRequirement is immutable).
-package struct PinnedRequirement: @unchecked Sendable {
+struct PinnedRequirement: @unchecked Sendable {
     package let value: SecRequirement
     package init(_ value: SecRequirement) { self.value = value }
 }
@@ -53,7 +53,7 @@ package enum LinkIdentity {
     }
 
     /// The peer of a connected Unix socket satisfies `requirement` and runs as this user.
-    package static func peerPasses(_ fd: Int32, _ requirement: SecRequirement) -> Bool {
+    static func peerPasses(_ fd: Int32, _ requirement: SecRequirement) -> Bool {
         var uid: uid_t = 0
         var gid: gid_t = 0
         guard getpeereid(fd, &uid, &gid) == 0, uid == getuid() else { return false }
@@ -73,7 +73,7 @@ package enum LinkIdentity {
 
 /// The link's listening socket: a Unix stream socket in a 0700 directory, the file 0600. Its
 /// accepts arrive on the link's own queue; nothing here runs on the main thread.
-package final class LinkListener: @unchecked Sendable {
+final class LinkListener: @unchecked Sendable {
     package let path: String
     private let fd: Int32
     private let queue: DispatchQueue
@@ -146,9 +146,9 @@ package final class LinkListener: @unchecked Sendable {
 
 /// One client's connection: frames in and out on the link's queue. What Kore sends is queued,
 /// and a client more than `backlogMax` behind is dropped (`onSlow`), so Kore never waits on it.
-package final class LinkConnection: @unchecked Sendable {
+final class LinkConnection: @unchecked Sendable {
     /// How far behind a client may fall on what Kore sends before it's dropped.
-    package static let backlogMax = 8 * 1024 * 1024
+    static let backlogMax = 8 * 1024 * 1024
 
     private let fd: Int32
     private let queue: DispatchQueue

@@ -67,7 +67,7 @@ package final class ScriptedPhones: PhoneDevices {
     package var addUntil: Date?
     package var refusals: [DeviceRefusal] = []
     package private(set) var log: [String] = []
-    package var addLength: TimeInterval = 600
+    var addLength: TimeInterval = 600
     /// As Kore's: a phone let in from the window is said joined, and the window closes itself
     /// after this long.
     package private(set) var joined: String?
@@ -204,7 +204,7 @@ package final class ScriptedJoin: BoxNetJoinRunner {
     package enum Path: Sendable { case usual, relayed, noSudo, signIn, unreachable }
     package var path: Path
     package private(set) var log: [String] = []
-    package var offersSidecar = true
+    var offersSidecar = true
 
     package init(_ path: Path = .usual) { self.path = path }
 

@@ -286,7 +286,7 @@ public enum ClaudeHistory {
     public static let stopMarkers: Set<String> = ["[Request interrupted by user]", "[Request interrupted by user for tool use]"]
 
     /// `turnOrigin` values of turns the CLI starts by itself ("sdk" is a typed prompt).
-    public static let cliTurnOrigins: Set<String> = ["scheduled", "task_notification", "peer"]
+    static let cliTurnOrigins: Set<String> = ["scheduled", "task_notification", "peer"]
 
     /// The newest entry that started a turn the CLI began itself (a cron firing, a finished
     /// agent, a peer's message), searched from the end like `entry(uuid:)`.
@@ -578,7 +578,7 @@ public enum ClaudeHistory {
 
     /// The CLI's temp folder: `CLAUDE_CODE_TMPDIR` when set, else `/tmp` (not `TMPDIR`), as the
     /// CLI resolves it (2.1.322): `/private/tmp` on macOS, `/tmp` on Linux.
-    public static func tempRoot(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+    static func tempRoot(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         let set = environment["CLAUDE_CODE_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 }
         let path = set ?? "/tmp"
         let real = realpath(path, nil).map { defer { free($0) }; return String(cString: $0) }

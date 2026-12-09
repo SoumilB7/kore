@@ -178,7 +178,7 @@ extension StoryTranscript {
     }
 
     /// The selection's ends, as "entry[path]@offset – …", or "none".
-    package var selectionDescription: String {
+    var selectionDescription: String {
         guard let (a, b) = store.selection.range else { return "none" }
         return "\(a) – \(b)"
     }
@@ -241,7 +241,7 @@ extension StoryTranscript {
 
     /// Hit-tests made and texts laid out again, so far.
     package var selectionWork: (hitTests: Int, laidOut: Int) { (store.selection.hitTests, store.selection.laidOut) }
-    package var selectionActive: Bool { store.selection.active }
+    var selectionActive: Bool { store.selection.active }
     /// The transcript's responder holds focus.
     package var selectionFocused: Bool { store.selection.responder.map { $0.window?.firstResponder === $0 } ?? false }
 
@@ -339,7 +339,7 @@ extension StoryTranscript {
     package var findInvalid: String? { store.find.invalid?.message }
     /// The current match's entry, and whether it's on screen: in a built row's text inside the
     /// visible part, or in an opened text view's visible part.
-    package var findCurrentEntry: UUID? { store.find.currentHit?.entry }
+    var findCurrentEntry: UUID? { store.find.currentHit?.entry }
     package var findCurrentShown: Bool {
         guard let hit = store.find.currentHit, let visible = store.findVisible() else { return false }
         if let place = store.selection.findPlace(hit.entry, hit.path, hit.range) { return !place.hidden && visible.contains(place.rect) }
@@ -347,13 +347,13 @@ extension StoryTranscript {
         return visible.intersects(responder.convert(opened.bounds, from: opened))
     }
     /// The fills a built row draws for find now: every match's and the current one's.
-    package func findFills(_ entry: UUID) -> (all: Int, current: Int) {
+    func findFills(_ entry: UUID) -> (all: Int, current: Int) {
         let marks = store.find.marks(entry)
         let rects = store.selection.findRects(entry, marks.ranges, current: marks.current)
         return (rects.all.count, rects.current.count)
     }
     /// The entry of a row by its kind and text, for a storyline's checks.
-    package func findEntry(containing text: String) -> UUID? { store.entries.first { $0.text.contains(text) }?.id }
+    func findEntry(containing text: String) -> UUID? { store.entries.first { $0.text.contains(text) }?.id }
     /// Where a search starts now (the entry's place and offset) and the visible part, for a failure.
     package var findStartDescription: String {
         let start = store.findStart().map { "\(store.index(of: $0.entry) ?? -1)\($0.path)@\($0.offset)" } ?? "none"

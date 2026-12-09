@@ -6,7 +6,7 @@ import LinkProtocol
 // nothing here gathers or waits, so an echo takes only the network's time.
 
 /// 1.8's pushes, and the reader each goes to.
-package enum BoxStreams {
+enum BoxStreams {
     package static let pushed: Set<String> = [PtyOutput.type, PtyExit.type, PtyState.type, GitChanged.type, WindowShown.Select.type]
 
     /// The reader's key: its pty's, its git root's, or a box window's (D1's `window.select`).

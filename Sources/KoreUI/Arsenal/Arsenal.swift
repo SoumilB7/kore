@@ -25,7 +25,7 @@ package final class Arsenal {
     /// Box chats' Device, given here with Touch ID, until when, by chat id (`ArsenalDeviceLease`).
     @ObservationIgnored var deviceUntil: [UUID: Date] = [:]
     /// Box chats whose Device ended (ran out, or wasn't given back): their tab and popup say so.
-    package internal(set) var deviceEnded: Set<UUID> = []
+    var deviceEnded: Set<UUID> = []
     /// Box chats whose Device the owner is being asked for now.
     @ObservationIgnored var asking: Set<UUID> = []
     /// The clock leases run on (tests move their own).
@@ -62,11 +62,11 @@ package final class Arsenal {
     /// Every box's chats too, those with no tab here included (T2): each box turns them off itself,
     /// now if linked, else once it links (`BoxStops`). Nothing until Kore's launch says so
     /// (`reachBoxes`): a test or a storyline never reaches the owner's boxes.
-    @ObservationIgnored package var stopBoxes: @MainActor () -> Void = {}
+    @ObservationIgnored var stopBoxes: @MainActor () -> Void = {}
 
     /// The switch turned off or on here, to every box (`BoxStops.switched`); the same reach as
     /// `stopBoxes`.
-    @ObservationIgnored package var switchBoxes: @MainActor (Bool) -> Void = { _ in }
+    @ObservationIgnored var switchBoxes: @MainActor (Bool) -> Void = { _ in }
 
     /// Kore's own launch: Stop all and the switch reach every box.
     package func reachBoxes() {

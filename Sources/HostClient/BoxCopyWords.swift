@@ -83,5 +83,5 @@ package enum BoxCopyWords {
     package static func line(status: Int32, said: String, box: String) -> String { line(why(status: status, said: said), box: box) }
 
     /// It may go again by itself once the box is reachable: the route came back, the link did.
-    package static func waitsForRoute(_ why: Why) -> Bool { [.unreachable, .stalled, .pipeBroke, .busy].contains(why) }
+    static func waitsForRoute(_ why: Why) -> Bool { [.unreachable, .stalled, .pipeBroke, .busy].contains(why) }
 }

@@ -179,7 +179,7 @@ package struct CallValue: Sendable, Codable {
 }
 
 /// Any key, for reading a tag that isn't known.
-package struct AnyKey: CodingKey {
+struct AnyKey: CodingKey {
     package var stringValue: String
     package var intValue: Int?
     package init(stringValue: String) { self.stringValue = stringValue }

@@ -6,7 +6,7 @@ import Foundation
 /// handoffs is these records linked by session id.
 public struct HandoffRecord: Codable, Sendable, Equatable {
     /// Goes up when the translation changes what it carries.
-    public static let translatorVersion = 1
+    static let translatorVersion = 1
 
     public struct Side: Codable, Sendable, Equatable {
         /// The format or CLI id ("claude", "codex").
@@ -54,7 +54,7 @@ public struct HandoffRecord: Codable, Sendable, Equatable {
     public let sourceFile: String
     public let sourceProduct: String
     /// The source's last item at the handoff: its history up to here is what the target holds.
-    public let cutoff: String?
+    let cutoff: String?
     public let sourceTitle: String
     public let sourceModel: String?
     public let target: Side

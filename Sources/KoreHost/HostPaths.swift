@@ -57,14 +57,14 @@ package struct HostPaths: Sendable {
     package var restarting: URL { runtime.appendingPathComponent("restarting") }
     /// The running daemon's chats, `<working> <open>`, for `kore-host update` to restart only an
     /// idle box: rewritten when a chat starts or ends a turn, or its CLI starts or stops.
-    package var chatsState: URL { runtime.appendingPathComponent("chats.state") }
+    var chatsState: URL { runtime.appendingPathComponent("chats.state") }
     /// What this box knows about releases (`UpdateState`): the last check, the Mac that keeps it
     /// current, the last update a Mac made. `status` reads only this.
-    package var updateState: URL { state.appendingPathComponent("update.json") }
+    var updateState: URL { state.appendingPathComponent("update.json") }
 
     /// How kore-host was installed here when it isn't a systemd unit: `launchd` or `on-demand`
     /// (`HostService.Kind`), in `state/service`. Nothing there for systemd.
-    package var serviceKind: URL { Self.serviceKind(state) }
+    var serviceKind: URL { Self.serviceKind(state) }
     static func serviceKind(_ state: URL) -> URL { state.appendingPathComponent("service") }
 
     /// Whether `install-service` found no service manager here, so `attach` starts the daemon.
@@ -81,7 +81,7 @@ package struct HostPaths: Sendable {
 
     /// `$XDG_RUNTIME_DIR/kore-host`, else `<runUser>/<uid>/kore-host` when that folder is there,
     /// else that path and why it can't be used.
-    package static func runtimeFolder(xdg: String?, uid: UInt32, runUser: String) -> (URL, String?) {
+    static func runtimeFolder(xdg: String?, uid: UInt32, runUser: String) -> (URL, String?) {
         if let xdg, !xdg.isEmpty { return (URL(fileURLWithPath: xdg).appendingPathComponent("kore-host"), nil) }
         let fallback = runUser + "/\(uid)"
         var isDir: ObjCBool = false
@@ -93,7 +93,7 @@ package struct HostPaths: Sendable {
     }
 
     /// Throws when the runtime folder can't be used, saying why.
-    package func needRuntime() throws {
+    func needRuntime() throws {
         if let runtimeProblem { throw HostPathsError.noRuntime(runtimeProblem) }
     }
 
@@ -107,11 +107,11 @@ package struct HostPaths: Sendable {
     /// The owner's name for this box, as an owner Mac sent it (S5, `BoxName`).
     package var boxName: URL { state.appendingPathComponent("name.json") }
     /// When `kore-host join` last ran: the claim window's start.
-    package var netJoined: URL { state.appendingPathComponent("net-joined") }
+    var netJoined: URL { state.appendingPathComponent("net-joined") }
     /// `kore-host join`'s claim code and the wrong tries at it (0.3.12).
-    package var netJoinCode: URL { state.appendingPathComponent("net-join-code") }
+    var netJoinCode: URL { state.appendingPathComponent("net-join-code") }
     /// A week of what the box's chats spent, a line per model request.
-    package var usageLedger: URL { state.appendingPathComponent("usage/ledger.jsonl") }
+    var usageLedger: URL { state.appendingPathComponent("usage/ledger.jsonl") }
     /// `attach --proto 2`'s way in: link 2.0 sessions over SSH.
     package var netSocket: URL { runtime.appendingPathComponent("net.sock") }
     package var chats: URL { state.appendingPathComponent("chats") }
@@ -120,7 +120,7 @@ package struct HostPaths: Sendable {
     package var models: URL { state.appendingPathComponent("models.json") }
     package var socket: URL { runtime.appendingPathComponent("link.sock") }
     /// Where a box chat's `kore-host mcp` asks the daemon (link 1.6, `HostAgent`).
-    package var agentSocket: URL { runtime.appendingPathComponent("agent.sock") }
+    var agentSocket: URL { runtime.appendingPathComponent("agent.sock") }
     package var pid: URL { runtime.appendingPathComponent("kore-host.pid") }
     /// Held by the running daemon (`HostLock`): one per runtime folder.
     package var lock: URL { runtime.appendingPathComponent("run.lock") }
@@ -155,7 +155,7 @@ package struct HostPaths: Sendable {
         try? handle.truncate(atOffset: 0)
     }
 
-    package static func privateFile(_ data: Data, to url: URL) throws {
+    static func privateFile(_ data: Data, to url: URL) throws {
         try privateFolder(url.deletingLastPathComponent())
         let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).\(getpid())")
         let fd = open(temp.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600)
@@ -188,7 +188,7 @@ package struct HostPaths: Sendable {
     }
 }
 
-package enum HostPathsError: Error, CustomStringConvertible {
+enum HostPathsError: Error, CustomStringConvertible {
     case noRuntime(String)
     package var description: String {
         switch self {
@@ -284,7 +284,7 @@ package struct HostConfig: Codable, Sendable, Equatable {
     }
 }
 
-package enum HostConfigError: Error, CustomStringConvertible {
+enum HostConfigError: Error, CustomStringConvertible {
     case unreadable(String, String)
     package var description: String {
         switch self {

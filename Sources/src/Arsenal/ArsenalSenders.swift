@@ -20,7 +20,7 @@ extension Chat {
 
     /// What its record is kept under: a box chat's id, else its CLI session's (the one it was
     /// reopened from, until its CLI names its own); nil before it has one.
-    package var arsenalRecordKey: String? { Self.boxKey(self) ?? sessionId ?? resumedId }
+    var arsenalRecordKey: String? { Self.boxKey(self) ?? sessionId ?? resumedId }
 
     /// The record, with the one on disk taken in once the chat knows its key.
     package var arsenalRecord: ArsenalRecord {
@@ -273,15 +273,15 @@ extension Chat {
     }
 
     /// Idle: no turn, nothing waiting to go, no compaction, its history in.
-    package var arsenalIdle: Bool {
+    var arsenalIdle: Bool {
         !closed && !status.isRunning && queuedCount == 0 && heldForCompactionCount == 0 && !context.compacting && !awaitingHistory
     }
 
     /// How long reports that arrive together wait to share one wake.
-    package static let arsenalWakeWindow = Duration.milliseconds(400)
+    static let arsenalWakeWindow = Duration.milliseconds(400)
 
     /// Runs `work` after `delay`: a test's virtual clock in place of the real one.
-    @MainActor package static var arsenalSchedule: (_ delay: Duration, _ work: @escaping @MainActor () -> Void) -> Void = { delay, work in
+    @MainActor static var arsenalSchedule: (_ delay: Duration, _ work: @escaping @MainActor () -> Void) -> Void = { delay, work in
         Task { @MainActor in
             try? await Task.sleep(for: delay)
             work()

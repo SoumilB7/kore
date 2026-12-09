@@ -62,7 +62,7 @@ package struct NetPeer: Equatable, Sendable {
     }
 }
 
-package enum NetSessionError: Error, Equatable {
+enum NetSessionError: Error, Equatable {
     case notEstablished
     case controlStream
     case streamOnOtherQueue
@@ -187,9 +187,9 @@ package final class NetSession {
         case closed(String)
     }
 
-    package static let initialCredit = 512 << 10
-    package static let maxCredit = 64 << 20
-    package static let notSentLowWater = 16 << 10
+    static let initialCredit = 512 << 10
+    static let maxCredit = 64 << 20
+    static let notSentLowWater = 16 << 10
     /// How long a server waits for the hello: the challenge's way out and the hello's way back
     /// over a relayed mobile path, with the phone's signing between (2 s refused the owner's
     /// phone on mobile data three times, 2026-12-06).
@@ -231,7 +231,7 @@ package final class NetSession {
     package private(set) var bindingDigest: Data?
     /// The `n` of the last `pong` heard (a probe's answer), and of the last `ping` sent.
     package private(set) var lastPong: Int?
-    package private(set) var lastPing = 0
+    private(set) var lastPing = 0
 
     private let fd: Int32
     private let role: Role
@@ -288,7 +288,7 @@ package final class NetSession {
     }
 
     /// Whether this side ended it by handing the descriptor over.
-    package var handedOff: Bool { state == .closed("handed over") }
+    var handedOff: Bool { state == .closed("handed over") }
 
     /// The server's challenge goes out; a client waits for it.
     package func start() {

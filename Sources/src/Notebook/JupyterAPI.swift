@@ -4,7 +4,7 @@ import Foundation
 /// A Jupyter server's REST API and kernel channels: Kore's own server (`JupyterServer`) or one
 /// the owner runs (`RemoteJupyterEngine`). `base` ends in "/" and keeps the server's base_url
 /// path; the token goes in the Authorization header, never in a URL Kore logs.
-package final class JupyterAPI: @unchecked Sendable {
+final class JupyterAPI: @unchecked Sendable {
     package let base: URL
     let token: String
     private let session: URLSession

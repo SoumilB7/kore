@@ -54,7 +54,7 @@ package enum ArsenalWindows {
     /// could never start: "that folder isn't on <box>", 2026-11-29).
     /// Answered by one-level looks, never a walk of the folder (`fs.count` tallied a whole home:
     /// past `chat.new`'s wait).
-    package static var boxReady: @MainActor (_ alias: String, _ path: String) async -> Result<String, ArsenalRefusal> = { alias, path in
+    static var boxReady: @MainActor (_ alias: String, _ path: String) async -> Result<String, ArsenalRefusal> = { alias, path in
         guard let connection = knownBox(alias) else {
             HostLog.note(alias, "arsenal open refused", "unknown box")
             return .failure(notConnected(alias))
@@ -66,14 +66,14 @@ package enum ArsenalWindows {
     }
 
     /// The link to a box Kore has: held already, or one in its list (made, not dialed, until held).
-    package static var knownBox: @MainActor (_ alias: String) -> HostConnection? = { alias in
+    static var knownBox: @MainActor (_ alias: String) -> HostConnection? = { alias in
         if let held = HostConnection.existing(alias) { return held }
         guard BoxList.shared.boxes.contains(where: { $0.alias == alias }) else { return nil }
         return BoxBinding.connection(alias)
     }
 
     /// How long an open waits for a box's link to come up, dialed for it.
-    package static var dialWait: Duration = .seconds(15)
+    static var dialWait: Duration = .seconds(15)
 
     /// Whether `connection`, held, is linked: at once when it is, else once its dial comes up,
     /// `dialWait` at most. Each way is a line in hosts.log.
@@ -130,7 +130,7 @@ package enum ArsenalWindows {
     }
 
     /// A folder the box doesn't serve itself: its chats can't start there.
-    package static func notServed(_ given: String, _ name: String) -> ArsenalRefusal {
+    static func notServed(_ given: String, _ name: String) -> ArsenalRefusal {
         .init("\(given) isn't a folder \(name) serves.")
     }
 

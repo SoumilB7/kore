@@ -123,7 +123,7 @@ package enum NetJoin {
 /// (journal, push to owner Macs) at most once per `coolDown`.
 package struct DeviceStore: Sendable {
     package let book: DeviceBook
-    package let pendingFile: URL
+    let pendingFile: URL
 
     package static let pendingCap = 8
     package static let coolDown: TimeInterval = 600
@@ -176,7 +176,7 @@ package struct DeviceStore: Sendable {
     /// A full list lets go of its oldest entry quiet for a cool-down (never the claim), else the
     /// newcomer isn't kept.
     @discardableResult
-    package func notePending(_ fresh: PendingDevice, at now: Date) -> Noted {
+    func notePending(_ fresh: PendingDevice, at now: Date) -> Noted {
         (try? lockedPending { list -> Noted in
             if let i = list.firstIndex(where: { $0.nodeKey == fresh.nodeKey }) {
                 var entry = list[i]
@@ -212,7 +212,7 @@ package struct DeviceStore: Sendable {
     package var claimant: PendingDevice? { pending().first { $0.claim } }
 
     /// Drops pending entries for `device` (allowed or denied).
-    package func dropPending(device: UUID?, nodeKey: String? = nil) {
+    func dropPending(device: UUID?, nodeKey: String? = nil) {
         _ = try? lockedPending { list in list.removeAll { ($0.device != nil && $0.device == device) || (nodeKey != nil && $0.nodeKey == nodeKey) } }
     }
 

@@ -10,7 +10,7 @@ public enum ImageFit {
     public static let maxBytes = 3_750_000
     public static let maxSide = 2000
     /// The most images one message carries.
-    public static let maxImages = 20
+    static let maxImages = 20
     static let supported = ["image/png", "image/jpeg", "image/gif", "image/webp"]
 
     #if canImport(ImageIO)

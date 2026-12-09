@@ -99,7 +99,7 @@ package final class TranscriptSelection: ObservableObject {
     private var anchorRange: (start: TextPoint, end: TextPoint)?
 
     /// Counts for storylines and the nav probe.
-    package private(set) var hitTests = 0
+    private(set) var hitTests = 0
     package private(set) var laidOut = 0
 
     init(store: (any SelectionSource)?) { self.store = store }
@@ -482,7 +482,7 @@ package final class TranscriptSelection: ObservableObject {
     /// Links a storyline's clicks opened, or would have opened in the system.
     package static var opened: [URL] = []
     /// Those of them Kore opened itself (a file in a tab, a folder in the explorer).
-    package static var openedInKore: [URL] = []
+    static var openedInKore: [URL] = []
 
     /// Where copies go: the general pasteboard, or under storylines a named one, so a run never
     /// touches the owner's clipboard.

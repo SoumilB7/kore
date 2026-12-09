@@ -12,7 +12,7 @@ import src
 /// on: which chat is asking is checked here against this Mac's own tabs on that box, and nothing
 /// the box says raises what the chat may do.
 @MainActor
-package enum AgentBoxCalls {
+enum AgentBoxCalls {
     static func install() {
         HostConnection.toolCalls = { connection, call in await answer(connection, call) }
     }

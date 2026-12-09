@@ -146,7 +146,7 @@ package final class ControlsStore {
     }
 
     /// The mode is one this model offers (a model without Auto doesn't).
-    package var modeOffered: Bool { availableModes.contains { $0.id == mode } }
+    var modeOffered: Bool { availableModes.contains { $0.id == mode } }
 
     package var activeMode: ModeOption {
         if planMode, let plan = provider.planToggle { return plan }
@@ -157,10 +157,10 @@ package final class ControlsStore {
     package var planning: Bool { activeMode.id == "plan" }
 
     /// Kore answers it with allow itself, no card: a plain permission while planning with the switch on.
-    package func autoAllows(_ approval: Approval) -> Bool { planAllow && planning && approval.isPermission }
+    func autoAllows(_ approval: Approval) -> Bool { planAllow && planning && approval.isPermission }
 
     /// The chat's own switch, kept under its session id.
-    package func restorePlanAllow(chat session: String) { planAllow = memory.planAllow(chat: session) }
+    func restorePlanAllow(chat session: String) { planAllow = memory.planAllow(chat: session) }
     package func keepPlanAllow(chat session: String) { memory.remember(planAllow: planAllow, chat: session) }
 
     /// The mode apart from a plan toggle.

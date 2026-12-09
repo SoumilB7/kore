@@ -37,10 +37,10 @@ package final class HostNet {
     package static let maxHandshakes = 16
     /// `attach --proto 2` handshakes (this user only), counted apart so tailnet peers can't
     /// crowd them out.
-    package static let maxSSHHandshakes = 4
+    static let maxSSHHandshakes = 4
     /// SSH connects over the cap wait their turn (a Mac's relinks can briefly overlap), up to
     /// this many; never closed without a word while a slot is about to free.
-    package static let maxSSHWaiting = 16
+    static let maxSSHWaiting = 16
     private var sshWaiting: [Int32] = []
 
     func handshaking(_ route: Binding.Route) -> Int { handshakes.values.filter { $0.route == route }.count }
@@ -64,7 +64,7 @@ package final class HostNet {
     /// Kore's own tailnet's listens: each a socket its connections come over, read on a thread.
     private var handoffs: [Handoff] = []
     /// The first listening socket (tests read the port the kernel picked).
-    package var firstListener: Int32? { listeners.first?.fd }
+    var firstListener: Int32? { listeners.first?.fd }
 
     /// One handed-off listen: open until `close`, which wakes its thread; the thread closes the
     /// socket as it ends. Both under one lock: once closed, its number is never touched again
@@ -98,7 +98,7 @@ package final class HostNet {
     }
     private var boundIndex: Int32 = 0
     /// `tailscale0`'s index now (0 off Linux; tests set their own).
-    package var interfaceIndex: () -> Int32 = {
+    var interfaceIndex: () -> Int32 = {
         #if os(Linux)
         kore_interface_index(HostNet.interface)
         #else
@@ -110,7 +110,7 @@ package final class HostNet {
     /// This node as its own Status says: node key, user (nil when tagged).
     package private(set) var selfNode: TailnetStatus.SelfNode?
     /// Why the port couldn't be bound, for `status` and the journal.
-    package private(set) var bindProblem: String?
+    private(set) var bindProblem: String?
     private var netlink: (fd: Int32, source: DispatchSourceRead)?
     private var busWatch: Task<Void, Never>?
     /// Installed Tailscale's choice as its state last said (`TailnetChooser`): a box that came up
@@ -122,7 +122,7 @@ package final class HostNet {
     private var busTries = 0
     private var busGeneration = 0
     /// The waits before each new try at the bus; the last repeats.
-    package static let busBackoff: [TimeInterval] = [1, 2, 5, 10, 30, 60]
+    static let busBackoff: [TimeInterval] = [1, 2, 5, 10, 30, 60]
     /// Runs `work` on the main queue after a delay; returns its cancel (tests: their own clock).
     package var later: @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> @MainActor () -> Void = { delay, work in
         let item = DispatchWorkItem { MainActor.assumeIsolated { work() } }
@@ -1210,7 +1210,7 @@ final class NetLinkWire: LinkWire {
 
 /// Who holds a TCP port, from `/proc/net/tcp` and `tcp6` (Linux): `status` says "port 47470
 /// held by uid N".
-package enum PortHolder {
+enum PortHolder {
     /// The uid of the socket listening on `port` in these tables' text, if any.
     package static func uid(port: UInt16, tables: [String]) -> UInt32? {
         let hex = String(format: "%04X", port)

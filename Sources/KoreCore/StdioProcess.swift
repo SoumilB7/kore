@@ -45,7 +45,7 @@ package final class StdioProcess: @unchecked Sendable {
     private let track: CassetteTrack?
     /// How many of its two read ends (stdout, stderr) were closed at EOF: for tests.
     private let ends = ClosedEnds()
-    package var readEndsClosed: Int { ends.value }
+    var readEndsClosed: Int { ends.value }
 
     final class ClosedEnds: @unchecked Sendable {
         private let lock = NSLock()

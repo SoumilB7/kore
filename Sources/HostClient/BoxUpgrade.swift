@@ -38,7 +38,7 @@ package struct BoxUpgradeReport: Equatable, Sendable {
     /// The line its owner runs there, as the box says it for its system.
     package var action: String? { fields["action"].flatMap { $0.isEmpty ? nil : $0 } }
     /// The box's link minor ("1.12" → 12).
-    package var linkMinor: Int? { fields["link"].flatMap { $0.split(separator: ".").last }.flatMap { Int($0) } }
+    var linkMinor: Int? { fields["link"].flatMap { $0.split(separator: ".").last }.flatMap { Int($0) } }
 
     /// Older than this Mac's kore-host: by link, by version, or its own update failed.
     package func old(want: String?) -> Bool {
@@ -76,13 +76,13 @@ package struct BoxUpgradeShell: Sendable {
     }
 
     /// The status of a run that never reached the box: its link didn't come up (`output`: the line).
-    package static let notLinked: Int32 = -2
+    static let notLinked: Int32 = -2
 
     /// The box's own `kore-host upgrade`, asked over its link (`host.job`, on SSH's route or
     /// KoreNet), never run over SSH (the owner's rule: this Mac isn't the box's owner). A kore-host
     /// too old for the job answers no report, so it's updated first (`push`: kore-host itself put
     /// there, as Set up puts it).
-    @MainActor package static func overLink(_ link: HostConnection, relogin: Bool, wait: Duration = .seconds(20)) async -> BoxRan {
+    @MainActor static func overLink(_ link: HostConnection, relogin: Bool, wait: Duration = .seconds(20)) async -> BoxRan {
         let name = NodeNames.name(link.alias)
         link.retain()
         defer { link.release() }
@@ -172,7 +172,7 @@ package final class BoxUpgrades {
     nonisolated package static let retryAfter: TimeInterval = 30
     /// A failed automatic upgrade tries again after these waits, one `kore-host upgrade` each,
     /// then only on an event (the Devices popup, a wake, a network change, a window or link).
-    nonisolated package static let retryWaits: [Duration] = [.seconds(60), .seconds(300), .seconds(900)]
+    nonisolated static let retryWaits: [Duration] = [.seconds(60), .seconds(300), .seconds(900)]
     /// Automatic runs, and each failed box's retries so far and the one waiting.
     @ObservationIgnored private var automatic: Set<String> = []
     /// Boxes enrolled before whose pin this Mac lost (`repin`): their run says "Reconnecting".

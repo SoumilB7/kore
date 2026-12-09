@@ -56,7 +56,7 @@ public enum Disclaim {
     }
 
     /// The process macOS charges `pid`'s energy to: itself once disclaimed.
-    package static func responsible(for pid: pid_t) -> pid_t? { responsibleFor.map { $0(pid) } }
+    static func responsible(for pid: pid_t) -> pid_t? { responsibleFor.map { $0(pid) } }
 
     private typealias SetDisclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
     private typealias ResponsibleFor = @convention(c) (pid_t) -> pid_t
@@ -86,6 +86,6 @@ public enum Disclaim {
         exit(127)
     }
 
-    package static func responsible(for pid: pid_t) -> pid_t? { nil }
+    static func responsible(for pid: pid_t) -> pid_t? { nil }
     #endif
 }

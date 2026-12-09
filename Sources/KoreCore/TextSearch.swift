@@ -11,7 +11,7 @@ public struct SearchQuery: Sendable, Equatable {
     public var include: [String] = []
     public var exclude: [String] = []
     /// Individual matches, not lines.
-    public var maxMatches = 10_000
+    var maxMatches = 10_000
 
     public init(text: String) { self.text = text }
 }
@@ -55,7 +55,7 @@ public enum TextSearch {
         case builtin
     }
 
-    public static let maxFileSize = FileCap.text
+    static let maxFileSize = FileCap.text
     /// Longest line text a hit carries, in UTF-16 units.
     public static let preview = 300
     /// How much of the line before the first match a cut preview keeps.

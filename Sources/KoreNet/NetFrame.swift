@@ -12,10 +12,10 @@ package struct NetFrame: Equatable, Sendable {
     /// The largest whole message (a reassembled stream message).
     package static let maxMessage = 16 << 20
     /// Messages being reassembled at once, per connection.
-    package static let maxPartialStreams = 64
+    static let maxPartialStreams = 64
     /// Bytes of unfinished messages held at once, per connection (64 streams of 16 MiB each would
     /// otherwise be a gigabyte a peer could make the receiver hold).
-    package static let maxPartialBytes = 64 << 20
+    static let maxPartialBytes = 64 << 20
     /// Before the hello is verified: one frame, header included, no fragments.
     package static let preAuthMaxFrame = 4 << 10
     /// Stream 0 is the session's own (challenge, hello, welcome, credit, bye), interactive only.
@@ -58,7 +58,7 @@ package struct NetFrame: Equatable, Sendable {
     }
 }
 
-package enum NetFrameError: Error, Equatable, CustomStringConvertible {
+enum NetFrameError: Error, Equatable, CustomStringConvertible {
     case tooLong(Int)
     case badQueue(UInt8)
     case badFlags(UInt8)
@@ -105,18 +105,18 @@ package struct NetFrameDecoder: Sendable {
     private var buffer = Data()
     private var partial: [UInt32: (queue: NetFrame.Queue, bytes: Data)] = [:]
     /// Bytes held in `partial`, all streams together.
-    package private(set) var partialBytes = 0
+    private(set) var partialBytes = 0
     /// Frames taken while `preAuth`.
-    package private(set) var preAuthFrames = 0
+    private(set) var preAuthFrames = 0
     /// A learning client's: past its one pre-auth frame (the box's `bye`, or its welcome when it
     /// trusts this side already), the rest is left unread, never an error that loses that frame.
-    package var holdAfterOne = false
+    var holdAfterOne = false
     /// Stream-queue payload bytes taken off the wire since the last `takeStreamBytes()`: what the
     /// receiver gives back as credit (fragments count as they land, so a message larger than the
     /// window still completes).
     private var streamBytes = 0
 
-    package mutating func takeStreamBytes() -> Int {
+    mutating func takeStreamBytes() -> Int {
         defer { streamBytes = 0 }
         return streamBytes
     }
@@ -127,7 +127,7 @@ package struct NetFrameDecoder: Sendable {
     package var held: Int { buffer.endIndex }
 
     /// Lets one more pre-auth frame in: the client's welcome after its challenge.
-    package mutating func expectAnotherPreAuthFrame() { preAuthFrames = 0 }
+    mutating func expectAnotherPreAuthFrame() { preAuthFrames = 0 }
 
     /// Bytes held but not yet a whole frame.
     package var pending: Int { buffer.count }

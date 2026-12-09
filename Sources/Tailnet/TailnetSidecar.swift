@@ -166,7 +166,7 @@ package final class TailnetSidecar: Tailnet {
     }
 
     /// How long `start` waits for the node, in milliseconds.
-    package static let startWait = 30_000
+    static let startWait = 30_000
 
     fileprivate static func request(_ fields: [String: JSONValue]) throws -> Data {
         var all = fields

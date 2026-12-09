@@ -12,7 +12,7 @@ import src
 
 extension HostConnection {
     /// Whether the box takes 1.11's chat copies (a full grant).
-    package var copiesChats: Bool { caps.contains("chatCopy") }
+    var copiesChats: Bool { caps.contains("chatCopy") }
     /// Whether this Mac may put the box's chats in Full access (owner, 2026-11-22): a grant with
     /// full control, on a kore-host that says it takes it (`LinkPolicy.fullAccessCap`).
     package var takesFullAccess: Bool { control == .full && caps.contains(LinkPolicy.fullAccessCap) }

@@ -599,7 +599,7 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     package var reportsHeld: Int?
 
     /// `last`'s longest, in characters.
-    package static let lastCap = 120
+    static let lastCap = 120
 
     /// A message as `last` shows it: its first non-empty line, trimmed and capped; "You: " first
     /// for the owner's own.
@@ -673,11 +673,11 @@ package struct LinkEntry: Codable, Sendable, Equatable {
         package var name: String
         package var summary: String?
         package var input: String?
-        package var inputLen: Int
+        var inputLen: Int
         package var path: String?
         package var readOnly: Bool
         package var result: String?
-        package var resultLen: Int
+        var resultLen: Int
 
         package init(
             name: String, summary: String?, input: String?, inputLen: Int, path: String?, readOnly: Bool, result: String?,

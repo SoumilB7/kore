@@ -13,9 +13,9 @@ package struct LinkUploads: Sendable {
     package static let maxSize = 12 * 1024 * 1024
     /// The most bytes one chunk may carry (before base64).
     package static let chunkMax = 48 * 1024
-    package static let maxUploads = 3
-    package static let maxBytesHeld = 36 * 1024 * 1024
-    package static let unfinishedFor: TimeInterval = 120
+    static let maxUploads = 3
+    static let maxBytesHeld = 36 * 1024 * 1024
+    static let unfinishedFor: TimeInterval = 120
 
     /// What a file's first bytes show it to be.
     package enum Sniffed: Sendable, Equatable { case image, pdf, text, other }

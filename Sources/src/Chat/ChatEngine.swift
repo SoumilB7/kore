@@ -175,7 +175,7 @@ package final class ChatEngine {
     package private(set) var sending: Task<Void, Never>?
     /// Every asynchronous send/start belongs to one transport lifetime. Cancelling the last
     /// task alone cannot stop earlier tasks waiting in the send chain.
-    package private(set) var workEpoch: UInt64 = 0
+    private(set) var workEpoch: UInt64 = 0
     /// Its tab closed: nothing of it counts as running any more.
     package private(set) var closed = false
     /// The CLI's start under way, its retries included, and the work it's for: whatever needs
@@ -184,13 +184,13 @@ package final class ChatEngine {
     /// Runs before the first replayed (or corrected) history is handed on, while set: what it
     /// returns runs after, if the work is still current. An imported chat reads its carried part
     /// here, so it shows before the chat's own history.
-    package var beforeHistory: (@MainActor () async -> @MainActor () -> Void)?
+    var beforeHistory: (@MainActor () async -> @MainActor () -> Void)?
     /// Sees each of the backend's events as it came, before the chat takes it: a box hands them
     /// on to the Mac following the chat (link 1.5's `chat.events`).
-    package var rawTap: (@MainActor (ChatEvent) -> Void)?
+    var rawTap: (@MainActor (ChatEvent) -> Void)?
     /// The login the CLI's last plan report named (`PlanSnapshot.account`): each request after it
     /// carries it, so a box's requests count for the login they ran on.
-    package private(set) var planAccount: String?
+    private(set) var planAccount: String?
 
     /// Waits before each start again of a CLI that wouldn't start. A storyline sets them shorter.
     package static let startRetries = HostSetting<[Duration]>([.seconds(2), .seconds(5), .seconds(10)])
@@ -202,11 +202,11 @@ package final class ChatEngine {
         self.services = services
     }
 
-    package func currentWork(_ epoch: UInt64) -> Bool { !closed && workEpoch == epoch }
+    func currentWork(_ epoch: UInt64) -> Bool { !closed && workEpoch == epoch }
 
     /// A new transport lifetime: work of the old one stops at its next check.
     @discardableResult
-    package func newWork() -> UInt64 {
+    func newWork() -> UInt64 {
         workEpoch &+= 1
         return workEpoch
     }
@@ -292,7 +292,7 @@ package final class ChatEngine {
         }
     }
 
-    package func cancelSending() { sending?.cancel() }
+    func cancelSending() { sending?.cancel() }
 
     /// Its tab closed: no work of it is current any more, and the send under way stops.
     package func close() {
@@ -302,7 +302,7 @@ package final class ChatEngine {
     }
 
     /// The pump stops and the CLI ends.
-    package func shutDown() {
+    func shutDown() {
         pump?.cancel()
         let backend = backend
         self.backend = nil
@@ -328,7 +328,7 @@ package final class ChatEngine {
         return false
     }
 
-    package static func isCorrection(_ event: ChatEvent) -> Bool {
+    static func isCorrection(_ event: ChatEvent) -> Bool {
         if case .historyReplaced = event { return true }
         return false
     }

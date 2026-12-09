@@ -25,7 +25,7 @@ public struct GitSnapshot: Sendable {
 
     /// An untracked file bigger than this isn't in a snapshot (`FileCap.snapshot`: git would copy
     /// each into the repo's objects at every turn, a model's weights, a dataset).
-    public static let untrackedMax = FileCap.snapshot
+    static let untrackedMax = FileCap.snapshot
 
     /// Snapshot of `folder` (and everything under it that isn't ignored). `after`: the turn's
     /// start snapshot, whose left-out files stay out (else they'd read as made) and whose kept

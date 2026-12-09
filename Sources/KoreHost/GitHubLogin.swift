@@ -3,7 +3,7 @@ import KoreCore
 
 /// `gh` on the box: whether it's signed in to github.com, and its device-code sign-in, run
 /// without a terminal. Each runs only when asked (a connect, `auth.gh`): nothing polls.
-package enum GitHubLogin {
+enum GitHubLogin {
     /// `gh auth status` for github.com succeeds; false without `gh`. `environment`: the box's
     /// (its `PATH` finds `gh`).
     package static func signedIn(environment: [String: String]) async -> Bool {

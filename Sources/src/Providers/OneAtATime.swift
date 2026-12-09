@@ -4,7 +4,7 @@ import Foundation
 /// it to end (done or failed). A rollback's cut point and the history it adopts are one step: two
 /// interleaved at their awaits would leave the CLI cut at one message and the history at another.
 @MainActor
-package final class OneAtATime {
+final class OneAtATime {
     private var last: Task<Void, Never>?
 
     package init() {}

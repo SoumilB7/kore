@@ -28,13 +28,13 @@ package struct CLIScript: Sendable {
     package var remote: [Beat] = []
     /// A resumed chat's start shows its history, then waits for `Release` before it's up (a CLI
     /// still launching).
-    package var holdLaunch = false
+    var holdLaunch = false
     /// A rollback waits for `Release` before it cuts (a CLI slow to start again).
-    package var holdRollback = false
+    var holdRollback = false
     /// The first this many starts fail, as a CLI being updated fails: it exits as it starts,
     /// saying `startError` (a resumed chat's history still shows first, as it's read from disk).
-    package var failedStarts = 0
-    package var startError = #"{"type":"error","message":"The CLI is being updated. Try again in a moment."}"#
+    var failedStarts = 0
+    var startError = #"{"type":"error","message":"The CLI is being updated. Try again in a moment."}"#
     /// A history that can't give turns back (`ChatBackend.unloadPoint`): the chat keeps them.
     package var unreadable = false
 
@@ -58,7 +58,7 @@ package struct CLIScript: Sendable {
     }
 
     /// One asked for, held until the test lets it go (`Release`), or stopped meanwhile.
-    package static let heldCompaction: [Beat] = [.compaction(auto: false, hold: true)]
+    static let heldCompaction: [Beat] = [.compaction(auto: false, hold: true)]
 }
 
 /// The replies a CLI sends when Kore reads the account and its limits, as it sends them: Kore

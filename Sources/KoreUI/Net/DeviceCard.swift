@@ -27,7 +27,7 @@ package struct DeviceCardInfo: Equatable, Sendable {
     /// (`kore-host join`, the phone's Join screen); a device can choose its id, not its key's hash.
     package var key: Data?
     /// A box's claim: Allow takes the code `kore-host join` printed there, typed here (0.3.12).
-    package var asksCode = false
+    var asksCode = false
     /// Facts in place of the node's (a service's card: what it sends to, from what, where).
     package var facts: [Fact]?
 
@@ -258,18 +258,18 @@ package enum DeviceCardPanel {
     private static var closing: Task<Void, Never>?
     private static var keyWatch: NSObjectProtocol?
     /// How long Allow waits (UX pass: 1 s).
-    package static var allowDelay: Duration = Size.Link.deviceAllowDelay
+    static var allowDelay: Duration = Size.Link.deviceAllowDelay
 
     /// A unit test's process (`swift test`): no card ever goes on the screen there (2026-12-07: a
     /// test's close card reached the owner's). Storylines draw theirs as before.
-    package static let inUnitTest: Bool = {
+    static let inUnitTest: Bool = {
         let process = ProcessInfo.processInfo.processName
         return process == "xctest" || process.hasPrefix("swiftpm-testing-helper") || Bundle.main.bundlePath.hasSuffix(".xctest")
             || ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }()
     /// The cards a unit test asked to show, each denied at once: test rigs check it stays empty
     /// (their cards go to an asker of their own).
-    package internal(set) static var refusedInTests: [String] = []
+    static var refusedInTests: [String] = []
 
     /// Shows a card, answered once.
     package static func show(_ info: DeviceCardInfo, answer: @escaping (Bool) -> Void) {

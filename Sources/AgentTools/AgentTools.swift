@@ -42,7 +42,7 @@ package enum AgentTools {
     )
 
     /// When a chat opens tabs silently: its own call, from what the user asked (the owner, 2026-11-23).
-    package static let silentGuide =
+    static let silentGuide =
         "Silent for several chats, background workers, fan-out, or tabs the user didn't ask to look at; in front for one chat the user wants to see or read. Unclear: one chat in front, several silent."
 
 
@@ -235,7 +235,7 @@ package enum AgentTools {
     ]
 
     /// What the server tells the CLI about itself.
-    package static let serverInstructions = """
+    static let serverInstructions = """
         Kore's own controls, for when the user asks for something in Kore: open a tab with a new claude or codex \
         chat (kore_new_chat), message another chat (kore_send), list and read chats, change this chat's model. \
         They act only while the user has Arsenal on for this chat; a tool says so when it's off. \

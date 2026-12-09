@@ -13,11 +13,11 @@ import Observation
 @MainActor @Observable
 package final class BoxUpdates {
     package static let shared = BoxUpdates()
-    package static let keepKey = "keepBoxesUpdated"
+    static let keepKey = "keepBoxesUpdated"
     /// A box asked for a version isn't asked again for it sooner than this.
     nonisolated package static let retryAfter: TimeInterval = 30 * 60
     /// An update that hasn't come back by then (a box that never restarted) stops showing.
-    nonisolated package static let workingFor: TimeInterval = 10 * 60
+    nonisolated static let workingFor: TimeInterval = 10 * 60
     /// "updated to 0.3.1" stays on the row this long.
     nonisolated package static let shownFor: Duration = .seconds(5)
 
@@ -38,18 +38,18 @@ package final class BoxUpdates {
     /// This Kore's version and source commit, and its kore-host for a box's platform: what the
     /// setting pushes when nothing released is as new (tests: theirs).
     @ObservationIgnored package var mine: () -> String? = { HostWire.appVersion }
-    @ObservationIgnored package var mineCommit: () -> String? = { BoxHostBuild.here.commit }
+    @ObservationIgnored var mineCommit: () -> String? = { BoxHostBuild.here.commit }
     @ObservationIgnored package var mineBinary: @Sendable (String) async throws -> (url: URL, temporary: Bool) = { platform in
         try await BoxBinary.local(BoxBinary.Request(platform: platform))
     }
     /// Downloads a release file to a local file (tests: a fake).
     @ObservationIgnored package var download: @Sendable (URL, URL) async throws -> Void = BoxUpdates.fetch
     /// A release's folder online, by version (KORE_RELEASE_URL for a rehearsal's).
-    @ObservationIgnored package var releaseBase: (String) -> String = { version in
+    @ObservationIgnored var releaseBase: (String) -> String = { version in
         ProcessInfo.processInfo.environment["KORE_RELEASE_URL"] ?? "https://github.com/SoumilB7/kore/releases/download/v\(version)"
     }
     /// The release key the files must be signed with.
-    @ObservationIgnored package var releaseKey = KoreReleaseKey.base64
+    @ObservationIgnored var releaseKey = KoreReleaseKey.base64
     /// Where this Mac keeps a release for boxes that can't reach GitHub, a folder per version.
     @ObservationIgnored package var folder = KoreFolders.caches.appendingPathComponent("box-release", isDirectory: true)
     /// Each box's last ask: the version and when.
@@ -63,7 +63,7 @@ package final class BoxUpdates {
 
     /// A push under way: the box, the version, how to get this Mac's build for a platform, and
     /// the build once got (its SHA-256 and size, sent with the first piece).
-    package struct Pushing {
+    struct Pushing {
         var alias: String
         var version: String
         var binary: @Sendable (String) async throws -> (url: URL, temporary: Bool)
@@ -131,7 +131,7 @@ package final class BoxUpdates {
     /// The box's chats changed (a turn ended): asked when it should be, over the link: the
     /// latest release, or this Mac's own build when nothing released is as new (the owner,
     /// 0.3.10: never SSH).
-    package func consider(_ box: Box) {
+    func consider(_ box: Box) {
         guard let version = due(box) else {
             if let version = pushDue(box) { _ = push(box, version: version, commit: mineCommit(), binary: mineBinary) }
             return
@@ -155,7 +155,7 @@ package final class BoxUpdates {
     /// The version to push `box` now, or nil: the setting is on, the box takes a pushed build, is
     /// older than this Kore, nothing released is as new as this Kore (that goes as a release),
     /// no chat works there, no update runs there, and it wasn't just pushed. Never older.
-    package func pushDue(_ box: Box) -> String? {
+    func pushDue(_ box: Box) -> String? {
         guard keep, box.caps.contains(UpdateWire.pushCap), !box.working, let mine = mine(), ReleaseManifest.newer(mine, than: box.version) else { return nil }
         if let latest, !ReleaseManifest.newer(mine, than: latest) { return nil }
         if let running = work[box.alias], running.done == nil { return nil }
@@ -176,7 +176,7 @@ package final class BoxUpdates {
     /// may not answer): the latest release asked for now, whatever the setting and the retry
     /// wait say. The box fetches it, or says `offline` and pulls this Mac's checked copy. It
     /// runs on its row ("Updating…") from now; its answer is in `said`.
-    package func askNow(_ box: Box, mine: String? = HostWire.appVersion) -> Asked {
+    func askNow(_ box: Box, mine: String? = HostWire.appVersion) -> Asked {
         guard box.caps.contains(UpdateWire.cap), let latest, ReleaseManifest.newer(latest, than: box.version) else { return .notReleased(mine: mine) }
         if let fresh = box.fresh { links[box.alias] = fresh }
         said[box.alias] = nil
@@ -212,12 +212,12 @@ package final class BoxUpdates {
     }
 
     /// Whether `id` is one of this Mac's pushes (its pieces come from `pushPiece`).
-    package func isPush(_ id: String) -> Bool { pushes[id] != nil }
+    func isPush(_ id: String) -> Bool { pushes[id] != nil }
 
     /// `host.update.get` for a push: this Mac's build for the platform the box asked for
     /// (`kore-host-<platform>`), got once, a piece at a time; the first carries its SHA-256.
     /// `total` 0 when there's no such build to send (the box stops and says so).
-    package func pushPiece(_ get: UpdateWire.Get) async -> UpdateWire.Piece {
+    func pushPiece(_ get: UpdateWire.Get) async -> UpdateWire.Piece {
         let none = UpdateWire.Piece(id: get.id, name: get.name, offset: get.offset, total: 0, data: "")
         guard let pushing = pushes[get.id], get.name.hasPrefix("kore-host-") else { return none }
         let platform = String(get.name.dropFirst("kore-host-".count))
@@ -382,7 +382,7 @@ package final class BoxUpdates {
     }
 
     /// This Mac's name as people know it.
-    nonisolated package static func computerName() -> String {
+    nonisolated static func computerName() -> String {
         #if os(macOS)
         Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         #else

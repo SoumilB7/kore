@@ -300,7 +300,7 @@ public enum ClaudeAuth {
 
     /// The page in `auth login`'s output: the address after "visit:", any terminal hyperlink
     /// around it taken off; nil until the line is whole, or when it isn't a web address.
-    public static func visitURL(_ output: String) -> URL? {
+    static func visitURL(_ output: String) -> URL? {
         // Whole lines only: the last piece may still be arriving.
         for line in output.components(separatedBy: "\n").dropLast() {
             guard let range = line.range(of: "visit:") else { continue }
@@ -318,7 +318,7 @@ public enum ClaudeAuth {
     }
 
     /// The reason in `auth login`'s stderr: the text after "Login failed:", else its first line.
-    public static func loginReason(_ stderr: String) -> String? {
+    static func loginReason(_ stderr: String) -> String? {
         let lines = stderr.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if let failed = lines.first(where: { $0.hasPrefix("Login failed:") }) {
             let reason = failed.dropFirst("Login failed:".count).trimmingCharacters(in: .whitespaces)
@@ -328,7 +328,7 @@ public enum ClaudeAuth {
     }
 
     /// `claude_authenticate`'s `automaticUrl`, when it's a web address.
-    public static func automaticURL(_ reply: JSONValue) -> URL? {
+    static func automaticURL(_ reply: JSONValue) -> URL? {
         guard let text = reply["automaticUrl"]?.string, let url = URL(string: text), let scheme = url.scheme?.lowercased(),
             scheme == "https" || scheme == "http"
         else { return nil }

@@ -38,7 +38,7 @@ package enum BoxPipe {
         return needsUpdateLine(NodeNames.name(connection.alias))
     }
 
-    package static func needsUpdateLine(_ name: String) -> String { "\(name) needs a kore-host update to copy over KoreNet · Update it from its card" }
+    static func needsUpdateLine(_ name: String) -> String { "\(name) needs a kore-host update to copy over KoreNet · Update it from its card" }
 
     /// rsync's `-e` for one spawn over a pipe, its broker waiting (or the helper saying there's none to be
     /// had: never SSH then); nil: the link isn't on KoreNet (SSH, if any).

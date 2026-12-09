@@ -13,8 +13,8 @@ import Musl
 
 extension HostPaths {
     /// Kore's own tailnet on this box: `kore-tailnet`'s socket and its sealed state (0700).
-    package var tailnetFolder: URL { state.appendingPathComponent("tailnet") }
-    package var tailnetSocket: URL { tailnetFolder.appendingPathComponent("kt.sock") }
+    var tailnetFolder: URL { state.appendingPathComponent("tailnet") }
+    var tailnetSocket: URL { tailnetFolder.appendingPathComponent("kt.sock") }
     /// Its 32-byte state key (0600): a box keeps nothing in a keychain.
     package var tailnetKey: URL { state.appendingPathComponent("tailnet.key") }
 }
@@ -66,9 +66,9 @@ package struct BoxTailnet: Sendable {
     package var appears: @Sendable (@escaping @Sendable () -> Void) -> (@Sendable () -> Void)? = { _ in nil }
     /// Installed Tailscale's daemon on its way up (boot): its socket waited for, at most
     /// `bootGrace` (moving back once it's up is `appears`'s).
-    package var comingUp: @Sendable () -> Bool = { false }
+    var comingUp: @Sendable () -> Bool = { false }
     /// How long a starting tailscaled is waited for.
-    package static let bootGrace: TimeInterval = 45
+    static let bootGrace: TimeInterval = 45
     /// Kore's own helper ended by itself (killed, crashed), with how: the daemon starts it again,
     /// listened for or not (a node waiting for its sign-in has no listen to break).
     package var exits = SidecarExits()
@@ -161,7 +161,7 @@ package struct BoxTailnet: Sendable {
     /// Linux: tailscaled's unit is activating, active with its LocalAPI not up yet, or enabled
     /// and this machine booted moments ago (its unit not started yet). A stopped unit on a
     /// machine up for a while is stopped.
-    package static func tailscaledStarting(
+    static func tailscaledStarting(
         run: (String) -> String = { HostService.system(["systemctl", "is-active", $0]).output },
         enabled: (String) -> String = { HostService.system(["systemctl", "is-enabled", $0]).output }, uptime: () -> Double? = bootUptime
     ) -> Bool {
@@ -176,7 +176,7 @@ package struct BoxTailnet: Sendable {
     }
 
     /// Seconds since boot (`/proc/uptime`).
-    package static func bootUptime() -> Double? {
+    static func bootUptime() -> Double? {
         (try? String(contentsOfFile: "/proc/uptime", encoding: .utf8)).flatMap { $0.split(separator: " ").first.flatMap { Double($0) } }
     }
 
@@ -198,7 +198,7 @@ package struct BoxTailnet: Sendable {
         }
     }
 
-    package static let changedHelper = "kore-tailnet changed since kore-host put it there: run `kore-host update --force`"
+    static let changedHelper = "kore-tailnet changed since kore-host put it there: run `kore-host update --force`"
 
     /// Writes a helper's pin (0600).
     package static func pin(_ sha256: String, to pin: URL) throws {
@@ -253,7 +253,7 @@ package struct BoxTailnet: Sendable {
     }
 
     /// What `net.state` says when the daemon couldn't start Kore's own.
-    package static let unavailablePrefix = "not listening: kore-tailnet unavailable: "
+    static let unavailablePrefix = "not listening: kore-tailnet unavailable: "
 
     /// Kore's own as its socket answers (the running daemon's), waiting up to `within` for a
     /// sign-in page or a running node: tsnet takes a moment to hear from its control server.

@@ -24,13 +24,13 @@ package struct AppProbe {
 /// One run's flags, from the runner's arguments.
 package struct RunFlags: Sendable {
     /// `--real-input`: pointer events through the window server (the owner OKs each run in chat).
-    package var realInput = false
+    var realInput = false
     /// `--drop`: each storyline again for each of its inputs, that one skipped: every one must fail.
     package var drop = false
     /// `--real-input-dry`: real input's banner, countdown and activation, with nothing posted.
-    package var realInputDry = false
+    var realInputDry = false
     /// `--real-keys`: posted keystrokes too.
-    package var realKeys = false
+    var realKeys = false
     /// `--size WxH`: overrides each storyline's window.
     package var size: CGSize?
     /// `--replay name|folder|agent:id;…`: recorded sessions, by name.
@@ -40,7 +40,7 @@ package struct RunFlags: Sendable {
     /// `--record`: live chats are recorded as cassettes.
     package var record = false
     /// `--fake-cli <path>`: kore-fake-cli, for `--cli process`.
-    package var fakeCLI: URL?
+    var fakeCLI: URL?
     /// `--cassettes <dir>`: where cassettes are read and recorded.
     package var cassettes: URL?
 }
@@ -60,7 +60,7 @@ package final class StoryContext {
     /// The default wait for a step that names none.
     package var timeout: Duration = .seconds(5)
     /// The folder window's content size (`needs.window`, or the run's `--size`).
-    package var windowSize = CGSize(width: 1000, height: 760)
+    var windowSize = CGSize(width: 1000, height: 760)
 
     package var app: AppProbe { AppProbe(folder: folder) }
     package var window: NSWindow? { app.workspace?.window }
@@ -137,7 +137,7 @@ package final class StoryContext {
     }
 
     /// Main run-loop passes so far (each a wakeup of the main thread).
-    package var runLoopPasses: Int { waits.passes }
+    var runLoopPasses: Int { waits.passes }
 
     /// The waits' 50 ms poll off or back on (`Waits.polling`).
     package func polling(_ on: Bool) { waits.polling(on) }
@@ -150,6 +150,6 @@ package final class StoryContext {
 
 /// A stashed object with something to undo when its storyline ends: called after the last step
 /// (or the failure), before the window closes.
-package protocol StoryFinishing: AnyObject {
+protocol StoryFinishing: AnyObject {
     @MainActor func finish()
 }

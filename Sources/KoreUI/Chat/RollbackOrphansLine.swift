@@ -51,5 +51,5 @@ extension StoryID.Composer {
     /// After a rollback: Stop them, for the chats it opened in the cut turns that still work.
     package static let rollbackStop = StoryID(.composer, "rollback.stop")
     /// After a rollback: Keep them going, unlinked.
-    package static let rollbackKeep = StoryID(.composer, "rollback.keep")
+    static let rollbackKeep = StoryID(.composer, "rollback.keep")
 }

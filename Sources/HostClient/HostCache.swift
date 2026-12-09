@@ -47,7 +47,7 @@ package final class HostCache: Sendable {
         /// When the box last said anything, in seconds since 1970.
         package var updated: Double?
         /// Phase 18: where the box's usage ledger was read to (`usage.since`).
-        package var usageCursor: Int?
+        var usageCursor: Int?
         /// The box's last turn end heard, on its clock (`BoxAttention.heardAt`).
         package var attnAt: Double?
 
@@ -96,7 +96,7 @@ package final class HostCache: Sendable {
     }
 
     /// How long a message waits for its box across a quit of Kore.
-    package static let sendLifetime: TimeInterval = 24 * 3600
+    static let sendLifetime: TimeInterval = 24 * 3600
 
     private var outboxFile: URL { folder.appendingPathComponent("outbox.json") }
 
@@ -191,7 +191,7 @@ package final class HostCache: Sendable {
     }
 
     /// How many closed chats' copies are kept, so reopening one catches up only what's new.
-    package static let closedKept = 10
+    static let closedKept = 10
 
     /// A chat's tab closed: its copy stays, for a reopen. Of the chats not in `open`, only the
     /// `kept` copies written last stay.

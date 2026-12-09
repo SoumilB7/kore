@@ -48,7 +48,7 @@ extension Workspace {
     /// What importing `source` into `chat` would carry, for the picker; nil, quietly, when it
     /// can't be imported. Reads the file off the main thread (the import then reads it again
     /// only if it changed).
-    package func importPreview(_ source: HandoffSource, into chat: Chat) async -> HandoffPreview? {
+    func importPreview(_ source: HandoffSource, into chat: Chat) async -> HandoffPreview? {
         guard let writer = HandoffWriters.writer(chat.provider.id), let file = await historyFile(source) else { return nil }
         let model = chat.controls.modelId ?? chat.launchModel
         return await Task.detached(priority: .userInitiated) { HandoffImport.preview(file, for: writer, model: model) }.value

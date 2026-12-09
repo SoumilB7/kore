@@ -82,15 +82,15 @@ package final class ResumeTickets: Sendable {
 /// room every other device needs (Edge Cases NG-1, 2026-12-06).
 package final class PreAuthLimiter: Sendable {
     package static let perMinute = 3
-    package static let maxSources = 1024
+    static let maxSources = 1024
     /// Handshakes under way at once from one source address, and from one node key.
     package static let atOnce = 2
     /// Proven links given back a minute per source: a Mac following a box between its nodes
     /// dials it a few times a minute; one churning without end spends its three.
-    package static let provenPerMinute = 30
+    static let provenPerMinute = 30
     /// Timeouts of a node the book holds given back a minute per source: the owner's phone on
     /// mobile data ran out of time three times in five minutes.
-    package static let slowPerMinute = 1
+    static let slowPerMinute = 1
 
     /// Why a connection costs its source nothing.
     package enum Refund: Sendable {

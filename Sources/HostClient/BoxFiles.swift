@@ -416,7 +416,7 @@ extension HostConnection: BoxFileSource {
 
     /// Every window's open folders on this box, as one `fs.watch` (the box keeps one set a link).
     @discardableResult
-    package func sendWatches() async -> Bool {
+    func sendWatches() async -> Bool {
         let all = fileWatchers.values.reduce(into: Set<String>()) { $0.formUnion($1.folders) }
         guard isOnline else { return false }
         let result = await files(.fsWatch, ControlArgs(folders: Array(all.sorted().prefix(LinkFiles.watchMax))))
@@ -614,6 +614,6 @@ package enum BoxRequests {
         return updateLine(name)
     }
 
-    package static func updateLine(_ name: String) -> String { "\(name) needs a kore-host update for this · Update it from its card" }
+    static func updateLine(_ name: String) -> String { "\(name) needs a kore-host update for this · Update it from its card" }
     package static func grantLine(_ name: String) -> String { "\(name) gives this Mac less than full control · set it up again" }
 }

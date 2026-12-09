@@ -5,7 +5,7 @@ import KoreCore
 /// files of a phone release, `SHA256SUMS`, `SHA256SUMS.sig` and `kore.apk`, kept in (`KoreFolders`)
 /// `~/Library/Application Support/Kore/phone-app/` (android/scripts/offer-to-phone.sh puts a build
 /// there). The Mac only serves them; the phone checks the signature, the hash and the signer.
-package enum PhoneApp {
+enum PhoneApp {
     /// How much one `blob.chunk` carries.
     package static let pieceSize = 512 * 1024
 

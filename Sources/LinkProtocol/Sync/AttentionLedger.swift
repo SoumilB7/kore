@@ -51,7 +51,7 @@ package struct AttentionLedger: Sendable {
     }
 
     /// Items open now, in key order.
-    package var openItems: [AttnItem] { open.values.sorted { $0.key < $1.key } }
+    var openItems: [AttnItem] { open.values.sorted { $0.key < $1.key } }
 
     private func aidOf(_ message: LinkMessage) -> Int {
         if case .attnEvent(let aid, _, _, _, _) = message { return aid }

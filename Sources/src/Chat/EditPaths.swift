@@ -8,7 +8,7 @@ import KoreCore
 /// Commands never count. A replay's events come wrapped (`.replayed`) and are never looked at.
 package struct EditPaths {
     /// Claude's tools that edit one file, named in their input.
-    package static let editTools: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
+    static let editTools: Set<String> = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 
     /// Calls under way that edit, and their files.
     private var pending: [String: Set<String>] = [:]

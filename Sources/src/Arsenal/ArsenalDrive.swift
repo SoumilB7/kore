@@ -103,8 +103,8 @@ extension Chat {
 
     /// The messages Kore holds for a chat from one sender (a chat or a service) at most: a sender
     /// that keeps sending into a chat that's stuck is told, not queued without end.
-    package static let heldPerSender = 20
-    package static let heldFullLine = "Kore holds \(heldPerSender) of your messages for that chat already: not sent. They go once its work ends."
+    static let heldPerSender = 20
+    static let heldFullLine = "Kore holds \(heldPerSender) of your messages for that chat already: not sent. They go once its work ends."
 
     /// The first character that counts: invisible format characters (U+200B, U+FEFF, U+2060, …)
     /// before a "/" or "!" don't hide it, as a CLI may drop them.
@@ -132,7 +132,7 @@ extension Chat {
 
     /// The "/" commands only the user runs: signing in and accounts, permissions, settings, the
     /// CLI's own exit, and what Kore sets with a command of its own (mode, model, effort, fast).
-    package static let userCommands: Set<String> = [
+    static let userCommands: Set<String> = [
         "login", "logout", "account", "usage", "upgrade", "extra-usage", "privacy-settings", "remote-control", "feedback", "bug",
         "permissions", "allowed-tools", "approvals", "add-dir", "sandbox", "sandbox-add-read-dir",
         "config", "settings", "hooks", "statusline", "terminal-setup", "mcp", "plugin", "plugins", "agents", "output-style",
@@ -144,7 +144,7 @@ extension Chat {
     private static let koreSets = ["plan": "kore mode", "model": "kore model", "effort": "kore effort", "fast": "kore fast"]
 
     /// A "/" command it may send this chat: one its "/" list has, not one of `userCommands`.
-    package func arsenalCommand(_ text: String) -> Result<Void, ArsenalRefusal> {
+    func arsenalCommand(_ text: String) -> Result<Void, ArsenalRefusal> {
         let name = String(text.dropFirst().prefix { !$0.isWhitespace }).lowercased()
         guard !name.isEmpty else { return .failure(.init("A “/” needs a command after it.")) }
         if let kore = Self.koreSets[name] { return .failure(.init("Kore sets that: \(kore), not /\(name).")) }
@@ -161,7 +161,7 @@ extension Chat {
     /// Held cross-session messages let in by another chat's agent at Window or above (the owner,
     /// 2026-11-18: ask here, answer there): never by a chat whose own message is held there, and
     /// never a hold a flag can't lift. The chat's line says who let them in.
-    package func arsenalLetIn(_ card: Approval, senders: [Approval.HeldSender], by caller: Chat?) -> Result<String, ArsenalRefusal> {
+    func arsenalLetIn(_ card: Approval, senders: [Approval.HeldSender], by caller: Chat?) -> Result<String, ArsenalRefusal> {
         guard let caller else { return .failure(.init("Only a chat in Kore lets held messages in.")) }
         if let note = card.allowNote { return .failure(.init(note)) }
         if Self.sentAny(senders, caller: caller) {
@@ -174,12 +174,12 @@ extension Chat {
     }
 
     /// One of `senders` is `caller`: by its address while its CLI runs, or by its name.
-    package static func sentAny(_ senders: [Approval.HeldSender], caller: Chat) -> Bool {
+    static func sentAny(_ senders: [Approval.HeldSender], caller: Chat) -> Bool {
         sentAny(senders, address: caller.peerAddress, name: caller.title)
     }
 
     /// The same, from an address (`uds:/tmp/cc-socks/<pid>.sock`, `/private/tmp` or `/tmp`) and a name.
-    package static func sentAny(_ senders: [Approval.HeldSender], address: String?, name: String) -> Bool {
+    static func sentAny(_ senders: [Approval.HeldSender], address: String?, name: String) -> Bool {
         let socket = address.map { "/cc-socks/" + ($0 as NSString).lastPathComponent }
         return senders.contains { sender in
             if let socket, sender.from.hasSuffix(socket) { return true }
@@ -331,7 +331,7 @@ extension Chat {
     /// with a line saying by which rule, after the checks every match gets. Matched but no longer
     /// allowed (taken back, the agent's tier dropped, a critical or unseen removal): the card
     /// stays, its line saying why. Nil: no rule of an agent's matches.
-    package func agentRuleAnswer(_ ask: Approval) -> (allow: Bool, line: String)? {
+    func agentRuleAnswer(_ ask: Approval) -> (allow: Bool, line: String)? {
         guard providerID == "codex", !answeredThere, ask.isPermission, !ask.autoStop, ask.plan == nil,
             ask.tool?.hasPrefix("commandExecution") == true, let command = ask.command,
             let rule = AgentRules.match(command, in: AgentRules.codex(chat: arsenalKey, home: services.agentRulesHome)), rule.rule == command
@@ -378,7 +378,7 @@ extension Chat {
 
     /// The lowest tier that runs a command Auto asks about for another chat (the owner, 2026-11-21;
     /// Window since 2026-12-04, in its window: the channel's reach decides which chats).
-    package static let autoAskFloor = ArsenalTier.own
+    static let autoAskFloor = ArsenalTier.own
 
     /// An Auto card (Claude's "Claude stopped", Codex's review) run once, or Always allowed, by
     /// another chat's agent (the owner, 2026-11-21): a caller at Window or above, in any mode, in
@@ -443,7 +443,7 @@ package enum ArsenalModels {
 extension String {
     /// One letter added, dropped or changed away from `other` (not equal, and neither empty). A
     /// change that touches a digit or a dot is never forgiven: gpt-5 isn't a typo of gpt-6.
-    package func isNear(_ other: String) -> Bool {
+    func isNear(_ other: String) -> Bool {
         let a = Array(self), b = Array(other)
         guard !a.isEmpty, !b.isEmpty, a != b, abs(a.count - b.count) <= 1 else { return false }
         let versioned = { (c: Character) in c.isNumber || c == "." }

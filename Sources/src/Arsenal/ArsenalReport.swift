@@ -14,7 +14,7 @@ extension Chat {
     @MainActor package static var arsenalReportHold: ((_ key: String, _ report: MessageSender) -> Void)?
 
     /// One report's line (`MessageSender.reportLine`).
-    package static func arsenalReportLine(title: String, short: String, outcome: MessageSender.Outcome, last: String? = nil) -> String {
+    static func arsenalReportLine(title: String, short: String, outcome: MessageSender.Outcome, last: String? = nil) -> String {
         MessageSender.reportLine(title: title, short: short, outcome: outcome, last: last)
     }
 
@@ -86,7 +86,7 @@ extension Chat {
 
     /// How long a chat whose background work ended stays quiet before its report goes: its CLI
     /// usually starts a turn for that end at once, and that turn's end says it instead.
-    package static let arsenalBackgroundGrace = Duration.seconds(3)
+    static let arsenalBackgroundGrace = Duration.seconds(3)
 
     /// After each event: the sender told, once, as the work it gave ends. A turn that ends with
     /// background work running holds the report (the sender kept across the turns that work
@@ -141,9 +141,9 @@ extension Chat {
     // MARK: Turns a chat starts by itself
 
     /// How long after a report a turn the chat starts by itself still reports to the same chat.
-    package static let arsenalRearmWindow: TimeInterval = 2 * 3600
+    static let arsenalRearmWindow: TimeInterval = 2 * 3600
     /// The time, for the window: a test's in place of the clock.
-    @MainActor package static var arsenalNow: () -> Date = { Date() }
+    @MainActor static var arsenalNow: () -> Date = { Date() }
 
     /// A message came, from anyone: what the chat does next is its sender's, and a turn it
     /// starts by itself later owes the last report's chat nothing more.
