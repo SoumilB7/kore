@@ -105,7 +105,7 @@ extension HostDaemon {
         switch await openSession(summary, folder: folder, under: hc, need: AgentCommand.open.tier) {
         case .failure(let refused): return refused.line
         case .success(let (target, opened)):
-            let message = opened ? "Opened \u{201C}\(Self.title(target.title))\u{201D}." : "It was open."
+            let message = (opened ? "Opened \u{201C}\(Self.title(target.title))\u{201D}." : "It was open.") + arsenalPlaced(target, opened: opened, args, by: hc)
             return Self.ok(AgentDone(chat: target.id, message: message, short: AgentRefs.short(target.id)))
         }
     }
@@ -390,6 +390,7 @@ extension HostDaemon {
             }
         }
         broadcast(chats: [made])
+        said += arsenalPlaced(made, opened: true, args, by: hc)
         return Self.ok(AgentDone(chat: made.id, message: said, short: AgentRefs.short(made.id)))
     }
 

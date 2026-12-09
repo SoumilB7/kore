@@ -125,36 +125,53 @@ extension Chat {
     private func remindName(_ mine: Bool) -> String { mine ? "this chat" : "“\(title)”" }
 
     /// The user's own reminder: an agent neither replaces nor clears it.
-    func remindOwnersLine(_ reminder: ChatReminder) -> String {
-        "The user set this chat's reminder (for \(Self.remindShown(reminder.at, now: reminders.clock.now))): only they change it."
+    static func remindOwnersLine(_ reminder: ChatReminder, now: Date) -> String {
+        "The user set this chat's reminder (for \(remindShown(reminder.at, now: now))): only they change it."
     }
 
     /// Sets this chat's reminder for an agent, `by` naming the chat that sets it (its tip says
     /// "set by" it); replaces one an agent set. The note is its first line, `remindNoteMax` at most.
     /// `mine`: the caller's own chat, said as "this chat" (its title may be changing).
     package func arsenalRemind(after: String?, at: String?, note: String?, by: String, mine: Bool = false) -> Result<String, ArsenalRefusal> {
-        let now = reminders.clock.now
-        let note = ChatReminder.line(note)
-        if let note, note.count > Self.remindNoteMax { return .failure(.init("A note is \(Self.remindNoteMax) characters at most.")) }
-        if let mine = reminder, mine.setBy == .user { return .failure(.init(remindOwnersLine(mine))) }
-        let date: Date
-        switch Self.remindTime(after: after, at: at, now: now) {
+        switch Self.arsenalReminder(reminder, after: after, at: at, note: note, by: by, name: remindName(mine), now: reminders.clock.now) {
         case .failure(let why): return .failure(why)
-        case .success(let found): date = found
+        case .success(let (set, line)):
+            remind(at: set.at, note: set.note, by: set.setBy)
+            return .success(line)
         }
-        let old = reminder
-        remind(at: date, note: note, by: .chat(by))
-        var line = "Reminder on \(remindName(mine)) for \(Self.remindShown(date, now: now)) (\(Self.remindIn(date, now: now)))" + (note.map { ": " + $0 } ?? "") + "."
-        if let old { line += " It replaces the one for \(Self.remindShown(old.at, now: now))." }
-        return .success(line + " When it's due, its tab shows a dot for the user; nothing is sent to the chat.")
     }
 
     /// Clears the reminder an agent set on this chat.
     package func arsenalUnremind(mine own: Bool = false) -> Result<String, ArsenalRefusal> {
-        guard let mine = reminder else { return .success(own ? "This chat has no reminder." : "“\(title)” has no reminder.") }
-        if mine.setBy == .user { return .failure(.init(remindOwnersLine(mine))) }
-        clearReminder()
-        return .success("Reminder on \(remindName(own)) for \(Self.remindShown(mine.at, now: reminders.clock.now)) cleared.")
+        let outcome = Self.arsenalUnreminder(reminder, name: remindName(own), now: reminders.clock.now)
+        if case .success = outcome, reminder != nil { clearReminder() }
+        return outcome
+    }
+
+    /// The reminder an agent sets on a chat that has `current` (named `name` in the line), and
+    /// the line; or why not. As `arsenalRemind`, for a chat whose reminder is kept elsewhere (a
+    /// box's chat record).
+    package static func arsenalReminder(
+        _ current: ChatReminder?, after: String?, at: String?, note: String?, by: String, name: String, now: Date, calendar: Calendar = .current
+    ) -> Result<(ChatReminder, String), ArsenalRefusal> {
+        let note = ChatReminder.line(note)
+        if let note, note.count > remindNoteMax { return .failure(.init("A note is \(remindNoteMax) characters at most.")) }
+        if let current, current.setBy == .user { return .failure(.init(remindOwnersLine(current, now: now))) }
+        let date: Date
+        switch remindTime(after: after, at: at, now: now, calendar: calendar) {
+        case .failure(let why): return .failure(why)
+        case .success(let found): date = found
+        }
+        var line = "Reminder on \(name) for \(remindShown(date, now: now, calendar: calendar)) (\(remindIn(date, now: now)))" + (note.map { ": " + $0 } ?? "") + "."
+        if let current { line += " It replaces the one for \(remindShown(current.at, now: now, calendar: calendar))." }
+        return .success((ChatReminder(at: date, note: note, setBy: .chat(by)), line + " When it's due, its tab shows a dot for the user; nothing is sent to the chat."))
+    }
+
+    /// Clearing the reminder an agent set on a chat that has `current`: the line, or why not.
+    package static func arsenalUnreminder(_ current: ChatReminder?, name: String, now: Date) -> Result<String, ArsenalRefusal> {
+        guard let current else { return .success(name == "this chat" ? "This chat has no reminder." : "\(name) has no reminder.") }
+        if current.setBy == .user { return .failure(.init(remindOwnersLine(current, now: now))) }
+        return .success("Reminder on \(name) for \(remindShown(current.at, now: now)) cleared.")
     }
 }
 

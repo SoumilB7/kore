@@ -64,7 +64,7 @@ extension HostDaemon {
     }
 
     /// The window's layout entry as its viewers see it now (its tabs in their order).
-    private func shownLayout(_ windowId: String) -> (folder: String, window: LinkWindow, kept: BoxLayout.Window)? {
+    func shownLayout(_ windowId: String) -> (folder: String, window: LinkWindow, kept: BoxLayout.Window)? {
         guard let folder = folder(windowId: windowId), let window = windows.first(where: { $0.id == windowId }) else { return nil }
         let kept = layoutStore.layout.windows.first { $0.id == windowId }
             ?? BoxLayout.Window(id: windowId, folder: folder, chatIds: window.tabs.compactMap(\.chatId), editedAt: 0)
@@ -80,7 +80,7 @@ extension HostDaemon {
     }
 
     /// One change to a window's layout: made on the box now (`byBox`, `editedAt`), kept, and said.
-    private func edit(_ windowId: String, _ change: (inout BoxLayout.Window, LinkWindow) -> Void) {
+    func edit(_ windowId: String, _ change: (inout BoxLayout.Window, LinkWindow) -> Void) {
         guard let (_, window, kept) = shownLayout(windowId) else { return }
         var next = kept
         // The order as shown, so a change keeps every other tab where it was.
@@ -96,7 +96,7 @@ extension HostDaemon {
         broadcast(windows: true, chats: [])
     }
 
-    private static func short() -> String { String(UUID().uuidString.lowercased().prefix(8)) }
+    static func short() -> String { String(UUID().uuidString.lowercased().prefix(8)) }
 
     /// `tab.move`, `group.*`, `board.*`, `window.reopen` on a box window. Refused before the switch.
     func layoutIntent(_ kind: LayoutIntent, _ args: ControlArgs, id: String) -> LinkMessage.Result {
@@ -116,6 +116,7 @@ extension HostDaemon {
                 kept.order = order
                 Self.keepRuns(&kept, moved: tabId)
             }
+            userTookOver(windowId, tabs: [tabId])
             return .init(id: id, ok: true)
         case .groupSet:
             guard let tabId = args.tabId, let windowId = windowOf(tab: tabId) else { return fail(.goneTab, "That tab is gone.") }
@@ -157,6 +158,7 @@ extension HostDaemon {
                 }
                 kept.groups = groups
             }
+            userTookOver(windowId, tabs: [tabId])
             HostJournal.note("layout group", ["tab": tabId, "group": made ?? args.groupId ?? "none"])
             return .init(id: id, ok: true, tabId: made)
         case .groupEdit, .groupUngroup, .groupClose:
@@ -178,11 +180,14 @@ extension HostDaemon {
                 if kind == .groupEdit {
                     if let name = args.name { kept.groups?[i].name = String(name.prefix(LinkPolicy.maxTitle)) }
                     if let color = args.color { kept.groups?[i].color = color }
+                    // Renamed or recoloured by the user: theirs from then on.
+                    if args.name != nil || args.color != nil { kept.groups?[i].madeBy = nil }
                     if let folded = args.folded { kept.groups?[i].folded = folded }
                 } else {
                     kept.groups?.remove(at: i)
                 }
             }
+            if kind == .groupEdit, args.name != nil || args.color != nil { userTookOver(window.id, group: groupId) }
             if kind != .groupEdit {
                 // A deleted group is the box's tombstone: no import brings it back.
                 layoutStore.change { $0.deletedGroups = Array(Set(($0.deletedGroups ?? []) + [groupId])).sorted() }
@@ -292,6 +297,16 @@ extension HostDaemon {
                 kept.groups?[i].tabIds.append(tab)
             }
         }
+    }
+
+    /// The user put tabs in a group of theirs, or made a group theirs: its chats are the user's
+    /// now, no agent's to tidy (`Workspace.userTookOver`).
+    func userTookOver(_ windowId: String, tabs: [String]? = nil, group: String? = nil) {
+        let groups = layoutStore.layout.windows.first { $0.id == windowId }?.groups ?? []
+        let owned = Set(groups.filter { $0.madeBy == nil && (group == nil || $0.id == group) }.flatMap(\.tabIds).filter { tabs?.contains($0) ?? true })
+        let taken = chats.filter { owned.contains(LayoutWindow.chatTab($0.id)) && $0.record.opener != nil }
+        for hc in taken { hc.setOpener(nil) }
+        if !taken.isEmpty { broadcast(chats: taken) }
     }
 
     /// A group's tabs sit side by side (as a Mac's): a tab moved out of its group's run leaves the

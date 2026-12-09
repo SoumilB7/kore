@@ -1183,8 +1183,12 @@ forgotten?}` (`legacy`, `frozen` or `active`; `by` the Mac whose export switched
 `active`:
 
 - Each `LinkWindow` is the box's layout: `tabs` in its order with board tabs (`kind: board`,
-  `board.sections`) and each tab's `groupId`, and `groups [{id, name, color, folded}]`. A chat on
-  a board has no tab of its own.
+  `board.sections`) and each tab's `groupId`, and `groups [{id, name, color, folded, madeBy?}]`.
+  A chat on a board has no tab of its own. `madeBy` (S6c): the box chat whose Arsenal made the
+  group, by its id; absent, the user's. A viewer's rename or recolour (`group.edit` with `name` or
+  `color`) makes a group the user's, and the box chats in it, and a tab a viewer puts in a user's
+  group (`tab.move`, `group.set`), the user's too (their opener cleared, as a Mac's
+  `userTookOver`).
 - Viewers change it with the commands a Mac's own window takes, on the box: `tab.move {tabId,
   index}`, `group.set {tabId, groupId: id | "new" | null}` (a new group's id comes back in
   `tabId`), `group.edit {groupId, name?, color?, folded?}` (colours `blue teal green sand orange
@@ -1201,6 +1205,28 @@ forgotten?}` (`legacy`, `frozen` or `active`; `by` the Mac whose export switched
   device" for those layout commands (D17); its chats work as before.
 
 Before the switch, these commands are refused (`invalid`): each Mac lays out box windows.
+
+From the switch on, a box chat's Arsenal is the box's for its own windows and reminders (S6c), by
+the Mac's rules and in its words:
+
+- What `kore_new_chat`, `kore_open_chat` and `kore_fork` open goes in the box window of its folder:
+  where `to` says (`start`, `end`, `before:` or `after:` a tab or group), else just after its
+  opener's tab (past the opener's group), past the tabs and groups that opener made there already;
+  then into the group `group` names, joined or made (`madeBy` the opener). A user's group may take
+  a tab; nothing of the user's moves. A chat whose folder had no window open makes it on the box
+  (D3); a viewer shows it when the user opens it, and nothing is sent to open it.
+- `kore_arrange` arranges the caller's own box window (a user's group changes only with `asked`),
+  and answers with the strip in one line; `show` brings the tab forward on the Mac the window is
+  shown on, if any. `kore_show_tab` stays the Mac's. `kore_list_chats` gives a box window's
+  `groups` with their maker (`by`: a chat's short id, or `user`).
+- `kore_remind`, `kore_remind_clear` and `kore_reminders` for box chats are answered on the box,
+  in the chat's slot: the caller's own at any tier (Off too), another's at Own and up within its
+  reach; the user's reminder no agent changes.
+
+An older Mac's (one without `layout-authority`) explicit acts are translated: a `chat.new` whose
+`place` names a group of its own opens the chat at the end of the box's window. Its tier and
+opener writes stay as S1 decides (a raise without the box's revision, an opener on an older
+take-over generation, aren't taken), and its layout commands are refused (above).
 
 A window closed by a box chat's Arsenal is kept first as one batch of exactly the chats checked
 (`close-batch.json`). A close a restart cut short finishes at the next start; a batch that can't

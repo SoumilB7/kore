@@ -80,7 +80,9 @@ extension HostDaemon {
         let tier = tier(hc)
         // Off here: the Mac decides while it's connected (its tier may be newer); else refused here,
         // but for a reminder on the chat itself, the Mac's to set (it isn't connected).
-        guard tier != .off else { return !mac && !(AgentCommand.atOff.contains { $0.name == AgentTools.tool(name, box: true)?.command } && ArsenalRules.namesOwn(args)) }
+        // Once the box keeps reminders (S6c), a chat's own is the box's at Off too.
+        let ownReminder = AgentCommand.atOff.contains { $0.name == AgentTools.tool(name, box: true)?.command } && ArsenalRules.namesOwn(args)
+        guard tier != .off else { return remindersArmed ? ownReminder || !mac : !mac && !ownReminder }
         guard let tool = AgentTools.tool(name, box: true) else { return true }
         // Above the tier: refused here, in the same words.
         if ArsenalRules.refusal(tool: name, tier: tier, box: true) != nil { return true }
@@ -126,7 +128,12 @@ extension HostDaemon {
         // A tab to the front is a screen's: the Mac's; with none linked, "isn't connected", as
         // the Mac's own answer would be missing (the parity table).
         case AgentCommand.showTab.name: return false
-        // Asks and their replies, files, tabs and their groups: the Mac's.
+        // Once the box lays out its windows and keeps reminders (S6c): its windows' tabs, and
+        // its chats' reminders.
+        case AgentCommand.arrange.name: return layoutActive
+        case AgentCommand.remind.name, AgentCommand.unremind.name: return remindersArmed && resolvesHere(hc, chat ?? ".")
+        case AgentCommand.reminders.name: return remindersArmed
+        // Asks and their replies, and tabs before the switch: the Mac's.
         default: return false
         }
     }
@@ -188,7 +195,8 @@ extension HostDaemon {
 
     private func arsenalLine(_ hc: HostChat, _ name: String, _ given: AgentTools.Object) async -> Data {
         let tier = tier(hc)
-        if let (code, text) = ArsenalRules.refusal(tool: name, tier: tier, box: true, folder: given["folder"] != nil) { return Self.failed(code, text) }
+        let own = remindersArmed && ArsenalRules.namesOwn(given)
+        if let (code, text) = ArsenalRules.refusal(tool: name, tier: tier, box: true, folder: given["folder"] != nil, own: own) { return Self.failed(code, text) }
         guard let tool = AgentTools.tool(name, box: true) else { return Self.failed(.unknownCommand, ArsenalRules.message(.unknownCommand)) }
         guard boxArsenal.commands[hc.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take() else {
             return Self.failed(.rateLimited, ArsenalRules.message(.rateLimited))
@@ -279,6 +287,12 @@ extension HostDaemon {
             return close(hc, args)
         case AgentCommand.archive.name:
             return await archive(hc, args)
+        case AgentCommand.arrange.name:
+            return arrangeTabs(hc, args)
+        case AgentCommand.remind.name, AgentCommand.unremind.name:
+            return remind(hc, name, args)
+        case AgentCommand.reminders.name:
+            return reminderList(hc)
         default:
             return Self.failed(.unknownCommand, ArsenalRules.message(.unknownCommand))
         }
@@ -336,7 +350,7 @@ extension HostDaemon {
 
     /// The box's open windows as `chats.list` gives a Mac's (F21): every one, as they're all on the
     /// caller's device, with its folder; the caller's own whole, another only the chats it may
-    /// read. No groups or boards here yet; its selection is the tab a Mac shows in it (D1).
+    /// read; its groups once the box lays it out (S6c); its selection is the tab a Mac shows in it (D1).
     func agentWindows(_ hc: HostChat) -> [AgentWindow] {
         let shown = Set(readable(hc).map(\.id))
         return windows.map { window in
@@ -346,7 +360,7 @@ extension HostDaemon {
             let shownTab = window.shownOn == nil ? nil : window.tabs.first { $0.id == window.activeTabId }?.chatId.map(AgentRefs.short)
             return AgentWindow(
                 name: Self.boxName + " · " + window.path, folder: Self.boxName + ":" + window.path, selected: shownTab.flatMap { tabs.contains($0) ? $0 : nil },
-                tabs: tabs, groups: nil, other: nil, here: here ? true : nil, device: deviceId)
+                tabs: tabs, groups: agentGroups(window) { here || shown.contains($0) }, other: nil, here: here ? true : nil, device: deviceId)
         }
     }
 
@@ -768,6 +782,7 @@ extension HostDaemon {
                 message += " Too many CLIs are running on this box."
             }
         }
+        message += arsenalPlaced(made, opened: true, args, by: hc)
         return Self.ok(AgentDone(chat: made.id, message: message, short: AgentRefs.short(made.id)))
     }
 

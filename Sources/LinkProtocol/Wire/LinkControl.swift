@@ -521,11 +521,14 @@ package struct LinkGroup: Codable, Sendable, Equatable {
     package var name: String
     package var color: String
     package var folded: Bool
-    package init(id: String, name: String, color: String, folded: Bool) {
+    /// A box window's group a box chat made, by its id (S6c); none: the user's.
+    package var madeBy: String?
+    package init(id: String, name: String, color: String, folded: Bool, madeBy: String? = nil) {
         self.id = id
         self.name = name
         self.color = color
         self.folded = folded
+        self.madeBy = madeBy
     }
 }
 

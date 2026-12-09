@@ -119,26 +119,29 @@ package struct LayoutGroup: Codable, Sendable, Equatable {
     package var color: String
     package var folded: Bool
     package var tabIds: [String]
+    /// S6c (F20): the box chat that made it, by its id; none: the user's.
+    package var madeBy: String?
 
-    package init(id: String, name: String, color: String, folded: Bool = false, tabIds: [String]) {
+    package init(id: String, name: String, color: String, folded: Bool = false, tabIds: [String], madeBy: String? = nil) {
         self.id = id
         self.name = name
         self.color = color
         self.folded = folded
         self.tabIds = tabIds
+        self.madeBy = madeBy
     }
 
     var plain: Bool {
         LinkPolicy.plainID(id) && name.utf8.count <= 256 && !name.contains(where: \.isNewline) && LinkPolicy.plainID(color) && color.count <= 32
-            && tabIds.count <= LayoutExport.tabsMax && tabIds.allSatisfy { LinkPolicy.plainID($0) }
+            && tabIds.count <= LayoutExport.tabsMax && tabIds.allSatisfy { LinkPolicy.plainID($0) } && (madeBy.map(LinkPolicy.plainID) ?? true)
     }
 
     /// As a window's `groups` carries it.
-    package var link: LinkGroup { LinkGroup(id: id, name: name, color: color, folded: folded) }
+    package var link: LinkGroup { LinkGroup(id: id, name: name, color: color, folded: folded, madeBy: madeBy) }
 
     /// A group's colours, as a Mac's tab groups have them (`TabGroupColor`): a new one takes the
     /// first its window doesn't use.
-    package static let colors = ["blue", "teal", "green", "sand", "orange", "rose", "violet", "grey"]
+    package static let colors = ArsenalStrip.colors
 }
 
 /// Who lays out a box's windows now, as its snapshot and each delta with windows say it (cap
