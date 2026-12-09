@@ -1098,11 +1098,14 @@ its state folder (0600, written whole). A kore-host from before never reads or r
 fields a newer one wrote are kept when this one rewrites a file.
 
 - `authority.json`: `mode` (`legacy`, `frozen` or `active`), `generation`, `writer` (the
-  kore-host version that last wrote it) and the last dry run (`dryRun {export, at, writer, taken,
-  kept, refused}`). It stays `legacy` until the layout switch: the Mac lays out, as before.
-- `windows.json`: `version` (1) and each window's `id`, `folder`, `chatIds` in order, `boards`, and
-  `editedAt` (ms since 1970, moved on when the window changes). It's dormant: made from the box's
-  own state, every entry a default (`byBox` absent), which never beats a Mac's layout.
+  kore-host version that last wrote it), the last dry run (`dryRun {export, at, writer, taken,
+  kept, refused}`), and after a switch `by`, `export` and `refill`. It stays `legacy` until the
+  layout switch: each Mac lays out, as before.
+- `windows.json`: `version` (1), each window's `id`, `folder`, `chatIds` in order, `boards`,
+  `groups`, `order` and `editedAt` (ms since 1970, moved on when the window changes), and the
+  box's `forgotten` recents and `deletedGroups` (tombstones). Before the switch it's dormant: made
+  from the box's own state, every entry a default (`byBox` absent), which never beats a Mac's
+  layout. After it, a change is the box's own (`byBox`).
 - A file that doesn't read is kept aside as `<name>.bad-<ms>`, with one journal line. The window
   list comes back from `windows.json.prev` (its last good copy, written with it), else is made
   again from the box's chats; a lost `windows.json` comes back the same way. The authority loads
@@ -1111,18 +1114,93 @@ fields a newer one wrote are kept when this one rewrites a file.
   Devices.
 - Each chat's `meta.json` carries `writer`, which an older kore-host drops when it rewrites the
   file. A record without it while `authority.json` was already there means an older box wrote
-  since: the dry run is forgotten and the window list made again.
+  since: the dry run is forgotten and, before the switch, the window list made again; after it the
+  layout stays and `refill` is set (D16).
 
-`layout.import {layout}` (full control; a box that takes it says `layout` in its welcome's `caps`) takes a
-Mac's `LayoutExport`: `export` (its id), `dryRun`, `windows [{folder, chatIds, boards?,
-editedAt}]`, `reminders [{chatId, reminder}]` and `held [{chatId, id, text, at, sender?, files?}]`
-(the messages the Mac holds for box chats). At most 64 windows a call and 500 tabs, boards or
-sections each, and 1,000 held messages. Only `dryRun: true` is taken; anything else is refused
-(`invalid`) until the switch. The answer's `receipt` has an item per window, board, reminder and
-held message: `take`, `keepBox` (a window made on the box and changed after the Mac's `editedAt`;
-a held message the chat holds or held already, by its id), or `refuse`, with `why`. A folder the
-box doesn't serve, a reminder or held message for a chat it doesn't have, a held message with
-files, and every board (until the switch) are refused. A dry run writes only that it ran.
+`layout.import {layout}` (full control; a box that takes it says `layout` in its welcome's `caps`)
+takes a Mac's `LayoutExport`:
+
+- `export` (its id), `dryRun`, `box` (the box's device id it was made for; another box refuses it);
+- `windows [{folder, chatIds, boards?, groups?, order?, open?, editedAt}]`: each box window as
+  the Mac lays it out. `chatIds` are its chats with a tab, in order (a chat on a board has none);
+  `boards [{tabId, title, board {sections [{id, name, chatIds}]}}]`; `groups [{id, name, color,
+  folded, tabIds}]`; `order` every tab's id in order (a chat's tab is `t_<chatId>`, a board's its
+  `tabId`); `open: false` for a window closed on the box;
+- `reminders [{chatId, reminder}]` (the Mac's `boxReminders`), `held [{chatId, id, text, at,
+  sender?, files?}]` (the messages the Mac holds for box chats), `forgotten` (box folders hidden
+  from the Mac's recents for the box);
+- `keep` (`box` or `mac`) and `fill`, below.
+
+At most 64 windows a call and 500 tabs, boards, groups or sections each, and 1,000 held messages.
+The answer's `receipt {export, dryRun, items, generation?}` has an item per window, board,
+reminder and held message: `take`, `keepBox` or `refuse`, with `why`. For the Mac, `take` and
+`keepBox` both mean the box has it now (it disarms that reminder, drops that held message); on
+`refuse` it keeps its own. A folder the box doesn't serve, a reminder or held message for a chat it
+doesn't have, and a held message with files are refused. A dry run (`dryRun: true`) writes only
+that it ran.
+
+### The layout switch (S6)
+
+A box that says `layout-authority` in its welcome's `caps` takes `layout.import` with `dryRun:
+false` from an owner's Mac (full control; a phone's is refused, `denied.control`). It's one box
+transaction:
+
+1. The export is kept first (`cutover.json`); one that can't be kept is refused (`busy`) and
+   nothing is taken. A switch a restart cut short finishes at the next start from it.
+2. Windows by §6's precedence (M7): box tombstones first (groups deleted on the box never come
+   back), then a window changed on the box after the Mac's `editedAt` (`keepBox`), then the Mac's
+   (`take`; chats the box doesn't have dropped, said in `why`), then defaults. `open` closes or
+   opens the box window.
+3. Reminders (M4): each takes its chat's slot (`take`) unless the box holds one already
+   (`keepBox`). They fire on the box only once committed; one the Mac fired (`firedAt`) shows its
+   dot and never fires again. The Mac keeps its own armed until the receipt.
+4. Held messages (M5): drained into each chat's queue once by id, in place by `at`.
+5. The authority goes `active` under a new generation, the receipt is kept under the export id, and
+   every viewer gets the windows, the chats and `layout` (below). The same export id again gets
+   the kept receipt, taking nothing twice.
+
+Refusals before anything is taken:
+
+- `busy` while a Mac is linked whose `hello` caps lack `layout-authority` (D17): "Kore on <Mac> is
+  older: update it first…".
+- `layout.choose` when the box lays out its windows already (another Mac switched it, D15): the
+  Mac asks the owner which to keep and sends the export again with `keep: box` (the box's windows
+  stay; only reminders and held messages are taken) or `keep: mac` (the export's windows, box
+  tombstones still first).
+- After an older kore-host ran since the switch, the box's layout stays and `layout.refill` says so
+  (D16): a Mac sends its legacy layout with `fill: true`, which takes only windows the box has no
+  layout for.
+
+`layout.rollback {}` (full control, a Mac): back to each Mac's layout (M6, D16). The answer's
+`layout` is the box's layout as an export (windows, reminders, forgotten) for the Mac's own keys;
+the box disarms its reminders first, the authority goes `legacy` under a new generation, and the
+held messages and asks stay on the box with their chats (`message` says so).
+
+### Who lays out a box's windows
+
+Every snapshot, and a delta whenever it changes, carries `layout {mode, generation, by?, refill?,
+forgotten?}` (`legacy`, `frozen` or `active`; `by` the Mac whose export switched it). While
+`active`:
+
+- Each `LinkWindow` is the box's layout: `tabs` in its order with board tabs (`kind: board`,
+  `board.sections`) and each tab's `groupId`, and `groups [{id, name, color, folded}]`. A chat on
+  a board has no tab of its own.
+- Viewers change it with the commands a Mac's own window takes, on the box: `tab.move {tabId,
+  index}`, `group.set {tabId, groupId: id | "new" | null}` (a new group's id comes back in
+  `tabId`), `group.edit {groupId, name?, color?, folded?}` (colours `blue teal green sand orange
+  rose violet grey`), `group.ungroup {groupId}`, `group.close {groupId, force?}`, `board.new
+  {windowId}` (its tab id in `tabId`), `board.attach {boardTabId, chatId, sectionId?: id | "new"}`,
+  `board.detach {boardTabId, chatId}` (back to a tab after the board), `board.section {boardTabId,
+  sectionId, name | remove}`, `window.reopen`, and `chat.new`'s `place {groupId | boardTabId,
+  sectionId}`. Each is made on the box (`editedAt` now) and every viewer gets the windows. A
+  group's tabs stay side by side: a tab moved inside another group's run joins it, one moved out of
+  its own group's run leaves it, and `group.set` with no group puts the tab after its old group.
+- `chat.reminder {chatId, reminder?}` sets a box chat's reminder, or clears it (and its dot).
+- A current Mac or phone says `layout-authority` in its `hello` caps. A device whose caps lack it
+  gets `invalid` with "update Kore on this
+  device" for those layout commands (D17); its chats work as before.
+
+Before the switch, these commands are refused (`invalid`): each Mac lays out box windows.
 
 A window closed by a box chat's Arsenal is kept first as one batch of exactly the chats checked
 (`close-batch.json`). A close a restart cut short finishes at the next start; a batch that can't

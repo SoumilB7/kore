@@ -9,7 +9,7 @@ import Testing
 /// Link 1.9: a box chat's own operations (rename, fork, compact, auto-compact, retry, continue,
 /// the reset, drafts, Arsenal, history), through `chat.call` and through the control kinds, with
 /// the policy's refusals.
-@Suite("kore-host, a chat's operations", .serialized)
+@Suite("kore-host, a chat's operations", .serialized, .ownClock)
 @MainActor
 struct ChatOpsTests {
     func rig(_ backend: StreamStandIn) throws -> (HostRig, HostChat) {

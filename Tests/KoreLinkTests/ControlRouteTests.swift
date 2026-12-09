@@ -15,7 +15,8 @@ struct ControlRouteTests {
         case .move(let op): "\(op)"
         case .sync(let op): "\(op)"
         case .folders(let op): "\(op)"
-        case .arsenalStopAll, .arsenalSwitch, .macStayAwake, .authGh, .chatCopyVia, .layoutImport: "\(route)"
+        case .layout(let op): "\(op)"
+        case .arsenalStopAll, .arsenalSwitch, .macStayAwake, .authGh, .chatCopyVia: "\(route)"
         }
     }
 
@@ -30,8 +31,8 @@ struct ControlRouteTests {
             ChatControl.allCases.map { "\($0)" } + WindowControl.allCases.map { "\($0)" } + HistoryControl.allCases.map { "\($0)" }
             + AccountControl.allCases.map { "\($0)" } + LoginControl.allCases.map { "\($0)" } + FileControl.allCases.map { "\($0)" }
             + PipeControl.allCases.map { "\($0)" } + MoveControl.allCases.map { "\($0)" } + SyncControl.allCases.map { "\($0)" }
-            + FolderControl.allCases.map { "\($0)" }
-        let singles = ["arsenalStopAll", "arsenalSwitch", "macStayAwake", "authGh", "chatCopyVia", "layoutImport"]
+            + FolderControl.allCases.map { "\($0)" } + LayoutControl.allCases.map { "\($0)" }
+        let singles = ["arsenalStopAll", "arsenalSwitch", "macStayAwake", "authGh", "chatCopyVia"]
         #expect((groups + singles).sorted() == ControlKind.allCases.map { "\($0)" }.sorted())
     }
 

@@ -15,6 +15,11 @@ package struct BoxAuthority: Codable, Equatable, Sendable {
     package var writer: String
     /// The last import dry run, while nothing an older kore-host wrote since makes it stale (L4).
     package var dryRun: DryRun?
+    /// S6: the Mac whose export made it active (its name), and that export's id.
+    package var by: String?
+    package var export: String?
+    /// D16: an older kore-host ran since the switch: the box's layout stays, a Mac may fill gaps.
+    package var refill: Bool?
 
     package struct DryRun: Codable, Equatable, Sendable {
         package var export: String
@@ -37,27 +42,46 @@ package struct BoxLayout: Codable, Equatable, Sendable {
 
     package var version: Int
     package var windows: [Window]
+    /// S6: box folders hidden from viewers' recents for the box.
+    package var forgotten: [String]?
+    /// S6: groups deleted on the box since the switch (its tombstones): an import never brings
+    /// them back (§6).
+    package var deletedGroups: [String]?
 
     package struct Window: Codable, Equatable, Sendable {
         package var id: String
         package var folder: String
+        /// Its chats with a tab, in order (a chat on a board has none).
         package var chatIds: [String]
         package var boards: [LayoutBoard]?
         package var editedAt: Int64
         /// Made on the box (S6 on), not a default.
         package var byBox: Bool?
+        /// S6: its tab groups, and every tab in order (chats' `LayoutWindow.chatTab`, boards').
+        package var groups: [LayoutGroup]?
+        package var order: [String]?
 
-        package init(id: String, folder: String, chatIds: [String], boards: [LayoutBoard]? = nil, editedAt: Int64, byBox: Bool? = nil) {
+        package init(
+            id: String, folder: String, chatIds: [String], boards: [LayoutBoard]? = nil, editedAt: Int64, byBox: Bool? = nil, groups: [LayoutGroup]? = nil,
+            order: [String]? = nil
+        ) {
             self.id = id
             self.folder = folder
             self.chatIds = chatIds
             self.boards = boards
             self.editedAt = editedAt
             self.byBox = byBox
+            self.groups = groups
+            self.order = order
         }
 
         /// The same window, whenever it changed.
-        func same(_ other: Window) -> Bool { id == other.id && folder == other.folder && chatIds == other.chatIds && boards == other.boards }
+        func same(_ other: Window) -> Bool {
+            id == other.id && folder == other.folder && chatIds == other.chatIds && boards == other.boards && groups == other.groups && order == other.order
+        }
+
+        /// Something only a layout holds: lost if the window were made again from the chats.
+        var arranged: Bool { !(boards ?? []).isEmpty || !(groups ?? []).isEmpty || order != nil }
     }
 
     package init(windows: [Window]) {
@@ -151,7 +175,8 @@ package final class HostLayoutStore {
         if stale(had) {
             HostJournal.note("layout stale", ["why": "an older kore-host wrote since", "dryRun": authority.dryRun == nil ? "none" : "forgotten"])
             authority.dryRun = nil
-            rebuild = true
+            // D16: laid out by the box, its layout stays; a Mac's legacy one fills the gaps.
+            if authority.mode == .active { authority.refill = true } else { rebuild = true }
         }
         if !bad.isEmpty || restored {
             note = restored && !rebuild ? Self.restoredNote : Self.rebuiltNote
@@ -170,17 +195,61 @@ package final class HostLayoutStore {
     }
 
     /// The box's windows changed: the file follows, each changed window's `editedAt` moved on.
-    func noteWindows(_ windows: [BoxLayout.Window]) {
+    /// A window's groups, boards and order stay, less the chats closed since (`alive`: every open
+    /// chat); a closed window keeps them for when it opens again. Once the box lays out its
+    /// windows, a change is the box's own (`byBox`).
+    func noteWindows(_ windows: [BoxLayout.Window], alive: Set<String>) {
         guard layout.version <= BoxLayout.current else { return }
         let before = Dictionary(layout.windows.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let at = now()
-        let next = windows.map { window -> BoxLayout.Window in
-            guard let old = before[window.id] else { return window.with(editedAt: at) }
-            return old.same(window) ? old : window.with(editedAt: at)
+        let byBox = authority.mode == .active ? true : nil
+        var next = windows.map { window -> BoxLayout.Window in
+            guard var old = before[window.id] else {
+                var made = window.with(editedAt: at)
+                made.byBox = byBox
+                return made
+            }
+            let was = old
+            old.folder = window.folder
+            if old.arranged {
+                // Its tab order is the layout's own: only chats opened or closed change it.
+                let now = Set(window.chatIds)
+                let had = Set(old.chatIds)
+                old.chatIds = old.chatIds.filter(now.contains) + window.chatIds.filter { !had.contains($0) }
+            } else {
+                old.chatIds = window.chatIds
+            }
+            old.prune(alive: alive)
+            guard !old.same(was) else { return was }
+            old.editedAt = at
+            old.byBox = byBox ?? old.byBox
+            return old
+        }
+        let shown = Set(next.map(\.id))
+        for old in layout.windows where !shown.contains(old.id) && old.arranged {
+            var kept = old
+            kept.prune(alive: alive)
+            next.append(kept)
         }
         guard next != layout.windows else { return }
         layout.windows = next
         saveLayout()
+    }
+
+    /// A change to the layout itself (S6: an intent, the switch): `editedAt` is the caller's.
+    func change(_ edit: (inout BoxLayout) -> Void) {
+        guard layout.version <= BoxLayout.current else { return }
+        edit(&layout)
+        saveLayout()
+    }
+
+    /// S6: the authority as the switch, a rollback or a start leaves it; kept, and said to every
+    /// viewer by the caller.
+    func setAuthority(_ edit: (inout BoxAuthority) -> Void) {
+        edit(&authority)
+        authority.writer = writer
+        saveAuthority()
+        modeChanged?()
     }
 
     /// A Mac's export as the switch would take it (§6's precedence, M7): box tombstones (none
@@ -196,14 +265,17 @@ package final class HostLayoutStore {
                 items.append(.init(kind: "window", ref: window.folder, outcome: .refuse, why: "Not a folder this box serves."))
                 continue
             }
-            if let own = mine[window.folder], own.byBox == true, own.editedAt > window.editedAt {
+            let own = mine[window.folder]
+            if export.fill == true, let own, own.byBox == true || own.arranged {
+                items.append(.init(kind: "window", ref: window.folder, outcome: .keepBox, why: "The box's own."))
+            } else if export.keep == .box, own != nil {
+                items.append(.init(kind: "window", ref: window.folder, outcome: .keepBox, why: "The box's own."))
+            } else if let own, own.byBox == true, own.editedAt > window.editedAt {
                 items.append(.init(kind: "window", ref: window.folder, outcome: .keepBox, why: "Changed on the box since."))
             } else {
                 let missing = window.chatIds.filter { !has($0) }.count
                 items.append(.init(kind: "window", ref: window.folder, outcome: .take, why: missing > 0 ? "\(missing) of its chats aren't on the box." : nil))
-            }
-            for board in window.boards ?? [] {
-                items.append(.init(kind: "board", ref: board.tabId, outcome: .refuse, why: LayoutBoard.notYet))
+                for board in window.boards ?? [] { items.append(.init(kind: "board", ref: board.tabId, outcome: .take)) }
             }
         }
         for reminder in export.reminders ?? [] {
@@ -339,6 +411,34 @@ extension BoxLayout.Window {
         copy.editedAt = editedAt
         return copy
     }
+
+    /// Its tabs' ids: its chats' and its boards'.
+    var tabIds: Set<String> { Set(chatIds.map(LayoutWindow.chatTab) + (boards ?? []).map(\.tabId)) }
+
+    /// Chats closed since gone from its boards; tabs gone from its groups and order; a group with
+    /// no tab left gone.
+    mutating func prune(alive: Set<String>) {
+        boards = boards.map { boards in
+            boards.map { board in
+                var board = board
+                board.board.sections = board.board.sections.map { section in
+                    var section = section
+                    section.chatIds = section.chatIds.filter(alive.contains)
+                    return section
+                }
+                return board
+            }
+        }
+        let tabs = tabIds
+        groups = groups.map { groups in
+            groups.map { group in
+                var group = group
+                group.tabIds = group.tabIds.filter(tabs.contains)
+                return group
+            }.filter { !$0.tabIds.isEmpty }
+        }
+        order = order.map { $0.filter(tabs.contains) }
+    }
 }
 
 extension HostDaemon {
@@ -366,15 +466,6 @@ extension HostDaemon {
         pruneClosed()
         HostJournal.note("window close finished", ["folder": batch.folder, "chats": "\(open.count)", "saved": saved ? "yes" : "no"])
         if saved { layoutStore.end() }
-    }
-
-    /// `layout.import` (S4): a dry run's receipt; anything else refused until the layout switch.
-    func layoutImport(_ export: LayoutExport, id: String) -> LayoutResult {
-        guard export.dryRun else { return LayoutResult(id: id, ok: false, code: .invalid, message: LayoutResult.dryRunOnly) }
-        let receipt = layoutStore.dryRun(
-            export, serves: { folder in config.folders.contains { Self.standard($0) == Self.standard(folder) } && !HostConfig.missing(folder) },
-            has: { chat($0) != nil }, holds: { chatId, id in heldRecord(chatId)?.holds(id) ?? false })
-        return LayoutResult(id: id, ok: true, receipt: receipt)
     }
 
     /// A box chat's held messages and those it took before (`ArsenalRecord`): its live chat's, else

@@ -265,7 +265,8 @@ struct BoxPhoneParityTests {
     // MARK: 6. The box's own words
 
     @Test func whatABoxDoesntDoIsSaidForPeople() {
-        #expect(LinkPolicy.checkBox(.groupSet, ControlArgs(), nil, control: .full) == .deny(.invalid, "A box doesn't do that."))
-        #expect(LinkPolicy.checkBox(.boardNew, ControlArgs(), nil, control: .full) == .deny(.invalid, LinkPolicy.notTaken))
+        #expect(LinkPolicy.checkBox(.macStayAwake, ControlArgs(), nil, control: .full) == .deny(.invalid, "A box doesn't do that."))
+        #expect(LinkPolicy.checkBox(.accountPrivacy, ControlArgs(), nil, control: .full) == .deny(.invalid, LinkPolicy.notTaken))
+        #expect(LinkPolicy.checkBox(.groupSet, ControlArgs(), nil, control: .full) == .deny(.invalid, "Name the tab."))
     }
 }

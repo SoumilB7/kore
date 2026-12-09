@@ -51,7 +51,7 @@ final class BusyStandIn: ChatBackend {
 /// A box's own Arsenal (the owner, 2026-11-20: "why doesn't kore host have its own arsenal"): a box
 /// chat's calls about the box's chats are answered on the box, with the Mac connected or not, by
 /// the tier the Mac last said, kept through a restart. What needs the Mac says it isn't connected.
-@Suite("kore-host, its own Arsenal", .serialized)
+@Suite("kore-host, its own Arsenal", .serialized, .ownClock)
 @MainActor
 struct HostArsenalTests {
     final class Made {

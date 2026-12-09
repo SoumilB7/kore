@@ -9,7 +9,7 @@ import Testing
 /// 0.3.14, S1's rest (Edge Cases' rev 3 review M1–M3, the opener row): the tier's version is kept
 /// where an older box can't strip it; once a client names a version, none comes back without one;
 /// a lower counts only once it's saved; the box keeps openers, and an older Mac's aren't taken.
-@Suite("kore-host, a tier's authority survives downgrades and failed saves", .serialized)
+@Suite("kore-host, a tier's authority survives downgrades and failed saves", .serialized, .ownClock)
 @MainActor
 struct TierAuthorityTests {
     let kit = HostArsenalTests()

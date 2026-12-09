@@ -141,16 +141,12 @@ struct ReplicaS4bTests {
         let result = rig.host.layoutImport(export, id: "7")
         let items = try #require(result.receipt?.items)
         #expect(result.ok && result.receipt?.dryRun == true)
-        try #require(items.map(\.outcome) == [.take, .refuse, .refuse, .take, .refuse])
-        #expect(items[0].why == "1 of its chats aren't on the box." && items[1].why == LayoutBoard.notYet && items[2].ref == "/nowhere")
+        try #require(items.map(\.outcome) == [.take, .take, .refuse, .take, .refuse])
+        #expect(items[0].why == "1 of its chats aren't on the box." && items[1].ref == "b1" && items[2].ref == "/nowhere")
         let ran = try #require(rig.host.layoutStore.authority.dryRun)
-        #expect(ran.export == "e2" && ran.taken == 2 && ran.refused == 3 && ran.writer == HostDaemon.version)
+        #expect(ran.export == "e2" && ran.taken == 3 && ran.refused == 2 && ran.writer == HostDaemon.version)
         // Nothing taken: the box's chats and layout as they were, still legacy.
         #expect(rig.host.chats.map(\.id) == [hc.id] && rig.host.layoutStore.layout == layoutBefore && rig.host.layoutStore.authority.mode == .legacy)
-        // The real one waits for the switch.
-        var real = export
-        real.dryRun = false
-        #expect(rig.host.layoutImport(real, id: "8").message == LayoutResult.dryRunOnly)
         // Past the bounds, or not full control: refused before the box reads it.
         let many = LayoutExport(export: "e3", windows: (0...LayoutExport.windowsMax).map { LayoutWindow(folder: "/w\($0)", chatIds: [], editedAt: 1) })
         #expect(LinkPolicy.checkBox(.layoutImport, ControlArgs(layout: many), nil, control: .full) != .allow)

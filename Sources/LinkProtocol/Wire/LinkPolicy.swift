@@ -227,7 +227,8 @@ package enum LinkPolicy {
             .chatCancelContinue, .chatNew, .tabMove, .tabReopen, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach,
             .boardDetach, .boardSection, .windowOpen, .windowReopen, .windowClose, .windowShown, .historyOpen, .historyArchive, .macStayAwake,
             .accountList, .chatSetPlanAllow, .arsenalStopAll, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch,
-            .syncUnwatch, .syncTree, .layoutImport, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount,
+            .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .chatReminder, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch,
+            .fsWatch, .fsCopy, .fsCount,
             .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork,
             .accountImport, .accountExport, .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend: break
         }
@@ -622,8 +623,38 @@ package enum LinkPolicy {
                 return .allow
             }
             return .allow
-        case .tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .windowReopen,
-            .macStayAwake, .accountRemove, .accountPrivacy, .chatCopyVia:
+        case .layoutRollback:
+            // S6: back to each Mac's layout, the owner's Mac only (the box checks it's a Mac).
+            return full()
+        case .chatReminder:
+            // S6: a box chat's reminder, as a Mac's tab menu sets it; the box takes it once it lays
+            // out its windows.
+            return args.reminder.map(\.plain) ?? true ? .allow : .deny(.invalid, "A reminder: a time, and one line at most.")
+        // S6: a box window's tabs, groups and boards, as a Mac window's (D4 C): the box takes them
+        // once it lays out its windows, and says so before.
+        case .tabMove:
+            return plainID(args.tabId) && (args.index ?? 0) >= 0 ? .allow : .deny(.invalid, "Name the tab and where it goes.")
+        case .groupSet:
+            guard plainID(args.tabId) else { return .deny(.invalid, "Name the tab.") }
+            return args.groupId == nil || plainID(args.groupId) ? .allow : .deny(.invalid, "Name the group, or new.")
+        case .groupEdit:
+            guard plainID(args.groupId) else { return .deny(.invalid, "Name the group.") }
+            if let name = args.name, name.count > maxTitle || name.contains(where: \.isNewline) { return .deny(.invalid, "A group's name is one line.") }
+            return args.color == nil || plainID(args.color) ? .allow : .deny(.invalid, "No such colour.")
+        case .groupUngroup, .groupClose:
+            return plainID(args.groupId) ? .allow : .deny(.invalid, "Name the group.")
+        case .boardNew:
+            return plainID(args.windowId) ? .allow : .deny(.invalid, "Name the window.")
+        case .boardAttach, .boardDetach:
+            guard plainID(args.boardTabId), plainID(args.chatId) else { return .deny(.invalid, "Name the board and the chat.") }
+            return args.sectionId == nil || plainID(args.sectionId) ? .allow : .deny(.invalid, "Name the section, or new.")
+        case .boardSection:
+            guard plainID(args.boardTabId), plainID(args.sectionId) else { return .deny(.invalid, "Name the board and the section.") }
+            if let name = args.name, name.count > maxTitle || name.contains(where: \.isNewline) { return .deny(.invalid, "A section's name is one line.") }
+            return (args.name != nil) != (args.remove == true) ? .allow : .deny(.invalid, "One change at a time: a name, or remove.")
+        case .windowReopen:
+            return .allow
+        case .macStayAwake, .accountRemove, .accountPrivacy, .chatCopyVia:
             return .deny(.invalid, notTaken)
         }
     }

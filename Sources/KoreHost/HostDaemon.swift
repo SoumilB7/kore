@@ -349,6 +349,7 @@ package final class HostDaemon {
         startNet()
         sweepUploads()
         findCLIs()
+        finishCutover()
         HostJournal.note("start", ["version": Self.version, "link": HostVersion.link, "pid": "\(getpid())", "chats": "\(chats.count)"])
         dropRevokedBuild()
     }
@@ -1144,7 +1145,7 @@ package final class HostDaemon {
                 name: ownerName ?? ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + [LinkPace.cap, LayoutExport.cap] + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap, DraftFile.cap] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + [LinkPace.cap, LayoutExport.cap, LayoutExport.authorityCap] + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap, DraftFile.cap] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
@@ -1175,12 +1176,16 @@ package final class HostDaemon {
         let home = HostPaths.home(sessionEnv).path
         return config.folders.filter { folder in !isClosed(folder) || chats.contains { $0.record.folder == folder } }.map { folder in
             let id = Self.windowID(folder)
-            let tabs = chats.filter { $0.record.folder == folder }.map { LinkTab(id: "t_" + $0.id, kind: .chat, title: $0.title, chatId: $0.id) }
+            let here = chats.filter { $0.record.folder == folder }
+            var tabs = here.map { LinkTab(id: LayoutWindow.chatTab($0.id), kind: .chat, title: $0.title, chatId: $0.id) }
+            var groups: [LinkGroup]?
+            // S6: laid out by the box, its order, groups and boards are the layout's.
+            if layoutActive, let kept = layoutStore.layout.windows.first(where: { $0.id == id }) { (tabs, groups) = Self.arranged(kept, here) }
             let mac = shower(of: id)
             let shown = mac?.shownTabs[id].flatMap { chatId in tabs.first { $0.chatId == chatId } }
             return LinkWindow(
                 id: id, name: URL(fileURLWithPath: folder).lastPathComponent, path: LinkProjection.homeRelative(folder, home: home),
-                tabs: tabs, activeTabId: (shown ?? tabs.last)?.id, trust: services.folderTrust?.state(URL(fileURLWithPath: folder))?.rawValue,
+                tabs: tabs, activeTabId: (shown ?? tabs.last)?.id, groups: groups, trust: services.folderTrust?.state(URL(fileURLWithPath: folder))?.rawValue,
                 shownOn: shown != nil ? mac?.shownName : nil)
         }
     }
@@ -1220,7 +1225,7 @@ package final class HostDaemon {
         noteChats()
         // Counted even with no one linked: a client back later is sent what changed meanwhile.
         if windows || !changed.isEmpty { revs.note(chats: changed.map(\.id), windows: windows) }
-        if windows { layoutStore.noteWindows(layoutWindows) }
+        if windows { layoutStore.noteWindows(layoutWindows, alive: Set(self.chats.map(\.id))) }
         guard !connections.isEmpty else { return }
         let windows = windows ? self.windows : nil
         guard !changed.isEmpty || windows != nil else { return }
@@ -1393,6 +1398,7 @@ package final class HostDaemon {
         else {
             return .init(id: id, ok: false, code: .invalid, message: "No such CLI, or the folder isn't served.")
         }
+        place(hc, args?.place)
         return .init(id: id, ok: true, chatId: hc.id, windowId: Self.windowID(folder))
     }
 
@@ -1565,8 +1571,20 @@ package final class HostDaemon {
             return select(hc, id: id)
         case .historyOpen, .historyRename, .historyArchive:
             return historyOp(kind, args, id: id, phone: phone, full: control == .full, reply: reply)
-        case .tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .windowReopen,
-            .windowShown, .macStayAwake, .accountRemove, .accountPrivacy, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .fsList, .fsRead, .fsMkdir, .fsWrite,
+        case .tabMove: return layoutIntent(.tabMove, args, id: id)
+        case .groupSet: return layoutIntent(.groupSet, args, id: id)
+        case .groupEdit: return layoutIntent(.groupEdit, args, id: id)
+        case .groupUngroup: return layoutIntent(.groupUngroup, args, id: id)
+        case .groupClose: return layoutIntent(.groupClose, args, id: id)
+        case .boardNew: return layoutIntent(.boardNew, args, id: id)
+        case .boardAttach: return layoutIntent(.board(.attach), args, id: id)
+        case .boardDetach: return layoutIntent(.board(.detach), args, id: id)
+        case .boardSection: return layoutIntent(.board(.section), args, id: id)
+        case .windowReopen: return layoutIntent(.windowReopen, args, id: id)
+        case .chatReminder:
+            return chatReminder(args, id: id)
+        case .windowShown, .macStayAwake, .accountRemove, .accountPrivacy, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .fsList, .fsRead,
+            .fsMkdir, .fsWrite,
             .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush,
             .chatCopy, .chatAdoptCopy, .chatCopyVia, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork, .accountImport, .accountExport,
             .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend:

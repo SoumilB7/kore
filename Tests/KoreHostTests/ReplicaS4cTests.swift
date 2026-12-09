@@ -10,7 +10,7 @@ import Testing
 /// 0.3.14 S4c on the box (the replica plan's S4 row, §6, F12, F16, F18, D9, D10, D14): box
 /// reminders, the drained held queue and box→box asks present but dormant (legacy stays the
 /// writer); the switch's mode commit; a lost window list restored from its last good copy.
-@Suite("replica S4c on the box", .serialized, .timeLimit(.minutes(1)))
+@Suite("replica S4c on the box", .serialized, .ownClock, .timeLimit(.minutes(1)))
 @MainActor
 struct ReplicaS4cTests {
     /// The box's wall clock and its timers, in hand.

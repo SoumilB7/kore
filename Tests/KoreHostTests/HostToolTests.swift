@@ -47,7 +47,7 @@ final class ToolStandIn: ChatBackend {
 /// Link 1.6 on the box: every chat's CLI gets the `kore_app` server, and each tool call comes from
 /// the chat's own CLI, by its secret. A call about the box's own chats the box answers itself, by
 /// the tier the Mac last said (`HostArsenalTests`); the rest goes to a connected full grant and back.
-@Suite("kore-host, Arsenal", .serialized)
+@Suite("kore-host, Arsenal", .serialized, .ownClock)
 @MainActor
 struct HostToolTests {
     final class Made {

@@ -10,7 +10,7 @@ import Testing
 /// 2026-12-07): the box ends it by its own clock, kept across a restart, whether or not a Mac is
 /// linked, so the Mac and the box agree with no Mac. Device with no end (a phone's, an older
 /// Mac's, a move's) is Window on the box.
-@Suite("kore-host, a box chat's Device ends at its time", .serialized)
+@Suite("kore-host, a box chat's Device ends at its time", .serialized, .ownClock)
 @MainActor
 struct ArsenalDeviceEndTests {
     /// The box's hand clock and the timers set on it.

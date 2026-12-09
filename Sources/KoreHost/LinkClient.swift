@@ -652,8 +652,8 @@ final class LinkClient {
                 }
             case .sync(.syncTree):
                 syncTree(args, id: id)
-            case .layoutImport:
-                layoutImport(args, id: id)
+            case .layout(let op):
+                layout(op, args, id: id)
             case .move(let op):
                 moves(kind, op, args, id: id)
             case .login(let op):
@@ -665,6 +665,8 @@ final class LinkClient {
             case .folders(.folderTrust) where !caps.contains(LinkMessage.Client.deviceIds):
                 HostJournal.note("folder trust refused", ["grant": grant?.name, "reason": "no device-ids"])
                 send(.result(.init(id: id, ok: false, code: .conflict, message: HostDaemon.trustOwnedLine)))
+            case .window(let op) where Self.layoutOps.contains(op) && host.layoutActive && !caps.contains(LayoutExport.authorityCap):
+                send(.result(.init(id: id, ok: false, code: .invalid, message: LayoutResult.updateKore)))
             case .chat, .window, .history, .account, .folders, .arsenalStopAll, .arsenalSwitch, .macStayAwake, .authGh, .chatCopyVia:
                 general(id, .control(kind, args))
             }
@@ -1273,16 +1275,24 @@ final class LinkClient {
     /// `sync.watch`es one connection may hold at once.
     static let maxWatches = 4
 
-    /// 0.3.14 (S4) `layout.import`: a Mac's layout of the box's windows, a dry run only; full grants.
-    private func layoutImport(_ args: ControlArgs, id: String) {
+    /// 0.3.14 `layout.import` (S4 a dry run, S6 the switch) and `layout.rollback`: full grants; a
+    /// box chat's reminder (`chat.reminder`) as any chat command.
+    private func layout(_ op: LayoutControl, _ args: ControlArgs, id: String) {
+        guard op != .chatReminder else { return general(id, .control(.chatReminder, args)) }
         guard let control = current() else { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: "This link has ended."))) }
-        if case .deny(let code, let message) = LinkPolicy.checkBox(.layoutImport, args, nil, control: control == .full ? .full : .standard) {
-            denied(ControlKind.layoutImport.rawValue)
+        let kind: ControlKind = op == .layoutImport ? .layoutImport : .layoutRollback
+        if case .deny(let code, let message) = LinkPolicy.checkBox(kind, args, nil, control: control == .full ? .full : .standard) {
+            denied(kind.rawValue)
             return send(.result(.init(id: id, ok: false, code: code, message: message)))
         }
+        if op == .layoutRollback { return sendRaw(StreamWire.encode(host.layoutRollback(id: id, from: self))) }
         guard let export = args.layout else { return }
-        sendRaw(StreamWire.encode(host.layoutImport(export, id: id)))
+        sendRaw(StreamWire.encode(host.layoutImport(export, id: id, from: self)))
     }
+
+    /// A box window's layout changes a device makes once the box lays them out: refused, saying
+    /// to update, from one whose Kore is older than the switch (D17).
+    static let layoutOps: Set<WindowControl> = [.tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection]
 
     /// 0.3.14 `sync.tree {folder, watch, folders}`: the tree watch's folders (`SyncWatch.treeListing`),
     /// as a result with `tree`. Not ready, or a folder too big: `busy`, and the client lists as before.

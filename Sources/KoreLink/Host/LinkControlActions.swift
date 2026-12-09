@@ -37,7 +37,7 @@ enum LinkControlActions {
             return await onWindow(op, args)
         case .history(let op):
             return await onHistory(op, args)
-        case .login, .files, .pipe, .move, .sync, .folders, .arsenalSwitch, .authGh, .layoutImport:
+        case .login, .files, .pipe, .move, .sync, .folders, .arsenalSwitch, .authGh, .layout:
             return unknown
         }
     }

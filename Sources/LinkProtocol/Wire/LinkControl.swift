@@ -91,6 +91,10 @@ package enum ControlKind: String, Sendable, CaseIterable {
     /// 0.3.14 (S4, `LayoutExport`): a Mac's layout of the box's windows, a dry run only until the
     /// layout switch (S6).
     case layoutImport = "layout.import"
+    /// 0.3.14 (S6, a box at `layout-authority`): back to each Mac's layout; answers the box's.
+    case layoutRollback = "layout.rollback"
+    /// 0.3.14 (S6, a box laying out its windows): a chat's reminder set (`reminder`) or cleared.
+    case chatReminder = "chat.reminder"
     /// 1.7: a box's files, read for the Mac's explorer and folder browser (`LinkFiles.swift`).
     case fsList = "fs.list"
     case fsRead = "fs.read"
@@ -340,6 +344,8 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var device: String?
     /// `layout.import`: the Mac's layout of the box's windows.
     package var layout: LayoutExport?
+    /// 0.3.14 `chat.reminder`: the reminder; absent clears it (its dot too).
+    package var reminder: LinkReminder?
 
     package init(
         chatId: String? = nil, windowId: String? = nil, title: String? = nil, force: Bool? = nil, modelId: String? = nil,
@@ -355,9 +361,11 @@ package struct ControlArgs: Codable, Sendable, Equatable {
         folders: [String]? = nil, phase: String? = nil, gen: Int? = nil, moveId: String? = nil, stop: Bool? = nil, host: String? = nil,
         seq: Int? = nil, events: MirrorItems? = nil, copiedFrom: String? = nil, resume: Bool? = nil, deletes: [String]? = nil,
         mkdirs: [String]? = nil, landing: Bool? = nil, sha: String? = nil, key: String? = nil, settings: ChatSettings? = nil,
-        watch: String? = nil, seen: Int? = nil, tree: Bool? = nil, files: [DraftFile]? = nil, layout: LayoutExport? = nil
+        watch: String? = nil, seen: Int? = nil, tree: Bool? = nil, files: [DraftFile]? = nil, layout: LayoutExport? = nil,
+        reminder: LinkReminder? = nil
     ) {
         self.layout = layout
+        self.reminder = reminder
         self.tree = tree
         self.files = files
         self.settings = settings
@@ -703,11 +711,15 @@ package struct LinkExtras: Sendable, Equatable {
     /// 0.3.14 (a box, F24): one line on state it found unreadable and rebuilt this run; absent
     /// while all was read.
     package var stateNote: String?
+    /// 0.3.14 (a box at `layout-authority`, S6): who lays out its windows now; with every
+    /// snapshot, and with a delta whenever it changes.
+    package var layout: LayoutState?
     package init(
         mac: MacState? = nil, clis: [CLIState]? = nil, ghSignedIn: Bool? = nil, clisHash: String? = nil, arsenalOff: Bool? = nil, arsenalSwitchRev: Int? = nil,
-        stateNote: String? = nil
+        stateNote: String? = nil, layout: LayoutState? = nil
     ) {
         self.stateNote = stateNote
+        self.layout = layout
         self.mac = mac
         self.clis = clis
         self.ghSignedIn = ghSignedIn

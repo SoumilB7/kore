@@ -36,7 +36,7 @@ extension StreamTests {
     }
 }
 
-@Suite("kore-host, S2: a box CLI goes before kore-host", .serialized)
+@Suite("kore-host, S2: a box CLI goes before kore-host", .serialized, .ownClock)
 struct BoxOOMTests {
     /// F15: a chat's CLI is the OOM killer's first pick over kore-host: its `oom_score_adj` is
     /// raised (written in place, as /proc takes it); a process that's gone is no error.

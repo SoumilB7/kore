@@ -14,7 +14,7 @@ package enum ControlRoute: Sendable, Equatable {
     case macStayAwake
     case authGh
     case chatCopyVia
-    case layoutImport
+    case layout(LayoutControl)
 }
 
 extension ControlKind {
@@ -105,7 +105,9 @@ extension ControlKind {
         case .macStayAwake: .macStayAwake
         case .authGh: .authGh
         case .chatCopyVia: .chatCopyVia
-        case .layoutImport: .layoutImport
+        case .layoutImport: .layout(.layoutImport)
+        case .layoutRollback: .layout(.layoutRollback)
+        case .chatReminder: .layout(.chatReminder)
         }
     }
 }
@@ -132,6 +134,11 @@ package enum LoginControl: Sendable, Equatable, CaseIterable {
 
 package enum FileControl: Sendable, Equatable, CaseIterable {
     case fsList, fsRead, fsMkdir, fsWrite, fsCreate, fsRename, fsDelete, fsSearch, fsWatch, fsCopy, fsCount, fsCancel, fsStat, fsFind, fsUsage, fsWork, syncApply
+}
+
+/// 0.3.14 (S6): who lays out a box's windows, and what moved to the box with it.
+package enum LayoutControl: Sendable, Equatable, CaseIterable {
+    case layoutImport, layoutRollback, chatReminder
 }
 
 package enum PipeControl: Sendable, Equatable, CaseIterable {

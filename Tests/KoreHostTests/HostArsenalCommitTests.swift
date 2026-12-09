@@ -10,7 +10,7 @@ import Testing
 /// 0.3.13, Step 1's follow-up (SYNTHESIS F7, F8, F11, F35, F1/S1; Codex CX2-1..3; Edge Cases RV1):
 /// what a box chat's agent opens is judged as it opens, not before a wait; one open for every
 /// caller; what it starts with is on disk with it; and the box is the one writer of a chat's tier.
-@Suite("kore-host, Step 1 judged as it acts, one writer", .serialized)
+@Suite("kore-host, Step 1 judged as it acts, one writer", .serialized, .ownClock)
 @MainActor
 struct HostArsenalCommitTests {
     let kit = HostArsenalTests()

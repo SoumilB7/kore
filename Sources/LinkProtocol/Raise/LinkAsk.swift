@@ -17,11 +17,13 @@ package enum LinkAsk {
             .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .windowOpen, .windowReopen, .windowClose, .historyOpen,
             .historyRename, .historyArchive, .macStayAwake, .chatSetArsenal, .arsenalStopAll,
             // Cap "copyVia": a copy the Mac runs with its own grants (owner, 2026-11-24); a box refuses it.
-            .chatCopyVia:
+            .chatCopyVia,
+            // S6: a box chat's reminder, a dot only (D9).
+            .chatReminder:
             true
         case .chatRollback, .windowShown, .accountSignIn, .accountSubmit, .accountCancel, .accountSwitch, .accountRemove, .accountSignOut,
             .accountRefresh, .accountPrivacy, .accountList, .accountUsage, .chatSetPlanAllow, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust,
-            .authGh, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch,
+            .authGh, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch,
             .fsCopy, .fsCount, .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind,
             .fsUsage, .fsWork, .accountImport, .accountExport, .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend:
             false

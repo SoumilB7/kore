@@ -1056,6 +1056,8 @@ package enum ResultCode: String, LenientEnum {
     case moving
     case elsewhere
     case staleGen = "stale.gen"
+    /// 0.3.14 (D15): the box lays out its windows already: send the export again with `keep`.
+    case choose = "layout.choose"
     case unknown
 }
 

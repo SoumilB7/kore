@@ -48,7 +48,7 @@ extension HostDaemon {
 
     /// What `snapshot` and `delta` say of it.
     var switchExtras: LinkExtras {
-        LinkExtras(arsenalOff: arsenalSwitch.on ? nil : true, arsenalSwitchRev: arsenalSwitch.rev, stateNote: layoutStore.note)
+        LinkExtras(arsenalOff: arsenalSwitch.on ? nil : true, arsenalSwitchRev: arsenalSwitch.rev, stateNote: layoutStore.note, layout: layoutState)
     }
 
     /// Turned off or on by `by` (a device, a grant, a raise): kept on a newer version, journaled

@@ -68,7 +68,7 @@ final class ListGate: Sendable {
 /// chat opens, wakes, forks, archives, puts back and closes the box's own chats and windows
 /// itself, a Mac linked or not (MP, 2026-12-07: "Kore isn't connected to mybox right now"). Each
 /// call is judged by the calling chat's tier and mode, never a link's grant.
-@Suite("kore-host, its own History and windows", .serialized)
+@Suite("kore-host, its own History and windows", .serialized, .ownClock)
 @MainActor
 struct HostArsenalWindowsTests {
     let kit = HostArsenalTests()
