@@ -97,6 +97,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ### Fixed
 - When a box comes back online and the Mac's first dial is refused (its side isn't listening yet),
   the Mac tries again within seconds instead of waiting 120 s.
+- A link working over SSH no longer flips back to KoreNet on every status read while the box's
+  KoreNet node is dead: it waits out the growing hold, and tries count against the redial cap.
 - A box window rides out a short Wi-Fi dip: after a network change the Mac asks the box again
   (5, then 10, then 20 s; once while the window is on screen) before dropping the link, instead of
   dropping it after 5 s.
