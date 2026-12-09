@@ -1,0 +1,73 @@
+#!/bin/zsh
+zmodload zsh/datetime
+cd "${0:A:h}/../.." || exit 2
+scratch= stories=0 jobs=4
+while (( $# )); do
+  case $1 in
+    --tests) scratch=${2:?scratch path built with --build-tests --enable-code-coverage}; shift ;;
+    --stories) stories=1 ;;
+    --jobs) jobs=$2; shift ;;
+    *) print -u2 "usage: scripts/impact/build [--tests <scratch-path>] [--stories] [--jobs N]"; exit 2 ;;
+  esac
+  shift
+done
+(( stories )) && python3 -I scripts/impact/stories.py > scripts/impact/stories.tsv && print "stories.tsv: $(wc -l < scripts/impact/stories.tsv | tr -d ' ') files"
+[[ -n $scratch ]] || exit 0
+start=$EPOCHREALTIME
+work=$(mktemp -d); trap 'rm -rf $work' EXIT
+plugin=(-Xswiftc -plugin-path -Xswiftc /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing)
+swift test list --skip-build --scratch-path $scratch $plugin 2>/dev/null | sed -nE 's#^([A-Za-z0-9_]+\.[A-Za-z0-9_]+)/.*#\1#p' | sort -u > $work/suites
+(( $(wc -l < $work/suites) )) || { print -u2 "no suites listed from $scratch"; exit 1 }
+bin=$(swift build --scratch-path $scratch $plugin --show-bin-path 2>/dev/null)
+bundles=($bin/*.xctest(N))
+(( ${#bundles} )) || { print -u2 "no test bundle under $bin"; exit 1 }
+exe_for() { local b=$bin/$1.xctest; [[ -d $b ]] || b=${bundles[1]}; print $b/Contents/MacOS/${${b:t}%.xctest} }
+dev=$(xcode-select -p)
+helper=$dev/usr/libexec/swift/pm/swiftpm-testing-helper fw=$dev/Library/Developer/Frameworks devlib=$dev/Library/Developer/usr/lib
+[[ -x $helper ]] || { print -u2 "no swiftpm-testing-helper under $dev"; exit 1 }
+print "suites $(wc -l < $work/suites | tr -d ' '), bundles ${#bundles}, $jobs at a time"
+run_one() {
+  local s=$1 d=$work/p/${1//./_} exe=$(exe_for ${1%%.*})
+  mkdir -p $d
+  DYLD_FRAMEWORK_PATH=$fw DYLD_LIBRARY_PATH=$devlib LLVM_PROFILE_FILE=$d/%p.profraw \
+    $helper --test-bundle-path $exe --testing-library swift-testing --filter "^${s//./\\.}/" > $d/log 2>&1 &
+  local pid=$! t=0
+  while kill -0 $pid 2>/dev/null; do (( t++ > 3000 )) && { kill -9 $pid; print "timeout" >> $d/log; break }; sleep 0.1; done
+  local raws=($d/*.profraw(N))
+  (( ${#raws} )) || return
+  xcrun llvm-profdata merge -sparse $raws -o $d/p.profdata 2>/dev/null || return
+  xcrun llvm-cov export -summary-only -instr-profile $d/p.profdata $exe 2>/dev/null |
+    python3 -I -c 'import json,sys,os
+root=os.getcwd()+"/"
+d=json.load(sys.stdin)
+for f in d["data"][0]["files"]:
+    n=f["filename"]
+    if n.startswith(root) and f["summary"]["lines"]["covered"]>0:
+        print(n[len(root):])' > $d/files
+  rm -f $d/*.profraw $d/p.profdata
+}
+mkdir -p $work/p
+for s in $(<$work/suites); do
+  while (( $(jobs -r | wc -l) >= jobs )); do sleep 0.2; done
+  run_one $s &
+done
+wait
+python3 -I - $work <<'PY' > scripts/impact/tests.tsv
+import os, sys
+work = sys.argv[1]
+by = {}
+for s in open(os.path.join(work, "suites")).read().split():
+    p = os.path.join(work, "p", s.replace(".", "_"), "files")
+    if not os.path.exists(p):
+        continue
+    for f in open(p).read().split():
+        if f.startswith(("Sources/", "Tests/")):
+            by.setdefault(f, set()).add(s)
+for f in sorted(by):
+    print(f + "\t" + " ".join(sorted(by[f])))
+PY
+failed=($(for s in $(<$work/suites); do grep -qE '✘|failed after|timeout' $work/p/${s//./_}/log 2>/dev/null && print $s; done))
+for s in $failed; do print "failed: $s"; grep -E '✘' $work/p/${s//./_}/log | head -5; done
+missing=$(for s in $(<$work/suites); do [[ -s $work/p/${s//./_}/files ]] || print $s; done | wc -l | tr -d ' ')
+printf "tests.tsv: %s files, %s suites gave no profile, %s failed, %.0f s\n" $(wc -l < scripts/impact/tests.tsv | tr -d ' ') $missing ${#failed} $(( EPOCHREALTIME - start ))
+(( ${#failed} == 0 ))
