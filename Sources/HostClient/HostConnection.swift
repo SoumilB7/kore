@@ -1853,6 +1853,12 @@ package final class HostConnection {
         next.timer?.cancel()
         next.pump?.cancel()
         next.transport.close()
+        if reason == "bye unknown", transport != nil, ready {
+            HostLog.note(alias, "korenet", "KoreNet beside SSH refused this Mac's key · moving the link to re-key")
+            switching = true
+            drop("moving to KoreNet")
+            return
+        }
         if nodeOnlines > next.onlines {
             HostLog.note(alias, "korenet", "KoreNet beside SSH didn't come up (\(reason)) · a node came online meanwhile, dialling it")
             preferNet()
@@ -1902,6 +1908,7 @@ package final class HostConnection {
         for (windowId, chatId) in shownTabs.sorted(by: { $0.key < $1.key }) { sendShown(windowId, chatId.isEmpty ? nil : chatId) }
         for watcher in Array(linkWatchers.values) { watcher(true) }
         for follower in liveFollowers { askEvents(follower) }
+        if caps.contains(DevicesWire.mergeCap) { Self.devicesCatchUp?(self) }
         if !fileWatchers.isEmpty {
             Task { [weak self] in
                 await self?.sendWatches()
