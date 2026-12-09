@@ -92,6 +92,36 @@ struct ResourceGuardAppTests {
         #expect(terminal.guardLines.contains { $0.hasPrefix("⚠ Kore stopped `node server.js`") })
     }
 
+    final class ThreadRecording: GuardSystem, @unchecked Sendable {
+        let made = MadeUpGuardSystem(rootPID: 990_601)
+        let stray = GuardProcess(pid: 990_699, ppid: 1, start: 9, name: "stray", footprint: 1 << 20, written: 0)
+        private let lock = NSLock()
+        private var onMain: [Bool] = []
+        var linked: [Bool] { lock.withLock { onMain } }
+        func reading(at: Double) -> GuardReading { made.reading(at: at) }
+        func processes() -> [GuardProcess] { made.processes() + [stray] }
+        func arguments(_ pid: Int32) -> [String]? { made.arguments(pid) }
+        func link(_ process: GuardProcess) -> Int32? {
+            lock.withLock { onMain.append(Thread.isMainThread) }
+            return nil
+        }
+        func end(_ processes: [GuardProcess.Identity], grace: Double) { made.end(processes, grace: grace) }
+    }
+
+    @Test func aTickDecidesOffTheMainThread() async throws {
+        let chat = try makeChat("claude")
+        defer { chat.close() }
+        ResourceGuardApp.register(chat)
+        let system = ThreadRecording()
+        GuardRoots.shared.register(system.made.root.pid, start: system.made.root.start, owner: .chat(chat.id.uuidString))
+        defer { GuardRoots.shared.ended(system.made.root.pid) }
+        let app = ResourceGuardApp(system: system, ram: 16 << 30, reportOnly: true)
+        for _ in 0..<3 { _ = await app.step() }
+        #expect(!system.linked.isEmpty)
+        #expect(!system.linked.contains(true))
+        #expect(app.lastActions.isEmpty)
+    }
+
     // MARK: Live (KORE_GUARD_LIVE=1): a real allocator, capped at 1 GB, made-up readings
 
     /// Real processes and signals; the Mac's readings made up (memory short, swap's room falling).

@@ -106,28 +106,41 @@ package enum UILog {
     /// `peakStep` or more is logged with what the footprint is now, so a spike, however short,
     /// sits next to the events around it, and with what the memory is made of then (drawn
     /// layers, decoded images, heap: `MemoryMap`). One `task_info` call a read; the map only
-    /// on a rise.
-    private static let peakStep: UInt64 = 200 << 20
+    /// on a rise. Both off the main thread; only the line is written there.
+    nonisolated private static let peakStep: UInt64 = 200 << 20
     nonisolated(unsafe) private static var memoryTimer: DispatchSourceTimer?
 
     private static func watchMemory() {
-        // On the main queue: the handler is main-actor code, and one task_info call is cheap.
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        var logged = footprint()?.peak ?? 0
+        let peaks = MemoryPeaks(logged: footprint()?.peak ?? 0)
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "kore.memory-peaks", qos: .utility))
         timer.schedule(deadline: .now() + 30, repeating: 30, leeway: .seconds(10))
-        timer.setEventHandler {
-            MainActor.assumeIsolated {
-                guard let (now, peak) = footprint(), peak >= logged + peakStep else { return }
-                logged = peak
-                let parts = MemoryMap.parts()
-                UILog.event("mem-peak", [
-                    "mb": String(peak >> 20), "now": String(now >> 20), "layers": String(parts.layers >> 20),
-                    "images": String(parts.images >> 20), "heap": String(parts.heap >> 20),
-                ])
-            }
-        }
+        timer.setEventHandler(handler: { @Sendable in
+            guard let fields = peaks.rose() else { return }
+            Task { @MainActor in memoryPeak(fields) }
+        })
         timer.resume()
         memoryTimer = timer
+    }
+
+    private final class MemoryPeaks: @unchecked Sendable {
+        private var logged: UInt64
+        init(logged: UInt64) { self.logged = logged }
+
+        func rose() -> [String: String]? {
+            guard let (now, peak) = UILog.footprint(), peak >= logged + UILog.peakStep else { return nil }
+            logged = peak
+            let parts = MemoryMap.parts()
+            return [
+                "mb": String(peak >> 20), "now": String(now >> 20), "layers": String(parts.layers >> 20),
+                "images": String(parts.images >> 20), "heap": String(parts.heap >> 20),
+            ]
+        }
+    }
+
+    private static func memoryPeak(_ fields: [String: String]) {
+        UILog.event("mem-peak", [
+            "mb": fields["mb"], "now": fields["now"], "layers": fields["layers"], "images": fields["images"], "heap": fields["heap"],
+        ])
     }
 
     nonisolated private static func footprint() -> (now: UInt64, peak: UInt64)? {

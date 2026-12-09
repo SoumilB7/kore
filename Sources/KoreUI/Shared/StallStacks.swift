@@ -9,6 +9,8 @@ import QuartzCore
 /// than `after` is sampled: the main thread is suspended for the frame-pointer walk (into a
 /// buffer made beforehand: no allocation, no lock while it's stopped), then resumed, and the
 /// addresses become image, offset and symbol names. Symbols and offsets only, never contents.
+/// A period with no step at all puts the timer to sleep; the next step wakes it, so an idle
+/// Kore isn't woken once a second.
 final class StallStacks: @unchecked Sendable {
     static let shared = StallStacks()
 
@@ -27,6 +29,11 @@ final class StallStacks: @unchecked Sendable {
     /// Stacks taken since `start`: none while nothing stalls.
     private(set) var samples = 0
     private var timer: DispatchSourceTimer?
+    /// The timer is suspended: a whole period passed with the run loop waiting and no step.
+    private var asleep = false
+    private var lookedStep: UInt64 = 0
+    /// Times the timer went to sleep (tests).
+    private(set) var sleeps = 0
     private let buffer = UnsafeMutablePointer<UInt>.allocate(capacity: StallStacks.depth)
     private static let depth = 64
 
@@ -45,13 +52,20 @@ final class StallStacks: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "kore.stall-stacks", qos: .userInteractive))
         timer.schedule(deadline: .now() + period, repeating: period, leeway: .milliseconds(Int(period * 500)))
         timer.setEventHandler { [weak self] in self?.look() }
-        timer.resume()
+        os_unfair_lock_lock(&lock)
         self.timer = timer
+        os_unfair_lock_unlock(&lock)
+        timer.resume()
     }
 
     func stop() {
+        os_unfair_lock_lock(&lock)
+        let timer = self.timer
+        if asleep { timer?.resume() }
+        asleep = false
+        self.timer = nil
+        os_unfair_lock_unlock(&lock)
         timer?.cancel()
-        timer = nil
         if thread != 0 { mach_port_deallocate(mach_task_self_, thread) }
         thread = 0
     }
@@ -61,6 +75,10 @@ final class StallStacks: @unchecked Sendable {
         os_unfair_lock_lock(&lock)
         stepAt = now
         step &+= 1
+        if asleep {
+            asleep = false
+            timer?.resume()
+        }
         os_unfair_lock_unlock(&lock)
     }
 
@@ -81,6 +99,14 @@ final class StallStacks: @unchecked Sendable {
     private func look() {
         let now = CACurrentMediaTime()
         os_unfair_lock_lock(&lock)
+        if stepAt == 0, step == lookedStep, !asleep, let timer {
+            asleep = true
+            sleeps += 1
+            timer.suspend()
+            os_unfair_lock_unlock(&lock)
+            return
+        }
+        lookedStep = step
         taken.removeAll { now - $0 > 60 }
         guard thread != 0, stepAt > 0, now - stepAt > after, sampledStep != step, taken.count < perMinute else {
             os_unfair_lock_unlock(&lock)

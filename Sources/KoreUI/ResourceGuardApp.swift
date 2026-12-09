@@ -10,8 +10,9 @@ import src
 /// touched.
 ///
 /// Cost: with no chat at work and memory fine, nothing runs: the kernel's memory-pressure event
-/// and the chats' own observation arm it. Armed, one tick every 2 s reads a few sysctls and one
-/// statfs; the process table is read only while memory is short.
+/// and the chats' own observation arm it. Armed, one tick every 2 s reads a few sysctls, one
+/// statfs and the process table and decides, all off the main thread; the main thread only does
+/// what it decided.
 @MainActor
 package final class ResourceGuardApp {
     /// The running app's; nil in tests and anything else that never started it.
@@ -126,8 +127,18 @@ package final class ResourceGuardApp {
     func step() async -> Bool {
         let at = (ContinuousClock.now - origin).seconds
         let system = system
-        let (reading, processes) = await Task.detached(priority: .utility) { (system.reading(at: at), system.processes()) }.value
-        decide(reading, processes: processes)
+        let known = knownOwners()
+        let before = engine
+        let (reading, processes, actions, after) = await Task.detached(priority: .utility) {
+            var engine = before
+            let reading = system.reading(at: at)
+            let processes = system.processes()
+            let actions = Self.tick(&engine, reading, processes: processes, known: known, system: system)
+            return (reading, processes, actions, engine)
+        }.value
+        engine = after
+        lastActions = actions
+        for action in actions { perform(action, table: processes) }
         if !armed && !reading.pressured {
             engine.disarm()
             return false
@@ -138,13 +149,17 @@ package final class ResourceGuardApp {
     /// The engine's decisions for one reading, and doing them (tests call it with made-up readings).
     @discardableResult
     package func decide(_ reading: GuardReading, processes: [GuardProcess]?) -> [GuardAction] {
-        let known = knownOwners()
-        let roots = GuardRoots.shared.identities(processes ?? []).filter { known.contains($0.value) }
-        let system = system
-        let actions = engine.tick(reading, processes: processes, roots: roots, kore: getpid()) { system.link($0) }
+        let actions = Self.tick(&engine, reading, processes: processes, known: knownOwners(), system: system)
         lastActions = actions
         for action in actions { perform(action, table: processes ?? []) }
         return actions
+    }
+
+    nonisolated private static func tick(
+        _ engine: inout GuardEngine, _ reading: GuardReading, processes: [GuardProcess]?, known: Set<GuardOwner>, system: any GuardSystem
+    ) -> [GuardAction] {
+        let roots = GuardRoots.shared.identities(processes ?? []).filter { known.contains($0.value) }
+        return engine.tick(reading, processes: processes, roots: roots, kore: getpid()) { system.link($0) }
     }
 
     private func knownOwners() -> Set<GuardOwner> {

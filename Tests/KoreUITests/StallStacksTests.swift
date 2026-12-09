@@ -60,4 +60,45 @@ struct StallStacksTests {
         }
         #expect(stacks.samples == 2)
     }
+
+    @Test func anIdleRunLoopPutsTheTimerToSleepAndAStepWakesIt() async throws {
+        let stacks = StallStacks(after: 0.3, period: 0.05)
+        stacks.start()
+        defer { stacks.stop() }
+        stacks.step(CACurrentMediaTime())
+        stacks.idle()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(stacks.sleeps >= 1)
+        let slept = stacks.sleeps
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(stacks.sleeps == slept)
+        stacks.step(CACurrentMediaTime())
+        _ = stallStacksHoldTheMainThread(0.6)
+        stacks.idle()
+        let frames = stacks.take() ?? []
+        #expect(frames.contains { $0.contains("stallStacksHoldTheMainThread") }, "\(frames)")
+    }
+
+    @Test func aBusyRunLoopKeepsTheTimerAwake() {
+        let stacks = StallStacks(after: 2.0, period: 0.05)
+        stacks.start()
+        defer { stacks.stop() }
+        for _ in 0..<20 {
+            stacks.step(CACurrentMediaTime())
+            _ = stallStacksHoldTheMainThread(0.02)
+            stacks.idle()
+            _ = stallStacksHoldTheMainThread(0.005)
+        }
+        #expect(stacks.sleeps <= 1)
+    }
+
+    @Test func stopWhileAsleepIsSafe() async throws {
+        let stacks = StallStacks(after: 2.0, period: 0.05)
+        stacks.start()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(stacks.sleeps >= 1)
+        stacks.stop()
+        stacks.start()
+        stacks.stop()
+    }
 }
