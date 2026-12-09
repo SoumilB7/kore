@@ -55,6 +55,8 @@ final class FilesStore {
 
     let root: String
     private(set) var rows: [Row] = []
+    /// Each path a row shows (a chain's every folder) to that row's place in `rows`.
+    @ObservationIgnored private var places: [String: Int] = [:]
     private(set) var git = GitStatus.empty
     private(set) var rootLoaded = false
     private(set) var rootError = false
@@ -223,7 +225,7 @@ final class FilesStore {
     }
 
     /// The tree shows `path` selected already (the file a click in it opened).
-    func shows(_ path: String) -> Bool { selection == path && rows.contains { $0.id == path } }
+    func shows(_ path: String) -> Bool { selection == path && row(showing: path)?.id == path }
 
     /// Opens the folders down to `path` and selects it (a file opened elsewhere, the path row).
     func reveal(_ path: String) async {
@@ -346,7 +348,10 @@ final class FilesStore {
     private func rebuild() {
         var rows: [Row] = []
         append(children: root, depth: 0, into: &rows)
-        if self.rows != rows { self.rows = rows }
+        if self.rows != rows {
+            self.rows = rows
+            places = Self.places(rows)
+        }
         if hasRows == rows.isEmpty { hasRows = !rows.isEmpty }
     }
 
@@ -408,7 +413,19 @@ final class FilesStore {
     func parent(of path: String) -> String { (path as NSString).deletingLastPathComponent }
 
     /// The row showing `path`: its own, or the chain it's a folder of.
-    func row(showing path: String) -> Row? { rows.first { $0.shows(path) } }
+    func row(showing path: String) -> Row? { index(showing: path).map { rows[$0] } }
+
+    /// Where that row is in `rows`.
+    func index(showing path: String) -> Int? { places[path] }
+
+    static func places(_ rows: [Row]) -> [String: Int] {
+        var places: [String: Int] = [:]
+        places.reserveCapacity(rows.count)
+        for (i, row) in rows.enumerated() {
+            for path in row.names.count > 1 ? row.paths : [row.id] where places[path] == nil { places[path] = i }
+        }
+        return places
+    }
 
     /// The folder whose name is underlined: a chain's selected folder (its last when the row
     /// is picked as a whole), or the folder a new item's field goes in when that field split it

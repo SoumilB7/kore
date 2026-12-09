@@ -97,29 +97,35 @@ struct ChatView: View {
                 ForEach(chats) { kept in
                     let shown = kept === active
                     let seen = shown && !occluded.value
-                    TranscriptTimeline(store: kept.transcript, actions: actions(kept)).equatable()
-                        // Off screen, its stream draws a couple of times a second, not 30.
-                        .onChange(of: seen, initial: true) { _, seen in
-                            kept.transcript.seen(shown, in: window)
-                            kept.transcript.hidden = !seen
-                            kept.transcript.covered = shown && !seen
-                            if seen {
-                                kept.transcript.seenAgain()
-                            } else if shown {
-                                kept.unloadOld()
+                    let held = self.kept.held(kept, shown: shown)
+                    // Hidden, it keeps the size it last showed at: a resize lays out the chat shown only.
+                    Color.clear.overlay(alignment: .topLeading) {
+                        TranscriptTimeline(store: kept.transcript, actions: actions(kept)).equatable()
+                            .frame(width: held?.width, height: held?.height)
+                            // Off screen, its stream draws a couple of times a second, not 30.
+                            .onChange(of: seen, initial: true) { _, seen in
+                                kept.transcript.seen(shown, in: window)
+                                kept.transcript.hidden = !seen
+                                kept.transcript.covered = shown && !seen
+                                if seen {
+                                    kept.transcript.seenAgain()
+                                } else if shown {
+                                    kept.unloadOld()
+                                }
                             }
-                        }
-                        // No view left on it here: it stays hidden (its window's tab switch says
-                        // when it shows), and it isn't covered.
-                        .onDisappear { kept.transcript.covered = false }
-                        // The spinner's glyph takes the mode's colour, as the composer outline does.
-                        .environment(\.spinnerTint, kept.controls.tint)
-                        .environment(\.hiddenTab, !shown)
-                        .opacity(shown ? 1 : 0)
-                        .allowsHitTesting(shown)
-                        .accessibilityHidden(!shown)
+                            // No view left on it here: it stays hidden (its window's tab switch says
+                            // when it shows), and it isn't covered.
+                            .onDisappear { kept.transcript.covered = false }
+                            // The spinner's glyph takes the mode's colour, as the composer outline does.
+                            .environment(\.spinnerTint, kept.controls.tint)
+                            .environment(\.hiddenTab, !shown)
+                            .opacity(shown ? 1 : 0)
+                            .allowsHitTesting(shown)
+                            .accessibilityHidden(!shown)
+                    }
                 }
             }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { self.kept.area = $0 }
             // A come reminder's dot at the top of the right side, by the message rail; one still to
             // come says when, over the transcript's top, taking no clicks but its Clear's. Over the
             // transcript, never in it: each fades on its own, and nothing of the transcript's
@@ -521,6 +527,21 @@ final class KeptChats: ObservableObject {
     private(set) var latest: Chat?
     private var shownAt: [UUID: Int] = [:]
     private var clock = 0
+    /// The transcripts' area, and the size each hidden one last showed at.
+    var area: CGSize = .zero
+    private var sizes: [UUID: CGSize] = [:]
+
+    /// The size a kept transcript holds: none while shown; hidden, the area it hid at.
+    func held(_ chat: Chat, shown: Bool) -> CGSize? {
+        if shown {
+            sizes[chat.id] = nil
+            return nil
+        }
+        if let size = sizes[chat.id] { return size }
+        guard area.width > 0, area.height > 0 else { return nil }
+        sizes[chat.id] = area
+        return area
+    }
 
     /// The chats to keep, `active` among them. Asked on every render: without a change, it
     /// changes nothing.
@@ -534,6 +555,7 @@ final class KeptChats: ObservableObject {
         let open = chats.filter { chat in tabs.contains { $0.chat === chat && $0.agent == nil } }
         if open.count != chats.count {
             chats = open
+            sizes = sizes.filter { id, _ in chats.contains { $0.id == id } }
             if let latest, !chats.contains(where: { $0 === latest }) { self.latest = nil }
         }
         while chats.count > Self.limit {
@@ -541,6 +563,7 @@ final class KeptChats: ObservableObject {
             guard let oldest = idle.min(by: { shownAt[$0.id, default: 0] < shownAt[$1.id, default: 0] }) else { break }
             chats.removeAll { $0 === oldest }
             shownAt[oldest.id] = nil
+            sizes[oldest.id] = nil
         }
         return chats
     }

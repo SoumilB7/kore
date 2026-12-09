@@ -12,6 +12,11 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   box's, revoked on the box.
 
 ### Changed
+- Resizing a window is lighter with several chats open: only the chat on screen lays out again
+  (about a quarter less work with three tabs), and the History clock no longer redraws the window
+  as it moves. Dragging the explorer's edge saves its width once, as you let go; the explorer's
+  rows and the box's file tree take right-clicks without a view per row; a tab switch no longer
+  rebuilds the menu bar; a compacted chat's earlier messages are read once, not on each switch.
 - Moving a box's link from SSH to KoreNet no longer drops it: KoreNet is dialled beside the
   working SSH link and used only once it answers, chats streaming on as they were. If KoreNet
   doesn't answer, SSH carries on untouched and KoreNet is tried again later, a little later each

@@ -20,6 +20,8 @@ import src
 ///     fold*<n>                  open/close the last turn's fold n times (fold_ms, fold_drift_pt)
 ///     send:local*<n>            add a user row locally, no CLI (send_row_ms)
 ///     resize:<from>-<to>/<steps> content width from one to the other and back
+///     explorer                  the explorer shown
+///     sash:<pt>/<steps>         its sash dragged <pt> wider and back, as a pointer drags it
 ///     idle:<s>                  nothing for s seconds
 ///     mem                       memory at rest
 ///   KORE_BENCH_OUT=<path>      the NDJSON file (stderr when unset); the app quits at the end
@@ -161,6 +163,8 @@ enum DevBench {
             case let fold where fold.hasPrefix("fold"): settledAt = await folds(step, &record)
             case "send": settledAt = await sends(step, &record)
             case "resize": settledAt = await resize(step, &record)
+            case "explorer": settledAt = await openExplorer()
+            case "sash": settledAt = await sash(step, &record)
             case "idle": settledAt = await idle(step)
             case "mem": settledAt = await pacer.waitSettled()
             default:
@@ -440,6 +444,30 @@ enum DevBench {
             }
             window.setContentSize(original)
             signposter.endInterval("ResizeRun", interval)
+            return await pacer.waitSettled()
+        }
+
+        private func openExplorer() async -> CFTimeInterval? {
+            if !workspace.showsExplorer { workspace.perform(.toggleExplorer) }
+            return await pacer.waitSettled()
+        }
+
+        /// "sash:200/30": the explorer's sash dragged 200 pt out and back, 30 moves each way.
+        private func sash(_ step: String, _ record: inout [String: Any]) async -> CFTimeInterval? {
+            guard let drag = PaneSash.benched else {
+                record["valid"] = false
+                record["reason"] = "no sash"
+                return nil
+            }
+            let spec = step.dropFirst("sash:".count).split(separator: "/")
+            let span = Double(spec.first ?? "200") ?? 200
+            let steps = Int(spec.last ?? "30") ?? 30
+            for i in 0...(steps * 2) {
+                let phase = i <= steps ? Double(i) / Double(steps) : Double(steps * 2 - i) / Double(steps)
+                drag(CGFloat(span * phase))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            drag(nil)
             return await pacer.waitSettled()
         }
 

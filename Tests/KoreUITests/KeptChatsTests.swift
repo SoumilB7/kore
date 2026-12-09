@@ -60,4 +60,20 @@ struct KeptChatsTests {
         #expect(kept.update(nil, tabs: workspace.tabs).count == 2)
         #expect(kept.latest === chats[1])
     }
+
+    /// Hidden, a kept transcript holds the size it hid at, so a resize lays out the shown one only.
+    @Test func aHiddenChatHoldsTheSizeItHidAt() {
+        let workspace = workspace(chats: 2)
+        let chats = chats(workspace)
+        let kept = KeptChats()
+        #expect(kept.held(chats[1], shown: false) == nil)
+        kept.area = CGSize(width: 800, height: 600)
+        #expect(kept.held(chats[0], shown: true) == nil)
+        #expect(kept.held(chats[1], shown: false) == CGSize(width: 800, height: 600))
+        kept.area = CGSize(width: 1200, height: 640)
+        #expect(kept.held(chats[1], shown: false) == CGSize(width: 800, height: 600))
+        // Shown, it takes the window's size; hidden again, the size it hid at then.
+        #expect(kept.held(chats[1], shown: true) == nil)
+        #expect(kept.held(chats[1], shown: false) == CGSize(width: 1200, height: 640))
+    }
 }

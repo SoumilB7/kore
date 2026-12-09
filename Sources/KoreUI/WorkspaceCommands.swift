@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// The folder window's menu commands, as actions on its workspace: the menu runs them for the
 /// focused window, and storylines run the same ones for theirs (a window that isn't focused
@@ -60,4 +61,34 @@ extension Workspace {
 
     /// The explorer is showing its file tree (the Hide Explorer state).
     var showsExplorer: Bool { explorerOpen && sidebar == .explorer }
+
+    private func currentMenu() -> MenuState {
+        MenuState(
+            newBoard: can(.newBoard), local: box == nil, reopen: canReopenClosedTab, stop: can(.stop), textFile: can(.save),
+            saveAll: can(.saveAll), showsExplorer: showsExplorer, terminalOpen: terminals.isOpen, terminalActive: terminals.active != nil)
+    }
+
+    /// Keeps `menu` as the window is, written only when it changes.
+    func watchMenu() {
+        let now = withObservationTracking { currentMenu() } onChange: { [weak self] in
+            Task { @MainActor in self?.watchMenu() }
+        }
+        if menu != now { menu = now }
+    }
+}
+
+/// What the menu bar's items for a window show, apart from the window: a tab switch that changes
+/// none of it rebuilds no menu.
+struct MenuState: Equatable {
+    var newBoard = false
+    /// A folder on this Mac (not a box's): its files, search and reload.
+    var local = false
+    var reopen = false
+    var stop = false
+    /// The active tab is a text file: Save and Go to Line.
+    var textFile = false
+    var saveAll = false
+    var showsExplorer = false
+    var terminalOpen = false
+    var terminalActive = false
 }

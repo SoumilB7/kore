@@ -247,8 +247,12 @@ struct ChatColumn: Equatable {
         let composer = min(760, max(width - 2 * padding, 0))
         return ChatColumn(
             maxWidth: .infinity, padding: max(padding + 12, Size.railWidth + Size.railInset),
-            composerMaxWidth: composer + 2 * padding, composerPadding: padding, composerSide: (width - composer) / 2)
+            composerMaxWidth: composer + 2 * padding, composerPadding: padding, composerSide: min((width - composer) / 2, sideCap))
     }
+
+    /// Past what `Size.Reminder.outside` asks at the largest zoom: a wider side changes nothing it reads.
+    /// (28 × the largest zoom 1.8 + gap 8 + edge 4 = 62.4.)
+    static let sideCap: CGFloat = 64
 
     /// Before the window has measured itself (galleries, previews).
     static let window = fitting(Layout.Window.defaultWidth)

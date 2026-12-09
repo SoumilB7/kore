@@ -189,7 +189,7 @@ struct ExplorerSidebar: View {
 
     private func key(_ press: KeyPress, rows: [FilesStore.Row]) -> KeyPress.Result {
         guard store.edit == nil else { return .ignored }
-        let index = store.selection.flatMap { selection in rows.firstIndex { $0.shows(selection) } }
+        let index = store.selection.flatMap { store.index(showing: $0) }
         func select(_ i: Int) {
             guard rows.indices.contains(i) else { return }
             store.pickOnly(rows[i].id)
@@ -502,17 +502,29 @@ private struct TreeList: View, Equatable {
         // The drop's badge at the pointer, over the row (or the space) it's on.
         .overlay(alignment: .topLeading) {
             if let badge = store.dropping.badge {
-                let index = badge.row.flatMap { path in rows.firstIndex { $0.shows(path) } } ?? rows.count
+                let index = badge.row.flatMap { store.index(showing: $0) } ?? rows.count
                 DropBadge(badge: badge).offset(y: CGFloat(index) * Size.Tree.row)
             }
         }
         .animation(Motion.fade, value: store.dropping.badge?.text)
+        // One right-click target for every row, the row's own menu by where it lands.
+        .koreRowsMenu("explorer") { [store, workspace, undo] point in
+            let rows = store.rows
+            let i = Int((point.local.y / Size.Tree.row).rounded(.down))
+            guard point.local.y >= 0, rows.indices.contains(i) else { return nil }
+            let row = rows[i]
+            return {
+                // A right-click outside the choice chooses just that row, as VS Code does.
+                if !store.isChosen(row) { store.pickOnly(row.id) }
+                return TreeMenu(path: row.id, isFolder: row.isFolder, store: store, workspace: workspace, undo: undo).items
+            }
+        }
         .padding(.bottom, Space.md)
         .onAppear {
             // Under a drag, a row at an edge brings its neighbour into view: the tree scrolls.
             store.dropping.nudge = { [store] path in
                 let rows = store.rows
-                guard let i = rows.firstIndex(where: { $0.shows(path) }) else { return }
+                guard let i = store.index(showing: path) else { return }
                 withAnimation(.linear(duration: 0.12)) {
                     if i + 1 < rows.count { proxy.scrollTo(rows[i + 1].id) }
                     if i > 0 { proxy.scrollTo(rows[i - 1].id) }
@@ -550,9 +562,9 @@ private struct TreeList: View, Equatable {
 
     /// The selected row's parent folder, whose guide is brighter.
     private func activeGuide(_ rows: [FilesStore.Row]) -> (path: String, depth: Int)? {
-        guard let selection = store.selection, let row = rows.first(where: { $0.shows(selection) }) else { return nil }
+        guard let selection = store.selection, let row = store.row(showing: selection) else { return nil }
         let parent = row.isFolder && row.isOpen ? row.id : store.parent(of: row.id)
-        guard parent != store.root, let folder = rows.first(where: { $0.id == parent }) else { return nil }
+        guard parent != store.root, let folder = store.row(showing: parent), folder.id == parent else { return nil }
         return (parent, folder.depth)
     }
 }
@@ -689,11 +701,6 @@ private struct TreeRow: View, Equatable {
             delegate: TreeDrop(
                 folder: dropFolder, store: store, workspace: workspace, undo: undoManager, row: row.id, isFolder: row.isFolder,
                 click: { click(count: 1, flags: []) }))
-        .koreContextMenu("explorer") {
-            // A right-click outside the choice chooses just that row, as VS Code does.
-            if !store.isChosen(row) { store.pickOnly(row.id) }
-            return TreeMenu(path: row.id, isFolder: row.isFolder, store: store, workspace: workspace, undo: undoManager).items
-        }
     }
 
     private var fill: Color {

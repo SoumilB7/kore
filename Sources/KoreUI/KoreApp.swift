@@ -276,10 +276,10 @@ private struct FileCommands: View {
     var body: some View {
         Button("New Tab") { workspace?.perform(.newTab) }
             .keyboardShortcut("t")
-            .disabled(workspace?.can(.newTab) != true)
+            .disabled(workspace == nil)
         Button("New Board") { workspace?.perform(.newBoard) }
             .keyboardShortcut("b", modifiers: [.command, .shift])
-            .disabled(workspace?.can(.newBoard) != true)
+            .disabled(workspace?.menu.newBoard != true)
 
         // Safari's tab keys. A folder window takes them before the menu (`TabKeys`); the
         // Welcome window has no tabs, so Close Tab closes it.
@@ -292,7 +292,7 @@ private struct FileCommands: View {
             else { app.reopenClosedWindow() }
         }
         .keyboardShortcut("t", modifiers: [.command, .shift])
-        .disabled(workspace?.canReopenClosedTab != true && !app.canReopenClosedWindow)
+        .disabled(workspace?.menu.reopen != true && !app.canReopenClosedWindow)
         Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
             .keyboardShortcut("w", modifiers: [.command, .shift])
         // D2: a box's window closes here only; this closes it on the box too.
@@ -319,10 +319,10 @@ private struct FileCommands: View {
         // VS Code's keys for moving the active tab.
         Button("Move Tab Right") { workspace?.perform(.moveTabRight) }
             .keyboardShortcut(.pageDown, modifiers: [.control, .shift])
-            .disabled(workspace?.can(.moveTabRight) != true)
+            .disabled(workspace == nil)
         Button("Move Tab Left") { workspace?.perform(.moveTabLeft) }
             .keyboardShortcut(.pageUp, modifiers: [.control, .shift])
-            .disabled(workspace?.can(.moveTabLeft) != true)
+            .disabled(workspace == nil)
 
         Button("Open Folder…") {
             if let folder = app.chooseFolder() {
@@ -345,18 +345,18 @@ private struct SaveCommands: View {
         @Bindable var autoSave = FileAutoSave.shared
         Button("Save") { workspace?.perform(.save) }
             .keyboardShortcut("s")
-            .disabled(workspace?.can(.save) != true)
+            .disabled(workspace?.menu.textFile != true)
         Button("Save All") { workspace?.perform(.saveAll) }
             .keyboardShortcut("s", modifiers: [.command, .option])
-            .disabled(workspace?.can(.saveAll) != true)
+            .disabled(workspace?.menu.saveAll != true)
         Toggle("Auto Save", isOn: $autoSave.isEnabled)
         Divider()
         Button("Go to File…") { workspace?.perform(.goToFile) }
             .keyboardShortcut("p")
-            .disabled(workspace?.can(.goToFile) != true)
+            .disabled(workspace?.menu.local != true)
         Button("Go to Line…") { workspace?.perform(.goToLine) }
             .keyboardShortcut("g", modifiers: .control)
-            .disabled(workspace?.can(.goToLine) != true)
+            .disabled(workspace?.menu.textFile != true)
     }
 }
 
@@ -384,22 +384,22 @@ private struct ExplorerCommands: View {
     @FocusedValue(\.workspace) private var workspace
 
     var body: some View {
-        Button(workspace?.showsExplorer == true ? "Hide Explorer" : "Show Explorer") { workspace?.perform(.toggleExplorer) }
+        Button(workspace?.menu.showsExplorer == true ? "Hide Explorer" : "Show Explorer") { workspace?.perform(.toggleExplorer) }
             .keyboardShortcut("e", modifiers: [.command, .shift])
-            .disabled(workspace?.can(.toggleExplorer) != true)
+            .disabled(workspace?.menu.local != true)
         Button("Search") { workspace?.perform(.search) }
             .keyboardShortcut("f", modifiers: [.command, .shift])
-            .disabled(workspace?.can(.search) != true)
+            .disabled(workspace?.menu.local != true)
         Divider()
         Button("Reload Tab") { workspace?.perform(.reloadTab) }
             .keyboardShortcut("r")
-            .disabled(workspace?.can(.reloadTab) != true)
+            .disabled(workspace?.menu.local != true)
         Button("Reload Window") { workspace?.perform(.reload) }
             .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(workspace?.can(.reload) != true)
+            .disabled(workspace?.menu.local != true)
         Button("Stop") { workspace?.perform(.stop) }
             .keyboardShortcut(".")
-            .disabled(workspace?.can(.stop) != true)
+            .disabled(workspace?.menu.stop != true)
         Divider()
     }
 }
@@ -414,7 +414,7 @@ private struct TerminalCommands: View {
         Button("Rename Terminal…") {
             if let panel = workspace?.terminals, let entry = panel.active { panel.startRename(entry) }
         }
-        .disabled(workspace?.terminals.isOpen != true || workspace?.terminals.active == nil)
+        .disabled(workspace?.menu.terminalOpen != true || workspace?.menu.terminalActive != true)
         Button("New Terminal") { workspace?.terminals.newShell() }
             .keyboardShortcut("`", modifiers: [.control, .shift])
             .disabled(workspace == nil)

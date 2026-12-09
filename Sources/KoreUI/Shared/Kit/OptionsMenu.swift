@@ -117,7 +117,7 @@ final class OptionsMenu {
             let targets = ContextOptions.Target.all.allObjects.filter {
                 let point = $0.convert(event.locationInWindow, from: nil)
                 return $0.window === window && !$0.isHiddenOrHasHiddenAncestor
-                    && $0.bounds.contains(point) && $0.visibleRect.contains(point)
+                    && $0.bounds.contains(point) && $0.visibleRect.contains(point) && $0.offers(event)
             }
             Self.storyNote("secondary at \(event.locationInWindow): \(targets.map(\.source)); near \(ContextOptions.Target.all.allObjects.filter { $0.window === window && $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }.map { "\($0.source) visible \($0.visibleRect) hidden \($0.isHiddenOrHasHiddenAncestor)" })")
             // A modal's own menu, over whatever it covers.
@@ -408,14 +408,25 @@ private struct OptionsList: View {
     }
 }
 
+/// Where a secondary click landed in a target over many rows: in the target (top-left origin)
+/// and in SwiftUI's global space.
+struct ContextPoint {
+    let local: CGPoint
+    let global: CGPoint
+}
+
 private struct ContextOptions: NSViewRepresentable {
     let items: () -> [OptionItem]
     let source: String
     var modal = false
     /// A secondary click that opens a popup of its own rather than a list of items.
     var perform: (() -> Void)? = nil
+    /// Many rows' one target: the items for the row at a point, nil where there's none.
+    var rows: ((ContextPoint) -> (() -> [OptionItem])?)? = nil
     func makeNSView(context: Context) -> Target { Target() }
-    func updateNSView(_ view: Target, context: Context) { view.items = items; view.source = source; view.modal = modal; view.perform = perform }
+    func updateNSView(_ view: Target, context: Context) {
+        view.items = items; view.source = source; view.modal = modal; view.perform = perform; view.rows = rows
+    }
     final class Target: NSView {
         static let all = NSHashTable<Target>.weakObjects()
         var items: (() -> [OptionItem])?
@@ -423,14 +434,24 @@ private struct ContextOptions: NSViewRepresentable {
         /// Over the rest of the window (the image viewer): it wins over the targets it covers.
         var modal = false
         var perform: (() -> Void)?
+        var rows: ((ContextPoint) -> (() -> [OptionItem])?)?
+        override var isFlipped: Bool { true }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if window == nil { Self.all.remove(self) } else { Self.all.add(self) }
         }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        private func rowItems(_ event: NSEvent) -> (() -> [OptionItem])? {
+            guard let rows, let content = window?.contentView else { return nil }
+            let at = event.locationInWindow
+            return rows(ContextPoint(local: convert(at, from: nil), global: CGPoint(x: at.x, y: content.bounds.height - at.y)))
+        }
+        /// A many-rows target takes the click only on a row.
+        func offers(_ event: NSEvent) -> Bool { rows == nil || rowItems(event) != nil }
         func show(_ event: NSEvent) {
             if let perform { return perform() }
             guard let window else { return }
+            let items = rows == nil ? items : rowItems(event)
             OptionsMenu.shared.show(items?() ?? [], at: event.locationInWindow, in: window, source: source)
         }
     }
@@ -439,6 +460,12 @@ private struct ContextOptions: NSViewRepresentable {
 extension View {
     func koreContextMenu(_ source: String, modal: Bool = false, items: @escaping () -> [OptionItem]) -> some View {
         overlay { ContextOptions(items: items, source: source, modal: modal).accessibilityHidden(true) }
+    }
+
+    /// One target over many rows, in place of one per row: `rows` gives the items of the row
+    /// at a click's point, nil off the rows. The routing is `koreContextMenu`'s.
+    func koreRowsMenu(_ source: String, rows: @escaping (ContextPoint) -> (() -> [OptionItem])?) -> some View {
+        overlay { ContextOptions(items: { [] }, source: source, rows: rows).accessibilityHidden(true) }
     }
 
     /// A hover tooltip that steps aside while a Kore popup is open: AppKit's tooltip areas

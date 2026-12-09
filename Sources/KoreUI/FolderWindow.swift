@@ -8,6 +8,9 @@ struct FolderWindow: View {
     @StateObject private var workspace: Local<Workspace>
     @StateObject private var fullScreen = Local(false)
     @StateObject private var historyOpen = Local(false)
+    /// The clock's frame, kept without redrawing the window as it moves (each step of a resize);
+    /// `clockFrame` redraws only while History is open and hangs from it.
+    @StateObject private var clockSpot = Held(CGRect.zero)
     @StateObject private var clockFrame = Local(CGRect.zero)
     /// The content's width while a leading pane's sash drags: it lays out once, as the drag ends.
     @StateObject private var heldContent = Local<CGFloat?>(nil)
@@ -47,7 +50,10 @@ struct FolderWindow: View {
                         leadingInset: fullScreen.value ? 10 : 82,
                         explorerDock: docked ? workspace.explorerWidth : devicesDocked ? workspace.devicesWidth : nil,
                         historyOpen: $historyOpen.value,
-                        clockFrame: $clockFrame.value
+                        clockFrame: Binding(get: { clockSpot.value }, set: { spot in
+                            clockSpot.value = spot
+                            if historyOpen.value { clockFrame.value = spot }
+                        })
                     )
                 }
                 .zIndex(1)
@@ -58,6 +64,7 @@ struct FolderWindow: View {
                             .boxGitShown(box, in: workspace)
                         ExplorerSash(width: Binding(get: { workspace.explorerWidth }, set: { workspace.explorerWidth = $0 })) { held in
                             heldContent.value = held ? content : nil
+                            workspace.paneDragging = held
                         }
                     } else if docked, let store = workspace.files {
                         ExplorerSidebar(workspace: workspace, store: store, floating: false)
@@ -66,6 +73,7 @@ struct FolderWindow: View {
                             .zIndex(heldContent.value == nil ? 0 : 1)
                         ExplorerSash(width: Binding(get: { workspace.explorerWidth }, set: { workspace.explorerWidth = $0 })) { held in
                             heldContent.value = held ? content : nil
+                            workspace.paneDragging = held
                         }
                     } else if devicesDocked {
                         // Devices takes the explorer's place: one leading pane at a time.
@@ -75,6 +83,7 @@ struct FolderWindow: View {
                             .zIndex(heldContent.value == nil ? 0 : 1)
                         DevicesSash(width: Binding(get: { workspace.devicesWidth }, set: { workspace.devicesWidth = $0 })) { dragging in
                             heldContent.value = dragging ? content : nil
+                            workspace.paneDragging = dragging
                         }
                     }
                     TerminalWorkspace(workspace: workspace)
@@ -93,7 +102,7 @@ struct FolderWindow: View {
                         // sits on the content, below the title bar (a text field in an overlay
                         // reaching into the title bar took no typing).
                         .overlay(alignment: .topTrailing) {
-                            HistoryPanel(workspace: workspace, isOpen: historyOpen.value, anchor: clockFrame.value) {
+                            HistoryPanel(workspace: workspace, isOpen: historyOpen.value, anchor: clockSpot.value) {
                                 historyOpen.value = false
                             }
                             .frame(width: min(380, max(geometry.size.width - 16, 200)))

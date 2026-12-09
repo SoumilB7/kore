@@ -13,6 +13,9 @@ public final class ClaudeTranscript: @unchecked Sendable {
     private var links = Links()
     /// Bytes indexed so far (always whole lines).
     private var indexed: UInt64 = 0
+    /// The last `prompts`, by where it read back from and the file's length then: shown again
+    /// (each switch to a compacted chat) with nothing written since, it reads no lines.
+    private var said: (before: String, length: UInt64, prompts: [(text: String, startsTurn: Bool, summary: Bool)])?
 
     static let chunk = 1 << 20
     /// Below this a transcript is indexed whole at once: it takes a few milliseconds.
@@ -50,11 +53,12 @@ public final class ClaudeTranscript: @unchecked Sendable {
     public func prompts(before: String) -> [(text: String, startsTurn: Bool, summary: Bool)] {
         lock.withLock {
             refresh()
+            if let said, said.before == before, said.length == indexed { return said.prompts }
             let ids = ClaudeHistory.walk(links, before: before, userTurns: .max).ids.filter { id in
                 links.id(of: id).flatMap { links[$0] }.map { $0.isPrompt || $0.isQueuedCommand } == true
             }
             let read = lines(ids, in: links)
-            return ids.compactMap { id in
+            let prompts: [(text: String, startsTurn: Bool, summary: Bool)] = ids.compactMap { id in
                 let starts = links.id(of: id).flatMap { links[$0]?.isPrompt } == true
                 guard let line = read[id], let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
                     return starts ? ("", true, false) : nil
@@ -63,6 +67,8 @@ public final class ClaudeTranscript: @unchecked Sendable {
                 // Another session's message or a notice, taken mid-turn: not the user's.
                 return text != nil || starts ? (text ?? "", starts, entry["isCompactSummary"] as? Bool == true) : nil
             }
+            said = (before, indexed, prompts)
+            return prompts
         }
     }
 

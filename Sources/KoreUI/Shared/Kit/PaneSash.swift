@@ -69,6 +69,7 @@ struct PaneSash: View {
                 if SashPointer.over { SashPointer.over = false }
             }
             .onTapGesture(count: 2, perform: reset)
+            .onAppear { if DevBench.isOn { Self.benched = drive } }
             .padding(.horizontal, -(hit - Stroke.hairline) / 2)
             .zIndex(2)
     }
@@ -77,6 +78,16 @@ struct PaneSash: View {
     /// the pointer, a trailing one grows as it goes the other way. Within `range`.
     static func width(base: CGFloat, moved: CGFloat, edge: Edge, range: ClosedRange<CGFloat>) -> CGFloat {
         min(max(edge == .leading ? base + moved : base - moved, range.lowerBound), range.upperBound)
+    }
+
+    /// The dev bench's `sash` step: the sash shown last, moved `moved` points into a drag as the
+    /// pointer moves it, and let go with nil.
+    @MainActor static var benched: ((CGFloat?) -> Void)?
+
+    private func drive(_ moved: CGFloat?) {
+        guard let moved else { return end() }
+        if start.value == nil { begin(at: 0) }
+        width = Self.width(base: start.value ?? width, moved: moved, edge: edge, range: range)
     }
 
     private func begin(at moved: CGFloat) {

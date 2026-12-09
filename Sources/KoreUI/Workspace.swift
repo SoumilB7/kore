@@ -283,8 +283,14 @@ package final class Workspace {
             saveExplorer()
         }
     }
+    /// The menu bar's view of the window (`watchMenu`).
+    var menu = MenuState()
     var explorerWidth = Layout.Explorer.width {
-        didSet { saveExplorer() }
+        didSet { if !paneDragging { saveExplorer() } }
+    }
+    /// A leading pane's sash is being dragged: its width is saved once, as the drag ends.
+    @ObservationIgnored var paneDragging = false {
+        didSet { if oldValue, !paneDragging { saveExplorer() } }
     }
     /// KoreNet's devices as the window's leading pane (the network icon, Kore ▸ Devices…), in the
     /// explorer's place: opening one closes the other. Kept with the explorer's state.
@@ -295,7 +301,7 @@ package final class Workspace {
         }
     }
     package var devicesWidth = Layout.Devices.width {
-        didSet { saveExplorer() }
+        didSet { if !paneDragging { saveExplorer() } }
     }
     /// The title row's Sync button: a box's window only.
     var hasBoxButton: Bool { box != nil }
@@ -369,6 +375,7 @@ package final class Workspace {
         Self.made += 1
         openedOrder = Self.made
         Self.all.add(self)
+        watchMenu()
         // Restored file tabs follow the disk too.
         if tabs.contains(where: { $0.file != nil }) { _ = filesStore() }
         // Coming back to Kore checks the folder is still where it was (one lookup, no polling).

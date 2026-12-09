@@ -144,6 +144,18 @@ struct BoxExplorer: View {
                     }
                 }
                 .animation(Motion.fade, value: store.dropping.badge?.text)
+                // One right-click target for every row, the row's own menu by where it lands.
+                .koreRowsMenu("explorer") { [store, workspace] point in
+                    let rows = store.rows
+                    let i = Int((point.local.y / Size.Tree.row).rounded(.down))
+                    guard point.local.y >= 0, rows.indices.contains(i) else { return nil }
+                    let row = rows[i]
+                    guard row.kind == .node else { return { [] } }
+                    return {
+                        if !store.isChosen(row.id) { store.pickOnly(row.id) }
+                        return BoxTreeMenu(path: row.id, isFolder: row.isFolder, store: store, workspace: workspace).items
+                    }
+                }
                 .padding(.bottom, Space.md)
                 // The empty part below the rows: the keys come to the tree; a drop there goes
                 // into the folder itself.
@@ -380,11 +392,6 @@ private struct BoxTreeRow: View {
         .onDrop(
             of: BoxDrop.types,
             delegate: BoxDrop(folder: row.isFolder ? row.id : store.parent(of: row.id), store: store, workspace: workspace, row: row.id, isFolder: row.isFolder))
-        .koreContextMenu("explorer") {
-            guard row.kind == .node else { return [] }
-            if !store.isChosen(row.id) { store.pickOnly(row.id) }
-            return BoxTreeMenu(path: row.id, isFolder: row.isFolder, store: store, workspace: workspace).items
-        }
     }
 
     private var name: AttributedString {
