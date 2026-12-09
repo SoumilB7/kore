@@ -1072,7 +1072,7 @@ private struct InlineNameField: View {
 
     /// The dropped files, widened to the whole chosen set when the drag started on one of them.
     static func expand(_ urls: [URL]) -> [URL] {
-        guard urls.count == 1, paths.count > 1, paths.contains(urls[0].path) else { return urls }
+        guard urls.count == 1, paths.count > 1, paths.map(realPath).contains(realPath(urls[0].path)) else { return urls }
         defer { paths = [] }
         return paths.map { URL(fileURLWithPath: $0) }
     }
@@ -1330,12 +1330,8 @@ private struct TreeDrop: DropDelegate {
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         // Back on the row it started from: no fill, and the drop is the click.
-        if fromHere { return DropProposal(operation: .move) }
-        switch update(info) {
-        case .refused: return DropProposal(operation: .forbidden)
-        case .move: return DropProposal(operation: .move)
-        case .copy: return DropProposal(operation: .copy)
-        }
+        if fromHere { return DropProposal(operation: DropRules.proposal(.move)) }
+        return DropProposal(operation: DropRules.proposal(update(info)))
     }
 
     private func update(_ info: DropInfo) -> DropAct {
@@ -1371,7 +1367,7 @@ private struct TreeDrop: DropDelegate {
             for provider in providers {
                 if let url = await Self.url(provider) { urls.append(url) }
             }
-            if let row, let click, TreeDrag.paths == [row], urls.count == 1, realPath(urls[0].path) == row {
+            if let row, let click, TreeDrag.paths == [row], urls.count == 1, realPath(urls[0].path) == realPath(row) {
                 TreeDrag.paths = []
                 return click()
             }

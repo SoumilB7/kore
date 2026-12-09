@@ -1,5 +1,6 @@
 import AppKit
 import HostClient
+import KoreCore
 import Testing
 
 @testable import KoreUI
@@ -98,5 +99,38 @@ struct TreeDroppingTests {
         #expect(FileCarry.isStaging(".proj.kore-1a2b3c4d"))
         #expect(FileCarry.isStaging(".kore-copy-1a2b3c4d"))
         #expect(!FileCarry.isStaging(".env") && !FileCarry.isStaging("notes.kore-1a2b3c4d") && !FileCarry.isStaging(".a.kore-zzzzzzzz"))
+    }
+
+    /// The owner (0.3.14): a folder dragged under another did nothing. AppKit is told a copy for
+    /// a move (SwiftUI's own drags offer it nothing else, so a move was turned away and the drop
+    /// never came); the drop still moves, as the badge says.
+    @Test func aMoveIsProposedToAppKitAsACopyAndStillMoves() {
+        #expect(DropRules.proposal(.move) == .copy && DropRules.proposal(.copy) == .copy && DropRules.proposal(.refused) == .forbidden)
+        let rows = DragSources(places: [.mac("/r/Z-docs/agent-v1")], fromKore: true)
+        #expect(DropRules.act(rows, into: .mac("/r/Agents"), flags: []) == .move)
+        let boxRows = DragSources(places: [.box(alias: "mybox", path: "/home/me/Onfinance/Z-docs/agent-v1")], fromKore: true)
+        let into = FilePlace.box(alias: "mybox", path: "/home/me/Onfinance/Agents")
+        #expect(DropRules.act(boxRows, into: into, flags: []) == .move)
+        #expect(DropRules.badge(.move, sources: boxRows, into: into, shown: "Agents") == "Move to Agents/")
+    }
+
+    /// A folder opened through a link: its rows are named by the link, the drag's files by where
+    /// it leads. They're still the tree's own rows, so a drop moves them (it copied).
+    @Test func aTreeOpenedThroughALinkStillMovesItsRows() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tree-link-\(UUID().uuidString.prefix(6))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let real = root.appendingPathComponent("real")
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("Z-docs/agent-v1"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: real.appendingPathComponent("Agents"), withIntermediateDirectories: true)
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let row = link.appendingPathComponent("Z-docs/agent-v1").path
+        let onBoard = realPath(row)
+        #expect(onBoard != row)
+        let sources = DragSources.mac([onBoard], tree: [row].map(realPath))
+        #expect(sources.fromKore && sources.places == [.mac(onBoard)])
+        #expect(DropRules.act(sources, into: .mac(realPath(link.appendingPathComponent("Agents").path)), flags: []) == .move)
+        // The tree's names as they were: Finder's files, a copy.
+        #expect(!DragSources.mac([onBoard], tree: [row]).fromKore)
     }
 }

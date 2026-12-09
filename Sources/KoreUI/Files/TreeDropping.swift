@@ -31,9 +31,15 @@ struct DragSources: Equatable {
         if urls.isEmpty, BoxDrag.active, let alias = BoxDrag.alias {
             return DragSources(places: BoxDrag.paths.map { .box(alias: alias, path: $0) }, fromKore: true)
         }
-        let paths = urls.map { realPath($0.path) }
-        let fromKore = !paths.isEmpty && !TreeDrag.paths.isEmpty && paths.allSatisfy(TreeDrag.paths.contains)
-        let all = fromKore && paths.count == 1 ? TreeDrag.paths : paths
+        return mac(urls.map { realPath($0.path) }, tree: TreeDrag.paths.map(realPath))
+    }
+
+    /// Files on the drag (their real paths), from a Kore tree when they're its dragged rows
+    /// (`tree`, real paths too: a folder opened through a link names its rows by the link, the
+    /// pasteboard by where it leads, and they'd never match, so a move would go as a copy).
+    static func mac(_ paths: [String], tree: [String]) -> DragSources {
+        let fromKore = !paths.isEmpty && !tree.isEmpty && paths.allSatisfy(tree.contains)
+        let all = fromKore && paths.count == 1 ? tree : paths
         return DragSources(places: all.map { .mac($0) }, fromKore: fromKore)
     }
 
@@ -70,6 +76,12 @@ enum DropRules {
         if move, sameDevice, sources.places.allSatisfy({ $0.parent == folder }) { return .refused }
         return move ? .move : .copy
     }
+
+    /// What a tree tells AppKit while a drag is over it: a copy for a move too. SwiftUI's own drags
+    /// (a tree's rows, `onDrag`) offer AppKit a copy only, so a proposed move was turned away and
+    /// the drop never came (the owner, 0.3.14: a folder dragged under another did nothing). The
+    /// tree's badge says what a drop does, and the drop does it (`act`), whatever AppKit's cursor.
+    static func proposal(_ act: DropAct) -> DropOperation { act == .refused ? .forbidden : .copy }
 
     /// "Copy to src/", "Move to mybox: src/", "Can't drop here". `shown`: the folder as the tree
     /// names it.

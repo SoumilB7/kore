@@ -678,13 +678,7 @@ private struct BoxDrop: DropDelegate {
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.fileURL]) || BoxDrag.active }
     func dropEntered(info: DropInfo) { _ = update(info) }
     func dropExited(info: DropInfo) { store.dropping.out(row: row) }
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        switch update(info) {
-        case .refused: DropProposal(operation: .forbidden)
-        case .move: DropProposal(operation: .move)
-        case .copy: DropProposal(operation: .copy)
-        }
-    }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: DropRules.proposal(update(info))) }
 
     private func update(_ info: DropInfo) -> DropAct {
         let sources = DragSources.now()
