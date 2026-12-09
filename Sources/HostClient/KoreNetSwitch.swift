@@ -1513,6 +1513,7 @@ package final class KoreNetSwitch: NetRouter {
         let commandLists = connection.listsForHello()
         // 0.3.14: a link dialled beside the live SSH one says so (`LinkStandby`).
         let beside = connection.dialsBeside
+        let at = connection.boxAt
         let reached = Mutex<String?>(nil)
         return NetTransport(
             route: .tailnet,
@@ -1576,6 +1577,8 @@ package final class KoreNetSwitch: NetRouter {
                 setup.commandLists = commandLists
                 // 0.3.14: this Mac reads deflated frames, the box's welcome and snapshot too.
                 setup.linkCaps = [LinkZip.cap] + (beside ? [LinkStandby.hint] : [])
+                // 0.3.14 (S4): what it holds of the box, so a reconnect takes only what changed.
+                (setup.linkEpoch, setup.linkRev) = (at?.epoch, at?.rev)
                 return NetTransport.Opened(fd: fd, setup: setup)
             },
             established: { [weak self, weak connection] _, append in
@@ -1654,6 +1657,7 @@ package final class KoreNetSwitch: NetRouter {
         let noRoute = on && !routes
         let (keys, names, others) = (boxKeys(entry, book: book), boxNames(entry), otherKeys(entry, book: book))
         let key = connection.alias
+        let at = connection.boxAt
         return NetTransport(route: .ssh) { [weak self] in
             let identity = try identities.get(env)
             if noRoute, let host = env.hostOf(alias), BoxNodes.overTailnet(host) {
@@ -1672,6 +1676,8 @@ package final class KoreNetSwitch: NetRouter {
             setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey, enclaveKey: MacIdentity.isEnclave(identity.signer))
             // 0.3.14: this Mac reads deflated frames, the box's welcome and snapshot too.
             setup.linkCaps = [LinkZip.cap]
+            // 0.3.14 (S4): what it holds of the box, so a reconnect takes only what changed.
+            (setup.linkEpoch, setup.linkRev) = (at?.epoch, at?.rev)
             return NetTransport.Opened(fd: fd, setup: setup, onClose: onClose)
         }
     }

@@ -62,8 +62,9 @@ extension HostDaemon {
             arsenalSwitch = HostSwitch(on: false, rev: arsenalSwitch.rev + 1)
         }
         HostJournal.note("arsenal switch", ["on": on ? "1" : "0", "by": by, "reason": reason, "rev": "\(arsenalSwitch.rev)", "saved": saved ? nil : "0"])
+        let rev = revs.note(extras: true)
         for connection in provenClients where connection.takesPushes() {
-            connection.send(.delta(rev: connection.nextRev(), windows: nil, chats: nil, removed: nil, extras: switchExtras))
+            connection.send(.delta(rev: connection.sent(rev), windows: nil, chats: nil, removed: nil, extras: switchExtras))
         }
         return saved
     }

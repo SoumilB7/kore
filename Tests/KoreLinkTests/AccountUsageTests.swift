@@ -86,7 +86,7 @@ struct AccountUsageTests {
     /// The fixture's delta is what the wire carries: each CLI's logins, encoded byte for byte.
     @Test func theFixtureDeltaCarriesEachLogin() throws {
         let message = try LinkMessage.decode(LinkFixtureTests.bytes("delta.usage"))
-        guard case .delta(_, _, _, _, let extras) = message else {
+        guard case .delta(_, _, _, _, let extras, _) = message else {
             Issue.record("not a delta")
             return
         }

@@ -59,7 +59,13 @@ package final class HostDaemon {
     /// The key changes (`HostRekeys`) told to the linked owner devices, by device and time: those
     /// from before launch were said by `facts` and the box line already.
     var keyChangesTold: Set<String> = []
-    private let epoch = UUID().uuidString.lowercased()
+    let epoch = UUID().uuidString.lowercased()
+    /// 0.3.14 (S4): the revisions every client's snapshot and deltas carry, and what changed at
+    /// each, for a client back after a drop (`LinkClient.welcomed`).
+    var revs = HostRevs()
+    /// The grant each device's (or grant's) last state was made for: a link back under another
+    /// gets a snapshot, not a catch-up.
+    var linkedControl: [String: GrantControl] = [:]
     /// A chat's CLI stops after this long with nothing to do; the next send resumes it.
     package var idleAfter: TimeInterval = 600
     package var maxRunning = 3
@@ -492,8 +498,9 @@ package final class HostDaemon {
         closedChats.append(hc)
         if prune { pruneClosed() }
         noteAttention([hc])
+        let rev = revs.note(removed: [hc.id], windows: true)
         for connection in connections where connection.proven && connection.takesPushes() {
-            connection.send(.delta(rev: connection.nextRev(), windows: windows, chats: nil, removed: [hc.id]))
+            connection.send(.delta(rev: connection.sent(rev), windows: windows, chats: nil, removed: [hc.id]))
         }
         arsenalNoted(hc)
     }
@@ -503,6 +510,7 @@ package final class HostDaemon {
         let month = Date().addingTimeInterval(-30 * 86400)
         while let oldest = closedChats.first, closedChats.count > Self.keptClosed || oldest.closedAt < month {
             closedChats.removeFirst()
+            letGo(oldest.id)
             oldest.remove()
             lastWork.forget(chat: oldest.id, cli: oldest.record.provider)
         }
@@ -528,11 +536,28 @@ package final class HostDaemon {
     /// Closed chats kept for reopening.
     static let keptClosed = 50
 
+    /// 0.3.14 (S4, F14): chats let go for good this run (past History, or cut elsewhere), so a
+    /// command naming one is told it's gone; one the box never had is unknown (a client ahead of it
+    /// asks again once it has the box's state).
+    private var goneIds = Set<String>()
+
+    /// Why a chat id names no open chat here: gone (closed, or let go), or unknown.
+    func missing(_ id: String) -> (code: ResultCode, message: String) {
+        if goneIds.contains(id) || closedChats.contains(where: { $0.id == id }) { return (.goneChat, "That chat isn't on the box any more.") }
+        return (.unknownRef, "This box doesn't know that chat.")
+    }
+
+    private func letGo(_ id: String) {
+        if goneIds.count >= 4096 { goneIds.removeAll() }
+        goneIds.insert(id)
+    }
+
     /// 1.11: a cut's source, once its copy is placed elsewhere: out of the box's chats and the
     /// closed ones it keeps, its record and log gone (its session files went to the box's trash).
     func forget(_ hc: HostChat) {
         if chats.contains(where: { $0 === hc }) { close(hc) }
         closedChats.removeAll { $0 === hc }
+        letGo(hc.id)
         hc.remove()
         lastWork.forget(chat: hc.id, cli: hc.record.provider)
     }
@@ -715,8 +740,9 @@ package final class HostDaemon {
     private func pushClis() {
         let carried = linkClis
         let hash = LinkExtras.hash(carried)
+        let rev = revs.note(extras: true)
         for connection in connections where connection.proven && (connection.control ?? .watch) >= .act && connection.takesPushes() {
-            connection.send(.delta(rev: connection.nextRev(), windows: nil, chats: nil, removed: nil, extras: LinkExtras(clis: carried, clisHash: hash)))
+            connection.send(.delta(rev: connection.sent(rev), windows: nil, chats: nil, removed: nil, extras: LinkExtras(clis: carried, clisHash: hash)))
         }
     }
 
@@ -1134,6 +1160,8 @@ package final class HostDaemon {
     func broadcast(windows: Bool = false, chats changed: [HostChat]) {
         noteAttention(changed)
         noteChats()
+        // Counted even with no one linked: a client back later is sent what changed meanwhile.
+        if windows || !changed.isEmpty { revs.note(chats: changed.map(\.id), windows: windows) }
         guard !connections.isEmpty else { return }
         let windows = windows ? self.windows : nil
         guard !changed.isEmpty || windows != nil else { return }
@@ -1192,7 +1220,10 @@ package final class HostDaemon {
         // A Mac with full control may raise into Full access; a phone stays at Auto.
         let fullAccess = control == .full && !phone
         let hc = command.chatId.flatMap(chat)
-        if command.chatId != nil, hc == nil { return fail(.goneChat, "No such chat on this box.") }
+        if let ref = command.chatId, hc == nil {
+            let missing = missing(ref)
+            return fail(missing.code, missing.message)
+        }
         if let hc, let refusal = Self.held(hc) { return fail(refusal.code, refusal.message) }
         switch command {
         case .send(_, let text, let blobs):
@@ -1502,8 +1533,9 @@ package final class HostDaemon {
             let now = await Task.detached(priority: .utility) { await GitHubLogin.signedIn(environment: environment) }.value
             guard let self, now != self.ghSignedIn else { return }
             self.ghSignedIn = now
+            let rev = self.revs.note(extras: true)
             for connection in self.connections where connection.proven {
-                connection.send(.delta(rev: connection.nextRev(), windows: nil, chats: nil, removed: nil, extras: LinkExtras(ghSignedIn: now)))
+                connection.send(.delta(rev: connection.sent(rev), windows: nil, chats: nil, removed: nil, extras: LinkExtras(ghSignedIn: now)))
             }
         }
     }
@@ -1532,8 +1564,9 @@ package final class HostDaemon {
                     // Read off the main thread, as on a connect.
                     self.ghSignedIn = await Task.detached(priority: .utility) { await GitHubLogin.signedIn(environment: environment) }.value
                     reply(.init(id: id + ":done", ok: ok, message: ok ? "gh is signed in." : "gh didn't sign in."))
+                    let rev = self.revs.note(extras: true)
                     for connection in self.connections where connection.proven {
-                        connection.send(.delta(rev: connection.nextRev(), windows: nil, chats: nil, removed: nil, extras: LinkExtras(ghSignedIn: self.ghSignedIn)))
+                        connection.send(.delta(rev: connection.sent(rev), windows: nil, chats: nil, removed: nil, extras: LinkExtras(ghSignedIn: self.ghSignedIn)))
                     }
                 }
             })

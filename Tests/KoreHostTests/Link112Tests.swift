@@ -424,7 +424,10 @@ struct AttentionTests {
         try await until { events(client).contains { $0.0 == .open } }
         let mark = client.got.count
         client.socket.send(.presence(onScreen: true, chatId: s.hc.id))
-        try await until { client.got[mark...].contains { if case .snapshot = $0 { true } else { false } } }
+        // What it missed since the revision it was last sent (S4a): the chat with its card.
+        try await until {
+            client.got[mark...].contains { if case .delta(_, _, let chats?, _, _, _?) = $0 { chats.contains { $0.id == s.hc.id } } else { false } }
+        }
     }
 
     @Test func aClientThatNeverSaysIsOnScreen() async throws {

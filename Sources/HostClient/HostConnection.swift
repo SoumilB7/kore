@@ -101,6 +101,14 @@ package final class HostConnection {
     /// 0.3.13: the box's "/" lists by their hash (`ChatMeta.commandsHash`): each comes once per
     /// link, and a meta naming one gets it from here.
     @ObservationIgnored package private(set) var commandLists: [String: [LinkSlash]] = [:]
+    /// 0.3.14 (S4, §7b): the box run (its welcome's epoch) and the revision this side last applied
+    /// in it, said at each dial: a box that kept what changed since sends only that. In memory only:
+    /// a Kore started again holds the cache, not a revision, and takes a snapshot.
+    @ObservationIgnored package private(set) var boxAt: LinkMessage.Cursor?
+    /// The next link names no revision, so it takes a snapshot (as after a Kore start).
+    package func forgetBoxAt() { boxAt = nil }
+    /// The welcome's epoch, until a snapshot or delta gives this side a revision in it.
+    @ObservationIgnored private var boxEpoch: String?
     @ObservationIgnored package private(set) var providers: [ProviderInfo] = []
     /// The welcome's: what the box offers this grant (1.5's "stream" with full control), and the
     /// grant's control.
@@ -152,6 +160,14 @@ package final class HostConnection {
     @ObservationIgnored package var sleep: nonisolated(nonsending) @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// How long a probe waits for any word from the box before the link counts as dead.
     @ObservationIgnored package var probeWait: Duration = .seconds(5)
+    /// 0.3.14 (S4, §7b "Patience that follows the network"): the link's round trip, from its checks'
+    /// own answers, smoothed; a check waits at least `roundTrips` of them, so a slow link (a phone's
+    /// hotspot, a congested uplink) isn't dropped for being slow. Nil until a check is answered.
+    @ObservationIgnored package private(set) var roundTrip: Duration?
+    package static let roundTrips = 4
+    /// The clock a check's round trip is read on (a test's own).
+    @ObservationIgnored package var now: @Sendable () -> ContinuousClock.Instant = { .now }
+    @ObservationIgnored private var probeSentAt: ContinuousClock.Instant?
     /// A command unanswered this long probes the link.
     @ObservationIgnored package var unansweredAfter: Duration = .seconds(10)
     /// Each box usage ledger line pulled on link-up (`usage.since`), as forwarded usage.
@@ -716,6 +732,12 @@ package final class HostConnection {
 
     /// Commands that go ahead of what was sent before them (`HostTransport.send(_:urgent:)`).
     private var urgentIds: Set<String> = []
+    /// 0.3.14 (S4, F14): commands waiting on their answer, as sent; one answered `unknown.ref` (the
+    /// box didn't know what it named: this side may be ahead of it) is asked once more after the
+    /// box's next state, and its second answer stands.
+    private var sentNow: [String: Data] = [:]
+    private var askAgain: [String] = []
+    private var askedAgain: Set<String> = []
 
     /// `resending`: a link that drops before the answer sends it again once it's back (a forwarded
     /// call, which the box runs once per id).
@@ -724,7 +746,12 @@ package final class HostConnection {
         let id = "c\(serial).\(tag)"
         let data = payload(id)
         if urgent { urgentIds.insert(id) }
-        defer { urgentIds.remove(id) }
+        sentNow[id] = data
+        defer {
+            urgentIds.remove(id)
+            sentNow[id] = nil
+            askedAgain.remove(id)
+        }
         if case .refused(let why) = phase { return LinkMessage.Result(id: id, ok: false, code: .unknown, message: why.line(name)) }
         if resending {
             resend[id] = data
@@ -1211,7 +1238,12 @@ package final class HostConnection {
             HostLog.note(alias, "unreadable frame", nil)
             return
         }
-        if case .folders(let id, _) = inbound, id == probeAsked {} else { talked += 1 }
+        if case .folders(let id, _) = inbound, id == probeAsked {
+            if let at = probeSentAt { tookRoundTrip(now() - at) }
+            probeSentAt = nil
+        } else {
+            talked += 1
+        }
         switch inbound {
         case .events(let events):
             followers[events.chatId]?.follower?.streamed(events)
@@ -1255,8 +1287,9 @@ package final class HostConnection {
     private func handle(_ message: LinkMessage, raw: Data) {
         switch message {
         case .challenge:
-            put(HostWire.hello(build: HostLog.build, clisHash: clisHash, commandLists: listsForHello(), deflate: takesDeflate))
+            put(HostWire.hello(build: HostLog.build, clisHash: clisHash, commandLists: listsForHello(), deflate: takesDeflate, at: boxAt))
         case .welcome(let welcome):
+            boxEpoch = welcome.epoch
             hostOlder = HostWire.older(welcome)
             hostVersion = welcome.host.koreVersion
             hostUnsigned = welcome.host.unsignedBy
@@ -1311,7 +1344,8 @@ package final class HostConnection {
             case .unreadable: drop("\(NodeNames.name(alias)) can't read its device list")
             default: drop("\(NodeNames.name(alias)) said \(reason.rawValue)")
             }
-        case .snapshot(_, let windows, let chats, let extras):
+        case .snapshot(let rev, let windows, let chats, let extras):
+            applied(rev)
             self.windows = windows
             let old = self.chats
             self.chats = Dictionary(chats.map { ($0.id, resolved($0)) }, uniquingKeysWith: { _, b in b })
@@ -1322,19 +1356,15 @@ package final class HostConnection {
             }
             arsenalOff = extras?.arsenalOff == true
             arsenalSwitchRev = extras?.arsenalSwitchRev
-            becameReady()
-            // Keep boxes updated: the box hears the setting, and is asked when it's behind and idle.
-            if let box = BoxUpdates.Box(self) { BoxUpdates.shared.linkedUp(box) }
-            // A Stop all made while it was away reaches it now.
-            BoxStops.shared.linkedUp(alias, self)
-            for (id, entry) in followers where self.chats[id] != nil || old[id] != nil {
-                entry.follower?.meta(self.chats[id])
+            linkedUp(changed: Set(self.chats.keys).union(old.keys))
+        case .delta(let rev, let windows, let chats, let removed, let extras, let since):
+            // A catch-up for a cursor this side didn't name (a box's mistake, or one from before
+            // a restart here): what it holds can't be trusted, so it dials again for a snapshot.
+            if let since, since != boxAt?.rev {
+                boxAt = nil
+                return drop("\(NodeNames.name(alias)) caught up from a revision this Mac doesn't hold")
             }
-            for watcher in snapshotWatchers.values { watcher() }
-            for watcher in metaWatchers.values { watcher(Array(self.chats.keys)) }
-            for watcher in tabWatchers.values { watcher() }
-            saveSoon()
-        case .delta(_, let windows, let chats, let removed, let extras):
+            applied(rev)
             if let windows { self.windows = windows }
             if extras?.clis != nil { clisHash = extras?.clisHash }
             if let rev = extras?.arsenalSwitchRev {
@@ -1363,6 +1393,8 @@ package final class HostConnection {
                 BoxUpdates.shared.consider(box)
             }
             if windows != nil || chats?.isEmpty == false { for watcher in tabWatchers.values { watcher() } }
+            // A reconnect's catch-up stands in for the snapshot: the link is up from here.
+            if since != nil { return linkedUp(changed: []) }
             saveSoon()
         case .attnState(_, let open, let recent):
             let before = Set(attention.openChats)
@@ -1382,6 +1414,9 @@ package final class HostConnection {
                 followers[String(result.id.dropFirst("chat.follow:".count))]?.follower?.refused(result.message ?? "This chat isn't on \(NodeNames.name(alias)) any more")
             } else if let wait = uploadWaits.removeValue(forKey: result.id) {
                 wait.resume(returning: result)
+            } else if result.code == .unknownRef, waiting[result.id] != nil, sentNow[result.id] != nil, askedAgain.insert(result.id).inserted {
+                inFlight.remove(result.id)
+                askAgain.append(result.id)
             } else if resend[result.id] != nil, waiting[result.id] == nil {
                 // A send kept from before a quit, answered now: done with.
                 inFlight.remove(result.id)
@@ -1467,6 +1502,36 @@ package final class HostConnection {
 
     /// The box's state is in: followed chats catch up, waiting commands go. Liveness is SSH's own
     /// (`ServerAliveInterval`), so nothing wakes the box to ask.
+    /// A snapshot or delta of revision `rev` applied: what this side holds of the box run. A
+    /// command the box didn't know the reference of goes again now (once).
+    private func applied(_ rev: Int) {
+        boxAt = boxEpoch.map { LinkMessage.Cursor(epoch: $0, rev: rev) }
+        let again = askAgain
+        askAgain = []
+        for id in again where waiting[id] != nil {
+            guard let data = sentNow[id] else { continue }
+            inFlight.insert(id)
+            put(data, urgent: urgentIds.contains(id))
+        }
+    }
+
+    /// The box's state is here (a snapshot, or a reconnect's catch-up): ready, and every watcher
+    /// told; `changed`, the chats whose meta came or went.
+    private func linkedUp(changed: Set<String>) {
+        becameReady()
+        // Keep boxes updated: the box hears the setting, and is asked when it's behind and idle.
+        if let box = BoxUpdates.Box(self) { BoxUpdates.shared.linkedUp(box) }
+        // A Stop all made while it was away reaches it now.
+        BoxStops.shared.linkedUp(alias, self)
+        for (id, entry) in followers where changed.contains(id) {
+            entry.follower?.meta(self.chats[id])
+        }
+        for watcher in snapshotWatchers.values { watcher() }
+        for watcher in metaWatchers.values { watcher(Array(self.chats.keys)) }
+        for watcher in tabWatchers.values { watcher() }
+        saveSoon()
+    }
+
     private func becameReady() {
         guard !ready else { return }
         ready = true
@@ -1742,8 +1807,10 @@ package final class HostConnection {
         probes += 1
         let heard = heardCount
         probeAsked = "p\(serial)"
+        probeSentAt = now()
         put(HostWire.foldersList(id: "p\(serial)"))
         let sleep = sleep
+        let wait = max(wait, (roundTrip ?? .zero) * Self.roundTrips)
         probing = Task { [weak self] in
             await sleep(wait)
             guard let self, !Task.isCancelled, self.transport === transport else { return }
@@ -1769,6 +1836,11 @@ package final class HostConnection {
             if self.route == .net { self.netDead = true }
             self.drop("no answer to a check (\(why))")
         }
+    }
+
+    /// A check's answer took `sample`: the round trip, three parts the last and one this.
+    private func tookRoundTrip(_ sample: Duration) {
+        roundTrip = roundTrip.map { ($0 * 3 + sample) / 4 } ?? sample
     }
 
     /// A window showing the box came on screen (true) or left it (hidden, minimised, covered, or

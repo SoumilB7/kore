@@ -60,7 +60,9 @@ package final class StreamLog {
 
     /// Past this, the next resumed history starts the log again.
     package static let cap = 16 * 1024 * 1024
-    package static let perSecond = 30.0
+    /// 0.3.14 (S4, §7b): at most 4 frames a second while a chat streams (they were 30): what
+    /// arrives between goes in the same item, so a streaming answer costs its text, not its frames.
+    package static let perSecond = 4.0
     /// A tool's or a command's output logged in full, then its tail once a second.
     package static let outputBudget = 1024 * 1024
     package static let heldKept = 64 * 1024
@@ -515,7 +517,8 @@ extension HostDaemon {
     /// as a chat on the Mac starts when it shows.
     func follow(_ client: LinkClient, _ request: ChatFollow) {
         guard let hc = chat(request.chatId) else {
-            return client.send(.result(.init(id: "chat.follow:" + request.chatId, ok: false, code: .goneChat, message: "No such chat on this box.")))
+            let missing = missing(request.chatId)
+            return client.send(.result(.init(id: "chat.follow:" + request.chatId, ok: false, code: missing.code, message: missing.message)))
         }
         let fresh = hc.stream.isEmpty && hc.ownedHere
         followersChanged(hc)
@@ -580,13 +583,18 @@ extension HostDaemon {
             return client.sendRaw(StreamWire.encode(ChatCallResult(id: Self.callID(data), ok: false, code: .invalid, message: "A malformed call.")))
         }
         func answer(_ result: ChatCallResult) { client.sendRaw(StreamWire.encode(result)) }
-        guard let hc = chat(call.chatId) else { return answer(ChatCallResult(id: call.id, ok: false, code: .goneChat, message: "No such chat on this box.")) }
+        guard let hc = chat(call.chatId) else {
+            let missing = missing(call.chatId)
+            return answer(ChatCallResult(id: call.id, ok: false, code: missing.code, message: missing.message))
+        }
         // 1.10: a chat being moved, or living elsewhere, takes no call.
         if let refusal = Self.held(hc) { return answer(ChatCallResult(id: call.id, ok: false, code: refusal.code, message: refusal.message)) }
         // Answers are kept per device (per grant before its Mac enrolled): one's id never reads
         // another's answer, and a resend over the other route reads the one already given.
         let key = "\(client.callKey ?? "")|\(call.id)"
         if let done = hc.answered.first(where: { $0.id == key }) { return client.sendRaw(done.data) }
+        // Run already, its answer let go since (F14): fenced, never run twice.
+        if hc.ran(key) { return answer(ChatCallResult(id: call.id, ok: false, code: .goneAnswer, message: "That was done already.")) }
         if hc.calling[key] != nil {
             hc.calling[key]?.append(client)
             return
@@ -607,8 +615,7 @@ extension HostDaemon {
             var value = CallValue()
             value.bool = hc.chat?.isBusy ?? false
             let bytes = StreamWire.encode(ChatCallResult(id: call.id, ok: true, value: value))
-            hc.answered.append((key, bytes))
-            if hc.answered.count > 64 { hc.answered.removeFirst(hc.answered.count - 64) }
+            hc.keep(key, bytes)
             return client.sendRaw(bytes)
         }
         hc.calling[key] = [client]
@@ -622,8 +629,7 @@ extension HostDaemon {
             result.id = call.id
             // An answer stays under one frame: its long text or its oldest events give way.
             let bytes = StreamWire.encode(Self.fitted(result))
-            hc.answered.append((key, bytes))
-            if hc.answered.count > 64 { hc.answered.removeFirst(hc.answered.count - 64) }
+            hc.keep(key, bytes)
             for waiting in hc.calling.removeValue(forKey: key) ?? [] { waiting.sendRaw(bytes) }
             armIdle(hc)
             broadcast(chats: [hc])

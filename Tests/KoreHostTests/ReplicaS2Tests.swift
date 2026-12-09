@@ -212,7 +212,7 @@ extension StreamTests {
         // The windows it shows say so, in a delta to every client.
         try await until {
             current.frames.contains { data in
-                if case .delta(_, let windows?, _, _, _)? = try? LinkMessage.decode(data) { return windows.contains { $0.trust == "restricted" } }
+                if case .delta(_, let windows?, _, _, _, _)? = try? LinkMessage.decode(data) { return windows.contains { $0.trust == "restricted" } }
                 return false
             }
         }

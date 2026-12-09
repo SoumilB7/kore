@@ -30,12 +30,18 @@ package enum LinkMessage: Sendable, Equatable {
         package var commandLists: [String]?
         /// 0.3.14: what this client does that a box decides by (an older one sends none).
         package var caps: [String]?
-        package init(name: String, build: String, clisHash: String? = nil, commandLists: [String]? = nil, caps: [String]? = nil) {
+        /// 0.3.14 (S4, §7b): the box run and revision this client last applied; a box that kept
+        /// what changed since sends only that (`delta` with `since`), else a snapshot.
+        package var at: Cursor?
+        package init(
+            name: String, build: String, clisHash: String? = nil, commandLists: [String]? = nil, caps: [String]? = nil, at: Cursor? = nil
+        ) {
             self.name = name
             self.build = build
             self.clisHash = clisHash
             self.commandLists = commandLists
             self.caps = caps
+            self.at = at
         }
 
         /// 0.3.14 (S1): the box keeps a chat's opener, and this client says only a change made on
@@ -49,6 +55,17 @@ package enum LinkMessage: Sendable, Equatable {
         /// and its chats' tier notes (F25) are decided there; a client without it may not write
         /// a folder's trust (refused, saying why).
         package static let deviceIds = "device-ids"
+    }
+
+    /// A client's place in a box's revisions: the box run (`Welcome.epoch`) and the last revision
+    /// it applied (a snapshot's or a delta's).
+    package struct Cursor: Codable, Sendable, Equatable {
+        package var epoch: String
+        package var rev: Int
+        package init(epoch: String, rev: Int) {
+            self.epoch = epoch
+            self.rev = rev
+        }
     }
 
     /// A command the companion offers in Kore's "/" menu while it's allowed (at most 6).
@@ -223,7 +240,9 @@ package enum LinkMessage: Sendable, Equatable {
     case command(id: String)
     // State
     case snapshot(rev: Int, windows: [LinkWindow], chats: [ChatMeta], extras: LinkExtras? = nil)
-    case delta(rev: Int, windows: [LinkWindow]?, chats: [ChatMeta]?, removed: [String]?, extras: LinkExtras? = nil)
+    /// `since`: a reconnect's catch-up, all that changed after the revision the client named
+    /// (0.3.14); it stands in for the snapshot, so what the client holds stays.
+    case delta(rev: Int, windows: [LinkWindow]?, chats: [ChatMeta]?, removed: [String]?, extras: LinkExtras? = nil, since: Int? = nil)
     /// 1.2: the run's grant changed.
     case policy(control: LinkControlLevel)
     // Transcripts
@@ -329,7 +348,7 @@ extension LinkMessage: Codable {
             count, txRev, entries, turns, hasEarlier, upserts, order, id, entryId, field, offset, text, total, cardId, cmd, ok, code,
             message, windowId, aid, open, recent, op, item, key, turn, uploadId, name, mime, size, sha256, index, data, ref, variant, blobId,
             mac, clis, clisHash, control, query, archived, sessions, more, turnId, path, hunks, tabId, grant, folders, ghSignedIn, url, authCode, signedIn, account, onScreen,
-            part, accounts, login, folderLogin, reading, arsenalOff, arsenalSwitchRev
+            part, accounts, login, folderLogin, reading, arsenalOff, arsenalSwitchRev, since
     }
 
     package init(from decoder: any Decoder) throws {
@@ -359,7 +378,8 @@ extension LinkMessage: Codable {
         case "command": self = .command(id: try d(.id))
         case "snapshot": self = .snapshot(rev: try d(.rev), windows: try d(.windows), chats: try d(.chats), extras: try extras())
         case "delta":
-            self = .delta(rev: try d(.rev), windows: try o(.windows), chats: try o(.chats), removed: try o(.removed), extras: try extras())
+            self = .delta(
+                rev: try d(.rev), windows: try o(.windows), chats: try o(.chats), removed: try o(.removed), extras: try extras(), since: try o(.since))
         case "policy": self = .policy(control: try d(.control))
         case "tx.earlier": self = .txEarlier(chatId: try d(.chatId))
         case "history.list":
@@ -439,8 +459,9 @@ extension LinkMessage: Codable {
             try c.encodeIfPresent(extras?.ghSignedIn, forKey: .ghSignedIn)
             try c.encodeIfPresent(extras?.arsenalOff, forKey: .arsenalOff)
             try c.encodeIfPresent(extras?.arsenalSwitchRev, forKey: .arsenalSwitchRev)
-        case .delta(let rev, let windows, let chats, let removed, let extras):
+        case .delta(let rev, let windows, let chats, let removed, let extras, let since):
             try c.encode(rev, forKey: .rev)
+            try c.encodeIfPresent(since, forKey: .since)
             try c.encodeIfPresent(windows, forKey: .windows)
             try c.encodeIfPresent(chats, forKey: .chats)
             try c.encodeIfPresent(removed, forKey: .removed)

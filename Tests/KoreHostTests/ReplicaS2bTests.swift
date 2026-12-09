@@ -63,7 +63,7 @@ extension StreamTests {
         // Every client hears it.
         try await until {
             phone.frames.contains { data in
-                if case .delta(_, let windows?, _, _, _)? = try? LinkMessage.decode(data) { return windows.contains { $0.shownOn == "laptop" } }
+                if case .delta(_, let windows?, _, _, _, _)? = try? LinkMessage.decode(data) { return windows.contains { $0.shownOn == "laptop" } }
                 return false
             }
         }

@@ -142,7 +142,7 @@ struct LinkFeedTests {
         feed.tick()
         #expect(source.metaReads == reads + 1)
         #expect(a.types == ["snapshot", "delta"])
-        if case .delta(_, _, let chats?, _, _)? = a.messages.last { #expect(chats.map(\.id) == [chat.id.uuidString]) }
+        if case .delta(_, _, let chats?, _, _, _)? = a.messages.last { #expect(chats.map(\.id) == [chat.id.uuidString]) }
         feed.detach(client)
     }
 
@@ -213,7 +213,7 @@ struct LinkFeedTests {
         // The fourth is the companion's second: it reads everything again.
         feed.sweepTick()
         #expect(door.types == ["snapshot", "delta"])
-        if case .delta(_, _, let chats?, _, _)? = door.messages.last { #expect(chats.map(\.title) == ["elapsed 2m"]) }
+        if case .delta(_, _, let chats?, _, _, _)? = door.messages.last { #expect(chats.map(\.title) == ["elapsed 2m"]) }
         #expect(phone.types == ["snapshot"])
         feed.detach(doorClient)
         feed.detach(phoneClient)
@@ -315,7 +315,7 @@ struct LinkFeedTests {
         feed.tick()
         func draft(_ message: LinkMessage?) -> (String?, Int?) {
             switch message {
-            case .snapshot(_, _, let chats, _)?, .delta(_, _, let chats?, _, _)?: (chats.first?.controls?.draft, chats.first?.controls?.draftRev)
+            case .snapshot(_, _, let chats, _)?, .delta(_, _, let chats?, _, _, _)?: (chats.first?.controls?.draft, chats.first?.controls?.draftRev)
             default: (nil, nil)
             }
         }
@@ -382,7 +382,7 @@ struct LinkFeedTests {
         feed.tick()
         func meta(_ client: KeptClient) -> ChatMeta? {
             switch client.messages.last {
-            case .snapshot(_, _, let chats, _)?, .delta(_, _, let chats?, _, _)?: chats.first
+            case .snapshot(_, _, let chats, _)?, .delta(_, _, let chats?, _, _, _)?: chats.first
             default: nil
             }
         }

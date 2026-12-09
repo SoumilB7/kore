@@ -27,7 +27,8 @@ struct LinkDownCardTests {
         let card = LinkDownCard(stableAfter: .seconds(30))
         #expect(card.wake == nil)
         card.linked(false, at: at(0))
-        card.linked(true, at: at(1.5))
+        // Down 4.5 s: a dip under 5 s shows nothing (§7b).
+        card.linked(true, at: at(4.5))
         #expect(!card.shown && card.wake == nil)
     }
 
@@ -37,12 +38,12 @@ struct LinkDownCardTests {
         // Up long before: the first drop isn't a quick one.
         card.linked(true, at: at(-120))
         card.linked(false, at: at(0), heard: Date(timeIntervalSince1970: 1000))
-        run(card, to: 1.9, shownChanges: &changes)
+        run(card, to: 4.9, shownChanges: &changes)
         #expect(!card.shown)
-        run(card, to: 2, shownChanges: &changes)
+        run(card, to: 5, shownChanges: &changes)
         #expect(card.shown && changes == [true])
         // A crash loop: back for 3 s, gone for 2 s, again and again.
-        var t = 2.0
+        var t = 5.0
         for _ in 0..<6 {
             card.linked(true, at: at(t))
             run(card, to: t + 3, shownChanges: &changes)

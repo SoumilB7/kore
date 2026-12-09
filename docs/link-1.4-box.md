@@ -253,6 +253,11 @@ keep the `tx.*` projection above. Policy stays on the box, in `LinkPolicy`.
   listed in `calls` when the box keeps it), `close` (the tab closed, as
   `chat.close`), and `keepRow {text, id}` (a typed /compact's row, which the CLI isn't sent: the
   box's chat and log keep it; only a /compact row is taken). A type the box doesn't know reads as unknown and is refused `invalid`.
+- 0.3.14 (F14): the box keeps a call's id far longer than its answer (4096 per chat). A repeat
+  whose answer was let go is answered `gone.answer` and never runs again. A chat the box never had
+  is `unknown.ref`: the Mac asks once more after the box's next `snapshot` or `delta`, and that
+  answer stands. One it closed or let go is `gone.chat`, which is final. Commands with a `chatId`
+  and `chat.follow` answer the same way.
 - The answer is a `result {id, ok, code?, message?, value?}`. `value` holds the call's one return:
   `bool` (send: a turn is under way), `text`, `events` and `more` (agent history, earlier pages,
   rollback), `forkFrom`/`forkAt` (a fork's start; none for a fresh chat), `messages`,
@@ -950,7 +955,8 @@ raises each once, whichever device tells it first (0.3.14).
 | `presence` | `onScreen, chatId?` | Client to box: whether its user is looking at it, and at which chat. Kept per client. |
 
 A client off screen (`onScreen: false`) is sent attention only: no `delta`, `tx.delta` or
-`tx.reset`. When it's back on screen and missed any, the box sends a fresh `snapshot` and the page
+`tx.reset`. When it's back on screen and missed any, the box sends what changed since the
+revision it was last sent (a `delta` with `since`, below; a `snapshot` past the ring) and the page
 of the chat it looks at (`chatId`) if that one changed. Each other chat it follows that changed
 stays owed until a `presence` names it: then one `tx.delta` on its tx cursor (the next `txRev`)
 carries what changed meanwhile, or a `tx.reset` and its page after a reset or past 200 entries
@@ -975,6 +981,37 @@ the start, once. At most 50 MB a file (past it the tab says so, with Download to
 Downloads by the explorer's copy) and 500 MB in all, the least lately used going first; a box
 window's copies go when it closes. The copy is read again when the box says the file changed, in
 the same place, and the renderer reloads it. A box without `fsBytes` shows the file as before.
+
+## Revisions and catch-up (0.3.14)
+
+Every `snapshot` and `delta` carries the box's own revision, one count for all its clients that
+rises within a run of kore-host. The run is the welcome's `epoch`. The box keeps what changed at
+each of the last 1024 revisions: ids only (chats changed or gone, the windows, the extras).
+
+A client back after a drop names the run and the revision it last applied:
+
+- in the hello, `client.at {epoch, rev}` (a Mac over ssh or the socket);
+- in a KoreNet session's hello, `linkEpoch` and `linkRev` (the Mac);
+- in a KoreNet resume, its `snapshot.rev` cursor (the phone). It holds only when the session's
+  ticket was honoured, which proves the same run.
+
+When the box still has that revision, and the device's grant is the one its last state was made
+for, it answers with one `delta` with `since` (the revision it starts from) in place of the
+snapshot:
+
+- `chats` holds each changed chat's meta as it is now;
+- `removed` holds the chats gone since;
+- `windows` comes only if they changed, and the extras only if any changed.
+
+The client keeps what it holds and applies the delta on top. A reconnect with nothing changed
+costs the welcome, a delta of a few dozen bytes and the attention. Any other case gets a
+`snapshot`: another run, a revision past the ring or ahead of the box, or another grant.
+
+The Mac keeps its revision in memory only, so a Kore started again takes a snapshot. It doesn't
+trust a `since` other than the one it named: it drops the link and dials again, naming none.
+
+A followed transcript (`tx.delta`) and a full grant's stream (`chat.events`) are coalesced to at
+most 4 frames a second while a chat streams; the first change goes at once.
 
 ## Frame compression (0.3.14)
 

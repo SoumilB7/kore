@@ -6,8 +6,8 @@ import Testing
 @testable import LinkProtocol
 @testable import src
 
-/// 0.3.14 (§7b, bandwidth RCA #7): a phone back on screen with 10 chats followed takes the
-/// snapshot it missed and the page of the chat it looks at (`lookingAt`); each other chat that
+/// 0.3.14 (§7b, bandwidth RCA #7): a phone back on screen with 10 chats followed takes what it
+/// missed of the chats' metas (a catch-up, S4a) and the page of the chat it looks at (`lookingAt`); each other chat that
 /// changed comes when it looks at it, as one `tx.delta` on its tx cursor, never a page per
 /// followed chat. Off screen it hears attention only. The box's link; bytes printed.
 @Suite("phone back on a box", .serialized, .timeLimit(.minutes(1)))
@@ -82,7 +82,9 @@ struct PhoneBackBoxTests {
         let bytes = client.raws[rawMark...].map(\.count).reduce(0, +)
         print("phone back, 10 followed (box): \(bytes) B (one page \(onePage) B)")
         #expect(tx(client.got[mark...]) == ([chats[0].id], []), "\(tx(client.got[mark...]))")
-        #expect(client.got[mark...].contains { if case .snapshot = $0 { true } else { false } })
+        // What it missed of the chats' metas: a catch-up from the revision it was last sent (S4a).
+        #expect(client.got[mark...].contains { if case .delta(_, _, _, _, _, _?) = $0 { true } else { false } })
+        #expect(!client.got[mark...].contains { if case .snapshot = $0 { true } else { false } })
         // Looking at another: one delta of what it changed meanwhile, on its cursor.
         let looked = client.got.count, rawLooked = client.raws.count
         client.socket.send(.presence(onScreen: true, chatId: chats[3].id))

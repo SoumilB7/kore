@@ -201,6 +201,27 @@ package final class HostChat {
     /// the clients waiting on them: a repeat gets the first answer and runs nothing.
     var answered: [(id: String, data: Data)] = []
     var calling: [String: [LinkClient]] = [:]
+    /// 0.3.14 (S4, F14): the ids of calls run, kept well past their answers (`ranKept`), so a
+    /// repeat whose answer was let go is fenced (`gone.answer`), not run again.
+    private var ranIds = Set<String>()
+    private var ranOrder: [String] = []
+    static let answersKept = 64
+    static let ranKept = 4096
+
+    /// A call's answer, kept; its id kept longer.
+    func keep(_ key: String, _ data: Data) {
+        answered.append((key, data))
+        if answered.count > Self.answersKept { answered.removeFirst(answered.count - Self.answersKept) }
+        if ranIds.insert(key).inserted { ranOrder.append(key) }
+        if ranOrder.count > Self.ranKept {
+            let gone = ranOrder.count - Self.ranKept
+            for old in ranOrder.prefix(gone) { ranIds.remove(old) }
+            ranOrder.removeFirst(gone)
+        }
+    }
+
+    /// Whether the call `key` ran here (its answer may be let go).
+    func ran(_ key: String) -> Bool { ranIds.contains(key) }
     /// Link 1.6: the chat's Arsenal tier as the Mac last said it with a message (nil: off), kept
     /// in its record (a change only is written), and whether its running CLI was given the
     /// `kore_app` server (nil: no CLI yet).
@@ -792,8 +813,38 @@ package final class HostChat {
     /// Streaming text clients were sent that isn't on disk yet (it goes there once done).
     private var unwritten: Set<String> = []
 
+    /// 0.3.14 (S4, §7b): a followed transcript goes to its clients at most this often a second, the
+    /// first change at once and what comes within the gap together after it: a streaming answer
+    /// is a few frames a second, not one per piece.
+    static let txPerSecond = 4.0
+    private var projectedAt: ContinuousClock.Instant?
+    private var txQueued = false
+
     private func changed(_ chat: Chat, from: Int, reset: Bool) {
-        if txFollowed { return project(chat, from: from, reset: reset) }
+        if txFollowed {
+            let gap = Duration.seconds(1 / Self.txPerSecond)
+            let now = ContinuousClock.now
+            waitingFrom = min(waitingFrom ?? from, from)
+            waitingReset = waitingReset || reset
+            // A reset goes at once (with what waited): a client's whole page is rebuilt from it.
+            if !reset, let at = projectedAt, now - at < gap {
+                guard !txQueued else { return }
+                txQueued = true
+                let left = (at + gap - now).components
+                let delay = Double(left.seconds) + Double(left.attoseconds) / 1e18
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak chat] in
+                    MainActor.assumeIsolated {
+                        guard let self, let chat else { return }
+                        self.txQueued = false
+                        self.projectedAt = .now
+                        self.projectWaiting(chat)
+                    }
+                }
+                return
+            }
+            projectedAt = now
+            return projectWaiting(chat)
+        }
         // A reset (a history read in) is kept apart: the wake rule tells a resumed CLI's from a new one.
         if reset { projectWaiting(chat) }
         waitingFrom = min(waitingFrom ?? from, from)

@@ -74,7 +74,7 @@ struct HostPlanUsageTests {
         for message in client.got {
             let extras: LinkExtras? =
                 switch message {
-                case .snapshot(_, _, _, let extras), .delta(_, _, _, _, let extras): extras
+                case .snapshot(_, _, _, let extras), .delta(_, _, _, _, let extras, _): extras
                 default: nil
                 }
             for cli in extras?.clis ?? [] { for login in cli.usage ?? [] { out[cli.provider + "/" + login.login] = login } }

@@ -94,7 +94,7 @@ struct LinkBytesHostTests {
         made[0].setTitle("Renamed")
         rig.host.broadcast(chats: [made[0]])
         try await until { back.got.count > before && back.got.contains { if case .delta = $0 { true } else { false } } }
-        guard case .delta(_, _, let changed?, _, _) = back.got.last(where: { if case .delta = $0 { true } else { false } }) else { throw Waited.timeout }
+        guard case .delta(_, _, let changed?, _, _, _) = back.got.last(where: { if case .delta = $0 { true } else { false } }) else { throw Waited.timeout }
         #expect(changed.first?.commands == nil && changed.first?.commandsHash != nil)
     }
 }

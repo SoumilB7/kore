@@ -14,7 +14,8 @@ import Observation
 final class LinkDownCard {
     typealias Instant = ContinuousClock.Instant
 
-    static let showAfter: Duration = .seconds(2)
+    /// 0.3.14 (S4, §7b "The window outlasts a drop"): a dip shorter than this shows nothing.
+    static let showAfter: Duration = .seconds(5)
     static let hideAfter: Duration = .seconds(5)
     static let dropWindow: Duration = .seconds(60)
     static let dropsToSay = 3

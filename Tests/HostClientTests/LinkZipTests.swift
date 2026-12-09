@@ -116,14 +116,16 @@ struct LinkZipTests {
         var types: [String: LinkBytes.Count] = [:]
     }
 
-    /// What a drop and its redial bring, nothing having changed meanwhile.
-    func reconnect(mac: Bool, box: Bool) async throws -> Measured {
+    /// What a drop and its redial bring, nothing having changed meanwhile. `catchUp`: the Mac names
+    /// the revision it holds (S4a), else it names none and takes a snapshot.
+    func reconnect(mac: Bool, box: Bool, catchUp: Bool = false) async throws -> Measured {
         let rig = try BoxRig()
         defer { rig.finish() }
         let drops = DropLink()
         let connection = try await linked(rig, drops: drops, mac: mac, box: box)
         defer { connection.release() }
         connection.linkBytes.reset()
+        if !catchUp { connection.forgetBoxAt() }
         drops.end()
         #expect(await until(30) { drops.dials == 2 && connection.isOnline })
         await settled(connection)
@@ -137,13 +139,17 @@ struct LinkZipTests {
         return "G13 \(name): \(m.raw) B → \(m.wire) B on the wire (\(types))"
     }
 
-    /// A reconnect with nothing changed: the welcome and snapshot come deflated, at least 4 times
-    /// smaller; the same box and Mac without it send every byte as it is.
+    /// A reconnect with nothing changed that takes a snapshot: the welcome and snapshot come
+    /// deflated, at least 4 times smaller; the same box and Mac without it send every byte as it
+    /// is. One that names its revision (S4a) takes a catch-up, smaller than even the deflated one.
     @Test func aReconnectCostsAFractionDeflated() async throws {
         let on = try await reconnect(mac: true, box: true)
         let off = try await reconnect(mac: false, box: true)
+        let caught = try await reconnect(mac: true, box: true, catchUp: true)
         print(Self.line("reconnect, deflated", on))
         print(Self.line("reconnect, plain", off))
+        print(Self.line("reconnect, caught up", caught))
+        #expect(caught.wire < on.wire && caught.types["snapshot"] == nil, "\(caught.types.keys.sorted())")
         #expect(off.raw > 8_000 && off.wire == off.raw)
         #expect(on.raw > 8_000 && on.wire * 4 < on.raw, "\(on.raw) → \(on.wire)")
         // Per frame type: the large ones shrink, the small ones go as they were.

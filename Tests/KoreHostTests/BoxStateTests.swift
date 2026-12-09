@@ -228,7 +228,7 @@ struct BoxStateTests {
         rig.host.switchAccount(hc, to: "work")
         try await until {
             client.frames.contains { frame in
-                guard case .delta(_, _, let chats?, _, _)? = try? LinkMessage.decode(frame) else { return false }
+                guard case .delta(_, _, let chats?, _, _, _)? = try? LinkMessage.decode(frame) else { return false }
                 return chats.contains { $0.id == hc.id && $0.controls?.login == "work" }
             }
         }

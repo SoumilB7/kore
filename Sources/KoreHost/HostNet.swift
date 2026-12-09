@@ -1102,6 +1102,12 @@ final class NetLinkWire: LinkWire {
     /// 0.3.14: what the client's KoreNet hello said it reads (`deflate`: `LinkZip`).
     var linkCaps: [String] { session.hello?.linkCaps ?? [] }
 
+    /// 0.3.14 (S4): the client's place in this box's revisions, as its KoreNet hello said it.
+    var linkAt: LinkMessage.Cursor? {
+        guard let epoch = session.hello?.linkEpoch, let rev = session.hello?.linkRev else { return nil }
+        return LinkMessage.Cursor(epoch: epoch, rev: rev)
+    }
+
     /// Called once, when nothing more is awaited before the client's first answer (its cursors
     /// came, or anything else did).
     var cursorsSettled: (@MainActor () -> Void)?

@@ -641,7 +641,7 @@ final class LinkStoryClient: @unchecked Sendable {
         lock.withLock {
             messages.reversed().lazy.compactMap { message -> LinkAccountState? in
                 switch message {
-                case .snapshot(_, _, _, let extras), .delta(_, _, _, _, let extras): extras?.clis?.first { $0.provider == provider }?.account
+                case .snapshot(_, _, _, let extras), .delta(_, _, _, _, let extras, _): extras?.clis?.first { $0.provider == provider }?.account
                 default: nil
                 }
             }.first
@@ -653,7 +653,7 @@ final class LinkStoryClient: @unchecked Sendable {
         lock.withLock {
             messages.reversed().lazy.compactMap { message -> MacState? in
                 switch message {
-                case .snapshot(_, _, _, let extras), .delta(_, _, _, _, let extras): extras?.mac
+                case .snapshot(_, _, _, let extras), .delta(_, _, _, _, let extras, _): extras?.mac
                 default: nil
                 }
             }.first
@@ -670,7 +670,7 @@ final class LinkStoryClient: @unchecked Sendable {
         lock.withLock {
             messages.reversed().lazy.compactMap { message -> ChatMeta? in
                 switch message {
-                case .snapshot(_, _, let chats, _), .delta(_, _, .some(let chats), _, _): chats.first { $0.id == chatId }
+                case .snapshot(_, _, let chats, _), .delta(_, _, .some(let chats), _, _, _): chats.first { $0.id == chatId }
                 default: nil
                 }
             }.first

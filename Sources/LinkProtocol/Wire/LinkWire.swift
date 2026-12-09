@@ -1009,6 +1009,11 @@ package enum ResultCode: String, LenientEnum {
     /// The card changed since the client showed it.
     case staleCard = "stale.card"
     case goneChat = "gone.chat"
+    /// 0.3.14 (S4, F14): a reference the box doesn't know (not one it had and let go): a client
+    /// may be ahead of it, so it's asked again once the client has the box's state. `gone.*` is final.
+    case unknownRef = "unknown.ref"
+    /// 0.3.14 (F14): a call the box ran already whose kept answer was let go: it isn't run again.
+    case goneAnswer = "gone.answer"
     case goneCard = "gone.card"
     case goneWindow = "gone.window"
     /// 0.3.14: the sync watch named isn't kept any more (its whole list comes with a new one).

@@ -67,10 +67,15 @@ package enum NetControl: Equatable, Sendable {
         /// before any link message. Not signed: it only asks for a form of what's sent. An older
         /// server ignores it.
         package var linkCaps: [String]?
+        /// 0.3.14 (S4, §7b), a link client: the box run (`Welcome.epoch`) and the revision it last
+        /// applied, so a box that kept what changed since sends only that. An older server ignores it.
+        package var linkEpoch: String?
+        package var linkRev: Int?
 
         package init(
             service: String, device: UUID, nonce: Data, sig: Data, credit: Int, ticket: Data? = nil, enroll: Enroll? = nil,
-            legacyGrant: LegacyGrant? = nil, clisHash: String? = nil, commandLists: [String]? = nil, linkCaps: [String]? = nil
+            legacyGrant: LegacyGrant? = nil, clisHash: String? = nil, commandLists: [String]? = nil, linkCaps: [String]? = nil,
+            linkEpoch: String? = nil, linkRev: Int? = nil
         ) {
             v = NetControl.version
             self.service = service
@@ -84,6 +89,8 @@ package enum NetControl: Equatable, Sendable {
             self.clisHash = clisHash
             self.commandLists = commandLists
             self.linkCaps = linkCaps
+            self.linkEpoch = linkEpoch
+            self.linkRev = linkRev
         }
     }
 

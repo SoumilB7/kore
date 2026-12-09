@@ -72,13 +72,15 @@ package enum HostWire {
     /// didn't change isn't sent again. `commandLists` nil says nothing (every list comes).
     /// `deflate`: this Mac reads deflated frames (`LinkZip`, 0.3.14), so the box's welcome and
     /// snapshot may come so.
-    package static func hello(build: String, clisHash: String? = nil, commandLists: [String]? = nil, deflate: Bool = true) -> Data {
+    /// `at`: the box run and revision this Mac holds (0.3.14, S4), so a box that kept what changed
+    /// since sends only that.
+    package static func hello(build: String, clisHash: String? = nil, commandLists: [String]? = nil, deflate: Bool = true, at: LinkMessage.Cursor? = nil) -> Data {
         encode(
             .hello(
                 proto: proto,
                 client: .init(
                     name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists,
-                    caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.boxRuns, LinkMessage.Client.deviceIds] + (deflate ? [LinkZip.cap] : [])),
+                    caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.boxRuns, LinkMessage.Client.deviceIds] + (deflate ? [LinkZip.cap] : []), at: at),
                 proof: "", commands: nil))
     }
 

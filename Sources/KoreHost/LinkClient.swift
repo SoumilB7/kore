@@ -20,7 +20,10 @@ final class LinkClient {
     /// How it came: KoreNet over the tailnet, or SSH (`attach`, either link).
     let route: Binding.Route
     private(set) var proven = false
-    private var rev = 0
+    /// The box's revision (`HostRevs`) this client was last sent: what it holds.
+    private(set) var sentRev = 0
+    /// 0.3.14 (S4): the revision its attach hello said it holds, in this box run or another.
+    private var helloAt: LinkMessage.Cursor?
     /// Followed chats: the window (entries from the end) and the transcript's revision.
     private var following: [String: (last: Int, txRev: Int)] = [:]
     private var helloWait: DispatchWorkItem?
@@ -74,6 +77,12 @@ final class LinkClient {
     private var raises: LinkRaiseGate?
     /// 0.3.14: the client's own capabilities, from its hello (`LinkMessage.Client.caps`).
     private(set) var caps: Set<String> = []
+    /// 0.3.14 (F2): an attach hello's link version and client (name, build), kept for what's
+    /// decided by them; nil over KoreNet, which has no link hello. Gate on `caps`, never on a minor.
+    private(set) var proto: LinkVersion?
+    private(set) var clientInfo: (name: String, build: String)?
+    /// The grant the state it was last sent was made for.
+    private var sentControl: GrantControl?
     /// A phone's Arsenal raise: the tier's version when its challenge went, by the challenge's
     /// nonce, so the raise names the version it was signed over (M2). Spent with the nonce.
     private var raiseRevs: [Data: (chatId: String, rev: Int)] = [:]
@@ -682,6 +691,9 @@ final class LinkClient {
         clisHeld = client.clisHash
         listsHeld = client.commandLists.map(Set.init)
         caps = Set(client.caps ?? [])
+        helloAt = client.at
+        self.proto = proto
+        clientInfo = (client.name, client.build)
         // 0.3.14: a client whose hello says it reads deflated frames gets them from the welcome on.
         if host.offersDeflate, caps.contains(LinkZip.cap) { zipOut = true }
         // An upgraded grant's device must still be allowed.
@@ -709,7 +721,15 @@ final class LinkClient {
         }
         let control = control ?? .watch
         send(.welcome(host.welcome(control: control)))
-        rev += 1
+        sendState(control, from: resumeFrom(control))
+        send(host.attention.ledger.state(after: attentionAfter()))
+        if control == .full, let node = host.netNode(enrolled: deviceId) { sendRaw(StreamWire.encode(node)) }
+    }
+
+    /// The state a client starts from: what changed since `from` when the box still holds that
+    /// (a reconnect's catch-up, 0.3.14 §7b: a drop with nothing changed costs a few bytes), else a
+    /// snapshot. Either way it holds the box's newest revision after.
+    private func sendState(_ control: GrantControl, from: Int?) {
         let full = control == .full
         // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
         // they carry no account.
@@ -721,9 +741,39 @@ final class LinkClient {
         let held = hash != nil && hash == clisHeld
         var extras = host.snapshotExtras(clis: held ? nil : clis)
         extras.clisHash = hash
+        let rev = sent(host.revs.rev)
+        sentControl = control
+        if let holder { host.linkedControl[holder] = control }
+        if let from, let changes = host.revs.since(from) {
+            var metas: [ChatMeta] = []
+            var removed = changes.removed
+            for id in changes.chats.sorted() {
+                if let hc = host.chat(id) { metas.append(HostMeta.meta(hc, raise: full)) } else { removed.insert(id) }
+            }
+            HostJournal.note("caught up", ["device": holder, "from": "\(from)", "to": "\(rev)", "chats": "\(metas.count)", "removed": "\(removed.count)"])
+            return send(
+                .delta(
+                    rev: rev, windows: changes.windows ? host.windows : nil, chats: metas.isEmpty ? nil : named(metas),
+                    removed: removed.isEmpty ? nil : removed.sorted(), extras: changes.extras ? extras : nil, since: from))
+        }
         send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: extras))
-        send(host.attention.ledger.state(after: attentionAfter()))
-        if control == .full, let node = host.netNode(enrolled: deviceId) { sendRaw(StreamWire.encode(node)) }
+    }
+
+    /// The revision a new link's client holds of this box run: its hello's (an attach's, or a
+    /// KoreNet one's) when it names this run, else a phone's resume cursor when its ticket was
+    /// honoured (the same run). Nil: a snapshot. A device whose grant changed since gets one too:
+    /// what it holds was made for the other.
+    private func resumeFrom(_ control: GrantControl) -> Int? {
+        let from: Int?
+        if let at = helloAt ?? (socket as? NetLinkWire)?.linkAt {
+            from = at.epoch == host.epoch ? at.rev : nil
+        } else if let wire = socket as? NetLinkWire, wire.resumed {
+            from = LinkResume.rev(wire.cursors)
+        } else {
+            from = nil
+        }
+        guard let from, let holder, host.linkedControl[holder] == control else { return nil }
+        return from
     }
 
     /// A resume's attention cursor (`{"attn":{"aid":N}}`): the turn ends after it are told again,
@@ -813,18 +863,9 @@ final class LinkClient {
         guard onScreen else { return }
         if back, missed, let control = current() {
             missed = false
-            rev += 1
-            let full = control == .full
-            // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
-            // they carry no account.
-            let carried = host.linkClis
-            let clis = control >= .act && !carried.isEmpty ? carried : nil
-            // As the welcome's: the CLIs and command lists the client holds aren't sent again.
-            let hash = clis.map(LinkExtras.hash)
-            let held = hash != nil && hash == clisHeld
-            var extras = host.snapshotExtras(clis: held ? nil : clis)
-            extras.clisHash = hash
-            send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: extras))
+            // What changed while it was away, by the revision it was last sent (0.3.14, §7b);
+            // a snapshot once that's off the ring, or its grant changed.
+            sendState(control, from: sentControl == control ? sentRev : nil)
             // Only the chat it looks at is paged; the others it followed wait until it looks.
             if let chatId, owedTx[chatId] != nil, let hc = host.chat(chatId) { page(hc, last: nil) }
             return
@@ -1259,14 +1300,15 @@ final class LinkClient {
 
     // MARK: Out
 
-    func nextRev() -> Int {
-        rev += 1
+    /// A delta of revision `rev` goes to this client: it holds that from now.
+    func sent(_ rev: Int) -> Int {
+        sentRev = rev
         return rev
     }
 
     func delta(windows: [LinkWindow]?, chats: [ChatMeta]) {
         guard takesPushes() else { return }
-        rev += 1
+        let rev = sent(host.revs.rev)
         // A delta held for the welcome is dropped (`hold`): no list is counted as sent with it.
         let chats = held == nil ? named(chats) : chats
         send(.delta(rev: rev, windows: windows, chats: chats.isEmpty ? nil : chats, removed: nil))

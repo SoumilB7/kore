@@ -57,9 +57,9 @@ struct NetPhoneHostTests {
         try rig.store.book.update { $0.append(made) }
         let d = try dial(rig, phone)
         try await d.next("attn.state")
-        // Verified; the chat isn't on this box, so the change itself answers gone.
+        // Verified; this box never had the chat, so the change itself answers unknown (F14).
         let ok = try await raise(d, id: "r1", chal: "c1", key: raiseKey)
-        #expect(ok["code"] as? String == "gone.chat")
+        #expect(ok["code"] as? String == "unknown.ref")
         #expect(journal.audit("raise").contains { $0.contains("ok=1") })
         // Another key: refused before anything is tried.
         let wrong = try await raise(d, id: "r2", chal: "c2", key: SoftwareIdentity())
@@ -88,8 +88,9 @@ struct NetPhoneHostTests {
         let first = try dial(rig, mac)
         try await first.next("attn.state")
         let ticket = try #require(first.peer?.ticket)
-        // With the ticket and cursors: the box waits for them, then welcomes.
-        let again = try dial(rig, mac, resume: .init(ticket: ticket, cursors: LinkResume.cursors(aid: 0, rev: 4)))
+        // With the ticket and cursors: the box waits for them, then welcomes (a revision it never
+        // reached: a snapshot, as `ReplicaS4aTests` says).
+        let again = try dial(rig, mac, resume: .init(ticket: ticket, cursors: LinkResume.cursors(aid: 0, rev: 1_000_000)))
         try await again.next("attn.state")
         #expect(again.peer?.resumed == true)
         #expect(Array(again.types.prefix(3)) == ["welcome", "snapshot", "attn.state"])
