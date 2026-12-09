@@ -489,6 +489,53 @@ struct NetLinkTests {
         _ = await asked.value
     }
 
+    /// 0.3.14 (the owner: few bytes): a box window's beat asks the box (`folders.list`, the box's
+    /// whole folder list back) only when it said nothing since the last beat; a talking box costs
+    /// no checks, and a check's own answer isn't talk.
+    @Test func anOnScreenBeatAsksOnlyABoxThatSaidNothing() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (box, mac, book) = try pairedBox(root)
+        let clock = VirtualClock()
+        let router = FakeRouter()
+        router.make = { netTransport(to: box, mac: mac, book: book) }
+        let connection = link("beat-box", router: router, dials: Dials(), clock: clock, root: root)
+        let up = links(connection)
+        connection.retain()
+        #expect(await up.next())
+        let folders: [[String: Any]] = (0..<6).map { ["windowId": "w_\($0)", "path": "/home/me/project-\($0)"] }
+        func answer(_ ask: Got) throws {
+            box.reply(0, json: ["t": "result", "ok": true, "id": try #require(ask.id), "folders": folders])
+        }
+        func asked() -> Int { box.commands("folders.list").count }
+        let askBytes = HostWire.foldersList(id: "p10").count
+        let answerBytes = try JSONSerialization.data(withJSONObject: ["t": "result", "ok": true, "id": "p10", "folders": folders]).count
+        // Shown: looked at now, then on the beat.
+        connection.onScreen("w", true)
+        try answer(await box.received.next { $0.command == "folders.list" })
+        await clock.gaveUp(connection.probeWait)
+        // Ten beats with the box talking (a chat streaming, say): not one check.
+        for i in 0..<10 {
+            let heard = connection.heardCount
+            box.reply(0, json: ["t": "beat.test", "n": i])
+            #expect(await until { connection.heardCount > heard })
+            #expect(await clock.pending(connection.onScreenCheck))
+            clock.advance(connection.onScreenCheck)
+        }
+        #expect(await clock.pending(connection.onScreenCheck))
+        #expect(asked() == 1 && connection.probes == 1, "\(asked() - 1) checks (\((asked() - 1) * (askBytes + answerBytes)) bytes) while the box talked")
+        // Quiet: each beat asks, its own answer not counted as talk.
+        for n in 2...3 {
+            clock.advance(connection.onScreenCheck)
+            try answer(await box.received.next { $0.command == "folders.list" })
+            await clock.gaveUp(connection.onScreenWait)
+            #expect(await clock.pending(connection.onScreenCheck))
+            #expect(asked() == n)
+        }
+        #expect(connection.isOnline)
+        connection.release()
+    }
+
     @Test func aPeerComingOnlineRedialsAtOnceAndTheBusIsHeldOnlyWhileInUse() async throws {
         let root = netScratch()
         defer { try? FileManager.default.removeItem(at: root) }

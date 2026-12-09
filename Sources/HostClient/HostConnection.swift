@@ -266,6 +266,10 @@ package final class HostConnection {
     @ObservationIgnored private var looker: Task<Void, Never>?
     /// How often a link a window shows is checked while it's up (a probe: any word back).
     @ObservationIgnored package var onScreenCheck: Duration = .seconds(15)
+    /// 0.3.14 (the owner: few bytes): frames from the box other than a check's own answer. A beat
+    /// that comes after some is skipped: the box is talking, the link is alive.
+    @ObservationIgnored private var talked = 0
+    @ObservationIgnored private var probeAsked: String?
     /// How long its probe waits for any word: shorter than `probeWait`, so a dead tailnet is left
     /// within 20 s of going quiet (the beat, this wait, SSH's dial).
     @ObservationIgnored package var onScreenWait: Duration = .seconds(2)
@@ -1150,9 +1154,11 @@ package final class HostConnection {
         do {
             inbound = try HostWire.decode(data)
         } catch {
+            talked += 1
             HostLog.note(alias, "unreadable frame", nil)
             return
         }
+        if case .folders(let id, _) = inbound, id == probeAsked {} else { talked += 1 }
         switch inbound {
         case .events(let events):
             followers[events.chatId]?.follower?.streamed(events)
@@ -1646,6 +1652,7 @@ package final class HostConnection {
         serial += 1
         probes += 1
         let heard = heardCount
+        probeAsked = "p\(serial)"
         transport.send(HostWire.foldersList(id: "p\(serial)"))
         let sleep = sleep
         probing = Task { [weak self] in
@@ -1699,10 +1706,17 @@ package final class HostConnection {
     private func look() {
         guard looker == nil, ready, !shownBy.isEmpty, let transport else { return }
         let (sleep, every) = (sleep, onScreenCheck)
+        let start = talked
         looker = Task { [weak self] in
+            var last = start
             while !Task.isCancelled {
                 await sleep(every)
                 guard !Task.isCancelled, let self, self.transport === transport, self.ready, !self.shownBy.isEmpty else { return }
+                // The box said something since the last beat: alive, nothing to ask.
+                if self.talked != last {
+                    last = self.talked
+                    continue
+                }
                 self.probe("on screen", wait: self.onScreenWait)
             }
         }
