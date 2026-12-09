@@ -95,6 +95,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   has open shows under the box, never under the Mac.
 
 ### Fixed
+- When a box comes back online and the Mac's first dial is refused (its side isn't listening yet),
+  the Mac tries again within seconds instead of waiting 120 s.
 - A box window rides out a short Wi-Fi dip: after a network change the Mac asks the box again
   (5, then 10, then 20 s; once while the window is on screen) before dropping the link, instead of
   dropping it after 5 s.
