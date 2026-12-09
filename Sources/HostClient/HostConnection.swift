@@ -500,13 +500,16 @@ package final class HostConnection {
     /// Kore is quitting: each linked box is told goodbye (its shells end with it, as a Mac's do)
     /// and the words are written before Kore goes. SSH carries them on after.
     package static func quitAll() {
-        for connection in open.values {
-            guard connection.ready, let transport = connection.transport else { continue }
-            // What waits to be deflated goes first.
-            connection.lane.flush()
-            transport.send(HostWire.bye())
-            transport.drain(timeout: 0.5)
-        }
+        for connection in open.values { connection.quit() }
+    }
+
+    /// Kore is quitting: this box is told goodbye, the words written before Kore goes.
+    func quit() {
+        guard ready, let transport else { return }
+        // What waits to be deflated goes first.
+        lane.flush()
+        transport.send(HostWire.bye())
+        transport.drain(timeout: 0.5)
     }
 
     /// The alias's connection while a window holds it; nil otherwise (nothing is made).

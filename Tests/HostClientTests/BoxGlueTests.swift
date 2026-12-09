@@ -87,8 +87,8 @@ struct BoxGlueTests {
         let other = BoxPty(connection: connection, cwd: folder.path)
         other.open()
         #expect(await until { other.ptyId != nil && rig.host.terminals.count == 2 })
-        HostConnection.adopt(connection)
-        HostConnection.quitAll()
+        // Its own goodbye: `quitAll` says it to every connection in the process, the tests' beside.
+        connection.quit()
         try? await Task.sleep(for: .milliseconds(300))
         #expect(rig.host.terminals.count == 2)
         rig.host.terminals.stopAll()

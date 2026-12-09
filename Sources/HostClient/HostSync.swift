@@ -682,8 +682,11 @@ package final class HostSync {
     static let treeAsk = 500
     /// Files this Mac read for a hash (tests).
     var macHashed: Int { hashes.hashed }
-    /// No round, list or compare under way (tests).
-    package var idle: Bool { !running && listing == nil && descent == nil && listed == nil }
+    /// No round, list, compare or gathered change under way (tests).
+    package var idle: Bool { !running && listing == nil && descent == nil && listed == nil && gathering == nil && macPending.isEmpty && boxPending.isEmpty }
+    /// The Mac's watch said these paths (tests: FSEvents come in order, so a mark heard means every
+    /// event before it has come).
+    @ObservationIgnored var macHeard: (([String]) -> Void)?
     /// The next round may delete in bulk (the user said so).
     @ObservationIgnored private var deletesAllowed = false
     /// Files moved either way so far, and rounds run (tests: an echo would add to them).
@@ -758,12 +761,15 @@ package final class HostSync {
         let base = real.hasSuffix("/") ? real : real + "/"
         watcher = FolderWatcher(URL(fileURLWithPath: pair.mac), latency: settle) { [weak self] paths in
             guard let self else { return }
+            var heard: [String] = []
             for path in paths where path.hasPrefix(base) {
                 let relative = String(path.dropFirst(base.count))
                 // A changed `.gitignore` is read again before the next round decides anything.
                 self.tree.forget(relative)
                 self.macPending.insert(relative)
+                heard.append(relative)
             }
+            self.macHeard?(heard)
             self.gathered()
         }
         // Over a pipe there's no SSH to hold (and an alias may lead nowhere while KoreNet is up).

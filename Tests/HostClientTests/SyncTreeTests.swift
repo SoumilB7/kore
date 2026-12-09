@@ -104,7 +104,9 @@ struct SyncTreeTests {
             let rig = try Rig(files: 10_000, stableAfter: .milliseconds(50))
             defer { rig.finish() }
             rig.sync.trees = trees
-            await rig.link()
+            // Bytes from the box only, which a late event from writing 20,000 files here can't add
+            // to: no waiting for those to drain.
+            await rig.link(settle: false)
             let (sync, link) = (rig.sync.syncBytes, rig.wire.bytesIn)
             try await relist(rig)
             let moved = rig.sync.syncBytes - sync
@@ -174,6 +176,29 @@ struct SyncTreeTests {
         }
         #expect(rig.sync.notice?.hasPrefix("Kept both") == true, "\(rig.state)")
         #expect(rig.wire.rsyncs >= 1)
+    }
+
+    /// A change the box's watch hears before its first list went (a write from just before the
+    /// watch began, said late under load) waits for the list, and isn't said when the list has it.
+    @Test func aChangeHeardBeforeTheFirstListWaitsForIt() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("kore-firstlist-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("a"), withIntermediateDirectories: true)
+        try Data("one\n".utf8).write(to: root.appendingPathComponent("a/notes.txt"))
+        var said: [[String: Any]] = []
+        let watch = SyncWatch(folder: root.path, settle: 0.05) { data in
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { said.append(object) }
+        }
+        defer { watch.stop() }
+        watch.hashes = SyncHashCache()
+        watch.start()
+        // Heard and flushed before the list, which is read off the main thread, can come back.
+        watch.noted("a/notes.txt")
+        watch.flushNow()
+        #expect(await until { watch.unsettled == 0 })
+        #expect(said.first?["tree"] != nil, "\(said)")
+        let changes = said.filter { $0["all"] == nil }.flatMap { ($0["paths"] as? [[String: Any]]) ?? [] }
+        #expect(changes.isEmpty, "\(changes)")
     }
 }
 

@@ -93,6 +93,16 @@ struct SessionTests {
         #expect(!atBox.resumed && s.deadline == nil && c.deadline == nil)
     }
 
+    /// An ended session's number may be another socket's by then: nothing reaches it through this one.
+    @Test func anEndedSessionHasNoDescriptor() throws {
+        let p = try Pairing()
+        let (c, s) = try p.connect()
+        #expect(c.descriptor >= 0 && s.descriptor >= 0)
+        c.close("done")
+        Pairing.run(c, s)
+        #expect(c.descriptor == -1 && s.descriptor == -1)
+    }
+
     @Test func messagesFlowAndCreditComesBack() throws {
         let p = try Pairing()
         let (c, s) = try p.connect()

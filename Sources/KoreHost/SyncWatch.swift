@@ -86,7 +86,7 @@ final class SyncWatch {
             // A missing folder is said as such: never an empty list, which would read as every
             // file deleted.
             guard tree.rootExists else {
-                await self?.missing()
+                await self?.done([], missing: true)
                 return
             }
             #if canImport(Darwin)
@@ -168,10 +168,10 @@ final class SyncWatch {
     }
 
     /// A path changed (its folder's watch said so); "" for the folder itself.
-    private func noted(_ relative: String) {
+    func noted(_ relative: String) {
         if relative.isEmpty { everything = true } else { pending.insert(relative) }
         tree.forget(relative)
-        guard flush == nil, !working else { return }
+        guard flush == nil, !working, listed else { return }
         schedule(gather.delay(at: now()))
     }
 
@@ -185,7 +185,9 @@ final class SyncWatch {
     /// time, and what comes meanwhile goes in the next.
     private func send() {
         flush = nil
-        guard !working, !stopped else { return }
+        // Until the first list has gone, what changed goes after it (and in tree mode only if
+        // its bytes differ from the list's).
+        guard !working, !stopped, listed else { return }
         gather.sent(at: now())
         let tree = tree, folder = folder, watching = watching
         if everything {

@@ -386,8 +386,9 @@ package final class NetSession {
     /// Bytes waiting to go: queued messages and the frame part the socket hasn't taken.
     package var backlog: Int { out.count + scheduler.queuedBytes.values.reduce(0, +) }
 
-    /// The descriptor, for the owner's read and write sources.
-    package var descriptor: Int32 { fd }
+    /// The descriptor, for the owner's read and write sources; -1 once ended (its number may be
+    /// another socket's by then).
+    package var descriptor: Int32 { isClosed ? -1 : fd }
 
     /// Says `bye` (as far as the socket takes it) and ends.
     package func close(_ reason: String) { fail(reason) }

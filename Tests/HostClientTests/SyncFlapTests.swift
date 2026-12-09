@@ -85,7 +85,9 @@ struct SyncFlapTests {
                 }
             }
             let (path, grant, wire) = (box.host.paths.socket.path, box.grant, wire)
-            connection = HostConnection(alias: "kflap", cache: HostCache(alias: "kflap", root: box.root.appendingPathComponent("cache"))) {
+            // Each rig its own alias: the tests' rigs run beside each other in one process.
+            let alias = "kflap-" + UUID().uuidString.prefix(6).lowercased()
+            connection = HostConnection(alias: alias, cache: HostCache(alias: alias, root: box.root.appendingPathComponent("cache"))) {
                 MainActor.assumeIsolated {
                     wire.dials += 1
                     let transport = FlapTransport(DaemonTransport(path: path, grant: grant), wire)
@@ -94,13 +96,13 @@ struct SyncFlapTests {
                 }
             }
             connection.backoff = [.milliseconds(10)]
-            var syncBox = try #require(SyncBox.ssh("kflap"))
+            var syncBox = try #require(SyncBox.ssh(alias))
             syncBox.pipe = SyncBox.PipeLink(usable: { true }, eCommand: {
                 wire.pipes += 1
                 return "/usr/bin/false"
             })
             sync = try #require(HostSync(
-                pair: SyncPair(mac: mac.path, alias: "kflap", box: box.folder.path), connection: connection, box: syncBox,
+                pair: SyncPair(mac: mac.path, alias: alias, box: box.folder.path), connection: connection, box: syncBox,
                 root: box.root.appendingPathComponent("cache"), defaults: UserDefaults(suiteName: "kflap-\(UUID().uuidString)")!))
             sync.stableAfter = stableAfter
             // No SSH master to a box that isn't there: rounds go straight to the stand-in.
@@ -112,10 +114,24 @@ struct SyncFlapTests {
         }
 
         /// Linked, and the first whole round done.
-        func link() async {
+        func link(settle settles: Bool = true) async {
             connection.retain()
             sync.start()
             #expect(await until { self.sync.rounds >= 1 && self.sync.wholeLists == 1 })
+            if settles { await settle() }
+        }
+
+        /// The Mac's watch drained: FSEvents gives a stream's events in order, and one from
+        /// writing the files above can still come after the watch began (a round of its own, which
+        /// with an rsync that copies nothing pushes the Mac's old copy back). A mark made now (an
+        /// ignored name, never synced) is heard only after all of them; then the sync is idle.
+        func settle() async {
+            let mark = "settle-\(UUID().uuidString.prefix(8)).tmp"
+            var heard = false
+            sync.macHeard = { paths in if paths.contains(mark) { heard = true } }
+            defer { sync.macHeard = nil }
+            try? Data().write(to: mac.appendingPathComponent(mark))
+            #expect(await until { heard && self.sync.idle }, "\(state)")
         }
 
         /// The network drops the link, and it's back (dialled again at once: the connection's own
