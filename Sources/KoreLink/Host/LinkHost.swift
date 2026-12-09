@@ -300,7 +300,7 @@ package final class LinkHost {
         case .chatSetPlanAllow: "Changed Allow commands in Plan"
         case .arsenalStopAll: "Stopped agent control"
         case .arsenalSwitch: "Turned Arsenal on"
-        case .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch, .syncUnwatch, .syncTree, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel,
+        case .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel,
             .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork:
             "Acted"
         case .accountImport, .accountExport: "Moved a login"

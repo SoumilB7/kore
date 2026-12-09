@@ -431,7 +431,7 @@ enum ChatPasting {
                 // Kept for its tab before the box window shows it.
                 ChatPlaces.shared.carried(
                     alias: moves.connection.alias, chatId: back.chatId, tier: back.settings.arsenal, whole: true, notes: back.notes,
-                    context: back.settings.contextReading)
+                    context: back.settings.contextReading, reminder: back.settings.reminder ?? settings.reminder)
                 ChatMoving.returned(alias: moves.connection.alias, boxFolder: boxFolder, chatId: back.chatId, after: after)
                 if case .failure(let failure) = removed { return fail(failure.line, in: workspace, transfer: transfer) }
                 done(transfer)
@@ -504,7 +504,7 @@ enum ChatPasting {
             // Kept for its tab before the box window shows it.
             ChatPlaces.shared.carried(
                 alias: alias, chatId: chatId, tier: made.settings.arsenal, whole: made.whole, notes: made.notes,
-                context: made.settings.contextReading)
+                context: made.settings.contextReading, reminder: made.settings.reminder)
             return ChatMoving.returned(alias: alias, boxFolder: folder, chatId: chatId, after: after)
         }
         guard let provider = Registry.provider(made.provider) else { return }

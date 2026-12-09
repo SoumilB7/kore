@@ -70,6 +70,12 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     package var planAllow: Bool?
     /// How high its mode may go without its owner (`ModeCeilings`), kept with the chat.
     package var modeCeiling: Int?
+    /// 0.3.14 (F17): the reminder a move brought, kept with the chat for its next move. Dormant: the
+    /// box shows and fires its own reminders from the layout switch (S6; a dot only, D9).
+    package var reminder: LinkReminder?
+    /// 0.3.14 (L4): the kore-host that last wrote it. An older one drops the field as it rewrites
+    /// the file, so a record without it says an older box wrote since (`HostLayoutStore.load`).
+    package var writer: String?
     /// Renamed while its CLI slept: the title goes to the CLI's session at its next start.
     var renamePending: Bool?
     /// Kore's rename its CLI hasn't taken yet: sent as it starts, and the chat's title until the
@@ -343,6 +349,8 @@ package final class HostChat {
     /// The authority as last written (nil: not yet, this run).
     private var authoritySaved: ChatAuthority?
     /// Writes a chat's file: the seam a test fails a save by.
+    /// Its record had no writer mark as it was read (L4: an older kore-host wrote it since).
+    private(set) var loadedUnmarked = false
     package static var write: @MainActor (Data, URL) throws -> Void = { data, url in try HostPaths.privateFile(data, to: url) }
     /// How long a held lower waits before it's saved again.
     nonisolated static let heldRetry: TimeInterval = 5
@@ -520,6 +528,7 @@ package final class HostChat {
         let kept = (try? Data(contentsOf: dir.appendingPathComponent(Self.authorityFile))).flatMap { try? JSONDecoder().decode(ChatAuthority.self, from: $0) }
         let versioned = Self.reconcile(&record, kept)
         let chat = HostChat(record: record, dir: dir)
+        chat.loadedUnmarked = record.writer == nil
         chat.versioned = versioned
         chat.openerGen = kept?.openerGen
         // Device's clock goes on from what it had counted (a reboot's downtime isn't counted).
@@ -538,6 +547,7 @@ package final class HostChat {
     /// meta.json, then the tier's authority when it changed (M1): a crash between leaves meta's
     /// newer copy, which the next load takes as the box's own.
     func saveRecord() throws {
+        record.writer = HostDaemon.version
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         try Self.write(encoder.encode(record), dir.appendingPathComponent("meta.json"))
@@ -1316,8 +1326,11 @@ package final class HostChat {
             plan: provider.planToggle != nil ? live?.planMode ?? record.planMode ?? false : nil, planAllow: live?.planAllow ?? record.planAllow ?? false,
             autoCompact: record.autoCompact, login: record.provider == "claude" ? record.account ?? LinkAccount.main : nil, arsenal: arsenal,
             draft: record.draft ?? "", at: record.settingsAt, modeCeiling: modeCeiling, contextUsed: controls.contextUsed,
-            contextWindow: controls.contextWindow)
+            contextWindow: controls.contextWindow, reminder: record.reminder)
     }
+
+    /// A returning chat's reminder as its Mac left it (F17), set or none; saved with the move.
+    func keepReminder(_ reminder: LinkReminder?) { record.reminder = reminder }
 
     /// What came with a new chat (a copy, a move, a fork), kept before its CLI starts on it. Not a
     /// client's change: the time stays as it was.
@@ -1351,6 +1364,7 @@ package final class HostChat {
             record.opener = opener
             chat?.opener = opener
         }
+        if let reminder = settings.reminder { record.reminder = reminder }
         if let point = settings.autoCompact {
             record.autoCompact = point
             record.controls?.autoCompactAt = point == 0 ? nil : point

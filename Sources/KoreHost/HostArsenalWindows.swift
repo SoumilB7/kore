@@ -498,10 +498,15 @@ extension HostDaemon {
         // A command running in one of its terminals holds it too (the Mac's close does).
         if terminals.busy(in: folder) { return Self.failed(.refused, "A terminal in it is running a command: it stays open.") }
         // The chats checked, closed together; History's keeping after, once, so the close can't
-        // push out what it closes (CX2-6).
+        // push out what it closes (CX2-6). Kept first as one batch of exactly these (F23): a close
+        // cut short finishes at the next start.
+        guard layoutStore.begin(CloseBatch(folder: folder, chatIds: closing.map(\.id), at: layoutStore.now())) else {
+            return Self.failed(.refused, "\(Self.boxName) couldn't save the close before making it: nothing was closed.")
+        }
         for chat in closing { close(chat, prune: false) }
         let saved = setClosed(folder, true)
         pruneClosed()
+        if saved { layoutStore.end() }
         guard saved else {
             return Self.failed(.refused, "Its chats are closed (in History), but \(Self.boxName) couldn't save the window as closed: it may show again after a restart.")
         }

@@ -227,7 +227,7 @@ package enum LinkPolicy {
             .chatCancelContinue, .chatNew, .tabMove, .tabReopen, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach,
             .boardDetach, .boardSection, .windowOpen, .windowReopen, .windowClose, .windowShown, .historyOpen, .historyArchive, .macStayAwake,
             .accountList, .chatSetPlanAllow, .arsenalStopAll, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch,
-            .syncUnwatch, .syncTree, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount,
+            .syncUnwatch, .syncTree, .layoutImport, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount,
             .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork,
             .accountImport, .accountExport, .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend: break
         }
@@ -398,6 +398,13 @@ package enum LinkPolicy {
             // Trust is the Mac's to give: never a phone's or another act grant's.
             if case .deny(let code, let message) = full() { return .deny(code, message) }
             guard LinkFiles.plainPath(args.path), args.on != nil else { return .deny(.invalid, "Name the folder and on or off.") }
+            return .allow
+        case .layoutImport:
+            // The Mac's layout (S4: a dry run only); the box checks each folder and chat.
+            if case .deny(let code, let message) = full() { return .deny(code, message) }
+            guard let layout = args.layout, layout.plain else {
+                return .deny(.invalid, "A layout of at most \(LayoutExport.windowsMax) windows and \(LayoutExport.tabsMax) tabs each.")
+            }
             return .allow
         case .syncWatch, .syncUnwatch, .syncTree:
             // The box also checks it serves the folder.

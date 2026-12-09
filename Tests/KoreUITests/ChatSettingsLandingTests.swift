@@ -64,6 +64,17 @@ struct ChatSettingsLandingTests {
         #expect(ChatSettings(of: chat, draft: false).at != nil)
     }
 
+    /// F17: a chat lands with its reminder, and a send back from here carries it on.
+    @Test func aChatLandsWithItsReminder() throws {
+        let r = try rig()
+        defer { r.finish() }
+        let due = LinkReminder(at: 1_900_000_000_000, note: "check the deploy", by: "MP [mybox]")
+        let chat = try landed(r, .claude, ChatSettings(modelId: "haiku", reminder: due))
+        #expect(chat.reminder?.note == "check the deploy" && chat.reminder?.setBy == .chat("MP [mybox]"))
+        #expect(chat.reminder?.at == Date(timeIntervalSince1970: 1_900_000_000))
+        #expect(ChatSettings(of: chat, draft: false).reminder == due)
+    }
+
     @Test func aTierOffWhereItCameFromIsOffHereAndNotRestored() throws {
         let r = try rig()
         defer { r.finish() }

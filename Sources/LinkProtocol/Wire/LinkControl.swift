@@ -88,6 +88,9 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case syncUnwatch = "sync.unwatch"
     /// 0.3.14 (`SyncTreeWire`): a tree watch's folders, each one's own files and subfolders' hashes.
     case syncTree = "sync.tree"
+    /// 0.3.14 (S4, `LayoutExport`): a Mac's layout of the box's windows, a dry run only until the
+    /// layout switch (S6).
+    case layoutImport = "layout.import"
     /// 1.7: a box's files, read for the Mac's explorer and folder browser (`LinkFiles.swift`).
     case fsList = "fs.list"
     case fsRead = "fs.read"
@@ -335,6 +338,8 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var argv: [String]?
     package var ticket: String?
     package var device: String?
+    /// `layout.import`: the Mac's layout of the box's windows.
+    package var layout: LayoutExport?
 
     package init(
         chatId: String? = nil, windowId: String? = nil, title: String? = nil, force: Bool? = nil, modelId: String? = nil,
@@ -350,8 +355,9 @@ package struct ControlArgs: Codable, Sendable, Equatable {
         folders: [String]? = nil, phase: String? = nil, gen: Int? = nil, moveId: String? = nil, stop: Bool? = nil, host: String? = nil,
         seq: Int? = nil, events: MirrorItems? = nil, copiedFrom: String? = nil, resume: Bool? = nil, deletes: [String]? = nil,
         mkdirs: [String]? = nil, landing: Bool? = nil, sha: String? = nil, key: String? = nil, settings: ChatSettings? = nil,
-        watch: String? = nil, seen: Int? = nil, tree: Bool? = nil, files: [DraftFile]? = nil
+        watch: String? = nil, seen: Int? = nil, tree: Bool? = nil, files: [DraftFile]? = nil, layout: LayoutExport? = nil
     ) {
+        self.layout = layout
         self.tree = tree
         self.files = files
         self.settings = settings
@@ -694,9 +700,14 @@ package struct LinkExtras: Sendable, Equatable {
     package var arsenalOff: Bool?
     /// 0.3.14 (a box): the switch's version, which `arsenal.switch` names.
     package var arsenalSwitchRev: Int?
+    /// 0.3.14 (a box, F24): one line on state it found unreadable and rebuilt this run; absent
+    /// while all was read.
+    package var stateNote: String?
     package init(
-        mac: MacState? = nil, clis: [CLIState]? = nil, ghSignedIn: Bool? = nil, clisHash: String? = nil, arsenalOff: Bool? = nil, arsenalSwitchRev: Int? = nil
+        mac: MacState? = nil, clis: [CLIState]? = nil, ghSignedIn: Bool? = nil, clisHash: String? = nil, arsenalOff: Bool? = nil, arsenalSwitchRev: Int? = nil,
+        stateNote: String? = nil
     ) {
+        self.stateNote = stateNote
         self.mac = mac
         self.clis = clis
         self.ghSignedIn = ghSignedIn

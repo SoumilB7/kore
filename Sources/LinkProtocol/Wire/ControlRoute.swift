@@ -14,6 +14,7 @@ package enum ControlRoute: Sendable, Equatable {
     case macStayAwake
     case authGh
     case chatCopyVia
+    case layoutImport
 }
 
 extension ControlKind {
@@ -104,6 +105,7 @@ extension ControlKind {
         case .macStayAwake: .macStayAwake
         case .authGh: .authGh
         case .chatCopyVia: .chatCopyVia
+        case .layoutImport: .layoutImport
         }
     }
 }

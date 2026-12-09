@@ -21,7 +21,7 @@ package enum LinkAsk {
             true
         case .chatRollback, .windowShown, .accountSignIn, .accountSubmit, .accountCancel, .accountSwitch, .accountRemove, .accountSignOut,
             .accountRefresh, .accountPrivacy, .accountList, .accountUsage, .chatSetPlanAllow, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust,
-            .authGh, .syncWatch, .syncUnwatch, .syncTree, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch,
+            .authGh, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch,
             .fsCopy, .fsCount, .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind,
             .fsUsage, .fsWork, .accountImport, .accountExport, .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend:
             false

@@ -298,9 +298,14 @@ enum BoxReminders {
         guard Workspace.persists(URL(fileURLWithPath: "/")), let services = chat.services as? BoxChatServices, !services.mirror,
             let id = services.chatId
         else { return }
-        let alias = services.connection.alias
+        put(chat.reminder, alias: services.connection.alias, id: id)
+    }
+
+    /// One a chat brought to the box (F17), for its tab here before it shows; or none, let go.
+    static func put(_ reminder: ChatReminder?, alias: String, id: String) {
+        guard Workspace.persists(URL(fileURLWithPath: "/")) else { return }
         var kept = all(alias)
-        kept[id] = chat.reminder
+        kept[id] = reminder
         if kept.isEmpty {
             UserDefaults.standard.removeObject(forKey: key(alias))
         } else {

@@ -30,6 +30,8 @@ package final class HostDaemon {
     package private(set) var chats: [HostChat] = []
     /// Chats whose tabs were closed, oldest first: hidden from every client's state, kept to reopen.
     package private(set) var closedChats: [HostChat] = []
+    /// 0.3.14 (S4): who lays out the box's windows, and its windows as it keeps them (dormant).
+    package private(set) lazy var layoutStore = HostLayoutStore(state: paths.state, writer: Self.version)
     /// This box's folders' last work (`last-work.json` in its state folder): which of its chats last
     /// edited a file there, and when. Read off the main thread at first use; the Mac asks (`fs.work`).
     package private(set) lazy var lastWork: LastWorkFile = {
@@ -313,6 +315,7 @@ package final class HostDaemon {
         for chat in chats { chat.endArsenalOnTime() }
         // A box that stopped without ending its CLIs (a crash, a kill) closes what they left open.
         for chat in all { chat.settleAfterCrash() }
+        loadLayout(all)
         terminals.ran = { [weak self] folder in self?.git.touched(folder) }
         sweepStaging()
     }
@@ -1136,7 +1139,7 @@ package final class HostDaemon {
                 name: ownerName ?? ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + [LinkPace.cap] + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap, DraftFile.cap] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + [LinkPace.cap, LayoutExport.cap] + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap, DraftFile.cap] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
@@ -1212,6 +1215,7 @@ package final class HostDaemon {
         noteChats()
         // Counted even with no one linked: a client back later is sent what changed meanwhile.
         if windows || !changed.isEmpty { revs.note(chats: changed.map(\.id), windows: windows) }
+        if windows { layoutStore.noteWindows(layoutWindows) }
         guard !connections.isEmpty else { return }
         let windows = windows ? self.windows : nil
         guard !changed.isEmpty || windows != nil else { return }
@@ -1380,7 +1384,7 @@ package final class HostDaemon {
         guard
             let hc = newChat(
                 folder: folder, provider: provider, modelId: modelId, fork: fork, title: args?.title, mode: args?.mode, effort: args?.level,
-                settings: args?.settings?.withoutDraft)
+                settings: args?.settings?.asCopy)
         else {
             return .init(id: id, ok: false, code: .invalid, message: "No such CLI, or the folder isn't served.")
         }
@@ -1557,7 +1561,7 @@ package final class HostDaemon {
         case .historyOpen, .historyRename, .historyArchive:
             return historyOp(kind, args, id: id, phone: phone, full: control == .full, reply: reply)
         case .tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .windowReopen,
-            .windowShown, .macStayAwake, .accountRemove, .accountPrivacy, .syncWatch, .syncUnwatch, .syncTree, .fsList, .fsRead, .fsMkdir, .fsWrite,
+            .windowShown, .macStayAwake, .accountRemove, .accountPrivacy, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .fsList, .fsRead, .fsMkdir, .fsWrite,
             .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush,
             .chatCopy, .chatAdoptCopy, .chatCopyVia, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork, .accountImport, .accountExport,
             .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend:

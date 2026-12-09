@@ -228,7 +228,7 @@ package struct ChatCopies {
         func carried(_ settings: ChatSettings?, _ provider: String) -> ChatSettings {
             var settings = settings?.linkable ?? ChatSettings()
             if asked { settings = settings.asked(provider: provider) }
-            if !draft { settings.draft = nil }
+            if !draft { settings = settings.asCopy }
             settings.at = nil
             settings.changed = nil
             return settings

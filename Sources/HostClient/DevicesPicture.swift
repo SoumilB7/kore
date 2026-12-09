@@ -148,6 +148,8 @@ package struct DeviceRow: Identifiable, Equatable, Sendable {
     package var unsigned: String?
     /// This Mac's key not yet moved there (RC1): its kore-host too old, or its refusal.
     package var keyNote: String?
+    /// The box rebuilt state it found unreadable (F24).
+    package var stateNote: String?
     /// Kore's own tailnet there, as the box last said (`net.node`).
     package var own: NetNodeWire.Own?
     /// Claimed a moment ago: "Kore's tailnet on mybox · finish signing in…", then "Ready · …".
@@ -276,6 +278,8 @@ package struct BoxFacts: Equatable, Sendable {
     package var unsigned: String?
     /// The link's `keyNote`: this Mac's key handover there not done, and why.
     package var keyNote: String?
+    /// The box's `stateNote` (F24).
+    package var stateNote: String?
     /// Its link went with no window open on the box: nothing dials it until one opens or
     /// something needs it (`HostConnection.waitsForNeed`).
     package var waitsForOpen = false
@@ -373,6 +377,7 @@ extension DevicesPicture {
             row.update = updateLine(box)
             row.unsigned = box.online ? box.unsigned : nil
             row.keyNote = box.online ? box.keyNote : nil
+            row.stateNote = box.online ? box.stateNote : nil
             if net.on, let upgrade = box.upgrade {
                 row.upgrading = upgrade.working
                 row.upgradeNote = upgrade.note
@@ -558,6 +563,8 @@ package enum DevicesWords {
         if let update = row.update { return update }
         // This Mac's key handover there isn't done: what to do about it (RC1).
         if let key = row.keyNote { return key }
+        // It rebuilt state it found unreadable (F24): said while that run lasts.
+        if let state = row.stateNote { return state }
         if let at = row.joinedAt, now.timeIntervalSince(at) < Double(BoxUpgrades.shownFor.components.seconds) { return "on KoreNet" }
         // Kore's own tailnet there signed out: said until it's signed in (its hover has why).
         if let own = row.own, !own.signedIn, row.status != .offline { return ownOut }

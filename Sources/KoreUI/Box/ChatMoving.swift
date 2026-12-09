@@ -248,6 +248,11 @@ enum ChatMoving {
 
     static func land(_ moved: MovedChat, title: String?, settings: ChatSettings, whole: Bool) {
         guard let provider = Registry.provider(moved.provider) else { return }
+        // Its reminder comes with it (F17): the box's word, else the one this Mac kept for its box
+        // tab, which lets it go.
+        var settings = settings
+        if settings.reminder == nil, let kept = BoxReminders.kept(alias: moved.alias, id: moved.boxChat) { settings.reminder = LinkReminder(kept) }
+        BoxReminders.put(nil, alias: moved.alias, id: moved.boxChat)
         let session = SessionSummary(id: moved.session, agent: provider.historyAgent, title: title ?? moved.title ?? "", updated: .now)
         let landing = ChatLanding(session: session, alias: moved.alias, settings: settings, whole: whole)
         let folder = AppModel.canonical(URL(fileURLWithPath: moved.macFolder))
@@ -336,7 +341,7 @@ enum ChatMoving {
                     // Kept for its tab before the box window shows it.
                     places.carried(
                         alias: moved.alias, chatId: back.chatId, tier: back.settings.arsenal, whole: true, notes: back.notes,
-                        context: back.settings.contextReading)
+                        context: back.settings.contextReading, reminder: back.settings.reminder ?? carried.reminder)
                     returned(alias: moved.alias, boxFolder: moved.boxFolder, chatId: back.chatId)
                 }
             }

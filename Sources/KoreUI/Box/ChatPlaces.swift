@@ -130,9 +130,12 @@ final class ChatPlaces {
     func takeContext(_ alias: String, _ chatId: String) -> ContextUsage? { contexts.removeValue(forKey: Self.key(alias, chatId)) }
 
     /// What a chat that landed on a box carries there, for its tab here: the lines on what gave
-    /// way, and its Arsenal tier (`whole`: the box said its settings, so none is off), kept where
-    /// its tab finds it (`ArsenalMemory`, as after a restart). A tab showing it takes them now.
-    func carried(alias: String, chatId: String, tier: String?, whole: Bool, notes lines: [String], context: ContextUsage? = nil) {
+    /// way, its Arsenal tier (`whole`: the box said its settings, so none is off), kept where
+    /// its tab finds it (`ArsenalMemory`, as after a restart), and its reminder (F17: this Mac keeps
+    /// a box chat's until the box holds its own, S6). A tab showing it takes them now.
+    func carried(
+        alias: String, chatId: String, tier: String?, whole: Bool, notes lines: [String], context: ContextUsage? = nil, reminder: LinkReminder? = nil
+    ) {
         let tier = tier.flatMap(ArsenalTier.init(rawValue:))
         let shown = Workspace.all.allObjects.lazy.filter { !$0.isClosed && $0.box?.alias == alias }
             .compactMap { $0.tabs.first { ($0.chat?.services as? BoxChatServices)?.chatId == chatId && $0.agent == nil }?.chat }.first
@@ -140,8 +143,10 @@ final class ChatPlaces {
             if let context { chat.context.seedFork(context, filled: true) }
             for line in lines { chat.note(line) }
             Workspace.carryArsenal(tier, whole: whole, to: chat)
+            if let reminder, chat.reminder == nil { Workspace.remind(chat, reminder) }
             return
         }
+        if let reminder { BoxReminders.put(reminder.chatReminder, alias: alias, id: chatId) }
         for line in lines { leaveNote(alias, chatId, line) }
         if let context { contexts[Self.key(alias, chatId)] = context }
         guard tier != nil || whole else { return }
@@ -222,11 +227,19 @@ extension Workspace {
         if let point = settings.point { chat.setAutoCompact(point) }
         if let text = settings.draft, !text.isEmpty, chat.draft.isEmpty, chat.command == nil { chat.restoreDraft(text, commands: chat.controls.commands) }
         if let login = settings.login, login != LinkAccount.main { chat.note("\(login) isn't signed in on this Mac · on this Mac's login") }
+        // Its reminder came with it (F17), one come meanwhile due at once.
+        if let reminder = settings.reminder, chat.reminder == nil { Self.remind(chat, reminder) }
         Self.carryArsenal(settings.arsenal.flatMap(ArsenalTier.init(rawValue:)), whole: landing.whole, to: chat)
         for line in landing.notes { chat.note(line) }
         // What it came with isn't a change made here: on a send back, the box's newer ones stand.
         chat.settingsChangedAt = nil
         return chat
+    }
+
+    /// A reminder a chat brought, kept as one set here.
+    static func remind(_ chat: Chat, _ reminder: LinkReminder) {
+        let kept = reminder.chatReminder
+        chat.remind(at: kept.at, note: kept.note, by: kept.setBy)
     }
 
     /// A tier a chat brought: on when the chat can have it here, else off, said once. None, when

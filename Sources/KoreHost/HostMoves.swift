@@ -236,8 +236,10 @@ extension HostDaemon {
                         notes += [login.note, tier.note].compactMap { $0 }
                     }
                 }
-                // The draft is the Mac's whichever settings won: it was typed there.
+                // The draft is the Mac's whichever settings won: it was typed there. So is its
+                // reminder (F17): the Mac held the chat, set or cleared it there.
                 if let draft = args.settings?.draft { hc.carry(ChatSettings(draft: draft)) }
+                if let settings = args.settings { hc.keepReminder(settings.reminder) }
                 hc.setOwner(owner)
                 hc.forgetLog()
                 // Everything said on the Mac is in the replica's events already: nothing is sent

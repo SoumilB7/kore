@@ -1090,3 +1090,40 @@ A Mac moving its link from SSH to KoreNet keeps the SSH link up until the KoreNe
   old one, so KoreNet is dialled again at once, with no hold (at most 24 such quick dials in 10
   minutes).
 - With a box from before (no `beside`), the move drops SSH first and dials KoreNet, as it did.
+
+## Layout state and the dry run (0.3.14)
+
+A box keeps who lays out its windows, and its windows, in two files of its own beside `chats/` in
+its state folder (0600, written whole). A kore-host from before never reads or rewrites them, and
+fields a newer one wrote are kept when this one rewrites a file.
+
+- `authority.json`: `mode` (`legacy`, `frozen` or `active`), `generation`, `writer` (the
+  kore-host version that last wrote it) and the last dry run (`dryRun {export, at, writer, taken,
+  kept, refused}`). It stays `legacy` until the layout switch: the Mac lays out, as before.
+- `windows.json`: `version` (1) and each window's `id`, `folder`, `chatIds` in order, `boards`, and
+  `editedAt` (ms since 1970, moved on when the window changes). It's dormant: made from the box's
+  own state, every entry a default (`byBox` absent), which never beats a Mac's layout.
+- A file that doesn't read is kept aside as `<name>.bad-<ms>`, with one journal line. The window
+  list is made again from the box's chats, and the authority loads as `legacy`. The welcome's
+  snapshot then says `stateNote` (one line) for that run, and the Mac shows it on the box's row in
+  Devices.
+- Each chat's `meta.json` carries `writer`, which an older kore-host drops when it rewrites the
+  file. A record without it while `authority.json` was already there means an older box wrote
+  since: the dry run is forgotten and the window list made again.
+
+`layout.import {layout}` (full control; a box that takes it says `layout` in its welcome's `caps`) takes a
+Mac's `LayoutExport`: `export` (its id), `dryRun`, `windows [{folder, chatIds, boards?,
+editedAt}]` and `reminders [{chatId, reminder}]`. At most 64 windows a call and 500 tabs, boards
+or sections each. Only `dryRun: true` is taken; anything else is refused (`invalid`) until the
+switch. The answer's `receipt` has an item per window, board and reminder: `take`, `keepBox` (a
+window made on the box and changed after the Mac's `editedAt`), or `refuse`, with `why`. A folder
+the box doesn't serve, a reminder for a chat it doesn't have, and every board (until the switch)
+are refused. A dry run writes only that it ran.
+
+A window closed by a box chat's Arsenal is kept first as one batch of exactly the chats checked
+(`close-batch.json`). A close a restart cut short finishes at the next start; a batch that can't
+be saved stops the close before anything is closed.
+
+A chat's reminder goes with it in `ChatSettings.reminder {at, note?, by?}` on a move, a cut and a
+send back, never on a copy. The box keeps it in the chat's record, dormant, until it shows its own
+reminders.

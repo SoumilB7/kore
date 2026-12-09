@@ -79,6 +79,35 @@ struct ChatSettingsHostTests {
         #expect(hc.settings.contextReading?.used == 170_000 && hc.settings.contextWindow == 200_000)
     }
 
+    /// F17: a chat's reminder goes with it on a move and a send back (kept dormant in its record
+    /// here until the box shows its own, S6), and stays with its original on a copy. A link
+    /// carries only a plain one.
+    @Test func aReminderGoesWithAMoveAndStaysOnACopy() throws {
+        let rig = try rig()
+        defer { rig.finish() }
+        let due = LinkReminder(at: 1_900_000_000_000, note: "check the deploy", by: "MP [mybox]")
+        let hc = try #require(rig.host.newChat(folder: rig.folder.path, provider: "claude", modelId: "haiku", settings: ChatSettings(draft: "x", reminder: due)))
+        #expect(hc.record.reminder == due && hc.settings.reminder == due)
+        // A move takes it and the draft; a copy neither.
+        #expect(hc.settings.withoutDraft.reminder == due && hc.settings.asCopy.reminder == nil && hc.settings.asCopy.draft == nil)
+        // Kept in its record across a restart.
+        try hc.saveRecord()
+        let meta = try Data(contentsOf: rig.paths.chats.appendingPathComponent(hc.id).appendingPathComponent("meta.json"))
+        #expect(try JSONDecoder().decode(ChatRecord.self, from: meta).reminder == due)
+        // A send back says the Mac's: cleared there, cleared here.
+        hc.keepReminder(nil)
+        #expect(hc.settings.reminder == nil)
+        // As a chat keeps it, and back.
+        let kept = due.chatReminder
+        #expect(kept.note == "check the deploy" && kept.setBy == .chat("MP [mybox]") && LinkReminder(kept) == due)
+        #expect(LinkReminder(ChatReminder(at: kept.at)).by == nil)
+        // Only a plain one crosses a link.
+        #expect(ChatSettings(reminder: due).linkable.reminder == due)
+        for odd in [LinkReminder(at: 0), LinkReminder(at: 1, note: "two\nlines"), LinkReminder(at: 1, note: String(repeating: "x", count: 301))] {
+            #expect(ChatSettings(reminder: odd).linkable.reminder == nil)
+        }
+    }
+
     @Test func aNewChatFallsBackToTheFoldersLoginAndSaysSo() throws {
         let rig = try rig()
         defer { rig.finish() }

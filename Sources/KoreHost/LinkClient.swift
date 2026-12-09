@@ -652,6 +652,8 @@ final class LinkClient {
                 }
             case .sync(.syncTree):
                 syncTree(args, id: id)
+            case .layoutImport:
+                layoutImport(args, id: id)
             case .move(let op):
                 moves(kind, op, args, id: id)
             case .login(let op):
@@ -1270,6 +1272,17 @@ final class LinkClient {
 
     /// `sync.watch`es one connection may hold at once.
     static let maxWatches = 4
+
+    /// 0.3.14 (S4) `layout.import`: a Mac's layout of the box's windows, a dry run only; full grants.
+    private func layoutImport(_ args: ControlArgs, id: String) {
+        guard let control = current() else { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: "This link has ended."))) }
+        if case .deny(let code, let message) = LinkPolicy.checkBox(.layoutImport, args, nil, control: control == .full ? .full : .standard) {
+            denied(ControlKind.layoutImport.rawValue)
+            return send(.result(.init(id: id, ok: false, code: code, message: message)))
+        }
+        guard let export = args.layout else { return }
+        sendRaw(StreamWire.encode(host.layoutImport(export, id: id)))
+    }
 
     /// 0.3.14 `sync.tree {folder, watch, folders}`: the tree watch's folders (`SyncWatch.treeListing`),
     /// as a result with `tree`. Not ready, or a folder too big: `busy`, and the client lists as before.

@@ -174,11 +174,14 @@ package struct ChatSettings: Codable, Sendable, Equatable {
     /// until its CLI's own reading (`ContextStore.seedFork`). Absent: none read.
     package var contextUsed: Int?
     package var contextWindow: Int?
+    /// 0.3.14 (F17): its reminder, which a move and a send back carry, so it comes with the chat
+    /// rather than staying behind on a tab that's gone. A copy leaves it with its original.
+    package var reminder: LinkReminder?
 
     package init(
         modelId: String? = nil, effort: String? = nil, mode: String? = nil, fast: Bool? = nil, plan: Bool? = nil, planAllow: Bool? = nil,
         autoCompact: Int? = nil, login: String? = nil, arsenal: String? = nil, draft: String? = nil, at: Int64? = nil,
-        changed: Bool? = nil, modeCeiling: Int? = nil, opener: ArsenalOpener? = nil, contextUsed: Int? = nil, contextWindow: Int? = nil
+        changed: Bool? = nil, modeCeiling: Int? = nil, opener: ArsenalOpener? = nil, contextUsed: Int? = nil, contextWindow: Int? = nil, reminder: LinkReminder? = nil
     ) {
         self.modelId = modelId
         self.effort = effort
@@ -196,12 +199,20 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         self.opener = opener
         self.contextUsed = contextUsed
         self.contextWindow = contextWindow
+        self.reminder = reminder
     }
 
-    /// The same without the draft (a copy's: the original keeps it).
+    /// The same without the draft (a move says its draft apart).
     package var withoutDraft: ChatSettings {
         var copy = self
         copy.draft = nil
+        return copy
+    }
+
+    /// A copy's: the original keeps its draft and its reminder.
+    package var asCopy: ChatSettings {
+        var copy = withoutDraft
+        copy.reminder = nil
         return copy
     }
 
@@ -217,6 +228,7 @@ package struct ChatSettings: Codable, Sendable, Equatable {
         if let draft = kept.draft, draft.utf8.count > LinkPolicy.maxText { kept.draft = nil }
         if let opener = kept.opener, !LinkPolicy.plainOpener(opener) { kept.opener = nil }
         if kept.contextReading == nil { (kept.contextUsed, kept.contextWindow) = (nil, nil) }
+        if let reminder = kept.reminder, !reminder.plain { kept.reminder = nil }
         return kept
     }
 
@@ -257,13 +269,46 @@ extension ChatSettings {
             planAllow: c.planAllow, autoCompact: chat.ownsAutoCompact ? chat.context.autoCompactAt ?? 0 : nil, login: login,
             arsenal: chat.arsenal?.rawValue, draft: draft ? Self.composer(chat) : nil, at: chat.settingsChangedAt.map(Self.ms),
             changed: chat.settingsChangedAt != nil, modeCeiling: chat.modeCeiling, contextUsed: chat.context.usage?.used,
-            contextWindow: chat.context.usage?.window)
+            contextWindow: chat.context.usage?.window, reminder: chat.reminder.map(LinkReminder.init))
     }
 
     /// The composer as one line of text: its command, then the draft.
     @MainActor package static func composer(_ chat: Chat) -> String {
         guard let command = chat.command else { return chat.draft }
         return "/" + command.name + (chat.draft.isEmpty ? "" : " " + chat.draft)
+    }
+}
+
+/// A chat's reminder as a move carries it (`ChatReminder`): when (ms since 1970: a fixed instant,
+/// D10), its one line, and who set it (nil: the owner; else the chat, by its name).
+package struct LinkReminder: Codable, Sendable, Equatable {
+    package var at: Int64
+    package var note: String?
+    package var by: String?
+
+    package static let maxLine = 300
+
+    package init(at: Int64, note: String? = nil, by: String? = nil) {
+        self.at = at
+        self.note = note
+        self.by = by
+    }
+
+    package init(_ reminder: ChatReminder) {
+        at = ChatSettings.ms(reminder.at)
+        note = reminder.note
+        if case .chat(let name) = reminder.setBy { by = name } else { by = nil }
+    }
+
+    /// As a chat keeps it.
+    package var chatReminder: ChatReminder {
+        ChatReminder(at: Date(timeIntervalSince1970: Double(at) / 1000), note: note, setBy: by.map { .chat($0) } ?? .user)
+    }
+
+    /// One line each, within bounds, and a time a date can hold.
+    package var plain: Bool {
+        guard at > 0, at < 32_503_680_000_000 else { return false }
+        return [note, by].allSatisfy { line in line.map { $0.utf8.count <= Self.maxLine && ChatReminder.line($0) == $0 } ?? true }
     }
 }
 

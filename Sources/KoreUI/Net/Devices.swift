@@ -272,6 +272,7 @@ package final class Devices {
         facts.update = BoxUpdates.shared.work[connection?.alias ?? key]
         facts.unsigned = connection?.hostUnsigned
         facts.keyNote = connection?.keyNote
+        facts.stateNote = connection?.stateNote
         facts.waitsForOpen = connection?.waitsForNeed ?? false
         return facts
     }

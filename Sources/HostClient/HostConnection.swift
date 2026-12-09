@@ -253,6 +253,8 @@ package final class HostConnection {
     /// Moving this Mac's key to its enclave one at this box (RC1) isn't done, and why, in one line:
     /// its kore-host is too old to take it, or it refused (this Mac's clock off). Nil otherwise.
     package private(set) var keyNote: String?
+    /// The box found state of its own unreadable this run and rebuilt it (F24), in one line.
+    package private(set) var stateNote: String?
     @ObservationIgnored private var jobWaits: [String: CheckedContinuation<JobWire.Result?, Never>] = [:]
     @ObservationIgnored private var usageCursor: Int?
     @ObservationIgnored private var usagePull: Task<Void, Never>?
@@ -1388,6 +1390,7 @@ package final class HostConnection {
             }
             arsenalOff = extras?.arsenalOff == true
             arsenalSwitchRev = extras?.arsenalSwitchRev
+            stateNote = extras?.stateNote
             linkedUp(changed: Set(self.chats.keys).union(old.keys))
         case .delta(let rev, let windows, let chats, let removed, let extras, let since):
             // A catch-up for a cursor this side didn't name (a box's mistake, or one from before
@@ -1402,6 +1405,7 @@ package final class HostConnection {
             if let rev = extras?.arsenalSwitchRev {
                 arsenalSwitchRev = rev
                 arsenalOff = extras?.arsenalOff == true
+                stateNote = extras?.stateNote
             }
             if let clis = extras?.clis, clis != self.clis {
                 self.clis = clis

@@ -67,7 +67,7 @@ extension HostDaemon {
                     modelId: settings?.controls?.modelId ?? settings?.modelId, effort: settings?.controls?.effort ?? settings?.effort, mode: settings?.mode))
             answer.move?.bytes = SessionFiles.bytes(found)
             // A cut takes the draft with it; a copy leaves it with its original.
-            answer.move?.settings = args.stop == true ? hc?.settings : hc?.settings.withoutDraft
+            answer.move?.settings = args.stop == true ? hc?.settings : hc?.settings.asCopy
             answer.move?.rollbackAt = Self.rollbackPoint(provider, session: session)
             return answer
         case .commit:
