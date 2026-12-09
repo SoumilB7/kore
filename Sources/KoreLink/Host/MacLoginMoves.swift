@@ -125,7 +125,8 @@ package final class MacLoginMoves {
     /// `LinkLogins.check` the args), answered as its raw result.
     package func handle(_ kind: ControlKind, _ args: ControlArgs, id: String) async -> LoginMoveResult {
         let phase = args.phase.flatMap(MovePhase.init(rawValue:))
-        switch (kind, phase) {
+        guard case .login(let op) = kind.route else { return .refused(id, .invalid, "Name the move and the phase.") }
+        switch (op, phase) {
         case (.accountImport, .prepare): return importPrepare(args, id: id)
         case (.accountImport, .commit): return await importCommit(args, id: id)
         case (.accountImport, .abort): return importAbort(args, id: id)
@@ -133,7 +134,7 @@ package final class MacLoginMoves {
         case (.accountExport, .commit): return exportCommit(args, id: id)
         case (.accountExport, .abort): return exportAbort(args, id: id)
         case (.accountFingerprints, _): return fingerprints(args, id: id)
-        default: return .refused(id, .invalid, "Name the move and the phase.")
+        case (.accountImport, nil), (.accountExport, nil): return .refused(id, .invalid, "Name the move and the phase.")
         }
     }
 

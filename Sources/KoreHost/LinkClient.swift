@@ -635,72 +635,80 @@ final class LinkClient {
                 let page = Array(all.dropFirst(max(offset, 0)).prefix(50))
                 send(.historyPage(id: id, windowId: windowId, sessions: page, more: all.count > max(offset, 0) + page.count))
             }
-        case .cmd(let id, .control(let kind, let args)) where kind == .syncWatch || kind == .syncUnwatch:
-            // 0.3.14: a watch kept through a drop, taken up again, or nothing (`gone.watch`).
-            if kind == .syncWatch, let watch = args.watch, !watch.isEmpty {
-                return resumeSync(folder: args.folder, watch: watch, seen: args.seen, id: id)
-            }
-            // A new watch, or none: one kept for this client from before ends.
-            if let client = syncClient, let folder = args.folder.map(HostDaemon.standard) { _ = host.unpark(client: client, folder: folder, id: nil) }
-            send(.result(sync(kind, folder: args.folder, id: id)))
-            if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder] {
-                watch.keeps = args.watch != nil
-                if args.tree == true { watch.hashes = host.hashes(folder) }
-                watch.start()
-            }
-        case .cmd(let id, .control(.syncTree, let args)):
-            syncTree(args, id: id)
-        case .cmd(let id, .control(let kind, let args)) where [.chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy].contains(kind):
-            moves(kind, args, id: id)
-        case .cmd(let id, .control(let kind, let args)) where [.accountImport, .accountExport, .accountFingerprints].contains(kind):
-            logins(kind, args, id: id)
-        case .cmd(let id, .control(let kind, let args)) where kind.onFiles:
-            files(kind, args, id: id)
-        case .cmd(let id, .control(.windowShown, let args)):
-            send(.result(shown(args, id: id)))
-        case .cmd(let id, .control(.folderTrust, _)) where !caps.contains(LinkMessage.Client.deviceIds):
-            // A Mac from before 0.3.14 says its own copy as a window opens: the box decides its
-            // folders' trust now (F40), so it's refused, saying why.
-            HostJournal.note("folder trust refused", ["grant": grant?.name, "reason": "no device-ids"])
-            send(.result(.init(id: id, ok: false, code: .conflict, message: HostDaemon.trustOwnedLine)))
-        case .cmd(let id, var command):
-            guard let control = current() else { return }
-            // A device's files are its own uploads, not yet sent and not expired (as on a Mac), or
-            // the chat's draft pictures (D5, `draft:<sha256>`).
-            if control != .full, case .send(let chatId, _, let blobs) = command, !blobs.isEmpty {
-                sweepHeld()
-                guard blobs.allSatisfy({ unsent[$0] != nil || host.chat(chatId)?.draftFile($0) != nil }) else {
-                    return send(.result(.init(id: id, ok: false, code: .goneBlob, message: "A file wasn't uploaded, or expired. Attach it again.")))
+        case .cmd(let id, .control(let kind, let args)):
+            switch kind.route {
+            case .sync(.syncWatch), .sync(.syncUnwatch):
+                // 0.3.14: a watch kept through a drop, taken up again, or nothing (`gone.watch`).
+                if kind == .syncWatch, let watch = args.watch, !watch.isEmpty {
+                    return resumeSync(folder: args.folder, watch: watch, seen: args.seen, id: id)
                 }
-            }
-            // A draft's pictures (D5) take only this device's own unsent uploads; another's id
-            // names nothing (the box says which picture it lacks).
-            var taken: [String] = []
-            if control != .full, case .control(.chatSetDraft, var args) = command, let files = args.files {
-                sweepHeld()
-                args.files = files.map { file in
-                    var file = file
-                    if let blob = file.blob, unsent[blob] != nil { taken.append(blob) } else { file.blob = nil }
-                    return file
+                // A new watch, or none: one kept for this client from before ends.
+                if let client = syncClient, let folder = args.folder.map(HostDaemon.standard) { _ = host.unpark(client: client, folder: folder, id: nil) }
+                send(.result(sync(kind, folder: args.folder, id: id)))
+                if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder] {
+                    watch.keeps = args.watch != nil
+                    if args.tree == true { watch.hashes = host.hashes(folder) }
+                    watch.start()
                 }
-                command = .control(.chatSetDraft, args)
+            case .sync(.syncTree):
+                syncTree(args, id: id)
+            case .move(let op):
+                moves(kind, op, args, id: id)
+            case .login(let op):
+                logins(kind, op, args, id: id)
+            case .files, .pipe:
+                files(kind, args, id: id)
+            case .window(.windowShown):
+                send(.result(shown(args, id: id)))
+            case .folders(.folderTrust) where !caps.contains(LinkMessage.Client.deviceIds):
+                HostJournal.note("folder trust refused", ["grant": grant?.name, "reason": "no device-ids"])
+                send(.result(.init(id: id, ok: false, code: .conflict, message: HostDaemon.trustOwnedLine)))
+            case .chat, .window, .history, .account, .folders, .arsenalStopAll, .arsenalSwitch, .macStayAwake, .authGh, .chatCopyVia:
+                general(id, .control(kind, args))
             }
-            let result = host.apply(command, id: id, control: control, phone: device?.kind == .phone) { [weak self] result in self?.send(.result(result)) }
-            if let result {
-                if result.ok, case .send(_, _, let blobs) = command { for blob in blobs { unsent[blob] = nil } }
-                if result.ok { for blob in taken { unsent[blob] = nil } }
-                if result.code == .deniedControl { denied(command.type) }
-                // A folder served from now on, by whom (a phone's Open here, or the Mac's add).
-                if case .control(.folderAdd, let args) = command {
-                    HostJournal.audit("folder add", [
-                        "device": device?.id.uuidString.lowercased() ?? grant?.name, "control": control.rawValue, "path": args.path,
-                        "ok": result.ok ? "1" : "0",
-                    ])
-                }
-                send(.result(result))
-            }
+        case .cmd(let id, let command):
+            general(id, command)
         default:
             break
+        }
+    }
+
+    private func general(_ id: String, _ command: LinkCommand) {
+        var command = command
+        guard let control = current() else { return }
+        // A device's files are its own uploads, not yet sent and not expired (as on a Mac), or
+        // the chat's draft pictures (D5, `draft:<sha256>`).
+        if control != .full, case .send(let chatId, _, let blobs) = command, !blobs.isEmpty {
+            sweepHeld()
+            guard blobs.allSatisfy({ unsent[$0] != nil || host.chat(chatId)?.draftFile($0) != nil }) else {
+                return send(.result(.init(id: id, ok: false, code: .goneBlob, message: "A file wasn't uploaded, or expired. Attach it again.")))
+            }
+        }
+        // A draft's pictures (D5) take only this device's own unsent uploads; another's id
+        // names nothing (the box says which picture it lacks).
+        var taken: [String] = []
+        if control != .full, case .control(.chatSetDraft, var args) = command, let files = args.files {
+            sweepHeld()
+            args.files = files.map { file in
+                var file = file
+                if let blob = file.blob, unsent[blob] != nil { taken.append(blob) } else { file.blob = nil }
+                return file
+            }
+            command = .control(.chatSetDraft, args)
+        }
+        let result = host.apply(command, id: id, control: control, phone: device?.kind == .phone) { [weak self] result in self?.send(.result(result)) }
+        if let result {
+            if result.ok, case .send(_, _, let blobs) = command { for blob in blobs { unsent[blob] = nil } }
+            if result.ok { for blob in taken { unsent[blob] = nil } }
+            if result.code == .deniedControl { denied(command.type) }
+            // A folder served from now on, by whom (a phone's Open here, or the Mac's add).
+            if case .control(.folderAdd, let args) = command {
+                HostJournal.audit("folder add", [
+                    "device": device?.id.uuidString.lowercased() ?? grant?.name, "control": control.rawValue, "path": args.path,
+                    "ok": result.ok ? "1" : "0",
+                ])
+            }
+            send(.result(result))
         }
     }
 
@@ -990,7 +998,12 @@ final class LinkClient {
         let home = HostPaths.home(host.sessionEnv).path
         let files = HostFiles(home: home, served: host.config.folders)
         if kind == .fsWatch { return sendRaw(StreamWire.encode(watch(args.folders ?? [], files: files, id: id))) }
-        if kind == .pipeOpen || kind == .pipeExpect || kind == .pipeSend { return pipe(kind, args, id: id) }
+        let op: FileControl
+        switch kind.route {
+        case .files(let file): op = file
+        case .pipe(let pipeOp): return pipe(kind, pipeOp, args, id: id)
+        default: return sendRaw(StreamWire.encode(FilesResult.refused(id, .invalid, LinkPolicy.notTaken)))
+        }
         if kind == .fsCancel {
             let copy = args.copyId.flatMap { copies[$0] }
             copy?.cancel()
@@ -1031,7 +1044,7 @@ final class LinkClient {
         }
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { () -> FilesResult in
-                switch kind {
+                switch op {
                 case .fsList: return files.list(id: id, path: args.path, hidden: args.hidden == true)
                 case .fsRead:
                     if let offset = args.offset { return files.bytes(id: id, path: args.path ?? "", offset: offset, max: args.max, base: args.base) }
@@ -1054,7 +1067,7 @@ final class LinkClient {
                 case .fsUsage: return files.usage(id: id, path: args.path ?? "", run: counting)
                 case .fsSearch:
                     return files.search(id: id, root: args.root ?? "", query: args.query ?? "", text: args.mode == "text", max: args.max, run: run)
-                default: return .refused(id, .invalid, LinkPolicy.notTaken)
+                case .fsWatch, .fsCancel, .fsWork: return .refused(id, .invalid, LinkPolicy.notTaken)
                 }
             }.value
             if kind == .fsCopy { self?.copies[id] = nil }
@@ -1070,12 +1083,12 @@ final class LinkClient {
             }
             // A file changed over the link: git's states there may have too (1.8).
             if result.ok, let self {
-                switch kind {
+                switch op {
                 case .fsWrite, .fsCreate, .fsDelete: if let path = args.path { self.host.git.touched(path) }
                 case .syncApply: if let root = args.root { self.host.git.touched(root) }
                 case .fsRename: for path in [args.from, args.to].compactMap({ $0 }) { self.host.git.touched(path) }
                 case .fsCopy: if let path = args.to { self.host.git.touched(path) }
-                default: break
+                case .fsList, .fsRead, .fsMkdir, .fsSearch, .fsWatch, .fsCount, .fsCancel, .fsStat, .fsFind, .fsUsage, .fsWork: break
                 }
             }
         }
@@ -1085,7 +1098,7 @@ final class LinkClient {
 
     /// `pipe.open`: a device's own pipe session will bring the ticket (`HostPipes`). `pipe.expect`
     /// and `pipe.send`, box to box, from an owner Mac only.
-    private func pipe(_ kind: ControlKind, _ args: ControlArgs, id: String) {
+    private func pipe(_ kind: ControlKind, _ op: PipeControl, _ args: ControlArgs, id: String) {
         func answer(_ result: Result<Data?, HostPipes.Refusal>) {
             switch result {
             case .success(let ticket):
@@ -1104,7 +1117,7 @@ final class LinkClient {
             return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Copies go from a Mac with full control.")))
         }
         let who = device.uuidString.lowercased()
-        switch kind {
+        switch op {
         case .pipeOpen:
             let opened = host.pipes.open(argv: args.argv ?? [], device: device, served: host.config.folders)
             if case .failure(let refusal) = opened { HostJournal.audit("pipe", ["device": who, "refused": refusal.message]) }
@@ -1118,8 +1131,6 @@ final class LinkClient {
         case .pipeSend:
             guard ownerMac else { return answer(.failure(HostPipes.Refusal(code: .deniedControl, message: "Only an owner Mac sets up a copy between boxes."))) }
             host.pipeSend(args, id: id, from: self)
-        default:
-            break
         }
     }
 
@@ -1167,7 +1178,7 @@ final class LinkClient {
 
     /// `account.import`, `account.export`, `account.fingerprints`: the owner's Mac over KoreNet
     /// with the run ability only, each checked by the box's rules; the answer is a `LoginMoveResult`.
-    private func logins(_ kind: ControlKind, _ args: ControlArgs, id: String) {
+    private func logins(_ kind: ControlKind, _ op: LoginControl, _ args: ControlArgs, id: String) {
         guard let control = current() else { return }
         guard ownerMac else {
             denied(kind.rawValue)
@@ -1179,7 +1190,7 @@ final class LinkClient {
         }
         let moves = host.loginMoves
         let phase = args.phase.flatMap(MovePhase.init(rawValue:))
-        switch (kind, phase) {
+        switch (op, phase) {
         case (.accountImport, .prepare?): sendRaw(StreamWire.encode(moves.importPrepare(args, id: id)))
         case (.accountImport, .commit?):
             Task { [weak self] in
@@ -1190,7 +1201,7 @@ final class LinkClient {
         case (.accountExport, .prepare?): sendRaw(StreamWire.encode(moves.exportPrepare(args, id: id)))
         case (.accountExport, .commit?): sendRaw(StreamWire.encode(moves.exportCommit(args, id: id)))
         case (.accountExport, .abort?): sendRaw(StreamWire.encode(moves.exportAbort(args, id: id)))
-        default: sendRaw(StreamWire.encode(moves.fingerprints(args, id: id)))
+        case (.accountFingerprints, _), (.accountImport, nil), (.accountExport, nil): sendRaw(StreamWire.encode(moves.fingerprints(args, id: id)))
         }
     }
 
@@ -1198,19 +1209,19 @@ final class LinkClient {
 
     /// `chat.release`, `chat.adopt`, `chat.mirror`, `sync.flush` (and 1.11's `chat.copy`,
     /// `chat.adoptCopy`): full grants only, each checked by the box's rules; the answer is a `MoveResult`.
-    private func moves(_ kind: ControlKind, _ args: ControlArgs, id: String) {
+    private func moves(_ kind: ControlKind, _ op: MoveControl, _ args: ControlArgs, id: String) {
         guard let control = current() else { return }
         if case .deny(let code, let message) = LinkPolicy.checkBox(kind, args, nil, control: control == .full ? .full : .standard) {
             if code == .deniedControl { denied(kind.rawValue) }
             return sendRaw(StreamWire.encode(MoveResult.refused(id, code, message)))
         }
-        switch kind {
+        switch op {
         case .chatRelease: sendRaw(StreamWire.encode(host.release(args, id: id, from: self)))
         case .chatAdopt: sendRaw(StreamWire.encode(host.adopt(args, id: id, from: self)))
         case .chatMirror: sendRaw(StreamWire.encode(host.mirror(args, id: id, from: self)))
         case .chatCopy: sendRaw(StreamWire.encode(host.copyOut(args, id: id, from: self)))
         case .chatAdoptCopy: sendRaw(StreamWire.encode(host.adoptCopy(args, id: id, from: self)))
-        default: flushSync(args.folder.map(HostDaemon.standard) ?? "", id: id)
+        case .syncFlush: flushSync(args.folder.map(HostDaemon.standard) ?? "", id: id)
         }
     }
 

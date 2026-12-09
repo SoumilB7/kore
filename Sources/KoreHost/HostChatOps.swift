@@ -29,7 +29,8 @@ extension HostDaemon {
         // A chat being moved, or held by a Mac, changes only there (`apply` says so first too).
         if let refusal = Self.held(hc) { return fail(refusal.code, refusal.message) }
         defer { broadcast(chats: [hc]) }
-        switch kind {
+        guard case .chat(let op) = kind.route else { return fail(.invalid, LinkPolicy.notTaken) }
+        switch op {
         case .chatRename:
             let title = (args.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             hc.setTitle(title)
@@ -96,7 +97,7 @@ extension HostDaemon {
                 reply(done)
             }
             return nil
-        default:
+        case .chatClose, .chatSelect, .chatSetModel, .chatSetEffort, .chatSetFast, .chatSetPlanAllow:
             return fail(.invalid, LinkPolicy.notTaken)
         }
         return done

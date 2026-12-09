@@ -223,7 +223,13 @@ package enum LinkPolicy {
             if tier == "full" { return .deny(.invalid, "Arsenal's Full tier isn't built yet.") }
             guard tier == "off" || arsenalTiers.contains(tier) else { return .deny(.invalid, "Arsenal has no such tier.") }
             if tier != "off", let why = chat?.arsenalUnavailable { return .deny(.busy, why) }
-        default: break
+        case .chatClose, .chatSelect, .chatSetModel, .chatSetEffort, .chatSetFast, .chatCompact, .chatFork, .chatRollback, .chatRetry, .chatContinue,
+            .chatCancelContinue, .chatNew, .tabMove, .tabReopen, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach,
+            .boardDetach, .boardSection, .windowOpen, .windowReopen, .windowClose, .windowShown, .historyOpen, .historyArchive, .macStayAwake,
+            .accountList, .chatSetPlanAllow, .arsenalStopAll, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch,
+            .syncUnwatch, .syncTree, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount,
+            .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork,
+            .accountImport, .accountExport, .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend: break
         }
         return .allow
     }
@@ -609,7 +615,8 @@ package enum LinkPolicy {
                 return .allow
             }
             return .allow
-        default:
+        case .tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .windowReopen,
+            .macStayAwake, .accountRemove, .accountPrivacy, .chatCopyVia:
             return .deny(.invalid, notTaken)
         }
     }

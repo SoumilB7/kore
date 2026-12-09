@@ -1556,7 +1556,11 @@ package final class HostDaemon {
             return select(hc, id: id)
         case .historyOpen, .historyRename, .historyArchive:
             return historyOp(kind, args, id: id, phone: phone, full: control == .full, reply: reply)
-        default:
+        case .tabMove, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach, .boardSection, .windowReopen,
+            .windowShown, .macStayAwake, .accountRemove, .accountPrivacy, .syncWatch, .syncUnwatch, .syncTree, .fsList, .fsRead, .fsMkdir, .fsWrite,
+            .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush,
+            .chatCopy, .chatAdoptCopy, .chatCopyVia, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork, .accountImport, .accountExport,
+            .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend:
             return fail(.invalid, LinkPolicy.notTaken)
         }
     }
@@ -1655,7 +1659,8 @@ package final class HostDaemon {
         }
         let ops = provider.account
         let cli = provider.id
-        switch kind {
+        guard case .account(let op) = kind.route else { return .init(id: id, ok: false, code: .invalid, message: LinkPolicy.notTaken) }
+        switch op {
         case .accountRefresh:
             // Codex's login moving (1.14): no CLI reads it until the move ends.
             if cli == "codex", HostLoginMoves.isPaused(HostLoginMoves.codexKey, state: paths.state) {
@@ -1731,7 +1736,7 @@ package final class HostDaemon {
             // Never: a CLI's sign-out revokes its tokens on every machine (the policy refuses it
             // first; this holds even if a rule there changes).
             return .init(id: id, ok: false, code: .invalid, message: LinkPolicy.boxSignOutRefused)
-        default:
+        case .accountRemove, .accountPrivacy:
             return .init(id: id, ok: false, code: .invalid, message: LinkPolicy.notTaken)
         }
     }
@@ -1749,7 +1754,8 @@ package final class HostDaemon {
         if args.chatId != nil, hc == nil { return fail(.goneChat, "That chat isn't on the box any more.") }
         if let hc, hc.record.provider != "claude" { return fail(.invalid, LinkPolicy.boxAccountsClaudeOnly) }
         let folder = hc?.record.folder ?? args.folder.map(Self.standard)
-        switch kind {
+        guard case .account(let op) = kind.route else { return fail(.invalid, LinkPolicy.notTaken) }
+        switch op {
         case .accountList:
             let usage = planUsage
             Task {
@@ -1780,7 +1786,7 @@ package final class HostDaemon {
             accounts.setFolderDefault(folder, login)
             if let hc { switchAccount(hc, to: login) }
             return .init(id: id, ok: true, login: hc.map { $0.record.account ?? LinkAccount.main }, folderLogin: accounts.folderDefault(folder) ?? LinkAccount.main)
-        default:
+        case .accountSignIn, .accountSubmit, .accountCancel, .accountRemove, .accountSignOut, .accountRefresh, .accountPrivacy:
             return fail(.invalid, LinkPolicy.notTaken)
         }
     }

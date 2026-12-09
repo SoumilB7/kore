@@ -146,19 +146,19 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case pipeSend = "pipe.send"
 
     /// A file command (1.7, 1.8, 1.12's `sync.apply`): answered with a `FilesResult`, full grants only.
-    package var onFiles: Bool { rawValue.hasPrefix("fs.") || rawValue.hasPrefix("pipe.") || self == .syncApply }
+    package var onFiles: Bool {
+        switch route {
+        case .files, .pipe: true
+        default: false
+        }
+    }
 
     /// It acts on a CLI's account.
     package var onAccount: Bool { rawValue.hasPrefix("account.") }
 
     /// It acts on one chat, named by `chatId`.
     package var onChat: Bool {
-        switch self {
-        case .chatRename, .chatClose, .chatSelect, .chatSetModel, .chatSetEffort, .chatSetFast, .chatCompact, .chatSetAutoCompact,
-            .chatFork, .chatRollback, .chatRetry, .chatContinue, .chatSendAtReset, .chatCancelContinue, .chatSetDraft, .chatSetArsenal, .chatSetPlanAllow:
-            true
-        default: false
-        }
+        if case .chat = route { true } else { false }
     }
 }
 

@@ -19,25 +19,38 @@ enum LinkControlActions {
         if case .deny(let code, let message) = LinkPolicy.check(.control(kind, args), chat.map(LinkSnapshot.facts), control: control) {
             return .failed(code, message)
         }
-        if kind.onChat {
+        switch kind.route {
+        case .chat(let op):
             guard let chat else { return .failed(.goneChat, "That chat isn't open in Kore any more.") }
-            return await onChat(kind, args, chat, control: control, files: files, uploads: uploads)
-        }
-        if kind.onAccount { return await onAccount(kind, args) }
-        if kind == .arsenalStopAll {
+            return await onChat(op, args, chat, control: control, files: files, uploads: uploads)
+        case .account(let op):
+            return await onAccount(op, args)
+        case .arsenalStopAll:
             Arsenal.shared.stopAll()
             return .done
+        case .macStayAwake:
+            return LinkAwake.choose(args.mode ?? "") ? .done : .failed(.invalid, "Stay awake has no such mode.")
+        case .chatCopyVia:
+            guard let ask = args.copy else { return .failed(.invalid, "Name the chat and where it goes.") }
+            return await LinkCopyVia.run(ask, phone: phone)
+        case .window(let op):
+            return await onWindow(op, args)
+        case .history(let op):
+            return await onHistory(op, args)
+        case .login, .files, .pipe, .move, .sync, .folders, .arsenalSwitch, .authGh:
+            return unknown
         }
-        return await onWindow(kind, args, files: files, phone: phone)
     }
+
+    private static let unknown = Outcome.failed(.invalid, "Kore doesn't know that command.")
 
     // MARK: Chats
 
     private static func onChat(
-        _ kind: ControlKind, _ args: ControlArgs, _ chat: Chat, control: LinkControlLevel, files: [URL], uploads: [String: URL] = [:]
+        _ op: ChatControl, _ args: ControlArgs, _ chat: Chat, control: LinkControlLevel, files: [URL], uploads: [String: URL] = [:]
     ) async -> Outcome {
         let workspace = LinkSnapshot.workspace(of: chat)
-        switch kind {
+        switch op {
         case .chatRename:
             chat.linkRename(args.title ?? "")
         case .chatClose:
@@ -93,8 +106,8 @@ enum LinkControlActions {
             if args.text != nil || args.files == nil { chat.linkSetDraft(args.text ?? "") }
         case .chatSetArsenal:
             return setArsenal(args.tier, chat)
-        default:
-            return .failed(.invalid, "Kore doesn't know that command.")
+        case .chatSetPlanAllow:
+            return unknown
         }
         return .done
     }
@@ -117,8 +130,8 @@ enum LinkControlActions {
 
     /// A CLI's account, as the Account popup does it. A sign-in started here opens nothing on the
     /// Mac; one that only the Mac can finish is refused `denied.mac`.
-    private static func onAccount(_ kind: ControlKind, _ args: ControlArgs) async -> Outcome {
-        if kind == .accountPrivacy {
+    private static func onAccount(_ op: AccountControl, _ args: ControlArgs) async -> Outcome {
+        if op == .accountPrivacy {
             AccountStore.linkSetPrivacy(args.on == true)
             return .done
         }
@@ -127,7 +140,7 @@ enum LinkControlActions {
         }
         let store = AccountStore.shared
         let outcome: AccountStore.LinkOutcome
-        switch kind {
+        switch op {
         case .accountSignIn:
             let aim: AccountStore.LinkAim =
                 switch args.aim {
@@ -153,7 +166,7 @@ enum LinkControlActions {
             // Read-only: the active login read again; its windows follow in `clis[].usage`.
             store.linkReadUsage(provider)
             outcome = .ok
-        default:
+        case .accountPrivacy, .accountList:
             outcome = .invalid("Kore doesn't know that command.")
         }
         switch outcome {
@@ -168,8 +181,8 @@ enum LinkControlActions {
         }
     }
 
-    private static func onWindow(_ kind: ControlKind, _ args: ControlArgs, files: [URL], phone: UUID?) async -> Outcome {
-        switch kind {
+    private static func onWindow(_ op: WindowControl, _ args: ControlArgs) async -> Outcome {
+        switch op {
         case .windowOpen:
             guard let id = args.recentId, let folder = LinkSnapshot.recent(id) else { return .failed(.goneFolder, "That folder isn't in Kore's recents.") }
             AppModel.shared?.openFolder(folder)
@@ -178,21 +191,15 @@ enum LinkControlActions {
             guard let app = AppModel.shared, app.linkCanReopenWindow else { return .failed(.busy, "No closed window to reopen.") }
             app.linkReopenWindow()
             return .done
-        case .macStayAwake:
-            return LinkAwake.choose(args.mode ?? "") ? .done : .failed(.invalid, "Stay awake has no such mode.")
-        case .chatCopyVia:
-            guard let ask = args.copy else { return .failed(.invalid, "Name the chat and where it goes.") }
-            return await LinkCopyVia.run(ask, phone: phone)
-        default: break
+        case .windowShown:
+            return unknown
+        case .chatNew, .windowClose, .tabMove, .tabReopen, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach, .boardDetach,
+            .boardSection:
+            break
         }
-        // Only this Mac's own windows, the ones it lists (`ownWorkspaces`): a box's window open
-        // here is the box's, changed through its link.
-        guard let workspace = LinkSnapshot.ownWorkspaces().first(where: { LinkSnapshot.windowID($0) == args.windowId }) else {
-            let boxs = LinkSnapshot.workspaces().contains { LinkSnapshot.windowID($0) == args.windowId }
-            return .failed(.goneWindow, boxs ? "That window is a box's: it's listed, and changed, under that box." : "That window isn't open in Kore any more.")
-        }
+        guard let workspace = ownWorkspace(args) else { return notOwnWindow(args) }
         let tabs = Dictionary(workspace.tabs.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
-        switch kind {
+        switch op {
         case .chatNew:
             var board: ChatTab?
             var section: UUID?
@@ -284,6 +291,15 @@ enum LinkControlActions {
             } else {
                 return .failed(.invalid, "One change at a time: a name, or remove.")
             }
+        case .windowOpen, .windowReopen, .windowShown:
+            return unknown
+        }
+        return .done
+    }
+
+    private static func onHistory(_ op: HistoryControl, _ args: ControlArgs) async -> Outcome {
+        guard let workspace = ownWorkspace(args) else { return notOwnWindow(args) }
+        switch op {
         case .historyOpen:
             guard let id = args.sessionId, let chat = workspace.linkOpenSession(id) else { return .failed(.goneSession, "That chat isn't in this folder's history.") }
             return Outcome(ok: true, newChat: chat, newWindowId: LinkSnapshot.windowID(workspace))
@@ -295,9 +311,16 @@ enum LinkControlActions {
             guard let id = args.sessionId, await workspace.linkArchiveSession(id, args.on ?? true) else {
                 return .failed(.goneSession, "That chat isn't in this folder's history.")
             }
-        default:
-            return .failed(.invalid, "Kore doesn't know that command.")
         }
         return .done
+    }
+
+    private static func ownWorkspace(_ args: ControlArgs) -> Workspace? {
+        LinkSnapshot.ownWorkspaces().first { LinkSnapshot.windowID($0) == args.windowId }
+    }
+
+    private static func notOwnWindow(_ args: ControlArgs) -> Outcome {
+        let boxs = LinkSnapshot.workspaces().contains { LinkSnapshot.windowID($0) == args.windowId }
+        return .failed(.goneWindow, boxs ? "That window is a box's: it's listed, and changed, under that box." : "That window isn't open in Kore any more.")
     }
 }

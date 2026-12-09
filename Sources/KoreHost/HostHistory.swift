@@ -91,7 +91,8 @@ extension HostDaemon {
         func fail(_ code: ResultCode, _ message: String) -> LinkMessage.Result { .init(id: id, ok: false, code: code, message: message) }
         guard let session = args.sessionId else { return fail(.invalid, "Name the chat.") }
         let hc = boxChat(session)
-        switch kind {
+        guard case .history(let op) = kind.route else { return fail(.invalid, LinkPolicy.notTaken) }
+        switch op {
         case .historyOpen:
             // A ceiling with it only ever lowers one.
             let cap = !phone && !full ? LinkPolicy.raiseCap.rawValue : nil
@@ -139,8 +140,6 @@ extension HostDaemon {
                 kept.archived.remove(session)
             }
             return .init(id: id, ok: true)
-        default:
-            return fail(.invalid, LinkPolicy.notTaken)
         }
     }
 

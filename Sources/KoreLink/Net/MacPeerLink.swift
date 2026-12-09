@@ -25,7 +25,7 @@ package final class MacPeerLink {
     /// The ledger it serves (tests give their own).
     package static var ledger: @MainActor () -> MacUsageLedger = { MacUsageLedger.shared }
     /// The commands it answers.
-    package static let loginKinds: Set<ControlKind> = [.accountImport, .accountExport, .accountFingerprints]
+    package static let loginKinds = Set(ControlKind.allCases.filter { if case .login = $0.route { true } else { false } })
     /// The answer to anything else.
     package static let refusal = "Between Macs, only a login moves."
 
