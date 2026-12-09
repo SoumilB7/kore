@@ -46,8 +46,8 @@ extension HostArsenalTests {
         // A folder the box doesn't serve is the Mac's: with no Mac, not connected.
         let elsewhere = await ask("kore_new_chat", me, socket: socket, ["folder": rig.root.path])
         #expect(!elsewhere.ok && elsewhere.text == HostDaemon.notConnected, "\(elsewhere.text)")
-        #expect(rig.host.answersHere(hc, "kore_new_chat", ["folder": other.path], mac: true))
-        #expect(!rig.host.answersHere(hc, "kore_new_chat", ["folder": rig.root.path], mac: true))
+        #expect(rig.host.owner(hc, "kore_new_chat", ["folder": other.path]) == .here)
+        #expect(rig.host.owner(hc, "kore_new_chat", ["folder": rig.root.path]) == .mac)
     }
 
     /// A box chat's new chat in a box folder is the box's, a Mac linked or not (Edge Cases RB4-7:
@@ -58,9 +58,9 @@ extension HostArsenalTests {
         defer { rig.finish() }
         rig.host.arsenalSaid("drive", hc)
         for args: [String: Any] in [[:], ["silent": true], ["group": "task"], ["to": "end"], ["place": "box"]] {
-            #expect(rig.host.answersHere(hc, "kore_new_chat", args, mac: true), "\(args)")
-            #expect(rig.host.answersHere(hc, "kore_new_chat", args, mac: false), "\(args)")
+            #expect(rig.host.owner(hc, "kore_new_chat", args) == .here, "\(args)")
+            #expect(rig.host.owner(hc, "kore_new_chat", args) == .here, "\(args)")
         }
-        #expect(!rig.host.answersHere(hc, "kore_new_chat", ["place": "mac"], mac: true))
+        #expect(rig.host.owner(hc, "kore_new_chat", ["place": "mac"]) == .mac)
     }
 }

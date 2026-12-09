@@ -5,6 +5,7 @@ import Foundation
 import HostClient
 import KoreCore
 import KoreUI
+import KoreModel
 import LinkProtocol
 import src
 import Tailnet
@@ -18,49 +19,35 @@ extension AgentChannel {
     /// The longest message a caller may send.
     static let textMax = ArsenalRules.textMax
 
-    /// The chat a change names (`.` when none is named): the caller's own, or with Drive one it may drive.
+    /// The chat a change names (`.` when none is named): the caller's own, or one it drives
+    /// (`ArsenalCommands.changeable`).
     func changeable(_ args: AgentArgs, _ client: Client, _ id: String, takesAway: Bool = false) -> Chat? {
-        guard let chat = resolve(args.chat ?? ".", client, id) else { return nil }
-        if chat.id.uuidString == client.chat { return chat }
-        return drivable(chat, client, id, takesAway: takesAway)
+        answered(ArsenalCommands.changeable(arsenal, args.chat, client, takesAway: takesAway), client, id)
     }
 
-    /// A chat other than the caller's own, that it may drive: a message, a stop or an answer to
-    /// itself would come from inside its own turn.
+    /// A chat other than the caller's own, that it may drive (`ArsenalCommands.other`).
     func other(_ args: AgentArgs, _ client: Client, _ id: String, in scope: Workspace? = nil, takesAway: Bool = false) -> Chat? {
-        guard let chat = resolve(args.chat, client, id, in: scope) else { return nil }
-        return otherThan(client, chat, id, takesAway: takesAway)
+        answered(ArsenalCommands.other(arsenal, args.chat, client, in: scope, takesAway: takesAway), client, id)
     }
 
-    /// `chat` when it isn't the caller's own and the caller drives it (`other`'s checks).
+    /// `chat` when it isn't the caller's own and the caller drives it (`ArsenalCommands.otherThan`).
     func otherThan(_ client: Client, _ chat: Chat, _ id: String, takesAway: Bool = false) -> Chat? {
-        guard chat.id.uuidString != client.chat else {
-            fail(client, id, .refused, "Not this chat: it's the one asking.")
-            return nil
-        }
-        return drivable(chat, client, id, takesAway: takesAway)
+        answered(ArsenalCommands.otherThan(arsenal, chat, client, takesAway: takesAway), client, id)
     }
 
-    /// Window (`own`) reaches a chat in its own window, Workspace (`drive`) any chat it can read,
-    /// each whose mode is at or below its own (the owner's rules, 2026-11-08 "any chat at its
-    /// level", 2026-12-04 "everything … within that window"). What it can read is Read's limit.
-    /// `takesAway`: a stop, a close or a lower mode only takes power away, so it reaches a chat
-    /// freer than the caller too (the owner, 2026-11-28).
+    /// Whether the caller drives `chat` (`ArsenalCommands.drivable`): its window, its device and its mode.
     func drivable(_ chat: Chat, _ client: Client, _ id: String, takesAway: Bool = false) -> Chat? {
-        guard tier(client) >= .own, let own = client.chat.flatMap({ AgentReads.chatsByID()[$0] }) else {
-            fail(client, id, .tier, AgentTools.tierLine("chat.send", has: tier(client).rawValue))
+        answered(ArsenalCommands.drivable(arsenal, chat, client, takesAway: takesAway), client, id)
+    }
+
+    /// A lookup's or a check's result: the chat, or its refusal sent.
+    func answered<T>(_ result: Result<T, ArsenalFailure>, _ client: Client, _ id: String) -> T? {
+        switch result {
+        case .success(let found): return found
+        case .failure(let failure):
+            fail(client, id, failure.code, failure.message)
             return nil
         }
-        guard inReach(chat, of: own, client) else {
-            fail(client, id, .tier, AgentTools.otherWindowLine(has: tier(client).rawValue))
-            return nil
-        }
-        guard onDevice(chat, of: own, client, id) else { return nil }
-        guard takesAway || chat.noFreer(than: own) else {
-            fail(client, id, .notOwn, chat.freerLine(than: own))
-            return nil
-        }
-        return chat
     }
 
     /// A chat on another device than the caller's (a box's for a Mac's, the Mac's or another
@@ -94,18 +81,9 @@ extension AgentChannel {
         tier(client) >= .drive || AgentReads.workspace(of: chat) === AgentReads.workspace(of: own)
     }
 
-    /// The chat a reminder is for: the caller's own (any tier), another it drives (Window in its
-    /// window, Workspace in any; at or below its mode), and one on another device than the caller's (a box's chat for a Mac's,
-    /// the Mac's or another box's for a box's) with Device (the owner via Kore-main, 2026-11-30).
+    /// The chat a reminder is for (`ArsenalCommands.remindable`).
     func remindable(_ args: AgentArgs, _ client: Client, _ id: String) -> Chat? {
-        guard let chat = resolve(args.chat ?? ".", client, id) else { return nil }
-        if chat.id.uuidString == client.chat { return chat }
-        guard tier(client) >= .own else {
-            fail(client, id, .tier, "Another chat's reminder needs Arsenal's \(AgentTools.tierName("own")) tier; this chat has \(AgentTools.tierName(tier(client).rawValue)). " + AgentTools.howLine)
-            return nil
-        }
-        // `drivable` holds it to the caller's device below Device.
-        return drivable(chat, client, id)
+        answered(ArsenalCommands.remindable(arsenal, args.chat, client), client, id)
     }
 
     /// The chat a message's sender is, to be told once the work it sent ends; none with `report: false`.
@@ -151,24 +129,7 @@ extension AgentChannel {
     static func message(_ code: AgentCode) -> String { ArsenalRules.message(code) }
 
     func resolve(_ ref: String?, _ client: Client, _ id: String, in scope: Workspace? = nil) -> Chat? {
-        guard let ref, !ref.isEmpty else {
-            fail(client, id, .noChat, "Name a chat: its title, its short id, or . for this one.")
-            return nil
-        }
-        let (found, chats) = lookup(ref, client, in: scope)
-        switch found {
-        case .chat(let found):
-            if let chat = chats[found] { return chat }
-            fail(client, id, .noChat, "That chat isn't open in Kore.")
-        case .none:
-            fail(client, id, .noChat, "No open chat matches \u{201C}\(ref)\u{201D}.")
-        case .notInChat:
-            fail(client, id, .noChat, "This caller isn't in a Kore chat, so . names none.")
-        case .ambiguous(let ids):
-            let names = ids.compactMap { chats[$0] }.map { "\(AgentReads.short($0.id.uuidString)) \($0.title)" }
-            fail(client, id, .ambiguous, "Several chats match: " + names.joined(separator: ", "))
-        }
-        return nil
+        answered(ArsenalCommands.resolve(arsenal, ref, client, in: scope), client, id)
     }
 
     /// The open chats `ref` names for this caller, and those it looked among: only what it may read

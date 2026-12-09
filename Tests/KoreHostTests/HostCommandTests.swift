@@ -91,7 +91,8 @@ extension HostToolTests {
         // A read's data, as the Mac's kore reads it.
         let reading = Task.detached { () -> String? in
             let data = try? HostCommandClient(env).run("chats.list", [:])
-            return ((data?["chats"] as? [[String: Any]])?.first?["short"]) as? String
+            // The box's own rows first, then the Mac's (`HostDaemon.merged`).
+            return ((data?["chats"] as? [[String: Any]])?.last?["short"]) as? String
         }
         try await until { calls(client).count == 3 }
         client.send(BoxToolResult(id: calls(client)[2].id, ok: true, text: #"{"chats":[{"id":"c2","short":"c2"}]}"#))

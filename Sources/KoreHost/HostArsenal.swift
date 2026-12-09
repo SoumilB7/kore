@@ -1,6 +1,7 @@
 import AgentTools
 import Foundation
 import KoreCore
+import KoreModel
 import LinkProtocol
 import src
 
@@ -18,6 +19,7 @@ import src
 struct Refused: Error {
     let line: Data
     init(_ line: Data) { self.line = line }
+    init(_ failure: ArsenalFailure) { line = failure.answer.result(id: "box") }
 }
 
 /// One answer to a send, whichever comes first: taken, refused, or still starting.
@@ -73,74 +75,68 @@ extension HostDaemon {
     static func shownFolder(_ path: String) -> String { boxName + ":" + LinkProjection.homeRelative(path) }
 
     /// The chat's tier as kept (off when it never had one).
-    func tier(_ hc: HostChat) -> AgentTier { hc.arsenal.flatMap(AgentTier.init(rawValue:)) ?? .off }
+    package func tier(_ hc: HostChat) -> AgentTier { hc.arsenal.flatMap(AgentTier.init(rawValue:)) ?? .off }
 
-    // MARK: Which side answers
+    // MARK: Who answers
 
-    /// Whether the box answers this call itself: one about its own chats, or any call while no Mac
-    /// is connected that the box can answer (a refusal included). `mac`: a Mac is connected now.
-    func answersHere(_ hc: HostChat, _ name: String, _ args: AgentTools.Object, mac: Bool) -> Bool {
+    /// Who answers a call: by who owns what it names, never by whether a Mac is linked (INV-5).
+    /// `both`: a read of every device's chats, the box's part always and the Mac's added when one
+    /// is linked. `mac`: the Mac's, sent to it, or refused with why when none is linked.
+    enum CallOwner: Equatable { case here, both, mac }
+
+    func owner(_ hc: HostChat, _ name: String, _ args: AgentTools.Object) -> CallOwner {
         let tier = tier(hc)
-        // Off here: the Mac decides while it's connected (its tier may be newer); else refused here,
-        // but for a reminder on the chat itself, the Mac's to set (it isn't connected).
-        // Once the box keeps reminders (S6c), a chat's own is the box's at Off too.
-        let ownReminder = AgentCommand.atOff.contains { $0.name == AgentTools.tool(name, box: true)?.command } && ArsenalRules.namesOwn(args)
-        guard tier != .off else { return remindersArmed ? ownReminder || !mac : !mac && !ownReminder }
-        guard let tool = AgentTools.tool(name, box: true) else { return true }
+        let command = AgentTools.tool(name, box: true)?.command
+        // Off: the Mac decides (its tier may be newer), refused here when none is linked
+        // (`unlinked`); a reminder on the chat itself, the box's once it keeps reminders.
+        guard tier != .off else {
+            let ownReminder = AgentCommand.atOff.contains { $0.name == command } && ArsenalRules.namesOwn(args)
+            return ownReminder && remindersArmed ? .here : .mac
+        }
+        guard let command else { return .here }
         // Above the tier: refused here, in the same words.
-        if ArsenalRules.refusal(tool: name, tier: tier, box: true) != nil { return true }
+        if ArsenalRules.refusal(tool: name, tier: tier, box: true) != nil { return .here }
         let chat = args["chat"] as? String
-        switch tool.command {
-        case AgentCommand.caps.name: return true
-        case AgentCommand.whoami.name, AgentCommand.chats.name: return !mac
-        case AgentCommand.cards.name: return chat == nil ? !mac : resolvesHere(hc, chat)
-        case AgentCommand.wait.name: return args["ask"] != nil ? askKeptHere(args["ask"]) : resolvesHere(hc, chat)
+        func on(_ here: Bool) -> CallOwner { here ? .here : .mac }
+        switch command {
+        case AgentCommand.caps.name, AgentCommand.whoami.name: return .here
+        case AgentCommand.chats.name: return .both
+        case AgentCommand.cards.name: return chat == nil ? .both : on(resolvesHere(hc, chat))
+        case AgentCommand.wait.name: return on(args["ask"] != nil ? askKeptHere(args["ask"]) : resolvesHere(hc, chat))
         case AgentCommand.send.name:
             // A folder named: one of this box's, its chats there and its History; another's, the Mac's.
-            // No folder: an open box chat, else the box's History (a closed chat to wake, the box's
-            // own) unless a Device-tier caller may mean one of the Mac's (it says so, else here).
-            if let folder = args["folder"] as? String { return historyFolder(folder, of: hc) != nil || !mac }
-            return resolvesHere(hc, chat) || tier < .device || closedHere(hc, chat) || !mac
+            // No folder: an open box chat, else the box's History (a closed chat to wake), else a
+            // Device caller's may be one of the Mac's.
+            if let folder = args["folder"] as? String { return on(historyFolder(folder, of: hc) != nil) }
+            return on(resolvesHere(hc, chat) || tier < .device || closedHere(hc, chat))
         case AgentCommand.show.name, AgentCommand.read.name, AgentCommand.stop.name, AgentCommand.answer.name:
-            return resolvesHere(hc, chat)
-        case AgentCommand.close.name: return resolvesHere(hc, chat, byID: true)
-        // The box's chats and History are the box's, a Mac linked or not (RB4-7): an open chat by
-        // its id, a past one in the caller's folder's History. Only a Device caller's id no box
-        // chat has may be one of the Mac's.
+            return on(resolvesHere(hc, chat))
+        case AgentCommand.close.name: return on(resolvesHere(hc, chat, byID: true))
+        // The box's chats and History are the box's (RB4-7): an open chat by its id, a past one in
+        // the caller's folder's History. Only a Device caller's id no box chat has may be the Mac's.
         case AgentCommand.archive.name, AgentCommand.unarchive.name:
-            return resolvesHere(hc, chat, byID: true) || tier < .device || closedHere(hc, chat) || !mac
-        case _ where AgentTools.ownCommands.contains(tool.command): return resolvesHere(hc, chat ?? ".")
-        case AgentCommand.history.name: return (args["folder"] as? String).map { historyFolder($0, of: hc) != nil } ?? true
+            return on(resolvesHere(hc, chat, byID: true) || tier < .device || closedHere(hc, chat))
+        case _ where AgentTools.ownCommands.contains(command): return on(resolvesHere(hc, chat ?? "."))
+        case AgentCommand.history.name: return on((args["folder"] as? String).map { historyFolder($0, of: hc) != nil } ?? true)
         case AgentCommand.new.name:
-            // Another folder (Device): one this box serves here; any other the Mac's, as its
-            // windows open folders. Placed on the Mac: the Mac's.
-            // Placed on the Mac by name first, whatever folder it names (CX2-7).
-            if args["place"] as? String == "mac" { return !mac }
-            if let folder = args["folder"] as? String { return tier < .device || historyFolder(folder, of: hc) != nil || !mac }
-            return true
-        // A past chat of a box folder's History: the box's.
+            // Placed on the Mac by name first, whatever folder it names (CX2-7); another folder
+            // (Device): one this box serves, else the Mac's.
+            if args["place"] as? String == "mac" { return .mac }
+            if let folder = args["folder"] as? String { return on(tier < .device || historyFolder(folder, of: hc) != nil) }
+            return .here
         case AgentCommand.open.name:
-            return (args["folder"] as? String).map { historyFolder($0, of: hc) != nil } ?? true || tier < .device || !mac
-        // A box chat's fork: the box's; another a Device caller names may be the Mac's.
-        case AgentCommand.fork.name: return resolvesHere(hc, chat ?? ".") || tier < .device || !mac
-        // One of the box's windows: the box's; a Mac's (Device), the Mac's.
-        case AgentCommand.closeWindow.name:
-            return (args["window"] as? String).map { windowHere($0, of: hc) } ?? true || tier < .device || !mac
-        // A file of this box's: here (F16); another device's, the Mac's (Device there).
-        case AgentCommand.fetch.name: return fetchesHere(args["path"] as? String)
-        // A tab to the front is a screen's: the Mac's; with none linked, "isn't connected", as
-        // the Mac's own answer would be missing (the parity table).
-        case AgentCommand.showTab.name: return false
-        // Once the box lays out its windows and keeps reminders (S6c): its windows' tabs, and
-        // its chats' reminders.
-        case AgentCommand.arrange.name: return layoutActive
-        case AgentCommand.remind.name, AgentCommand.unremind.name: return remindersArmed && resolvesHere(hc, chat ?? ".")
-        case AgentCommand.reminders.name: return remindersArmed
-        // Asks between the box's own chats, from the switch on (S6c); any other, the Mac's.
-        case AgentCommand.ask.name: return asksHere(hc, chat)
-        case AgentCommand.reply.name: return askKeptHere(args["ask"])
-        // Tabs before the switch: the Mac's.
-        default: return false
+            return on((args["folder"] as? String).map { historyFolder($0, of: hc) != nil } ?? true || tier < .device)
+        case AgentCommand.fork.name: return on(resolvesHere(hc, chat ?? ".") || tier < .device)
+        case AgentCommand.closeWindow.name: return on((args["window"] as? String).map { windowHere($0, of: hc) } ?? true || tier < .device)
+        // A file of this box's: here (F16); another device's, the Mac's.
+        case AgentCommand.fetch.name: return on(fetchesHere(args["path"] as? String))
+        case AgentCommand.arrange.name: return on(layoutActive)
+        case AgentCommand.remind.name, AgentCommand.unremind.name: return on(remindersArmed && resolvesHere(hc, chat ?? "."))
+        case AgentCommand.reminders.name: return on(remindersArmed)
+        case AgentCommand.ask.name: return on(asksHere(hc, chat))
+        case AgentCommand.reply.name: return on(askKeptHere(args["ask"]))
+        // A tab in front, and a follow, are a screen's: the Mac's.
+        default: return .mac
         }
     }
 
@@ -226,85 +222,37 @@ extension HostDaemon {
     }
 
     private func run(_ hc: HostChat, _ name: String, _ args: AgentArgs) async -> Data {
-        switch name {
-        case AgentCommand.whoami.name:
-            return Self.ok(AgentWhoami(caller: callerInfo(hc), tier: tier(hc)))
-        case AgentCommand.caps.name:
-            return Self.ok(AgentCaps(tier: tier(hc), commands: AgentCommand.allowed(tier(hc)).map(\.name)))
-        case AgentCommand.fetch.name:
-            return fetch(hc, args)
-        case AgentCommand.chats.name:
-            // As the Mac lists its own (F21): who opened each, and the box's windows.
-            return Self.ok(AgentChats(chats: readable(hc).map { agentChat($0, own: hc.id) }, windows: agentWindows(hc)))
-        case AgentCommand.cards.name:
-            let shown: [HostChat]
-            if args.chat != nil {
-                switch resolve(args.chat, hc) {
-                case .failure(let refused): return refused.line
-                case .success(let found): shown = [found]
-                }
-            } else {
-                shown = readable(hc)
-            }
-            return Self.ok(AgentCards(cards: shown.flatMap(agentCards)))
-        case AgentCommand.show.name:
-            return resolved(args.chat, hc) { Self.ok(self.detail($0, own: hc.id)) }
-        case AgentCommand.read.name:
-            return resolved(args.chat, hc) { Self.ok(Self.rows($0, last: args.last, before: args.before)) }
-        case AgentCommand.history.name:
-            return await historyList(hc, args)
-        case AgentCommand.wait.name:
-            return args.ask != nil ? await waitAsk(hc, args) : await wait(hc, args)
-        case AgentCommand.options.name, AgentCommand.rename.name, AgentCommand.model.name, AgentCommand.effort.name,
-            AgentCommand.mode.name, AgentCommand.fast.name, AgentCommand.planAllow.name, AgentCommand.compact.name, AgentCommand.autoCompact.name:
-            return change(hc, name, args)
-        case AgentCommand.new.name:
-            return newChat(hc, args)
-        case AgentCommand.send.name:
-            return await send(hc, args)
-        case AgentCommand.open.name:
-            return await openPast(hc, args)
-        case AgentCommand.fork.name:
-            return await forkChat(hc, args)
-        case AgentCommand.unarchive.name:
+        switch ArsenalCommands.run(self, hc, name, args) {
+        case .answer(let answer, _): answer.result(id: "box")
+        case .own(let own): await runOwn(hc, own, name, args)
+        }
+    }
+
+    /// The box's own: what it makes, opens, moves or closes from its own model.
+    private func runOwn(_ hc: HostChat, _ own: ArsenalOwnCommand, _ name: String, _ args: AgentArgs) async -> Data {
+        switch own {
+        case .fetch: return fetch(hc, args)
+        case .history: return await historyList(hc, args)
+        case .wait: return args.ask != nil ? await waitAsk(hc, args) : await wait(hc, args)
+        case .new: return newChat(hc, args)
+        case .send: return await send(hc, args)
+        case .open: return await openPast(hc, args)
+        case .fork: return await forkChat(hc, args)
+        case .unarchive:
             guard let ref = args.chat?.trimmingCharacters(in: .whitespaces), !ref.isEmpty, ref.utf8.count <= 128 else {
                 return Self.failed(.noChat, "Name the chat by its id, as kore history --archived lists it.")
             }
             return await archivePast(hc, ref, on: false)
-        case AgentCommand.closeWindow.name:
-            return closeWindow(hc, args)
-        case AgentCommand.stop.name:
-            return other(args.chat, hc, takesAway: true) { target in
-                let running = target.running
-                target.chat?.stop()
-                return Self.ok(AgentDone(chat: target.id, message: running ? "Stopped." : "Nothing was running."))
-            }
-        case AgentCommand.answer.name:
-            return other(args.chat, hc) { target in
-                guard let card = args.card, card.utf8.count <= 256, (args.answers ?? []).allSatisfy({ $0.utf8.count <= 4096 }), (args.answers ?? []).count <= 16 else {
-                    return Self.failed(.invalid, "Name the card, and give an answer per question or deny.")
-                }
-                guard let chat = target.chat else { return Self.failed(.refused, "That card was answered or withdrawn.") }
-                let outcome = chat.arsenalAnswer(card, args.answers ?? [], deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: hc.chat, tier: ArsenalTier(rawValue: self.tier(hc).rawValue))
-                self.broadcast(chats: [target])
-                return Self.done(outcome, target)
-            }
-        case AgentCommand.close.name:
-            return close(hc, args)
-        case AgentCommand.archive.name:
-            return await archive(hc, args)
-        case AgentCommand.arrange.name:
-            return arrangeTabs(hc, args)
-        case AgentCommand.ask.name:
-            return askChat(hc, args)
-        case AgentCommand.reply.name:
-            return replyAsk(hc, args)
-        case AgentCommand.remind.name, AgentCommand.unremind.name:
-            return remind(hc, name, args)
-        case AgentCommand.reminders.name:
-            return reminderList(hc)
-        default:
-            return Self.failed(.unknownCommand, ArsenalRules.message(.unknownCommand))
+        case .closeWindow: return closeWindow(hc, args)
+        case .close: return close(hc, args)
+        case .archive: return await archive(hc, args)
+        case .arrange: return arrangeTabs(hc, args)
+        case .ask: return askChat(hc, args)
+        case .reply: return replyAsk(hc, args)
+        case .remind, .unremind: return remind(hc, name, args)
+        case .reminders: return reminderList(hc)
+        // A tab in front, and a follow, are a screen's.
+        case .follow, .unfollow, .showTab: return Self.failed(.unknownCommand, ArsenalRules.message(.unknownCommand))
         }
     }
 
@@ -319,7 +267,7 @@ extension HostDaemon {
 
     /// The box's open chats a caller may read, as the Mac's rule: those in its own folder, and those
     /// whose own Arsenal is on; at Device, every one (the owner, 2026-12-06: Device sees all; T9).
-    func readable(_ hc: HostChat) -> [HostChat] {
+    package func readable(_ hc: HostChat) -> [HostChat] {
         guard tier(hc) < .device else { return chats }
         return chats.filter { $0.record.folder == hc.record.folder || $0.arsenal != nil }
     }
@@ -330,7 +278,7 @@ extension HostDaemon {
         return readable(hc).filter { Self.standard($0.record.folder) == Self.standard(folder) }
     }
 
-    private func callerInfo(_ hc: HostChat) -> AgentCallerInfo {
+    package func callerInfo(_ hc: HostChat) -> AgentCallerInfo {
         AgentCallerInfo(class: "chat", chat: hc.id, short: AgentRefs.short(hc.id), title: Self.title(hc.title), device: deviceId)
     }
 
@@ -374,7 +322,7 @@ extension HostDaemon {
         }
     }
 
-    private func detail(_ hc: HostChat, own: String?) -> AgentChatDetail {
+    func detail(_ hc: HostChat, own: String?) -> AgentChatDetail {
         let controls = HostMeta.controls(hc)
         hc.caughtUp()
         let context = controls.contextUsed.map { AgentChatDetail.Context(used: $0, window: controls.contextWindow, pct: controls.contextPct) }
@@ -427,21 +375,9 @@ extension HostDaemon {
         return AgentRows(chat: hc.id, rows: entries[start..<end].map { row($0, folder: folder) }, more: start > 0)
     }
 
-    /// The chat `ref` names among those the caller may read, or the refusal (`AgentChannel.resolve`'s words).
+    /// The chat `ref` names among those the caller may read, or the refusal (`ArsenalCommands.resolve`).
     func resolve(_ ref: String?, _ hc: HostChat, in folder: String? = nil) -> Result<HostChat, Refused> {
-        guard let ref, !ref.isEmpty else { return .failure(Refused(Self.failed(.noChat, "Name a chat: its title, its short id, or . for this one."))) }
-        let shown = Dictionary(readable(hc, in: folder).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        switch AgentRefs.resolve(ref, chats: shown.values.map { (id: $0.id, title: $0.title) }, own: hc.id) {
-        case .chat(let found):
-            return shown[found].map(Result.success) ?? .failure(Refused(Self.failed(.noChat, "That chat isn't open in Kore.")))
-        case .none:
-            return .failure(Refused(Self.failed(.noChat, "No open chat matches \u{201C}\(ref)\u{201D}.")))
-        case .notInChat:
-            return .failure(Refused(Self.failed(.noChat, "This caller isn't in a Kore chat, so . names none.")))
-        case .ambiguous(let ids):
-            let names = ids.compactMap { shown[$0] }.map { "\(AgentRefs.short($0.id)) \($0.title)" }
-            return .failure(Refused(Self.failed(.ambiguous, "Several chats match: " + names.joined(separator: ", "))))
-        }
+        ArsenalCommands.resolve(self, ref, hc, in: folder).mapError { Refused($0) }
     }
 
     func resolved(_ ref: String?, _ hc: HostChat, in folder: String? = nil, _ then: (HostChat) -> Data) -> Data {
@@ -477,14 +413,10 @@ extension HostDaemon {
         return Chat.noFreer(mine.id, unreviewed: mine.unreviewed, than: theirs.id, unreviewed: theirs.unreviewed)
     }
 
-    /// Window reaches a chat in its box window (its folder), Workspace any, each at or below its
-    /// own mode (`AgentChannel.drivable`). `takesAway`: a stop, a close or a lower mode reaches a
-    /// freer chat too (`AgentChannel.drivable`).
+    /// Whether the caller drives `target` (`ArsenalCommands.drivable`): nil, or the refusal.
     func drivable(_ target: HostChat, _ hc: HostChat, takesAway: Bool = false) -> Data? {
-        guard tier(hc) >= .own else { return Self.failed(.tier, AgentTools.tierLine("chat.send", has: tier(hc).rawValue)) }
-        guard inReach(target, of: hc) else { return Self.failed(.tier, AgentTools.otherWindowLine(has: tier(hc).rawValue)) }
-        guard takesAway || noFreer(target, than: hc) else { return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always)) }
-        return nil
+        guard case .failure(let failure) = ArsenalCommands.drivable(self, target, hc, takesAway: takesAway) else { return nil }
+        return Self.failed(failure.code, failure.message)
     }
 
     /// Window reaches `target`: in the caller's box window (the folder it's in); Workspace and up,
@@ -493,21 +425,19 @@ extension HostDaemon {
         tier(hc) >= .drive || Self.standard(target.record.folder) == Self.standard(hc.record.folder)
     }
 
-    /// A chat other than the caller's that it may drive.
+    /// A chat other than the caller's that it may drive (`ArsenalCommands.other`).
     func other(_ ref: String?, _ hc: HostChat, in folder: String? = nil, takesAway: Bool = false, _ then: (HostChat) -> Data) -> Data {
-        resolved(ref, hc, in: folder) { target in
-            guard target !== hc else { return Self.failed(.refused, "Not this chat: it's the one asking.") }
-            if let refused = drivable(target, hc, takesAway: takesAway) { return refused }
-            if let held = Self.held(target) { return Self.failed(.refused, held.message) }
-            return then(target)
+        switch ArsenalCommands.other(self, ref, hc, in: folder, takesAway: takesAway) {
+        case .failure(let failure): Self.failed(failure.code, failure.message)
+        case .success(let target): then(target)
         }
     }
 
-    /// The caller's own chat (`.` when none is named), or one it drives (`drivable`).
+    /// The caller's own chat (`.` when none is named), or one it drives (`ArsenalCommands.changeable`).
     func changeable(_ ref: String?, _ hc: HostChat, takesAway: Bool = false, _ then: (HostChat) -> Data) -> Data {
-        resolved(ref ?? ".", hc) { target in
-            if target !== hc, let refused = drivable(target, hc, takesAway: takesAway) { return refused }
-            return then(target)
+        switch ArsenalCommands.changeable(self, ref, hc, takesAway: takesAway) {
+        case .failure(let failure): Self.failed(failure.code, failure.message)
+        case .success(let target): then(target)
         }
     }
 
@@ -515,71 +445,6 @@ extension HostDaemon {
     func callerName(_ hc: HostChat) -> String {
         let title = Self.title(hc.title).filter { !"“”\"\n\r".contains($0) }.prefix(60)
         return "“\(title)” · \(AgentRefs.short(hc.id))"
-    }
-
-    // MARK: Own
-
-    private func change(_ hc: HostChat, _ name: String, _ args: AgentArgs) -> Data {
-        // A lower mode takes power away: it reaches a chat freer than the caller too, a raise never.
-        // So does Allow commands in Plan off.
-        changeable(args.chat, hc, takesAway: name == AgentCommand.mode.name || (name == AgentCommand.planAllow.name && args.on == false)) { target in
-            if name == AgentCommand.rename.name {
-                guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else { return Self.failed(.invalid, "Say what to set it to.") }
-                switch Chat.arsenalName(value, taken: chats.filter { $0 !== target }.map(\.title)) {
-                case .failure(let refusal): return Self.failed(.refused, refusal.message)
-                case .success(let clean):
-                    target.setTitle(clean)
-                    target.chat?.rename(clean)
-                    broadcast(chats: [target])
-                    return Self.ok(AgentDone(chat: target.id, message: "Renamed."))
-                }
-            }
-            if let held = Self.held(target) { return Self.failed(.refused, held.message) }
-            guard let chat = live(target) else { return Self.failed(.refused, "Too many CLIs are running on this box.") }
-            defer {
-                target.noted(chat)
-                armIdle(target)
-                broadcast(chats: [target])
-            }
-            let caller = target === hc ? nil : hc.chat
-            switch name {
-            case AgentCommand.options.name:
-                let o = chat.arsenalOptions(under: caller)
-                return Self.ok(AgentOptions(
-                    chat: target.id, models: o.models.map { .init(id: $0.id, name: $0.name, efforts: $0.efforts) }, model: o.model, effort: o.effort,
-                    modes: o.modes.map { .init(id: $0.id, label: $0.label, allowed: $0.allowed) }, mode: o.mode, fast: o.fast))
-            case AgentCommand.fast.name:
-                guard let on = args.on else { return Self.failed(.invalid, "Say on or off.") }
-                return Self.done(chat.arsenalFast(on), target)
-            case AgentCommand.planAllow.name:
-                guard let on = args.on else { return Self.failed(.invalid, "Say on or off.") }
-                let outcome = chat.arsenalPlanAllow(on, under: caller)
-                // The box's record keeps it, as a client's change does.
-                if case .success = outcome { target.setPlanAllow(chat.controls.planAllow) }
-                return Self.done(outcome, target)
-            case AgentCommand.compact.name:
-                return Self.done(chat.arsenalCompact(), target)
-            case AgentCommand.autoCompact.name:
-                guard let point = args.point, !point.isEmpty, point.utf8.count <= 16 else { return Self.failed(.invalid, "Say a point: 50, 60, 70, 80, 90 or off.") }
-                let outcome = chat.arsenalAutoCompact(point)
-                // The box's record keeps it, as the wheel's change from a client does.
-                if case .success = outcome { target.setAutoCompact(chat.context.autoCompactAt) }
-                return Self.done(outcome, target)
-            default:
-                guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else { return Self.failed(.invalid, "Say what to set it to.") }
-                if name == AgentCommand.mode.name, target !== hc, !noFreer(target, than: hc), !chat.arsenalLowers(to: value) {
-                    return Self.failed(.notOwn, Chat.freerLine(always: rank(target).always && !rank(hc).always))
-                }
-                let outcome = switch name {
-                case AgentCommand.model.name: chat.arsenalModel(value)
-                case AgentCommand.effort.name: chat.arsenalEffort(value)
-                default: chat.arsenalMode(value, under: caller)
-                }
-                if case .success = outcome, name == AgentCommand.model.name, let id = chat.controls.modelId { target.setModel(id) }
-                if case .success = outcome, name == AgentCommand.effort.name, let level = chat.controls.effort { target.setEffort(level) }
-                return Self.done(outcome, target)
-            }
-        }
     }
 
     // MARK: Drive

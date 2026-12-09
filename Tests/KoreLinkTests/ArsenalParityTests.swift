@@ -299,10 +299,10 @@ extension AgentChannelTests {
                 var out: [(Bool, Said)] = []
                 for call in ArsenalParityTests.calls {
                     let args = ArsenalParityTests.filled(call.args, tokens)
-                    guard host.answersHere(caller, call.tool, args, mac: false) else {
+                    guard host.owner(caller, call.tool, args) != .mac else {
                         // Counted as kore-host counts it (`HostAgent.ask`), as the Mac counts every call.
                         _ = host.boxArsenal.commands[caller.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take()
-                        out.append((false, Said(ok: false, text: HostDaemon.notConnected)))
+                        out.append((false, Said(ok: false, text: host.unlinked(caller, call.tool, args).text)))
                         continue
                     }
                     let result = ArsenalRules.result(await host.arsenalCall(caller, call.tool, args), id: "")
@@ -336,7 +336,7 @@ extension AgentChannelTests {
                     if boxAlone[n].here {
                         #expect(onMac[n] == boxAlone[n].said, "\(cli) \(tier.rawValue) \(call.tool) \(call.args)")
                     } else {
-                        #expect(boxAlone[n].said.text == HostDaemon.notConnected)
+                        #expect(!boxAlone[n].said.ok, "\(cli) \(tier.rawValue) \(call.tool): the Mac's, refused with why")
                     }
                 }
                 let here = boxAlone.filter(\.here).count

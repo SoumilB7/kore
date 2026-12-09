@@ -38,7 +38,7 @@ let package = Package(
         // The window model without UI (`z-docs/kore-host-replica.md` S3): a folder's History and a
         // window's tab groups, as the Mac's `Workspace` holds them, so kore-host can hold the same.
         // No SwiftUI or AppKit; builds wherever kore-host does.
-        .target(name: "KoreModel", dependencies: ["src", "KoreCore"], swiftSettings: releaseForSize),
+        .target(name: "KoreModel", dependencies: ["src", "KoreCore", "AgentTools", "LinkProtocol"], swiftSettings: releaseForSize),
         // The app's views and the stores they show, over `src`; `Kore` is its launcher. Other
         // targets in this package reach its `package` declarations.
         .target(

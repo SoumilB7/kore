@@ -73,9 +73,9 @@ struct ReplicaS6cTests {
         let lead = try new(rig)
         let other = try new(rig)
         rig.host.arsenalSaid("drive", lead)
-        #expect(!rig.host.answersHere(lead, "kore_arrange", ["tabs": [AgentRefs.short(other.id)]], mac: true))
+        #expect(rig.host.owner(lead, "kore_arrange", ["tabs": [AgentRefs.short(other.id)]]) == .mac)
         switched(rig, [lead, other])
-        #expect(rig.host.answersHere(lead, "kore_arrange", ["tabs": [AgentRefs.short(other.id)]], mac: true))
+        #expect(rig.host.owner(lead, "kore_arrange", ["tabs": [AgentRefs.short(other.id)]]) == .here)
 
         var seen = Set(rig.host.chats.map(\.id))
         let first = await call(rig, lead, "kore_new_chat")
@@ -149,11 +149,11 @@ struct ReplicaS6cTests {
         defer { rig.finish() }
         let lead = try new(rig)
         let other = try new(rig)
-        #expect(!rig.host.answersHere(lead, "kore_remind", ["after": "45m"], mac: true))
+        #expect(rig.host.owner(lead, "kore_remind", ["after": "45m"]) == .mac)
         switched(rig, [lead, other])
         // At Off: its own reminder only, here.
-        #expect(rig.host.answersHere(lead, "kore_remind", ["after": "45m"], mac: true))
-        #expect(!rig.host.answersHere(lead, "kore_list_chats", [:], mac: true))
+        #expect(rig.host.owner(lead, "kore_remind", ["after": "45m"]) == .here)
+        #expect(rig.host.owner(lead, "kore_list_chats", [:]) == .mac)
         let set = await call(rig, lead, "kore_remind", ["after": "45m", "note": "check the build"])
         #expect(set.ok && set.message.hasPrefix("Reminder on this chat for "), "\(set.message)")
         let slot = try #require(lead.record.reminder)

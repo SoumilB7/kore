@@ -5,6 +5,7 @@ import Foundation
 import HostClient
 import KoreCore
 import KoreUI
+import KoreModel
 import LinkProtocol
 import src
 import Tailnet
@@ -451,7 +452,7 @@ package final class AgentChannel {
         client.chat.map { AgentGrants.tier(chat: $0) } ?? AgentGrants.external
     }
 
-    private func callerInfo(_ client: Client) -> AgentCallerInfo {
+    func callerInfo(_ client: Client) -> AgentCallerInfo {
         let chat = client.chat.flatMap { AgentReads.chatsByID()[$0] }
         return AgentCallerInfo(
             class: client.callerClass, chat: client.chat, short: client.chat.map(AgentReads.short), title: chat.map { AgentReads.title($0.title) },
@@ -507,6 +508,9 @@ package final class AgentChannel {
     /// The last command's outcome, for its log line.
     var lastResult = "ok"
 
+    /// Arsenal's commands as the Mac runs them (`ArsenalCommands`).
+    lazy var arsenal = MacArsenal(self)
+
     /// The commands a rollback can't take back, answered as they're done (a message counts once
     /// its chat takes it: `delivered`).
     private static let deeds: [String: ArsenalDeed.Kind] = [
@@ -516,113 +520,44 @@ package final class AgentChannel {
 
     /// Runs an allowed command; returns the chat it read, for the log.
     private func run(_ id: String, _ name: String, _ args: AgentArgs, _ client: Client) -> String? {
-        let own = client.chat
-        switch name {
-        case AgentCommand.whoami.name:
-            send(client, AgentResult(id: id, ok: true, data: AgentWhoami(caller: callerInfo(client), tier: tier(client))))
-        case AgentCommand.caps.name:
-            let tier = tier(client)
-            send(client, AgentResult(id: id, ok: true, data: AgentCaps(tier: tier, commands: AgentCommand.allowed(tier).map(\.name))))
-        case AgentCommand.chats.name:
-            let windows = AgentReads.windows(own: own, scope: args.window)
-            if let scope = args.window, windows.isEmpty {
-                fail(client, id, .noWindow, "No Kore window is called \(scope.prefix(64)).")
-                return nil
-            }
-            send(client, AgentResult(id: id, ok: true, data: AgentChats(chats: AgentReads.chats(own: own, scope: args.window), windows: windows)))
-        case AgentCommand.cards.name:
-            let chats: [Chat]
-            if args.chat != nil {
-                guard let chat = resolve(args.chat, client, id) else { return nil }
-                chats = [chat]
-            } else {
-                chats = AgentReads.readable(own: own)
-            }
-            send(client, AgentResult(id: id, ok: true, data: AgentCards(cards: chats.flatMap(AgentReads.cards))))
-            return chats.count == 1 ? chats[0].id.uuidString : nil
-        case AgentCommand.show.name:
-            guard let chat = resolve(args.chat, client, id) else { return nil }
-            send(client, AgentResult(id: id, ok: true, data: AgentReads.detail(chat, own: own)))
-            return chat.id.uuidString
-        case AgentCommand.read.name:
-            guard let chat = resolve(args.chat, client, id) else { return nil }
-            send(client, AgentResult(id: id, ok: true, data: AgentReads.rows(chat, last: args.last, before: args.before)))
-            readFromAfar(chat, client)
-            return chat.id.uuidString
-        case AgentCommand.follow.name:
+        switch ArsenalCommands.run(arsenal, client, name, args) {
+        case .answer(let answer, let target):
+            reply(client, id, answer)
+            return target
+        case .own(let own):
+            return runOwn(own, id, name, args, client)
+        }
+    }
+
+    func reply(_ client: Client, _ id: String, _ answer: ArsenalAnswer) {
+        switch answer {
+        case .ok(let value): send(client, AgentResult(id: id, ok: true, data: value))
+        case .failed(let code, let message): fail(client, id, code, message)
+        }
+    }
+
+    /// The Mac's own: what it makes, opens, moves or closes from its windows.
+    private func runOwn(_ own: ArsenalOwnCommand, _ id: String, _ name: String, _ args: AgentArgs, _ client: Client) -> String? {
+        switch own {
+        case .follow:
             guard let chat = resolve(args.chat, client, id) else { return nil }
             follow(chat, id, args, client)
             readFromAfar(chat, client)
             return chat.id.uuidString
-        case AgentCommand.unfollow.name:
+        case .unfollow:
             guard let chat = resolve(args.chat, client, id) else { return nil }
             client.follows[chat.id.uuidString] = nil
             followsChanged()
             send(client, AgentResult<AgentEmpty>(id: id, ok: true))
             return chat.id.uuidString
-        case AgentCommand.open.name:
+        case .open:
             return openChat(args, client, id)
-        case AgentCommand.history.name:
+        case .history:
             guard let workspace = window(args, client, id) else { return nil }
             let data = AgentReads.history(workspace, query: args.query, archived: args.archived ?? false, offset: args.offset ?? 0)
             send(client, AgentResult(id: id, ok: true, data: data))
-        case AgentCommand.options.name:
-            guard let chat = changeable(args, client, id) else { return nil }
-            let o = chat.arsenalOptions(under: callerChat(client))
-            send(client, AgentResult(id: id, ok: true, data: AgentOptions(
-                chat: chat.id.uuidString,
-                models: o.models.map { .init(id: $0.id, name: $0.name, efforts: $0.efforts) }, model: o.model, effort: o.effort,
-                modes: o.modes.map { .init(id: $0.id, label: $0.label, allowed: $0.allowed) }, mode: o.mode, fast: o.fast)))
-            return chat.id.uuidString
-        case AgentCommand.rename.name, AgentCommand.model.name, AgentCommand.effort.name, AgentCommand.mode.name:
-            // A lower mode takes power away: it reaches a chat freer than the caller too, a raise never.
-            guard let chat = changeable(args, client, id, takesAway: name == AgentCommand.mode.name) else { return nil }
-            guard let value = args.to, !value.isEmpty, value.utf8.count <= 1024 else {
-                fail(client, id, .invalid, "Say what to set it to.")
-                return chat.id.uuidString
-            }
-            if name == AgentCommand.mode.name, chat.id.uuidString != client.chat, let own = callerChat(client), !chat.noFreer(than: own), !chat.arsenalLowers(to: value) {
-                fail(client, id, .notOwn, chat.freerLine(than: own))
-                return chat.id.uuidString
-            }
-            let outcome = switch name {
-            case AgentCommand.rename.name: chat.arsenalRename(value, taken: AgentReads.chatsByID().values.filter { $0 !== chat }.map(\.title))
-            case AgentCommand.model.name: chat.arsenalModel(value)
-            case AgentCommand.effort.name: chat.arsenalEffort(value)
-            default: chat.arsenalMode(value, under: callerChat(client))
-            }
-            done(outcome, chat, client, id)
-            return chat.id.uuidString
-        case AgentCommand.fast.name:
-            guard let chat = changeable(args, client, id) else { return nil }
-            guard let on = args.on else {
-                fail(client, id, .invalid, "Say on or off.")
-                return chat.id.uuidString
-            }
-            done(chat.arsenalFast(on), chat, client, id)
-            return chat.id.uuidString
-        case AgentCommand.planAllow.name:
-            guard let on = args.on else {
-                fail(client, id, .invalid, "Say on or off.")
-                return nil
-            }
-            // Off takes power away: it reaches a chat freer than the caller too.
-            guard let chat = changeable(args, client, id, takesAway: !on) else { return nil }
-            done(chat.arsenalPlanAllow(on, under: callerChat(client)), chat, client, id)
-            return chat.id.uuidString
-        case AgentCommand.compact.name:
-            guard let chat = changeable(args, client, id) else { return nil }
-            done(chat.arsenalCompact(), chat, client, id)
-            return chat.id.uuidString
-        case AgentCommand.autoCompact.name:
-            guard let chat = changeable(args, client, id) else { return nil }
-            guard let point = args.point, !point.isEmpty, point.utf8.count <= 16 else {
-                fail(client, id, .invalid, "Say a point: 50, 60, 70, 80, 90 or off.")
-                return chat.id.uuidString
-            }
-            done(chat.arsenalAutoCompact(point), chat, client, id)
-            return chat.id.uuidString
-        case AgentCommand.remind.name:
+            return nil
+        case .remind:
             guard let chat = remindable(args, client, id) else { return nil }
             if [args.after, args.at, args.note].contains(where: { ($0?.utf8.count ?? 0) > 1024 }) {
                 fail(client, id, .invalid, "Too long: say when, and a note of \(Chat.remindNoteMax) characters at most.")
@@ -631,45 +566,28 @@ package final class AgentChannel {
             let by = callerChat(client).map { AgentReads.title($0.title) } ?? "an agent"
             done(chat.arsenalRemind(after: args.after, at: args.at, note: args.note, by: by, mine: chat.id.uuidString == client.chat), chat, client, id)
             return chat.id.uuidString
-        case AgentCommand.unremind.name:
+        case .unremind:
             guard let chat = remindable(args, client, id) else { return nil }
             done(chat.arsenalUnremind(mine: chat.id.uuidString == client.chat), chat, client, id)
             return chat.id.uuidString
-        case AgentCommand.reminders.name:
+        case .reminders:
             // At Off, only its own.
-            let chats = tier(client) == .off ? callerChat(client).map { [$0] } ?? [] : AgentReads.readable(own: own)
+            let chats = tier(client) == .off ? callerChat(client).map { [$0] } ?? [] : AgentReads.readable(own: client.chat)
             send(client, AgentResult(id: id, ok: true, data: AgentReminders(reminders: chats.compactMap(AgentReads.reminder))))
-        case AgentCommand.new.name:
-            return newChat(args, client, id)
-        case AgentCommand.fork.name:
-            return forkChat(args, client, id)
-        case AgentCommand.wait.name:
-            return wait(args, client, id)
-        case AgentCommand.send.name:
-            return sendChat(args, client, id)
-        case AgentCommand.stop.name:
-            guard let chat = other(args, client, id, takesAway: true) else { return nil }
-            let running = chat.isBusy
-            chat.stop()
-            send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chat.id.uuidString, message: running ? "Stopped." : "Nothing was running.")))
-            return chat.id.uuidString
-        case AgentCommand.close.name:
-            return closeChat(args, client, id)
-        case AgentCommand.archive.name:
-            return archiveChat(args, client, id, on: true)
-        case AgentCommand.closeWindow.name:
-            return closeWindow(args, client, id)
-        case AgentCommand.unarchive.name:
-            return archiveChat(args, client, id, on: false)
-        case AgentCommand.ask.name:
-            return askChat(args, client, id)
-        case AgentCommand.reply.name:
-            return replyAsk(args, client, id)
-        case AgentCommand.fetch.name:
-            return fetchFile(args, client, id)
-        case AgentCommand.arrange.name:
-            return arrangeTabs(args, client, id)
-        case AgentCommand.showTab.name:
+            return nil
+        case .new: return newChat(args, client, id)
+        case .fork: return forkChat(args, client, id)
+        case .wait: return wait(args, client, id)
+        case .send: return sendChat(args, client, id)
+        case .close: return closeChat(args, client, id)
+        case .archive: return archiveChat(args, client, id, on: true)
+        case .closeWindow: return closeWindow(args, client, id)
+        case .unarchive: return archiveChat(args, client, id, on: false)
+        case .ask: return askChat(args, client, id)
+        case .reply: return replyAsk(args, client, id)
+        case .fetch: return fetchFile(args, client, id)
+        case .arrange: return arrangeTabs(args, client, id)
+        case .showTab:
             guard let chat = changeable(args, client, id) else { return nil }
             guard let workspace = AgentReads.workspace(of: chat), workspace.arsenalShow(chat) else {
                 fail(client, id, .noChat, "That chat has no tab of its own (it's on a board).")
@@ -677,21 +595,7 @@ package final class AgentChannel {
             }
             send(client, AgentResult(id: id, ok: true, data: AgentDone(chat: chat.id.uuidString, message: "In front.")))
             return chat.id.uuidString
-        case AgentCommand.answer.name:
-            guard let chat = other(args, client, id) else { return nil }
-            guard let card = args.card, card.utf8.count <= 256, (args.answers ?? []).allSatisfy({ $0.utf8.count <= 4096 }), (args.answers ?? []).count <= 16 else {
-                fail(client, id, .invalid, "Name the card, and give an answer per question or deny.")
-                return chat.id.uuidString
-            }
-            let outcome = chat.arsenalAnswer(
-                card, args.answers ?? [], deny: args.deny ?? false, allow: args.allow ?? false, always: args.always ?? false, by: callerChat(client),
-                tier: ArsenalTier(rawValue: tier(client).rawValue))
-            done(outcome, chat, client, id)
-            return chat.id.uuidString
-        default:
-            fail(client, id, .unknownCommand, Self.message(.unknownCommand))
         }
-        return nil
     }
 
     // MARK: Lines

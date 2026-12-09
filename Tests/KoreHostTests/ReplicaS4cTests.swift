@@ -208,7 +208,7 @@ struct ReplicaS4cTests {
         // Dormant: the box answers no ask, and keeps no ledger.
         _ = rig.host.arsenalSaid("own", a)
         _ = rig.host.arsenalSaid("own", b)
-        #expect(!rig.host.answersHere(a, "kore_ask", ["chat": b.id, "question": "?"], mac: true))
+        #expect(rig.host.owner(a, "kore_ask", ["chat": b.id, "question": "?"]) == .mac)
         let file = rig.paths.state.appendingPathComponent("asks.json")
         #expect(!FileManager.default.fileExists(atPath: file.path) && rig.host.askLedger.asks.isEmpty)
 

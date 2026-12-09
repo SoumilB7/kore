@@ -8,7 +8,7 @@ import src
 // "exactly like kore in its background"): a box chat opens, wakes, forks, archives and puts back
 // the box's own past chats, and closes the box's windows, by the Mac's rules and in its words
 // (`AgentChannel.openChat`, `wake`, `forkChat`, `archiveChat`, `closeWindow`), a Mac linked or
-// not (`answersHere`). Each call is judged by the calling chat's own tier and mode, never by a
+// not (`owner`). Each call is judged by the calling chat's own tier and mode, never by a
 // link's grant: a link's handler (`historyOp`) is reached only once these rules passed, and only
 // for what it does the same for both (an open, an archive flag).
 

@@ -1,6 +1,7 @@
 import AgentTools
 import Foundation
 import KoreCore
+import KoreModel
 import LinkProtocol
 import src
 
@@ -26,6 +27,8 @@ struct HostToolCall {
     /// The budget its command spends here once the Mac says it went (F39): `chat.send`'s or a new
     /// chat's.
     var spends: Spend?
+    /// A read of every device's: the box's part goes with the Mac's answer (`boxPart`).
+    var merged = false
 
     enum Spend { case send, new }
 }
@@ -186,7 +189,9 @@ extension HostDaemon {
         case .one(let mac): mac
         default: nil
         }
-        if answersHere(hc, ask.tool, given, mac: route.linked) { return answerHere(hc, ask.tool, given, socket, req: req) }
+        let owns = owner(hc, ask.tool, given)
+        // The box's part of a read of every device's: here, with the Mac's added when one is linked.
+        if owns == .here || (owns == .both && client == nil) { return answerHere(hc, ask.tool, given, socket, req: req) }
         // Every call the chat makes counts here, the box's (F39): those only a Mac answers too.
         guard boxArsenal.commands[hc.id, default: RateLimiter(limit: ArsenalRules.perMinute, per: 60)].take() else {
             journalTool(hc.id, ask.tool, by: "box", result: AgentCode.rateLimited.rawValue, req: req, tier: tier)
@@ -209,29 +214,41 @@ extension HostDaemon {
             return reply(Self.severalMacsLine(macs.map(\.shownName)))
         }
         guard let client else {
-            // A chat it names that no box chat is: no such chat here, and the Mac wasn't there to
-            // look (T17); anything else is the Mac's.
-            if let ref = given["chat"] as? String, !ref.isEmpty, !resolvesHere(hc, ref) {
-                journalTool(hc.id, ask.tool, by: "none", result: AgentCode.noChat.rawValue, req: req, tier: tier)
-                let text = "No chat on \(Self.boxName) matches \u{201C}\(ref.prefix(80))\u{201D}, and Kore on the Mac isn't connected to look there."
-                _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: AgentCode.noChat.rawValue, text: text)))
-                return
-            }
-            journalTool(hc.id, ask.tool, by: "none", result: "not_connected", req: req, tier: tier)
-            // A reminder is kept by Kore on the Mac for now (T6): said plainly.
-            if command == AgentCommand.remind.name || command == AgentCommand.reminders.name || command == AgentCommand.unremind.name {
-                return reply(Self.remindLine)
-            }
-            return reply(Self.notConnected)
+            let refused = unlinked(hc, ask.tool, given)
+            journalTool(hc.id, ask.tool, by: "none", result: refused.code ?? "not_connected", req: req, tier: tier)
+            _ = socket.send(BoxTools.encode(BoxToolResult(id: "", ok: false, code: refused.code, text: refused.text)))
+            return
         }
         toolSerial += 1
         let id = "a\(toolSerial)"
         let timer = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { self?.answer(id, BoxToolResult(id: "", ok: false, text: AgentTools.noAnswerLine)) }
         }
-        toolCalls[id] = HostToolCall(client: client, chatId: hc.id, tool: ask.tool, given: given, socket: socket, timer: timer, req: req, tier: tier, spends: spends)
+        toolCalls[id] = HostToolCall(
+            client: client, chatId: hc.id, tool: ask.tool, given: given, socket: socket, timer: timer, req: req, tier: tier, spends: spends, merged: owns == .both)
         client.sendRaw(BoxTools.encode(BoxToolCall(id: id, chatId: hc.id, tool: ask.tool, args: ask.args)))
         DispatchQueue.main.asyncAfter(deadline: .now() + HostToolServer.wait(ask.tool, ask.args), execute: timer)
+    }
+
+    /// A call that is the Mac's, with no Mac linked: refused with why.
+    func unlinked(_ hc: HostChat, _ tool: String, _ given: AgentTools.Object) -> (code: String?, text: String) {
+        // At Off, the box's own refusal, as before a Mac could say otherwise.
+        if tier(hc) == .off, let (code, text) = ArsenalRules.refusal(
+            tool: tool, tier: .off, box: true, folder: given["folder"] != nil, own: ArsenalRules.namesOwn(given)) {
+            return (code.rawValue, text)
+        }
+        // A window no box window is: none here, and the Mac wasn't there to look.
+        if let window = given["window"] as? String, !window.isEmpty, !windowHere(window, of: hc) {
+            return (AgentCode.noWindow.rawValue, "No window on \(Self.boxName) is called \(window.prefix(64)), and Kore on the Mac isn't connected to look there.")
+        }
+        // A chat it names that no box chat is: no such chat here, and the Mac wasn't there to look (T17).
+        if let ref = given["chat"] as? String, !ref.isEmpty, !resolvesHere(hc, ref) {
+            return (AgentCode.noChat.rawValue, "No chat on \(Self.boxName) matches \u{201C}\(ref.prefix(80))\u{201D}, and Kore on the Mac isn't connected to look there.")
+        }
+        // A reminder is kept by Kore on the Mac until the box keeps them (T6): said plainly.
+        let command = AgentTools.tool(tool, box: true)?.command
+        if [AgentCommand.remind.name, AgentCommand.reminders.name, AgentCommand.unremind.name].contains(command) { return (nil, Self.remindLine) }
+        return (nil, Self.notConnected)
     }
 
     /// One call the box answers itself (`HostArsenal`), on the asker's socket.
@@ -346,13 +363,38 @@ extension HostDaemon {
         // before it's refused (CX2-7). One routing line, then the request's one outcome.
         let fallsBack = result.code == AgentCode.noChat.rawValue
             && (result.text == Self.noTabLine || Self.historyCommands.contains(AgentTools.tool(call.tool, box: true)?.command ?? ""))
-        if !result.ok, fallsBack, let hc = chat(call.chatId), answersHere(hc, call.tool, call.given, mac: false) {
+        if !result.ok, fallsBack, let hc = chat(call.chatId), AgentTools.tool(call.tool, box: true).map({ ArsenalOwnCommand(command: $0.command) != .showTab }) == true {
             toolCalls[result.id] = nil
             call.timer.cancel()
             HostJournal.note("tool route", ["req": call.req, "from": "mac", "to": "box", "why": result.text == Self.noTabLine ? "no_tab" : "no_chat"])
             return answerHere(hc, call.tool, call.given, call.socket, req: call.req)
         }
-        answer(result.id, BoxToolResult(id: "", ok: result.ok, code: result.code, text: result.text))
+        let text = call.merged && result.ok ? chat(call.chatId).map { boxPart($0, call, added: result.text) } ?? result.text : result.text
+        answer(result.id, BoxToolResult(id: "", ok: result.ok, code: result.code, text: text))
+    }
+
+    /// A read of every device's chats: the box's own rows first, then the Mac's it hasn't (the
+    /// Mac shows the box's chats too). The box's part alone when the Mac's can't be read.
+    func boxPart(_ hc: HostChat, _ call: HostToolCall, added macText: String) -> String {
+        guard let tool = AgentTools.tool(call.tool, box: true),
+            case .answer(.ok(let data), _) = ArsenalCommands.run(self, hc, tool.command, decoded(AgentTools.arguments(tool, call.given))),
+            let here = (try? JSONSerialization.jsonObject(with: ArsenalRules.encode(data))) as? AgentTools.Object
+        else { return macText }
+        return Self.merged(here, mac: macText)
+    }
+
+    /// The box's rows, then the Mac's the box hasn't (by chat, card or window), the Mac's reports kept.
+    static func merged(_ here: AgentTools.Object, mac macText: String) -> String {
+        let mac = (try? JSONSerialization.jsonObject(with: Data(AgentTools.withoutReports(macText).utf8))) as? AgentTools.Object ?? [:]
+        var merged = here
+        for (key, identity) in [("chats", ["id"]), ("cards", ["chat", "id"]), ("windows", ["name", "folder"])] {
+            func named(_ item: AgentTools.Object) -> String { identity.map { "\(item[$0] ?? "")" }.joined(separator: "|") }
+            let mine = here[key] as? [AgentTools.Object] ?? []
+            let seen = Set(mine.map(named))
+            let theirs = (mac[key] as? [AgentTools.Object] ?? []).filter { !seen.contains(named($0)) }
+            if !mine.isEmpty || !theirs.isEmpty { merged[key] = mine + theirs }
+        }
+        return AgentTools.withReports(AgentTools.text(merged), AgentTools.reportLines(inNote: macText))
     }
 
     /// A Mac's connection ended: its calls are answered so.

@@ -238,7 +238,8 @@ struct HostArsenalWindowsTests {
         let own = await kit.ask("kore_close_window", me, socket: socket, ["window": rig.folder.lastPathComponent])
         #expect(!own.ok && own.text == "That's this chat's own window.", "\(own.text)")
         let none = await kit.ask("kore_close_window", me, socket: socket, ["window": "nowhere"])
-        #expect(!none.ok && none.text == "No Kore window is called nowhere.", "\(none.text)")
+        // No box window has it: the Mac's, and with none linked, refused with why (INV-5).
+        #expect(!none.ok && none.text == "No window on \(HostDaemon.boxName) is called nowhere, and Kore on the Mac isn't connected to look there.", "\(none.text)")
         _ = far.setDraft("half a thought")
         let drafted = await kit.ask("kore_close_window", me, socket: socket, ["window": "sub"])
         #expect(!drafted.ok && drafted.text == "\u{201C}\(far.title)\u{201D} in it: Its composer has text not sent.", "\(drafted.text)")

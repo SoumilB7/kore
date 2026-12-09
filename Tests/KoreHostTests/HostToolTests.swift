@@ -175,7 +175,9 @@ struct HostToolTests {
         #expect(call.chatId == hc.id && call.tool == "kore_list_chats" && call.args?["chat"]?.string == ".")
         client.send(BoxToolResult(id: call.id, ok: true, text: "{\"chats\":[]}"))
         let (ok, text) = await answer
-        #expect(ok && text == "{\"chats\":[]}")
+        // The box's own rows, with the Mac's it hasn't (none here).
+        let listed = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+        #expect(ok && (listed?["chats"] as? [[String: Any]])?.map { $0["id"] as? String } == [hc.id], "\(text)")
 
         // A refusal comes back as the tool's error, in the Mac's words.
         async let refused = ask("kore_wait", chat: hc.id, pass: pass, socket: socket, args: ["ask": "abcd1234"])

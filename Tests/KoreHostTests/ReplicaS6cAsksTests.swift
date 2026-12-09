@@ -42,13 +42,13 @@ struct ReplicaS6cAsksTests {
         let lead = try s6c.new(rig)
         let other = try s6c.new(rig)
         let short = AgentRefs.short(other.id)
-        #expect(!rig.host.answersHere(lead, "kore_ask", ["chat": short, "text": "which branch?"], mac: true))
+        #expect(rig.host.owner(lead, "kore_ask", ["chat": short, "text": "which branch?"]) == .mac)
         rig.host.arsenalSaid("drive", lead)
         rig.host.arsenalSaid("own", other)
         s6c.switched(rig, [lead, other])
-        #expect(rig.host.answersHere(lead, "kore_ask", ["chat": short, "text": "which branch?"], mac: true))
+        #expect(rig.host.owner(lead, "kore_ask", ["chat": short, "text": "which branch?"]) == .here)
         // A chat the box hasn't: the Mac's.
-        #expect(!rig.host.answersHere(lead, "kore_ask", ["chat": "zzzzzz", "text": "?"], mac: true))
+        #expect(rig.host.owner(lead, "kore_ask", ["chat": "zzzzzz", "text": "?"]) == .mac)
 
         let asked = await s6c.call(rig, lead, "kore_ask", ["chat": short, "text": "which branch?"])
         let id = try #require(asked.data["ask"] as? String, "\(asked.message)")
@@ -56,8 +56,8 @@ struct ReplicaS6cAsksTests {
         let kept = try #require(rig.host.askLedger.ask(id))
         #expect(kept.delivered && kept.asker == lead.id && kept.target == other.id)
         try await until { backend.calls.contains { $0.hasPrefix("send which branch?") } }
-        #expect(rig.host.answersHere(other, "kore_reply", ["ask": id, "text": "main"], mac: true))
-        #expect(rig.host.answersHere(lead, "kore_wait", ["ask": id], mac: true))
+        #expect(rig.host.owner(other, "kore_reply", ["ask": id, "text": "main"]) == .here)
+        #expect(rig.host.owner(lead, "kore_wait", ["ask": id]) == .here)
 
         // One hop: the asked chat asks no one until it has answered.
         let hop = await s6c.call(rig, other, "kore_ask", ["chat": AgentRefs.short(lead.id), "text": "and you?"])
