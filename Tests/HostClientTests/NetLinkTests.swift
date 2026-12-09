@@ -297,6 +297,51 @@ struct NetLinkTests {
         #expect(router.asked == 3, "a relink didn't look at KoreNet again")
     }
 
+    /// Edge Cases 0.3.13c (c07): the tailnet still lists the box's node, dead, and its status is
+    /// read every few seconds. Each read called `peerOnline`, which lifted the KoreNet hold and
+    /// moved the working SSH link to KoreNet again: a flip per read, for as long as it lasted. A
+    /// read lifts nothing now (only the node coming online does), so tries follow the hold's steps.
+    @Test func statusReadsListingADeadNodeFollowTheHoldNotEachRead() async throws {
+        let root = netScratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let router = FakeRouter()
+        router.make = { NetTransport(route: .tailnet) { throw TailnetError.notTailnet("box") } }
+        let dials = Dials()
+        let clock = VirtualClock()
+        let connection = link("dead-node", router: router, dials: dials, clock: clock, root: root)
+        var downs = 0
+        connection.onLink("count") { if !$0 { downs += 1 } }
+        connection.retain()
+        defer { connection.release() }
+        await welcome112(await dials.next())
+        var welcomed = 1
+        #expect(await until(5) { connection.isOnline && connection.route != .net })
+        // Each SSH dial a move's failure makes is answered as the box would.
+        func answerSSH() async {
+            while dials.hosts.count > welcomed {
+                await welcome112(dials.hosts[welcomed])
+                welcomed += 1
+            }
+            _ = await until(1) { connection.isOnline || dials.hosts.count > welcomed }
+        }
+        let before = router.asked
+        // 20 reads in a minute, each listing the box's node online.
+        for _ in 0..<20 {
+            connection.peerOnline()
+            for _ in 0..<5 {
+                await answerSSH()
+                await Task.yield()
+            }
+            clock.advance(.seconds(3))
+            await answerSSH()
+        }
+        let tries = router.asked - before
+        // The first failure falls back, the second holds 30 s, its end tries once more: 3 at most.
+        #expect(tries <= 3, "\(tries) KoreNet tries in a minute of status reads")
+        #expect(downs <= 3, "the SSH link went down \(downs) times")
+        #expect(await until(5) { connection.isOnline })
+    }
+
     /// A KoreNet dial the link let go while its `open` ran (a relink, a switch) never says hello:
     /// the box would take it over this Mac's newer link and refuse that one as replaced.
     @Test func aKoreNetDialLetGoWhileOpeningNeverSaysHello() async throws {

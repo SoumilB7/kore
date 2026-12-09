@@ -1168,6 +1168,9 @@ package final class KoreNetSwitch: NetRouter {
         if said.answers { tailnetAnswered() }
         let event = named(said)
         let before = status?.backendState
+        // A peer's online flag as known before this event: only offline to online is news.
+        var wasOnline: Bool?
+        if case .peer(_, let key?, _) = event { wasOnline = peerOnline(key) }
         note(event)
         signedInAgain()
         // The tailnet runs (its initial state or status, or a change to Running), whatever this Mac
@@ -1191,7 +1194,7 @@ package final class KoreNetSwitch: NetRouter {
                 if connection.route == .net, let on = linkNode[connection.alias], on != key, !peerOnline(on) {
                     connection.relink("\(entry.ssh ?? entry.name) is on another node")
                 } else {
-                    connection.peerOnline()
+                    connection.peerOnline(cameOnline: wasOnline != true)
                 }
             }
         case .peer(_, let key?, let online?) where !online:

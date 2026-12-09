@@ -194,6 +194,9 @@ package final class HostConnection {
     package static let quickTriesAfterNetwork = 12
     package static let quickWait: Duration = .seconds(5)
     @ObservationIgnored private var quickTries = 0
+    /// After the box came online (`peerOnline`): a dial refused tries again after each of these.
+    package static let onlineWaits: [Duration] = [.seconds(2), .seconds(5), .seconds(10)]
+    @ObservationIgnored private var onlineTries: [Duration] = []
     /// The pace (backoff step, quick tries) starts afresh on an event (a network change, the box's
     /// node online) at most this often: flapping Wi-Fi never keeps a box that's down dialled every 5 s.
     package static let freshAtMostEvery: Duration = .seconds(120)
@@ -1072,6 +1075,17 @@ package final class HostConnection {
         if now, failedDials < Self.giveUpDials { return dial() }
         // Just after a network change (Wi-Fi back, its tailnet node still coming up): tried every
         // few seconds for about a minute, never parked meanwhile.
+        // The box just came online: its short tries first, within the quick dials' cap.
+        if let wait = onlineTries.first, takeQuickDial() {
+            onlineTries.removeFirst()
+            let sleep = sleep
+            redial = Task { [weak self] in
+                await sleep(wait)
+                guard !Task.isCancelled else { return }
+                self?.dial()
+            }
+            return
+        }
         if quickTries > 0, takeQuickDial() {
             quickTries -= 1
             let wait = min(backoff[min(attempts, backoff.count - 1)], Self.quickWait)
@@ -1362,6 +1376,7 @@ package final class HostConnection {
         ready = true
         failedDials = 0
         quickTries = 0
+        onlineTries = []
         restartWaits = []
         everyNode = false
         if trying != nil { trying = nil }
@@ -1547,11 +1562,14 @@ package final class HostConnection {
 
     /// The box's peer came online on the tailnet (the IPN bus): a link waiting to dial again
     /// dials now, from the shortest wait; one up over SSH moves to KoreNet.
-    package func peerOnline() {
+    /// `cameOnline`: the box's node went from offline to online (the bus says so). Only that is
+    /// news the hold on KoreNet didn't have; a status read listing a node that's still there (dead
+    /// or not) lifts nothing, so a link up over SSH tries KoreNet on the hold's steps, never on
+    /// every read (Edge Cases 0.3.13c, c07).
+    package func peerOnline(cameOnline: Bool = false) {
         guard users > 0 else { return }
-        // A node of the box online is news the hold on KoreNet (failed dials before it) didn't
-        // have: it's tried again now, not after `netRetryAfter`.
-        if netHeldOff {
+        // A node of the box come online: it's tried again now, not after `netRetryAfter`.
+        if cameOnline, netHeldOff {
             netHeldOff = false
             netRetry?.cancel()
             netRetry = nil
@@ -1567,8 +1585,14 @@ package final class HostConnection {
             redial = nil
             if startAfresh() { attempts = 0 }
             failedDials = 0
+            // Online, but its kore-host may not listen yet (a reboot, a node up before its
+            // service): a few short tries whatever the 2-minute gate says, never parked on the
+            // first refusal (Arsenal 0.3.13: refused, then 120 s on "Can't reach").
+            onlineTries = Self.onlineWaits
             dial()
-        } else if case .ssh? = route, ready {
+        } else if case .ssh? = route, ready, !netHeldOff, !refusedOnNet, takeQuickDial() {
+            // Within the quick dials' cap: a tailnet that keeps listing the box never flips a
+            // working SSH link back and forth for as long as it does.
             preferNet()
         }
     }
