@@ -260,12 +260,16 @@ final class BoxExplorerStore {
 
     func isChosen(_ path: String) -> Bool { picked.isEmpty ? selection == path : picked.contains(path) }
 
-    /// The chosen rows in the tree's order, none inside another.
-    var chosenTops: [String] {
-        let chosen = picked.isEmpty ? Set(selection.map { [$0] } ?? []) : picked
-        let order = rows.map(\.id).filter(chosen.contains)
-        return order.filter { path in !order.contains { path.hasPrefix($0 + "/") } }
+    /// The chosen paths in the tree's order, then any not shown now (inside a folder closed since
+    /// they were picked) by name: a drag, cut or trash takes every one (`FilesStore.chosen`).
+    var chosen: [String] {
+        guard !picked.isEmpty else { return selection.map { [$0] } ?? [] }
+        let order = rows.map(\.id)
+        return order.filter(picked.contains) + picked.subtracting(order).sorted()
     }
+
+    /// The chosen paths, none inside another.
+    var chosenTops: [String] { FilesStore.tops(chosen) }
 
     /// Where New File… and ⌘V go: the selected folder, else the selected file's folder.
     func targetFolder() -> String {

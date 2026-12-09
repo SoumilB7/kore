@@ -127,10 +127,9 @@ struct TreeDroppingTests {
         let row = link.appendingPathComponent("Z-docs/agent-v1").path
         let onBoard = realPath(row)
         #expect(onBoard != row)
-        let sources = DragSources.mac([onBoard], tree: [row].map(realPath))
+        // AppKit's board holds the real path, the tree its row through the link: still its rows.
+        let sources = DragSources.mac([onBoard], tree: [row])
         #expect(sources.fromKore && sources.places == [.mac(onBoard)])
         #expect(DropRules.act(sources, into: .mac(realPath(link.appendingPathComponent("Agents").path)), flags: []) == .move)
-        // The tree's names as they were: Finder's files, a copy.
-        #expect(!DragSources.mac([onBoard], tree: [row]).fromKore)
     }
 }

@@ -67,6 +67,22 @@ struct BoxEditTests {
         #expect(store.rows.map(\.id).contains("/w/src"))
     }
 
+    /// Rows chosen and then hidden (their folder closed) still go with a drag, cut or trash.
+    @Test func aChosenRowTheTreeNoLongerShowsStillGoes() async throws {
+        let store = BoxExplorerStore(root: "/w", source: Self.fake())
+        await store.start()
+        store.expand("/w/src")
+        try await until { store.rows.contains { $0.id == "/w/src/b.swift" } }
+        store.pickOnly("/w/a.txt")
+        store.pickToggle("/w/src/b.swift")
+        store.collapse("/w/src")
+        #expect(!store.rows.contains { $0.id == "/w/src/b.swift" })
+        #expect(store.chosenTops == ["/w/a.txt", "/w/src/b.swift"])
+        // Picking the folder too leaves just the folder.
+        store.pickToggle("/w/src")
+        #expect(Set(store.chosenTops) == ["/w/a.txt", "/w/src"])
+    }
+
     @Test func choosingSeveralWorksAsTheFilesExplorer() async {
         let box = Self.fake()
         let store = BoxExplorerStore(root: "/w", source: box)

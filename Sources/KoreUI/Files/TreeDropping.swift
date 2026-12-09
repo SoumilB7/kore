@@ -31,13 +31,14 @@ struct DragSources: Equatable {
         if urls.isEmpty, BoxDrag.active, let alias = BoxDrag.alias {
             return DragSources(places: BoxDrag.paths.map { .box(alias: alias, path: $0) }, fromKore: true)
         }
-        return mac(urls.map { realPath($0.path) }, tree: TreeDrag.paths.map(realPath))
+        return mac(urls.map(\.path), tree: TreeDrag.paths)
     }
 
     /// Files on the drag (their real paths), from a Kore tree when they're its dragged rows
-    /// (`tree`, real paths too: a folder opened through a link names its rows by the link, the
-    /// pasteboard by where it leads, and they'd never match, so a move would go as a copy).
-    static func mac(_ paths: [String], tree: [String]) -> DragSources {
+    /// (`tree`). Both are resolved here: a folder opened through a link names its rows by the
+    /// link, the pasteboard by where it leads, and they'd never match, so a move went as a copy.
+    static func mac(_ onBoard: [String], tree rows: [String]) -> DragSources {
+        let paths = onBoard.map(realPath), tree = rows.map(realPath)
         let fromKore = !paths.isEmpty && !tree.isEmpty && paths.allSatisfy(tree.contains)
         let all = fromKore && paths.count == 1 ? tree : paths
         return DragSources(places: all.map { .mac($0) }, fromKore: fromKore)
