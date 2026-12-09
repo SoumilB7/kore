@@ -8,8 +8,8 @@ import Testing
 @testable import src
 
 /// A box window while its box lays out its windows (S6): its tabs take the box's order and
-/// groups, a change made here is said to the box and not kept in this Mac's keys, and the box's
-/// layout written back into this Mac's keys reads as it was.
+/// groups, a change made here is said to the box (this Mac's keys hold only the box's copy), and
+/// the box's layout written back into this Mac's keys reads as it was.
 @Suite("A box window the box lays out", .serialized) @MainActor
 struct BoxLayoutUITests {
     final class Dials { var scripts: [PairedBoxTests.Script] = [] }
@@ -75,7 +75,12 @@ struct BoxLayoutUITests {
         script.send(.delta(rev: 2, windows: [boxWindow(["c2", "c1"], grouped: ["c2"], name: "Fix")], chats: nil, removed: nil))
         script.send(.result(.init(id: try #require(edit["id"] as? String), ok: true)))
         #expect(await until { workspace.tabGroups.groups.first?.name == "Fix" && !box.syncing })
-        #expect(Workspace.keptGroups(box.key) == nil)
+        // This Mac's keys hold only the box's copy (the 30 days after a switch it saw): its group by
+        // the box's id, as the box has it.
+        #expect(await until {
+            let kept = Workspace.keptGroups(box.key)
+            return kept?.groups.map(\.name) == ["Fix"] && kept?.groups.first?.id == BoxLayouts.uuid("g1") && kept?.members.map(\.chat) == ["c2"]
+        })
     }
 
     /// The box's boards here (its chats on them, not as tabs), a group's maker kept; a chat taken
