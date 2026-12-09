@@ -127,7 +127,7 @@ struct SyncBatchTests {
         // It waits for the route: a route change (or the link coming up) sends it again.
         #expect(rig.sync.waitingRoute)
         NotificationCenter.default.post(name: SSHTailnetRoute.changed, object: nil)
-        #expect(await until(5) { !rig.sync.waitingRoute })
+        #expect(await until { !rig.sync.waitingRoute })
         // The first batch went: it counts.
         #expect(rig.sync.carried == 2)
         #expect(batchFiles(rig.scratch).isEmpty)
@@ -174,7 +174,7 @@ struct SyncBatchTests {
             return SyncProcess.Output(status: 0, out: "", err: "")
         }
         let round = Task { await rig.sync.whole(try rig.boxList()) }
-        #expect(await until(5) { rig.sync.notice == "Sync waiting · 2 copies ahead" })
+        #expect(await until { rig.sync.notice == "Sync waiting · 2 copies ahead" })
         #expect(seen.commands.isEmpty && slots.waiting("testbox") == 1)
         // A copy ends: the round goes, and gives its slot back after.
         slots.give("testbox")
@@ -200,7 +200,7 @@ struct SyncBatchTests {
         }
         let before = try Data(contentsOf: rig.manifest)
         let round = Task { await rig.sync.whole(try rig.boxList()) }
-        #expect(await until(5) { slots.waiting("testbox") == 1 })
+        #expect(await until { slots.waiting("testbox") == 1 })
         rig.sync.stop()
         try await round.value
         #expect(seen.commands.isEmpty && slots.waiting("testbox") == 0 && slots.running("testbox") == 2)
