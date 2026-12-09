@@ -825,8 +825,10 @@ package struct AttnItem: Codable, Sendable, Equatable {
     package var chatTitle: String
     package var kind: Kind
     package var cardId: String
+    /// A box chat's card a Mac passes on: the box and its chat, so a phone linked to both alerts once.
+    package var via: AttnVia?
 
-    package init(chatId: String, provider: String, window: String, chatTitle: String, kind: Kind, cardId: String) {
+    package init(chatId: String, provider: String, window: String, chatTitle: String, kind: Kind, cardId: String, via: AttnVia? = nil) {
         self.key = "\(chatId)/\(cardId)"
         self.chatId = chatId
         self.provider = provider
@@ -834,6 +836,7 @@ package struct AttnItem: Codable, Sendable, Equatable {
         self.chatTitle = chatTitle
         self.kind = kind
         self.cardId = cardId
+        self.via = via
     }
 
     /// A card's kind as an attention item's.
@@ -858,8 +861,10 @@ package struct AttnTurn: Codable, Sendable, Equatable {
     package var turnId: String
     package var outcome: Outcome
     package var at: Double
+    /// A box chat's turn end a Mac passes on (`AttnItem.via`).
+    package var via: AttnVia?
 
-    package init(chatId: String, provider: String, window: String, chatTitle: String, turnId: String, outcome: Outcome, at: Double) {
+    package init(chatId: String, provider: String, window: String, chatTitle: String, turnId: String, outcome: Outcome, at: Double, via: AttnVia? = nil) {
         self.chatId = chatId
         self.provider = provider
         self.window = window
@@ -867,6 +872,18 @@ package struct AttnTurn: Codable, Sendable, Equatable {
         self.turnId = turnId
         self.outcome = outcome
         self.at = at
+        self.via = via
+    }
+}
+
+/// Where a Mac's attention item really lives: the box's device id (lowercased) and its chat there.
+package struct AttnVia: Codable, Sendable, Equatable {
+    package var node: String
+    package var chatId: String
+
+    package init(node: String, chatId: String) {
+        self.node = node
+        self.chatId = chatId
     }
 }
 

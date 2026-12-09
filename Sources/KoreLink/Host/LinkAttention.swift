@@ -36,7 +36,8 @@ final class LinkAttention {
             return ledger.turnEnded(
                 AttnTurn(
                     chatId: chat.id.uuidString, provider: chat.provider.id, window: chat.folder.lastPathComponent, chatTitle: chat.title,
-                    turnId: turn ?? UUID().uuidString, outcome: ended, at: (Date().timeIntervalSince1970 * 1000).rounded()))
+                    turnId: turn ?? UUID().uuidString, outcome: ended, at: (Date().timeIntervalSince1970 * 1000).rounded(),
+                    via: chat.boxVia))
         default:
             return nil
         }
@@ -48,7 +49,8 @@ final class LinkAttention {
         return ledger.turnEnded(
             AttnTurn(
                 chatId: chat.id.uuidString, provider: chat.provider.id, window: chat.folder.lastPathComponent, chatTitle: chat.title,
-                turnId: turn.turnId, outcome: outcome, at: (Date().timeIntervalSince1970 * 1000).rounded()))
+                turnId: turn.turnId, outcome: outcome, at: (Date().timeIntervalSince1970 * 1000).rounded(),
+                via: chat.boxVia))
     }
 
     /// Opens and clears since the last look, for the chats that changed (all with `everything`).
@@ -69,12 +71,14 @@ final class LinkAttention {
         return out
     }
 
-    /// A chat's cards; a box chat this Mac doesn't follow, the box's (F30).
+    /// A chat's cards; a box chat this Mac doesn't follow, the box's (F30). A box chat's carry
+    /// `via`, the box and its chat there.
     static func items(_ chat: Chat) -> [AttnItem] {
-        LinkSnapshot.cards(chat).map { card in
+        let via = chat.boxVia
+        return LinkSnapshot.cards(chat).map { card in
             AttnItem(
                 chatId: chat.id.uuidString, provider: chat.provider.id, window: chat.folder.lastPathComponent, chatTitle: chat.title,
-                kind: AttnItem.kind(card.kind), cardId: card.id)
+                kind: AttnItem.kind(card.kind), cardId: card.id, via: via)
         } + chat.boxCards
     }
 }

@@ -16,9 +16,18 @@ extension Chat {
     package var boxCards: [AttnItem] {
         guard let (connection, id) = unfollowedBox else { return [] }
         let mine = self.id.uuidString
+        let via = boxVia
         return connection.attention.items(id).map {
-            AttnItem(chatId: mine, provider: $0.provider, window: $0.window, chatTitle: $0.chatTitle, kind: $0.kind, cardId: $0.cardId)
+            AttnItem(chatId: mine, provider: $0.provider, window: $0.window, chatTitle: $0.chatTitle, kind: $0.kind, cardId: $0.cardId, via: via)
         }
+    }
+
+    /// A box chat (followed here or not): the box's device id and its chat there, carried on what
+    /// this Mac passes to its phones, so a phone linked to that box too alerts once.
+    package var boxVia: AttnVia? {
+        guard let box = services as? BoxChatServices, !box.mirror, let id = box.chatId,
+              let device = box.connection.boxDevice else { return nil }
+        return AttnVia(node: device.uuidString.lowercased(), chatId: id)
     }
 
     private var unfollowedBox: (HostConnection, String)? {

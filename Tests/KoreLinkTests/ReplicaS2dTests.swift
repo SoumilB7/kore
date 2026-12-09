@@ -45,12 +45,31 @@ struct ReplicaS2dTests {
         let second = try #require(host.newChat(folder: app.path, provider: "claude", modelId: nil, title: "Second"))
 
         let alias = "attn-\(UUID().uuidString.prefix(6))"
+        // The box's KoreNet device, as a phone linked to it too knows it.
+        let suite = "s2d-attn-\(UUID().uuidString.prefix(6))"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let directory = NodeDirectory(defaults: defaults)
+        let saved = NodeDirectory.shared
+        NodeDirectory.shared = directory
+        defer { NodeDirectory.shared = saved }
+        let device = UUID()
+        directory.upsert(NodeDirectory.Entry(device: device, name: "mybox", ssh: alias, nodeKey: nil, identityKey: Data([1])))
         let socket = paths.socket.path
         let connection = HostConnection(alias: alias, cache: HostCache(alias: alias, root: root.appendingPathComponent("cache"))) {
             MoveDaemonTransport(path: socket, grant: grant)
         }
         HostConnection.adopt(connection)
         let box = BoxBinding(alias: alias, folder: app.path)
+        // The phones this Mac serves: a feed of its own (the shared tap is other suites' too), one
+        // phone on it, fed by the window's own hand-off.
+        let source = CountingSource()
+        let feed = LinkFeed(source: source, taps: false)
+        box.attentionTap = { { chat, ended in feed.boxNoted(chat, ended) } }
+        let phone = KeptClient()
+        let client = phone.make()
+        feed.attach(client)
+        defer { feed.detach(client) }
         let window = Workspace(folder: box.folderURL, restore: false, box: box)
         box.workspace = window
         box.windowOpened()
@@ -62,20 +81,13 @@ struct ReplicaS2dTests {
         // The first link took the box's ledger as it was.
         #expect(await until { connection.attention.heardAt != nil })
 
-        // What the connection tells (the window passes it to the phones' feed). The feed's tap is
-        // shared with other suites running alongside, so it's heard here instead.
+        // What the connection tells (the window passes it to the phones' feed).
         var heard: [(id: String, ended: AttnTurn?)] = []
         connection.onAttention("s2d-test") { id, ended in heard.append((id, ended)) }
         defer { connection.onAttention("s2d-test", nil) }
-        // The phones this Mac serves: a feed of its own, one phone on it.
-        let source = CountingSource()
         source.all = [chat.id.uuidString: chat, other.id.uuidString: other]
-        let feed = LinkFeed(source: source, taps: false)
-        let phone = KeptClient()
-        let client = phone.make()
-        feed.attach(client)
-        defer { feed.detach(client) }
         feed.tick()
+        let via = AttnVia(node: device.uuidString.lowercased(), chatId: second.id)
         func tell(_ message: LinkMessage) { for client in host.connections where client.proven { client.send(message) } }
         let hc = try #require(host.chat(second.id))
 
@@ -85,6 +97,8 @@ struct ReplicaS2dTests {
         tell(.attnEvent(aid: 900, op: .open, item: card, key: nil, turn: nil))
         #expect(await until { chat.boxAttention == .waiting })
         #expect(LinkAttention.items(chat).map { "\($0.chatId) \($0.cardId)" } == ["\(chat.id.uuidString) c1"])
+        // Naming the box and its chat there: a phone linked to the box too alerts once.
+        #expect(LinkAttention.items(chat).map { $0.via } == [via])
         #expect(heard.count == 1 && heard.first?.id == second.id && heard.first?.ended == nil)
         // Answered anywhere: gone here too.
         tell(.attnEvent(aid: 901, op: .clear, item: nil, key: card.key, turn: nil))
@@ -96,17 +110,28 @@ struct ReplicaS2dTests {
         #expect(await until { chat.boxAttention == .finished })
         let ended = try #require(heard.last?.ended)
         #expect(ended.turnId == "t1" && heard.last?.id == second.id)
-        feed.boxNoted(chat, ended)
-        let relayed = phone.messages.compactMap { message -> AttnTurn? in
-            if case .attnEvent(_, .turn, _, _, let turn?) = message { return turn }
-            return nil
+        func relayed() -> [AttnTurn] {
+            phone.messages.compactMap { message -> AttnTurn? in
+                if case .attnEvent(_, .turn, _, _, let turn?) = message { return turn }
+                return nil
+            }
         }
-        #expect(relayed.map { "\($0.chatId) \($0.turnId) \($0.outcome)" } == ["\(chat.id.uuidString) t1 finished"])
+        // The window handed it to the phones' feed: this Mac's chat, naming the box's.
+        #expect(await until { !relayed().isEmpty })
+        #expect(relayed().map { "\($0.chatId) \($0.turnId) \($0.outcome)" } == ["\(chat.id.uuidString) t1 finished"])
+        #expect(relayed().map { $0.via } == [via])
 
         // Shown here, it follows the box: seen, and its own state shows from then on.
         let follower = LinkChatBackend(connection: connection, provider: .claude, folder: app.path, chatId: second.id)
         connection.follow(follower)
         #expect(chat.boxAttention == nil)
+        // Followed, its own turn end goes to the phones from the chat, still naming the box's.
+        let own = LinkAttention().noted(chat, .turnFinished("t2", .completed, duration: nil))
+        if case .attnEvent(_, .turn, _, _, let turn?) = own {
+            #expect(turn.via == via && turn.turnId == "t2")
+        } else {
+            Issue.record("no turn end for a followed box chat")
+        }
         let before = heard.count
         tell(try #require(host.attention.turnEnded(hc, turn: "t2", outcome: .failed("boom"))))
         // Another chat's, after it: by then the followed one's was heard, and wasn't news.
@@ -115,6 +140,9 @@ struct ReplicaS2dTests {
         #expect(await until { other.boxAttention == .failed })
         #expect(chat.boxAttention == nil)
         #expect(heard.dropFirst(before).map { $0.ended?.turnId } == [nil, "t3"])
+        // Only what the window hands on reaches the phones: t1, then the other chat's t3.
+        #expect(await until { relayed().count == 2 })
+        #expect(relayed().map { $0.turnId } == ["t1", "t3"])
         // Its tab closed again: what it saw while shown stays seen.
         connection.unfollow(follower)
         #expect(chat.boxAttention == nil)

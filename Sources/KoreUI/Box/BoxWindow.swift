@@ -33,6 +33,8 @@ final class BoxBinding {
     let connection: HostConnection
     /// When the window's link-down card shows (`BoxOfflineDialog`).
     let linkCard: LinkDownCard
+    /// Where what the box says needs the user goes: the phones' feed (`LinkTaps`); a test's own.
+    var attentionTap: () -> ((Chat, AttnTurn?) -> Void)? = { LinkTaps.boxAttention }
 
     init(alias: String, folder: String) {
         self.alias = alias
@@ -147,7 +149,7 @@ final class BoxBinding {
         // F30: what the box says needs the user in a chat this Mac doesn't follow, for the phones
         // this Mac serves (its tab's mark reads the connection itself).
         connection.onAttention(key) { [weak self] chatId, ended in
-            guard let tap = LinkTaps.boxAttention, let chat = self?.shownChat(chatId) else { return }
+            guard let self, let tap = self.attentionTap(), let chat = self.shownChat(chatId) else { return }
             tap(chat, ended)
         }
         // 1.10: where each chat lives (a replica's dimmed tab and pill).

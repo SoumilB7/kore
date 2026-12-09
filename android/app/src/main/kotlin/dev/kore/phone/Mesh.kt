@@ -112,6 +112,8 @@ class Mesh(private val app: KoreApp) {
     /** One client per known device, Macs first. */
     val nodes: StateFlow<List<NodeClient>> = nodesFlow.asStateFlow()
     private val notifiers = HashMap<UUID, Pair<Notifier, Job>>()
+    /** One alert per box card or turn end, whether the box or a Mac tells it. */
+    private val attnOnce = dev.kore.phone.background.AttnOnce()
 
     /** Joined: a Mac allowed this phone and is pinned (not while leaving). */
     val joined: Boolean get() = leaving?.isActive != true && inBook
@@ -268,7 +270,7 @@ class Mesh(private val app: KoreApp) {
                     }
                 }
                 if (keeper.running) client.start()
-                val notifier = Notifier(app, d.id.toString()) { if (many) client.name else null }
+                val notifier = Notifier(app, d.id.toString(), attnOnce) { if (many) client.name else null }
                 notifiers[d.id] = notifier to app.scope.launch {
                     launch { client.attention.collect { notifier.handle(it, client.chatOnScreen) } }
                     // A service asking here: its card when Kore is in front, else a notification.

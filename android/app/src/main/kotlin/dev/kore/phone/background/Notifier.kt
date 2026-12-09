@@ -25,12 +25,19 @@ internal val ACCENT = dev.kore.phone.ui.Tone.accent
  * answered anywhere. The lock screen only says that a chat needs you; the text says which, and
  * names the device ([nodeName], null with one). A tap opens the chat on its device.
  */
-class Notifier(private val context: Context, private val node: String = "", private val nodeName: () -> String? = { null }) {
+class Notifier(
+    private val context: Context,
+    private val node: String = "",
+    /** Shared by every device's notifier: a box's card or turn end a Mac passes on alerts once. */
+    private val once: AttnOnce = AttnOnce(),
+    private val nodeName: () -> String? = { null },
+) {
     private val manager = context.getSystemService(NotificationManager::class.java)
     /** Open cards, by key ("chatId/cardId"), and what each belongs to. */
     private val open = mutableMapOf<String, Item>()
 
-    private data class Item(val chatId: String, val window: String, val title: String, val kind: String)
+    /** [once]: its key in [AttnOnce]; [raised]: false when another device already alerted it. */
+    private data class Item(val chatId: String, val window: String, val title: String, val kind: String, val once: String?, val raised: Boolean)
 
     init {
         manager.createNotificationChannels(
@@ -63,8 +70,10 @@ class Notifier(private val context: Context, private val node: String = "", priv
         val key = item.str("key") ?: return
         val chatId = item.str("chatId") ?: return
         if (key in open) return
-        open[key] = Item(chatId, item.str("window") ?: "", item.str("chatTitle") ?: "A chat", item.str("kind") ?: "")
-        if (chatId == onScreen) return
+        val lives = once.card(node, item)
+        val raised = lives == null || once.claim(lives, node)
+        open[key] = Item(chatId, item.str("window") ?: "", item.str("chatTitle") ?: "A chat", item.str("kind") ?: "", lives, raised)
+        if (chatId == onScreen || !raised) return
         // Spec §6: "Kore · {device} · now", "{chat} needs you", then what it asks.
         post(NEEDS, chatId, "${item.str("chatTitle") ?: "A chat"} needs you", ask(item.str("kind")))
         summarize()
@@ -72,7 +81,8 @@ class Notifier(private val context: Context, private val node: String = "", priv
 
     private fun clear(key: String) {
         val item = open.remove(key) ?: return
-        if (open.values.none { it.chatId == item.chatId }) manager.cancel(id(item.chatId))
+        item.once?.let { once.release(it, node) }
+        if (open.values.none { it.chatId == item.chatId && it.raised }) manager.cancel(id(item.chatId))
         summarize()
     }
 
@@ -81,7 +91,7 @@ class Notifier(private val context: Context, private val node: String = "", priv
      * one or none, the fold goes.
      */
     private fun summarize() {
-        val chats = open.values.distinctBy { it.chatId }
+        val chats = open.values.filter { it.raised }.distinctBy { it.chatId }
         if (chats.size < 2) return manager.cancel(summaryId())
         val style = Notification.InboxStyle().setBigContentTitle(folded(chats.size))
         chats.take(6).forEach { style.addLine("${it.title} · ${ask(it.kind)}") }
@@ -104,6 +114,8 @@ class Notifier(private val context: Context, private val node: String = "", priv
 
     private fun turn(turn: JsonObject, onScreen: String?) {
         val chatId = turn.str("chatId") ?: return
+        // Heard first, then shown or not: one on screen here is heard all the same.
+        if (!once.turn(node, turn)) return
         if (chatId == onScreen || open.values.any { it.chatId == chatId }) return
         val failed = turn.str("outcome") == "failed"
         post(if (failed) FAILED else FINISHED, chatId, turn.str("chatTitle") ?: "A chat", if (failed) "Failed" else "Finished")
@@ -173,6 +185,7 @@ class Notifier(private val context: Context, private val node: String = "", priv
     @Synchronized fun clearAll() {
         open.values.map { it.chatId }.toSet().forEach { manager.cancel(id(it)) }
         open.clear()
+        once.releaseAll(node)
         services.forEach { manager.cancel(serviceId(it)) }
         services.clear()
     }

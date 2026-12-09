@@ -939,6 +939,10 @@ the recent turn ends), then `attn.event`s as they happen. Claude and Codex chats
 is looked at only when a chat changes (an event, a command on it, it closing or its CLI sleeping):
 no timer.
 
+A Mac passes a box chat's cards and turn ends to its own phones as its chat's, with `via {node,
+chatId}`: the box's device id (lowercased) and the chat's id there. A phone linked to that box too
+raises each once, whichever device tells it first (0.3.14).
+
 ### Presence
 
 | `type` | fields | |
