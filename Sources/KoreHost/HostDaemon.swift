@@ -684,11 +684,15 @@ package final class HostDaemon {
     /// Its agent takes it now (open, its Arsenal on), else it waits in its record for up to a day:
     /// its Arsenal on again (`tierChanged`) or the chat opened again (its history read) sends it.
     private func hold(_ hc: HostChat, _ report: MessageSender) {
-        if chat(hc.id) != nil, tier(hc) != .off, let sender = live(hc) { return sender.arsenalQueueReport(report) }
+        let open = chat(hc.id) != nil
+        if open, tier(hc) != .off, let sender = live(hc) { return sender.arsenalQueueReport(report) }
+        // Open: kept on its live chat, so its clients' tabs show the dot (`ChatMeta.reportsHeld`).
+        if open, let sender = hc.chat ?? live(hc) {
+            sender.arsenalHoldReport(report)
+            return broadcast(chats: [hc])
+        }
         if let live = hc.chat { return live.arsenalHoldReport(report) }
-        if let key = hc.record.session { return Chat.arsenalHoldReport(report, recordKey: key) }
-        // No session to keep it under yet: open, its CLI started to keep it; closed, nowhere.
-        if chat(hc.id) != nil { live(hc)?.arsenalHoldReport(report) }
+        if let key = hc.record.session { Chat.arsenalHoldReport(report, recordKey: key) }
     }
 
     /// Reports kept for a chat whose Arsenal is on again: its CLI started for them if it rests.

@@ -1657,7 +1657,7 @@ private struct TabMark: View {
                             Circle().fill(mark == .failed ? Theme.danger : Theme.accent).frame(width: Size.dot, height: Size.dot)
                                 .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
                                 .storyMark(story.part(mark == .waiting ? .needsYou : .done))
-                        } else if chat.arsenalReportsHeld {
+                        } else if chat.arsenalReportsHeld || chat.boxReportsHeld {
                             // A chat's report waits for it: its agent takes it once its Arsenal is on.
                             Circle().fill(Theme.accent).frame(width: Size.dot, height: Size.dot)
                                 .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)

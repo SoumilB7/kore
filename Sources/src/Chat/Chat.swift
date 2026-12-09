@@ -213,6 +213,8 @@ package final class Chat: Identifiable {
     @ObservationIgnored var arsenalWakeDue = false
     /// Reports wait that its agent can't take yet (`arsenalReportsHeld`): its tab's dot.
     var reportsHeld = false
+    /// A box chat's reports waiting on its box while its Arsenal is off (`ChatMeta.reportsHeld`).
+    package var boxReportsHeld = false
     /// The chat whose agent opened this tab, and in which of its turns: its helper record
     /// (`ArsenalHelpers`), nil once the user takes it over. Its window keeps it with the tab
     /// (`onOpenerChanged`).

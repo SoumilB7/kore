@@ -241,9 +241,14 @@ struct HostArsenalTests {
         working.finish("one")
         try await wait("held") { hc.chat?.arsenalReportsHeld == true }
         #expect(hc.chat?.pendingReports.count == 1)
+        // Said to its clients (their tabs' dot), and read back as it was said.
+        let said = HostMeta.meta(hc)
+        #expect(said.reportsHeld == 1)
+        #expect(try JSONDecoder().decode(ChatMeta.self, from: JSONEncoder().encode(said)).reportsHeld == 1)
         // On again: it goes (its wake starts its CLI).
         rig.host.arsenalSaid("drive", hc)
         try await wait("released") { hc.chat?.pendingReports.isEmpty == true && hc.chat?.arsenalReportsHeld == false }
+        #expect(HostMeta.meta(hc).reportsHeld == nil)
 
         // Closed since it sent: kept under its session for when it opens again.
         try await wait("caller CLI") { made.all.count >= 2 }

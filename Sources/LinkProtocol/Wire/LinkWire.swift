@@ -594,6 +594,9 @@ package struct ChatMeta: Codable, Sendable, Equatable {
     /// The box the chat runs on (its alias); omitted for a chat on the Mac. A message's sender on
     /// another device shows that device after its name (`LinkSender.device`).
     package var device: String?
+    /// 0.3.14: reports waiting for the chat while its Arsenal is off (its tab's dot); omitted
+    /// when none, and by a box from before.
+    package var reportsHeld: Int?
 
     /// `last`'s longest, in characters.
     package static let lastCap = 120
