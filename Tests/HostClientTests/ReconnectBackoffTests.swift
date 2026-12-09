@@ -211,4 +211,60 @@ struct ReconnectBackoffTests {
         #expect(dials.hosts.count <= 45, "\(dials.hosts.count) dials in 10 min of flapping")
         connection.release(.window)
     }
+
+    /// Arsenal 0.3.13 (c11, 5 times): the box's node came online, its first dial was refused (its
+    /// listener not up yet), and with the fresh start spent minutes before (a status read woke the
+    /// parked link) the link parked 120 s on "Can't reach". A box online always gets a few short
+    /// tries (2, 5, 10 s), counted in the quick dials' cap: the listener up 3 s later is reached.
+    @Test func aBoxOnlineWhoseFirstDialIsRefusedIsTriedAgainWithinSeconds() async throws {
+        final class Box { var listening = false }
+        let dials = Dials()
+        let box = Box()
+        let clock = VirtualClock()
+        let connection = HostConnection(alias: "onlinebox", cache: HostCache(alias: "onlinebox", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            if !box.listening { host.close() }
+            return client
+        }
+        connection.backoff = [.seconds(1), .seconds(2)]
+        connection.parkedRetry = .seconds(120)
+        connection.sleep = clock.sleep
+        connection.retain(.window)
+        // Down a while: tried through the backoff (and any short tries), then parked.
+        func parkedAfterFailures() async -> Bool {
+            for _ in 0..<30 {
+                if connection.parked { return true }
+                _ = await until(2) { clock.waiting > 0 && !connection.dialing }
+                if connection.parked { return true }
+                clock.advance(.seconds(2))
+            }
+            return connection.parked
+        }
+        #expect(await parkedAfterFailures())
+        // A status read wakes it (the box listed online, its kore-host not listening): the fresh
+        // start is spent, and it parks again.
+        connection.peerOnline()
+        #expect(await parkedAfterFailures())
+        // The box's node comes online for real: its first dial is refused, its listener is up 3 s on.
+        let before = dials.hosts.count
+        connection.peerOnline()
+        #expect(await until(5) { dials.hosts.count == before + 1 && clock.waiting > 0 && !connection.dialing })
+        #expect(!connection.parked, "parked 120 s after a box-online dial was refused")
+        var waited = Duration.zero
+        var linked = false
+        while waited < .seconds(12), !linked {
+            clock.advance(.seconds(1))
+            waited += .seconds(1)
+            if waited == .seconds(3) { box.listening = true }
+            if dials.hosts.count > before + 1, let host = dials.hosts.last, !host.closed {
+                _ = await host.handshake(windows: [], chats: [])
+                linked = await until(5) { connection.isOnline }
+            }
+            _ = await until(1) { clock.waiting > 0 && !connection.dialing }
+        }
+        #expect(linked, "not linked \(waited) after the box came online")
+        connection.release(.window)
+    }
 }
+
