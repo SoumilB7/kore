@@ -1572,6 +1572,8 @@ package final class KoreNetSwitch: NetRouter {
                 setup.ownUser = me.owner
                 setup.clisHash = clisHash
                 setup.commandLists = commandLists
+                // 0.3.14: this Mac reads deflated frames, the box's welcome and snapshot too.
+                setup.linkCaps = [LinkZip.cap]
                 return NetTransport.Opened(fd: fd, setup: setup)
             },
             established: { [weak self, weak connection] _, append in
@@ -1666,6 +1668,8 @@ package final class KoreNetSwitch: NetRouter {
             // Its key, said every time over SSH: a box that holds an older one for this Mac (kept
             // in the Keychain before 0.3.7) takes this one on the grant `attach` fills in (`rekey`).
             setup.enroll = NetControl.Enroll(name: env.macName(), kind: .mac, identityKey: identity.signer.publicKey, enclaveKey: MacIdentity.isEnclave(identity.signer))
+            // 0.3.14: this Mac reads deflated frames, the box's welcome and snapshot too.
+            setup.linkCaps = [LinkZip.cap]
             return NetTransport.Opened(fd: fd, setup: setup, onClose: onClose)
         }
     }

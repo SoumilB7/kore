@@ -188,6 +188,25 @@ class NodeClientTest {
         assertEquals(1, rig.dials.size)
     }
 
+    /** 0.3.14: a node whose welcome lists `deflate` is told the phone reads deflated bodies, once, and gets them; one from before isn't. */
+    @Test fun aWelcomeWithDeflateIsAnsweredAndTurnsItOn() = runTest {
+        for (caps in listOf(listOf("tx", "deflate"), listOf("tx"))) {
+            val link = link()
+            val rig = Rig(this, listOf({ link }))
+            rig.client.start()
+            runCurrent()
+            link.push(buildJsonObject {
+                put("t", "welcome"); put("caps", kotlinx.serialization.json.JsonArray(caps.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            })
+            runCurrent()
+            val said = link.sent.filter { it.s("t") == dev.kore.link.net.LinkZip.CAPS_TYPE }
+            assertEquals("$caps", if ("deflate" in caps) 1 else 0, said.size)
+            assertEquals("$caps", "deflate" in caps, link.deflated)
+            rig.client.stop()
+            runCurrent()
+        }
+    }
+
     @Test fun startDialsAndRoutesTheSnapshotAndDeltas() = runTest {
         val link = link()
         val rig = Rig(this, listOf({ link }))

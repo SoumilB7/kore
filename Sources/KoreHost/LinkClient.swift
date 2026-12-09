@@ -156,6 +156,9 @@ final class LinkClient {
             proven = true
             clisHeld = (socket as? NetLinkWire)?.clisHash
             listsHeld = (socket as? NetLinkWire)?.commandLists.map(Set.init)
+            // 0.3.14: a client whose KoreNet hello says it reads deflated frames gets them from
+            // the welcome on (no link message can come before it).
+            if host.offersDeflate, (socket as? NetLinkWire)?.linkCaps.contains(LinkZip.cap) == true { zipOut = true }
             host.replace(self)
             HostJournal.audit("connect", ["device": device.id.uuidString.lowercased(), "name": device.name, "route": route.rawValue, "control": control?.rawValue])
             if let wire = socket as? NetLinkWire, wire.resumed, wire.awaitingCursors {
@@ -190,9 +193,27 @@ final class LinkClient {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: wait)
     }
 
+    /// Bytes on this link by frame type, each way, as sent and as they went (`LinkZip`).
+    let linkBytes = LinkBytes()
+    /// The client said it reads deflated frames (`LinkZip.capsType`): this one's large ones go so.
+    private(set) var zipOut = false
+
+    /// Every frame to this client, deflated when it's large and the client reads them.
+    @discardableResult
+    private func put(_ payload: Data) -> Bool {
+        let out = zipOut ? LinkZip.pack(payload) : payload
+        linkBytes.sent(payload, wire: out.count)
+        return socket.send(out)
+    }
+
+    private func put(_ message: LinkMessage) {
+        guard let data = try? message.encoded() else { return }
+        put(data)
+    }
+
     func send(_ message: LinkMessage) {
         guard held == nil else { return hold(.message(message)) }
-        socket.send(message)
+        put(message)
     }
 
     /// What's sent to a resume before its welcome: it can't place anything ahead of it, so it
@@ -207,7 +228,7 @@ final class LinkClient {
     private func hold(_ item: Held) {
         switch item {
         case .message(.bye):
-            if case .message(let message) = item { socket.send(message) }
+            if case .message(let message) = item { put(message) }
         case .message(.delta):
             break
         default:
@@ -276,7 +297,7 @@ final class LinkClient {
 
     func sendRaw(_ data: Data) {
         guard held == nil else { return hold(.raw(data)) }
-        socket.send(data)
+        put(data)
     }
 
     /// Bytes waiting for this client: a terminal reads on only below `HostSocket.lowWater`.
@@ -330,7 +351,7 @@ final class LinkClient {
                 size += data.count + 1
                 next.items = next.items.dropFirst()
             }
-            socket.send(StreamWire.frame(chatId: next.chatId, log: next.log, reset: next.reset, live: next.follow && next.items.isEmpty, encoded: part))
+            put(StreamWire.frame(chatId: next.chatId, log: next.log, reset: next.reset, live: next.follow && next.items.isEmpty, encoded: part))
             if !next.items.isEmpty {
                 next.reset = false
                 catchUps.insert(next, at: at)
@@ -453,7 +474,15 @@ final class LinkClient {
 
     // MARK: In
 
-    private func received(_ data: Data) {
+    private func received(_ frame: Data) {
+        // 0.3.14: a deflated frame read as it was sent; a broken one, or one past the limit, ends the link.
+        guard let data = try? LinkZip.unpack(frame, max: LinkFrame.inboundMax) else { return end(.invalid) }
+        linkBytes.received(data, wire: frame.count)
+        // The client reads deflated frames too: from now its large ones go so.
+        if proven, LinkBytes.type(data) == LinkZip.capsType {
+            if LinkZip.saysCaps(data), host.offersDeflate { zipOut = true }
+            return
+        }
         guard let message = try? LinkMessage.decode(data) else { return end(.invalid) }
         guard proven else { return hello(message) }
         if let control, control != .full, let holder {
@@ -631,6 +660,8 @@ final class LinkClient {
         clisHeld = client.clisHash
         listsHeld = client.commandLists.map(Set.init)
         caps = Set(client.caps ?? [])
+        // 0.3.14: a client whose hello says it reads deflated frames gets them from the welcome on.
+        if host.offersDeflate, caps.contains(LinkZip.cap) { zipOut = true }
         // An upgraded grant's device must still be allowed.
         guard current() != nil else { return }
         // The newest proven connection of a device (or grant) wins: the older one (a link that
@@ -649,8 +680,8 @@ final class LinkClient {
         defer {
             for item in waited {
                 switch item {
-                case .message(let message): socket.send(message)
-                case .raw(let data): socket.send(data)
+                case .message(let message): put(message)
+                case .raw(let data): put(data)
                 }
             }
         }
@@ -1180,7 +1211,7 @@ final class LinkClient {
     }
 
     private func sendSyncPieces() {
-        while !syncPieces.isEmpty, socket.backlog < HostSocket.lowWater { socket.send(syncPieces.removeFirst()) }
+        while !syncPieces.isEmpty, socket.backlog < HostSocket.lowWater { put(syncPieces.removeFirst()) }
     }
 
     // MARK: Out

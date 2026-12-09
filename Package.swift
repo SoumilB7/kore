@@ -46,9 +46,12 @@ let package = Package(
         // socket, timer or observer) until then.
         // The link's protocol: wire types, framing, the HMAC handshake, policy and the projector,
         // over `src`. No UI and no Mac-only parts, so a host without the app can serve it.
+        // zlib, for the link's frame compression (`LinkZip`): the system's on macOS, the static
+        // Linux SDK's `libz.a` for kore-host.
+        .systemLibrary(name: "CZlib", path: "Sources/CZlib"),
         .target(
             name: "LinkProtocol",
-            dependencies: ["src", "KoreCore", "KoreTrust", "AgentTools", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))],
+            dependencies: ["src", "KoreCore", "KoreTrust", "AgentTools", "CZlib", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux]))],
             swiftSettings: releaseForSize),
         // A Mac window's chats on a box (`kore-host` over SSH): the transport, the link client, the
         // local copy per chat, and the chat backend that runs a `Chat` through the link. No UI;

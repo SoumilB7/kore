@@ -36,6 +36,8 @@ interface LinkSession {
     /** Wall-clock ms of the last bytes from the server: a quiet link gets a probe. */
     val lastInbound: Long
     fun send(payload: ByteArray): Boolean
+    /** The node reads deflated bodies ([LinkZip]): this side's large ones go so from now. */
+    fun deflateOut() {}
     /**
      * A KoreNet ping on stream 0 (the Mac and kore-host both answer it): completes when its pong
      * comes back; null when the link isn't up.
@@ -94,11 +96,17 @@ class NetConnection(
         return this
     }
 
+    /** Set once the node's welcome listed [LinkZip.CAP] and the phone said it reads them too. */
+    @Volatile private var deflating = false
+
+    override fun deflateOut() { deflating = true }
+
     override fun send(payload: ByteArray): Boolean {
+        val out = if (deflating) LinkZip.pack(payload) else payload
         synchronized(lock) {
             if (session.established == null) return false
             if (session.backlog > OUTBOUND_CAP) return false
-            session.send(payload, NetFrame.Queue.INTERACTIVE, LINK_STREAM)
+            session.send(out, NetFrame.Queue.INTERACTIVE, LINK_STREAM)
         }
         wake.trySend(Unit)
         return true
@@ -144,7 +152,8 @@ class NetConnection(
                     helloSent()
                 }
                 if (state is NetClientSession.State.Established) established.complete(state.peer)
-                inbox.forEach { messages.trySend(it.payload) }
+                // 0.3.14: a deflated body read as it was sent; a broken one ends the link.
+                inbox.forEach { messages.trySend(LinkZip.unpack(it.payload)) }
                 wake.trySend(Unit)
                 if (state is NetClientSession.State.Closed) {
                     // Whatever it queued (its bye) goes before the socket closes.

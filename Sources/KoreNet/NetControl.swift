@@ -62,10 +62,15 @@ package enum NetControl: Equatable, Sendable {
         package var clisHash: String?
         /// 0.3.13: the "/" lists it holds by hash (`Client.commandLists`); absent from an older one.
         package var commandLists: [String]?
+        /// 0.3.14, a link client: what it reads that a link 1.x hello would say (`deflate`: deflated
+        /// frames), said here because a server's welcome and snapshot go as soon as the session is up,
+        /// before any link message. Not signed: it only asks for a form of what's sent. An older
+        /// server ignores it.
+        package var linkCaps: [String]?
 
         package init(
             service: String, device: UUID, nonce: Data, sig: Data, credit: Int, ticket: Data? = nil, enroll: Enroll? = nil,
-            legacyGrant: LegacyGrant? = nil, clisHash: String? = nil, commandLists: [String]? = nil
+            legacyGrant: LegacyGrant? = nil, clisHash: String? = nil, commandLists: [String]? = nil, linkCaps: [String]? = nil
         ) {
             v = NetControl.version
             self.service = service
@@ -78,6 +83,7 @@ package enum NetControl: Equatable, Sendable {
             self.legacyGrant = legacyGrant
             self.clisHash = clisHash
             self.commandLists = commandLists
+            self.linkCaps = linkCaps
         }
     }
 

@@ -14,6 +14,9 @@ import src
 package final class HostDaemon {
     package let paths: HostPaths
     package let services = HostServices()
+    /// Reads deflated frames and sends them to a client that says it does (`LinkZip`); a test
+    /// makes this box one from before.
+    package var offersDeflate = true
     package private(set) var config: HostConfig
     /// The name this box says on KoreNet (`net.node`): its host name's first label. Tests that run
     /// several boxes in one process name each.
@@ -1034,7 +1037,7 @@ package final class HostDaemon {
                 name: ownerName ?? ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 

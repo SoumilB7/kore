@@ -145,6 +145,9 @@ package final class NetSession {
         package var pinFirst = false
         /// How long the handshake may take (a first contact waits for the other's Allow card).
         package var window = NetSession.clientWindow
+        /// 0.3.14, a link client: said in the hello (`NetControl.Hello.linkCaps`). Set only by a
+        /// client that reads what it asks for (deflated frames: `LinkZip`).
+        package var linkCaps: [String]?
 
         package init(local: NetLocal, route: Binding.Route, peer: NetPeerFacts, book: DeviceBook, server: UUID, service: String, resume: NetControl.Resume? = nil) {
             self.local = local
@@ -650,7 +653,7 @@ package final class NetSession {
         serverRecord = record
         control(.hello(.init(
             service: client.service, device: client.local.device, nonce: nonceC, sig: sig, credit: client.credit, ticket: client.resume?.ticket,
-            enroll: client.enroll, clisHash: client.clisHash, commandLists: client.commandLists)))
+            enroll: client.enroll, clisHash: client.clisHash, commandLists: client.commandLists, linkCaps: client.linkCaps)))
         // The welcome and the service's first messages may come in one read: past the challenge
         // the client reads whole frames (the server it dialled is the one its book pins, and the
         // welcome's proof decides within `clientWindow`). A learning client trusts nothing: it

@@ -9,7 +9,8 @@
     "frames": "frames.json",
     "raise": "raise.json",
     "rekey": "rekey.json",
-    "service": "service.json"
+    "service": "service.json",
+    "zip": "zip.json"
   },
   "port": 47470,
   "proto": {

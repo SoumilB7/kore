@@ -14,6 +14,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 ### Changed
 - Your phone uses less data coming back to Kore: it takes the chat you're looking at, and each
   other open chat only when you look at it, with just what changed meanwhile.
+- The link to a box and to the phone sends large frames deflated (raw DEFLATE over 2 KB, only
+  when smaller): a reconnect's welcome and snapshot and a streaming chat's events cost a fraction
+  of the bytes on a slow or flaky network. Both ends say they read it first; a box, Mac or phone
+  from before gets plain frames as ever.
 - A box keeps its own list of devices. A phone you allowed keeps working there however long your
   Mac is away; it no longer drops to read-only after three days without the Mac. A device
   removed on the box stays out until you allow it again: Devices on the Mac says "removed on

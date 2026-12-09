@@ -69,13 +69,15 @@ package enum HostWire {
 
     /// `clisHash`, `commandLists`: the box's CLIs and "/" lists this Mac holds (0.3.13), so what
     /// didn't change isn't sent again. `commandLists` nil says nothing (every list comes).
-    package static func hello(build: String, clisHash: String? = nil, commandLists: [String]? = nil) -> Data {
+    /// `deflate`: this Mac reads deflated frames (`LinkZip`, 0.3.14), so the box's welcome and
+    /// snapshot may come so.
+    package static func hello(build: String, clisHash: String? = nil, commandLists: [String]? = nil, deflate: Bool = true) -> Data {
         encode(
             .hello(
                 proto: proto,
                 client: .init(
                     name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists,
-                    caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.boxRuns, LinkMessage.Client.deviceIds]),
+                    caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.boxRuns, LinkMessage.Client.deviceIds] + (deflate ? [LinkZip.cap] : [])),
                 proof: "", commands: nil))
     }
 

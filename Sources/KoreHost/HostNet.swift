@@ -1099,6 +1099,9 @@ final class NetLinkWire: LinkWire {
     /// Whether the cursors may still come.
     var awaitingCursors: Bool { session.awaitingCursors }
 
+    /// 0.3.14: what the client's KoreNet hello said it reads (`deflate`: `LinkZip`).
+    var linkCaps: [String] { session.hello?.linkCaps ?? [] }
+
     /// Called once, when nothing more is awaited before the client's first answer (its cursors
     /// came, or anything else did).
     var cursorsSettled: (@MainActor () -> Void)?

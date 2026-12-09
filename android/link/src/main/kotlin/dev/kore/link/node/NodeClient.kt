@@ -1,6 +1,7 @@
 package dev.kore.link.node
 
 import dev.kore.link.net.LinkSession
+import dev.kore.link.net.LinkZip
 import dev.kore.link.net.NetFailure
 import dev.kore.link.trust.Device
 import dev.kore.link.trust.Raise
@@ -906,6 +907,12 @@ class NodeClient(
             "welcome" -> {
                 welcomeFlow.value = message
                 ownerNamed((message["host"] as? JsonObject)?.str("named"))
+                // 0.3.14: a node that reads deflated bodies is told the phone does too, then gets them.
+                val caps = (message["caps"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                if (LinkZip.CAP in caps) session?.let { link ->
+                    link.send(LinkZip.capsMessage)
+                    link.deflateOut()
+                }
             }
             // The owner renamed this box on a Mac, which told the box (S5).
             "box.named" -> ownerNamed(message.str("name"))

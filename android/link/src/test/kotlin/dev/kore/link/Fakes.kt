@@ -33,6 +33,10 @@ class FakeLink(
     override val peer get() = if (strict && end.isCompleted) error("not established") else established
     override var lastInbound: Long = clock()
 
+    /** The phone said it reads deflated bodies, so its own large ones go so ([LinkSession.deflateOut]). */
+    var deflated = false
+    override fun deflateOut() { deflated = true }
+
     override fun send(payload: ByteArray): Boolean {
         if (end.isCompleted) return false
         val m = Json.parseToJsonElement(payload.decodeToString()) as JsonObject

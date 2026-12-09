@@ -114,6 +114,8 @@ class NetDialer(
             cursors = resume?.cursors,
             enroll = enroll,
             commandLists = resume?.commandLists,
+            // 0.3.14: the phone reads deflated bodies (NetConnection), the node's welcome and snapshot too.
+            linkCaps = listOf(LinkZip.CAP),
         )
         return NetConnection(conn, session, scope, clock, io).handshake(windowMs) { if (enroll != null) enrolling() }
     }

@@ -116,7 +116,9 @@ final class MacRig {
     let folder: URL
     let tailnet = StubTailnet()
     let host: StubMacHost
-    let feed = LinkFeed(source: CountingSource(), taps: false)
+    /// What the feed reads: chats a test adds.
+    let source: CountingSource
+    let feed: LinkFeed
     let asks = DeviceAsks()
     let net: MacNet
     let clock = TurnedClock()
@@ -133,6 +135,9 @@ final class MacRig {
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("macnet-\(UUID().uuidString)", isDirectory: true)
+        let source = CountingSource()
+        self.source = source
+        feed = LinkFeed(source: source, taps: false)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         host = StubMacHost(folder: folder, tailnet: tailnet)
         asks.schedule = timers.schedule
@@ -193,7 +198,7 @@ final class MacRig {
 
     /// The phone dials: the Mac's half goes to `MacNet.greet` as an accepted connection would;
     /// the phone's half runs on its own queue, fed by its socket.
-    func dial(_ phone: Phone, whois: TailnetWhoIs? = nil, enroll: Bool = false, resume: NetControl.Resume? = nil) throws -> LiveEnd {
+    func dial(_ phone: Phone, whois: TailnetWhoIs? = nil, enroll: Bool = false, resume: NetControl.Resume? = nil, linkCaps: [String]? = nil) throws -> LiveEnd {
         let (a, b) = try Sockets.pair()
         let book = DeviceBook(url: folder.appendingPathComponent("phone-\(phone.id.uuidString)-\(UUID().uuidString)/devices.json"))
         try book.update { $0 = [macRecord] }
@@ -202,6 +207,7 @@ final class MacRig {
             local: local, route: .tailnet, peer: NetPeerFacts(nodeKey: "nodekey:mac", userId: 7), book: book, server: host.device, service: "link",
             resume: resume)
         if enroll { setup.enroll = .init(name: phone.name, model: phone.name, kind: .phone, identityKey: phone.key.publicKey, raiseKey: phone.raise.publicKey) }
+        setup.linkCaps = linkCaps
         let end = LiveEnd(NetSession(fd: a, role: .client(setup), clock: clock.function))
         net.greet(b, remote: phone.address, whois: whois ?? StubTailnet.who(key: phone.nodeKey))
         return end

@@ -971,3 +971,27 @@ the start, once. At most 50 MB a file (past it the tab says so, with Download to
 Downloads by the explorer's copy) and 500 MB in all, the least lately used going first; a box
 window's copies go when it closes. The copy is read again when the box says the file changed, in
 the same place, and the renderer reloads it. A box without `fsBytes` shows the file as before.
+
+## Frame compression (0.3.14)
+
+A frame's payload over 2048 bytes may go deflated: the byte `0x1F` (never JSON's first byte),
+then raw DEFLATE (RFC 1951, no zlib or gzip header). It goes so only when it comes out smaller;
+anything else goes as it is, so a reader takes both kinds. Inflating stops at the reader's frame
+limit (the box and the Mac's phone server: 256 KiB; the Mac from a box: 1 MiB; the phone: 16 MiB):
+past it, or a frame that doesn't inflate, ends the link as an unreadable frame.
+
+It's negotiated: each side deflates only to a peer that said it reads them.
+
+- A host that reads them says `deflate` in its welcome's `caps` (a box, and the Mac to a phone). A
+  client that sees it may deflate its own frames, and sends `{"t":"link.caps","caps":["deflate"]}`.
+- A client says it reads them in its hello's `client.caps` (`deflate`) where there is a hello (the
+  Mac over ssh or the box's socket): the box deflates from the welcome on.
+- Over KoreNet the host's welcome and snapshot go as soon as the session is up, before any link
+  message, so the client says it in the session's hello: `linkCaps: ["deflate"]` (not signed: it
+  only asks for a form of what's sent). The host deflates from the welcome on, on the first link
+  and every redial. A Mac's link to a box and the phone say it; a host from before ignores it.
+- A peer from before never says or sees any of it, and every frame between them goes plain.
+
+The Mac deflates a large frame off its main thread and keeps the order of what it sends; a Stop or
+a lower (the urgent lane) goes at once, never behind one being deflated. The fixture both sides
+read is `Tests/Fixtures/link/v2/zip.json`.

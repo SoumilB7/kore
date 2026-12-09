@@ -201,6 +201,9 @@ final class FakeNetBox: @unchecked Sendable {
         }
     }
 
+    /// What the Mac's KoreNet hello said on session `index`.
+    func hello(_ index: Int) -> NetControl.Hello? { queue.sync { sessions.indices.contains(index) ? sessions[index].session.hello : nil } }
+
     /// A connected socket to a new session on this box over `route`.
     func accept(_ route: Binding.Route) throws -> Int32 {
         let (mac, box) = try Sockets.pair()

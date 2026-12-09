@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import KoreNet
+import LinkProtocol
 import KoreTrust
 import Synchronization
 import Tailnet
@@ -97,6 +98,9 @@ final class LiveEnd: @unchecked Sendable {
 
     /// The types that came, in order.
     var types: [String] { seen.withLock { $0 } }
+    /// The types that came deflated (`LinkZip`), in order.
+    var packedTypes: [String] { packed.withLock { $0 } }
+    private let packed = Mutex<[String]>([])
 
     func send(_ json: String) {
         queue.async { [self] in
@@ -152,9 +156,13 @@ final class LiveEnd: @unchecked Sendable {
             events.send(.up)
         }
         for message in messages {
-            guard let fields = (try? JSONSerialization.jsonObject(with: message.payload)) as? [String: Any] else { continue }
+            // A deflated body read as it was sent, as a phone does.
+            guard let payload = try? LinkZip.unpack(message.payload, max: 16 << 20),
+                let fields = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+            else { continue }
             let object = Object(fields: fields)
             seen.withLock { $0.append(object.type ?? "?") }
+            if LinkZip.isPacked(message.payload) { packed.withLock { $0.append(object.type ?? "?") } }
             events.send(.message(object))
         }
         if let pong = session.lastPong, pong != lastPong {

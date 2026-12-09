@@ -133,12 +133,20 @@ package final class PhoneConnection: @unchecked Sendable {
         }
     }
 
-    /// Sends a link body (on the queue: the sink's writes come here).
+    /// Bytes on this phone's link by frame type, each way, as sent and as they went (`LinkZip`).
+    package let linkBytes = LinkBytes()
+    /// The phone said it reads deflated frames (`LinkZip.capsType`): on the queue only.
+    private var zipOut = false
+
+    /// Sends a link body (on the queue: the sink's writes come here), deflated when it's large and
+    /// the phone reads them.
     package func write(_ data: Data) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !told.closed else { return }
+        let out = zipOut ? LinkZip.pack(data) : data
+        linkBytes.sent(data, wire: out.count)
         do {
-            try session.send(data, queue: .interactive, stream: Self.stream)
+            try session.send(out, queue: .interactive, stream: Self.stream)
         } catch {
             return finish()
         }
@@ -169,21 +177,34 @@ package final class PhoneConnection: @unchecked Sendable {
                 told.established = true
                 device = peer.record.id
                 record = peer.record
+                // 0.3.14: a phone whose KoreNet hello says it reads deflated frames gets them from
+                // the welcome on (no link message can come before it).
+                if session.hello?.linkCaps?.contains(LinkZip.cap) == true { zipOut = true }
                 events(.established(peer, binding: session.bindingDigest ?? Data()))
             }
             var incoming: [Incoming] = []
             for message in messages {
-                if let id = Self.leave(message.payload) {
+                // 0.3.14: a deflated body read as it was sent (`LinkZip`); a broken one is invalid.
+                guard let payload = try? LinkZip.unpack(message.payload, max: LinkFrame.inboundMax) else {
+                    incoming.append(.invalid)
+                    continue
+                }
+                linkBytes.received(payload, wire: message.payload.count)
+                if LinkBytes.type(payload) == LinkZip.capsType {
+                    if LinkZip.saysCaps(payload) { zipOut = true }
+                    continue
+                }
+                if let id = Self.leave(payload) {
                     incoming.append(.leave(id))
-                } else if let raise = LinkRaiseWire.incoming(message.payload) {
+                } else if let raise = LinkRaiseWire.incoming(payload) {
                     incoming.append(.raise(raise))
-                } else if let ask = Self.usageSince(message.payload) {
+                } else if let ask = Self.usageSince(payload) {
                     incoming.append(.usageSince(ask))
-                } else if let result = Self.rekeyResult(message.payload) {
+                } else if let result = Self.rekeyResult(payload) {
                     incoming.append(.rekeyResult(result))
-                } else if let answer = Self.serviceAnswer(message.payload) {
+                } else if let answer = Self.serviceAnswer(payload) {
                     incoming.append(.serviceAnswer(answer))
-                } else if let decoded = try? LinkMessage.decode(message.payload) {
+                } else if let decoded = try? LinkMessage.decode(payload) {
                     incoming.append(.link(decoded))
                 } else {
                     incoming.append(.invalid)

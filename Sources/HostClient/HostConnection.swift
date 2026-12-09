@@ -286,6 +286,21 @@ package final class HostConnection {
     /// The dial under way tries every known node of the box at once (`restartDials`).
     @ObservationIgnored package private(set) var everyNode = false
 
+    /// Bytes on the link by frame type, each way, as sent and as they went (`LinkZip`), over every
+    /// dial of this connection.
+    @ObservationIgnored package let linkBytes = LinkBytes()
+    /// This dial's sending lane: in order, the large frames deflated once the box said it reads
+    /// them; urgent ones (a Stop, a lower) never wait behind it.
+    @ObservationIgnored private var lane = LinkZipLane()
+    /// Says it reads deflated frames to a box that does (a test makes this Mac one from before).
+    @ObservationIgnored package var takesDeflate = true
+
+    /// Every frame this Mac sends, through this dial's lane.
+    private func put(_ payload: Data, urgent: Bool = false) {
+        guard let transport else { return }
+        lane.send(payload, urgent: urgent) { transport.send($0, urgent: urgent) }
+    }
+
     /// A test's transport; nil dials SSH with the grant and command as they are then.
     @ObservationIgnored private let makeTransport: (@MainActor () -> any HostTransport)?
     @ObservationIgnored private var transport: (any HostTransport)?
@@ -453,6 +468,8 @@ package final class HostConnection {
     package static func quitAll() {
         for connection in open.values {
             guard connection.ready, let transport = connection.transport else { continue }
+            // What waits to be deflated goes first.
+            connection.lane.flush()
             transport.send(HostWire.bye())
             transport.drain(timeout: 0.5)
         }
@@ -600,7 +617,7 @@ package final class HostConnection {
     package var boxDevice: UUID? { netPeer?.record.id ?? NodeDirectory.shared.entry(forKey: alias)?.device }
 
     /// The owner's answer to a service's card.
-    package func serviceAnswer(_ answer: ServiceWire.Answer) { transport?.send(BoxTools.encode(answer)) }
+    package func serviceAnswer(_ answer: ServiceWire.Answer) { put(BoxTools.encode(answer)) }
 
     /// Dials again now (a refused link, after the user fixed the grant).
     package func retry() {
@@ -644,7 +661,7 @@ package final class HostConnection {
     package func unfollow(_ follower: any HostFollower) {
         guard let id = follower.chatId, followers[id]?.follower === follower else { return }
         followers[id] = nil
-        if ready, streams { transport?.send(StreamWire.encode(ChatUnfollow(chatId: id))) }
+        if ready, streams { put(StreamWire.encode(ChatUnfollow(chatId: id))) }
     }
 
     /// The box streams chats to this grant (1.5, full control).
@@ -654,8 +671,8 @@ package final class HostConnection {
     /// sent, while not: it isn't kept for later.
     @discardableResult
     package func post(_ payload: Data) -> Bool {
-        guard ready, let transport else { return false }
-        transport.send(payload)
+        guard ready, transport != nil else { return false }
+        put(payload)
         return true
     }
 
@@ -663,7 +680,7 @@ package final class HostConnection {
         guard streams else {
             return follower.refused(control == .full ? "\(NodeNames.name(alias)) needs an update to open its chats" : "\(NodeNames.name(alias)) lets this Mac only watch: set it up again")
         }
-        if let ask = follower.following { transport?.send(StreamWire.encode(ask)) }
+        if let ask = follower.following { put(StreamWire.encode(ask)) }
     }
 
     // MARK: Commands
@@ -694,9 +711,9 @@ package final class HostConnection {
         defer { answered(id) }
         return await withCheckedContinuation { continuation in
             waiting[id] = continuation
-            if ready, let transport {
+            if ready, transport != nil {
                 inFlight.insert(id)
-                transport.send(data, urgent: urgent)
+                put(data, urgent: urgent)
                 armWatchdog()
             } else {
                 outbox.append((id, data))
@@ -736,19 +753,19 @@ package final class HostConnection {
 
     /// Uploads a file to the box (1.1's `blob.put.*`): its blob id, or why not.
     package func upload(_ data: Data, name: String, mime: String) async -> Result<String, HostRefusal> {
-        guard ready, let transport else { return .failure(HostRefusal(message: "\(NodeNames.name(alias)) can't be reached")) }
+        guard ready, transport != nil else { return .failure(HostRefusal(message: "\(NodeNames.name(alias)) can't be reached")) }
         serial += 1
         let uploadId = "u\(serial).\(tag)"
-        transport.send(HostWire.encode(.blobPutBegin(uploadId: uploadId, name: name, mime: mime, size: data.count, sha256: HostWire.sha256(data))))
+        put(HostWire.encode(.blobPutBegin(uploadId: uploadId, name: name, mime: mime, size: data.count, sha256: HostWire.sha256(data))))
         var index = 0
         var offset = 0
         while offset < data.count {
             let piece = data[offset..<min(offset + LinkUploads.chunkMax, data.count)]
-            transport.send(HostWire.encode(.blobPutChunk(uploadId: uploadId, index: index, data: piece.base64EncodedString())))
+            put(HostWire.encode(.blobPutChunk(uploadId: uploadId, index: index, data: piece.base64EncodedString())))
             index += 1
             offset += piece.count
         }
-        transport.send(HostWire.encode(.blobPutEnd(uploadId: uploadId)))
+        put(HostWire.encode(.blobPutEnd(uploadId: uploadId)))
         let result = await withCheckedContinuation { uploadWaits["blob.put:" + uploadId] = $0 }
         guard result.ok, let blob = result.blobId else { return .failure(HostRefusal(result, alias: alias)) }
         return .success(blob)
@@ -798,10 +815,10 @@ package final class HostConnection {
 
     /// The folders the box serves: asked again while linked, else as last known.
     package func listFolders() async -> [BoxFolder] {
-        guard ready, let transport else { return folders }
+        guard ready, transport != nil else { return folders }
         serial += 1
         let id = "f\(serial)"
-        transport.send(HostWire.foldersList(id: id))
+        put(HostWire.foldersList(id: id))
         let timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             self?.answerFolders(id, nil)
@@ -815,10 +832,10 @@ package final class HostConnection {
     /// sessions its CLIs keep for the folder, and with `archived` the archived ones only. Empty
     /// while it can't be reached. (Its first page: 50, which a History popup shows.)
     package func closedChats(windowId: String, archived: Bool = false) async -> [HistorySession] {
-        guard ready, let transport else { return [] }
+        guard ready, transport != nil else { return [] }
         serial += 1
         let id = "h\(serial).\(tag)"
-        transport.send(HostWire.encode(.historyList(id: id, windowId: windowId, query: nil, archived: archived, offset: 0)))
+        put(HostWire.encode(.historyList(id: id, windowId: windowId, query: nil, archived: archived, offset: 0)))
         let timeout = Task { [weak self] in
             // Codex lists its sessions through its app-server on the box: a moment longer.
             try? await Task.sleep(for: .seconds(20))
@@ -895,6 +912,7 @@ package final class HostConnection {
         dials += 1
         transportDial = dials
         self.transport = transport
+        lane = LinkZipLane(bytes: linkBytes)
         ready = false
         do {
             try transport.start()
@@ -935,7 +953,11 @@ package final class HostConnection {
         restartWaits = []
         netDead = false
         let transport = transport
-        if ready { transport?.send(HostWire.bye()) }
+        if ready {
+            // What waits to be deflated goes first, then the last word, before the close.
+            lane.flush()
+            transport?.send(HostWire.bye())
+        }
         if linkUp != nil { endLink("stopped") }
         teardown()
         transport?.close()
@@ -1141,7 +1163,10 @@ package final class HostConnection {
         }
     }
 
-    private func take(_ data: Data) {
+    private func take(_ frame: Data) {
+        // 0.3.14: a deflated frame read as it was sent (`LinkZip`); one past the limit or broken ends the link.
+        guard let data = try? LinkZip.unpack(frame, max: LinkFrame.outboundMax) else { return drop("a frame Kore couldn't read") }
+        linkBytes.received(data, wire: frame.count)
         heard = true
         heardAt = Date()
         heardCount += 1
@@ -1202,7 +1227,7 @@ package final class HostConnection {
     private func handle(_ message: LinkMessage, raw: Data) {
         switch message {
         case .challenge:
-            transport?.send(HostWire.hello(build: HostLog.build, clisHash: clisHash, commandLists: listsForHello()))
+            put(HostWire.hello(build: HostLog.build, clisHash: clisHash, commandLists: listsForHello(), deflate: takesDeflate))
         case .welcome(let welcome):
             hostOlder = HostWire.older(welcome)
             hostVersion = welcome.host.koreVersion
@@ -1211,6 +1236,13 @@ package final class HostConnection {
             providers = welcome.providers
             caps = welcome.caps
             control = welcome.policy.control
+            // 0.3.14: a box that reads deflated frames is told this Mac does too (over KoreNet there
+            // was no hello to say it in, and its next link starts deflated); from here this Mac's
+            // large frames go deflated (`LinkZip`).
+            if takesDeflate, welcome.caps.contains(LinkZip.cap), !lane.on {
+                put(LinkZip.capsMessage)
+                lane.on = true
+            }
         case .bye(let reason):
             switch reason {
             case .auth: refuse(.auth)
@@ -1447,7 +1479,7 @@ package final class HostConnection {
         outbox = []
         for (id, payload) in queued {
             inFlight.insert(id)
-            transport?.send(payload, urgent: urgentIds.contains(id))
+            put(payload, urgent: urgentIds.contains(id))
         }
         armWatchdog()
         look()
@@ -1653,7 +1685,7 @@ package final class HostConnection {
         probes += 1
         let heard = heardCount
         probeAsked = "p\(serial)"
-        transport.send(HostWire.foldersList(id: "p\(serial)"))
+        put(HostWire.foldersList(id: "p\(serial)"))
         let sleep = sleep
         probing = Task { [weak self] in
             await sleep(wait)
@@ -1740,11 +1772,11 @@ package final class HostConnection {
     }
 
     private func sendShown(_ windowId: String, _ chatId: String?) {
-        guard ready, let transport, caps.contains(WindowShown.cap) else { return }
+        guard ready, transport != nil, caps.contains(WindowShown.cap) else { return }
         serial += 1
         var fields: [String: Any] = ["windowId": windowId]
         if let chatId { fields["chatId"] = chatId }
-        transport.send(HostWire.command(id: "shown\(serial).\(tag)", type: ControlKind.windowShown.rawValue, fields))
+        put(HostWire.command(id: "shown\(serial).\(tag)", type: ControlKind.windowShown.rawValue, fields))
     }
 
     /// A box window's `window.select` (D1): the chat whose tab comes forward.
@@ -1863,12 +1895,12 @@ package final class HostConnection {
     /// A setup job on the box over this link (`host.job`): its end, or nil when the link isn't
     /// up, went down meanwhile, or the box never answered within the job's own bound.
     package func job(_ ask: JobWire.Ask) async -> JobWire.Result? {
-        guard ready, let transport, caps.contains(JobWire.cap) else { return nil }
+        guard ready, transport != nil, caps.contains(JobWire.cap) else { return nil }
         serial += 1
         let id = "j\(serial).\(tag)"
         var ask = ask
         ask.id = id
-        transport.send(StreamWire.encode(ask))
+        put(StreamWire.encode(ask))
         let (sleep, wait) = (sleep, JobWire.limit(ask.job) + .seconds(30))
         let timeout = Task { [weak self] in
             await sleep(wait)
@@ -1881,10 +1913,10 @@ package final class HostConnection {
     }
 
     private func usagePage(after cursor: Int?) async -> UsageWire.Page? {
-        guard ready, let transport else { return nil }
+        guard ready, transport != nil else { return nil }
         serial += 1
         let id = "u\(serial).\(tag)"
-        transport.send(StreamWire.encode(UsageWire.Since(id: id, cursor: cursor, plan: true)))
+        put(StreamWire.encode(UsageWire.Since(id: id, cursor: cursor, plan: true)))
         let (sleep, wait) = (sleep, handshakeLimit)
         let timeout = Task { [weak self] in
             await sleep(wait)
@@ -1923,8 +1955,8 @@ package final class HostConnection {
     /// `device.rekey` to the box (RC1): its answer, or nil when the link isn't up or goes first.
     /// `taken` runs as an ok answer is read, before the box's `bye rekeyed` can dial again.
     package func rekey(_ ask: RekeyWire.Ask, taken: @escaping @MainActor () -> Void) async -> RekeyWire.Result? {
-        guard ready, let transport else { return nil }
-        transport.send(DevicesWire.encode(ask))
+        guard ready, transport != nil else { return nil }
+        put(DevicesWire.encode(ask))
         return await withCheckedContinuation { rekeyWaits[ask.id] = ($0, taken) }
     }
 
@@ -1935,10 +1967,10 @@ package final class HostConnection {
     /// `net.set{on}` to the box, as its owner Mac (turning it on takes the SSH route): its answer,
     /// or nil when the link isn't up or goes before it comes.
     package func setBoxNet(_ on: Bool) async -> NetSwitchWire.Result? {
-        guard ready, let transport else { return nil }
+        guard ready, transport != nil else { return nil }
         serial += 1
         let id = "n\(serial).\(tag)"
-        transport.send(DevicesWire.encode(NetSwitchWire.Set(id: id, on: on)))
+        put(DevicesWire.encode(NetSwitchWire.Set(id: id, on: on)))
         return await withCheckedContinuation { netSwitchWaits[id] = $0 }
     }
 
