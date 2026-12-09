@@ -384,12 +384,13 @@ class NodeClientTest {
         assertEquals(emptySet<String>(), rig.client.queued.value)
     }
 
-    @Test fun openTranscriptsAreFollowedAgainOnTheNextLink() = runTest {
+    @Test fun theTranscriptOnScreenIsFollowedAgainOnTheNextLink() = runTest {
         val first = link()
         val second = link()
         val rig = Rig(this, listOf({ first }, { second }))
         rig.client.start()
         runCurrent()
+        rig.client.setPresence(true, "c1")
         rig.client.openTranscript("c1", 40)
         first.drop(null)
         advanceTimeBy(1_000)
@@ -397,6 +398,41 @@ class NodeClientTest {
         assertEquals(State.Up, rig.client.state.value)
         assertEquals(listOf("presence", "tx.open"), second.types())
         assertEquals("40", second.sent[1].s("last"))
+    }
+
+    /**
+     * 0.3.14 (§7b, the owner's low bandwidth): a phone back with 10 chats followed opens only the
+     * one on screen on its new link, so the box or Mac pages that one; each other one is opened
+     * when it shows, and one shown again isn't opened twice. The bytes it sends on the new link,
+     * before and after, are printed.
+     */
+    @Test fun aNewLinkOpensOnlyTheChatOnScreenAndTheOthersWhenShown() = runTest {
+        val first = link()
+        val second = link()
+        val rig = Rig(this, listOf({ first }, { second }))
+        rig.client.start()
+        runCurrent()
+        val chats = (0 until 10).map { "chat-$it" }
+        for (c in chats) rig.client.openTranscript(c, 60)
+        rig.client.setPresence(true, "chat-0")
+        first.drop(null)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(State.Up, rig.client.state.value)
+        val opened = second.sent.filter { it.s("t") == "tx.open" }.map { it.s("chatId") }
+        val bytes = second.sent.sumOf { it.toString().toByteArray().size }
+        println("phone resume, 10 followed: ${opened.size} tx.open, $bytes B sent on the new link")
+        assertEquals(listOf("chat-0"), opened)
+        // Shown: opened once; shown again, nothing more.
+        rig.client.setPresence(true, "chat-3")
+        rig.client.setPresence(true, "chat-3")
+        runCurrent()
+        assertEquals(listOf("chat-0", "chat-3"), second.sent.filter { it.s("t") == "tx.open" }.map { it.s("chatId") })
+        // Off screen: presence only.
+        val before = second.sent.size
+        rig.client.setPresence(false)
+        runCurrent()
+        assertEquals(listOf("presence"), second.sent.drop(before).map { it.s("t") })
     }
 
     /** 0.3.12: a Mac's `bye revoked` is told once (the phone leaves KoreNet when no Mac keeps it); a box's isn't. */

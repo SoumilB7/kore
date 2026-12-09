@@ -51,8 +51,11 @@ final class LinkClient {
     /// `sync.watch`es, by folder; they end with the link.
     private var syncs: [String: SyncWatch] = [:]
     /// 1.12 `presence`: whether the client's user is looking at it, and at which chat. Off screen,
-    /// it's sent attention only; what it missed comes as a snapshot (and its followed chats' pages)
-    /// once it's back. A client that never says is on screen.
+    /// it's sent attention only; what it missed comes as a snapshot once it's back, with the page of
+    /// the chat it looks at (`lookingAt`) if that one changed. Its other followed chats that changed
+    /// stay owed (`owedTx`) until it looks at one: then it gets what that one owes, by its tx cursor
+    /// (0.3.14, §7b: a phone back on screen no longer takes a page per followed chat). A client that
+    /// never says is on screen.
     private(set) var onScreen = true
     private(set) var lookingAt: String?
     /// 0.3.13: the hash of the CLIs the client said in its hello it holds (`Client.clisHash`).
@@ -65,6 +68,8 @@ final class LinkClient {
     private(set) var shownTabs: [String: String] = [:]
     private(set) var shownAt = 0
     private var missed = false
+    /// What each followed chat changed while this client wasn't taking it, by chat id.
+    private var owedTx: [String: OwedTx] = [:]
     /// Phase 18: a phone's raises on this session (over its binding B), made at its first ask.
     private var raises: LinkRaiseGate?
     /// 0.3.14: the client's own capabilities, from its hello (`LinkMessage.Client.caps`).
@@ -481,6 +486,7 @@ final class LinkClient {
             page(hc, last: nil)
         case .txClose(let chatId):
             following[chatId] = nil
+            owedTx[chatId] = nil
             host.txFollowersChanged(chatId)
         case .entryMore(let id, let chatId, let entryId, let field, let offset):
             entryMore(id: id, chatId: chatId, entryId: entryId, field: field, offset: offset)
@@ -739,16 +745,66 @@ final class LinkClient {
         lookingAt = chatId
         let back = onScreen && !self.onScreen
         self.onScreen = onScreen
-        guard back, missed, let control = current() else { return }
-        missed = false
-        rev += 1
-        let full = control == .full
-        // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
-        // they carry no account.
-        let carried = host.linkClis
-        let clis = control >= .act && !carried.isEmpty ? carried : nil
-        send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: host.snapshotExtras(clis: clis)))
-        for chatId in following.keys.sorted() { if let hc = host.chat(chatId) { page(hc, last: nil) } }
+        guard onScreen else { return }
+        if back, missed, let control = current() {
+            missed = false
+            rev += 1
+            let full = control == .full
+            // The CLIs' models go to an ask grant too (a phone picks a model), and their logins' usage;
+            // they carry no account.
+            let carried = host.linkClis
+            let clis = control >= .act && !carried.isEmpty ? carried : nil
+            // As the welcome's: the CLIs and command lists the client holds aren't sent again.
+            let hash = clis.map(LinkExtras.hash)
+            let held = hash != nil && hash == clisHeld
+            var extras = host.snapshotExtras(clis: held ? nil : clis)
+            extras.clisHash = hash
+            send(.snapshot(rev: rev, windows: host.windows, chats: named(host.chats.map { HostMeta.meta($0, raise: full) }), extras: extras))
+            // Only the chat it looks at is paged; the others it followed wait until it looks.
+            if let chatId, owedTx[chatId] != nil, let hc = host.chat(chatId) { page(hc, last: nil) }
+            return
+        }
+        if let chatId { catchUp(chatId) }
+    }
+
+    /// A followed chat's changes this client hasn't had (it was off screen, or looking at another
+    /// chat since it came back): the entries and turns by id, what went, whether the order moved.
+    /// Past `most` entries, or after a reset, it owes the whole page.
+    struct OwedTx {
+        var upserts = Set<String>()
+        var removed = Set<String>()
+        var turns = Set<String>()
+        var order = false
+        var whole = false
+        static let most = 200
+
+        mutating func add(upserts: [LinkEntry], removed: [String], order: Bool, turns: [LinkTurn]) {
+            guard !whole else { return }
+            self.upserts.formUnion(upserts.map(\.id))
+            self.removed.formUnion(removed)
+            self.turns.formUnion(turns.map(\.id))
+            self.order = self.order || order
+            if self.upserts.count > Self.most { self = OwedTx(whole: true) }
+        }
+    }
+
+    /// The chat it looks at now owes changes: one `tx.delta` of just those, on its tx cursor (the
+    /// next `txRev`), or its page when it owes the whole.
+    private func catchUp(_ chatId: String) {
+        guard let owed = owedTx[chatId], let hc = host.chat(chatId), var follow = following[chatId] else { return }
+        if owed.whole {
+            send(.txReset(chatId: chatId))
+            return page(hc, last: nil)
+        }
+        owedTx[chatId] = nil
+        let entries = hc.entries
+        let present = Set(entries.map(\.id))
+        let turns = owed.turns.sorted().compactMap { hc.turns[$0] }
+        follow.txRev += 1
+        following[chatId] = follow
+        send(.txDelta(.init(
+            chatId: chatId, txRev: follow.txRev, upserts: entries.filter { owed.upserts.contains($0.id) }, removed: owed.removed.subtracting(present).sorted(),
+            order: owed.order ? entries.map(\.id) : nil, turns: turns.isEmpty ? nil : turns)))
     }
 
     // MARK: Windows shown (D1)
@@ -1113,6 +1169,7 @@ final class LinkClient {
     /// The followed window of a chat: its last entries, and their turns.
     func page(_ hc: HostChat, last: Int?) {
         guard var follow = following[hc.id] else { return }
+        owedTx[hc.id] = nil
         follow.txRev += 1
         following[hc.id] = follow
         // A page stays under the client's frame limit: fewer of the newest entries when they don't fit.
@@ -1133,10 +1190,22 @@ final class LinkClient {
     static let pageBudget = 900 * 1024
 
     func txDelta(_ hc: HostChat, upserts: [LinkEntry], removed: [String], order: [String]?, turns: [LinkTurn]) {
-        guard takesPushes(), var follow = following[hc.id] else { return }
+        guard var follow = following[hc.id] else { return }
+        // Not taking it now (off screen), or it owes this chat already: kept for its cursor.
+        guard takesPushes(), owedTx[hc.id] == nil else {
+            return owedTx[hc.id, default: OwedTx()].add(upserts: upserts, removed: removed, order: order != nil, turns: turns)
+        }
         follow.txRev += 1
         following[hc.id] = follow
         send(.txDelta(.init(chatId: hc.id, txRev: follow.txRev, upserts: upserts, removed: removed, order: order, turns: turns.isEmpty ? nil : turns)))
+    }
+
+    /// The chat's transcript started over: its page now, or owed whole until it's looked at.
+    func txReset(_ hc: HostChat) {
+        guard following[hc.id] != nil else { return }
+        guard takesPushes(), owedTx[hc.id] == nil else { return owedTx[hc.id] = OwedTx(whole: true) }
+        send(.txReset(chatId: hc.id))
+        page(hc, last: nil)
     }
 
     // MARK: A phone's reads (as a Mac answers them)

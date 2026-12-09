@@ -127,6 +127,10 @@ package final class LinkFeed {
             var last: Int
             var fresh = true
             var known = Set<String>()
+            /// Back on screen looking at another chat (§7b): nothing goes until it looks at this one.
+            var owed = false
+            /// The first entry changed since it last had this chat: its tx cursor, caught up from.
+            var owedFrom: Int?
         }
 
         package var view: View { full ? .full : phone ? .ask : .standard }
@@ -286,16 +290,25 @@ package final class LinkFeed {
     }
 
     /// `presence{onScreen}`: off screen it gets attention only; back on screen it gets what it
-    /// missed (every chat's meta diffed, its transcripts whole), at the next tick.
+    /// missed at the next tick: every chat's meta diffed, and the transcript it looks at whole. Its
+    /// other followed transcripts wait until it looks at one, then come from their tx cursor: the
+    /// entries changed since it last had them (0.3.14, §7b: no page per followed chat).
     package func presence(_ client: Client, onScreen: Bool, chat: String? = nil) {
         let back = onScreen && !client.onScreen
         let flipped = onScreen != client.onScreen
         client.onScreen = onScreen
         client.watching = onScreen ? chat : nil
         if flipped, client.phone { phonesShown() }
-        guard back else { return }
-        client.needsAll = true
-        for id in client.subs.keys { client.subs[id]?.fresh = true }
+        guard onScreen else { return }
+        if back {
+            client.needsAll = true
+            for id in client.subs.keys {
+                if id == chat { client.subs[id]?.fresh = true } else { client.subs[id]?.owed = true }
+            }
+            return schedule(now: true)
+        }
+        guard let chat, client.subs[chat]?.owed == true else { return }
+        client.subs[chat]?.owed = false
         schedule(now: true)
     }
 
@@ -502,20 +515,28 @@ package final class LinkFeed {
             metas[view] = ids.sorted().compactMap { id in chats[id].map { observedMeta($0, id: id, view: view) } }
             if view != .standard, extrasDirty || all { extras = extras ?? observedExtras(Array(chats.values)) }
         }
-        // Followed transcripts: from the first entry changed since the last look.
-        let followed = watching.reduce(into: Set<String>()) { $0.formUnion($1.follows) }
+        // Followed transcripts: from the first entry changed since the last look. A client off
+        // screen, or one that owes a chat it isn't looking at, keeps where its changes start.
+        let followed = serving.reduce(into: Set<String>()) { $0.formUnion($1.follows) }
         var changedFrom: [String: Int] = [:]
         for id in followed {
             guard let chat = chats[id] else { continue }
             if let from = chat.transcript.linkDirtyFrom { changedFrom[id] = from }
             chat.transcript.linkDirtyFrom = nil
         }
+        for client in serving {
+            for (id, sub) in client.subs where !client.onScreen || sub.owed {
+                if let from = changedFrom[id] { client.subs[id]?.owedFrom = min(sub.owedFrom ?? from, from) }
+            }
+        }
         for client in watching {
             var tx: [TxSlice] = []
-            for (id, sub) in client.subs {
-                guard let chat = chats[id], sub.fresh || changedFrom[id] != nil || dirtyChats.contains(id) else { continue }
-                let slice = self.slice(chat, sub, from: changedFrom[id])
+            for (id, sub) in client.subs where !sub.owed {
+                guard let chat = chats[id], sub.fresh || changedFrom[id] != nil || sub.owedFrom != nil || dirtyChats.contains(id) else { continue }
+                let from = [changedFrom[id], sub.owedFrom].compactMap { $0 }.min()
+                let slice = self.slice(chat, sub, from: from)
                 client.subs[id]?.fresh = false
+                client.subs[id]?.owedFrom = nil
                 client.subs[id]?.known = Set(slice.order)
                 tx.append(slice)
             }

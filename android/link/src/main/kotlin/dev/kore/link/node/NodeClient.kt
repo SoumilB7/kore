@@ -175,6 +175,12 @@ class NodeClient(
     private var expiry: Job? = null
     private val outbox = Outbox<suspend (LinkSession) -> String?>(now = clock)
     private val following = LinkedHashMap<String, Int>()
+    /**
+     * Followed chats not opened on this link yet (0.3.14, §7b): a new link opens only the chat on
+     * screen; each other one is opened when it's shown ([setPresence]), so a phone coming back
+     * doesn't take a page for every chat it follows.
+     */
+    private val unopened = LinkedHashSet<String>()
     @Volatile private var onScreen = true
     @Volatile private var visibleChat: String? = null
     @Volatile private var lastAid = 0
@@ -389,7 +395,13 @@ class NodeClient(
         }
         scope.launch { events.trySend(Internal.LinkDown(link, link.ended.await().removePrefix("bye ").takeIf { it != "closed" })) }
         link.send(Control.presence(onScreen, visibleChat).bytes())
-        synchronized(following) { following.toMap() }.forEach { (chat, last) -> link.send(Control.txOpen(chat, last).bytes()) }
+        val shown = visibleChat.takeIf { onScreen }
+        val open = synchronized(following) {
+            unopened.clear()
+            following.keys.filterTo(unopened) { it != shown }
+            shown?.let { following[it] }
+        }
+        if (shown != null && open != null) link.send(Control.txOpen(shown, open).bytes())
         // Sent on a link that went before the answer: asked again, under the same id.
         synchronized(across) { across.filterValues { it.sent }.mapValues { it.value.again } }.forEach { (id, again) -> link.send(Control.envelope(id, again).bytes()) }
         scope.launch { flush(link) }
@@ -477,18 +489,29 @@ class NodeClient(
         post(NodeMachine.Event.Screen(onScreen))
         this.onScreen = onScreen
         visibleChat = if (onScreen) chat else null
-        session?.send(Control.presence(onScreen, visibleChat).bytes())
+        val link = session
+        link?.send(Control.presence(onScreen, visibleChat).bytes())
+        // A followed chat this link hasn't opened, shown now: opened (its page) as it shows.
+        val shown = visibleChat
+        val open = shown?.let { synchronized(following) { if (unopened.remove(it)) following[it] else null } }
+        if (link != null && shown != null && open != null) link.send(Control.txOpen(shown, open).bytes())
     }
 
     val chatOnScreen: String? get() = visibleChat
 
     fun openTranscript(chatId: String, last: Int = 60) {
-        synchronized(following) { following[chatId] = last }
+        synchronized(following) {
+            following[chatId] = last
+            unopened.remove(chatId)
+        }
         session?.send(Control.txOpen(chatId, last).bytes())
     }
 
     fun closeTranscript(chatId: String) {
-        synchronized(following) { following.remove(chatId) }
+        synchronized(following) {
+            following.remove(chatId)
+            unopened.remove(chatId)
+        }
         session?.send(Control.txClose(chatId).bytes())
     }
 

@@ -12,6 +12,8 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   box's, revoked on the box.
 
 ### Changed
+- Your phone uses less data coming back to Kore: it takes the chat you're looking at, and each
+  other open chat only when you look at it, with just what changed meanwhile.
 - A box keeps its own list of devices. A phone you allowed keeps working there however long your
   Mac is away; it no longer drops to read-only after three days without the Mac. A device
   removed on the box stays out until you allow it again: Devices on the Mac says "removed on

@@ -1138,10 +1138,10 @@ package final class HostDaemon {
     }
 
     private func transcriptChanged(_ hc: HostChat, upserts: [LinkEntry], removed: [String], order: [String]?, turns: [LinkTurn], reset: Bool) {
-        for connection in connections where connection.proven && connection.follows(hc.id) && connection.takesPushes() {
+        // A client off screen keeps what it owes, for when it looks at the chat again (§7b).
+        for connection in connections where connection.proven && connection.follows(hc.id) {
             if reset {
-                connection.send(.txReset(chatId: hc.id))
-                connection.page(hc, last: nil)
+                connection.txReset(hc)
             } else {
                 connection.txDelta(hc, upserts: upserts, removed: removed, order: order, turns: turns)
             }

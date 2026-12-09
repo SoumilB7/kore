@@ -946,8 +946,14 @@ no timer.
 | `presence` | `onScreen, chatId?` | Client to box: whether its user is looking at it, and at which chat. Kept per client. |
 
 A client off screen (`onScreen: false`) is sent attention only: no `delta`, `tx.delta` or
-`tx.reset`. When it's back on screen and missed any, the box sends a fresh `snapshot` and a page of
-each chat it follows. A client that never says (the Mac) is on screen.
+`tx.reset`. When it's back on screen and missed any, the box sends a fresh `snapshot` and the page
+of the chat it looks at (`chatId`) if that one changed. Each other chat it follows that changed
+stays owed until a `presence` names it: then one `tx.delta` on its tx cursor (the next `txRev`)
+carries what changed meanwhile, or a `tx.reset` and its page after a reset or past 200 entries
+(0.3.14, so a phone back on screen doesn't take a page per chat it follows). A `tx.open` or
+`tx.more` pages as before. A client that never says (the Mac) is on screen. The Mac's link serves
+phones the same way, and a phone opens only the chat on screen on a new link, each other followed
+chat when it shows.
 
 ## Link 1.15: a file's bytes for a preview
 
