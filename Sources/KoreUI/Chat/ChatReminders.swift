@@ -1,5 +1,6 @@
 import AppKit
 import HostClient
+import KoreModel
 import LinkProtocol
 import src
 import SwiftUI
@@ -284,16 +285,9 @@ struct ReminderDot: View {
     }
 }
 
-/// A box's chats' reminders, kept on this Mac by the box's chat id (a box window's tabs come
-/// from the box, not from this Mac's saved tabs).
+/// A box's chats' reminders, kept on this Mac by the box's chat id (`KeptReminders`).
 @MainActor
 enum BoxReminders {
-    private static func key(_ alias: String) -> String { "boxReminders." + alias }
-
-    private static func all(_ alias: String) -> [String: ChatReminder] {
-        UserDefaults.standard.data(forKey: key(alias)).flatMap { try? JSONDecoder().decode([String: ChatReminder].self, from: $0) } ?? [:]
-    }
-
     /// The chat's reminder now, kept (or let go); said to its box instead once the box keeps
     /// its chats' reminders (S6).
     static func keep(_ chat: Chat) {
@@ -310,34 +304,24 @@ enum BoxReminders {
     /// Every one kept for a box, by its chat id.
     static func everything(_ alias: String) -> [String: ChatReminder] {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return [:] }
-        return all(alias)
+        return KeptReminders.all(alias)
     }
 
     /// The box's own, in place of what was kept (the box's layout written back).
     static func replace(_ alias: String, with kept: [String: ChatReminder]) {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return }
-        if kept.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key(alias))
-        } else {
-            UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: key(alias))
-        }
+        KeptReminders.replace(alias, with: kept)
     }
 
     /// One a chat brought to the box (F17), for its tab here before it shows; or none, let go.
     static func put(_ reminder: ChatReminder?, alias: String, id: String) {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return }
-        var kept = all(alias)
-        kept[id] = reminder
-        if kept.isEmpty {
-            UserDefaults.standard.removeObject(forKey: key(alias))
-        } else {
-            UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: key(alias))
-        }
+        KeptReminders.keep(reminder, id: id, alias: alias)
     }
 
     static func kept(alias: String, id: String) -> ChatReminder? {
         guard Workspace.persists(URL(fileURLWithPath: "/")) else { return nil }
-        return all(alias)[id]
+        return KeptReminders.kept(alias: alias, id: id)
     }
 }
 

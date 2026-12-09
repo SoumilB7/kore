@@ -1,4 +1,5 @@
 import AppKit
+import KoreModel
 import KoreUI
 import src
 import SwiftUI

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import KoreModel
 import src
 
 extension StoryID {

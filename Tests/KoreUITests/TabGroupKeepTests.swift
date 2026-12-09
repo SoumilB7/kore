@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import KoreUI
+@testable import KoreModel
 
 /// Tab groups through a window's close and its next open: every way a group changes, saved as
 /// the close saves it and read back as an open reads it.

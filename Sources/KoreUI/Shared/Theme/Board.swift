@@ -1,3 +1,4 @@
+import KoreModel
 import SwiftUI
 
 /// The board (dynamic-tab.html, direction A): sections tile the tab, chats tile their section,
@@ -53,8 +54,6 @@ extension Size {
         @MainActor static var headerButton: CGFloat { Zoom.pt(22) }
         /// The card's last reply: at most this much of it is kept.
         static let excerpt = 600
-        /// The layout steps ⌘Z goes back through.
-        static let undoDepth = 100
     }
 }
 

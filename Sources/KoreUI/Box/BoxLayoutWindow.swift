@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import HostClient
+import KoreModel
 import LinkProtocol
 import src
 

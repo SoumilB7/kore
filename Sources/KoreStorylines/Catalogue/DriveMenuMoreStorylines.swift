@@ -1,5 +1,6 @@
 import AppKit
 import HostClient
+import KoreModel
 import KoreUI
 
 // Kore's menus not driven elsewhere, each item chosen once and its effect checked against the

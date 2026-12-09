@@ -3,6 +3,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 /// Tab groups as an Arsenal ability (the owner via Kore-main, 2026-11-24), through `kore mcp` as a
 /// chat's agent calls it: two chats opened silently into one group stay behind the caller's tab;

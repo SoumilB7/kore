@@ -1,4 +1,5 @@
 import SwiftUI
+import KoreModel
 
 /// Tab groups (z-docs/design/tab-groups.html): eight colours of one lightness, tuned on the
 /// window's ground and kept apart from the accent, danger and warning colours.

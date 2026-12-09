@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 @testable import src
+import KoreModel
 import Testing
 
 @testable import KoreUI

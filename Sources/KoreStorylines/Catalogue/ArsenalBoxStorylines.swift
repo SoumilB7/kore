@@ -5,6 +5,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 // A chat on this Mac opens a chat on a box through `kore mcp` (the box `chat.new` bug, 0.3.11):
 // chat a at Device, a scripted box linked with no window of it open (`ScriptedDriveBox`,

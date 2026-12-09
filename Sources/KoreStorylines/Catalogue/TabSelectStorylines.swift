@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import KoreUI
+import KoreModel
 
 // Browser-style tab multi-select, on five chat tabs of the variant's CLI: ⇧-click a range and
 // ⌘-click single tabs, then close them at once and reopen them all, or group them from the

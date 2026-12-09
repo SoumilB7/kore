@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 import HostClient
+import KoreModel
 import LinkProtocol
 import src
 

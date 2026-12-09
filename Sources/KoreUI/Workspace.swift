@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import HostClient
 import KoreCore
+import KoreModel
 import Observation
 import src
 
@@ -75,7 +76,7 @@ package final class Workspace {
         }
     }
     /// The tabs this window selected, newest last: closing the selected one goes back to the one
-    /// before it (TabHistory.swift).
+    /// before it (KoreModel/TabSelection.swift).
     @ObservationIgnored private(set) var tabHistory = TabHistory()
     /// Browser-style groups of the tabs (TabGroups.swift).
     package internal(set) var tabGroups = TabGroups() {
@@ -252,8 +253,10 @@ package final class Workspace {
             chat.transcript.hidden = chat !== shown
         }
     }
+    /// The folder's chats as its CLIs (or its box) list them: History's rows (`FolderHistory`).
+    @ObservationIgnored private(set) var history: FolderHistory!
     /// Every chat the CLIs have for this folder, newest first, archived ones flagged.
-    private(set) var chats: [SessionSummary] = []
+    var chats: [SessionSummary] { history.chats }
     /// A Mac folder synced with a box folder: the box's chats there (the cue, History's rows).
     private(set) var paired: PairedBox?
     /// Sync level 2: the paired box folder's chats, as mirrors here (`ChatMirrorTabs`).
@@ -261,9 +264,7 @@ package final class Workspace {
     /// The paired box's chats in History, while it's open, and which of them are open there.
     private(set) var boxRows: [SessionSummary] = []
     @ObservationIgnored private var boxOpen: Set<String> = []
-    private(set) var loaded = false
-    private var refreshing: Task<Void, Never>?
-    @ObservationIgnored private var readAgain = false
+    var loaded: Bool { history.loaded }
     /// A running chat's tab asking before its close ends the turn (`requestClose`).
     var closing: CloseAsk?
     /// The explorer floats over the content (a narrow window), so Esc closes it.
@@ -332,7 +333,7 @@ package final class Workspace {
         identity = FolderIdentity(folder)
         terminals = TerminalPanel(folder: folder)
         let pending = Self.pendingRestores.removeValue(forKey: folder.standardizedFileURL.path)
-        let saved = pending ?? (restore ? Self.saved(for: folder) : nil)
+        let saved = pending ?? (restore ? SavedTabs.load(for: folder) : nil)
         drafts = saved?.drafts ?? [:]
         closedTabs = Array((saved?.closed ?? []).suffix(20))
         let savedTabs = saved?.tabs ?? []
@@ -370,6 +371,21 @@ package final class Workspace {
         }
         // A box's window opens on its panel: the box folder's files.
         if box != nil { explorerOpen = true }
+        let first = folder
+        let place: @MainActor () -> (folder: URL, earlier: [URL]) = { [weak self] in
+            guard let self else { return (first, []) }
+            return (self.folder, self.earlierFolders)
+        }
+        var boxList: (@MainActor () async -> [SessionSummary])?
+        if let box { boxList = { await box.closedHistory() } }
+        history = FolderHistory(place: place, boxList: boxList, scripted: { StorylineSeams.sessions }, archiveSeam: { StorylineSeams.setArchived })
+        history.firstLists = { [weak self] listed in self?.reconcileRestored(listed: listed) }
+        history.afterRead = { [weak self] in
+            if let self, let hold = self.storyReadHold {
+                self.storyReadHold = nil
+                await hold()
+            }
+        }
         bindTabs(previous: [])
         trimDrafts()
         Self.made += 1
@@ -607,7 +623,7 @@ package final class Workspace {
             return (chat, false)
         }
         place(chat, at: tabs.count, quiet: quiet)
-        chats.removeAll { $0.id == session.id }
+        history.remove(session.id)
         return (chat, true)
     }
 
@@ -662,9 +678,7 @@ package final class Workspace {
             point.id = id
             KoreForks.shared.add(
                 KoreForks.Fork(cli: chat.provider.id, folder: folder, key: id, title: title, from: point.from, at: point.at, source: chat.title))
-            if !chats.contains(where: { $0.id == id }) {
-                chats.insert(SessionSummary(id: id, agent: chat.provider.historyAgent, title: title, updated: .now), at: 0)
-            }
+            history.addFirst(SessionSummary(id: id, agent: chat.provider.historyAgent, title: title, updated: .now))
             fork = Chat(
                 provider: chat.provider, folder: folder,
                 resume: SessionSummary(id: point.from, agent: chat.provider.historyAgent, title: title, updated: .now),
@@ -977,17 +991,15 @@ package final class Workspace {
     /// tabs are passed over.
     func selectAdjacent(_ step: Int) {
         let shown = stripTabs
-        guard let index = shown.firstIndex(where: { $0.id == activeID }) else { return }
-        let count = shown.count
-        select(shown[((index + step) % count + count) % count])
+        guard let id = TabSelection.adjacent(step, from: activeID, in: shown.map(\.id)), let tab = shown.first(where: { $0.id == id }) else { return }
+        select(tab)
     }
 
     /// ⌘1–8: that tab, when there is one; ⌘9: the last, as in Safari. Counted along the strip.
     func selectNumber(_ n: Int) {
         let shown = stripTabs
-        let index = n == 9 ? shown.count - 1 : n - 1
-        guard shown.indices.contains(index) else { return }
-        select(shown[index])
+        guard let id = TabSelection.numbered(n, in: shown.map(\.id)), let tab = shown.first(where: { $0.id == id }) else { return }
+        select(tab)
     }
 
     /// Open over the window, and closed by Esc before anything in the chat: a tab's close
@@ -1329,13 +1341,13 @@ package final class Workspace {
             Self.unsavedExplorer[folder.standardizedFileURL.path] = state
             return
         }
-        UserDefaults.standard.set(try? JSONEncoder().encode(state), forKey: Self.key(Self.explorerKey, folder))
+        UserDefaults.standard.set(try? JSONEncoder().encode(state), forKey: FolderKeys.key(Self.explorerKey, folder))
     }
 
     private static func savedExplorer(for folder: URL) -> ExplorerState? {
         // Kept this run where nothing is written; else what was saved (a dev run reads it too).
         if !persists(folder), let kept = unsavedExplorer[folder.standardizedFileURL.path] { return kept }
-        let data = stored(explorerKey, folder)
+        let data = FolderKeys.stored(explorerKey, folder)
         return data.flatMap { try? JSONDecoder().decode(ExplorerState.self, from: $0) }
     }
 
@@ -1343,72 +1355,7 @@ package final class Workspace {
 
     /// Re-reads both CLIs' chats for the folder (for the history popover). Asked while a read is
     /// under way, it reads once more after it: that read may have looked before a chat came.
-    func refresh() async {
-        if let refreshing {
-            readAgain = true
-            return await refreshing.value
-        }
-        let task = Task {
-            await load()
-            while readAgain {
-                readAgain = false
-                await load()
-            }
-        }
-        refreshing = task
-        await task.value
-        refreshing = nil
-    }
-
-    private func load() async {
-        // A box's history: the closed chats it keeps for this folder.
-        if let box {
-            chats = await box.closedHistory()
-            loaded = true
-            return
-        }
-        let folder = folder
-        // The folder's earlier paths too: a renamed folder's chats stay under its old path.
-        let earlier = earlierFolders
-        var lists: [String: [SessionSummary]] = [:]
-        let scripted = StorylineSeams.sessions
-        await withTaskGroup(of: (String, [SessionSummary]?).self) { group in
-            for provider in Registry.all {
-                let stand = scripted?(provider.id, folder)
-                let earlierStands = earlier.map { scripted?(provider.id, $0) }
-                group.addTask {
-                    let own: [SessionSummary]? = stand?.own == false ? [] : await provider.sessions(folder)
-                    var older: [SessionSummary] = []
-                    for (path, earlierStand) in zip(earlier, earlierStands) {
-                        if earlierStand?.own != false, let listed = await provider.sessions(path) { older += listed }
-                        older += earlierStand?.extra ?? []
-                    }
-                    // Kore's forks its CLI doesn't list yet, or lists under another title.
-                    return (provider.id, own.map { list in
-                        var seen = Set(list.map(\.id))
-                        let all = list + older.filter { seen.insert($0.id).inserted }
-                        return KoreForks.shared.merged(all + (stand?.extra ?? []), cli: provider.id, agent: provider.historyAgent, folder: folder)
-                    })
-                }
-            }
-            // Each CLI's list shows as it comes (Claude's is a quick file read; Codex asks its
-            // app-server). A CLI that hasn't answered keeps what was shown.
-            for await (id, list) in group {
-                if let list { lists[id] = list }
-                let shown = chats
-                chats = Registry.all.flatMap { provider in
-                    lists[provider.id] ?? shown.filter { $0.agent == provider.historyAgent }
-                }
-                .sorted { $0.updated > $1.updated }
-            }
-        }
-        if !loaded { reconcileRestored(listed: Set(lists.keys)) }
-        loaded = true
-        if let hold = storyReadHold {
-            storyReadHold = nil
-            await hold()
-        }
-    }
+    func refresh() async { await history.refresh() }
 
     /// Storylines: run once when a read of the folder's chats is done, before it ends (a read
     /// still under way while the storyline acts).
@@ -1416,20 +1363,20 @@ package final class Workspace {
     /// Storylines: a read of the folder's chats, not waited for.
     package func storyStartRefresh() { Task { await refresh() } }
     /// Storylines: the History's rows by id, and whether a read is under way.
-    package var storyHistoryRead: (ids: [String], reading: Bool) { (historyChats.map(\.id), refreshing != nil) }
+    package var storyHistoryRead: (ids: [String], reading: Bool) { (historyChats.map(\.id), history.reading) }
 
     /// Restored tabs against the CLIs' lists: chats archived or deleted elsewhere since last
     /// time are dropped, and titles renamed elsewhere are taken up. (Tabs of a CLI whose list
     /// couldn't be read are left alone.)
     private func reconcileRestored(listed: Set<String>) {
-        let byId = Dictionary(chats.map { (Self.draftKey(Registry.provider(for: $0.agent).id, $0.id), $0) }, uniquingKeysWith: { first, _ in first })
+        let byId = Dictionary(chats.map { (SavedTabs.draftKey(Registry.provider(for: $0.agent).id, $0.id), $0) }, uniquingKeysWith: { first, _ in first })
         for entry in closedTabs {
             guard let provider = entry.tab.provider, let id = entry.tab.session, listed.contains(provider) else { continue }
-            if byId[Self.draftKey(provider, id)]?.archived != false { discardRecovery(provider: provider, session: id) }
+            if byId[SavedTabs.draftKey(provider, id)]?.archived != false { discardRecovery(provider: provider, session: id) }
         }
         for tab in tabs where tab.agent == nil {
             guard let chat = tab.chat, restoredChats.contains(ObjectIdentifier(chat)), chat.resumed, let id = chat.sessionId else { continue }
-            if let session = byId[Self.draftKey(chat.provider.id, id)] {
+            if let session = byId[SavedTabs.draftKey(chat.provider.id, id)] {
                 if session.archived { discardRecovery(provider: chat.provider.id, session: id); close(tab, remember: false) } else { chat.adoptName(session.title) }
             } else if listed.contains(chat.provider.id) {
                 discardRecovery(provider: chat.provider.id, session: id)
@@ -1455,18 +1402,11 @@ package final class Workspace {
         // A fork its CLI never made has nothing to archive: it's let go.
         if KoreForks.shared.find(cli: provider, id: session.id)?.made == false {
             KoreForks.shared.forget(cli: provider, id: session.id)
-            chats.removeAll { $0.id == session.id }
+            history.remove(session.id)
             return
         }
-        await providerArchive(session, true)
+        await history.cliArchive(session, true)
         setArchived(session.id, true)
-    }
-
-    /// The CLI's own archive (a storyline host's, in its place).
-    private func providerArchive(_ session: SessionSummary, _ on: Bool) async {
-        let provider = Registry.provider(for: session.agent)
-        if let seam = StorylineSeams.setArchived { return seam(provider.id, session.id, on) }
-        await provider.setArchived(session.id, on, folder)
     }
 
     /// Renames a chat through its CLI. An open tab's chat does it directly; a chat that isn't
@@ -1474,10 +1414,7 @@ package final class Workspace {
     func rename(_ session: SessionSummary, to name: String) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        if let index = chats.firstIndex(where: { $0.id == session.id }) {
-            let old = chats[index]
-            chats[index] = SessionSummary(id: old.id, agent: old.agent, title: name, updated: old.updated, archived: old.archived)
-        }
+        history.retitle(session.id, to: name)
         // A box keeps its folder's history (1.9): renamed there. An open tab of it takes the name
         // at once, and its chat on the box through its own call (`chat.call rename`).
         if let box {
@@ -1510,15 +1447,12 @@ package final class Workspace {
             if opening { open(session) }
             return
         }
-        await providerArchive(session, false)
+        await history.cliArchive(session, false)
         setArchived(session.id, false)
         if opening { open(session) }
     }
 
-    private func setArchived(_ id: String, _ archived: Bool) {
-        guard let index = chats.firstIndex(where: { $0.id == id }) else { return }
-        chats[index].archived = archived
-    }
+    private func setArchived(_ id: String, _ archived: Bool) { history.setArchived(id, archived) }
 
     /// The open tab showing a History row's chat: by the id its CLI lists it under, or on a box
     /// by its box chat id (a chat the box lists as closed while a tab here still shows it).
@@ -1544,11 +1478,7 @@ package final class Workspace {
             if let id = chat.listedId { names[id] = name }
             if box != nil, let id = (chat.services as? BoxChatServices)?.chatId { names[id] = name }
         }
-        guard !names.isEmpty else { return rows }
-        return rows.map { row in
-            guard let name = names[row.id], name != row.title else { return row }
-            return SessionSummary(id: row.id, agent: row.agent, title: name, updated: row.updated, archived: row.archived, file: row.file)
-        }
+        return FolderHistory.titled(rows, names: names)
     }
 
     private func tab(for sessionId: String, provider: String? = nil) -> ChatTab? {
@@ -1589,7 +1519,7 @@ package final class Workspace {
 
     private func chat(_ session: SessionSummary) -> Chat {
         let chat = Self.chat(session, provider: Registry.provider(for: session.agent), in: folder)
-        if let draft = drafts[Self.draftKey(chat.provider.id, session.id)] {
+        if let draft = drafts[SavedTabs.draftKey(chat.provider.id, session.id)] {
             let closed = closedTabs.last { $0.tab.provider == chat.provider.id && $0.tab.session == session.id }
             chat.restoreComposerDraft(draft, keeping: closed.flatMap { retainedAttachments[$0.id] } ?? [])
         }
@@ -1598,51 +1528,8 @@ package final class Workspace {
 
     // MARK: - Open tabs
 
-    /// The folder's open tabs, kept so its window reopens with what was open last time, not
-    /// every chat. A restored chat starts its CLI only once its tab is shown.
-    struct Saved: Codable, Equatable {
-        struct Tab: Codable, Equatable {
-            /// `Provider` raw value; nil for an empty tab.
-            var provider: String?
-            /// nil for a chat with nothing in it yet: it comes back as a fresh chat.
-            var session: String?
-            var title: String?
-            /// A file tab's path.
-            var file: String?
-            var draft: ChatDraft? = nil
-            /// A board tab's layout and chats.
-            var board: SavedBoard? = nil
-            /// The tab group it's in.
-            var group: UUID? = nil
-            /// When its chat's settings last changed here (`Chat.settingsChangedAt`): a box chat
-            /// held here says on its send back whether they changed since it came, after a relaunch too.
-            var settingsAt: Date? = nil
-            /// Its chat was working as the window went (`ResumeAfterClose.swift`).
-            var working: SavedWork? = nil
-            /// Its chat's reminder (`ChatReminder`), due or not.
-            var reminder: ChatReminder? = nil
-            /// The chat whose agent opened it, and in which turn (`ArsenalOpener`).
-            var opener: ArsenalOpener? = nil
-        }
-
-        struct Closed: Codable, Equatable {
-            var id = UUID()
-            var tab: Tab
-            var index: Int
-            var agent: String? = nil
-            var parent: UUID? = nil
-            /// Closed with others at once: ⇧⌘T reopens the whole batch.
-            var batch: UUID? = nil
-        }
-
-        var tabs: [Tab]
-        var active: Int
-        var closed: [Closed]? = nil
-        var drafts: [String: ChatDraft]? = nil
-        var groups: [TabGroup]? = nil
-        /// When it was saved, while a chat in it was working: Resume's "Kore closed at".
-        var savedAt: Date? = nil
-    }
+    /// The folder's open tabs (KoreModel/SavedTabs.swift).
+    package typealias Saved = SavedTabs
 
     /// Agent tabs and preview tabs aren't saved: they come back by opening them again.
     var saved: Saved {
@@ -1695,7 +1582,7 @@ package final class Workspace {
         saveQueued = false
         guard !isClosed, Self.persists(folder) else { return }
         if let box { return boxLaysOut ? sayBoxLayout() : saveBoxGroups(box.key) }
-        UserDefaults.standard.set(try? JSONEncoder().encode(persistenceSnapshot()), forKey: Self.key(Self.savedKey, folder))
+        SavedTabs.store(persistenceSnapshot(), for: folder)
     }
 
     /// Saves this folder's tabs, once for a burst of changes.
@@ -1833,19 +1720,17 @@ package final class Workspace {
         }
     }
 
-    private static func draftKey(_ provider: String, _ session: String) -> String { provider + ":" + session }
-
     /// The draft kept for a session whose tab is closed, as one line of text (its command, then
     /// its words): what a cut or a move of it carries.
     func keptDraft(cli: String, session: String) -> String? {
-        guard let draft = drafts[Self.draftKey(cli, session)], !draft.isEmpty else { return nil }
+        guard let draft = drafts[SavedTabs.draftKey(cli, session)], !draft.isEmpty else { return nil }
         guard let command = draft.command else { return draft.text }
         return "/" + command.name + (draft.text.isEmpty ? "" : " " + draft.text)
     }
 
     private func rememberDraft(_ chat: Chat) {
         guard let session = chat.listedId else { return }
-        let key = Self.draftKey(chat.provider.id, session)
+        let key = SavedTabs.draftKey(chat.provider.id, session)
         let draft = chat.composerDraft
         // A clear supersedes an older closed snapshot, so sending a recovered draft cannot resurrect it.
         let hasClosed = closedTabs.contains { $0.tab.provider == chat.provider.id && $0.tab.session == session }
@@ -1854,17 +1739,15 @@ package final class Workspace {
     }
 
     private func trimDrafts() {
-        guard drafts.count > 100 else { return }
+        guard drafts.count > SavedTabs.draftLimit else { return }
         let protected = Set(tabs.compactMap { tab -> String? in
             guard let chat = tab.chat, let id = chat.listedId else { return nil }
-            return Self.draftKey(chat.provider.id, id)
+            return SavedTabs.draftKey(chat.provider.id, id)
         } + closedTabs.compactMap { entry -> String? in
             guard let provider = entry.tab.provider, let id = entry.tab.session else { return nil }
-            return Self.draftKey(provider, id)
+            return SavedTabs.draftKey(provider, id)
         })
-        for key in drafts.keys.sorted() where drafts.count > max(100, protected.count) && !protected.contains(key) {
-            drafts[key] = nil
-        }
+        SavedTabs.trim(&drafts, protected: protected)
     }
 
     private func rememberClosed(_ tab: ChatTab, at index: Int) {
@@ -1883,7 +1766,7 @@ package final class Workspace {
             retainedAttachments[entry.id] = chat.attachments
             rememberDraft(chat)
         }
-        if closedTabs.count > 20 { closedTabs.removeFirst(closedTabs.count - 20) }
+        if closedTabs.count > SavedTabs.closedLimit { closedTabs.removeFirst(closedTabs.count - SavedTabs.closedLimit) }
         let ids = Set(closedTabs.map(\.id))
         retainedAttachments = retainedAttachments.filter { ids.contains($0.key) }
     }
@@ -1936,7 +1819,7 @@ package final class Workspace {
                 let existing = self.tab(for: id, provider: provider) { select(existing); return true }
             var value = entry.tab
             if let provider = value.provider, let id = value.session,
-                let latest = drafts[Self.draftKey(provider, id)] { value.draft = latest }
+                let latest = drafts[SavedTabs.draftKey(provider, id)] { value.draft = latest }
             tab = Self.tab(value, in: folder)
             if let draft = value.draft { tab.chat?.restoreComposerDraft(draft, keeping: attachments) }
         }
@@ -1950,7 +1833,7 @@ package final class Workspace {
     /// A chat gone for good (`deleteForGood`): its History row, and its closed tab's draft and
     /// attachments.
     func forgetDeleted(provider: String, session: String) {
-        chats.removeAll { $0.id == session }
+        history.remove(session)
         discardRecovery(provider: provider, session: session)
     }
 
@@ -1958,28 +1841,10 @@ package final class Workspace {
         closedTabs.removeAll { $0.tab.provider == provider && $0.tab.session == session }
         let ids = Set(closedTabs.map(\.id))
         retainedAttachments = retainedAttachments.filter { ids.contains($0.key) }
-        drafts[Self.draftKey(provider, session)] = nil
-    }
-
-    private static let savedKey = "openTabs"
-
-    private static func saved(for folder: URL) -> Saved? {
-        let data = stored(savedKey, folder)
-        return data.flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
+        drafts[SavedTabs.draftKey(provider, session)] = nil
     }
 
     // MARK: - Where it's kept
-
-    /// One small key per folder ("openTabs./path/to/folder"), not one dictionary of every
-    /// folder rewritten on each change.
-    private static func key(_ base: String, _ folder: URL) -> String { base + "." + folder.standardizedFileURL.path }
-
-    /// The folder's own key, else its entry in the dictionary older builds kept.
-    private static func stored(_ base: String, _ folder: URL) -> Data? {
-        let defaults = UserDefaults.standard
-        if let data = defaults.data(forKey: key(base, folder)) { return data }
-        return defaults.dictionary(forKey: base)?[folder.standardizedFileURL.path] as? Data
-    }
 
     /// Temporary folders and dev runs (any KORE_ hook) leave nothing behind: agents' scratch
     /// folders would otherwise pile up in the shared defaults.
@@ -2231,7 +2096,7 @@ extension Workspace {
         let oldKey = old.standardizedFileURL.path
         guard new.standardizedFileURL.path != oldKey else { return }
         let defaults = UserDefaults.standard
-        for base in [Self.savedKey, Self.explorerKey] { defaults.removeObject(forKey: Self.key(base, old)) }
+        for key in [SavedTabs.key(for: old), FolderKeys.key(Self.explorerKey, old)] { defaults.removeObject(forKey: key) }
         earlierFolders.append(old)
         folder = new
         if Self.open[oldKey] === self { Self.open[oldKey] = nil }

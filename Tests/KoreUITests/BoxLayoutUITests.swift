@@ -1,6 +1,7 @@
 import Foundation
 import HostClient
 import KoreCore
+import KoreModel
 import LinkProtocol
 import Testing
 

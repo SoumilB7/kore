@@ -4,6 +4,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 /// Archive through Arsenal (the owner via Kore-main, 2026-12-01): a chat opens a helper, takes its
 /// answer, and at Window archives it: its tab closes and History archives it (another window's

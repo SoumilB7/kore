@@ -3,6 +3,7 @@ import KoreCore
 import Observation
 import src
 import SwiftUI
+import KoreModel
 
 /// The active tab: a file, a sub-agent, the provider picker, or a chat. The chats' view stays
 /// under the others once a chat has shown, hidden, so going back to a chat is as quick as

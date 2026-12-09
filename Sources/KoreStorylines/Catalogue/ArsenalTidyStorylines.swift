@@ -3,6 +3,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 /// The user's group "Mine" of two tabs: what no agent moves, regroups or closes.
 @MainActor

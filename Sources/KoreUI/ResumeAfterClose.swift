@@ -1,4 +1,5 @@
 import AppKit
+import KoreModel
 import src
 import SwiftUI
 
@@ -12,16 +13,6 @@ import SwiftUI
 /// dimmed window (`KoreAsk`): a row per chat, what it was doing, ticked; Resume sends each ticked
 /// chat a short note, as if typed. Not now, Esc or a click beside it lets it go for good. A box's
 /// chats run on there, so a box window notes none; a rested chat has no live work, so it's never offered.
-
-/// A chat working as its window went: its sub-agents and background commands then (nil: none),
-/// whether a turn ran, whether an approval waited on you, and its queued sends.
-struct SavedWork: Codable, Equatable {
-    var agents: Int?
-    var commands: Int?
-    var turn: Bool? = nil
-    var waiting: Bool? = nil
-    var queued: Int? = nil
-}
 
 /// The chats a reopened window offers to carry on, picked by default.
 package struct ResumeOffer: Equatable {

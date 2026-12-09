@@ -1,6 +1,7 @@
 import AppKit
 import HostClient
 import KoreCore
+import KoreModel
 import Observation
 import src
 import SwiftUI

@@ -1,6 +1,7 @@
 import Foundation
 import KoreCore
 @testable import src
+import KoreModel
 import Testing
 
 @testable import KoreUI

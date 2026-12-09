@@ -3,6 +3,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 /// The helper's ground rule (the owner via Kore-main, 2026-12-03): a chat opens a helper with a
 /// first message; the helper's CLI reads "If anything is unclear, … ask before doing it." in front

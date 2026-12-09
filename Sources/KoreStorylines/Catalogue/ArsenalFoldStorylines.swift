@@ -3,6 +3,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 /// Any tab group folds and opens from a chat (the owner via Kore-main, 2026-12-04: "the ability to
 /// minimize and expand the groups"): the user's own group "Mine", its tab in front, folds from

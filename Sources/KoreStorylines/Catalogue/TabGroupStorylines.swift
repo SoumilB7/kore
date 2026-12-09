@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import KoreUI
+import KoreModel
 
 // Browser-style tab groups (z-docs/design/tab-groups.html), on four chat tabs: made by holding
 // a tab on another, folded and opened by the chip, closed at once, a tab dragged out, and kept

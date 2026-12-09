@@ -1,9 +1,11 @@
 import Foundation
 import KoreCore
+import KoreModel
 import Testing
 
 @testable import KoreUI
 @testable import src
+@testable import KoreModel
 
 /// Tab groups and the strip as an Arsenal ability (the owner via Kore-main, 2026-11-24): a chat
 /// groups the tabs it opens, moves, folds, renames and shows them in its own window; the user's

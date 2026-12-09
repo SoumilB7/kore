@@ -1,5 +1,6 @@
 import AppKit
 import KoreUI
+import KoreModel
 
 // Every item of Kore's own menus chosen once, its effect checked (`--tag drive`): the explorer's
 // (one row and several), the editor's status bar, and the tab strip's (one tab, several, its end, +).

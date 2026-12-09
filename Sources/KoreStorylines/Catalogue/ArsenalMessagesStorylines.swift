@@ -3,6 +3,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 // Messages from other chats (arsenal-messages.html, the owner via Kore-main, 2026-12-02): an
 // orchestrator's ask is a message box with its sender's tag; a report is never a message while

@@ -1,7 +1,9 @@
 import Foundation
+import KoreModel
 import Testing
 
 @testable import KoreUI
+@testable import KoreModel
 
 /// Browser-style tab groups: made by resting a tab on another, folded to a chip, moved, closed
 /// at once, and kept with the window.

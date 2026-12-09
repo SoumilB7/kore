@@ -2,6 +2,7 @@ import AgentTools
 import Foundation
 import KoreCore
 import src
+import KoreModel
 
 /// A window as a chat's agent sees it (`kore_list_chats`, the owner via Kore-main 2026-11-24): its
 /// tabs in strip order by id, the one in front, and its groups with their tabs by id. A chat's tab

@@ -1,4 +1,5 @@
 import Foundation
+import KoreModel
 import Observation
 import src
 
@@ -7,14 +8,6 @@ package enum BoardMetrics {
     package static let chip = Size.Board.chip
     @MainActor package static var tileHeader: CGFloat { Size.Board.tileHeader }
     package static let liveFull = Size.Board.liveFull
-}
-
-/// A board as it's saved with the window's tabs: its layout with its undo steps, and each
-/// tile's chat as a tab would save it (by session id; no pixel sizes).
-struct SavedBoard: Codable, Equatable {
-    var history: BoardHistory
-    /// By tile id.
-    var chats: [String: Workspace.Saved.Tab]
 }
 
 /// A board tab's state: its layout and steps, the chat in each tile, which tile has focus or is

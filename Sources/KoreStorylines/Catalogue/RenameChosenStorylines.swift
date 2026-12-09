@@ -1,5 +1,6 @@
 import AppKit
 import KoreUI
+import KoreModel
 
 // A rename field opens with the name chosen (the owner, 2026-12-04: "the name should be selected
 // so that I can directly click rename and type"): Rename, then type, and what's typed is the new

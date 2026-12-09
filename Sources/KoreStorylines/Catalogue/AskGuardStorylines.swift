@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import KoreUI
 import src
+import KoreModel
 
 // What a question must not do (review of 0.3.10): wait in a closed window, let the window behind
 // take keys or its title bar's buttons, or ask twice about one file; and a cut pasted twice is

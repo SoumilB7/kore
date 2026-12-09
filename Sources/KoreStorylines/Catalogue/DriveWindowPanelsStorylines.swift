@@ -4,6 +4,7 @@ import KoreCore
 import KoreLink
 import KoreUI
 import src
+import KoreModel
 
 // The folder window's own controls that no other storyline uses as a person does: the space
 // beside Go to File and beside a floating explorer, History's Rename, Archive and archived view,

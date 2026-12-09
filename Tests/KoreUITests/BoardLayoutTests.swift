@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import KoreModel
 import Testing
 
 @testable import KoreUI
@@ -269,7 +270,7 @@ struct BoardLayoutTests {
     @Test func undoKeepsAHundredSteps() {
         var history = BoardHistory(Board())
         for n in 0..<150 { history.apply { $0.rename($0.sections[0].id, to: "n\(n)") } }
-        #expect(history.undoStack.count == Size.Board.undoDepth)
+        #expect(history.undoStack.count == BoardHistory.undoDepth)
     }
 
     @Test func aBoardAndItsStepsRoundTrip() throws {

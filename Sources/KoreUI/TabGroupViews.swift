@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import KoreModel
 
 /// A tab group's chip before its tabs: its name in its colour on a wash of it, or a dot for an
 /// unnamed one. A click folds the group to the chip (its count, and a point while a chat in it

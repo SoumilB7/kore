@@ -4,6 +4,7 @@ import HostClient
 import KoreUI
 import LinkProtocol
 import src
+import KoreModel
 
 // The UI at scale, its second round (scripts/ui-scale.sh): the areas the first round left out —
 // the terminal, the agent map, History and both pickers at 30 tabs; a group's whole popup and
