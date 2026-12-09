@@ -135,20 +135,27 @@ struct PastSessionTests {
     // MARK: The readers
 
     /// Claude's: the transcript's newest page as events, a long file read from its end.
+    ///
+    /// It measures the read's own work, never the wall clock (which failed it at high load):
+    /// from the end only back to the compaction, nothing indexed after, and the whole of a long
+    /// file read on this thread's own CPU clock.
     @Test func claudesReaderTakesTheNewestPageOfALongTranscript() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("past-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         // Past the size read from its end (`ClaudeTranscript.tailFrom`), with a compaction near
         // the end: only what's after it is read.
-        func transcript(_ name: String, compactAt: Int?) throws -> URL {
+        // The file and where its compaction's line starts.
+        func transcript(_ name: String, compactAt: Int?) throws -> (file: URL, compaction: UInt64?) {
             let file = dir.appendingPathComponent(name)
             var data = Data()
+            var compaction: UInt64?
             let filler = String(repeating: "x", count: 2000)
             var parent = "null"
             for i in 0..<3000 {
                 let user = "u\(i)", answer = "a\(i)"
                 if i == compactAt {
+                    compaction = UInt64(data.count)
                     data += Data((#"{"type":"system","subtype":"compact_boundary","uuid":"c\#(i)","parentUuid":null,"logicalParentUuid":\#(parent),"timestamp":"2026-11-20T10:00:00.000Z","content":"Conversation compacted"}"# + "\n").utf8)
                     parent = "\"c\(i)\""
                 }
@@ -158,27 +165,41 @@ struct PastSessionTests {
             }
             try data.write(to: file)
             #expect(ClaudeHistory.size(of: file) > ClaudeTranscript.tailFrom)
-            return file
+            return (file, compaction)
         }
         func answers(_ page: PastPage) -> [String] {
             page.events.compactMap { if case .text(_, .answer, let text, _) = $0 { text } else { nil } }
         }
         // No compaction: its newest turns only.
-        let plain = try transcript("plain.jsonl", compactAt: nil)
-        var began = ContinuousClock.now
+        let plain = try transcript("plain.jsonl", compactAt: nil).file
         let newest = try #require(await PastPage.claude(ClaudeTranscript(file: plain), id: "s", folder: dir))
-        let plainTook = ContinuousClock.now - began
         #expect(answers(newest) == (2990..<3000).map { "answer \($0)" })
         #expect(newest.more, "earlier history stays to be read")
-        // A compaction near the end: read back to it, from the end of the file.
-        let compacted = try transcript("compacted.jsonl", compactAt: 2980)
-        began = ContinuousClock.now
-        let tail = try #require(await PastPage.claude(ClaudeTranscript(file: compacted), id: "s", folder: dir))
-        let tailTook = ContinuousClock.now - began
+        // Reading all of it (back from the end, then indexed) is the reader's own few hundred
+        // milliseconds of CPU, whatever else the Mac runs.
+        let whole = Self.cpu {
+            let reader = ClaudeTranscript(file: plain)
+            _ = reader.latest()
+            _ = reader.page(userTurns: PastPage.claudeTurns)
+        }
+        #expect(whole < .seconds(2), "12 MB read whole: \(whole) of CPU")
+        // A compaction near the end: read back to it, from the end of the file, and no further.
+        let (compacted, compaction) = try transcript("compacted.jsonl", compactAt: 2980)
+        let reader = ClaudeTranscript(file: compacted)
+        let tail = try #require(await PastPage.claude(reader, id: "s", folder: dir))
         #expect(answers(tail).last == "answer 2999" && !answers(tail).contains("answer 2979"))
         #expect(tail.more)
-        #expect(plainTook < .seconds(2) && tailTook < .milliseconds(500), "12 MB: \(plainTook), from its end: \(tailTook)")
-        print("past page read: 12 MB whole \(plainTook), from its end \(tailTook)")
+        #expect(reader.length == 0, "the page came from the end: nothing was indexed")
+        let latest = try #require(ClaudeTranscript(file: compacted).latest())
+        #expect(latest.from == compaction && latest.end == ClaudeHistory.size(of: compacted), "read back to the compaction only")
+        print("past page read: 12 MB whole \(whole) of CPU, from its end \((latest.end - latest.from) >> 10) KB")
+    }
+
+    /// The CPU this thread spends on `work`: what other processes run doesn't add to it.
+    nonisolated static func cpu(_ work: () -> Void) -> Duration {
+        let started = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        work()
+        return .nanoseconds(Int64(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - started))
     }
 
     /// Codex's: a page of turns as events.

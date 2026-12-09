@@ -197,7 +197,15 @@ struct BoxOwnTailnetTests {
     /// 0.3.10b (R3, live): Kore's own tailnet (kore-host's kore-tailnet child) killed under a
     /// listening box: nothing started it again, and the box stayed off KoreNet until kore-host
     /// restarted. Its listen ending says so: it starts again after its first wait, and listens.
+    ///
+    /// It follows the box's own steps (ended with its first wait, restarting, started, listening),
+    /// never a clock: at high load the 1 s wait and the start took 8 s against a 5 s limit.
     @Test func killedKoresOwnStartsAgainAndListens() async throws {
+        let said = Mutex<[String]>([])
+        let watch = HostJournal.watch { line in
+            if line.hasPrefix("korenet own") { said.withLock { $0.append(line) } }
+        }
+        defer { HostJournal.unwatch(watch) }
         let starts = Mutex<[HandoffTailnet]>([])
         let box = BoxTailnet(
             installed: { (.missing(.absent), nil) }, helper: { URL(fileURLWithPath: "/opt/kore/kore-tailnet") },
@@ -212,13 +220,17 @@ struct BoxOwnTailnetTests {
         await until("listening on Kore's own") { rig.host.net?.listening == true && rig.host.net?.userspace == true }
         let first = try #require(starts.withLock { $0.first })
         first.die()
-        // Its first wait is a second: bounded here at 5.
-        let end = ContinuousClock.now + .seconds(5)
-        while !(starts.withLock({ $0.count }) == 2 && rig.host.net?.listening == true), ContinuousClock.now < end {
-            try await Task.sleep(for: .milliseconds(20))
+        // Ended, with its first wait (a second), then started again and listening.
+        await until("ended, its first wait said") { said.withLock { $0 }.contains { $0.hasPrefix("korenet own ended") } }
+        let ended = said.withLock { $0 }.first { $0.hasPrefix("korenet own ended") } ?? ""
+        #expect(ended.contains("restart=1") && ended.contains("in=1s"), "\(ended)")
+        await until("restarting after it") { said.withLock { $0 }.contains { $0.hasPrefix("korenet own restarting") } }
+        await until("started again and listening") {
+            starts.withLock { $0.count } == 2 && rig.host.net?.listening == true
         }
         #expect(starts.withLock { $0.count } == 2, "Kore's own wasn't started again")
         #expect(rig.host.net?.listening == true && rig.host.net?.userspace == true)
+        #expect(said.withLock { $0 }.filter { $0.hasPrefix("korenet own ended") }.count == 1, "\(said.withLock { $0 })")
     }
 
     /// Its helper ended while its node waited for a sign-in (no listen to break): the end itself
