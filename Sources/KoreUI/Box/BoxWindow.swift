@@ -144,6 +144,12 @@ final class BoxBinding {
         }
         // D1: a phone's "Show on the Mac" in this window, as in a Mac's own window.
         connection.onSelect(connection.windowId(of: folder)) { [weak self] chatId in self?.show(chatId) }
+        // F30: what the box says needs the user in a chat this Mac doesn't follow, for the phones
+        // this Mac serves (its tab's mark reads the connection itself).
+        connection.onAttention(key) { [weak self] chatId, ended in
+            guard let tap = LinkTaps.boxAttention, let chat = self?.shownChat(chatId) else { return }
+            tap(chat, ended)
+        }
         // 1.10: where each chat lives (a replica's dimmed tab and pill).
         let alias = alias
         connection.onChatMeta(key) { [weak connection] ids in
@@ -158,6 +164,7 @@ final class BoxBinding {
         BoxFileCache.shared.windowClosed(key)
         connection.onTabs(key, nil)
         connection.onChatMeta(key, nil)
+        connection.onAttention(key, nil)
         connection.onSelect(connection.windowId(of: folder), nil)
         connection.forgetShown(connection.windowId(of: folder))
         if filesMade { files.stop() }

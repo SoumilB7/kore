@@ -259,6 +259,7 @@ package final class LinkFeed {
         attention = LinkAttention()
         guard taps else { return }
         LinkTaps.event = { [weak self] chat, event in self?.noted(chat, event) }
+        LinkTaps.boxAttention = { [weak self] chat, ended in self?.boxNoted(chat, ended) }
         LinkTaps.dirty = { [weak self] in self?.transcriptMarked() }
         LinkTaps.layout = { [weak self] in self?.markLayout() }
         LinkTaps.draft = { [weak self] chat in self?.draftTyped(chat) }
@@ -273,6 +274,7 @@ package final class LinkFeed {
         if taps {
             LinkTaps.on = false
             LinkTaps.event = nil
+            LinkTaps.boxAttention = nil
             LinkTaps.dirty = nil
             LinkTaps.layout = nil
             LinkTaps.draft = nil
@@ -378,6 +380,16 @@ package final class LinkFeed {
         dirtyChats.insert(chat.id.uuidString)
         _ = recency.noted(chat, event)
         if let turn = attention.noted(chat, event) {
+            for client in clients where !client.holding { client.sink.send(turn) }
+        }
+        schedule(now: false, attentionOnly: true)
+    }
+
+    /// F30: a box chat this Mac doesn't follow: its cards (the box's) are looked at again, and a
+    /// turn end the box told is relayed as this Mac's chat's.
+    func boxNoted(_ chat: Chat, _ ended: AttnTurn?) {
+        attention.mark(chat.id.uuidString)
+        if let ended, let turn = attention.relayed(chat, ended) {
             for client in clients where !client.holding { client.sink.send(turn) }
         }
         schedule(now: false, attentionOnly: true)

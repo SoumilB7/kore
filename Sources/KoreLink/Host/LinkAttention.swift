@@ -42,6 +42,15 @@ final class LinkAttention {
         }
     }
 
+    /// F30: a box chat's turn end the box told, as this Mac's chat's.
+    func relayed(_ chat: Chat, _ turn: AttnTurn) -> LinkMessage? {
+        let outcome: AttnTurn.Outcome = turn.outcome == .finished ? .finished : .failed
+        return ledger.turnEnded(
+            AttnTurn(
+                chatId: chat.id.uuidString, provider: chat.provider.id, window: chat.folder.lastPathComponent, chatTitle: chat.title,
+                turnId: turn.turnId, outcome: outcome, at: (Date().timeIntervalSince1970 * 1000).rounded()))
+    }
+
     /// Opens and clears since the last look, for the chats that changed (all with `everything`).
     func look(_ chats: [String: Chat], everything: Bool) -> [LinkMessage] {
         let ids = everything ? Set(chats.keys).union(withItems) : dirty
@@ -60,11 +69,12 @@ final class LinkAttention {
         return out
     }
 
+    /// A chat's cards; a box chat this Mac doesn't follow, the box's (F30).
     static func items(_ chat: Chat) -> [AttnItem] {
         LinkSnapshot.cards(chat).map { card in
             AttnItem(
                 chatId: chat.id.uuidString, provider: chat.provider.id, window: chat.folder.lastPathComponent, chatTitle: chat.title,
                 kind: AttnItem.kind(card.kind), cardId: card.id)
-        }
+        } + chat.boxCards
     }
 }

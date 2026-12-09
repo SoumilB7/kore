@@ -1649,6 +1649,15 @@ private struct TabMark: View {
                 ReminderLeft(text: left, story: story)
             } else {
                 ChatLogo(chat: chat, size: Size.logoTab, story: story)
+                    .overlay(alignment: .topTrailing) {
+                        // F30: a box chat not followed here: the box's card waiting, or its turn
+                        // end not yet seen, as a board shows a chat's.
+                        if let mark = chat.boxAttention {
+                            Circle().fill(mark == .failed ? Theme.danger : Theme.accent).frame(width: Size.dot, height: Size.dot)
+                                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+                                .storyMark(story.part(mark == .waiting ? .needsYou : .done))
+                        }
+                    }
             }
         } else if let board = tab.board {
             BoardMark(board: board, active: active, story: story)

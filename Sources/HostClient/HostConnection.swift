@@ -349,6 +349,9 @@ package final class HostConnection {
     @ObservationIgnored private var metaWatchers: [String: @MainActor ([String]) -> Void] = [:]
     /// Told when the box's windows or chats changed (a snapshot, a delta that names either), by key.
     @ObservationIgnored private var tabWatchers: [String: @MainActor () -> Void] = [:]
+    @ObservationIgnored private var attentionWatchers: [String: @MainActor (_ chatId: String, _ ended: AttnTurn?) -> Void] = [:]
+    /// What in the box's chats needs the user, from its `attn.*` (F30).
+    package private(set) var attention = BoxAttention()
     /// Box windows' open explorer folders (1.8 `fs.watch`), by window, and who hears their changes.
     @ObservationIgnored package var fileWatchers: [String: (folders: Set<String>, changed: (@MainActor (BoxChange) -> Void)?)] = [:]
     /// Running box copies' progress (1.11 `fs.progress`), by command id.
@@ -391,6 +394,7 @@ package final class HostConnection {
             lastHeard = state.updated.map(Date.init(timeIntervalSince1970:))
             heardAt = lastHeard
             usageCursor = state.usageCursor
+            attention = BoxAttention(heardAt: state.attnAt)
         }
         // Sends a quit Kore didn't get to: they go once the box is back; their answers aren't
         // waited on (the chat shows them when the box does).
@@ -644,6 +648,16 @@ package final class HostConnection {
     /// either (a chat opened on the box, the phone, another Mac). Nil stops it.
     package func onTabs(_ key: String, _ action: (@MainActor () -> Void)?) { tabWatchers[key] = action }
 
+    /// A chat's attention changed (F30): its cards, or a turn end that's news (one this Mac
+    /// doesn't follow).
+    package func onAttention(_ key: String, _ action: (@MainActor (_ chatId: String, _ ended: AttnTurn?) -> Void)?) {
+        attentionWatchers[key] = action
+    }
+
+    private func attentionChanged(_ chatId: String, _ ended: AttnTurn?) {
+        for watcher in attentionWatchers.values { watcher(chatId, ended) }
+    }
+
     package func onSync(_ folder: String, _ read: (@MainActor (Data) -> Void)?) { syncReaders[folder] = read }
 
     // MARK: Following chats
@@ -651,6 +665,7 @@ package final class HostConnection {
     package func follow(_ follower: any HostFollower) {
         guard let id = follower.chatId else { return }
         followers[id] = Weak(follower: follower)
+        attention.seen(id)
         if let count = expired.removeValue(forKey: id) {
             follower.refused(count == 1 ? "A message from before Kore quit waited over a day and wasn't sent" : "\(count) messages from before Kore quit waited over a day and weren't sent")
         }
@@ -1330,6 +1345,7 @@ package final class HostConnection {
             for id in removed ?? [] {
                 self.chats[id] = nil
                 followers[id]?.follower?.meta(nil)
+                attention.gone(id)
             }
             if let chats, !chats.isEmpty { for watcher in metaWatchers.values { watcher(chats.map(\.id)) } }
             if chats?.isEmpty == false, BoxUpdates.shared.latest != nil, let box = BoxUpdates.Box(self), !box.working {
@@ -1337,6 +1353,17 @@ package final class HostConnection {
             }
             if windows != nil || chats?.isEmpty == false { for watcher in tabWatchers.values { watcher() } }
             saveSoon()
+        case .attnState(_, let open, let recent):
+            let before = Set(attention.openChats)
+            let news = attention.state(open: open, recent: recent, followed: isFollowed)
+            let ended = Dictionary(news.map { ($0.chatId, $0) }, uniquingKeysWith: { _, b in b })
+            for id in before.union(attention.openChats).union(ended.keys).sorted() { attentionChanged(id, ended[id]) }
+            saveSoon()
+        case .attnEvent(_, let op, let item, let key, let turn):
+            let chatId = item?.chatId ?? turn?.chatId ?? key.map { key in String(key.prefix { $0 != "/" }) }
+            let news = attention.event(op, item: item, key: key, turn: turn, followed: isFollowed)
+            if let chatId { attentionChanged(chatId, news) }
+            if turn != nil { saveSoon() }
         case .historyPage(let id, _, let sessions, _):
             historyAsks.removeValue(forKey: id)?.resume(returning: sessions)
         case .result(let result):
@@ -1580,6 +1607,7 @@ package final class HostConnection {
             state.folders = self.folders
             state.updated = self.heardAt?.timeIntervalSince1970
             state.usageCursor = self.usageCursor
+            state.attnAt = self.attention.heardAt
             self.cache.save(state)
         }
     }

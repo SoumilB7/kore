@@ -1,5 +1,6 @@
 import AppKit
 import HostClient
+import LinkProtocol
 import Observation
 import src
 
@@ -11,6 +12,9 @@ package enum LinkTaps {
     package static var on = false
     /// Every event a chat applies, once its stores have it, while `on`.
     package static var event: ((Chat, ChatEvent) -> Void)?
+    /// A box chat this Mac doesn't follow: the box said its cards changed, or a turn of it ended
+    /// (F30), while `on`.
+    package static var boxAttention: ((Chat, AttnTurn?) -> Void)?
     /// A transcript marked entries changed (`linkDirtyFrom`), while `on`: the link looks soon.
     package static var dirty: (() -> Void)?
     /// A window opened or closed (its tabs are observed), while `on`.

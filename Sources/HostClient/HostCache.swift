@@ -48,6 +48,8 @@ package final class HostCache: Sendable {
         package var updated: Double?
         /// Phase 18: where the box's usage ledger was read to (`usage.since`).
         package var usageCursor: Int?
+        /// The box's last turn end heard, on its clock (`BoxAttention.heardAt`).
+        package var attnAt: Double?
 
         package init() {}
     }
