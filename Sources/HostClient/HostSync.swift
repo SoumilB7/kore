@@ -430,12 +430,15 @@ package enum SyncBatch {
 /// "path\tsize\tmtime" a line, sorted by the path's bytes (sort(1) under LC_ALL=C): the agreed
 /// list and the two sides' lists are read as streams, never held whole.
 package enum SyncLines {
-    static func line(_ path: String, _ stat: SyncStat) -> String { "\(path)\t\(stat.size)\t\(stat.mtime)\n" }
+    /// 0.3.14: a fourth field, the content hash, where one is known.
+    static func line(_ path: String, _ stat: SyncStat) -> String {
+        "\(path)\t\(stat.size)\t\(stat.mtime)" + (stat.hash.map { "\t" + $0 } ?? "") + "\n"
+    }
 
     static func parse(_ line: Substring) -> (String, SyncStat)? {
         let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
-        guard parts.count == 3, let size = Int64(parts[1]), let mtime = Int64(parts[2]) else { return nil }
-        return (String(parts[0]), SyncStat(size: size, mtime: mtime))
+        guard parts.count == 3 || parts.count == 4, let size = Int64(parts[1]), let mtime = Int64(parts[2]) else { return nil }
+        return (String(parts[0]), SyncStat(size: size, mtime: mtime, hash: parts.count == 4 && !parts[3].isEmpty ? String(parts[3]) : nil))
     }
 
 
@@ -577,6 +580,14 @@ package final class SyncManifest: @unchecked Sendable {
         replace(with: next)
     }
 
+    /// 0.3.14: the agreed files as a hash tree (`SyncFolders`), to compare with the box's.
+    func folders() -> SyncFolders {
+        let folders = SyncFolders()
+        let reader = SyncLines.Reader(url)
+        while let (path, stat) = reader.next() { folders.set(path, stat) }
+        return folders
+    }
+
     func replace(with file: URL) {
         _ = try? FileManager.default.replaceItemAt(url, withItemAt: file)
         if !exists { try? FileManager.default.moveItem(at: file, to: url) }
@@ -654,6 +665,25 @@ package final class HostSync {
     @ObservationIgnored package private(set) var syncBytes = 0
     @ObservationIgnored package private(set) var wholeLists = 0
     @ObservationIgnored package private(set) var resumes = 0
+    /// 0.3.14 (`SyncTreeWire`): this Mac's content hashes, read only for a file whose time moved.
+    @ObservationIgnored private let hashes = SyncHashCache()
+    /// The box's root compared with the agreed tree, and (when they differ) the folders asked.
+    @ObservationIgnored private var descent: Task<Void, Never>?
+    /// The box couldn't say its tree (an answer missing, a folder too big): lists as before.
+    @ObservationIgnored private var treeOff = false
+    /// Off: the whole list always (tests: as with a box from before trees).
+    @ObservationIgnored package var trees = true
+    /// Tree compares (tests; the log): roots heard, roots equal, `sync.tree` asks, files they listed.
+    @ObservationIgnored package private(set) var treeRoots = 0
+    @ObservationIgnored package private(set) var treeEqual = 0
+    @ObservationIgnored package private(set) var treeAsks = 0
+    @ObservationIgnored package private(set) var treeFiles = 0
+    /// Folders one `sync.tree` asks for at most.
+    static let treeAsk = 500
+    /// Files this Mac read for a hash (tests).
+    package var macHashed: Int { hashes.hashed }
+    /// No round, list or compare under way (tests).
+    package var idle: Bool { !running && listing == nil && descent == nil && listed == nil }
     /// The next round may delete in bulk (the user said so).
     @ObservationIgnored private var deletesAllowed = false
     /// Files moved either way so far, and rounds run (tests: an echo would add to them).
@@ -762,6 +792,8 @@ package final class HostSync {
         gathering = nil
         steady?.cancel()
         steady = nil
+        descent?.cancel()
+        descent = nil
         channel?.close()
         channel = nil
         routeRetryTask?.cancel()
@@ -852,6 +884,8 @@ package final class HostSync {
         compared = false
         listing?.close()
         listing = nil
+        descent?.cancel()
+        descent = nil
     }
 
     /// The box's watch from before the drop, by its id: what changed meanwhile comes, no list.
@@ -887,9 +921,14 @@ package final class HostSync {
         watchId = nil
         listing?.close()
         listing = nil
+        descent?.cancel()
+        descent = nil
+        // 0.3.14: a box that keeps hash trees says its root (no agreed list yet: everything differs,
+        // and the first compare lists it all, with hashes).
+        let tree = trees && !treeOff && connection.caps.contains(SyncTreeWire.cap)
         let folder = pair.box, connection = connection
         Task { [weak self] in
-            let result = await connection.command { HostWire.syncWatch(id: $0, folder: folder, watch: "") }
+            let result = await connection.command { HostWire.syncWatch(id: $0, folder: folder, watch: "", tree: tree) }
             if !result.ok, let self, self.started {
                 self.notice = result.code == .invalid ? "\(NodeNames.name(self.pair.alias)) can't sync yet · update it" : result.message ?? "Sync paused"
             }
@@ -916,6 +955,13 @@ package final class HostSync {
             resumeFrom = changed.watch ?? resumeFrom
             return kick()
         }
+        // 0.3.14: the whole list as the box's hash tree's root: compared, and only what differs asked.
+        if changed.all == true, let root = changed.tree {
+            listing?.close()
+            listing = nil
+            boxWatches = changed.watching ?? true
+            return compare(root: root, watch: changed.watch)
+        }
         // Every path the box names is checked here: relative, plain parts, no control characters.
         // One that isn't is dropped and said once.
         let valid = changed.paths.filter { SyncPath.valid($0.p) }
@@ -938,7 +984,7 @@ package final class HostSync {
             }
             if listing == nil { listing = SyncLines.Writer(scratch.appendingPathComponent("box-\(UUID().uuidString).tsv")) }
             for path in paths where !(path.gone ?? false) {
-                listing?.write(path.p, SyncStat(size: path.s ?? 0, mtime: path.m ?? 0))
+                listing?.write(path.p, SyncStat(size: path.s ?? 0, mtime: path.m ?? 0, hash: path.h))
             }
             guard changed.more != true, let writer = listing else { return }
             writer.close()
@@ -954,7 +1000,7 @@ package final class HostSync {
             }
         } else {
             for path in paths {
-                boxPending[path.p] = path.gone == true ? .some(nil) : .some(SyncStat(size: path.s ?? 0, mtime: path.m ?? 0))
+                boxPending[path.p] = path.gone == true ? .some(nil) : .some(SyncStat(size: path.s ?? 0, mtime: path.m ?? 0, hash: path.h))
             }
         }
         kick()
@@ -966,7 +1012,7 @@ package final class HostSync {
         // A change to carry with the link down and nothing dialling it (a kept sync, no window):
         // the sync is the need that dials it.
         if started, !connection.isOnline { connection.need() }
-        guard started, !running, listing == nil, connection.isOnline else { return }
+        guard started, !running, listing == nil, descent == nil, connection.isOnline else { return }
         if let file = listed {
             listed = nil
             macPending = []
@@ -992,6 +1038,93 @@ package final class HostSync {
         }
     }
 
+    /// 0.3.14: the box's root against the agreed tree. Equal: the box has what was agreed, and its
+    /// list is the agreed one. Else the folders whose hashes differ, a level at a time; the box's
+    /// list is theirs plus the agreed files under the folders that match.
+    private func compare(root: String, watch id: String?) {
+        descent?.cancel()
+        let manifest = manifest, scratch = scratch, folder = pair.box, connection = connection
+        descent = Task { [weak self] in
+            let ours = await Task.detached(priority: .utility) { manifest.folders() }.value
+            guard let self, !Task.isCancelled, self.started else { return }
+            self.treeRoots += 1
+            var listed: [String: SyncFolders.Listing] = [:]
+            var equal: Set<String> = []
+            if ours.root == root {
+                equal.insert("")
+                self.treeEqual += 1
+            } else {
+                var todo = [""]
+                while !todo.isEmpty {
+                    let ask = Array(todo.prefix(Self.treeAsk))
+                    let (result, raw) = await connection.commandRaw { HostWire.syncTree(id: $0, folder: folder, watch: id, folders: ask) }
+                    guard !Task.isCancelled, self.started else { return }
+                    guard result.ok, let raw, let answer = HostWire.syncTreeReply(raw), !answer.isEmpty else { return self.treeFailed() }
+                    self.treeAsks += 1
+                    self.syncBytes += raw.count
+                    todo.removeAll { answer[$0] != nil }
+                    for (path, value) in answer {
+                        guard let listing = value else { continue }
+                        listed[path] = listing
+                        self.treeFiles += listing.files.count
+                        for (name, digest) in listing.folders {
+                            let sub = path.isEmpty ? name : path + "/" + name
+                            if ours.digest(sub) == digest { equal.insert(sub) } else { todo.append(sub) }
+                        }
+                    }
+                }
+            }
+            let file = scratch.appendingPathComponent("box-\(UUID().uuidString).tsv")
+            let (listedNow, equalNow) = (listed, equal)
+            await Task.detached(priority: .utility) { Self.treeList(manifest: manifest, listed: listedNow, equal: equalNow, into: file) }.value
+            guard !Task.isCancelled, self.started else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            self.descent = nil
+            if let old = self.listed { try? FileManager.default.removeItem(at: old) }
+            self.listed = file
+            self.wholeLists += 1
+            self.watchId = id
+            self.kick()
+        }
+    }
+
+    /// The box couldn't say its tree: its whole list, as before.
+    private func treeFailed() {
+        descent = nil
+        treeOff = true
+        HostLog.note(pair.alias, "sync", "tree compare failed · whole list")
+        if started, connection.isOnline { watch() }
+    }
+
+    /// The box's list from a compare: the files of the folders it listed, and the agreed files of
+    /// those that matched (a folder neither listed nor matched is gone on the box).
+    nonisolated static func treeList(manifest: SyncManifest, listed: [String: SyncFolders.Listing], equal: Set<String>, into file: URL) {
+        let writer = SyncLines.Writer(file)
+        for (folder, listing) in listed {
+            for (name, stat) in listing.files { writer.write(folder.isEmpty ? name : folder + "/" + name, stat) }
+        }
+        let reader = SyncLines.Reader(manifest.url)
+        while let (path, stat) = reader.next() {
+            if agreedStands(path, listed: listed, equal: equal) { writer.write(path, stat) }
+        }
+        writer.close()
+    }
+
+    /// An agreed file is the box's too when the first folder above it the box didn't list matched.
+    nonisolated static func agreedStands(_ path: String, listed: [String: SyncFolders.Listing], equal: Set<String>) -> Bool {
+        if equal.contains("") { return true }
+        guard listed[""] != nil else { return false }
+        let parent = SyncFolders.parent(path).folder
+        var at = ""
+        for part in parent.split(separator: "/", omittingEmptySubsequences: false) where !parent.isEmpty {
+            at = at.isEmpty ? String(part) : at + "/" + part
+            if listed[at] == nil { return equal.contains(at) }
+        }
+        return false
+    }
+
     private func finished() {
         running = false
         rounds += 1
@@ -1006,10 +1139,10 @@ package final class HostSync {
     /// What to do with a path: `mac` and `box` as they are, `agreed` as they last agreed.
     /// `seed`: a fresh box copy, made the Mac's exactly.
     nonisolated package static func decide(mac: SyncStat?, box: SyncStat?, agreed: SyncStat?, seed: Bool = false) -> Act {
-        if mac == box { return .agree }
+        if SyncStat.same(mac, box) { return .agree }
         if seed { return mac != nil ? .push : .deleteBox }
-        if mac == agreed { return box != nil ? .pull : .deleteMac }
-        if box == agreed { return mac != nil ? .push : .deleteBox }
+        if SyncStat.same(mac, agreed) { return box != nil ? .pull : .deleteMac }
+        if SyncStat.same(box, agreed) { return mac != nil ? .push : .deleteBox }
         if mac == nil { return .pull }
         if box == nil { return .push }
         return .both
@@ -1035,7 +1168,7 @@ package final class HostSync {
             SyncPairs.save(settled, defaults)
         }
         tree.forgetAll()
-        let work = SyncRound(tree: tree, manifest: manifest, scratch: scratch, alias: pair.alias, caseless: caseless)
+        let work = SyncRound(tree: tree, manifest: manifest, scratch: scratch, alias: pair.alias, caseless: caseless, hashes: hashes)
         let plan = await Task.detached(priority: .utility) { work.whole(boxFile: boxFile, seed: seed) }.value
         defer { try? FileManager.default.removeItem(at: plan.agreedFile) }
         guard started, allowed(plan, whole: true), await carry(plan, low: true) else { return }
@@ -1045,7 +1178,7 @@ package final class HostSync {
     /// The changes since the last round: each changed path against its agreed state, the other
     /// side taken as agreed unless it said otherwise.
     private func changes(mac: Set<String>, box boxSide: [String: SyncStat?]) async {
-        let work = SyncRound(tree: tree, manifest: manifest, scratch: scratch, alias: pair.alias, caseless: caseless)
+        let work = SyncRound(tree: tree, manifest: manifest, scratch: scratch, alias: pair.alias, caseless: caseless, hashes: hashes)
         let plan = await Task.detached(priority: .utility) { work.changes(mac: mac, box: boxSide) }.value
         guard started, allowed(plan, whole: false), await carry(plan, low: false) else { return }
         let manifest = manifest, updates = plan.updates
@@ -1326,13 +1459,31 @@ package struct SyncRound: Sendable {
     let scratch: URL
     let alias: String
     let caseless: Bool
+    let hashes: SyncHashCache
 
-    package init(tree: SyncTree, manifest: SyncManifest, scratch: URL, alias: String, caseless: Bool) {
+    package init(tree: SyncTree, manifest: SyncManifest, scratch: URL, alias: String, caseless: Bool, hashes: SyncHashCache = SyncHashCache()) {
         self.tree = tree
         self.manifest = manifest
         self.scratch = scratch
         self.alias = alias
         self.caseless = caseless
+        self.hashes = hashes
+    }
+
+    /// 0.3.14: the Mac's file with its content hash, read only when its time moved against a side
+    /// that has one of the same size (a file touched but not changed is then the same).
+    func hashed(_ path: String, _ mac: SyncStat?, against others: [SyncStat?]) -> SyncStat? {
+        guard let mac, mac.hash == nil else { return mac }
+        let worth = others.contains { other in other.map { $0.hash != nil && $0.size == mac.size && $0.mtime != mac.mtime } ?? false }
+        return worth ? hashes.stat(tree, path) ?? mac : mac
+    }
+
+    /// What's agreed for a file both have: the Mac's, with the box's hash when they're the same
+    /// by size and time and only the box's was read.
+    static func merged(_ mac: SyncStat?, _ box: SyncStat?) -> SyncStat? {
+        guard var mac, mac.hash == nil, let box, box.hash != nil, box.size == mac.size, box.mtime == mac.mtime else { return mac }
+        mac.hash = box.hash
+        return mac
     }
 
     /// A name as a case-insensitive Mac volume compares it.
@@ -1378,10 +1529,10 @@ package struct SyncRound: Sendable {
             var path: String?
             for candidate in [m?.0, b?.0, o?.0].compactMap({ $0 }) where path.map({ SyncLines.before(candidate, $0) }) ?? true { path = candidate }
             guard let path else { break }
-            let mac = m.flatMap { SyncLines.same($0.0, path) ? $0.1 : nil }
+            let macListed = m.flatMap { SyncLines.same($0.0, path) ? $0.1 : nil }
             let boxStat = b.flatMap { SyncLines.same($0.0, path) ? $0.1 : nil }
             let old = o.flatMap { SyncLines.same($0.0, path) ? $0.1 : nil }
-            if mac != nil { m = macs.next() }
+            if macListed != nil { m = macs.next() }
             if boxStat != nil { b = boxes.next() }
             if old != nil {
                 o = olds.next()
@@ -1397,6 +1548,7 @@ package struct SyncRound: Sendable {
                 if !tree.plain(path) { plan.skippedLinks = true }
                 continue
             }
+            let mac = hashed(path, macListed, against: [old, boxStat])
             let act = HostSync.decide(mac: mac, box: boxStat, agreed: old, seed: seed)
             if act == .pull { pulled[fold(path)] = path }
             for (p, stat) in take(act, path, mac: mac, box: boxStat, into: plan, taken: &taken) {
@@ -1445,9 +1597,15 @@ package struct SyncRound: Sendable {
                 plan.skippedLinks = true
                 continue
             }
-            let macNow = tree.stat(path), boxStat = boxNow(path)
+            let boxStat = boxNow(path)
+            let macNow = hashed(path, tree.stat(path), against: [agreed[path], boxStat])
             let act = HostSync.decide(mac: macNow, box: boxStat, agreed: agreed[path])
-            if act == .agree, macNow == agreed[path] { continue }
+            if act == .agree, SyncStat.same(macNow, agreed[path]) {
+                // The same file (touched, not changed): nothing moves; the agreed list learns its
+                // time or hash.
+                if let now = Self.merged(macNow, boxStat), now != agreed[path] { plan.updates[path] = .some(now) }
+                continue
+            }
             if act == .pull { pulled[fold(path)] = path }
             for (p, stat) in take(act, path, mac: macNow, box: boxStat, into: plan, taken: &taken) { plan.updates[p] = .some(stat) }
         }
@@ -1471,11 +1629,12 @@ package struct SyncRound: Sendable {
     private func take(_ act: HostSync.Act, _ path: String, mac: SyncStat?, box: SyncStat?, into plan: SyncPlan, taken: inout Set<String>) -> [(String, SyncStat?)] {
         switch act {
         case .agree:
-            return [(path, mac)]
+            return [(path, Self.merged(mac, box))]
         case .push:
             plan.push.raw(path + "\n")
             plan.pushes += 1
-            return [(path, mac)]
+            // Its hash read here (it goes as it is), so the box's tree and the agreed one match.
+            return [(path, mac.flatMap { $0.hash == nil ? hashes.stat(tree, path) ?? $0 : $0 })]
         case .pull:
             // A file this Mac's rules leave out (an older box lists noisy files) never comes here.
             if tree.ignored(path) { return [] }

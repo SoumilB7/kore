@@ -48,6 +48,14 @@ package final class HostDaemon {
     package private(set) lazy var deviceId: String? = (try? BoxIdentity.loadOrCreate(paths))?.device.uuidString.lowercased()
     /// 0.3.14: sync watches kept through their link's drop, by client and folder (`park`).
     var parkedSyncs: [String: SyncWatch] = [:]
+    /// 0.3.14: each watched folder's content hashes, kept across its watches (`SyncTreeWire`).
+    private var syncHashes: [String: SyncHashCache] = [:]
+    func hashes(_ folder: String) -> SyncHashCache {
+        if let known = syncHashes[folder] { return known }
+        let made = SyncHashCache()
+        syncHashes[folder] = made
+        return made
+    }
     /// The key changes (`HostRekeys`) told to the linked owner devices, by device and time: those
     /// from before launch were said by `facts` and the box line already.
     var keyChangesTold: Set<String> = []
@@ -1052,7 +1060,7 @@ package final class HostDaemon {
                 name: ownerName ?? ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 

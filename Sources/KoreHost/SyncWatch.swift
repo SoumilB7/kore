@@ -29,6 +29,13 @@ final class SyncWatch {
     private var recentBytes = 0
     static let keptBytes = 512 * 1024
     static let keptFor: TimeInterval = 600
+    /// 0.3.14: its client compares hash trees (`SyncTreeWire`): set before `start`, the folder's
+    /// content hashes (the box's, kept across watches). The whole list goes as the root's hash
+    /// alone, the client asks for the folders that differ (`treeListing`), changes carry content
+    /// hashes, and a file touched but not changed isn't said.
+    var hashes: SyncHashCache?
+    /// The folder's hash tree, once read.
+    private(set) var folders: SyncFolders?
     private let tree: SyncTree
     /// Where its messages go: the link's socket (nowhere while it's parked: `since` has them).
     var push: (Data) -> Void
@@ -185,13 +192,18 @@ final class SyncWatch {
             everything = false
             pending = []
             working = true
+            let hashes = hashes, id = id
             Task.detached(priority: .utility) { [weak self] in
                 guard tree.rootExists else {
                     await self?.done([], missing: true)
                     return
                 }
-                let messages = Self.all(tree.list(cap: Self.fileCap), folder: folder, watching: watching)
-                await self?.done(messages)
+                let files = tree.list(cap: Self.fileCap)
+                if let hashes, let built = Self.hashTree(files, tree: tree, hashes: hashes) {
+                    await self?.done([Self.rootMessage(built, folder: folder, watching: watching, id: id)], folders: built)
+                    return
+                }
+                await self?.done(Self.all(files, folder: folder, watching: watching))
             }
             return
         }
@@ -199,10 +211,52 @@ final class SyncWatch {
         let paths = pending
         pending = []
         working = true
+        if let hashes, folders != nil {
+            Task.detached(priority: .utility) { [weak self] in
+                let changed = Self.changed(paths, tree: tree, hashes: hashes)
+                await self?.told(changed)
+            }
+            return
+        }
         Task.detached(priority: .utility) { [weak self] in
             let messages = Self.changes(paths, tree: tree, folder: folder)
             await self?.done(messages)
         }
+    }
+
+    /// Tree mode: the changed paths' files now, hashed, and the ones gone (nil).
+    nonisolated static func changed(_ paths: Set<String>, tree: SyncTree, hashes: SyncHashCache) -> [(String, SyncStat?)] {
+        var out: [(String, SyncStat?)] = []
+        var seen: Set<String> = []
+        for relative in paths.sorted() where !tree.ignored(relative) {
+            let now = tree.list(at: relative)
+            if now.isEmpty, !(FileManager.default.fileExists(atPath: tree.url(relative).path) && tree.exact(relative)) {
+                if seen.insert(relative).inserted { out.append((relative, nil)) }
+            }
+            for path in now.keys.sorted() where seen.insert(path).inserted { out.append((path, hashes.stat(tree, path) ?? now[path])) }
+        }
+        return out
+    }
+
+    /// Tree mode: the changes go into the tree; a file whose bytes didn't change (touched, saved
+    /// as it was, checked out again) isn't said at all.
+    private func told(_ changed: [(String, SyncStat?)]) {
+        var entries: [[String: Any]] = []
+        for (path, stat) in changed {
+            guard let folders else { break }
+            if let stat {
+                let had = folders.file(path)
+                folders.set(path, stat)
+                if let had, let hash = had.hash, hash == stat.hash, had.size == stat.size { continue }
+                entries.append(Self.entry(path, stat))
+            } else {
+                folders.remove(path)
+                entries.append(["p": path, "gone": true])
+            }
+        }
+        done(stride(from: 0, to: entries.count, by: Self.piece).map {
+            Self.message(Array(entries[$0..<min($0 + Self.piece, entries.count)]), folder: folder, all: false, more: false)
+        })
     }
 
     /// 1.10 `sync.flush`: what this watch still has to say (changes gathered, a batch being read,
@@ -219,7 +273,8 @@ final class SyncWatch {
     }
 
     /// A batch read: its messages go, and the next starts if more came meanwhile.
-    private func done(_ messages: [Data], missing: Bool = false) {
+    private func done(_ messages: [Data], missing: Bool = false, folders: SyncFolders? = nil) {
+        if let folders { self.folders = folders }
         working = false
         listed = true
         guard !stopped else { return }
@@ -232,13 +287,61 @@ final class SyncWatch {
 
     /// The whole list as it first goes, built off the main thread.
     private func sendAll(_ files: [String: SyncStat]?) {
-        let folder = folder, watching = watching, id = id
+        let folder = folder, watching = watching, id = id, tree = tree
         working = true
+        if let hashes {
+            Task.detached(priority: .utility) { [weak self] in
+                let built = Self.hashTree(files, tree: tree, hashes: hashes)
+                let messages = built.map { [Self.rootMessage($0, folder: folder, watching: watching, id: id)] } ?? Self.all(nil, folder: folder, watching: watching)
+                await self?.done(messages, folders: built)
+            }
+            return
+        }
         Task.detached(priority: .utility) { [weak self] in
             let messages = Self.all(files, folder: folder, watching: watching, id: id)
             await self?.done(messages)
         }
     }
+
+    /// The listed files' hash tree, each file's content hash read (or known already).
+    nonisolated static func hashTree(_ files: [String: SyncStat]?, tree: SyncTree, hashes: SyncHashCache) -> SyncFolders? {
+        guard let files else { return nil }
+        let folders = SyncFolders()
+        for path in files.keys { if let stat = hashes.stat(tree, path) { folders.set(path, stat) } }
+        return folders
+    }
+
+    /// The whole list as a hash tree: its root's hash, and how many files it holds.
+    nonisolated static func rootMessage(_ folders: SyncFolders, folder: String, watching: (on: Bool, limit: Int?, folders: Int?), id: String) -> Data {
+        message([], folder: folder, all: true, more: false, watching: watching, extra: ["watch": id, "tree": folders.root, "files": folders.count])
+    }
+
+    /// 0.3.14 `sync.tree`: the asked folders' own files and subfolders' hashes, as many folders as
+    /// fit in `piece` entries (one at least, up to `treeMax`); a folder the box doesn't have is
+    /// said gone. Nil before the tree is read, or for a folder too big to say in one.
+    func treeListing(_ asked: [String]) -> [String: Any]? {
+        guard let folders else { return nil }
+        var out: [String: Any] = [:]
+        var entries = 0
+        for path in asked {
+            guard let listing = folders.listing(path) else {
+                out[path] = ["gone": true]
+                continue
+            }
+            let size = listing.files.count + listing.folders.count
+            if entries > 0, entries + size > Self.piece { break }
+            guard size <= Self.treeMax else { return nil }
+            entries += size
+            out[path] = [
+                "f": listing.files.map { name, stat -> [Any] in [name, stat.size, stat.mtime] + (stat.hash.map { [$0] } ?? []) },
+                "d": listing.folders.map { [$0.key, $0.value] },
+            ]
+        }
+        return out
+    }
+
+    /// Entries one folder may have to be told in one reply (else the whole list goes instead).
+    nonisolated static let treeMax = 50_000
 
     /// The changed paths' files now (a folder's whole tree), and the ones gone, in pieces.
     nonisolated static func changes(_ paths: Set<String>, tree: SyncTree, folder: String) -> [Data] {
@@ -271,7 +374,11 @@ final class SyncWatch {
         return messages
     }
 
-    private nonisolated static func entry(_ path: String, _ stat: SyncStat) -> [String: Any] { ["p": path, "s": stat.size, "m": stat.mtime] }
+    private nonisolated static func entry(_ path: String, _ stat: SyncStat) -> [String: Any] {
+        var entry: [String: Any] = ["p": path, "s": stat.size, "m": stat.mtime]
+        if let hash = stat.hash { entry["h"] = hash }
+        return entry
+    }
 
     private func message(_ paths: [[String: Any]], all: Bool, more: Bool, extra: [String: Any] = [:]) -> Data {
         Self.message(paths, folder: folder, all: all, more: more, watching: watching, extra: extra)

@@ -2,6 +2,7 @@
 import CryptoKit
 #endif
 import Foundation
+import KoreCore
 import LinkProtocol
 
 // What a box adds to the link (1.4, `docs/link-1.4-box.md`): every message shape the client sends
@@ -134,11 +135,44 @@ package enum HostWire {
     /// `watch` (0.3.14): "" for a watch the box keeps through a drop; a kept watch's id to take it
     /// up again (only that: `gone.watch` when it can't), with `seen`, the messages of it had here.
     /// Nil: as before.
-    package static func syncWatch(id: String, folder: String, watch: String? = nil, seen: Int? = nil) -> Data {
+    package static func syncWatch(id: String, folder: String, watch: String? = nil, seen: Int? = nil, tree: Bool = false) -> Data {
         var args: [String: Any] = ["folder": folder]
         if let watch { args["watch"] = watch }
         if let seen { args["seen"] = seen }
+        if tree { args["tree"] = true }
         return command(id: id, type: "sync.watch", args)
+    }
+
+    /// 0.3.14 `sync.tree` (`SyncTreeWire`): a tree watch's folders, each one's files and subfolders' hashes.
+    package static func syncTree(id: String, folder: String, watch: String?, folders: [String]) -> Data {
+        var args: [String: Any] = ["folder": folder, "folders": folders]
+        if let watch { args["watch"] = watch }
+        return command(id: id, type: "sync.tree", args)
+    }
+
+    /// A `sync.tree` answer's folders: their listings, or nil for one the box doesn't have.
+    package static func syncTreeReply(_ raw: Data) -> [String: SyncFolders.Listing?]? {
+        guard let object = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], let tree = object["tree"] as? [String: Any] else { return nil }
+        var out: [String: SyncFolders.Listing?] = [:]
+        for (path, value) in tree {
+            guard let folder = value as? [String: Any] else { return nil }
+            if folder["gone"] as? Bool == true {
+                out[path] = .some(nil)
+                continue
+            }
+            var files: [String: SyncStat] = [:]
+            for item in folder["f"] as? [[Any]] ?? [] {
+                guard item.count >= 3, let name = item[0] as? String, let size = (item[1] as? NSNumber)?.int64Value, let mtime = (item[2] as? NSNumber)?.int64Value else { return nil }
+                files[name] = SyncStat(size: size, mtime: mtime, hash: item.count > 3 ? item[3] as? String : nil)
+            }
+            var subs: [String: String] = [:]
+            for item in folder["d"] as? [[Any]] ?? [] {
+                guard item.count == 2, let name = item[0] as? String, let digest = item[1] as? String else { return nil }
+                subs[name] = digest
+            }
+            out[path] = SyncFolders.Listing(files: files, folders: subs)
+        }
+        return out
     }
     package static func syncUnwatch(id: String, folder: String) -> Data { command(id: id, type: "sync.unwatch", ["folder": folder]) }
 
@@ -154,6 +188,8 @@ package enum HostWire {
             package var s: Int64?
             package var m: Int64?
             package var gone: Bool?
+            /// 0.3.14: the content's SHA-256 (a tree watch).
+            package var h: String?
         }
         package var folder: String
         package var paths: [Path]
@@ -173,6 +209,9 @@ package enum HostWire {
         /// taken up again (no list comes: what changed meanwhile follows).
         package var watch: String?
         package var resumed: Bool?
+        /// 0.3.14 (`SyncTreeWire`): the whole list as the box's hash tree's root, and its files.
+        package var tree: String?
+        package var files: Int?
     }
 
     package static func syncChanged(_ raw: Data) -> SyncChanged? { try? JSONDecoder().decode(SyncChanged.self, from: raw) }

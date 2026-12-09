@@ -621,8 +621,11 @@ final class LinkClient {
             send(.result(sync(kind, folder: args.folder, id: id)))
             if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder] {
                 watch.keeps = args.watch != nil
+                if args.tree == true { watch.hashes = host.hashes(folder) }
                 watch.start()
             }
+        case .cmd(let id, .control(.syncTree, let args)):
+            syncTree(args, id: id)
         case .cmd(let id, .control(let kind, let args)) where [.chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy].contains(kind):
             moves(kind, args, id: id)
         case .cmd(let id, .control(let kind, let args)) where [.accountImport, .accountExport, .accountFingerprints].contains(kind):
@@ -1181,6 +1184,27 @@ final class LinkClient {
 
     /// `sync.watch`es one connection may hold at once.
     static let maxWatches = 4
+
+    /// 0.3.14 `sync.tree {folder, watch, folders}`: the tree watch's folders (`SyncWatch.treeListing`),
+    /// as a result with `tree`. Not ready, or a folder too big: `busy`, and the client lists as before.
+    private func syncTree(_ args: ControlArgs, id: String) {
+        guard let control = current() else { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: "This link has ended."))) }
+        guard control != .watch else {
+            denied(ControlKind.syncTree.rawValue)
+            return send(.result(.init(id: id, ok: false, code: .deniedControl, message: LinkPolicy.watchOnly)))
+        }
+        if case .deny(let code, let message) = LinkPolicy.checkBox(.syncTree, args, nil, control: control == .full ? .full : .standard) {
+            return send(.result(.init(id: id, ok: false, code: code, message: message)))
+        }
+        guard let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder], args.watch == nil || args.watch == watch.id else {
+            return send(.result(.init(id: id, ok: false, code: .goneWatch, message: "That watch isn't kept any more.")))
+        }
+        guard let listing = watch.treeListing(args.folders ?? []) else {
+            return send(.result(.init(id: id, ok: false, code: .busy, message: "That folder's tree isn't ready.")))
+        }
+        let reply: [String: Any] = ["t": "result", "id": id, "ok": true, "tree": listing]
+        sendRaw((try? JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data())
+    }
 
     /// 0.3.14: who this link's client is, for its watches kept through a drop: its device, else
     /// its grant.

@@ -86,6 +86,8 @@ package enum ControlKind: String, Sendable, CaseIterable {
     /// 1.4: a served folder's changes, pushed to this client as `sync.changed` while it's linked.
     case syncWatch = "sync.watch"
     case syncUnwatch = "sync.unwatch"
+    /// 0.3.14 (`SyncTreeWire`): a tree watch's folders, each one's own files and subfolders' hashes.
+    case syncTree = "sync.tree"
     /// 1.7: a box's files, read for the Mac's explorer and folder browser (`LinkFiles.swift`).
     case fsList = "fs.list"
     case fsRead = "fs.read"
@@ -314,6 +316,9 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     /// With a watch's id: the `sync.changed` messages of it this client had (from its whole
     /// list's first): the box sends those after them again, as the last link may have lost them.
     package var seen: Int?
+    /// 0.3.14 `sync.watch`: the client compares hash trees (`SyncTreeWire`): the whole list goes
+    /// as the root's hash.
+    package var tree: Bool?
     /// 1.15 (`LinkFiles.bytesCap`): `fs.read` from this byte: the file's own bytes (`data`), of any
     /// kind, at most `max` (`LinkFiles.readMax`), for a preview that needs the file on the Mac.
     package var offset: Int64?
@@ -342,8 +347,9 @@ package struct ControlArgs: Codable, Sendable, Equatable {
         folders: [String]? = nil, phase: String? = nil, gen: Int? = nil, moveId: String? = nil, stop: Bool? = nil, host: String? = nil,
         seq: Int? = nil, events: MirrorItems? = nil, copiedFrom: String? = nil, resume: Bool? = nil, deletes: [String]? = nil,
         mkdirs: [String]? = nil, landing: Bool? = nil, sha: String? = nil, key: String? = nil, settings: ChatSettings? = nil,
-        watch: String? = nil, seen: Int? = nil
+        watch: String? = nil, seen: Int? = nil, tree: Bool? = nil
     ) {
+        self.tree = tree
         self.settings = settings
         self.watch = watch
         self.seen = seen
@@ -712,4 +718,14 @@ package struct HistorySession: Codable, Sendable, Equatable {
         self.archived = archived
         self.open = open
     }
+}
+
+/// 0.3.14 (the owner: sync by hashes, "even lower of a signature"): a box that says `syncTree`
+/// keeps a hash tree of a watched folder (`SyncFolders`) for a client that asks (`sync.watch
+/// {tree}`): its whole list is the root's hash alone; the client, which keeps the same tree of
+/// what both last agreed, asks `sync.tree {folder, watch, folders}` for the folders whose hashes
+/// differ, level by level, and lists only those. Changes carry each file's content hash (`h`), and
+/// a file touched but not changed isn't said. A box without it lists the whole folder as before.
+package enum SyncTreeWire {
+    package static let cap = "syncTree"
 }

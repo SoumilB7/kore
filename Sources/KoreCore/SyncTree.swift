@@ -8,14 +8,26 @@ import Musl
 #endif
 
 /// A synced file as both ends compare it: its size and modification time in whole seconds (rsync
-/// from macOS keeps whole seconds only).
+/// from macOS keeps whole seconds only), and (0.3.14) its content's SHA-256 where one was read.
 package struct SyncStat: Codable, Sendable, Equatable, Hashable {
     package var size: Int64
     package var mtime: Int64
+    /// Base64 SHA-256 of the bytes (`SyncHash`); nil when not read (an older box, a file past
+    /// `SyncHash.cap`).
+    package var hash: String?
 
-    package init(size: Int64, mtime: Int64) {
+    package init(size: Int64, mtime: Int64, hash: String? = nil) {
         self.size = size
         self.mtime = mtime
+        self.hash = hash
+    }
+
+    /// The same file as far as a sync can tell: the same bytes when both hashes are known (a file
+    /// touched but not changed is the same), else the same size and time.
+    package static func same(_ a: SyncStat?, _ b: SyncStat?) -> Bool {
+        guard let a, let b else { return a == nil && b == nil }
+        if let x = a.hash, let y = b.hash { return a.size == b.size && x == y }
+        return a.size == b.size && a.mtime == b.mtime
     }
 }
 
@@ -211,6 +223,19 @@ package final class SyncTree: @unchecked Sendable {
     }
 
     /// One file's stat; nil when it isn't there, isn't a regular file, or isn't carried.
+    /// A regular file's stat, inode and modification time in nanoseconds (what `SyncHashCache`
+    /// keys a hash by); nil for anything else.
+    package func identity(_ relative: String) -> (stat: SyncStat, inode: UInt64, nanos: Int64)? {
+        var info = Glue.statInfo()
+        guard lstat(url(relative).path, &info) == 0, isRegular(info) else { return nil }
+        #if canImport(Darwin)
+        let nanos = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
+        #else
+        let nanos = Int64(info.st_mtim.tv_sec) * 1_000_000_000 + Int64(info.st_mtim.tv_nsec)
+        #endif
+        return (Self.stat(of: info), UInt64(info.st_ino), nanos)
+    }
+
     package func stat(_ relative: String) -> SyncStat? {
         guard plain(relative), !ignored(relative), exact(relative) else { return nil }
         var info = Glue.statInfo()
