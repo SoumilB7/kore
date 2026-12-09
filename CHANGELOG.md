@@ -2,7 +2,7 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
-## [Unreleased]
+## [0.3.14] - 2026-12-12
 
 ### Added
 - Arsenal's popup lists the Always rules other chats' agents kept that a chat follows: the line,
@@ -10,8 +10,29 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   `.claude/settings.local.json` (in `.claude/kore-agent-rules.json`) without changing the settings;
   Revoke takes the rule out of them when the agent's Always put it there. A box chat's are the
   box's, revoked on the box.
+- A box owns its own layout now: its windows, tabs, groups, boards and reminders live on the box,
+  and the Mac and the phone show and change them there. The first time a Mac links a box after the
+  update, it hands the box its layout (a dry run first, then a commit you can roll back). The Mac
+  keeps its old copy for 30 days, then saves a backup and drops it. Needs the box updated.
+- A box chat can ask another chat on the same box, and the answer comes back to it, with or
+  without the Mac linked. A box chat's waiting, finished and failed states show on the Mac's tabs.
 
 ### Changed
+- Syncing a folder with a box compares hash trees first and sends only the files that differ.
+  Files over 256 MB and folders over 50,000 entries are compared as before.
+- A fork or a copy of a chat keeps its context ring, auto-compact limit, model, thinking, and mode,
+  on the Mac and on a box.
+- Dragging a file or folder under another folder in the explorer moves it again; before, the drop
+  did nothing. Rows of a folder opened through a link move too, instead of being copied.
+- A report from a box chat reaches the chat that asked for it. If that chat is closed or its
+  Arsenal is off, the report waits up to a day and a dot on its tab says so.
+- A streaming chat's updates follow the link: up to 30 a second on a good one, 4 on a slow one,
+  2 on a flaky one. After a drop, a box sends only what changed since the revision you had.
+- A box window no longer runs its on-screen check while the box is already talking.
+- Kore wakes less often while idle, and its stall check no longer runs on the main thread. A stall
+  after Kore comes forward now records the whole stack, including system frames.
+- Arsenal commands work the same on a box as on the Mac: both now share one set, and a box with no
+  Mac linked says why when a command needs the Mac.
 - Resizing a window is lighter with several chats open: only the chat on screen lays out again
   (about a quarter less work with three tabs), and the History clock no longer redraws the window
   as it moves. Dragging the explorer's edge saves its width once, as you let go; the explorer's
