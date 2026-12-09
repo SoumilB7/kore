@@ -12,6 +12,12 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   box's, revoked on the box.
 
 ### Changed
+- Moving a box's link from SSH to KoreNet no longer drops it: KoreNet is dialled beside the
+  working SSH link and used only once it answers, chats streaming on as they were. If KoreNet
+  doesn't answer, SSH carries on untouched and KoreNet is tried again later, a little later each
+  time, so the link no longer flips back and forth after a network change. Needs the box updated.
+- A box that moves to another tailnet node while Kore is still dialling its old one is dialled
+  again at once on the new node, instead of KoreNet waiting 30 s.
 - Your phone uses less data coming back to Kore: it takes the chat you're looking at, and each
   other open chat only when you look at it, with just what changed meanwhile.
 - The link to a box and to the phone sends large frames deflated (raw DEFLATE over 2 KB, only

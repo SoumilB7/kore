@@ -367,6 +367,8 @@ final class FakeNetBox: @unchecked Sendable {
 
     func run(_ body: @escaping @Sendable () -> Void) { queue.async(execute: body) }
 
+    func reply(_ index: Int, data: Data) { queue.async { self.send(index, data: data) } }
+
     func reply(_ index: Int, json: [String: Any]) {
         let data = (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])) ?? Data()
         queue.async { self.send(index, data: data) }
@@ -484,13 +486,14 @@ final class FakeRouter: NetRouter {
 }
 
 /// A transport over KoreNet to `box`, as this Mac (`mac`) whose book pins the box.
-func netTransport(to box: FakeNetBox, mac: MacIdentity, book: DeviceBook, route: Binding.Route = .tailnet) -> NetTransport {
+func netTransport(to box: FakeNetBox, mac: MacIdentity, book: DeviceBook, route: Binding.Route = .tailnet, linkCaps: [String]? = nil) -> NetTransport {
     NetTransport(route: route) {
         let fd = try box.accept(route)
         let local = NetLocal(device: mac.device, kind: .mac, nodeKey: route == .ssh ? Binding.Route.sshNodeKey : "nodekey:mac", signer: mac.signer)
         let peer = route == .ssh ? NetPeerFacts.ssh : NetPeerFacts(nodeKey: box.nodeKey, userId: 7)
         var setup = NetSession.Client(local: local, route: route, peer: peer, book: book, server: box.device, service: "link")
         setup.ownUser = 7
+        setup.linkCaps = linkCaps
         return NetTransport.Opened(fd: fd, setup: setup)
     }
 }

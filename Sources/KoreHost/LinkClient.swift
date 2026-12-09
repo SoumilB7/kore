@@ -159,7 +159,10 @@ final class LinkClient {
             // 0.3.14: a client whose KoreNet hello says it reads deflated frames gets them from
             // the welcome on (no link message can come before it).
             if host.offersDeflate, (socket as? NetLinkWire)?.linkCaps.contains(LinkZip.cap) == true { zipOut = true }
-            host.replace(self)
+            // 0.3.14: dialled beside the device's live link (`LinkStandby`): that one stays until
+            // this one takes over; meanwhile this one isn't routed to.
+            standby = host.offersStandby && (socket as? NetLinkWire)?.linkCaps.contains(LinkStandby.hint) == true
+            if !standby { host.replace(self) }
             HostJournal.audit("connect", ["device": device.id.uuidString.lowercased(), "name": device.name, "route": route.rawValue, "control": control?.rawValue])
             if let wire = socket as? NetLinkWire, wire.resumed, wire.awaitingCursors {
                 // A resume: its cursors come first, then the welcome answers them. A client
@@ -197,6 +200,15 @@ final class LinkClient {
     let linkBytes = LinkBytes()
     /// The client said it reads deflated frames (`LinkZip.capsType`): this one's large ones go so.
     private(set) var zipOut = false
+
+    /// 0.3.14 (`LinkStandby`): dialled beside the device's live link, not routed to until its
+    /// `link.take`.
+    private(set) var standby = false
+    /// Its device's newer link took over (`link.take`): it answers what it was asked, and nothing
+    /// is routed to it until the Mac closes it.
+    var retired = false
+    /// What may be picked to carry a call, a chat's events or a shown window.
+    var routes: Bool { !standby && !retired }
 
     /// Every frame to this client, deflated when it's large and the client reads them.
     @discardableResult
@@ -479,8 +491,15 @@ final class LinkClient {
         guard let data = try? LinkZip.unpack(frame, max: LinkFrame.inboundMax) else { return end(.invalid) }
         linkBytes.received(data, wire: frame.count)
         // The client reads deflated frames too: from now its large ones go so.
-        if proven, LinkBytes.type(data) == LinkZip.capsType {
+        let type = proven ? LinkBytes.type(data) : ""
+        if type == LinkZip.capsType {
             if LinkZip.saysCaps(data), host.offersDeflate { zipOut = true }
+            return
+        }
+        // 0.3.14: the Mac moved over to this link (`LinkStandby`): the device's others are retired.
+        if type == LinkStandby.takeType {
+            standby = false
+            host.took(self)
             return
         }
         guard let message = try? LinkMessage.decode(data) else { return end(.invalid) }

@@ -1511,6 +1511,8 @@ package final class KoreNetSwitch: NetRouter {
         let everyNode = connection.everyNode
         let clisHash = connection.clisHash
         let commandLists = connection.listsForHello()
+        // 0.3.14: a link dialled beside the live SSH one says so (`LinkStandby`).
+        let beside = connection.dialsBeside
         let reached = Mutex<String?>(nil)
         return NetTransport(
             route: .tailnet,
@@ -1573,7 +1575,7 @@ package final class KoreNetSwitch: NetRouter {
                 setup.clisHash = clisHash
                 setup.commandLists = commandLists
                 // 0.3.14: this Mac reads deflated frames, the box's welcome and snapshot too.
-                setup.linkCaps = [LinkZip.cap]
+                setup.linkCaps = [LinkZip.cap] + (beside ? [LinkStandby.hint] : [])
                 return NetTransport.Opened(fd: fd, setup: setup)
             },
             established: { [weak self, weak connection] _, append in

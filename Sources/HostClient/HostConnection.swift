@@ -169,6 +169,12 @@ package final class HostConnection {
     /// tailnet that refuses never flaps the link between routes). A KoreNet link up, a relink or
     /// a stop clears it.
     @ObservationIgnored private var netFailures = 0
+    /// The box's nodes heard online (`peerOnline`), counted; and the count when the KoreNet dial
+    /// under way began. A dial that fails after a node came online meanwhile (the box moved to
+    /// it while this one dialled the old) isn't a KoreNet failure: KoreNet is dialled again now,
+    /// with no hold (Arsenal's c07: held 30 s, and nothing cleared it).
+    @ObservationIgnored private var nodeOnlines = 0
+    @ObservationIgnored private var netDialFrom = 0
     @ObservationIgnored private var netRetry: Task<Void, Never>?
     @ObservationIgnored private var netHeldOff = false
     /// The box turned this Mac's proof away over KoreNet (`bye unknown`: it holds an older key)
@@ -911,6 +917,7 @@ package final class HostConnection {
         if useNet, let net = activeRouter?.transport(for: self) {
             transport = net
             route = .net
+            netDialFrom = nodeOnlines
         } else if makeTransport == nil, NodeDirectory.isNodeKey(alias), NodeDirectory.shared.sshAlias(forKey: alias) == nil {
             // A box claimed over the tailnet (New box…) has no SSH route: never `ssh <its id>`.
             // The link waits for the tailnet (a peer coming online, a wake, a network change).
@@ -940,10 +947,17 @@ package final class HostConnection {
         }
         pump = Task { [weak self] in
             for await event in transport.events {
-                guard let self, self.transport === transport else { return }
-                switch event {
-                case .frame(let data): self.take(data)
-                case .closed(let reason): self.dropped(reason)
+                guard let self else { return }
+                if self.transport === transport {
+                    switch event {
+                    case .frame(let data): self.take(data)
+                    case .closed(let reason): self.dropped(reason)
+                    }
+                } else if let retiring = self.retiring, retiring.transport === transport {
+                    // The link a move left (`swap`): only what it owes.
+                    self.retiringTook(event, retiring)
+                } else {
+                    return
                 }
             }
         }
@@ -969,6 +983,7 @@ package final class HostConnection {
         clearNetHold()
         restartWaits = []
         netDead = false
+        endSideLinks()
         let transport = transport
         if ready {
             // What waits to be deflated goes first, then the last word, before the close.
@@ -1052,26 +1067,22 @@ package final class HostConnection {
         let moved = quietNet && activeRouter?.otherNodeOnline(self) == true
         let dead = quietNet && !moved
         let restarting = route == .net && !restartWaits.isEmpty && !ready
-        let netFailed = route == .net && (!ready || dead) && !redialNow && !switching && !restarting
-        let now = redialNow || netFailed || switching || moved
+        // A node of the box came online while this KoreNet dial (to another) was failing: no
+        // failure, KoreNet again now.
+        let nodeCame = route == .net && !ready && nodeOnlines > netDialFrom && takeQuickDial()
+        if nodeCame { HostLog.note(alias, "korenet", "a node came online meanwhile · dialling KoreNet again") }
+        let netFailed = route == .net && (!ready || dead) && !redialNow && !switching && !restarting && !nodeCame
+        let now = redialNow || netFailed || switching || moved || nodeCame
         if moved { everyNodeNext = true }
         let quiet = switching
         redialNow = false
         switching = false
         if netFailed { skipNet = true }
-        if netFailed, netFailures >= 1 || dead {
-            netHeldOff = true
-            netRetry?.cancel()
-            // Longer for each KoreNet failure since it last stayed up: 30, 30, 60, 120, 240 s.
-            let sleep = sleep, after = netRetryAfter * (1 << min(max(netFailures - 1, 0), 3))
-            netRetry = Task { [weak self] in
-                await sleep(after)
-                guard !Task.isCancelled, let self else { return }
-                self.netHeldOff = false
-                self.preferNet()
-            }
-        }
+        // Longer for each KoreNet failure since it last stayed up: 30, 30, 60, 120, 240 s.
+        if netFailed, netFailures >= 1 || dead { holdNet(netFailures) }
         if netFailed { netFailures += 1 }
+        // A KoreNet link dialled beside this one, and one a move left, go with it.
+        endSideLinks()
         endLink(reason)
         teardown()
         // Sent, never answered: the box may or may not have it. A forwarded call goes again (the box
@@ -1561,6 +1572,7 @@ package final class HostConnection {
         phase = .refused(reason)
         restartWaits = []
         let why = reason.line(name)
+        endSideLinks()
         let transport = transport
         if linkUp != nil { endLink("refused") }
         teardown()
@@ -1628,6 +1640,19 @@ package final class HostConnection {
             return false
         }
         netWhenDialable = false
+        // 0.3.14, make before break: a box that keeps a link standing by gets the KoreNet link
+        // beside this one, and this one goes only once that one has answered (`standBy`). What's
+        // in flight is answered on this one meanwhile, or after (`retire`); a `net.set` waits, its
+        // answer may change the node to dial.
+        if caps.contains(LinkStandby.cap) {
+            guard netSwitchWaits.isEmpty else {
+                wantsNet = true
+                return true
+            }
+            wantsNet = false
+            standBy(router)
+            return true
+        }
         // A `net.set` waiting on its answer counts as in flight: the box's node key can come just
         // ahead of it (Join), and dropping the link would lose the answer.
         guard inFlight.isEmpty, outbox.isEmpty, uploadWaits.isEmpty, netSwitchWaits.isEmpty else {
@@ -1656,6 +1681,8 @@ package final class HostConnection {
     /// every read (Edge Cases 0.3.13c, c07).
     package func peerOnline(cameOnline: Bool = false) {
         guard users > 0 else { return }
+        // A node come online is news to a KoreNet dial under way too (`nodeOnlines`).
+        if cameOnline { nodeOnlines += 1 }
         // A node of the box come online: it's tried again now, not after `netRetryAfter`.
         if cameOnline, netHeldOff {
             netHeldOff = false
@@ -2035,6 +2062,308 @@ package final class HostConnection {
         netRetry = nil
         netHeldOff = false
         netFailures = 0
+    }
+
+    /// KoreNet held off after a failure (`failures` before it): tried again after `netRetryAfter`,
+    /// twice as long for each failure since it last stayed up (30, 60, 120, 240 s).
+    private func holdNet(_ failures: Int) {
+        netHeldOff = true
+        netRetry?.cancel()
+        let sleep = sleep, after = netRetryAfter * (1 << min(max(failures - 1, 0), 3))
+        netRetry = Task { [weak self] in
+            await sleep(after)
+            guard !Task.isCancelled, let self else { return }
+            self.netHeldOff = false
+            self.preferNet()
+        }
+    }
+
+    // MARK: Make before break (0.3.14)
+
+    /// A KoreNet link dialled beside the live SSH one (`LinkStandby`): what it brings is held
+    /// until its first probe is answered, then the link moves over to it (`swap`).
+    private final class Standby {
+        let transport: any HostTransport
+        let dial: Int
+        /// `nodeOnlines` when it was dialled.
+        var onlines = 0
+        var frames: [Data] = []
+        var held = 0
+        var probe: String?
+        var pump: Task<Void, Never>?
+        var timer: Task<Void, Never>?
+
+        init(_ transport: any HostTransport, dial: Int) {
+            self.transport = transport
+            self.dial = dial
+        }
+    }
+
+    /// The link a move left: open only for the answers it owes, then closed.
+    private final class Retiring {
+        let transport: any HostTransport
+        var owed: Set<String>
+        var timer: Task<Void, Never>?
+
+        init(_ transport: any HostTransport, owed: Set<String>) {
+            self.transport = transport
+            self.owed = owed
+        }
+    }
+
+    @ObservationIgnored private var standby: Standby?
+    @ObservationIgnored private var retiring: Retiring?
+    /// Read by the router as it makes a KoreNet transport: this one stands by beside the live link
+    /// (its hello says `beside`).
+    @ObservationIgnored package private(set) var dialsBeside = false
+    /// How long a move's old link may take to answer what it owes; what's left after goes again
+    /// on the new link (a forwarded call: the box runs each id once) or says it was lost.
+    @ObservationIgnored package var retireAfter: Duration = .seconds(30)
+    /// What a standby link may bring before its probe is answered; past it, it gives up.
+    package static let standbyHeldMax = 8 << 20
+    /// Moves made over to KoreNet with no drop (tests and the log).
+    @ObservationIgnored package private(set) var netMoves = 0
+    /// A KoreNet link is standing by beside this one (tests).
+    package var standingBy: Bool { standby != nil }
+    /// A move's old link is still open for what it owes (tests).
+    package var retiringOpen: Bool { retiring != nil }
+
+    /// Dials KoreNet beside the live SSH link. The live link is left as it is: if the new one
+    /// never answers, nothing on screen changed.
+    private func standBy(_ router: any NetRouter) {
+        guard standby == nil, retiring == nil else { return }
+        dialsBeside = true
+        let made = router.transport(for: self)
+        dialsBeside = false
+        guard let made else { return }
+        dials += 1
+        let next = Standby(made, dial: dials)
+        next.onlines = nodeOnlines
+        standby = next
+        HostLog.note(alias, "korenet", "dialling KoreNet beside the SSH link")
+        do {
+            try made.start()
+        } catch {
+            return standbyFailed("couldn't start: \(error.localizedDescription)")
+        }
+        next.pump = Task { [weak self] in
+            for await event in made.events {
+                guard let self else { return }
+                if self.transport === made {
+                    // Moved over: the link's own frames from here.
+                    switch event {
+                    case .frame(let data): self.take(data)
+                    case .closed(let reason): self.dropped(reason)
+                    }
+                } else if self.standby === next {
+                    switch event {
+                    case .frame(let data): self.standbyTook(data, next)
+                    case .closed(let reason): self.standbyFailed(reason ?? "closed")
+                    }
+                } else {
+                    return
+                }
+            }
+        }
+        // Its handshake and its probe's answer, in the time the link's own would take.
+        let sleep = sleep, limit = handshakeLimit + probeWait
+        next.timer = Task { [weak self] in
+            await sleep(limit)
+            guard !Task.isCancelled, let self, self.standby === next else { return }
+            self.standbyFailed("no answer")
+        }
+    }
+
+    /// A frame on the standby link: held, in order, for the move; once its snapshot is in, a
+    /// probe; its answer moves the link over.
+    private func standbyTook(_ frame: Data, _ next: Standby) {
+        guard let data = try? LinkZip.unpack(frame, max: LinkFrame.outboundMax) else { return standbyFailed("a frame Kore couldn't read") }
+        if let probe = next.probe, case .folders(let id, _)? = try? HostWire.decode(data), id == probe {
+            return swap(next)
+        }
+        switch LinkBytes.type(data) {
+        case "bye": return standbyFailed("the box said bye")
+        // Nothing was asked on it; its chats aren't followed yet.
+        case "result", "chat.events": return
+        default: break
+        }
+        next.frames.append(frame)
+        next.held += frame.count
+        guard next.held <= Self.standbyHeldMax else { return standbyFailed("too much before it answered") }
+        if next.probe == nil, LinkBytes.type(data) == "snapshot" {
+            serial += 1
+            let id = "m\(serial)"
+            next.probe = id
+            next.transport.send(HostWire.foldersList(id: id))
+        }
+    }
+
+    /// The standby link didn't answer, or ended: closed, the SSH link as it was. It counts as a
+    /// KoreNet failure, so the next try waits longer each time (no flipping between routes).
+    private func standbyFailed(_ reason: String) {
+        guard let next = standby else { return }
+        standby = nil
+        next.timer?.cancel()
+        next.pump?.cancel()
+        next.transport.close()
+        // A node of the box came online while it failed (it dialled the one the box left): no
+        // failure; the node that's up is dialled now.
+        if nodeOnlines > next.onlines {
+            HostLog.note(alias, "korenet", "KoreNet beside SSH didn't come up (\(reason)) · a node came online meanwhile, dialling it")
+            preferNet()
+            return
+        }
+        HostLog.note(alias, "korenet", "KoreNet beside SSH didn't come up (\(reason)) · SSH stays")
+        netFailures += 1
+        holdNet(netFailures)
+    }
+
+    /// The move: the standby link is the link now, its state applied in order (the link staying
+    /// up, nothing shown as a relink); each chat followed goes on from where its copy stands, the
+    /// box's catch-up bringing what came meanwhile, each item once (by its sequence); the windows'
+    /// tabs, watches and the box's sync watch go over to it. The old link answers what it owes.
+    private func swap(_ next: Standby) {
+        standby = nil
+        next.timer?.cancel()
+        guard let old = transport, ready else {
+            next.transport.close()
+            return
+        }
+        netMoves += 1
+        HostLog.note(alias, "korenet", "moved the link to KoreNet")
+        // What waits to be deflated goes on the old link first; what it carried is owed there.
+        lane.flush()
+        retire(old, owed: inFlight.union(uploadWaits.keys))
+        inFlight = []
+        endLink("moved to KoreNet")
+        pinger?.cancel()
+        probing?.cancel()
+        probing = nil
+        looker?.cancel()
+        looker = nil
+        transport = next.transport
+        transportDial = next.dial
+        route = .net
+        pump = next.pump
+        lane = LinkZipLane(bytes: linkBytes)
+        // The box routes to this link from here, and to the old one no more.
+        next.transport.send(LinkStandby.take)
+        // Its welcome (caps, its deflate), then its snapshot and what changed since: the box's
+        // state as of now. The snapshot's watchers take their streams up on this link (the sync
+        // watch by its id, terminals, git).
+        for frame in next.frames { take(frame) }
+        (linkId, linkUp) = (LogTurns.make(), Date())
+        activeRouter?.ready(self)
+        let failures = netFailures
+        clearNetHold()
+        netFailures = failures
+        Self.netUps += 1
+        netUpAt = Self.netUps
+        for (windowId, chatId) in shownTabs.sorted(by: { $0.key < $1.key }) { sendShown(windowId, chatId.isEmpty ? nil : chatId) }
+        // Up, on KoreNet now (Join waits for it); it never went down, so nothing said it did.
+        for watcher in Array(linkWatchers.values) { watcher(true) }
+        // Each chat goes on live: no `linked`, so nothing is shown as caught up again.
+        for follower in liveFollowers { askEvents(follower) }
+        if !fileWatchers.isEmpty {
+            Task { [weak self] in
+                await self?.sendWatches()
+                for watcher in self?.fileWatchers.values.map({ $0 }) ?? [] { watcher.changed?(BoxChange(folders: watcher.folders)) }
+            }
+        }
+        armWatchdog()
+        look()
+        // Up on KoreNet a while: its failures before count for nothing.
+        let stable = stableAfter, sleep = sleep
+        pinger = Task { [weak self] in
+            await sleep(stable)
+            guard let self, !Task.isCancelled, self.ready, self.route == .net else { return }
+            self.attempts = 0
+            self.quickTries = 0
+            self.netFailures = 0
+        }
+    }
+
+    /// The old link after a move: open for the answers it owes, then `bye` and closed.
+    private func retire(_ old: any HostTransport, owed: Set<String>) {
+        let left = Retiring(old, owed: owed)
+        retiring = left
+        guard !owed.isEmpty else { return closeRetiring(left, closed: false) }
+        let sleep = sleep, wait = retireAfter
+        left.timer = Task { [weak self] in
+            await sleep(wait)
+            guard !Task.isCancelled, let self, self.retiring === left else { return }
+            self.closeRetiring(left, closed: false)
+        }
+    }
+
+    /// The old link's frames: only answers to what was asked on it; the rest is the new link's.
+    private func retiringTook(_ event: TransportEvent, _ left: Retiring) {
+        switch event {
+        case .closed:
+            closeRetiring(left, closed: true)
+        case .frame(let frame):
+            guard let data = try? LinkZip.unpack(frame, max: LinkFrame.outboundMax), let inbound = try? HostWire.decode(data) else { return }
+            switch inbound {
+            case .folders(let id, let list):
+                if folderAsks[id] != nil { answerFolders(id, list) }
+                left.owed.remove(id)
+            case .link(let message):
+                switch message {
+                case .result(let result):
+                    left.owed.remove(result.id)
+                    handle(message, raw: data)
+                case .historyPage:
+                    handle(message, raw: data)
+                case .unknown(let type) where Self.answers.contains(type):
+                    handle(message, raw: data)
+                default:
+                    return
+                }
+            case .events, .box:
+                return
+            }
+            if left.owed.isEmpty { closeRetiring(left, closed: false) }
+        }
+    }
+
+    /// Answers a link carries to what was asked on it (beside `result`).
+    private static let answers: Set<String> = [UsageWire.page, JobWire.result, NetSwitchWire.result, RekeyWire.result, UpdateWire.result]
+
+    /// Done with the old link: what it still owed goes again on the link now (a forwarded call,
+    /// which the box runs once), or says it was lost.
+    private func closeRetiring(_ left: Retiring, closed: Bool) {
+        guard retiring === left else { return }
+        retiring = nil
+        left.timer?.cancel()
+        if !closed {
+            left.transport.send(HostWire.bye())
+            left.transport.close()
+        }
+        for id in left.owed.sorted() {
+            if let wait = uploadWaits.removeValue(forKey: id) {
+                wait.resume(returning: LinkMessage.Result(id: id, ok: false, code: .unknown, message: lostLine))
+            } else if let data = resend[id] {
+                if ready, transport != nil {
+                    inFlight.insert(id)
+                    put(data)
+                } else {
+                    outbox.append((id, data))
+                }
+            } else {
+                finish(id, ok: false, message: lostLine)
+            }
+        }
+    }
+
+    /// A standby link and a move's old link end (the link ended, stopped or was refused).
+    private func endSideLinks() {
+        if let next = standby {
+            standby = nil
+            next.timer?.cancel()
+            next.pump?.cancel()
+            next.transport.close()
+        }
+        if let left = retiring { closeRetiring(left, closed: false) }
     }
 
     // MARK: Rekey (`NodeMigration`)

@@ -999,3 +999,28 @@ It's negotiated: each side deflates only to a peer that said it reads them.
 The Mac deflates a large frame off its main thread and keeps the order of what it sends; a Stop or
 a lower (the urgent lane) goes at once, never behind one being deflated. The fixture both sides
 read is `Tests/Fixtures/link/v2/zip.json`.
+
+## Make before break (0.3.14)
+
+A Mac moving its link from SSH to KoreNet keeps the SSH link up until the KoreNet one works.
+
+- A box that supports it says `beside` in its welcome's `caps`. The Mac then dials KoreNet with
+  `linkCaps: ["beside"]` in the session's hello. The box doesn't replace the device's SSH link for
+  it, and routes nothing to it (no tool call, no chat's events, no shown window); it sends it the
+  welcome, the snapshot and the deltas as to any link.
+- The Mac holds what the new link brings and, once its snapshot is in, sends one probe
+  (`folders.list`). Its answer moves the link over: `{"t":"link.take"}` on the new link, whose
+  held welcome, snapshot and deltas are applied in order; each followed chat's `chat.follow`
+  names the last item its copy has, so the catch-up brings what came meanwhile once; shown tabs,
+  folder watches, terminals, git and the sync watch go to the new link.
+- On `link.take` the box routes to the new link and retires the device's others. The Mac keeps
+  the old link only for the answers it owes (at most 30 s; a forwarded call left goes again on the
+  new link, which the box runs once), then says `bye` and closes it.
+- A new link that doesn't answer in the handshake's and a probe's time (25 s), or ends, is closed;
+  SSH was never touched. It counts as a KoreNet failure: the next try waits 30 s, then 60, 120,
+  240 s, whatever asks meanwhile, until a KoreNet link stays up.
+- A KoreNet dial (beside SSH, or with the link down) that fails after one of the box's nodes was
+  heard online meanwhile isn't a failure: the box moved to that node while the dial went to the
+  old one, so KoreNet is dialled again at once, with no hold (at most 24 such quick dials in 10
+  minutes).
+- With a box from before (no `beside`), the move drops SSH first and dials KoreNet, as it did.

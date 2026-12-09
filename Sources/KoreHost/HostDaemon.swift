@@ -17,6 +17,9 @@ package final class HostDaemon {
     /// Reads deflated frames and sends them to a client that says it does (`LinkZip`); a test
     /// makes this box one from before.
     package var offersDeflate = true
+    /// Keeps a Mac's new KoreNet link standing by beside its live one until it takes over
+    /// (`LinkStandby`); a test makes this box one from before.
+    package var offersStandby = true
     package private(set) var config: HostConfig
     /// The name this box says on KoreNet (`net.node`): its host name's first label. Tests that run
     /// several boxes in one process name each.
@@ -713,7 +716,9 @@ package final class HostDaemon {
 
     var provenClients: [LinkClient] { connections.filter(\.proven) }
 
-    var fullClients: [LinkClient] { connections.filter { $0.proven && $0.control == .full } }
+    /// Full links that may be routed to: not one standing by, nor one its device's newer link
+    /// took over from (`LinkStandby`).
+    var fullClients: [LinkClient] { connections.filter { $0.proven && $0.control == .full && $0.routes } }
 
     private func accepted(_ socket: HostSocket) {
         let connection = LinkClient(socket: socket, host: self)
@@ -1014,6 +1019,16 @@ package final class HostDaemon {
     /// One link per device (per grant before its Mac enrolled): a newer proven one takes over
     /// from the older ones, which are told `replaced`. Across routes a tailnet link replaces a
     /// zombie SSH attach, never the reverse: an SSH link beside a live tailnet one stays too.
+    /// A device's standby link took over (`LinkStandby`): its other links are retired, kept only
+    /// for what they owe until the Mac closes them.
+    func took(_ connection: LinkClient) {
+        guard let id = connection.deviceId else { return }
+        for old in connections where old !== connection && old.proven && old.deviceId == id {
+            old.retired = true
+        }
+        HostJournal.note("link", ["device": id.uuidString.lowercased(), "took": connection.route.rawValue])
+    }
+
     func replace(_ connection: LinkClient) {
         for old in connections where old !== connection && old.proven {
             if let id = connection.deviceId {
@@ -1037,7 +1052,7 @@ package final class HostDaemon {
                 name: ownerName ?? ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + (control != .watch ? ["history", "blob", "diff"] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 
@@ -1093,7 +1108,7 @@ package final class HostDaemon {
 
     /// The Mac a window is shown on now: of those linked that say a tab of it, the latest.
     func shower(of windowId: String) -> LinkClient? {
-        connections.filter { $0.proven && $0.shownTabs[windowId] != nil }.max { $0.shownAt < $1.shownAt }
+        connections.filter { $0.proven && $0.routes && $0.shownTabs[windowId] != nil }.max { $0.shownAt < $1.shownAt }
     }
 
     /// `chat.select` (D1): the chat's tab comes forward on the Mac its window is shown on, as a
