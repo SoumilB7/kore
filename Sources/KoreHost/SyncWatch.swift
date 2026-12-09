@@ -17,8 +17,21 @@ import Musl
 @MainActor
 final class SyncWatch {
     let folder: String
+    /// 0.3.14: this watch's id, with its whole list: a client's next link names it to take the
+    /// watch up again where it was, rather than have the whole list again.
+    let id = String(UUID().uuidString.lowercased().prefix(12))
+    /// Its client takes it up again after a drop: it's kept through one, and what it sent last
+    /// is kept for the client's next link (which may come before this one is seen to end).
+    var keeps = false
+    /// Messages sent so far; the last of them, up to `keptBytes`, when it `keeps`.
+    private(set) var sent = 0
+    private var recent: [Data] = []
+    private var recentBytes = 0
+    static let keptBytes = 512 * 1024
+    static let keptFor: TimeInterval = 600
     private let tree: SyncTree
-    private let push: (Data) -> Void
+    /// Where its messages go: the link's socket (nowhere while it's parked: `since` has them).
+    var push: (Data) -> Void
     private var pending: Set<String> = []
     /// The whole list is due again (inotify dropped events).
     private var everything = false
@@ -87,7 +100,7 @@ final class SyncWatch {
     private func missing() {
         listed = true
         guard !stopped else { return }
-        push(message([], all: true, more: false, extra: ["missing": true]))
+        emit(message([], all: true, more: false, extra: ["missing": true]))
     }
 
     #if canImport(Darwin)
@@ -109,6 +122,29 @@ final class SyncWatch {
 
     /// Whether the folder is watched, and if not, inotify's limit and the folders counted.
     private(set) var watching: (on: Bool, limit: Int?, folders: Int?) = (true, nil, nil)
+
+    /// It said its whole list and watches still: what it sends from here is all that changes,
+    /// so a client that had the list can go on from it.
+    var resumable: Bool { listed && watching.on && !stopped && !everything }
+
+    private func emit(_ data: Data) {
+        sent += 1
+        if keeps {
+            recent.append(data)
+            recentBytes += data.count
+            while recentBytes > Self.keptBytes, !recent.isEmpty { recentBytes -= recent.removeFirst().count }
+        }
+        push(data)
+    }
+
+    /// The first message still kept (1-based): before it, they're gone.
+    var firstKept: Int { sent - recent.count + 1 }
+
+    /// What it sent after the client's `seen`th message, or nil when some of that isn't kept.
+    func since(_ seen: Int) -> [Data]? {
+        guard keeps, seen <= sent, seen + 1 >= firstKept else { return nil }
+        return Array(recent.suffix(sent - seen))
+    }
 
     func stop() {
         stopped = true
@@ -188,7 +224,7 @@ final class SyncWatch {
         listed = true
         guard !stopped else { return }
         if missing { self.missing() }
-        messages.forEach(push)
+        messages.forEach(emit)
         guard everything || !pending.isEmpty, flush == nil else { return }
         // Changes came while the batch was read: they keep coming.
         schedule(gather.delay(at: now()))
@@ -196,10 +232,10 @@ final class SyncWatch {
 
     /// The whole list as it first goes, built off the main thread.
     private func sendAll(_ files: [String: SyncStat]?) {
-        let folder = folder, watching = watching
+        let folder = folder, watching = watching, id = id
         working = true
         Task.detached(priority: .utility) { [weak self] in
-            let messages = Self.all(files, folder: folder, watching: watching)
+            let messages = Self.all(files, folder: folder, watching: watching, id: id)
             await self?.done(messages)
         }
     }
@@ -221,14 +257,15 @@ final class SyncWatch {
     }
 
     /// The whole list, in pieces; past the cap, one empty piece saying so.
-    nonisolated static func all(_ files: [String: SyncStat]?, folder: String, watching: (on: Bool, limit: Int?, folders: Int?)) -> [Data] {
+    nonisolated static func all(_ files: [String: SyncStat]?, folder: String, watching: (on: Bool, limit: Int?, folders: Int?), id: String? = nil) -> [Data] {
         guard let files else { return [message([], folder: folder, all: true, more: false, watching: watching, extra: ["capped": fileCap])] }
+        let extra: [String: Any] = id.map { ["watch": $0] } ?? [:]
         let entries = files.keys.sorted().map { entry($0, files[$0]!) }
         var messages: [Data] = []
         var start = 0
         repeat {
             let end = min(start + piece, entries.count)
-            messages.append(message(Array(entries[start..<end]), folder: folder, all: true, more: end < entries.count, watching: watching))
+            messages.append(message(Array(entries[start..<end]), folder: folder, all: true, more: end < entries.count, watching: watching, extra: extra))
             start = end
         } while start < entries.count
         return messages
@@ -387,3 +424,37 @@ private func Glibc_read(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count
     read(fd, buffer, count)
 }
 #endif
+
+extension HostDaemon {
+    /// 0.3.14 (the owner: flaky wifi, few bytes): a gone link's watch, kept going for its
+    /// client's next link to take up (`SyncWatch.keptFor` at most). What it sends meanwhile is
+    /// kept by the watch; once more came than it keeps, the client can't take it up, and it ends.
+    func park(_ watch: SyncWatch, client: String) {
+        let key = client + "\n" + watch.folder
+        parkedSyncs.removeValue(forKey: key)?.stop()
+        parkedSyncs[key] = watch
+        let had = watch.sent
+        watch.push = { [weak self, weak watch] _ in
+            guard let self, let watch, watch.firstKept > had + 1, self.parkedSyncs[key] === watch else { return }
+            self.parkedSyncs[key] = nil
+            watch.stop()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + SyncWatch.keptFor) { [weak self, weak watch] in
+            MainActor.assumeIsolated {
+                guard let self, let watch, self.parkedSyncs[key] === watch else { return }
+                self.parkedSyncs[key] = nil
+                watch.stop()
+            }
+        }
+    }
+
+    /// The client's kept watch of `folder`, taken out when `id` names it; any other ends.
+    func unpark(client: String, folder: String, id: String?) -> SyncWatch? {
+        guard let watch = parkedSyncs.removeValue(forKey: client + "\n" + folder) else { return nil }
+        guard let id, watch.id == id else {
+            watch.stop()
+            return nil
+        }
+        return watch
+    }
+}

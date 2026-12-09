@@ -129,7 +129,15 @@ package enum HostWire {
 
     /// `sync.watch {folder}`: the box sends the folder's whole list, then its changes, as
     /// `sync.changed`, while this link lasts. `sync.unwatch {folder}` ends it.
-    package static func syncWatch(id: String, folder: String) -> Data { command(id: id, type: "sync.watch", ["folder": folder]) }
+    /// `watch` (0.3.14): "" for a watch the box keeps through a drop; a kept watch's id to take it
+    /// up again (only that: `gone.watch` when it can't), with `seen`, the messages of it had here.
+    /// Nil: as before.
+    package static func syncWatch(id: String, folder: String, watch: String? = nil, seen: Int? = nil) -> Data {
+        var args: [String: Any] = ["folder": folder]
+        if let watch { args["watch"] = watch }
+        if let seen { args["seen"] = seen }
+        return command(id: id, type: "sync.watch", args)
+    }
     package static func syncUnwatch(id: String, folder: String) -> Data { command(id: id, type: "sync.unwatch", ["folder": folder]) }
 
     package static let syncChanged = "sync.changed"
@@ -159,6 +167,10 @@ package enum HostWire {
         package var capped: Int?
         /// With the whole list: the folder isn't there on the box (no list was sent).
         package var missing: Bool?
+        /// 0.3.14: with the whole list, the box's id for this watch; `resumed`: a kept watch was
+        /// taken up again (no list comes: what changed meanwhile follows).
+        package var watch: String?
+        package var resumed: Bool?
     }
 
     package static func syncChanged(_ raw: Data) -> SyncChanged? { try? JSONDecoder().decode(SyncChanged.self, from: raw) }

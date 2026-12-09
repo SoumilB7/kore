@@ -994,6 +994,8 @@ package enum ResultCode: String, LenientEnum {
     case goneChat = "gone.chat"
     case goneCard = "gone.card"
     case goneWindow = "gone.window"
+    /// 0.3.14: the sync watch named isn't kept any more (its whole list comes with a new one).
+    case goneWatch = "gone.watch"
     /// Uploads and downloads (1.1).
     case tooLarge = "blob.tooLarge"
     case badHash = "blob.badHash"

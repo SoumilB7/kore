@@ -232,7 +232,10 @@ final class LinkClient {
 
     private func gone() {
         helloWait?.cancel()
-        for watch in syncs.values { watch.stop() }
+        // 0.3.14: a client that takes watches up again has them kept for its next link.
+        for watch in syncs.values {
+            if let client = syncClient, watch.keeps, watch.resumable { host.park(watch, client: client) } else { watch.stop() }
+        }
         syncs = [:]
         watches?.stop()
         watches = nil
@@ -561,8 +564,17 @@ final class LinkClient {
                 send(.historyPage(id: id, windowId: windowId, sessions: page, more: all.count > max(offset, 0) + page.count))
             }
         case .cmd(let id, .control(let kind, let args)) where kind == .syncWatch || kind == .syncUnwatch:
+            // 0.3.14: a watch kept through a drop, taken up again, or nothing (`gone.watch`).
+            if kind == .syncWatch, let watch = args.watch, !watch.isEmpty {
+                return resumeSync(folder: args.folder, watch: watch, seen: args.seen, id: id)
+            }
+            // A new watch, or none: one kept for this client from before ends.
+            if let client = syncClient, let folder = args.folder.map(HostDaemon.standard) { _ = host.unpark(client: client, folder: folder, id: nil) }
             send(.result(sync(kind, folder: args.folder, id: id)))
-            if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard) { syncs[folder]?.start() }
+            if kind == .syncWatch, let folder = args.folder.map(HostDaemon.standard), let watch = syncs[folder] {
+                watch.keeps = args.watch != nil
+                watch.start()
+            }
         case .cmd(let id, .control(let kind, let args)) where [.chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy].contains(kind):
             moves(kind, args, id: id)
         case .cmd(let id, .control(let kind, let args)) where [.accountImport, .accountExport, .accountFingerprints].contains(kind):
@@ -1119,6 +1131,44 @@ final class LinkClient {
 
     /// `sync.watch`es one connection may hold at once.
     static let maxWatches = 4
+
+    /// 0.3.14: who this link's client is, for its watches kept through a drop: its device, else
+    /// its grant.
+    private var syncClient: String? { deviceId.map { $0.uuidString.lowercased() } ?? grant.map { "grant:" + $0.name } }
+
+    /// The client's watch `id` of `folder`, if this link holds it, given up to the client's next
+    /// link: a dropped link can still be here when its client is back.
+    func handOver(folder: String, id: String, client: String) -> SyncWatch? {
+        guard syncClient == client, let watch = syncs[folder], watch.id == id else { return nil }
+        syncs[folder] = nil
+        return watch
+    }
+
+    /// `sync.watch {folder, watch: id, seen}`: the client's watch from its last link, kept through
+    /// the drop (or still held by that link, not yet seen to end), taken up here: said `resumed`,
+    /// then what it sent after the client's `seen`th message, then live as before. One that can't
+    /// be (ended, more came than it kept, the box restarted) is `gone.watch`: no list starts.
+    private func resumeSync(folder: String?, watch id: String, seen: Int?, id command: String) {
+        let gone = LinkMessage.Result(id: command, ok: false, code: .goneWatch, message: "That watch isn't kept any more.")
+        guard let client = syncClient, let folder = folder.map(HostDaemon.standard), let control = current(), control != .watch, host.serves(folder),
+              syncs[folder]?.id != id, syncs.count < Self.maxWatches
+        else { return send(.result(gone)) }
+        let watch = host.unpark(client: client, folder: folder, id: id)
+            ?? host.connections.lazy.compactMap { [self] in $0 === self ? nil : $0.handOver(folder: folder, id: id, client: client) }.first
+        guard let watch else { return send(.result(gone)) }
+        guard watch.resumable, let seen, let missed = watch.since(seen) else {
+            watch.stop()
+            return send(.result(gone))
+        }
+        syncs.removeValue(forKey: folder)?.stop()
+        syncs[folder] = watch
+        send(.result(.init(id: command, ok: true)))
+        let said = (try? JSONSerialization.data(
+            withJSONObject: ["t": "sync.changed", "folder": folder, "paths": [Any](), "resumed": true, "watch": id], options: [.sortedKeys])) ?? Data()
+        sendSync(said)
+        for frame in missed { sendSync(frame) }
+        watch.push = { [weak self] data in self?.sendSync(data) }
+    }
 
     /// `sync.changed` pieces waiting: a big folder's list goes a piece at a time, each once the
     /// socket has drained, so it never passes the socket's cap.

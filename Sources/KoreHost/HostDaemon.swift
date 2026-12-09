@@ -40,6 +40,8 @@ package final class HostDaemon {
     /// This box's device id (`BoxIdentity`), lowercase, read once: what its chats and windows are
     /// named by (F13). Nil when it can't be read.
     package private(set) lazy var deviceId: String? = (try? BoxIdentity.loadOrCreate(paths))?.device.uuidString.lowercased()
+    /// 0.3.14: sync watches kept through their link's drop, by client and folder (`park`).
+    var parkedSyncs: [String: SyncWatch] = [:]
     /// The key changes (`HostRekeys`) told to the linked owner devices, by device and time: those
     /// from before launch were said by `facts` and the box line already.
     var keyChangesTold: Set<String> = []
@@ -340,6 +342,9 @@ package final class HostDaemon {
         ownRestart = nil
         let told = connections.count
         for connection in connections { connection.end(restarting ? .restart : .quit) }
+        // Watches kept for links that went end with the daemon (a next one lists again).
+        for watch in parkedSyncs.values { watch.stop() }
+        parkedSyncs = [:]
         net?.stop()
         net = nil
         tailnetChoices += 1

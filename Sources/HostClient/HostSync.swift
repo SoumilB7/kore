@@ -636,6 +636,24 @@ package final class HostSync {
     @ObservationIgnored private var started = false
     /// The whole lists were compared on this link: changes may go one by one.
     @ObservationIgnored private var compared = false
+    /// 0.3.14: the box's watch whose whole list was compared here: after a drop it's taken up
+    /// again by its id, with no list (nil: a fresh watch, its whole list, is due).
+    @ObservationIgnored private var resumeFrom: String?
+    /// The id the box gave the watch now listing.
+    @ObservationIgnored private var watchId: String?
+    /// The box's messages of watch `counted` had here, from its whole list's first: a watch taken
+    /// up again sends those after them again (the link that dropped may have lost some).
+    @ObservationIgnored private var counted: String?
+    @ObservationIgnored private var seen = 0
+    @ObservationIgnored private var everWatched = false
+    /// After a drop with nothing to take up, the whole list waits until the link has stayed up
+    /// this long: a flapping link lists once it holds, not at each redial.
+    @ObservationIgnored package var stableAfter: Duration = .seconds(30)
+    @ObservationIgnored private var steady: Task<Void, Never>?
+    /// What came for this pair (tests; the log): `sync.changed` bytes, whole lists, watches taken up.
+    @ObservationIgnored package private(set) var syncBytes = 0
+    @ObservationIgnored package private(set) var wholeLists = 0
+    @ObservationIgnored package private(set) var resumes = 0
     /// The next round may delete in bulk (the user said so).
     @ObservationIgnored private var deletesAllowed = false
     /// Files moved either way so far, and rounds run (tests: an echo would add to them).
@@ -721,12 +739,8 @@ package final class HostSync {
         // Over a pipe there's no SSH to hold (and an alias may lead nowhere while KoreNet is up).
         if heldConnection, !box.overPipe, box.noWay == nil { channel = SyncChannel.open(box, folder: channelFolder) }
         connection.onSync(pair.box) { [weak self] raw in self?.received(raw) }
-        connection.onSnapshot(key) { [weak self] in
-            // The link came (back): a held connection from before a drop may be dead.
-            self?.waitingRoute = false
-            self?.channel?.renew()
-            self?.watch()
-        }
+        connection.onSnapshot(key) { [weak self] in self?.linkUp() }
+        connection.onLink(key) { [weak self] up in if !up { self?.linkLost() } }
         routeObserver = NotificationCenter.default.addObserver(forName: SSHTailnetRoute.changed, object: nil, queue: nil) { [weak self] _ in
             Task { @MainActor in self?.resume() }
         }
@@ -746,6 +760,8 @@ package final class HostSync {
         watcher = nil
         gathering?.cancel()
         gathering = nil
+        steady?.cancel()
+        steady = nil
         channel?.close()
         channel = nil
         routeRetryTask?.cancel()
@@ -757,6 +773,7 @@ package final class HostSync {
         routeObserver = nil
         connection.onSync(pair.box, nil)
         connection.onSnapshot(key, nil)
+        connection.onLink(key, nil)
         if connection.isOnline {
             let folder = pair.box, connection = connection
             Task { _ = await connection.command { HostWire.syncUnwatch(id: $0, folder: folder) } }
@@ -814,14 +831,65 @@ package final class HostSync {
         watch()
     }
 
+    /// The link came (back). The first time, the box's whole list; after a drop, the box's watch
+    /// taken up again where it was, or (nothing to take up) the whole list once the link holds.
+    private func linkUp() {
+        // A held connection from before a drop may be dead.
+        waitingRoute = false
+        channel?.renew()
+        steady?.cancel()
+        steady = nil
+        guard everWatched else { return watch() }
+        if let id = resumeFrom { return takeUp(id) }
+        listWhenSteady()
+    }
+
+    /// The link went: nothing goes one by one until the box's side is known again.
+    private func linkLost() {
+        guard started else { return }
+        steady?.cancel()
+        steady = nil
+        compared = false
+        listing?.close()
+        listing = nil
+    }
+
+    /// The box's watch from before the drop, by its id: what changed meanwhile comes, no list.
+    private func takeUp(_ id: String) {
+        let folder = pair.box, connection = connection, seen = counted == id ? self.seen : 0
+        Task { [weak self] in
+            let result = await connection.command { HostWire.syncWatch(id: $0, folder: folder, watch: id, seen: seen) }
+            guard let self, self.started, connection.isOnline else { return }
+            // Not kept there (it ended, or the box restarted): the whole list, once the link holds.
+            if !result.ok {
+                self.resumeFrom = nil
+                self.listWhenSteady()
+            }
+        }
+    }
+
+    private func listWhenSteady() {
+        steady?.cancel()
+        let wait = stableAfter
+        steady = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self, self.started, self.connection.isOnline else { return }
+            self.steady = nil
+            self.watch()
+        }
+    }
+
     /// Asks the box to watch (or list) its copy: its whole list follows.
     private func watch() {
         compared = false
+        everWatched = true
+        resumeFrom = nil
+        watchId = nil
         listing?.close()
         listing = nil
         let folder = pair.box, connection = connection
         Task { [weak self] in
-            let result = await connection.command { HostWire.syncWatch(id: $0, folder: folder) }
+            let result = await connection.command { HostWire.syncWatch(id: $0, folder: folder, watch: "") }
             if !result.ok, let self, self.started {
                 self.notice = result.code == .invalid ? "\(NodeNames.name(self.pair.alias)) can't sync yet · update it" : result.message ?? "Sync paused"
             }
@@ -835,6 +903,19 @@ package final class HostSync {
 
     private func received(_ raw: Data) {
         guard started, let changed = HostWire.syncChanged(raw) else { return }
+        syncBytes += raw.count
+        if changed.resumed != true {
+            // A whole list's first message (its id is new here) starts the count.
+            if let id = changed.watch, id != counted { (counted, seen) = (id, 0) }
+            seen += 1
+        }
+        // The box took its watch up again: on from where the lists were compared.
+        if changed.resumed == true {
+            resumes += 1
+            compared = true
+            resumeFrom = changed.watch ?? resumeFrom
+            return kick()
+        }
         // Every path the box names is checked here: relative, plain parts, no control characters.
         // One that isn't is dropped and said once.
         let valid = changed.paths.filter { SyncPath.valid($0.p) }
@@ -864,6 +945,8 @@ package final class HostSync {
             listing = nil
             if let old = listed { try? FileManager.default.removeItem(at: old) }
             listed = writer.url
+            wholeLists += 1
+            watchId = changed.watch
             boxWatches = changed.watching ?? true
             if !boxWatches {
                 let limit = changed.limit.map { $0.formatted() } ?? "?"
@@ -888,9 +971,12 @@ package final class HostSync {
             listed = nil
             macPending = []
             running = true
+            let id = watchId
             Task {
                 await self.whole(file)
                 self.compared = true
+                // Compared with this watch's list: a drop from here takes it up again.
+                if self.connection.isOnline { self.resumeFrom = id }
                 self.finished()
             }
         } else if compared, gathering == nil, !macPending.isEmpty || !boxPending.isEmpty {
@@ -1036,7 +1122,9 @@ package final class HostSync {
         }
         defer { if let slot { slots.give(slot) } }
         let mac = tree.root.path + "/", remote = box.spec(pair.box + "/")
-        let rsync = Self.rsyncArguments(box, low: low)
+        // Its options only when something is copied: over KoreNet they make the pipe's broker,
+        // which a round that moves nothing (each relink's, before 0.3.14) has no use for.
+        let rsync = plan.pulls + plan.pushes > 0 || !plan.both.isEmpty ? Self.rsyncArguments(box, low: low) : []
         // rename(2): a case-only rename on a volume that ignores case.
         for (from, to) in plan.renames where tree.plain(from) && tree.plain(to) { _ = rename(tree.url(from).path, tree.url(to).path) }
         // The box's side of files changed on both: pulled by the same list form into a scratch

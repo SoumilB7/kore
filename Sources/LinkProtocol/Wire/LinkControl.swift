@@ -308,6 +308,12 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     /// A new chat's settings, all of them (`chat.new` for a fork, `chat.adopt` and
     /// `chat.adoptCopy` commits); the fields above say the four a box from before them reads.
     package var settings: ChatSettings?
+    /// 0.3.14 `sync.watch`: "" for a watch the box keeps through a drop (this client takes watches
+    /// up again); a watch's id to take that one up again, and only that (`gone.watch` when it can't).
+    package var watch: String?
+    /// With a watch's id: the `sync.changed` messages of it this client had (from its whole
+    /// list's first): the box sends those after them again, as the last link may have lost them.
+    package var seen: Int?
     /// 1.15 (`LinkFiles.bytesCap`): `fs.read` from this byte: the file's own bytes (`data`), of any
     /// kind, at most `max` (`LinkFiles.readMax`), for a preview that needs the file on the Mac.
     package var offset: Int64?
@@ -335,9 +341,12 @@ package struct ControlArgs: Codable, Sendable, Equatable {
         base: FileStamp? = nil, dir: Bool? = nil, from: String? = nil, to: String? = nil, root: String? = nil, query: String? = nil,
         folders: [String]? = nil, phase: String? = nil, gen: Int? = nil, moveId: String? = nil, stop: Bool? = nil, host: String? = nil,
         seq: Int? = nil, events: MirrorItems? = nil, copiedFrom: String? = nil, resume: Bool? = nil, deletes: [String]? = nil,
-        mkdirs: [String]? = nil, landing: Bool? = nil, sha: String? = nil, key: String? = nil, settings: ChatSettings? = nil
+        mkdirs: [String]? = nil, landing: Bool? = nil, sha: String? = nil, key: String? = nil, settings: ChatSettings? = nil,
+        watch: String? = nil, seen: Int? = nil
     ) {
         self.settings = settings
+        self.watch = watch
+        self.seen = seen
         self.sha = sha
         self.key = key
         self.deletes = deletes
