@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,5 +61,21 @@ class AttnOnceTest {
         listOf("t1", "t2", "t3").forEach { assertTrue(once.turn(box, json("""{"chatId":"c1","turnId":"$it"}"""))) }
         assertTrue(once.turn(box, json("""{"chatId":"c1","turnId":"t1"}""")))
         assertFalse(once.turn(box, json("""{"chatId":"c1","turnId":"t3"}""")))
+    }
+
+    /** 0.3.14 (F30): a turn end seen on any viewer takes its alert down, whichever device raised it, once. */
+    @Test fun aTurnEndSeenAnywhereTakesDownItsAlert() {
+        val once = AttnOnce()
+        once.alerted(mac, json("""{"chatId":"MAC-CHAT","turnId":"t1","at":100,"via":{"node":"${box.uppercase()}","chatId":"c1"}}"""))
+        assertNull(once.seen(box, "c1", 50.0))
+        assertEquals(AttnOnce.Alert(mac, "MAC-CHAT", 100.0), once.seen(box, "c1", 100.0))
+        assertNull(once.seen(box, "c1", 100.0))
+        // A card that came since holds the chat's notification: seen, it stays.
+        once.alerted(box, json("""{"chatId":"c1","turnId":"t2","at":200}"""))
+        once.needs(box, "c1")
+        assertNull(once.seen(box, "c1", 300.0))
+        // Another device's chat of the same id is another chat.
+        once.alerted(mac, json("""{"chatId":"c1","turnId":"t3","at":300}"""))
+        assertNull(once.seen(box, "c1", 300.0))
     }
 }

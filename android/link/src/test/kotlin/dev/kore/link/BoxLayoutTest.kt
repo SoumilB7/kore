@@ -27,7 +27,7 @@ class BoxLayoutTest {
 
     @Test fun aBoxAwayQueuesMessagesRefusesLayoutAndClosingAndLeavesTheRest() {
         assertEquals(BoxAway.Way.QUEUE, BoxAway.way("chat.send", box = true))
-        for (t in listOf("tab.move", "group.set", "group.close", "board.attach", "window.close", "window.reopen", "chat.close", "chat.rollback", "chat.reminder")) {
+        for (t in listOf("tab.move", "group.set", "group.close", "board.attach", "board.close", "window.close", "window.reopen", "chat.close", "chat.rollback", "chat.reminder")) {
             assertEquals(t, BoxAway.Way.REFUSE, BoxAway.way(t, box = true))
         }
         assertEquals(BoxAway.Way.WAIT, BoxAway.way("chat.stop", box = true))

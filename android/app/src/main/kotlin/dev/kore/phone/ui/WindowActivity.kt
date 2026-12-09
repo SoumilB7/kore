@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonObject
 /**
  * One window: its tabs in order, runs of a tab group under the group's coloured header. Chats
  * open; boards list their sections' chats; files show but don't open. ＋ starts a chat or a
- * board; a long-press on a tab, a group header or a section header holds its menu; one History
+ * board; a long-press on a tab, a group header, a board's title or a section header holds its menu; one History
  * row closes the list.
  */
 class WindowActivity : NodeActivity() {
@@ -135,7 +135,9 @@ class WindowActivity : NodeActivity() {
                 if (control) row.setOnLongClickListener { tabMenu(it, w, tab, chats[tab.str("chatId")]); true }
             }
             "board" -> {
-                content.addView(sectionLabel(tab.str("title") ?: "Board"))
+                val title = sectionLabel(tab.str("title") ?: "Board")
+                if (control && Offers.boardItems(caps(), laid()).isNotEmpty()) title.setOnLongClickListener { boardMenu(it, tab); true }
+                content.addView(title)
                 // Every chat on the board, in order: a chat opened from here swipes to its neighbours.
                 val sections = tab.obj("board")?.objs("sections").orEmpty()
                 val order = sections.flatMap { it.strs("chatIds") }.toTypedArray()
@@ -240,6 +242,12 @@ class WindowActivity : NodeActivity() {
         })
         if ("Close tab" in offered) items += PopMenu.Item("Close tab", danger = true, rule = true) { closeChat(chat) }
         PopMenu(this).show(anchor, items)
+    }
+
+    /** A board's own: it goes, its chats back to tabs where it was, still open. */
+    private fun boardMenu(anchor: View, board: JsonObject) {
+        val bid = board.str("id") ?: return
+        PopMenu(this).show(anchor, listOf(PopMenu.Item("Close board", danger = true) { act(Control.boardClose(windowId, bid)) }))
     }
 
     private fun boardChatMenu(anchor: View, board: JsonObject, chat: JsonObject?) {

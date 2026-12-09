@@ -14,6 +14,7 @@ import dev.kore.phone.ui.HomeActivity
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -62,6 +63,7 @@ class Notifier(
                 "open" -> (message["item"] as? JsonObject)?.let { add(it, onScreen) }
                 "clear" -> message.str("key")?.let { clear(it) }
                 "turn" -> (message["turn"] as? JsonObject)?.let { turn(it, onScreen) }
+                "seen" -> message.str("key")?.let { key -> (message["turn"] as? JsonObject)?.let { seen(key, it) } }
             }
         }
     }
@@ -74,6 +76,7 @@ class Notifier(
         val raised = lives == null || once.claim(lives, node)
         open[key] = Item(chatId, item.str("window") ?: "", item.str("chatTitle") ?: "A chat", item.str("kind") ?: "", lives, raised)
         if (chatId == onScreen || !raised) return
+        once.needs(node, chatId)
         // Spec §6: "Kore · {device} · now", "{chat} needs you", then what it asks.
         post(NEEDS, chatId, "${item.str("chatTitle") ?: "A chat"} needs you", ask(item.str("kind")))
         summarize()
@@ -119,6 +122,14 @@ class Notifier(
         if (chatId == onScreen || open.values.any { it.chatId == chatId }) return
         val failed = turn.str("outcome") == "failed"
         post(if (failed) FAILED else FINISHED, chatId, turn.str("chatTitle") ?: "A chat", if (failed) "Failed" else "Finished")
+        once.alerted(node, turn)
+    }
+
+    /** A viewer saw [chatId]'s turn ends up to [turn] (0.3.14, F30): its Finished or Failed goes, whichever device raised it. */
+    private fun seen(chatId: String, turn: JsonObject) {
+        val at = turn["at"]?.jsonPrimitive?.doubleOrNull ?: return
+        val alert = once.seen(node, chatId, at) ?: return
+        manager.cancel(noteId(alert.node, alert.chatId))
     }
 
     private fun post(channel: String, chatId: String, title: String, what: String) {
@@ -190,11 +201,14 @@ class Notifier(
         services.clear()
     }
 
-    private fun id(chatId: String) = 1000 + ("$node/$chatId".hashCode() and 0x7fffff)
+    private fun id(chatId: String) = noteId(node, chatId)
     private fun summaryId() = 1000 + ("$node/needs-you".hashCode() and 0x7fffff)
     private fun JsonObject.str(key: String) = this[key]?.jsonPrimitive?.contentOrNull
 
     companion object {
+        /** A chat's one notification, by its device. */
+        fun noteId(node: String, chatId: String) = 1000 + ("$node/$chatId".hashCode() and 0x7fffff)
+
         /** What a card asks, by its kind: the notification's text (never the card's own words). */
         fun ask(kind: String?): String = when (kind) {
             "permission" -> "Asks to go ahead"

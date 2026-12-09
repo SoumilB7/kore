@@ -40,6 +40,15 @@ class OffersTest {
         assertEquals(listOf("Rename…", "Move down", "Group"), Offers.tabItems(current, box = true, hasBoards = false, closable = false, laid = true, up = false, down = true))
         assertEquals(listOf("Board", "Reopen closed tab"), Offers.newItems(current, canReopen = true, laid = true))
         assertEquals(listOf("Rename…", "Close tab"), Offers.tabItems(current, box = true, hasBoards = true, closable = true, laid = false, up = true, down = true))
+        assertEquals(listOf("Close board"), Offers.boardItems(current, laid = true))
+        assertEquals(emptyList<String>(), Offers.boardItems(current, laid = false))
+    }
+
+    /** A Mac's board closes from its title, as a box's does once it lays out its windows. */
+    @Test fun aBoardClosesFromItsTitle() {
+        assertEquals(listOf("Close board"), Offers.boardItems(mac))
+        assertEquals(listOf("Close board"), Offers.boardItems(mac - "group" - "board"))
+        assertEquals(emptyList<String>(), Offers.boardItems(box))
     }
 
     /** The capability drives it: a box that said it does groups would get them. */

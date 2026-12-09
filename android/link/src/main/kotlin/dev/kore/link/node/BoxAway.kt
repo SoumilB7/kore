@@ -15,7 +15,7 @@ object BoxAway {
     /** What a box's window layout is, and what can't be undone: refused while it's away. */
     val refused = setOf(
         "tab.move", "tab.reopen", "group.set", "group.edit", "group.ungroup", "group.close",
-        "board.new", "board.attach", "board.detach", "board.section",
+        "board.new", "board.attach", "board.detach", "board.section", "board.close",
         "window.open", "window.reopen", "window.close", "chat.close", "chat.rollback", "chat.reminder",
         "history.archive", "history.rename",
     )

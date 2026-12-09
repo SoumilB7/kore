@@ -28,6 +28,9 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
 - Your phone lays out a box's windows as the Mac does (moving tabs, groups, boards, reopening a
   closed window) and sets a box chat's reminder, a dot on the chat's row when it comes. While the
   box is out of reach, a message waits for it a day; a layout change or a close is refused at once.
+- A box chat's Finished or Failed alert on your phone goes once you've seen the chat on any
+  device, and opening it on the phone counts as seen everywhere. A board closes from your phone
+  too: long-press its title.
 - Your phone uses less data coming back to Kore: it takes the chat you're looking at, and each
   other open chat only when you look at it, with just what changed meanwhile.
 - The link to a box and to the phone sends large frames deflated (raw DEFLATE over 2 KB, only

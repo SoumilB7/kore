@@ -315,6 +315,57 @@ class NodeClientTest {
         assertEquals(emptySet<String>(), rig.client.queued.value)
     }
 
+    private fun j(s: String) = kotlinx.serialization.json.Json.parseToJsonElement(s) as JsonObject
+    private fun FakeLink.acks() = cmds().filter { it.cmd().s("type") == "attn.ack" }.map { it.cmd().s("chatId") to it.cmd().s("seen") }
+
+    /** S6c2 (F30): a box chat shown acks the last turn end heard in it, once; one seen elsewhere goes; off screen nothing's seen. */
+    @Test fun aBoxChatShownAcksItsTurnEndsOnceAndOneSeenElsewhereGoes() = runTest {
+        val link = FakeLink(box(), { testScheduler.currentTime })
+        val rig = Rig(this, listOf({ link }), device = box())
+        rig.client.start()
+        runCurrent()
+        assertEquals(State.Up, rig.client.state.value)
+        link.push(j("""{"t":"attn.state","aid":7,"open":[],"recent":[{"chatId":"c1","turnId":"t1","at":100}]}"""))
+        link.push(j("""{"t":"attn.event","aid":8,"op":"turn","turn":{"chatId":"c2","turnId":"t2","at":200}}"""))
+        link.push(j("""{"t":"attn.event","aid":9,"op":"turn","turn":{"chatId":"c3","turnId":"t3","at":300}}"""))
+        runCurrent()
+        assertEquals(emptyList<Pair<String?, String?>>(), link.acks())
+        rig.client.setPresence(true, "c1")
+        rig.client.setPresence(true, "c1")
+        runCurrent()
+        assertEquals(listOf("c1" to "7"), link.acks())
+        // On screen as it ends: seen at once.
+        link.push(j("""{"t":"attn.event","aid":10,"op":"turn","turn":{"chatId":"c1","turnId":"t4","at":400}}"""))
+        runCurrent()
+        assertEquals(listOf("c1" to "7", "c1" to "10"), link.acks())
+        // Seen on another viewer up to its end: gone. Seen up to an older one: c3's stays.
+        link.push(j("""{"t":"attn.event","aid":11,"op":"seen","key":"c2","turn":{"chatId":"c2","turnId":"t2","at":200}}"""))
+        link.push(j("""{"t":"attn.event","aid":12,"op":"seen","key":"c3","turn":{"chatId":"c3","turnId":"t0","at":250}}"""))
+        runCurrent()
+        rig.client.setPresence(true, "c2")
+        rig.client.setPresence(true, "c3")
+        runCurrent()
+        assertEquals(listOf("c1" to "7", "c1" to "10", "c3" to "9"), link.acks())
+        rig.client.setPresence(false)
+        link.push(j("""{"t":"attn.event","aid":13,"op":"turn","turn":{"chatId":"c3","turnId":"t5","at":500}}"""))
+        runCurrent()
+        assertEquals(3, link.acks().size)
+    }
+
+    /** A Mac answers `attn.ack` for its own chats with "Kore doesn't know that command": never sent it. */
+    @Test fun aMacsChatShownIsNeverAcked() = runTest {
+        val link = link()
+        val rig = Rig(this, listOf({ link }))
+        rig.client.start()
+        runCurrent()
+        rig.client.setPresence(true, "c1")
+        link.push(j("""{"t":"attn.event","aid":3,"op":"turn","turn":{"chatId":"c1","turnId":"t1","at":100}}"""))
+        runCurrent()
+        rig.client.setPresence(true, "c1")
+        runCurrent()
+        assertEquals(emptyList<Pair<String?, String?>>(), link.acks())
+    }
+
     @Test fun aCallThatTimedOutIsNeverSentWhenTheNodeComesBack() = runTest {
         val link = link()
         val clock = { testScheduler.currentTime }

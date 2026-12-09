@@ -39,6 +39,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.jsonArray
@@ -496,9 +497,44 @@ class NodeClient(
         val shown = visibleChat
         val open = shown?.let { synchronized(following) { if (unopened.remove(it)) following[it] else null } }
         if (link != null && shown != null && open != null) link.send(Control.txOpen(shown, open).bytes())
+        ackShown()
     }
 
     val chatOnScreen: String? get() = visibleChat
+
+    /**
+     * 0.3.14 (S6c, F30): each box chat's last turn end heard here and seen nowhere yet, its `aid`
+     * (a state's own for its recent ones) and when it ended. Shown here it's acked (`attn.ack`);
+     * seen elsewhere (`attn.event seen`) it goes.
+     */
+    private val unseen = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Double>>()
+
+    private fun heard(message: JsonObject) {
+        if (deviceFlow.value.kind != dev.kore.link.trust.NodeKind.BOX) return
+        val aid = message["aid"]?.jsonPrimitive?.intOrNull ?: return
+        fun at(turn: JsonObject) = turn["at"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+        fun ended(turn: JsonObject) {
+            val chatId = turn.str("chatId") ?: return
+            unseen.merge(chatId, aid to at(turn)) { held, now -> if (now.first >= held.first) now else held }
+        }
+        val turn = message["turn"] as? JsonObject
+        when {
+            message.str("t") == "attn.state" -> (message["recent"] as? JsonArray)?.forEach { (it as? JsonObject)?.let(::ended) }
+            message.str("op") == "turn" -> turn?.let(::ended)
+            message.str("op") == "seen" -> message.str("key")?.let { key ->
+                if (turn != null) unseen.computeIfPresent(key) { _, held -> held.takeIf { it.second > at(turn) } }
+            }
+        }
+        ackShown()
+    }
+
+    /** The box chat on screen: what ended in it is seen. */
+    private fun ackShown() {
+        val chatId = visibleChat?.takeIf { onScreen } ?: return
+        if (session == null || machine.state != NodeMachine.State.Up) return
+        val seen = unseen.remove(chatId)?.first ?: return
+        command(Control.attnAck(chatId, seen))
+    }
 
     fun openTranscript(chatId: String, last: Int = 60) {
         synchronized(following) {
@@ -956,6 +992,7 @@ class NodeClient(
             "attn.state", "attn.event" -> {
                 message["aid"]?.jsonPrimitive?.intOrNull?.let { if (it > lastAid) lastAid = it }
                 if (message.str("op") == "turn") (message["turn"] as? JsonObject)?.str("chatId")?.let { endedSince += it }
+                heard(message)
                 attentionFlow.tryEmit(message)
             }
             "result" -> resultFlow.tryEmit(message)

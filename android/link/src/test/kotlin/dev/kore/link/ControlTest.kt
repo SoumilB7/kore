@@ -28,6 +28,12 @@ class ControlTest {
         assertEquals("""{"type":"window.reopen"}""", Control.windowReopen().toString())
     }
 
+    /** S6c2: a box chat seen up to an attention id; a board closed, its chats back to tabs. */
+    @Test fun aChatIsAckedAndABoardCloses() {
+        assertEquals("""{"type":"attn.ack","chatId":"c","seen":12}""", Control.attnAck("c", 12).toString())
+        assertEquals("""{"type":"board.close","windowId":"w","boardTabId":"b"}""", Control.boardClose("w", "b").toString())
+    }
+
     @Test fun renameIsOneLineOfAtMost200() {
         val t = Control.rename("c", "a\nb" + "x".repeat(300))
         assertEquals(200, t["title"].toString().trim('"').length)

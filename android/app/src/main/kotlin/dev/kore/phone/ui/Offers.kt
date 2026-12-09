@@ -46,6 +46,9 @@ object Offers {
         "Close tab".takeIf { closable },
     )
 
+    /** A board's title's long-press items: closing it (`board.close`), its chats back to tabs. */
+    fun boardItems(caps: Set<String>, laid: Boolean = false): List<String> = listOfNotNull("Close board".takeIf { boards(caps, laid) })
+
     /** ＋'s rows past the chats, by label. */
     fun newItems(caps: Set<String>, canReopen: Boolean, laid: Boolean = false): List<String> = listOfNotNull(
         "Board".takeIf { boards(caps, laid) },

@@ -145,6 +145,8 @@ object Control {
         put("chatId", chatId)
         if (at != null) put("reminder", buildJsonObject { put("at", at); putOpt("note", note); putOpt("zone", zone) })
     }
+    /** 0.3.14 (S6c, F30): a box chat shown here, its turn ends up to attention id [seen] seen. */
+    fun attnAck(chatId: String, seen: Int) = cmd("attn.ack") { put("chatId", chatId); put("seen", seen) }
     /** [groupId]: an id, null to take the tab out of its group, or [NEW_GROUP]. */
     fun groupSet(windowId: String, tabId: String, groupId: String?) = cmd("group.set") {
         put("windowId", windowId); put("tabId", tabId); put("groupId", groupId?.let(::JsonPrimitive) ?: JsonNull)
@@ -158,6 +160,8 @@ object Control {
         put("windowId", windowId); put("groupId", groupId); if (force) put("force", true)
     }
     fun boardNew(windowId: String) = cmd("board.new") { put("windowId", windowId) }
+    /** The board goes; its chats go back to tabs where it was, still open. */
+    fun boardClose(windowId: String, boardTabId: String) = cmd("board.close") { put("windowId", windowId); put("boardTabId", boardTabId) }
     /** [sectionId]: a section, [NEW_SECTION], or null for the board's own choice. */
     fun boardAttach(windowId: String, chatId: String, boardTabId: String, sectionId: String? = null) = cmd("board.attach") {
         put("windowId", windowId); put("chatId", chatId); put("boardTabId", boardTabId); putOpt("sectionId", sectionId)

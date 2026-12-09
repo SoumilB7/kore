@@ -11,7 +11,8 @@ The phone app shows the chats on your Mac and your boxes over KoreNet. It needs 
 
 ## A box's windows
 
-- The phone lays out a box's windows as the Mac does: a tab's menu moves it up or down, groups it and attaches it to a board, and the box's screen reopens a closed window. Every Mac and phone sees the change. A box from before 0.3.14 gets these from each Mac, as before.
+- The phone lays out a box's windows as the Mac does: a tab's menu moves it up or down, groups it and attaches it to a board, a long-press on a board's title closes it (its chats go back to tabs, still open), and the box's screen reopens a closed window. Every Mac and phone sees the change. A box from before 0.3.14 gets these from each Mac, as before.
+- A box chat's Finished or Failed is news until you see the chat on any Mac or phone: opening it on the phone tells the box, and the alert goes on every device that raised it.
 - While a box is out of reach, a message to one of its chats waits for it a day and shows as queued. Moving, grouping, closing, reopening, rolling back and reminders are refused at once with "out of reach", so nothing lands on a layout that changed meanwhile.
 
 ## Install
