@@ -204,6 +204,10 @@ package enum LinkMessage: Sendable, Equatable {
         package var folderLogin: String?
         /// `account.usage`: that account's plan and limits, as its CLI reads them.
         package var reading: PlanReading?
+        /// `layout.import`'s (S6): what the box took of the export, item by item.
+        package var receipt: LayoutReceipt?
+        /// `layout.rollback`'s (S6): the box's layout as an export, for this Mac's own keys.
+        package var layout: LayoutExport?
         package init(
             id: String, ok: Bool, code: ResultCode? = nil, message: String? = nil, chatId: String? = nil, windowId: String? = nil,
             blobId: String? = nil, tabId: String? = nil, folders: [Folder]? = nil, url: String? = nil, authCode: String? = nil,
@@ -348,7 +352,7 @@ extension LinkMessage: Codable {
             count, txRev, entries, turns, hasEarlier, upserts, order, id, entryId, field, offset, text, total, cardId, cmd, ok, code,
             message, windowId, aid, open, recent, op, item, key, turn, uploadId, name, mime, size, sha256, index, data, ref, variant, blobId,
             mac, clis, clisHash, control, query, archived, sessions, more, turnId, path, hunks, tabId, grant, folders, ghSignedIn, url, authCode, signedIn, account, onScreen,
-            part, accounts, login, folderLogin, reading, arsenalOff, arsenalSwitchRev, since, stateNote, layout
+            part, accounts, login, folderLogin, reading, arsenalOff, arsenalSwitchRev, since, stateNote, layout, receipt
     }
 
     package init(from decoder: any Decoder) throws {
@@ -419,12 +423,14 @@ extension LinkMessage: Codable {
         case "logs.chunk": self = .logsChunk(id: try d(.id), offset: try d(.offset), total: try d(.total), text: try d(.text))
         case "cmd": self = .cmd(id: try d(.id), try d(.cmd))
         case "result":
-            self = .result(
-                .init(
-                    id: try d(.id), ok: try d(.ok), code: try o(.code), message: try o(.message), chatId: try o(.chatId), windowId: try o(.windowId),
-                    blobId: try o(.blobId), tabId: try o(.tabId), folders: try o(.folders), url: try o(.url),
-                    authCode: try o(.authCode), signedIn: try o(.signedIn), account: try? o(.account), accounts: try? o(.accounts),
-                    login: try? o(.login), folderLogin: try? o(.folderLogin), reading: try? o(.reading)))
+            var result = Result(
+                id: try d(.id), ok: try d(.ok), code: try o(.code), message: try o(.message), chatId: try o(.chatId), windowId: try o(.windowId),
+                blobId: try o(.blobId), tabId: try o(.tabId), folders: try o(.folders), url: try o(.url),
+                authCode: try o(.authCode), signedIn: try o(.signedIn), account: try? o(.account), accounts: try? o(.accounts),
+                login: try? o(.login), folderLogin: try? o(.folderLogin), reading: try? o(.reading))
+            result.receipt = try? o(.receipt)
+            result.layout = try? o(.layout)
+            self = .result(result)
         case "attn.state": self = .attnState(aid: try d(.aid), open: try d(.open), recent: try d(.recent))
         case "attn.event": self = .attnEvent(aid: try d(.aid), op: try d(.op), item: try o(.item), key: try o(.key), turn: try o(.turn))
         case "presence": self = .presence(onScreen: try d(.onScreen), chatId: try o(.chatId))
@@ -596,6 +602,8 @@ extension LinkMessage: Codable {
             try c.encodeIfPresent(r.login, forKey: .login)
             try c.encodeIfPresent(r.folderLogin, forKey: .folderLogin)
             try c.encodeIfPresent(r.reading, forKey: .reading)
+            try c.encodeIfPresent(r.receipt, forKey: .receipt)
+            try c.encodeIfPresent(r.layout, forKey: .layout)
         case .attnState(let aid, let open, let recent):
             try c.encode(aid, forKey: .aid)
             try c.encode(open, forKey: .open)

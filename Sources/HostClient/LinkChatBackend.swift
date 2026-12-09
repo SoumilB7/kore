@@ -111,6 +111,9 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     package var onBoxRuns: ((Bool) -> Void)?
     /// Whether reports wait on the box for the chat while its Arsenal is off, on each state.
     package var onReportsHeld: ((Bool) -> Void)?
+    /// The chat's reminder as its box keeps it, on each state while the box lays out its
+    /// windows (S6).
+    package var onReminder: ((LinkReminder?) -> Void)?
     package var onOpener: ((ArsenalOpener?) -> Void)?
     /// The box's values as last seen (nil: none seen on this link yet), and this Mac's calls
     /// setting them still under way.
@@ -478,6 +481,7 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         // A box that runs the chat's Continue and compaction itself (F19): this Mac's chat doesn't.
         onBoxRuns?(connection.caps.contains(LinkMessage.Client.boxRuns))
         onReportsHeld?((meta.reportsHeld ?? 0) > 0)
+        if connection.layout?.active == true { onReminder?(meta.reminder) }
         kept(meta)
         guard !meta.title.isEmpty, meta.title != titleSaid else { return }
         titleSaid = meta.title

@@ -80,7 +80,8 @@ package enum HostWire {
                 proto: proto,
                 client: .init(
                     name: "Kore", build: build, clisHash: clisHash, commandLists: commandLists,
-                    caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.boxRuns, LinkMessage.Client.deviceIds] + (deflate ? [LinkZip.cap] : []), at: at),
+                    caps: [LinkMessage.Client.boxOpeners, LinkMessage.Client.boxRuns, LinkMessage.Client.deviceIds, LayoutExport.authorityCap]
+                        + (deflate ? [LinkZip.cap] : []), at: at),
                 proof: "", commands: nil))
     }
 

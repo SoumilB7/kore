@@ -210,6 +210,11 @@ extension BoxBinding {
         defaults.stringArray(forKey: "boxRecents." + alias) ?? []
     }
 
+    /// The box's own list, in place of this Mac's (the box's layout written back).
+    static func setForgotten(_ folders: [String], alias: String, defaults: UserDefaults = .standard) {
+        if folders.isEmpty { defaults.removeObject(forKey: "boxRecentsForgotten." + alias) } else { defaults.set(folders, forKey: "boxRecentsForgotten." + alias) }
+    }
+
     /// Folders taken off a box's Recent (Remove from Recent), until opened again.
     static func forgotten(_ alias: String, defaults: UserDefaults = .standard) -> [String] {
         defaults.stringArray(forKey: "boxRecentsForgotten." + alias) ?? []

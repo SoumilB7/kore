@@ -202,7 +202,7 @@ extension Workspace {
     /// tab already in a group, it joins that group. Returns the group when it's a new one.
     @discardableResult
     package func group(_ tab: ChatTab, onto target: ChatTab) -> UUID? {
-        guard tab.id != target.id, tabs.contains(where: { $0 === tab }), tabs.contains(where: { $0 === target }) else { return nil }
+        guard tab.id != target.id, tabs.contains(where: { $0 === tab }), tabs.contains(where: { $0 === target }), !boxLayoutHeld() else { return nil }
         keep(tab)
         var made: UUID?
         let group: UUID
@@ -230,6 +230,7 @@ extension Workspace {
     @discardableResult
     package func newGroup(with tab: ChatTab) -> UUID {
         let new = TabGroup(color: tabGroups.nextColor())
+        if boxLayoutHeld() { return new.id }
         tabGroups.add(new)
         if tabGroups.member[tab.id] != nil { removeFromGroup(tab) }
         tabGroups.set(tab.id, to: new.id)
@@ -240,7 +241,7 @@ extension Workspace {
 
     /// Into a group, after its last tab.
     package func add(_ tab: ChatTab, to group: UUID) {
-        guard tabGroups.group(group) != nil, tabGroups.member[tab.id] != group else { return }
+        guard tabGroups.group(group) != nil, tabGroups.member[tab.id] != group, !boxLayoutHeld() else { return }
         var order = tabs
         order.removeAll { $0 === tab }
         let last = order.lastIndex { tabGroups.member[$0.id] == group } ?? order.count - 1
@@ -252,7 +253,7 @@ extension Workspace {
 
     /// Out of its group, to just past the group's end (or where it is, at either end).
     package func removeFromGroup(_ tab: ChatTab) {
-        guard let group = tabGroups.member[tab.id] else { return }
+        guard let group = tabGroups.member[tab.id], !boxLayoutHeld() else { return }
         let run = tabs.indices.filter { tabGroups.member[tabs[$0].id] == group }
         tabGroups.set(tab.id, to: nil)
         if let index = tabs.firstIndex(where: { $0 === tab }), let first = run.first, let last = run.last, index > first, index < last {
@@ -266,6 +267,7 @@ extension Workspace {
 
     /// The user's rename: a group a chat made is the user's from then on.
     package func rename(group: UUID, to name: String) {
+        if boxLayoutHeld() { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         tabGroups.update(group) {
             $0.name = trimmed
@@ -275,6 +277,7 @@ extension Workspace {
     }
 
     package func recolor(group: UUID, _ color: TabGroupColor) {
+        if boxLayoutHeld() { return }
         tabGroups.update(group) {
             $0.color = color
             $0.madeBy = nil
@@ -284,7 +287,7 @@ extension Workspace {
 
     /// The chip's click: folded to the chip, or open again.
     package func toggleFold(_ group: UUID) {
-        guard let folded = tabGroups.group(group)?.folded else { return }
+        guard let folded = tabGroups.group(group)?.folded, !boxLayoutHeld() else { return }
         // Picked tabs folded out of view would be acted on unseen: the picks go.
         clearSelection()
         tabGroups.update(group) { $0.folded = !folded }
@@ -293,6 +296,7 @@ extension Workspace {
 
     /// The group's tabs stay where they are, without the chip or line.
     package func ungroup(_ group: UUID) {
+        if boxLayoutHeld() { return }
         tabGroups.remove(group)
         UILog.event("tab-group", ["action": "ungrouped", "group": group.uuidString])
     }
@@ -313,6 +317,7 @@ extension Workspace {
     /// unsaved files asking). A running chat stops without its tab's own question: the group's
     /// popup asked once.
     package func closeGroup(_ group: UUID) {
+        if boxLayoutHeld() { return }
         let closing = members(of: group)
         UILog.event("tab-group", ["action": "closed", "group": group.uuidString, "tabs": String(closing.count)])
         for tab in closing where tabs.contains(where: { $0 === tab }) { close(tab) }
@@ -323,7 +328,7 @@ extension Workspace {
     /// was let go, not by its neighbours. Kept true: a tab in a group lands inside its run, and
     /// one in none never inside another group's.
     func moveTab(_ tab: ChatTab, to index: Int, group: UUID?) {
-        guard let from = tabs.firstIndex(where: { $0 === tab }) else { return }
+        guard let from = tabs.firstIndex(where: { $0 === tab }), !boxLayoutHeld() else { return }
         keep(tab)
         var order = tabs
         order.remove(at: from)
@@ -346,7 +351,7 @@ extension Workspace {
     /// tabs with the group's taken out), never inside another group.
     func moveGroup(_ group: UUID, to index: Int) {
         let moving = members(of: group)
-        guard !moving.isEmpty else { return }
+        guard !moving.isEmpty, !boxLayoutHeld() else { return }
         var order = tabs.filter { tabGroups.member[$0.id] != group }
         var at = min(max(index, 0), order.count)
         if at > 0, at < order.count, let left = tabGroups.member[order[at - 1].id], tabGroups.member[order[at].id] == left {

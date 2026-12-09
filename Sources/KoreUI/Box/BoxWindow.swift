@@ -33,6 +33,8 @@ final class BoxBinding {
     let connection: HostConnection
     /// When the window's link-down card shows (`BoxOfflineDialog`).
     let linkCard: LinkDownCard
+    /// Its side of the box's layout (S6).
+    let layoutState = BoxLayoutState()
     /// Where what the box says needs the user goes: the phones' feed (`LinkTaps`); a test's own.
     var attentionTap: () -> ((Chat, AttnTurn?) -> Void)? = { LinkTaps.boxAttention }
 
@@ -41,6 +43,7 @@ final class BoxBinding {
         self.folder = folder
         connection = Self.connection(alias)
         linkCard = LinkDownCard(stableAfter: connection.stableAfter)
+        _ = BoxLayouts.of(connection)
     }
 
     static func connection(_ alias: String) -> HostConnection {
@@ -232,6 +235,8 @@ final class BoxBinding {
     /// known when the window opened) get tabs at the end; a lone empty tab gives way to them.
     func adoptChats() {
         guard let workspace, !workspace.isClosed else { return }
+        // A box that lays out its windows: the tabs as it has them.
+        defer { workspace.followBoxLayout() }
         let services = workspace.tabs.flatMap { tab in
             ([tab.chat] + (tab.board.map { Array($0.chats.values) } ?? [])).compactMap { $0?.services as? BoxChatServices }
         }
@@ -637,6 +642,9 @@ final class BoxChatServices: ChatServices {
         backend.keptArsenal = { [weak self] in
             guard let chat = self?.chat else { return }
             Arsenal.shared.restore(chat, kept: true)
+        }
+        backend.onReminder = { [weak self] reminder in
+            self?.chat?.mirrorReminder(reminder?.chatReminder, due: reminder?.firedAt != nil)
         }
         backend.onReportsHeld = { [weak self] held in
             guard let chat = self?.chat, chat.boxReportsHeld != held else { return }

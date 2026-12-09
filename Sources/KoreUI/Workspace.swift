@@ -69,6 +69,7 @@ package final class Workspace {
             if !tabHistory.ids.isEmpty { tabHistory.prune(open: Set(tabs.map(\.id)), selected: activeID) }
             if !tabGroups.isEmpty { tabGroups.normalize(order: tabs.map(\.id)) }
             if keptBoxGroups != nil { adoptBoxGroups() }
+            if box != nil, boxLaysOut { boxLayoutSoon() }
             if !selection.isEmpty { keepSelectionTrue() }
             if resumeOffer != nil { keepResumeTrue() }
         }
@@ -77,7 +78,9 @@ package final class Workspace {
     /// before it (TabHistory.swift).
     @ObservationIgnored private(set) var tabHistory = TabHistory()
     /// Browser-style groups of the tabs (TabGroups.swift).
-    package internal(set) var tabGroups = TabGroups()
+    package internal(set) var tabGroups = TabGroups() {
+        didSet { if box != nil, oldValue != tabGroups, boxLaysOut { boxLayoutSoon() } }
+    }
     /// A box window's groups as kept here, and the box chats that have taken theirs up.
     @ObservationIgnored private var keptBoxGroups: KeptTabGroups?
     @ObservationIgnored private var takenBoxGroups: Set<String> = []
@@ -349,7 +352,7 @@ package final class Workspace {
         restoredChats = Set(restored.compactMap { $0.chat.map(ObjectIdentifier.init) })
         activeID = restored[min(max(saved?.active ?? 0, 0), restored.count - 1)].id
         // A box keeps the tabs, this Mac their groups: taken up as the box's chats come.
-        if let box {
+        if let box, !BoxLayouts.active(box.alias) {
             keptBoxGroups = Self.keptGroups(box.key)
             adoptBoxGroups()
         }
@@ -789,6 +792,9 @@ package final class Workspace {
     /// closes the view. Closing the last tab leaves a fresh empty one.
     func close(_ tab: ChatTab, remember: Bool = true, asked: Bool = false) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        // A box chat's tab closes its chat there (D7): not while a box that lays out its
+        // windows is away.
+        if tab.chat?.services is BoxChatServices, boxLayoutHeld() { return }
         tab.file?.flushAutoSave()
         // Unsaved edits ask first (Kore's own question); the tab closes once it's answered.
         if !asked, let file = tab.file, file.isDirty {
@@ -1102,7 +1108,7 @@ package final class Workspace {
     /// In groups, the tab joins a group it lands inside, keeps its own while it still touches it,
     /// and otherwise leaves it.
     func moveTab(_ tab: ChatTab, to index: Int) {
-        guard let from = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        guard let from = tabs.firstIndex(where: { $0.id == tab.id }), !boxLayoutHeld() else { return }
         let to = min(max(index, 0), tabs.count - 1)
         keep(tab)
         guard to != from else { return }
@@ -1678,7 +1684,7 @@ package final class Workspace {
         saveGeneration += 1
         saveQueued = false
         guard !isClosed, Self.persists(folder) else { return }
-        if let box { return saveBoxGroups(box.key) }
+        if let box { return boxLaysOut ? sayBoxLayout() : saveBoxGroups(box.key) }
         UserDefaults.standard.set(try? JSONEncoder().encode(persistenceSnapshot()), forKey: Self.key(Self.savedKey, folder))
     }
 
@@ -1702,7 +1708,7 @@ package final class Workspace {
 
     /// The kept groups taken up by the tabs that show their chats now.
     private func adoptBoxGroups() {
-        guard let kept = keptBoxGroups, !kept.isEmpty else { return }
+        guard let kept = keptBoxGroups, !kept.isEmpty, !boxLaysOut else { return }
         var groups = tabGroups
         let order = groups.adopt(kept, tabs: boxTabChats, taken: &takenBoxGroups)
         if groups != tabGroups { tabGroups = groups }
@@ -1717,12 +1723,58 @@ package final class Workspace {
         UserDefaults.standard.data(forKey: boxGroupsKey + "." + boxKey).flatMap { try? JSONDecoder().decode(KeptTabGroups.self, from: $0) }
     }
 
+    /// The open windows of a box.
+    static func boxWindows(_ alias: String) -> [Workspace] {
+        open.values.filter { !$0.isClosed && $0.box?.alias == alias }.sorted { ($0.box?.folder ?? "") < ($1.box?.folder ?? "") }
+    }
+
+    /// A box chat shown in one of its box's windows, on a tab or a board.
+    static func boxChat(alias: String, id: String) -> Chat? {
+        for workspace in boxWindows(alias) {
+            for tab in workspace.tabs {
+                for chat in [tab.chat] + (tab.board.map { Array($0.chats.values) } ?? []) {
+                    if let chat, (chat.services as? BoxChatServices)?.chatId == id { return chat }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Each folder of a box with groups kept here.
+    static func keptBoxGroups(alias: String) -> [(folder: String, groups: KeptTabGroups)] {
+        let prefix = boxGroupsKey + "." + boxKey(alias, "")
+        return UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }.sorted().compactMap { key in
+            let folder = String(key.dropFirst(prefix.count))
+            return keptGroups(boxKey(alias, folder)).map { (folder, $0) }
+        }
+    }
+
+    /// A box window's groups into this Mac's key for it (the box's layout written back).
+    static func keepBoxGroups(_ kept: KeptTabGroups, alias: String, folder: String) {
+        let key = boxGroupsKey + "." + boxKey(alias, folder)
+        if kept.isEmpty { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: key) }
+    }
+
+    /// When this Mac last changed a box window's layout (ms), for the switch's precedence: 0 for
+    /// never.
+    static func boxEditedAt(alias: String, folder: String) -> Int64 {
+        Int64(UserDefaults.standard.double(forKey: "boxLayoutEdited." + boxKey(alias, folder)))
+    }
+
+    /// A box window's key, as `BoxBinding.key` builds it.
+    private static func boxKey(_ alias: String, _ folder: String) -> String {
+        "box:" + alias + ":" + folder
+    }
+
     /// The groups now, and the kept ones of chats not shown yet; none kept once no group is left.
     private func saveBoxGroups(_ boxKey: String) {
         let waiting = keptBoxGroups?.members.filter { !takenBoxGroups.contains($0.chat) } ?? []
         let kept = KeptTabGroups(tabGroups, tabs: boxTabChats, waiting: waiting, waitingGroups: keptBoxGroups?.groups ?? [])
         let key = Self.boxGroupsKey + "." + boxKey
-        if kept.isEmpty { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: key) }
+        let before = UserDefaults.standard.data(forKey: key)
+        let data = kept.isEmpty ? nil : try? JSONEncoder().encode(kept)
+        if let data { UserDefaults.standard.set(data, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        if data != before { UserDefaults.standard.set(Date().timeIntervalSince1970 * 1000, forKey: "boxLayoutEdited." + boxKey) }
     }
 
     private func bindTabs(previous: [ChatTab]) {

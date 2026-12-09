@@ -1,5 +1,6 @@
 import AppKit
 import HostClient
+import LinkProtocol
 import src
 import SwiftUI
 
@@ -293,12 +294,33 @@ enum BoxReminders {
         UserDefaults.standard.data(forKey: key(alias)).flatMap { try? JSONDecoder().decode([String: ChatReminder].self, from: $0) } ?? [:]
     }
 
-    /// The chat's reminder now, kept (or let go).
+    /// The chat's reminder now, kept (or let go); said to its box instead once the box keeps
+    /// its chats' reminders (S6).
     static func keep(_ chat: Chat) {
-        guard Workspace.persists(URL(fileURLWithPath: "/")), let services = chat.services as? BoxChatServices, !services.mirror,
-            let id = services.chatId
-        else { return }
+        guard let services = chat.services as? BoxChatServices, !services.mirror, let id = services.chatId else { return }
+        if BoxLayouts.active(services.connection.alias) {
+            let args = ControlArgs(chatId: id, reminder: chat.reminder.map(LinkReminder.init))
+            Task { _ = await services.connection.command { HostWire.command(id: $0, .control(.chatReminder, args)) } }
+            return
+        }
+        guard Workspace.persists(URL(fileURLWithPath: "/")) else { return }
         put(chat.reminder, alias: services.connection.alias, id: id)
+    }
+
+    /// Every one kept for a box, by its chat id.
+    static func everything(_ alias: String) -> [String: ChatReminder] {
+        guard Workspace.persists(URL(fileURLWithPath: "/")) else { return [:] }
+        return all(alias)
+    }
+
+    /// The box's own, in place of what was kept (the box's layout written back).
+    static func replace(_ alias: String, with kept: [String: ChatReminder]) {
+        guard Workspace.persists(URL(fileURLWithPath: "/")) else { return }
+        if kept.isEmpty {
+            UserDefaults.standard.removeObject(forKey: key(alias))
+        } else {
+            UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: key(alias))
+        }
     }
 
     /// One a chat brought to the box (F17), for its tab here before it shows; or none, let go.

@@ -234,6 +234,18 @@ extension Chat {
         sendHeld(item)
     }
 
+    /// Held messages its box took into its own queue (the layout switch): gone from here, their
+    /// senders kept with the box's.
+    package func heldMoved(_ ids: Set<String>) {
+        let gone = heldSends.filter { ids.contains($0.id) }.map(\.id)
+        guard !gone.isEmpty else { return }
+        changeArsenalRecord { record in
+            record.queue.removeAll { ids.contains($0.id) }
+            return true
+        }
+        for id in gone { dispatch(.queuedMessage(id: id, .dropped)) }
+    }
+
     /// The row's "Delete": never sent.
     package func deleteHeld(_ id: String) {
         guard heldSends.contains(where: { $0.id == id }) else { return }

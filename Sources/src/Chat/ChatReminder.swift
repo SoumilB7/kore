@@ -157,6 +157,15 @@ extension Chat {
         reminders.changed(self)
     }
 
+    /// Its reminder as another device keeps it now (a box that lays out its windows): shown here,
+    /// never said back; nil lets it go.
+    package func mirrorReminder(_ kept: ChatReminder?, due: Bool = false) {
+        let next = kept.map { ReminderState(reminder: $0, due: due) }
+        guard !closed, next != reminderState else { return }
+        reminderState = next
+        reminders.changed(self)
+    }
+
     /// Its reminder gone, due or not.
     package func clearReminder() {
         guard reminderState != nil else { return }

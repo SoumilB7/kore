@@ -255,6 +255,10 @@ package final class HostConnection {
     package private(set) var keyNote: String?
     /// The box found state of its own unreadable this run and rebuilt it (F24), in one line.
     package private(set) var stateNote: String?
+    /// Who lays out this box's windows (S6): `active`, the box; absent, a box from before.
+    package private(set) var layout: LayoutState?
+    /// The box's windows or its layout state came in (a snapshot or a delta that names them).
+    @ObservationIgnored package var onLayout: (() -> Void)?
     @ObservationIgnored private var jobWaits: [String: CheckedContinuation<JobWire.Result?, Never>] = [:]
     @ObservationIgnored private var usageCursor: Int?
     @ObservationIgnored private var usagePull: Task<Void, Never>?
@@ -1394,7 +1398,9 @@ package final class HostConnection {
             arsenalOff = extras?.arsenalOff == true
             arsenalSwitchRev = extras?.arsenalSwitchRev
             stateNote = extras?.stateNote
+            layout = extras?.layout
             linkedUp(changed: Set(self.chats.keys).union(old.keys))
+            onLayout?()
         case .delta(let rev, let windows, let chats, let removed, let extras, let since):
             // A catch-up for a cursor this side didn't name (a box's mistake, or one from before
             // a restart here): what it holds can't be trusted, so it dials again for a snapshot.
@@ -1404,6 +1410,7 @@ package final class HostConnection {
             }
             applied(rev)
             if let windows { self.windows = windows }
+            if let state = extras?.layout, state != layout { layout = state }
             if extras?.clis != nil { clisHash = extras?.clisHash }
             if let rev = extras?.arsenalSwitchRev {
                 arsenalSwitchRev = rev
@@ -1432,6 +1439,7 @@ package final class HostConnection {
                 BoxUpdates.shared.consider(box)
             }
             if windows != nil || chats?.isEmpty == false { for watcher in tabWatchers.values { watcher() } }
+            if windows != nil || extras?.layout != nil { onLayout?() }
             // A reconnect's catch-up stands in for the snapshot: the link is up from here.
             if since != nil { return linkedUp(changed: []) }
             saveSoon()
@@ -2595,6 +2603,12 @@ package final class HostConnection {
     /// A served folder's window on the box: as `folders.list` named it, else by its path (a window
     /// opened before the box listed its folders here, or with this Mac's copy gone).
     package func windowId(of folder: String) -> String { Self.windowId(of: folder, folders) }
+
+    /// The box's window of one of its folders, as this Mac names the folder.
+    package func window(of folder: String) -> LinkWindow? {
+        let id = windowId(of: folder)
+        return windows.first { $0.id == id }
+    }
 
     package nonisolated static func windowId(of folder: String, _ folders: [BoxFolder]) -> String {
         folders.first { $0.path == folder }?.windowId ?? BoxFolder.windowId(folder)

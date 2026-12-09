@@ -1,5 +1,6 @@
 import AppKit
 import HostClient
+import LinkProtocol
 import SwiftUI
 
 /// The title row's network icon (frame A1), in the slot left of the clock. Quiet (secondary, no
@@ -355,6 +356,13 @@ struct DevicesPopup: View {
             items.append(OptionItem(fix.title) { Task { await BoxList.shared.act(fix, on: row.id) } })
         default:
             break
+        }
+        // Who lays out the box's windows (S6): flipped here, per box.
+        if row.kind == .box, let connection = HostConnection.existing(row.id), connection.isOnline, connection.caps.contains(LayoutExport.authorityCap) {
+            items.append(
+                BoxLayouts.of(connection).active
+                    ? OptionItem("Back to Mac layout") { Task { await BoxLayouts.back(connection, in: window) } }
+                    : OptionItem("Lay out windows on \(row.name)") { Task { await BoxLayouts.flip(connection, in: window) } })
         }
         // The SSH route it was set up by, while the tailnet carries it: only when asked.
         if devices.canForgetSSH(row), let ssh = row.ssh {
