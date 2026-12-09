@@ -1,4 +1,5 @@
 import AgentTools
+import CryptoKit
 import Foundation
 import KoreCore
 import KoreUI
@@ -38,7 +39,7 @@ final class LinkPeer {
     var reads = RateLimiter(limit: 2, per: 1)
     /// Files on their way in, and finished ones waiting for a send (by blob id, kept 10 min).
     var uploads = LinkUploads()
-    var blobs: [String: (url: URL, made: Date)] = [:]
+    var blobs: [String: (url: URL, made: Date, sha256: String)] = [:]
 
     init(grant: Grant, feed: LinkFeed, client: LinkFeed.Client) {
         self.grant = grant
@@ -112,7 +113,8 @@ final class LinkPeer {
                     return failed(uploadId, .init(.busy, "Kore couldn't keep the file."))
                 }
                 let blobId = UUID().uuidString
-                blobs[blobId] = (url, Date())
+                // Its bytes' hash as sent, before an image is saved as a PNG: a draft names it so (D5).
+                blobs[blobId] = (url, Date(), LinkUploads.hex(SHA256.hash(data: file.data)))
                 UILog.event("link-blob", ["kind": "\(file.sniffed)", "bytes": "\(file.data.count)"])
                 send(.result(.init(id: "blob.put:" + uploadId, ok: true, blobId: blobId)))
             }
@@ -213,7 +215,8 @@ final class LinkPeer {
         let chat = command.chatId.flatMap { LinkSnapshot.chatsByID()[$0] }
         var files: [URL] = []
         if case .send(_, _, let blobs) = command {
-            files = blobs.compactMap { self.blobs[$0]?.url }
+            // Uploads, or the chat's draft pictures (D5, `draft:<sha256>`).
+            files = blobs.compactMap { blob in self.blobs[blob]?.url ?? chat.flatMap { DraftPictures.named(blob, in: $0.attachments)?.url } }
             guard files.count == blobs.count else { return .init(id: id, ok: false, code: .goneBlob, message: "A file wasn't uploaded, or expired.") }
         }
         let level: LinkControlLevel =
@@ -254,11 +257,20 @@ final class LinkPeer {
             files = blobs.compactMap { self.blobs[$0]?.url }
             guard files.count == blobs.count else { return send(.result(.init(id: id, ok: false, code: .goneBlob, message: "A file wasn't uploaded, or expired."))) }
         }
+        // A draft's pictures (D5): this link's uploads whose bytes are the ones each names.
+        var uploads: [String: URL] = [:]
+        if kind == .chatSetDraft {
+            sweepBlobs()
+            for file in args.files ?? [] {
+                if let blob = file.blob, let held = blobs[blob], held.sha256 == file.sha256 { uploads[blob] = held.url }
+            }
+        }
         let device = phone ? who.flatMap { UUID(uuidString: $0) } : nil
         Task { [weak self] in
-            let outcome = await LinkControlActions.apply(kind, args, control: control, files: files, phone: device)
+            let outcome = await LinkControlActions.apply(kind, args, control: control, files: files, uploads: uploads, phone: device)
             guard let self else { return }
             if outcome.ok, kind == .chatSendAtReset { for blob in args.blobs ?? [] { self.blobs[blob] = nil } }
+            if outcome.ok { for blob in uploads.keys { self.blobs[blob] = nil } }
             // An account command logs its CLI and login id only: never an email, code or page.
             UILog.event(
                 "link-cmd",

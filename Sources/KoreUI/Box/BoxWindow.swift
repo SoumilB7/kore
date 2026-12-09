@@ -524,6 +524,8 @@ final class BoxChatServices: ChatServices {
     /// Being made on the box: its id isn't known here yet.
     var creating: Bool { backend?.creating ?? false }
     private var boxDraft = ""
+    /// D5: the draft's pictures as the box last had them.
+    private var boxFiles: [DraftFile] = []
     /// The CLI runs on the box, which sets its own instructions and gives it the `kore_app` server
     /// while Arsenal is on; the tier and Arsenal's notes go with each message (`LinkChatBackend`).
     var agentTools: Bool { true }
@@ -586,6 +588,32 @@ final class BoxChatServices: ChatServices {
                 backend?.keepDraft(mine)
             }
         }
+        // D5: the box's pictures, taken as its text is: a composer whose pictures weren't changed
+        // here since takes the box's (those this Mac lacks read from the box); a box with none
+        // takes this Mac's.
+        backend.onDraftFiles = { [weak self, weak backend] files in
+            guard let self, let chat, let backend else { return }
+            let mine = DraftPictures.files(chat.attachments)
+            let before = boxFiles
+            boxFiles = files
+            guard mine != files else { return }
+            guard mine.isEmpty || mine == before else {
+                if files.isEmpty { backend.keepDraftFiles(DraftPictures.pictures(chat.attachments)) }
+                return
+            }
+            Task { @MainActor [weak self, weak backend] in
+                var fetched: [String: URL] = [:]
+                let held = Set(mine.map(\.sha256))
+                for file in files where !held.contains(file.sha256) {
+                    guard let data = await backend?.draftPicture(file), let url = DraftPictures.save(data, as: file) else { return }
+                    fetched[file.sha256] = url
+                }
+                guard let self, let chat = self.chat, self.boxFiles == files, DraftPictures.files(chat.attachments) == mine,
+                    let list = DraftPictures.taken(files, into: chat.attachments, fetched: { fetched[$0.sha256] })
+                else { return }
+                chat.attachments = list
+            }
+        }
         backend.onArsenal = { [weak self] tier in
             guard let chat = self?.chat, chat.arsenal?.rawValue != tier else { return }
             _ = Arsenal.shared.linkSet(tier.flatMap(ArsenalTier.init(rawValue:)), chat, fromBox: true)
@@ -627,7 +655,8 @@ final class BoxChatServices: ChatServices {
         Task { await backend.reread() }
     }
 
-    /// The composer as one line of text: its command, then the draft (files stay on this Mac).
+    /// The composer as one line of text: its command, then the draft (its pictures go with
+    /// `keepDraftFiles`; other files stay on this Mac).
     static func draftText(_ chat: Chat) -> String {
         guard let command = chat.command else { return chat.draft }
         return "/" + command.name + (chat.draft.isEmpty ? "" : " " + chat.draft)
@@ -636,9 +665,17 @@ final class BoxChatServices: ChatServices {
     /// The composer changed: the box keeps it (half a second after typing stops).
     func draftChanged(_ chat: Chat) {
         let text = Self.draftText(chat)
-        guard text != boxDraft else { return }
-        boxDraft = text
-        backend?.keepDraft(text)
+        if text != boxDraft {
+            boxDraft = text
+            backend?.keepDraft(text)
+        }
+        // D5: its pictures too, said only when the box doesn't have them so.
+        let pictures = DraftPictures.pictures(chat.attachments)
+        let files = pictures.map(\.file)
+        if files != boxFiles {
+            boxFiles = files
+            backend?.keepDraftFiles(pictures)
+        }
     }
 
     /// The chat's Arsenal tier changed here: the box says it to its other clients.

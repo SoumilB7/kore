@@ -57,6 +57,18 @@ object Control {
     fun cancelContinue(chatId: String) = cmd("chat.cancelContinue") { put("chatId", chatId) }
     /** The chat's draft as typed here: the device's composer shows it ("" clears it). */
     fun setDraft(chatId: String, text: String) = cmd("chat.setDraft") { put("chatId", chatId); put("text", text) }
+    /** 0.3.14 (D5): a draft picture by its bytes' SHA-256; [blob] only for one the device doesn't hold yet (this phone's upload). */
+    data class DraftFile(val sha256: String, val name: String, val mime: String, val size: Long, val blob: String? = null)
+    /** The draft's pictures, the whole list, its text left as it is (a device with the `draftFiles` cap). */
+    fun setDraftFiles(chatId: String, files: List<DraftFile>) = cmd("chat.setDraft") {
+        put("chatId", chatId)
+        put("files", JsonArray(files.map { f ->
+            buildJsonObject {
+                put("sha256", f.sha256); put("name", f.name); put("mime", f.mime); put("size", f.size)
+                if (f.blob != null) put("blob", f.blob)
+            }
+        }))
+    }
     // The basics (link 1.0).
 
     fun send(chatId: String, text: String, blobs: List<String> = emptyList()) = cmd("chat.send") {

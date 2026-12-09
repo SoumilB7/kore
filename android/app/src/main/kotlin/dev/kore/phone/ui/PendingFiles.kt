@@ -33,7 +33,14 @@ import kotlinx.serialization.json.jsonPrimitive
  * owner's ×) removes one.
  */
 class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
-    data class Item(val id: String, val name: String, val mime: String, val blobId: String? = null)
+    /**
+     * [sha] and [size]: a picture's, as a shared draft names it (D5). [remote]: a picture on the
+     * device's draft, only its thumbnail here; its [blobId] is its `draft:` ref.
+     */
+    data class Item(
+        val id: String, val name: String, val mime: String, val blobId: String? = null,
+        val sha: String? = null, val size: Long = 0, val remote: Boolean = false,
+    )
 
     /** One upload's end, as [drain]'s uploader saw it. */
     sealed interface Outcome {
@@ -58,7 +65,8 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
     /** Keeps [bytes] as a new attachment at the end. */
     @Synchronized fun add(name: String, mime: String, bytes: ByteArray): Item {
         dir.mkdirs()
-        val item = Item(UUID.randomUUID().toString(), name, mime)
+        val picture = mime.startsWith("image/") && bytes.isNotEmpty() && bytes.size <= DraftPictures.SIZE_MAX
+        val item = Item(UUID.randomUUID().toString(), name, mime, sha = if (picture) DraftPictures.sha256(bytes) else null, size = bytes.size.toLong())
         file(item.id).writeBytes(bytes)
         set(itemsFlow.value + item)
         return item
@@ -68,6 +76,24 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
     @Synchronized fun restore(back: List<Item>) {
         val have = itemsFlow.value.map { it.id }.toSet()
         set(back.filter { it.id !in have && file(it.id).exists() } + itemsFlow.value)
+    }
+
+    /** A picture on the device's draft (D5), shown by its [thumb]; none here when it's here already. */
+    @Synchronized fun addRemote(sha: String, name: String, mime: String, size: Long, thumb: ByteArray?): Item? {
+        if (itemsFlow.value.any { it.sha == sha }) return null
+        dir.mkdirs()
+        val item = Item(UUID.randomUUID().toString(), name, mime, DraftPictures.REF + sha, sha, size, remote = true)
+        file(item.id).writeBytes(thumb ?: ByteArray(0))
+        set(itemsFlow.value + item)
+        return item
+    }
+
+    /** Pictures removed from the device's draft (D5): gone here too. */
+    @Synchronized fun removeShas(shas: Set<String>) {
+        val (gone, keep) = itemsFlow.value.partition { it.sha != null && it.sha in shas }
+        if (gone.isEmpty()) return
+        set(keep)
+        gone.forEach { file(it.id).delete() }
     }
 
     @Synchronized fun uploaded(id: String, blobId: String?) {
@@ -140,7 +166,8 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
         dir.mkdirs()
         write(index, JsonArray(list.map { i ->
             JsonObject(mapOf("id" to JsonPrimitive(i.id), "name" to JsonPrimitive(i.name), "mime" to JsonPrimitive(i.mime),
-                "blobId" to (i.blobId?.let(::JsonPrimitive) ?: JsonNull)))
+                "blobId" to (i.blobId?.let(::JsonPrimitive) ?: JsonNull), "sha" to (i.sha?.let(::JsonPrimitive) ?: JsonNull),
+                "size" to JsonPrimitive(i.size), "remote" to JsonPrimitive(i.remote)))
         }).toString())
     }
 
@@ -152,7 +179,8 @@ class PendingFiles(private val dir: File, private val scope: CoroutineScope) {
             runCatching {
                 val o = e.jsonObject
                 Item(o["id"]!!.jsonPrimitive.content, o["name"]!!.jsonPrimitive.content, o["mime"]!!.jsonPrimitive.content,
-                    o["blobId"]?.jsonPrimitive?.contentOrNull)
+                    o["blobId"]?.jsonPrimitive?.contentOrNull, o["sha"]?.jsonPrimitive?.contentOrNull,
+                    o["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0, o["remote"]?.jsonPrimitive?.contentOrNull == "true")
             }.getOrNull()
         }?.filter { file(it.id).exists() } ?: emptyList()
         val keep = list.map { it.id }.toSet() + INDEX + SHOT

@@ -354,6 +354,7 @@ extension ChatCommand: Codable {
             try t.put("id", id)
         case .setAutoCompact(let at): try t.put("at", at)
         case .setDraft(let text): try t.put("text", text)
+        case .setDraftFiles(let files): try t.put("files", files)
         case .setArsenal(let tier, let until, let rev):
             try t.put("tier", tier)
             try t.put("until", until)
@@ -404,6 +405,7 @@ extension ChatCommand: Codable {
         case "keepRow": self = .keepRow(text: try u.get("text"), id: try u.get("id"))
         case "setAutoCompact": self = .setAutoCompact(try u.opt("at"))
         case "setDraft": self = .setDraft(try u.get("text"))
+        case "setDraftFiles": self = .setDraftFiles(try u.get("files"))
         case "draft": self = .draft
         case "setArsenal": self = .setArsenal(try u.opt("tier"), until: try u.opt("until"), rev: try u.opt("rev"))
         case "setPlanAllow": self = .setPlanAllow(try u.get("on"))

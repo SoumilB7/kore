@@ -362,6 +362,8 @@ package final class HostConnection {
     @ObservationIgnored private var calls: Set<String> = []
     @ObservationIgnored private var answers: [String: ChatCallResult] = [:]
     @ObservationIgnored private var uploadWaits: [String: CheckedContinuation<LinkMessage.Result, Never>] = [:]
+    /// `blob.get`s waiting for their piece (nil: refused, or the link went).
+    @ObservationIgnored private var pieceWaits: [String: CheckedContinuation<(offset: Int, total: Int, data: String)?, Never>] = [:]
     @ObservationIgnored private var raws: [String: Data] = [:]
     @ObservationIgnored private var early: [String: LinkMessage.Result] = [:]
     @ObservationIgnored private var saveQueued = false
@@ -821,6 +823,27 @@ package final class HostConnection {
         return .success(blob)
     }
 
+    /// 0.3.14 (D5): a file the box serves by `blob.get` (a draft's picture by its `draft:` ref),
+    /// read whole a piece at a time (512 KB each); nil when it's refused, past `most`, or the
+    /// link goes meanwhile.
+    package func download(chatId: String, ref: String, most: Int) async -> Data? {
+        var data = Data()
+        var total: Int?
+        while total.map({ data.count < $0 }) ?? true {
+            guard ready, transport != nil else { return nil }
+            serial += 1
+            let id = "g\(serial).\(tag)"
+            put(HostWire.encode(.blobGet(id: id, chatId: chatId, ref: ref, variant: .full, offset: data.count)))
+            guard let piece = await withCheckedContinuation({ pieceWaits[id] = $0 }), piece.offset == data.count, piece.total <= most,
+                let bytes = Data(base64Encoded: piece.data), !bytes.isEmpty || piece.total == data.count
+            else { return nil }
+            total = piece.total
+            data.append(bytes)
+            if bytes.isEmpty { break }
+        }
+        return data.count == total ? data : nil
+    }
+
     /// A later result for a command already answered (`<id>:done`, a sign-in's end): at once when
     /// it came already, else when it comes.
     package func later(_ id: String) async -> LinkMessage.Result {
@@ -1031,6 +1054,8 @@ package final class HostConnection {
     private func endUploads(_ why: String) {
         for (id, wait) in uploadWaits { wait.resume(returning: LinkMessage.Result(id: id, ok: false, code: .unknown, message: why)) }
         uploadWaits = [:]
+        for wait in pieceWaits.values { wait.resume(returning: nil) }
+        pieceWaits = [:]
     }
 
     private func teardown() {
@@ -1414,6 +1439,8 @@ package final class HostConnection {
                 followers[String(result.id.dropFirst("chat.follow:".count))]?.follower?.refused(result.message ?? "This chat isn't on \(NodeNames.name(alias)) any more")
             } else if let wait = uploadWaits.removeValue(forKey: result.id) {
                 wait.resume(returning: result)
+            } else if let wait = pieceWaits.removeValue(forKey: result.id) {
+                wait.resume(returning: nil)
             } else if result.code == .unknownRef, waiting[result.id] != nil, sentNow[result.id] != nil, askedAgain.insert(result.id).inserted {
                 inFlight.remove(result.id)
                 askAgain.append(result.id)
@@ -1492,6 +1519,8 @@ package final class HostConnection {
         // answer from elsewhere, or its end, takes the card away.
         case .unknown(let type) where type == ServiceWire.ask:
             if let ask = DevicesWire.decode(ServiceWire.Ask.self, raw) { Self.serviceAsked?(self, ask) }
+        case .blobChunk(let id, _, let offset, let total, let data):
+            pieceWaits.removeValue(forKey: id)?.resume(returning: (offset, total, data))
         case .unknown(let type) where type == ServiceWire.answer:
             if let over = DevicesWire.decode(ServiceWire.Answer.self, raw) { Self.serviceAskOver?(self, over.id) }
         default:
@@ -1720,7 +1749,7 @@ package final class HostConnection {
         }
         // A `net.set` waiting on its answer counts as in flight: the box's node key can come just
         // ahead of it (Join), and dropping the link would lose the answer.
-        guard inFlight.isEmpty, outbox.isEmpty, uploadWaits.isEmpty, netSwitchWaits.isEmpty else {
+        guard inFlight.isEmpty, outbox.isEmpty, uploadWaits.isEmpty, pieceWaits.isEmpty, netSwitchWaits.isEmpty else {
             wantsNet = true
             return true
         }

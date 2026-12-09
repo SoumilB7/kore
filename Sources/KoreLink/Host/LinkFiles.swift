@@ -43,6 +43,11 @@ enum LinkFiles {
     /// The ref is found on the main actor; the file is read and a thumbnail made on Kore's I/O
     /// queue (`FileBytes.off`), never here.
     static func read(_ chat: Chat, ref: String, variant: LinkMessage.Variant) async -> Result<(mime: String, data: Data), LinkUploads.Failure> {
+        // A draft's picture (D5), while the composer holds it.
+        if let picture = DraftPictures.named(ref, in: chat.attachments) {
+            let url = picture.url
+            return await FileBytes.off { load(url: url, data: nil, image: true, variant: variant) }
+        }
         let parts = ref.split(separator: "/")
         guard parts.count == 2, let index = Int(parts[1]),
             let entry = chat.transcript.entries.first(where: { $0.id.uuidString == parts[0] }),

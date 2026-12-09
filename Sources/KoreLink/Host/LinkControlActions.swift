@@ -11,7 +11,9 @@ import src
 enum LinkControlActions {
     typealias Outcome = LinkActions.Outcome
 
-    static func apply(_ kind: ControlKind, _ args: ControlArgs, control: LinkControlLevel, files: [URL] = [], phone: UUID? = nil) async -> Outcome {
+    static func apply(
+        _ kind: ControlKind, _ args: ControlArgs, control: LinkControlLevel, files: [URL] = [], uploads: [String: URL] = [:], phone: UUID? = nil
+    ) async -> Outcome {
         let chats = LinkSnapshot.chatsByID()
         let chat = args.chatId.flatMap { chats[$0] }
         if case .deny(let code, let message) = LinkPolicy.check(.control(kind, args), chat.map(LinkSnapshot.facts), control: control) {
@@ -19,7 +21,7 @@ enum LinkControlActions {
         }
         if kind.onChat {
             guard let chat else { return .failed(.goneChat, "That chat isn't open in Kore any more.") }
-            return await onChat(kind, args, chat, control: control, files: files)
+            return await onChat(kind, args, chat, control: control, files: files, uploads: uploads)
         }
         if kind.onAccount { return await onAccount(kind, args) }
         if kind == .arsenalStopAll {
@@ -31,7 +33,9 @@ enum LinkControlActions {
 
     // MARK: Chats
 
-    private static func onChat(_ kind: ControlKind, _ args: ControlArgs, _ chat: Chat, control: LinkControlLevel, files: [URL]) async -> Outcome {
+    private static func onChat(
+        _ kind: ControlKind, _ args: ControlArgs, _ chat: Chat, control: LinkControlLevel, files: [URL], uploads: [String: URL] = [:]
+    ) async -> Outcome {
         let workspace = LinkSnapshot.workspace(of: chat)
         switch kind {
         case .chatRename:
@@ -79,7 +83,14 @@ enum LinkControlActions {
         case .chatCancelContinue:
             chat.linkCancelContinue()
         case .chatSetDraft:
-            chat.linkSetDraft(args.text ?? "")
+            // The pictures first (D5): one this Mac doesn't hold came as this link's upload.
+            if let files = args.files {
+                guard let list = DraftPictures.taken(files, into: chat.attachments, fetched: { $0.blob.flatMap { uploads[$0] } }) else {
+                    return .failed(.goneBlob, "A picture wasn't uploaded, or expired. Attach it again.")
+                }
+                if list.map(\.id) != chat.attachments.map(\.id) { chat.attachments = list }
+            }
+            if args.text != nil || args.files == nil { chat.linkSetDraft(args.text ?? "") }
         case .chatSetArsenal:
             return setArsenal(args.tier, chat)
         default:

@@ -53,6 +53,9 @@ package enum ChatCommand: Sendable {
     case setAutoCompact(Int?)
     /// 1.9: the composer's draft, kept by the box with the chat (empty clears it).
     case setDraft(String)
+    /// 0.3.14 (D5): the draft's pictures, the whole list (a removal here is one everywhere); a
+    /// file the box doesn't hold yet names its upload (`blob`). Its value's `bool`: it changed.
+    case setDraftFiles([DraftFile])
     /// 1.9: the draft the box keeps for the chat (its value's `text`).
     case draft
     /// 1.9: the chat's Arsenal tier on the client (`watch`, `own`, `drive`; nil for off), said
@@ -111,6 +114,7 @@ package enum ChatCommand: Sendable {
         case .keepRow: "keepRow"
         case .setAutoCompact: "setAutoCompact"
         case .setDraft: "setDraft"
+        case .setDraftFiles: "setDraftFiles"
         case .draft: "draft"
         case .setArsenal: "setArsenal"
         case .setPlanAllow: "setPlanAllow"
@@ -125,7 +129,7 @@ package enum ChatCommand: Sendable {
         "send", "interrupt", "respond", "setMode", "setPlanMode", "setModel", "setEffort", "setFastMode", "rename", "stopAgent", "stopCommand",
         "backgroundCommand", "commandOutput", "watchCommands", "agentHistory", "fork", "forkAtEnd", "rollback", "earlier", "earlierMessages",
         "history", "unloadPoint", "unloaded", "compact", "usage", "useReset", "setRemoteControl", "relaunch", "listModels", "close", "keepRow",
-        "setAutoCompact", "setDraft", "draft", "setArsenal", "setPlanAllow", "setOpener", "revokeAgentRule",
+        "setAutoCompact", "setDraft", "setDraftFiles", "draft", "setArsenal", "setPlanAllow", "setOpener", "revokeAgentRule",
     ]
 
     /// Reads a command; one whose tag (or shape) this side doesn't know is `.unknown`, never a

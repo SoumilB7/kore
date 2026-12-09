@@ -62,6 +62,7 @@ enum HostMeta {
         // The text too, for a phone (it can't `call`); a box's draft changes only on `setDraft`.
         let draft = hc.record.draft ?? ""
         made.draft = draft.utf8.count <= LinkPolicy.maxText ? draft : nil
+        made.draftFiles = hc.record.draftFiles
         if hc.chat == nil, let point = hc.record.autoCompact { made.autoCompactAt = point == 0 ? nil : point }
         // Fast and Plan's allow switch as its next start takes them (a copy's, a move's or a fork's).
         if hc.chat == nil {

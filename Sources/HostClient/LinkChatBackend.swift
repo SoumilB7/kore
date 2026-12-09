@@ -94,6 +94,9 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     /// box's value; changes this Mac made itself, or that crossed with one, aren't said back.
     package var onAutoCompact: ((Int?) -> Void)?
     package var onDraft: ((String) -> Void)?
+    /// 0.3.14 (D5): the box's draft pictures changed on another client (their list; each read
+    /// with `draftPicture` when this Mac doesn't hold it).
+    package var onDraftFiles: (([DraftFile]) -> Void)?
     package var onArsenal: ((String?) -> Void)?
     /// The chat an Arsenal chat opened it from, here (nil: the owner's own, or taken over): the
     /// box keeps it (`setOpener`) and guards its deletes. `onOpener`: the box's changed from
@@ -115,6 +118,11 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
     private var ownDraftRevs = 0
     private var setting: (autoCompact: Int, draft: Int, arsenal: Int, opener: Int) = (0, 0, 0, 0)
     private var draftSoon: Task<Void, Never>?
+    /// D5: the draft's pictures as the box last said them (nil: none heard on this link), and this
+    /// Mac's change on its way (its uploads first).
+    private var seenFiles: [DraftFile]?
+    private var filesSoon: Task<Void, Never>?
+    private var settingFiles = 0
     /// The chat's controls as the box's meta last said them (set there, on another client, or
     /// while its CLI slept: Claude says no event for a model or an effort), and this Mac's calls
     /// changing one still under way (the box's word on it waits for theirs).
@@ -498,6 +506,12 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
                 onDraft?("")
             }
         }
+        // D5: its pictures, by their hashes; this Mac's own change isn't taken back.
+        let files = controls.draftFiles ?? []
+        if settingFiles == 0, filesSoon == nil, seenFiles != files {
+            seenFiles = files
+            onDraftFiles?(files)
+        }
         let tier = meta.arsenal.flatMap { $0 == "off" ? nil : $0 }
         // 0.3.13: the box is the one writer of the tier and the opener (S1): this Mac shows its
         // word, and says only what changed here (`sayArsenal`), on the version it saw.
@@ -649,6 +663,10 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
         case .success(let bytes): data = bytes
         case .failure(.tooLarge): throw HostRefusal(message: "\(file.name) is over 12 MB, too large to send to \(NodeNames.name(connection.alias))")
         case .failure: throw HostRefusal(message: "\(file.name) couldn't be read")
+        }
+        // A picture the box's draft holds (D5) goes by its name there, not again.
+        if let held = seenFiles, case let sha = HostWire.sha256(data), held.contains(where: { $0.sha256 == sha }) {
+            return CallFile(blob: DraftFile.ref(sha), name: file.name, kind: file.kind)
         }
         switch await connection.upload(data, name: file.name, mime: Self.mime(data)) {
         case .success(let blob): return CallFile(blob: blob, name: file.name, kind: file.kind)
@@ -811,6 +829,52 @@ package final class LinkChatBackend: ChatBackend, HostFollower {
             if (try? await call(.setDraft(text)))?.bool == true, draftRev != nil { ownDraftRevs += 1 }
             setting.draft -= 1
         }
+    }
+
+    /// 0.3.14 (D5): the composer's pictures, kept by the box with the draft half a second after
+    /// they change. Only those the box doesn't hold go up (each once, by its hash); the list says
+    /// the rest by name, so a removal here is one everywhere.
+    package func keepDraftFiles(_ pictures: [(file: DraftFile, url: URL)]) {
+        guard offers("setDraftFiles"), chatId != nil else { return }
+        filesSoon?.cancel()
+        filesSoon = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self, !Task.isCancelled else { return }
+            filesSoon = nil
+            let files = pictures.map(\.file)
+            guard seenFiles != files else { return }
+            settingFiles += 1
+            defer { settingFiles -= 1 }
+            let held = Set((seenFiles ?? []).map(\.sha256))
+            var said: [DraftFile] = []
+            for picture in pictures {
+                var file = picture.file
+                if !held.contains(file.sha256) {
+                    let url = picture.url
+                    guard case .success(let data) = await Task.detached(operation: { FileBytes.whole(url, cap: DraftFile.sizeMax) }).value,
+                        case .success(let blob) = await connection.upload(data, name: file.name, mime: file.mime)
+                    else { return }
+                    file.blob = blob
+                }
+                said.append(file)
+            }
+            let before = seenFiles
+            seenFiles = files
+            guard let value = try? await call(.setDraftFiles(said)) else {
+                seenFiles = before
+                return
+            }
+            // The box's count moves with it: this Mac's own, not read back.
+            if value.bool == true, draftRev != nil { ownDraftRevs += 1 }
+        }
+    }
+
+    /// D5: a draft picture's bytes from the box, checked against its hash; nil when it can't be read.
+    package func draftPicture(_ file: DraftFile) async -> Data? {
+        guard let chatId, let data = await connection.download(chatId: chatId, ref: DraftFile.ref(file.sha256), most: DraftFile.sizeMax),
+            HostWire.sha256(data) == file.sha256
+        else { return nil }
+        return data
     }
 
     /// 1.9: the chat's Arsenal tier changed here: the box keeps it, and says it to other clients.

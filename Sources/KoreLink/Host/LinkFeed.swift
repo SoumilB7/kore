@@ -591,6 +591,7 @@ package final class LinkFeed {
             let kept = drafts.kept(chat, id: id)
             made.controls?.draftRev = kept.rev
             made.controls?.draft = kept.text.utf8.count <= LinkPolicy.maxText ? kept.text : nil
+            made.controls?.draftFiles = kept.files.isEmpty ? nil : kept.files
         }
         return made
     }

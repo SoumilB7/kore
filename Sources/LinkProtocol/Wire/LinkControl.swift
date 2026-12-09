@@ -228,6 +228,9 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var turnId: String?
     package var text: String?
     package var blobs: [String]?
+    /// 0.3.14 (D5): `chat.setDraft`'s pictures, the whole list (absent: they stay as they are);
+    /// one the device doesn't hold yet names its upload (`DraftFile.blob`).
+    package var files: [DraftFile]?
     /// Its own version where a command takes one; `chat.setArsenal` (0.3.13, a box): the tier's
     /// version the client saw (`ChatMeta.arsenalRev`).
     package var rev: Int?
@@ -347,9 +350,10 @@ package struct ControlArgs: Codable, Sendable, Equatable {
         folders: [String]? = nil, phase: String? = nil, gen: Int? = nil, moveId: String? = nil, stop: Bool? = nil, host: String? = nil,
         seq: Int? = nil, events: MirrorItems? = nil, copiedFrom: String? = nil, resume: Bool? = nil, deletes: [String]? = nil,
         mkdirs: [String]? = nil, landing: Bool? = nil, sha: String? = nil, key: String? = nil, settings: ChatSettings? = nil,
-        watch: String? = nil, seen: Int? = nil, tree: Bool? = nil
+        watch: String? = nil, seen: Int? = nil, tree: Bool? = nil, files: [DraftFile]? = nil
     ) {
         self.tree = tree
+        self.files = files
         self.settings = settings
         self.watch = watch
         self.seen = seen
@@ -447,6 +451,9 @@ package struct ChatControls: Codable, Sendable, Equatable {
     /// The kept draft itself, for a client that can't `call` for it (a phone): sent with
     /// `draftRev` ("" when there is none); absent when longer than `LinkPolicy.maxText`.
     package var draft: String?
+    /// 0.3.14 (D5): the draft's pictures, by their bytes' SHA-256 (`blob.get` reads one as
+    /// `draft:<sha256>`); a change to them moves `draftRev` too. Absent when there are none.
+    package var draftFiles: [DraftFile]?
     /// 1.14 (a box's Claude chat): the account it runs on ("main" for the default), so a client
     /// shows that login's usage (`clis[].usage`); absent where every chat runs on the active one.
     package var login: String?

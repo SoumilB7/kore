@@ -2,6 +2,12 @@
 
 The phone app shows the chats on your Mac and your boxes over KoreNet. It needs Android 12 or later.
 
+## In a chat
+
+- The composer's draft is shared with the chat on your Mac or box: what you type on one shows on the other. Pictures are shared too. A picture you add on the phone shows in the chat's composer there, and one pasted there shows here as a thumbnail. Each picture crosses the network once, and removing it anywhere removes it everywhere.
+- Raising a chat's mode asks for your fingerprint. With it, the phone can raise a chat up to its CLI's top mode, Full access (Claude's bypass mode, Codex's Full access). A chat you reopen from the phone in Full access stays in Full access.
+- Arsenal's Device isn't turned on from the phone. It's turned on at the Mac, with Touch ID.
+
 ## Install
 
 Download `kore.apk` from the [latest release](https://github.com/SoumilB7/kore/releases/latest) and open it. Android asks you to allow installs from your browser once.

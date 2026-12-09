@@ -32,6 +32,9 @@ package struct ChatRecord: Codable, Sendable, Equatable {
     /// (0 for off; nil: none of its own), and a closed chat archived from a client's history.
     package var draft: String?
     package var draftRev: Int?
+    /// 0.3.14 (D5): the draft's pictures, by SHA-256; their bytes are the box's, kept once each
+    /// (`HostDaemon.draftURL`).
+    package var draftFiles: [DraftFile]?
     package var autoCompact: Int?
     package var archived: Bool?
     /// 1.10: where the chat lives when it isn't the box (nil: the box, never moved), a move under
@@ -1102,6 +1105,24 @@ package final class HostChat {
         record.draftRev = (record.draftRev ?? 0) + 1
         try? saveRecord()
         return true
+    }
+
+    /// 0.3.14 (D5): the draft's pictures, the whole list (the bytes already kept); true when it
+    /// changed. A change moves the draft's count, as its text's does.
+    @discardableResult
+    func setDraftFiles(_ files: [DraftFile]) -> Bool {
+        let shown = files.map(\.shown)
+        guard (record.draftFiles ?? []) != shown else { return false }
+        record.draftFiles = shown.isEmpty ? nil : shown
+        record.draftRev = (record.draftRev ?? 0) + 1
+        try? saveRecord()
+        return true
+    }
+
+    /// A draft picture this chat holds, by its `draft:` ref.
+    func draftFile(_ ref: String) -> DraftFile? {
+        guard let sha = DraftFile.sha(ofRef: ref) else { return nil }
+        return record.draftFiles?.first { $0.sha256 == sha }
     }
 
     /// The chat's own auto-compact point (nil: off).

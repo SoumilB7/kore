@@ -38,7 +38,9 @@ extension HostDaemon {
         case .chatSetAutoCompact:
             hc.setAutoCompact(args.at)
         case .chatSetDraft:
-            hc.setDraft(args.text ?? "")
+            // The pictures first: a draft whose picture wasn't uploaded changes nothing.
+            if let files = args.files, case .failure(let failure) = setDraftFiles(files, hc) { return fail(failure.code, failure.message) }
+            if args.text != nil || args.files == nil { hc.setDraft(args.text ?? "") }
         case .chatSetArsenal:
             if let refused = tierSaid(args.tier == "off" ? nil : args.tier, until: nil, rev: args.rev, hc) { return fail(refused.code, refused.line) }
         case .chatCancelContinue:

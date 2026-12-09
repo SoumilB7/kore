@@ -356,6 +356,41 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         },
     )
     private val draftTick = Runnable { drafts.tick(clock()); scheduleDraft() }
+    /** The draft's pictures, kept in step with the device's (D5): each crosses the link once. */
+    private val pictures = DraftPictures()
+
+    /** The composer's pictures as a draft names them. */
+    private fun minePictures(): List<DraftPictures.Mine> = store.items.value.filter { it.sha != null && it.mime.startsWith("image/") }
+        .map { DraftPictures.Mine(DraftPictures.Pic(it.sha!!, it.name, it.mime, it.size), it.blobId) }
+
+    /** The composer's pictures changed (picked, uploaded, removed, sent): the device's draft takes them once all have gone up. */
+    private fun sayPictures() {
+        if (!hasCap(DraftPictures.CAP)) return
+        val l = link() ?: return
+        val say = pictures.toSay(minePictures()) ?: return
+        val files = say.map { (p, blob) -> dev.kore.link.node.Control.DraftFile(p.sha, p.name, p.mime, p.size, blob) }
+        pending[l.command(dev.kore.link.node.Control.setDraftFiles(chatId, files))] = "draftFiles"
+        pictures.said(say.map { it.first })
+    }
+
+    /** The device's draft pictures: those removed there go here, those added there show here by their thumbnails. */
+    private fun devicePictures(controls: JsonObject) {
+        if (!hasCap(DraftPictures.CAP)) return
+        val list = (controls["draftFiles"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            DraftPictures.Pic(o.str("sha256") ?: return@mapNotNull null, o.str("name") ?: "picture", o.str("mime") ?: "image/png", o["size"].int()?.toLong() ?: 0)
+        }
+        val change = pictures.remote(list, minePictures().map { it.pic }) ?: return
+        if (change.remove.isNotEmpty()) store.removeShas(change.remove)
+        val node = link() ?: return
+        if (change.add.isNotEmpty()) activity.kore.scope.launch {
+            for (p in change.add) {
+                // Only the thumbnail comes (the device keeps the picture); one gone meanwhile isn't shown.
+                val thumb = runCatching { node.blobGet(chatId, DraftPictures.REF + p.sha, "thumb") }.getOrNull()
+                if (pictures.device.orEmpty().any { it.sha == p.sha }) store.addRemote(p.sha, p.name, p.mime, p.size, thumb)
+            }
+        }
+    }
     private fun clock() = android.os.SystemClock.uptimeMillis()
     private fun scheduleDraft() {
         field.removeCallbacks(draftTick)
@@ -377,7 +412,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
     fun shown() {
         watching?.cancel()
         watching = activity.kore.scope.launch {
-            launch { store.items.collect { activity.runOnUiThread { sync() } } }
+            launch { store.items.collect { activity.runOnUiThread { sync(); sayPictures() } } }
             launch { store.refused.collect { r -> activity.runOnUiThread { Uploads.refusedLine(listOf(r))?.let(::quiet) } } }
         }
         kick()
@@ -415,7 +450,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             if (want["fast"] == c.bool("fast").toString()) want.remove("fast")
             if (want["autoCompact"] == (c["autoCompactAt"].int()?.toString() ?: "off")) want.remove("autoCompact")
         }
-        chat?.obj("controls")?.let { c -> drafts.remote(c.str("draft"), c["draftRev"].int(), clock()); scheduleDraft() }
+        chat?.obj("controls")?.let { c -> drafts.remote(c.str("draft"), c["draftRev"].int(), clock()); scheduleDraft(); devicePictures(c) }
         canSend = chat?.obj("can")?.bool("send") ?: false
         running = chat?.bool("running") == true
         // The field is always there and always takes a tap; only Send waits for the chat.
@@ -514,6 +549,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             var why: String? = null
             for (a in out.files) uploading.withLock {
                 if (why != null) return@withLock
+                // A device's picture is only its thumbnail here: attached again there, or here.
+                if (a.remote) { why = Uploads.unread(); return@withLock }
                 // The bytes as first read, kept with the chat: the picker's grant may be gone by now.
                 val bytes = runCatching { store.file(a.id).readBytes() }.getOrNull()
                     ?: run { why = Uploads.unread(); return@withLock }
@@ -538,7 +575,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
 
     /** Sends [out] (a message, or one for the reset) and keeps it until its result. */
     private fun dispatch(l: NodeClient, out: Outgoing) {
-        val blobs = out.files.mapNotNull { it.blobId }
+        // A picture the device's draft holds goes by its name there (D5), not uploaded again.
+        val blobs = out.files.mapNotNull { pictures.sendRef(it.pic(), it.blobId) }
         val id = if (out.atReset) l.command(dev.kore.link.node.Control.sendAtReset(chatId, out.text, blobs)) else l.send(chatId, out.text, blobs)
         pending[id] = if (out.atReset) "sendAtReset" else "send"
         outgoing[id] = out
@@ -617,10 +655,14 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
     // Attachments: picked with the system's own pickers, uploaded at once, sent with the message.
 
     /** One of [store]'s files as the composer shows it; [uri] is its kept copy, an image opens full screen from it. */
-    private class Attachment(val id: String, val name: String, val mime: String, val thumb: Bitmap?, val uri: Uri) {
+    private class Attachment(
+        val id: String, val name: String, val mime: String, val thumb: Bitmap?, val uri: Uri,
+        val sha: String? = null, val size: Long = 0, val remote: Boolean = false,
+    ) {
         var blobId: String? = null
         var failed = false
-        fun item() = PendingFiles.Item(id, name, mime, blobId)
+        fun item() = PendingFiles.Item(id, name, mime, blobId, sha, size, remote)
+        fun pic(): DraftPictures.Pic? = sha?.let { DraftPictures.Pic(it, name, mime, size) }
     }
     /** The composer's chips, drawn from [store] ([sync]). */
     private val attachments = ArrayList<Attachment>()
@@ -635,7 +677,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         attachments.clear()
         for (i in store.items.value) {
             val a = old[i.id]?.takeIf { it.thumb != null || thumbs[i.id] == null }
-                ?: Attachment(i.id, i.name, i.mime, thumbs[i.id], keptUri(i.id))
+                ?: Attachment(i.id, i.name, i.mime, thumbs[i.id], keptUri(i.id), i.sha, i.size, i.remote)
             a.blobId = i.blobId
             attachments.add(a)
         }
@@ -1070,6 +1112,8 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
             return
         }
         if (kind in setOf("model", "effort", "fast", "autoCompact")) want.remove(kind)
+        // The device didn't take the pictures: its next list is taken as it is.
+        if (kind == "draftFiles") pictures.refused()
         val words = refusalWords(code, r.str("message"))
         val sheet = live.lastOrNull { it.isShowing }
         if (sheet != null) { sheet.say(words); sheet.refresh() } else quiet(words)
@@ -1578,7 +1622,7 @@ class ChatActions(private val activity: Activity, private val chatId: String, pr
         /** As the Mac and a box refuse a phone's raise to Device (`LinkPolicy.deviceAtMacLine`). */
         const val DEVICE_AT_MAC = "Arsenal's Device is turned on at your Mac, with Touch ID."
         val CONTROL = setOf("mode", "plan", "model", "effort", "fast", "autoCompact", "compact", "rename", "close", "select", "fork",
-            "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert")
+            "retry", "continue", "cancelContinue", "sendAtReset", "arsenal", "arsenalStop", "revert", "draftFiles")
     }
 
     /**

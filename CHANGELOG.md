@@ -18,6 +18,10 @@ Notable changes to Kore, newest first. Versions follow [semver](https://semver.o
   time, so the link no longer flips back and forth after a network change. Needs the box updated.
 - A box that moves to another tailnet node while Kore is still dialling its old one is dialled
   again at once on the new node, instead of KoreNet waiting 30 s.
+- A picture you paste or attach in a chat's composer shows in that chat's composer on your phone
+  too, and one you add on the phone shows on the Mac, for the Mac's chats and a box's. Each
+  picture crosses the network once (the phone gets a small thumbnail of yours), and removing one
+  anywhere removes it everywhere.
 - Your phone can raise a chat all the way to Full access (Claude's bypass mode, Codex's Full
   access) with your fingerprint, on the Mac and on a box. Reopening such a chat from the phone
   keeps it in Full access. Arsenal's Device still needs Touch ID on the Mac.

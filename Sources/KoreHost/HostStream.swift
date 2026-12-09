@@ -708,6 +708,14 @@ extension HostDaemon {
             var value = CallValue()
             value.bool = hc.setDraft(text)
             return ok(value)
+        case .setDraftFiles(let files):
+            switch setDraftFiles(files, hc) {
+            case .failure(let failure): return fail(failure.message, failure.code)
+            case .success(let changed):
+                var value = CallValue()
+                value.bool = changed
+                return ok(value)
+            }
         case .draft:
             var value = CallValue()
             value.text = hc.record.draft ?? ""
@@ -756,7 +764,8 @@ extension HostDaemon {
                         urls.append(URL(fileURLWithPath: place))
                         continue
                     }
-                    guard let url = blobs[file.blob] else { return fail("That file isn't on the box any more.", .goneBlob) }
+                    // An upload, or the draft's picture the box holds (D5, `draft:<sha256>`): not sent again.
+                    guard let url = blobs[file.blob] ?? draftUpload(file.blob, hc) else { return fail("That file isn't on the box any more.", .goneBlob) }
                     urls.append(url)
                 }
                 if let id { hc.sentBy[id] = grant }
@@ -889,7 +898,7 @@ extension HostDaemon {
                 return fail("Remote control of a box's chat is turned on on the box.", .command)
             case .relaunch(let reason):
                 await backend.relaunch(reason: reason)
-            case .close, .keepRow, .setAutoCompact, .setDraft, .draft, .setArsenal, .setPlanAllow, .setOpener, .revokeAgentRule:
+            case .close, .keepRow, .setAutoCompact, .setDraft, .setDraftFiles, .draft, .setArsenal, .setPlanAllow, .setOpener, .revokeAgentRule:
                 break
             case .listModels:
                 var value = CallValue()
@@ -917,14 +926,16 @@ extension HostDaemon {
 
     /// A finished upload, kept with the box's state until the daemon stops: its blob id, by which
     /// a forwarded message names it.
-    func keep(_ file: LinkUploads.File) -> String? {
-        sweepUploads(adding: file.data.count)
+    func keep(_ file: LinkUploads.File) -> String? { keep(file.data, name: file.name) }
+
+    func keep(_ data: Data, name: String) -> String? {
+        sweepUploads(adding: data.count)
         let blob = UUID().uuidString.lowercased()
         let folder = paths.state.appendingPathComponent("uploads/\(blob)", isDirectory: true)
-        let url = folder.appendingPathComponent(LinkUploads.safeName(file.name))
+        let url = folder.appendingPathComponent(LinkUploads.safeName(name))
         do {
             try HostPaths.privateFolder(folder)
-            try HostPaths.privateFile(file.data, to: url)
+            try HostPaths.privateFile(data, to: url)
         } catch {
             return nil
         }

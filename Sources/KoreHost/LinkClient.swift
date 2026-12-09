@@ -648,18 +648,32 @@ final class LinkClient {
             // folders' trust now (F40), so it's refused, saying why.
             HostJournal.note("folder trust refused", ["grant": grant?.name, "reason": "no device-ids"])
             send(.result(.init(id: id, ok: false, code: .conflict, message: HostDaemon.trustOwnedLine)))
-        case .cmd(let id, let command):
+        case .cmd(let id, var command):
             guard let control = current() else { return }
-            // A device's files are its own uploads, not yet sent and not expired (as on a Mac).
-            if control != .full, case .send(_, _, let blobs) = command, !blobs.isEmpty {
+            // A device's files are its own uploads, not yet sent and not expired (as on a Mac), or
+            // the chat's draft pictures (D5, `draft:<sha256>`).
+            if control != .full, case .send(let chatId, _, let blobs) = command, !blobs.isEmpty {
                 sweepHeld()
-                guard blobs.allSatisfy({ unsent[$0] != nil }) else {
+                guard blobs.allSatisfy({ unsent[$0] != nil || host.chat(chatId)?.draftFile($0) != nil }) else {
                     return send(.result(.init(id: id, ok: false, code: .goneBlob, message: "A file wasn't uploaded, or expired. Attach it again.")))
                 }
+            }
+            // A draft's pictures (D5) take only this device's own unsent uploads; another's id
+            // names nothing (the box says which picture it lacks).
+            var taken: [String] = []
+            if control != .full, case .control(.chatSetDraft, var args) = command, let files = args.files {
+                sweepHeld()
+                args.files = files.map { file in
+                    var file = file
+                    if let blob = file.blob, unsent[blob] != nil { taken.append(blob) } else { file.blob = nil }
+                    return file
+                }
+                command = .control(.chatSetDraft, args)
             }
             let result = host.apply(command, id: id, control: control, phone: device?.kind == .phone) { [weak self] result in self?.send(.result(result)) }
             if let result {
                 if result.ok, case .send(_, _, let blobs) = command { for blob in blobs { unsent[blob] = nil } }
+                if result.ok { for blob in taken { unsent[blob] = nil } }
                 if result.code == .deniedControl { denied(command.type) }
                 // A folder served from now on, by whom (a phone's Open here, or the Mac's add).
                 if case .control(.folderAdd, let args) = command {
@@ -1385,7 +1399,9 @@ final class LinkClient {
     private func blobGet(id: String, chatId: String, ref: String, variant: LinkMessage.Variant, offset: Int) {
         guard current() != nil else { return }
         guard let hc = host.chat(chatId) else { return send(.result(.init(id: id, ok: false, code: .goneChat, message: "That chat isn't on the box any more."))) }
-        guard let file = hc.attachment(ref) else { return send(.result(.init(id: id, ok: false, code: .deniedRef, message: "That isn't an attachment in this chat."))) }
+        // A draft's picture (D5) by its `draft:<sha256>`, while the chat's draft holds it.
+        let draft = hc.draftFile(ref).map { (name: $0.name, kind: LinkAttachment.Kind.image, path: Optional(host.draftURL($0.sha256).path), bytes: Data?.none) }
+        guard let file = draft ?? hc.attachment(ref) else { return send(.result(.init(id: id, ok: false, code: .deniedRef, message: "That isn't an attachment in this chat."))) }
         Task { [weak self] in
             let read = await Task.detached(priority: .userInitiated) { HostBlobs.read(path: file.path, bytes: file.bytes, kind: file.kind, variant: variant) }.value
             guard let self else { return }

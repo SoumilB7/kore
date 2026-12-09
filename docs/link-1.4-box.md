@@ -587,8 +587,17 @@ Its `meta.json` keeps, besides 1.4's fields:
   running CLI takes it as its own title too; a stopped one isn't started for it.
 - A fork (`chat.call fork`/`forkAtEnd`, then `chat.new` with `sessionId` and `entryId`, or
   `chat.fork`) is a new chat with its own record, titled "<title> (fork)".
-- `draft`: the composer's draft as text (a `/` command first; files stay on the client), at
-  most 64 KiB, and `draftRev`, how many times it changed. Full grants get only the count, as
+- `draft`: the composer's draft as text (a `/` command first; files other than pictures stay on
+  the client), at most 64 KiB, and `draftRev`, how many times it changed (text or pictures).
+- `draftFiles` (0.3.14, D5): the draft's pictures, at most 10, each `{sha256, name, mime, size}`
+  and at most 12 MB. The box keeps each picture's bytes once, by its SHA-256
+  (`state/drafts/<sha256>`), and drops them when no chat's draft holds it. A client sends a
+  picture only when the box doesn't hold it: that file in the list carries `blob`, its upload
+  (`blob.put.*`); a device's own, unsent uploads only. The box checks the bytes against the
+  name. Every client with full or act control gets the list as `controls.draftFiles` (absent:
+  none). `blob.get` reads one as `ref: "draft:<sha256>"` (a phone takes `variant: "thumb"`), and
+  `chat.send` / `send` may name one in `blobs` the same way: the turn reads the box's copy.
+  The welcome's caps say `draftFiles`. Full grants get only the count, as
   `controls.draftRev`; a client reads the draft with the `draft` call when the count moves (not
   for its own change), so a meta never carries it.
 - `autoCompact`: the chat's own auto-compact point (0 for off), the one its own compaction uses
@@ -609,6 +618,7 @@ New `chat.call` types, in `providers[].calls` for a full grant:
 |---|---|---|
 | `setAutoCompact` | `at?` | The chat's point, 1 to 100; absent for off. |
 | `setDraft` | `text` | The composer's draft; empty clears it. The Mac sends it half a second after typing stops. Result `value.bool`: it changed (the count moved). |
+| `setDraftFiles` | `files` | 0.3.14 (D5): the draft's pictures, the whole list (above). Refused `gone.blob` when one the box lacks has no upload, `bad.hash` when the upload's bytes aren't the ones named. Result `value.bool`: it changed. |
 | `draft` | | Result `value.text`: the draft kept, empty for none. |
 | `setArsenal` | `tier?` | `watch`, `own` or `drive`; absent for off. Said when the tier changes. |
 
@@ -658,6 +668,7 @@ stay refused to every grant.
 | Send at the limit's reset | `send` when it resets | `chat.sendAtReset {chatId, text}` | full |
 | Cancel the continuation | (the client's own) | `chat.cancelContinue {chatId}` | act |
 | Draft | `setDraft {text}` | `chat.setDraft {chatId, text}` | act |
+| Draft pictures (D5) | `setDraftFiles {files}` | `chat.setDraft {chatId, files, text?}`: `files` without `text` changes only the pictures | act |
 | Arsenal tier on | `setArsenal {tier}` | `chat.setArsenal {chatId, tier}` | full |
 | Arsenal off | `setArsenal {}` | `chat.setArsenal {chatId, tier: "off"}` | act |
 | Allow commands in Plan on / off | `setPlanAllow {on}` | `chat.setPlanAllow {chatId, on}` | full on; act off |
