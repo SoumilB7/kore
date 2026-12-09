@@ -145,6 +145,9 @@ final class FakeNetBox: @unchecked Sendable {
     var welcomes = true
     /// What its welcome offers; a kore-host that takes key handovers lists `device.rekey`.
     var caps = ["tx", "control", "stream"]
+    /// 0.3.14 (S4a): the catch-up it sends a hello naming revision `since` of its run "e1" (nil:
+    /// a snapshot, as a box from before).
+    var catchUp: ((_ since: Int) -> LinkMessage?)?
     var minor = 12
     /// An SSH-route stranger with an enroll is taken (the grant upgrade).
     var takesEnroll = true
@@ -282,9 +285,14 @@ final class FakeNetBox: @unchecked Sendable {
                     return meta
                 }
             }
-            let snapshot = (try? LinkMessage.snapshot(rev: 1, windows: [], chats: metas, extras: extras).encoded()) ?? Data()
-            lock.withLock { snapshots.append((snapshot.count, heard, lists)) }
-            send(index, data: snapshot)
+            // 0.3.14 (S4a): a hello naming this run's revision gets what changed since, if it says.
+            if let since = s.session.hello?.linkRev, s.session.hello?.linkEpoch == "e1", let catchUp = catchUp?(since) {
+                send(index, data: (try? catchUp.encoded()) ?? Data())
+            } else {
+                let snapshot = (try? LinkMessage.snapshot(rev: 1, windows: [], chats: metas, extras: extras).encoded()) ?? Data()
+                lock.withLock { snapshots.append((snapshot.count, heard, lists)) }
+                send(index, data: snapshot)
+            }
         }
         if case .closed = s.session.state {
             s.source?.cancel()
@@ -486,7 +494,9 @@ final class FakeRouter: NetRouter {
 }
 
 /// A transport over KoreNet to `box`, as this Mac (`mac`) whose book pins the box.
-func netTransport(to box: FakeNetBox, mac: MacIdentity, book: DeviceBook, route: Binding.Route = .tailnet, linkCaps: [String]? = nil) -> NetTransport {
+func netTransport(
+    to box: FakeNetBox, mac: MacIdentity, book: DeviceBook, route: Binding.Route = .tailnet, linkCaps: [String]? = nil, at: LinkMessage.Cursor? = nil
+) -> NetTransport {
     NetTransport(route: route) {
         let fd = try box.accept(route)
         let local = NetLocal(device: mac.device, kind: .mac, nodeKey: route == .ssh ? Binding.Route.sshNodeKey : "nodekey:mac", signer: mac.signer)
@@ -494,6 +504,7 @@ func netTransport(to box: FakeNetBox, mac: MacIdentity, book: DeviceBook, route:
         var setup = NetSession.Client(local: local, route: route, peer: peer, book: book, server: box.device, service: "link")
         setup.ownUser = 7
         setup.linkCaps = linkCaps
+        (setup.linkEpoch, setup.linkRev) = (at?.epoch, at?.rev)
         return NetTransport.Opened(fd: fd, setup: setup)
     }
 }

@@ -109,6 +109,8 @@ package final class HostConnection {
     package func forgetBoxAt() { boxAt = nil }
     /// The welcome's epoch, until a snapshot or delta gives this side a revision in it.
     @ObservationIgnored private var boxEpoch: String?
+    /// A move's held frames being taken (`swap`): the revision the new link's hello named.
+    @ObservationIgnored private var catchingUpFrom: LinkMessage.Cursor?
     @ObservationIgnored package private(set) var providers: [ProviderInfo] = []
     /// The welcome's: what the box offers this grant (1.5's "stream" with full control), and the
     /// grant's control.
@@ -1029,6 +1031,8 @@ package final class HostConnection {
     private func stop() {
         redial?.cancel()
         redial = nil
+        paceAgain?.cancel()
+        paceAgain = nil
         waitsForNeed = false
         clearNetHold()
         restartWaits = []
@@ -1097,6 +1101,9 @@ package final class HostConnection {
 
     private func dropped(_ reason: String?) {
         guard transport != nil || pump != nil else { return }
+        // A link that was up and dropped (not a move this Mac made): flaky for a while (`LinkPace`).
+        if ready, !switching { droppedAt = now() }
+        paceSaid = nil
         // The box forgot this Mac (removed it, or set up again): this Mac's proof over SSH is
         // turned away with `bye unknown`. Not a blip to back off from forever: it isn't enrolled
         // there now, the row says "hasn't allowed this Mac", and its upgrade runs again (G31).
@@ -1385,7 +1392,7 @@ package final class HostConnection {
         case .delta(let rev, let windows, let chats, let removed, let extras, let since):
             // A catch-up for a cursor this side didn't name (a box's mistake, or one from before
             // a restart here): what it holds can't be trusted, so it dials again for a snapshot.
-            if let since, since != boxAt?.rev {
+            if let since, since != (catchingUpFrom ?? boxAt)?.rev {
                 boxAt = nil
                 return drop("\(NodeNames.name(alias)) caught up from a revision this Mac doesn't hold")
             }
@@ -1548,6 +1555,7 @@ package final class HostConnection {
     /// told; `changed`, the chats whose meta came or went.
     private func linkedUp(changed: Set<String>) {
         becameReady()
+        sayPace()
         // Keep boxes updated: the box hears the setting, and is asked when it's behind and idle.
         if let box = BoxUpdates.Box(self) { BoxUpdates.shared.linkedUp(box) }
         // A Stop all made while it was away reaches it now.
@@ -1870,6 +1878,41 @@ package final class HostConnection {
     /// A check's answer took `sample`: the round trip, three parts the last and one this.
     private func tookRoundTrip(_ sample: Duration) {
         roundTrip = roundTrip.map { ($0 * 3 + sample) / 4 } ?? sample
+        sayPace()
+    }
+
+    // MARK: Pace (0.3.14, §7b)
+
+    /// When an up link last dropped: for `flakyFor` after, the link counts as flaky (`LinkPace`).
+    @ObservationIgnored private var droppedAt: ContinuousClock.Instant?
+    @ObservationIgnored package var flakyFor: Duration = .seconds(60)
+    /// The pace this link's box was last told, by the round trip said with it (nil: none yet).
+    @ObservationIgnored package private(set) var paceSaid: LinkPace?
+    @ObservationIgnored private var paceAgain: Task<Void, Never>?
+
+    /// The link dropped within `flakyFor`.
+    package var flaky: Bool { droppedAt.map { now() - $0 < flakyFor } ?? false }
+
+    /// Tells a box that takes it (`LinkPace.cap`) this link's round trip and whether it's flaky,
+    /// when the pace they make changes: a chat it streams goes at full rate on a quick link, a few
+    /// frames a second on a slow or flaky one. A flaky link is looked at again once it's been up
+    /// `flakyFor`.
+    private func sayPace() {
+        guard ready, transport != nil, caps.contains(LinkPace.cap), let roundTrip else { return }
+        let flaky = self.flaky
+        let pace = LinkPace.of(roundTrip: roundTrip, flaky: flaky, backlog: 0)
+        if flaky, paceAgain == nil, let droppedAt {
+            let sleep = sleep, wait = droppedAt + flakyFor - now()
+            paceAgain = Task { [weak self] in
+                await sleep(max(wait, .zero))
+                guard !Task.isCancelled, let self else { return }
+                self.paceAgain = nil
+                self.sayPace()
+            }
+        }
+        guard pace != paceSaid else { return }
+        paceSaid = pace
+        put(LinkPace.message(roundTrip: roundTrip, flaky: flaky))
     }
 
     /// A window showing the box came on screen (true) or left it (hidden, minimised, covered, or
@@ -2188,6 +2231,8 @@ package final class HostConnection {
         let dial: Int
         /// `nodeOnlines` when it was dialled.
         var onlines = 0
+        /// The revision its hello named: its catch-up (`delta` since it) stands in for a snapshot.
+        var at: LinkMessage.Cursor?
         var frames: [Data] = []
         var held = 0
         var probe: String?
@@ -2240,6 +2285,8 @@ package final class HostConnection {
         dials += 1
         let next = Standby(made, dial: dials)
         next.onlines = nodeOnlines
+        // What its hello named (`KoreNetSwitch` read it as it made the transport, just now).
+        next.at = boxAt
         standby = next
         HostLog.note(alias, "korenet", "dialling KoreNet beside the SSH link")
         do {
@@ -2275,8 +2322,8 @@ package final class HostConnection {
         }
     }
 
-    /// A frame on the standby link: held, in order, for the move; once its snapshot is in, a
-    /// probe; its answer moves the link over.
+    /// A frame on the standby link: held, in order, for the move; once its state is in (its
+    /// snapshot or catch-up), a probe; its answer moves the link over.
     private func standbyTook(_ frame: Data, _ next: Standby) {
         guard let data = try? LinkZip.unpack(frame, max: LinkFrame.outboundMax) else { return standbyFailed("a frame Kore couldn't read") }
         if let probe = next.probe, case .folders(let id, _)? = try? HostWire.decode(data), id == probe {
@@ -2291,7 +2338,8 @@ package final class HostConnection {
         next.frames.append(frame)
         next.held += frame.count
         guard next.held <= Self.standbyHeldMax else { return standbyFailed("too much before it answered") }
-        if next.probe == nil, LinkBytes.type(data) == "snapshot" {
+        // Its state: a snapshot, or (S4a) the catch-up from the revision its hello named.
+        if next.probe == nil, ["snapshot", "delta"].contains(LinkBytes.type(data)) {
             serial += 1
             let id = "m\(serial)"
             next.probe = id
@@ -2349,10 +2397,16 @@ package final class HostConnection {
         lane = LinkZipLane(bytes: linkBytes)
         // The box routes to this link from here, and to the old one no more.
         next.transport.send(LinkStandby.take)
-        // Its welcome (caps, its deflate), then its snapshot and what changed since: the box's
-        // state as of now. The snapshot's watchers take their streams up on this link (the sync
-        // watch by its id, terminals, git).
+        // Its welcome (caps, its deflate), then its snapshot or its catch-up and what changed
+        // since: the box's state as of now, each once, in order. Its catch-up is from the revision
+        // this Mac named as it dialled, which the SSH link may have gone past meanwhile: what it
+        // carries is each thing's state now, so taking it again changes nothing.
+        catchingUpFrom = next.at
         for frame in next.frames { take(frame) }
+        catchingUpFrom = nil
+        // This link's box hasn't heard the pace.
+        paceSaid = nil
+        sayPace()
         (linkId, linkUp) = (LogTurns.make(), Date())
         activeRouter?.ready(self)
         let failures = netFailures

@@ -8,7 +8,7 @@ import src
 @MainActor
 final class FakeHost {
     let transport: PipeTransport
-    private var inbox: [[String: Any]] = []
+    private(set) var inbox: [[String: Any]] = []
     private var pump: Task<Void, Never>?
     private(set) var closed = false
     /// Told once the client's side ends the link.

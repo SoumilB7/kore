@@ -76,7 +76,7 @@ extension NetLinkTests {
         let made = Box<HostConnection?>(nil)
         router.make = {
             guard netUp.value else { return nil }
-            return netTransport(to: box, mac: mac, book: book, linkCaps: made.value?.dialsBeside == true ? [LinkStandby.hint] : nil)
+            return netTransport(to: box, mac: mac, book: book, linkCaps: made.value?.dialsBeside == true ? [LinkStandby.hint] : nil, at: made.value?.boxAt)
         }
         let dials = Dials()
         let connection = link(name, router: router, dials: dials, clock: clock, root: root)
@@ -143,6 +143,56 @@ extension NetLinkTests {
         #expect(await until(10) { !connection.retiringOpen })
         #expect(await ssh.next("bye") != nil)
         #expect(connection.isOnline && connection.route == .net && rig.dials.hosts.count == 1 && box.count == 1)
+    }
+
+    /// S4a beside make before break: the link dialled beside SSH names the revision the Mac holds,
+    /// so the box sends what changed since (no snapshot). That catch-up is its state: it's probed,
+    /// and the move goes. Meanwhile SSH went past that revision; the catch-up (each thing's state
+    /// now) and what came after it on the new link are each taken once, in order, as the move goes:
+    /// no relink, no dial again, the Mac at the box's newest revision.
+    @Test func aLinkBesideThatCatchesUpMovesOverWithEachChangeTakenOnce() async throws {
+        let rig = try await standbyRig("mbb-catchup")
+        defer { finish(rig) }
+        let (connection, box, ssh, follower) = (rig.connection, rig.box, rig.ssh, rig.follower)
+        let (tabs, states) = (Box(0), Box(0))
+        connection.onTabs("catchup-test") { tabs.value += 1 }
+        connection.onSnapshot("catchup-test") { states.value += 1 }
+        // Over SSH: revision 2, a chat come.
+        ssh.send(.delta(rev: 2, windows: nil, chats: [Fixture.meta("c2")], removed: nil, extras: nil, since: nil))
+        #expect(await until(10) { connection.boxAt?.rev == 2 && connection.chats["c2"] != nil })
+        // The box's catch-up from what the hello names: revision 3, c3 come.
+        let asked = Box<[Int]>([])
+        box.catchUp = { since in
+            asked.value.append(since)
+            return .delta(rev: 3, windows: nil, chats: [Fixture.meta("c3")], removed: nil, extras: nil, since: since)
+        }
+        rig.netUp.value = true
+        connection.preferNet()
+        #expect(connection.standingBy)
+        // Its catch-up is in: probed (it wasn't before: only a snapshot was).
+        #expect(await until(10) { box.commands("folders.list").count == 1 })
+        #expect(asked.value == [2] && box.snapshotBytes.isEmpty)
+        // SSH goes on past it meanwhile (the box sends each link the same); so does the new link.
+        let four = LinkMessage.delta(rev: 4, windows: nil, chats: [Fixture.meta("c3", title: "Three")], removed: nil, extras: nil, since: nil)
+        ssh.send(.delta(rev: 3, windows: nil, chats: [Fixture.meta("c3")], removed: nil, extras: nil, since: nil))
+        ssh.send(four)
+        #expect(await until(10) { connection.boxAt?.rev == 4 })
+        box.reply(0, data: (try? four.encoded()) ?? Data())
+        let before = (tabs.value, states.value)
+        let probe = try #require(box.commands("folders.list").first?["id"] as? String)
+        box.reply(0, json: ["t": "result", "ok": true, "id": probe, "folders": [] as [Any]])
+        #expect(await until(10) { connection.netMoves == 1 && connection.route == .net })
+        // Each held frame taken once: the catch-up (its change, and the state it is: one tab watch
+        // each, one state watch), then revision 4 (a tab watch); nothing again after.
+        #expect(await until(10) { tabs.value == before.0 + 3 }, "\(tabs.value - before.0) tab watches")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(tabs.value == before.0 + 3 && states.value == before.1 + 1)
+        #expect(connection.boxAt?.rev == 4 && connection.chats["c3"]?.title == "Three" && connection.chats["c2"] != nil)
+        #expect(connection.isOnline && rig.ups.value == [true, true] && follower.links.isEmpty)
+        #expect(rig.dials.hosts.count == 1 && box.count == 1)
+        // Live on the new link from there.
+        box.reply(0, data: (try? LinkMessage.delta(rev: 5, windows: nil, chats: nil, removed: ["c2"], extras: nil, since: nil).encoded()) ?? Data())
+        #expect(await until(10) { connection.boxAt?.rev == 5 && connection.chats["c2"] == nil })
     }
 
     @Test func aKoreNetLinkBesideThatNeverAnswersLeavesSSHAsItWas() async throws {

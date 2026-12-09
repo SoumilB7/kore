@@ -110,9 +110,10 @@ struct ReplicaS4aTests {
         #expect(!client.got[before...].contains(where: isSnapshot))
     }
 
-    /// §7b "One chat streaming, on screen": a streaming answer reaches a client following it in a
-    /// few frames a second (at most `txPerSecond`, the first at once), every piece in them.
-    @Test func aStreamingAnswerGoesAFewFramesASecond() async throws {
+    /// §7b "One chat streaming, on screen" (`LinkPace`): a streaming answer reaches a client
+    /// following it at its link's pace, every piece in it, the first frame at once. `said`: the
+    /// round trip its Mac says (nil: none); `backlog`: the queue the box sees to it.
+    func streamAtPace(said: Duration?, backlog: Int? = nil) async throws -> (pace: LinkPace, frames: Int, items: Int, took: Double, first: Double) {
         let rig = try HostRig()
         defer { rig.finish() }
         try rig.host.start()
@@ -131,20 +132,70 @@ struct ReplicaS4aTests {
         try await until { !client.got.isEmpty }
         client.hello(grant: grant)
         try await until { client.got.contains { if case .attnState = $0 { true } else { false } } }
+        if let said { _ = client.socket.send(LinkPace.message(roundTrip: said, flaky: false)) }
         client.socket.send(.txOpen(chatId: hc.id, last: 60))
         try await until { client.got.contains { if case .txPage = $0 { true } else { false } } }
-        let mark = client.got.count
-        let start = ContinuousClock.now
+        let box = try #require(rig.host.provenClients.first)
+        if let said { try await until { box.roundTrip == said } }
+        box.backlogSeen = backlog
+        let pace = rig.host.pace(hc)
         backend.sink.yield(.turnStarted("t1", origin: .user, at: .now))
-        for i in 0..<40 {
+        try await until { hc.stream.seq > 0 }
+        let (mark, seq) = (client.got.count, hc.stream.seq)
+        func deltas() -> [LinkMessage.TxDelta] { client.got[mark...].compactMap { if case .txDelta(let d) = $0 { d } else { nil } } }
+        func seconds(_ d: Duration) -> Double { Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18 }
+        let start = ContinuousClock.now
+        backend.sink.yield(.text("a1", .answer, "piece 0 "))
+        try await until { hc.stream.seq > seq }
+        let first = seconds(ContinuousClock.now - start)
+        for i in 1..<100 {
             backend.sink.yield(.text("a1", .answer, "piece \(i) "))
             try await Task.sleep(for: .milliseconds(10))
         }
-        func deltas() -> [LinkMessage.TxDelta] { client.got[mark...].compactMap { if case .txDelta(let d) = $0 { d } else { nil } } }
-        try await until { deltas().contains { $0.upserts.contains { $0.text?.contains("piece 39") == true } } }
-        let took = ContinuousClock.now - start
-        let most = Int((Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18) * HostChat.txPerSecond) + 2
-        #expect(deltas().count <= most && deltas().count < 40, "\(deltas().count) frames in \(took)")
+        try await until { deltas().contains { $0.upserts.contains { $0.text?.contains("piece 99") == true } } }
+        try await until { hc.stream.isEmpty == false && (try? String(contentsOf: hc.stream.url, encoding: .utf8))?.contains("piece 99") == true }
+        return (pace, deltas().count, hc.stream.seq - seq, seconds(ContinuousClock.now - start), first)
+    }
+
+    /// The chat streams at `pace`: at most its frames a second (a busy machine only makes fewer),
+    /// and the first piece at once, not after a gap (the slow bands' gaps are 250 and 500 ms).
+    func expectPace(_ got: (pace: LinkPace, frames: Int, items: Int, took: Double, first: Double), _ pace: LinkPace) {
+        #expect(got.pace == pace)
+        let most = Int(got.took * pace.perSecond) + 2
+        #expect(got.frames <= most && got.items <= most, "\(got.frames) frames, \(got.items) items in \(got.took) s at \(pace)")
+        if pace != .quick { #expect(got.first < 0.2, "the first piece waited \(got.first) s") }
+    }
+
+    /// A quick link (the Mac says 20 ms): full rate, as streaming was before S4a.
+    @Test func onAQuickLinkAStreamingAnswerGoesAtFullRate() async throws {
+        let got = try await streamAtPace(said: .milliseconds(20))
+        expectPace(got, .quick)
+        // Well past a slow link's few: a hundred pieces 10 ms apart go in many frames.
+        let slow = Int(got.took * LinkPace.slow.perSecond) + 2
+        #expect(got.frames > slow && got.items > slow, "\(got.frames) frames, \(got.items) items in \(got.took) s")
+    }
+
+    /// A slow link (300 ms), or one whose Mac says nothing: a few frames a second.
+    @Test func onASlowLinkAStreamingAnswerGoesAFewFramesASecond() async throws {
+        expectPace(try await streamAtPace(said: .milliseconds(300)), .slow)
+        expectPace(try await streamAtPace(said: nil), .slow)
+    }
+
+    /// The box's queue to the client backing up, on a quick link: fewer frames still.
+    @Test func withItsQueueBackedUpAStreamingAnswerGoesTwoFramesASecond() async throws {
+        expectPace(try await streamAtPace(said: .milliseconds(20), backlog: LinkPace.backedAt), .backed)
+    }
+
+    /// The bands as the box reads them: a quick round trip with no queue building, and nothing else, is quick.
+    @Test func aLinksPaceFollowsItsRoundTripAndQueue() {
+        #expect(LinkPace.of(roundTrip: .milliseconds(79), flaky: false, backlog: 0) == .quick)
+        #expect(LinkPace.of(roundTrip: .milliseconds(80), flaky: false, backlog: 0) == .slow)
+        #expect(LinkPace.of(roundTrip: nil, flaky: false, backlog: 0) == .slow)
+        #expect(LinkPace.of(roundTrip: .milliseconds(20), flaky: true, backlog: 0) == .slow)
+        #expect(LinkPace.of(roundTrip: .milliseconds(20), flaky: false, backlog: LinkPace.buildingAt) == .slow)
+        #expect(LinkPace.of(roundTrip: .milliseconds(20), flaky: false, backlog: LinkPace.backedAt) == .backed)
+        let said = LinkPace.read(LinkPace.message(roundTrip: .milliseconds(42), flaky: true))
+        #expect(said?.roundTrip == .milliseconds(42) && said?.flaky == true)
     }
 
     // MARK: F14

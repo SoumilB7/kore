@@ -114,6 +114,76 @@ struct ReplicaS4aClientTests {
         #expect(await until { waits.all.contains(.seconds(12)) }, "\(waits.all)")
     }
 
+    /// §7b `LinkPace`: the Mac tells a box that takes it its link's round trip (from its checks)
+    /// and whether the link dropped lately, each time the pace they make changes, and again on
+    /// each new link; a flaky link is said quick again once it's stayed up `flakyFor`. A box from
+    /// before hears nothing.
+    @Test func theMacSaysItsRoundTripAndWhetherItsLinkDropped() async throws {
+        final class Time: @unchecked Sendable { var at = ContinuousClock.now }
+        let time = Time()
+        let dials = Dials()
+        let connection = HostConnection(alias: "mybox", cache: HostCache(alias: "mybox", root: Fixture.scratch())) {
+            let (client, host) = FakeHost.pair()
+            dials.hosts.append(host)
+            return client
+        }
+        connection.backoff = [.milliseconds(50)]
+        connection.now = { time.at }
+        connection.flakyFor = .milliseconds(300)
+        connection.retain()
+        defer { connection.release() }
+        let paced = ["tx", "control", "stream", LinkPace.cap]
+        #expect(await until { dials.hosts.count == 1 })
+        var host = dials.hosts[0]
+        _ = await host.handshake(windows: [Fixture.window(["c1"])], chats: [Fixture.meta("c1")], caps: paced)
+        #expect(await until { connection.isOnline })
+        struct CheckUnasked: Error {}
+        /// A check answered after `rtt` (the Mac's clock).
+        func check(_ rtt: Duration) async throws {
+            connection.probe("test")
+            guard let ask = await host.next("cmd") else { throw CheckUnasked() }
+            time.at += rtt
+            let before = connection.roundTrip
+            host.send(json: ["t": "result", "ok": true, "id": ask["id"] ?? "", "folders": [[String: Any]]()])
+            #expect(await until { connection.roundTrip != before })
+        }
+        // Not measured yet: nothing said. A quick round trip: said.
+        try await check(.milliseconds(20))
+        var said = try #require(await host.next(LinkPace.type))
+        #expect(said["rtt"] as? Int == 20 && said["flaky"] as? Bool == false && connection.paceSaid == .quick)
+        // Quick still: nothing new. Slow now (smoothed past 80 ms): said.
+        try await check(.milliseconds(30))
+        try await check(.milliseconds(600))
+        said = try #require(await host.next(LinkPace.type))
+        #expect((said["rtt"] as? Int ?? 0) >= 80 && connection.paceSaid == .slow)
+        for _ in 0..<5 { try await check(.milliseconds(1)) }
+        #expect(connection.paceSaid == .quick)
+        _ = try #require(await host.next(LinkPace.type))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(host.inbox.allSatisfy { $0["t"] as? String != LinkPace.type }, "said twice for one pace")
+
+        // The link drops: the next one is told at once, flaky; quick again once it's stayed up.
+        host.close()
+        #expect(await until { dials.hosts.count == 2 })
+        host = dials.hosts[1]
+        _ = await host.handshake(windows: [Fixture.window(["c1"])], chats: [Fixture.meta("c1")], caps: paced)
+        said = try #require(await host.next(LinkPace.type))
+        #expect(said["flaky"] as? Bool == true && connection.paceSaid == .slow)
+        time.at += .seconds(1)
+        said = try #require(await host.next(LinkPace.type, within: 5))
+        #expect(said["flaky"] as? Bool == false && connection.paceSaid == .quick)
+
+        // A box from before: nothing.
+        host.close()
+        #expect(await until { dials.hosts.count == 3 })
+        host = dials.hosts[2]
+        _ = await host.handshake(windows: [Fixture.window(["c1"])], chats: [Fixture.meta("c1")])
+        #expect(await until { connection.isOnline })
+        try await check(.milliseconds(5))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(host.inbox.allSatisfy { $0["t"] as? String != LinkPace.type })
+    }
+
     /// F14: a call the box answers `unknown.ref` (it didn't know the chat: this Mac may be ahead of
     /// it) goes once more after the box's next state; that answer stands, even a second unknown.
     @Test func anUnknownReferenceIsAskedOnceMoreAfterTheNextState() async throws {

@@ -1021,8 +1021,23 @@ costs the welcome, a delta of a few dozen bytes and the attention. Any other cas
 The Mac keeps its revision in memory only, so a Kore started again takes a snapshot. It doesn't
 trust a `since` other than the one it named: it drops the link and dials again, naming none.
 
-A followed transcript (`tx.delta`) and a full grant's stream (`chat.events`) are coalesced to at
-most 4 frames a second while a chat streams; the first change goes at once.
+A followed transcript (`tx.delta`) and a full grant's stream (`chat.events`) are coalesced while
+a chat streams, at a pace that follows the link (`LinkPace`); the first change goes at once:
+
+| Pace | When | Frames a second |
+|---|---|---|
+| quick | round trip under 80 ms, not flaky, under 32 KiB queued to it | 30 (as before 0.3.14) |
+| slow | a slower or flaky link, one not measured, or 32 KiB queued | 4 |
+| backed | 256 KiB queued to it | 2 |
+
+- A box that reads it says `pace` in its welcome's `caps`. The Mac then sends
+  `{"t":"link.pace","rtt":<ms>,"flaky":<bool>}`: its round trip (its checks' answers, smoothed)
+  and whether the link dropped in the last minute. It sends it on each link once it has a round
+  trip, again when the pace they make changes, and a minute after a drop.
+- The box adds what it sees of its own queue to that client. A chat streams at the quickest pace
+  among the clients following it; a slower one beside it takes the same frames until its queue
+  backs up, then what waits goes in fewer, fuller frames as it drains.
+- A client that says nothing (a phone, a Mac from before) is slow.
 
 ## Frame compression (0.3.14)
 
@@ -1056,8 +1071,11 @@ A Mac moving its link from SSH to KoreNet keeps the SSH link up until the KoreNe
   `linkCaps: ["beside"]` in the session's hello. The box doesn't replace the device's SSH link for
   it, and routes nothing to it (no tool call, no chat's events, no shown window); it sends it the
   welcome, the snapshot and the deltas as to any link.
-- The Mac holds what the new link brings and, once its snapshot is in, sends one probe
-  (`folders.list`). Its answer moves the link over: `{"t":"link.take"}` on the new link, whose
+- The Mac holds what the new link brings and, once its state is in, sends one probe
+  (`folders.list`). The state is a snapshot, or the catch-up (`delta` with `since`) when its hello
+  named the revision the Mac held as it dialled. The SSH link may go past that revision meanwhile;
+  the catch-up carries each changed thing as it is now, so it's applied all the same, with what
+  came after it on the new link, each once. Its answer moves the link over: `{"t":"link.take"}` on the new link, whose
   held welcome, snapshot and deltas are applied in order; each followed chat's `chat.follow`
   names the last item its copy has, so the catch-up brings what came meanwhile once; shown tabs,
   folder watches, terminals, git and the sync watch go to the new link.

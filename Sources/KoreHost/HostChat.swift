@@ -816,16 +816,16 @@ package final class HostChat {
     /// Streaming text clients were sent that isn't on disk yet (it goes there once done).
     private var unwritten: Set<String> = []
 
-    /// 0.3.14 (S4, §7b): a followed transcript goes to its clients at most this often a second, the
-    /// first change at once and what comes within the gap together after it: a streaming answer
-    /// is a few frames a second, not one per piece.
-    static let txPerSecond = 4.0
+    /// 0.3.14 (S4, §7b): a followed transcript goes to its clients at most `pace().perSecond`
+    /// times a second (the links of those following it: full rate on a quick one, a few frames on
+    /// a slow one), the first change at once and what comes within the gap together after it.
+    var pace: @MainActor () -> LinkPace = { .slow }
     private var projectedAt: ContinuousClock.Instant?
     private var txQueued = false
 
     private func changed(_ chat: Chat, from: Int, reset: Bool) {
         if txFollowed {
-            let gap = Duration.seconds(1 / Self.txPerSecond)
+            let gap = Duration.seconds(1 / pace().perSecond)
             let now = ContinuousClock.now
             waitingFrom = min(waitingFrom ?? from, from)
             waitingReset = waitingReset || reset

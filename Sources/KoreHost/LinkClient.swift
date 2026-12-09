@@ -324,6 +324,15 @@ final class LinkClient {
     /// Bytes waiting for this client: a terminal reads on only below `HostSocket.lowWater`.
     var backlog: Int { socket.backlog }
 
+    /// 0.3.14 (§7b, `LinkPace`): the round trip the Mac said it measures (nil: not said, or a
+    /// client that doesn't), and whether its link dropped lately.
+    private(set) var roundTrip: Duration?
+    private(set) var flaky = false
+    /// The queue a test says it has (a real one fills only on a congested socket).
+    var backlogSeen: Int?
+    /// How often a chat it follows may stream to it: its link's, and this box's queue to it.
+    var pace: LinkPace { LinkPace.of(roundTrip: roundTrip, flaky: flaky, backlog: backlogSeen ?? backlog) }
+
     /// A chat's items, in frames; this client's own rows are marked `by` it. Live items go at once
     /// (a part at most); a catch-up goes a part at a time, each once the socket has drained, and
     /// live items for that chat wait behind it.
@@ -509,6 +518,12 @@ final class LinkClient {
         if type == LinkStandby.takeType {
             standby = false
             host.took(self)
+            return
+        }
+        // 0.3.14: the Mac's round trip, for how often a chat streams to it (`LinkPace`).
+        if type == LinkPace.type {
+            guard let said = LinkPace.read(data) else { return }
+            (roundTrip, flaky) = (said.roundTrip, said.flaky)
             return
         }
         guard let message = try? LinkMessage.decode(data) else { return end(.invalid) }

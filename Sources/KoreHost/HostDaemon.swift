@@ -593,6 +593,12 @@ package final class HostDaemon {
             guard let self, let chat else { return }
             self.streamed(chat, items, reset: reset)
         }
+        // 0.3.14 (§7b): how often it streams follows the links of the clients following it.
+        chat.pace = { [weak self, weak chat] in
+            guard let self, let chat else { return .slow }
+            return self.pace(chat)
+        }
+        chat.stream.perSecond = { [weak chat] in chat?.pace().perSecond ?? LinkPace.slow.perSecond }
         chat.stream.senderOf = { [weak chat] id in MainActor.assumeIsolated { chat?.chat?.arsenalRecord.sender(for: id) } }
         chat.heldChanged = { [weak self] hc in self?.broadcast(chats: [hc]) }
         chat.tierChanged = { [weak self] hc in
@@ -781,6 +787,14 @@ package final class HostDaemon {
     // MARK: Connections
 
     var provenClients: [LinkClient] { connections.filter(\.proven) }
+
+    /// 0.3.14 (§7b, `LinkPace`): how often `hc` streams: the quickest of the clients following
+    /// it (fluid where the link allows). A slower one beside it gets the same frames until its
+    /// queue backs up; then what waits goes in fewer, fuller frames as it drains. Followed by
+    /// none, a slow link's.
+    func pace(_ hc: HostChat) -> LinkPace {
+        provenClients.filter { $0.streams(hc.id) || $0.follows(hc.id) }.map(\.pace).max() ?? .slow
+    }
 
     /// Full links that may be routed to: not one standing by, nor one its device's newer link
     /// took over from (`LinkStandby`).
@@ -1118,7 +1132,7 @@ package final class HostDaemon {
                 name: ownerName ?? ProcessInfo.processInfo.hostName, koreVersion: Self.version, kind: "box", ghSignedIn: ghSignedIn,
                 unsignedBy: UpdateState.load(paths).unsignedBy(current: Self.version), named: ownerName), providers: HostMeta.providers(calls: control == .full, installed: installed),
             policy: .init(sendMaxLevel: .danger, control: control == .full ? .full : .standard),
-            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap, DraftFile.cap] : [])
+            caps: ["tx", "attn", "commands", "control", "box", BoxTools.deviceCap, HostSwitch.cap, LinkMessage.Client.boxRuns, BoxTools.budgetsCap, LinkMessage.Client.deviceIds, WindowShown.cap, Reallow.cap] + (offersDeflate ? [LinkZip.cap] : []) + (offersStandby ? [LinkStandby.cap] : []) + [LinkPace.cap] + (control != .watch ? ["history", "blob", "diff", SyncTreeWire.cap, DraftFile.cap] : [])
                 + (control == .full ? ["stream", "live", "pty", PtyWire.listCap, "git", "move", "copy", "chatCopy", LinkFsOps.cap, LinkFiles.bytesCap, DevicesWire.mergeCap, DevicesWire.vouchCap, RekeyWire.cap, UpdateWire.cap, UpdateWire.pushCap, JobWire.cap, LinkLogins.cap, LinkPolicy.alwaysAllowCap, LinkPolicy.fullAccessCap, LinkPolicy.copyForCap] + (pipes.available ? [LinkPipe.cap] : []) : []))
     }
 

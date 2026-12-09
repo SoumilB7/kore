@@ -8,7 +8,7 @@ import src
 /// chat's first history (a resumed session's replay) or its first event, and starts again (a new
 /// log id) when a rollback cuts the history or it grows past `cap`. Text, tool and command output
 /// arriving together goes as one item (appended in place, so a flood costs what it carries), at
-/// most `perSecond` times a second; anything else goes at once. A tool's or a command's output
+/// most `perSecond()` times a second (the first at once); anything else goes at once. A tool's or a command's output
 /// past `outputBudget` is kept as its last `heldKept` bytes and written at most once a second: a
 /// command printing without end can't fill the log, or the main thread with its writing.
 /// Nothing runs while the chat is quiet.
@@ -60,9 +60,12 @@ package final class StreamLog {
 
     /// Past this, the next resumed history starts the log again.
     package static let cap = 16 * 1024 * 1024
-    /// 0.3.14 (S4, §7b): at most 4 frames a second while a chat streams (they were 30): what
-    /// arrives between goes in the same item, so a streaming answer costs its text, not its frames.
-    package static let perSecond = 4.0
+    /// 0.3.14 (S4, §7b): how many items a second while a chat streams, from the links following
+    /// it (`LinkPace`: 30 on a quick one, 4 on a slow one, 2 backed up): what arrives between goes
+    /// in the same item, so a streaming answer costs its text, not its frames. The first goes at once.
+    package var perSecond: @MainActor () -> Double = { LinkPace.slow.perSecond }
+    /// When streamed items last went: a stream's first piece after a gap goes at once.
+    private var flushedAt: ContinuousClock.Instant?
     /// A tool's or a command's output logged in full, then its tail once a second.
     package static let outputBudget = 1024 * 1024
     package static let heldKept = 64 * 1024
@@ -278,9 +281,20 @@ package final class StreamLog {
         }
         if Self.streams(event) {
             guard !flushQueued else { return }
+            let gap = Duration.seconds(1 / perSecond())
+            let now = ContinuousClock.now
+            guard let at = flushedAt, now - at < gap else {
+                flushedAt = now
+                return flush()
+            }
             flushQueued = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1 / Self.perSecond) { [weak self] in
-                MainActor.assumeIsolated { self?.flush() }
+            let left = (at + gap - now).components
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(left.seconds) + Double(left.attoseconds) / 1e18) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.flushQueued else { return }
+                    self.flushedAt = .now
+                    self.flush()
+                }
             }
         } else {
             flush()
