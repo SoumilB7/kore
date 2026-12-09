@@ -16,6 +16,39 @@ package struct AttentionLedger: Sendable {
 
     package init() {}
 
+    /// What a box keeps across a restart (0.3.14 S6c, F30): the last id given, and the turn ends
+    /// no viewer has said it saw.
+    package struct Kept: Codable, Sendable, Equatable {
+        package struct Turn: Codable, Sendable, Equatable {
+            package var aid: Int
+            package var turn: AttnTurn
+        }
+
+        package static let current = 1
+        package var version = Self.current
+        package var aid: Int
+        package var turns: [Turn]
+    }
+
+    package var kept: Kept { Kept(aid: aid, turns: ring.map { Kept.Turn(aid: $0.aid, turn: $0.turn) }) }
+
+    /// As kept: ids go on from its last; its turn ends are told again until seen.
+    package init(_ kept: Kept) {
+        aid = kept.aid
+        ring = Array(kept.turns.suffix(Self.ringSize).map { ($0.aid, $0.turn) })
+    }
+
+    /// A viewer saw `chat`'s turn ends up to id `seen` (`attn.ack`): they're no one's news any
+    /// more, and every viewer is told (`seen`, the chat as `key`, its newest seen turn end). Nil
+    /// when there were none.
+    package mutating func seen(chat chatId: String, upTo seen: Int) -> LinkMessage? {
+        let gone = ring.filter { $0.turn.chatId == chatId && $0.aid <= seen }
+        guard let newest = gone.last else { return nil }
+        ring.removeAll { $0.turn.chatId == chatId && $0.aid <= seen }
+        aid += 1
+        return .attnEvent(aid: aid, op: .seen, item: nil, key: chatId, turn: newest.turn)
+    }
+
     /// A chat's cards now: what opened and what cleared since the last update.
     package mutating func update(chat chatId: String, items: [AttnItem]) -> [LinkMessage] {
         var out: [LinkMessage] = []

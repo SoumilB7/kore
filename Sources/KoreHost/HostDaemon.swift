@@ -35,7 +35,7 @@ package final class HostDaemon {
     /// 0.3.14 (S4c, F12): the one wait for the box's reminders, armed from the switch on.
     let boxReminders = BoxReminderClock()
     /// 0.3.14 (S4c, F16): box chats' asks of each other as the box keeps them from the switch on.
-    package private(set) lazy var askLedger = HostAskLedger(state: paths.state)
+    package private(set) lazy var askLedger = HostAskLedger(state: paths.state, now: { Int64(HostChat.now().timeIntervalSince1970 * 1000) })
     /// This box's folders' last work (`last-work.json` in its state folder): which of its chats last
     /// edited a file there, and when. Read off the main thread at first use; the Mac asks (`fs.work`).
     package private(set) lazy var lastWork: LastWorkFile = {
@@ -501,10 +501,10 @@ package final class HostDaemon {
         hc.markClosed(at: Date())
         hc.stream.close()
         edits[hc.id] = nil
-        askLedger.gone(hc.id)
         chats.removeAll { $0 === hc }
         // Kept, hidden, so it can be reopened: the last `keptClosed`, and none past a month.
         closedChats.append(hc)
+        asksGone(hc.id)
         if prune { pruneClosed() }
         noteAttention([hc])
         let rev = revs.note(removed: [hc.id], windows: true)
@@ -669,6 +669,10 @@ package final class HostDaemon {
         chat.reportHold = { [weak self] key, report in self?.reportHeld(key, report) }
         chat.takesReports = { [weak self, weak hc] in hc.map { self?.tier($0) != .off } ?? false }
         chat.senderLookup = { [weak self] key in self?.senderChat(key) }
+        chat.rolledBackHere = { [weak self, weak hc] cut in
+            guard let self, let hc else { return }
+            self.asksCancelled(asker: hc.id, turns: cut)
+        }
         return chat
     }
 
@@ -1252,6 +1256,14 @@ package final class HostDaemon {
         sendAttention(out)
     }
 
+    /// `attn.ack` (0.3.14 S6c, F30): a viewer saw a chat's turn ends up to `seen`; every viewer is
+    /// told, and a viewer that connects later isn't told them again.
+    func attentionSeen(_ args: ControlArgs, id: String) -> LinkMessage.Result {
+        guard let chatId = args.chatId, let seen = args.seen else { return .init(id: id, ok: false, code: .invalid, message: "Name the chat and what was seen.") }
+        if let event = attention.seen(chat: chatId, upTo: seen) { sendAttention([event]) }
+        return .init(id: id, ok: true)
+    }
+
     /// Attention goes to every client, on screen or not.
     private func sendAttention(_ messages: [LinkMessage]) {
         guard !messages.isEmpty else { return }
@@ -1583,6 +1595,8 @@ package final class HostDaemon {
         case .windowReopen: return layoutIntent(.windowReopen, args, id: id)
         case .chatReminder:
             return chatReminder(args, id: id)
+        case .attnAck:
+            return attentionSeen(args, id: id)
         case .windowShown, .macStayAwake, .accountRemove, .accountPrivacy, .syncWatch, .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .fsList, .fsRead,
             .fsMkdir, .fsWrite,
             .fsCreate, .fsRename, .fsDelete, .fsSearch, .fsWatch, .fsCopy, .fsCount, .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush,

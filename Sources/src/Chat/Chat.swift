@@ -171,6 +171,9 @@ package final class Chat: Identifiable {
     /// Whether its agent takes reports now (its Arsenal on); none: always (`takesReportsNow`).
     @ObservationIgnored package var takesReports: (() -> Bool)?
     @ObservationIgnored package var senderLookup: ((_ key: String) -> Chat?)?
+    /// A rollback cut these turns, told to a box's own Arsenal (its asks from them end), as
+    /// `arsenalRolledBack` tells the agent channel.
+    @ObservationIgnored package var rolledBackHere: ((_ cut: Set<String>) -> Void)?
     /// A sender by its key: the box's own lookup, else the channel's.
     func senderChat(_ key: String) -> Chat? { senderLookup.map { $0(key) } ?? Self.arsenalChat?(key) }
     /// The chat whose message this one took last, told once its work on it ends (`arsenalReportDone`):

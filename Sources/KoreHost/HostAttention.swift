@@ -10,6 +10,32 @@ import src
 @MainActor
 final class HostAttention {
     private(set) var ledger = AttentionLedger()
+    /// `attention.json` (0.3.14 S6c, F30): the turn ends no viewer has seen, and the last id, so a
+    /// viewer back after a restart still hears them, until one says it saw them (`attn.ack`).
+    private var url: URL?
+
+    /// At start: as kept; an unreadable file kept aside.
+    func load(state: URL, at now: Int64) {
+        let url = state.appendingPathComponent("attention.json")
+        self.url = url
+        switch HostLayoutStore.read(url, as: AttentionLedger.Kept.self) {
+        case .missing: break
+        case .bad: HostJournal.note("state rebuilt", ["files": HostLayoutStore.setAside(url, at: now)])
+        case .read(let kept, _): ledger = AttentionLedger(kept)
+        }
+    }
+
+    private func save() {
+        guard let url else { return }
+        _ = HostLayoutStore.save(ledger.kept, extra: [:], to: url)
+    }
+
+    /// A viewer saw `chat`'s turn ends up to `seen`: the event every viewer gets, if any were.
+    func seen(chat: String, upTo seen: Int) -> LinkMessage? {
+        guard let event = ledger.seen(chat: chat, upTo: seen) else { return nil }
+        save()
+        return event
+    }
 
     /// A chat changed: what opened and what cleared. A chat no longer on the box clears.
     func changed(_ hc: HostChat, present: Bool) -> [LinkMessage] {
@@ -24,10 +50,12 @@ final class HostAttention {
         case .interrupted: return nil
         default: ended = .failed
         }
-        return ledger.turnEnded(
+        let message = ledger.turnEnded(
             AttnTurn(
                 chatId: hc.id, provider: hc.record.provider, window: Self.window(hc), chatTitle: hc.title,
                 turnId: turn ?? UUID().uuidString, outcome: ended, at: (now.timeIntervalSince1970 * 1000).rounded()))
+        save()
+        return message
     }
 
     /// The chat's cards waiting now, as attention items (none while its CLI sleeps).

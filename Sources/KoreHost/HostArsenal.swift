@@ -46,6 +46,9 @@ final class HostArsenal {
     var made: [String: [String]] = [:]
     var inFlight: [String: Int] = [:]
     var waits: [Wait] = []
+    /// Box chats' asks an hour (S6c), and waits on an ask, by its id.
+    var asks: [String: RateLimiter] = [:]
+    var askWaits: [String: [(token: UUID, done: (Data) -> Void)]] = [:]
     /// Chats whose agent archived them, while no Mac was connected: done as their turn ends.
     var archiveAtEnd: Set<String> = []
     /// Past chats being opened by a call, by folder and id: a second call has the first's chat.
@@ -91,7 +94,7 @@ extension HostDaemon {
         case AgentCommand.caps.name: return true
         case AgentCommand.whoami.name, AgentCommand.chats.name: return !mac
         case AgentCommand.cards.name: return chat == nil ? !mac : resolvesHere(hc, chat)
-        case AgentCommand.wait.name: return args["ask"] != nil ? false : resolvesHere(hc, chat)
+        case AgentCommand.wait.name: return args["ask"] != nil ? askKeptHere(args["ask"]) : resolvesHere(hc, chat)
         case AgentCommand.send.name:
             // A folder named: one of this box's, its chats there and its History; another's, the Mac's.
             // No folder: an open box chat, else the box's History (a closed chat to wake, the box's
@@ -133,7 +136,10 @@ extension HostDaemon {
         case AgentCommand.arrange.name: return layoutActive
         case AgentCommand.remind.name, AgentCommand.unremind.name: return remindersArmed && resolvesHere(hc, chat ?? ".")
         case AgentCommand.reminders.name: return remindersArmed
-        // Asks and their replies, and tabs before the switch: the Mac's.
+        // Asks between the box's own chats, from the switch on (S6c); any other, the Mac's.
+        case AgentCommand.ask.name: return asksHere(hc, chat)
+        case AgentCommand.reply.name: return askKeptHere(args["ask"])
+        // Tabs before the switch: the Mac's.
         default: return false
         }
     }
@@ -248,7 +254,7 @@ extension HostDaemon {
         case AgentCommand.history.name:
             return await historyList(hc, args)
         case AgentCommand.wait.name:
-            return await wait(hc, args)
+            return args.ask != nil ? await waitAsk(hc, args) : await wait(hc, args)
         case AgentCommand.options.name, AgentCommand.rename.name, AgentCommand.model.name, AgentCommand.effort.name,
             AgentCommand.mode.name, AgentCommand.fast.name, AgentCommand.planAllow.name, AgentCommand.compact.name, AgentCommand.autoCompact.name:
             return change(hc, name, args)
@@ -289,6 +295,10 @@ extension HostDaemon {
             return await archive(hc, args)
         case AgentCommand.arrange.name:
             return arrangeTabs(hc, args)
+        case AgentCommand.ask.name:
+            return askChat(hc, args)
+        case AgentCommand.reply.name:
+            return replyAsk(hc, args)
         case AgentCommand.remind.name, AgentCommand.unremind.name:
             return remind(hc, name, args)
         case AgentCommand.reminders.name:
@@ -956,6 +966,7 @@ extension HostDaemon {
 
     /// A chat moved on (an event, or it closed): each wait on it whose turn ended, or that closed, answers.
     func arsenalNoted(_ hc: HostChat) {
+        if askLedger.asks.contains(where: { $0.open && !$0.delivered }) { deliverAsks() }
         guard boxArsenal.waits.contains(where: { $0.target == hc.id }) else { return }
         let open = chats.contains { $0 === hc }
         guard !open || Self.state(HostMeta.meta(hc)) != "working" else { return }

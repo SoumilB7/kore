@@ -95,6 +95,9 @@ package enum ControlKind: String, Sendable, CaseIterable {
     case layoutRollback = "layout.rollback"
     /// 0.3.14 (S6, a box laying out its windows): a chat's reminder set (`reminder`) or cleared.
     case chatReminder = "chat.reminder"
+    /// 0.3.14 (S6c, F30): a viewer saw a box chat's turn ends up to attention id `seen`: they go
+    /// for every viewer (`attn.event` op `seen`).
+    case attnAck = "attn.ack"
     /// 1.7: a box's files, read for the Mac's explorer and folder browser (`LinkFiles.swift`).
     case fsList = "fs.list"
     case fsRead = "fs.read"
@@ -325,6 +328,7 @@ package struct ControlArgs: Codable, Sendable, Equatable {
     package var watch: String?
     /// With a watch's id: the `sync.changed` messages of it this client had (from its whole
     /// list's first): the box sends those after them again, as the last link may have lost them.
+    /// `attn.ack` (S6c): the last attention id a viewer saw for the chat.
     package var seen: Int?
     /// 0.3.14 `sync.watch`: the client compares hash trees (`SyncTreeWire`): the whole list goes
     /// as the root's hash.

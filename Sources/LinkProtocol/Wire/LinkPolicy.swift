@@ -227,7 +227,7 @@ package enum LinkPolicy {
             .chatCancelContinue, .chatNew, .tabMove, .tabReopen, .groupSet, .groupEdit, .groupUngroup, .groupClose, .boardNew, .boardAttach,
             .boardDetach, .boardSection, .windowOpen, .windowReopen, .windowClose, .windowShown, .historyOpen, .historyArchive, .macStayAwake,
             .accountList, .chatSetPlanAllow, .arsenalStopAll, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust, .authGh, .syncWatch,
-            .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .chatReminder, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch,
+            .syncUnwatch, .syncTree, .layoutImport, .layoutRollback, .chatReminder, .attnAck, .fsList, .fsRead, .fsMkdir, .fsWrite, .fsCreate, .fsRename, .fsDelete, .fsSearch,
             .fsWatch, .fsCopy, .fsCount,
             .fsCancel, .chatRelease, .chatAdopt, .chatMirror, .syncFlush, .chatCopy, .chatAdoptCopy, .syncApply, .fsStat, .fsFind, .fsUsage, .fsWork,
             .accountImport, .accountExport, .accountFingerprints, .pipeOpen, .pipeExpect, .pipeSend: break
@@ -626,6 +626,9 @@ package enum LinkPolicy {
         case .layoutRollback:
             // S6: back to each Mac's layout, the owner's Mac only (the box checks it's a Mac).
             return full()
+        case .attnAck:
+            // S6c (F30): what a viewer saw of a chat's turn ends; any viewer of it.
+            return plainID(args.chatId) && (args.seen ?? -1) >= 0 ? .allow : .deny(.invalid, "Name the chat and what was seen.")
         case .chatReminder:
             // S6: a box chat's reminder, as a Mac's tab menu sets it; the box takes it once it lays
             // out its windows.

@@ -18,8 +18,8 @@ package enum LinkAsk {
             .historyRename, .historyArchive, .macStayAwake, .chatSetArsenal, .arsenalStopAll,
             // Cap "copyVia": a copy the Mac runs with its own grants (owner, 2026-11-24); a box refuses it.
             .chatCopyVia,
-            // S6: a box chat's reminder, a dot only (D9).
-            .chatReminder:
+            // S6: a box chat's reminder, a dot only (D9); what a viewer saw (F30).
+            .chatReminder, .attnAck:
             true
         case .chatRollback, .windowShown, .accountSignIn, .accountSubmit, .accountCancel, .accountSwitch, .accountRemove, .accountSignOut,
             .accountRefresh, .accountPrivacy, .accountList, .accountUsage, .chatSetPlanAllow, .arsenalSwitch, .foldersList, .folderAdd, .folderTrust,

@@ -1278,9 +1278,9 @@ final class LinkClient {
     static let maxWatches = 4
 
     /// 0.3.14 `layout.import` (S4 a dry run, S6 the switch) and `layout.rollback`: full grants; a
-    /// box chat's reminder (`chat.reminder`) as any chat command.
+    /// box chat's reminder (`chat.reminder`) and what a viewer saw (`attn.ack`) as any command.
     private func layout(_ op: LayoutControl, _ args: ControlArgs, id: String) {
-        guard op != .chatReminder else { return general(id, .control(.chatReminder, args)) }
+        if op == .chatReminder || op == .attnAck { return general(id, .control(op == .attnAck ? .attnAck : .chatReminder, args)) }
         guard let control = current() else { return send(.result(.init(id: id, ok: false, code: .deniedControl, message: "This link has ended."))) }
         let kind: ControlKind = op == .layoutImport ? .layoutImport : .layoutRollback
         if case .deny(let code, let message) = LinkPolicy.checkBox(kind, args, nil, control: control == .full ? .full : .standard) {

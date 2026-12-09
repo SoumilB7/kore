@@ -37,6 +37,9 @@ package struct BoxAttention: Sendable, Equatable {
             if let key { open[key] = nil }
         case .turn:
             if let turn { return turnEnded(turn, followed: followed) }
+        case .seen:
+            // Another viewer saw the chat's turn ends up to this one (F30).
+            if let turn, let held = ended[turn.chatId], held.at <= turn.at { ended[turn.chatId] = nil }
         case .unknown:
             break
         }

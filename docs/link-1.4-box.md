@@ -959,6 +959,16 @@ A Mac passes a box chat's cards and turn ends to its own phones as its chat's, w
 chatId}`: the box's device id (lowercased) and the chat's id there. A phone linked to that box too
 raises each once, whichever device tells it first (0.3.14).
 
+From 0.3.14 (S6c, F30) a turn end stays news until a viewer says it saw it, a restart included:
+the box keeps the turn ends no viewer has seen, and its last `aid`, in `attention.json`, so ids
+go on across a restart and a client resuming from its `aid` hears what it hadn't. A viewer that
+showed the chat sends `attn.ack {chatId, seen}` (`seen`: the last `aid` it had for that chat; any
+grant, a phone's too, no raise). The box drops that chat's turn ends up to `seen`, and every
+client gets `attn.event {op: "seen", key: chatId, turn}` (`turn`: the newest of them): each drops
+that chat's turn ends up to that one. A client that connects later isn't told them. An older
+client reads `seen` as an op it doesn't know and keeps its own. A Mac answers `attn.ack` for its
+own chats with "Kore doesn't know that command".
+
 ### Presence
 
 | `type` | fields | |
@@ -1246,5 +1256,16 @@ absent.
 
 Also from the switch, the box keeps its chats' asks of each other in `asks.json`: each kept before
 it goes, its asker's reach checked again at delivery (`withdrawn` if lowered since), ended
-`answered`, `expired` (30 minutes), `gone` (a chat closed) or `interrupted` (open when the box
-stopped, marked at the next start). Until then box chats' asks go to the Mac.
+`answered`, `expired` (30 minutes), `gone` (a chat closed), `cancelled` (its asker rolled back
+past the turn it was asked in) or `interrupted` (open when the box stopped, marked at the next
+start). Until then box chats' asks go to the Mac.
+
+The box answers those asks itself (S6c, F16), by the Mac's rules (`ArsenalAsks`) and in its words:
+`kore_ask` to a box chat by its id (one the box doesn't have is the Mac's), at Own or above in the
+asker's window and Workspace in another, never while the asker is answering one (one hop), 20 an
+hour; held until the asked chat's work has ended and nothing is held for it (`when: now`: at
+once), then sent as its next message, "From <asker> · Arsenal", with how to answer for its agent
+only. `kore_reply {ask, text, path?}` answers it (`path`: a file in the replier's own folder, by
+fetch's rules, into the asker's `.kore/inbox/`); the answer is a line in the asker's chat and
+goes to `kore_wait {ask}` (`answered`, `expired`, `gone`, `withdrawn`, `cancelled`,
+`interrupted`, or `waiting` at its timeout). An ask to or from a Mac's chat stays the Mac's.

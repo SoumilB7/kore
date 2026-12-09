@@ -458,6 +458,7 @@ extension HostDaemon {
         layoutStore.modeChanged = { [weak self] in self?.armReminders() }
         for chat in unmarked { try? chat.saveRecord() }
         askLedger.load()
+        attention.load(state: paths.state, at: layoutStore.now())
         armReminders()
         guard let batch = layoutStore.unfinished() else { return }
         let open = chats.filter { batch.chatIds.contains($0.id) }

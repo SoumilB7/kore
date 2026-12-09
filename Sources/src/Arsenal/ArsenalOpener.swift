@@ -124,6 +124,7 @@ extension Chat {
         arsenalRolledBack(cut)
         if let stillDone { note(stillDone) }
         arsenalDeeds.removeAll { cut.contains($0.turn) }
+        rolledBackHere?(cut)
         rollbackOrphans = Self.arsenalRolledBack?(self, cut) ?? []
     }
 
