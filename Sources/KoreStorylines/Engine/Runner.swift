@@ -135,6 +135,7 @@ final class Runner {
 
     private func run(_ type: Storyline.Type, _ variant: Variant, dropping: Int? = nil) async -> RunReport.StoryResult {
         let name = (variant.name.isEmpty ? type.storyName : "\(type.storyName)-\(variant.name)") + (dropping.map { "-drop\($0)" } ?? "")
+        CrashTrap.running(variant.name.isEmpty ? type.storyName : "\(type.storyName) [\(variant.name)]")
         var result = RunReport.StoryResult(name: type.storyName, variant: variant.name)
         let started = ContinuousClock.now
         let story = type.init()

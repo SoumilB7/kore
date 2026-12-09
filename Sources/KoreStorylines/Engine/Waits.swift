@@ -5,8 +5,13 @@ import AppKit
 /// doesn't see (files on disk, a CLI's process). No step sleeps.
 @MainActor
 final class Waits {
+    /// A wait's continuation resumes once: whichever of its check and its deadline ends it first.
+    private final class Once {
+        var done = false
+    }
+
     private struct Waiter {
-        let id: UUID
+        let once: Once
         /// Checks the condition; true once the wait is over (met or failed).
         let attempt: () -> Bool
         let deadline: ContinuousClock.Instant
@@ -14,6 +19,9 @@ final class Waits {
     }
 
     private var waiters: [Waiter] = []
+    /// A pass is going: a check that turns the run loop or pokes (an event it sends) starts no
+    /// pass inside it, which would end a wait the outer pass then ends again.
+    private var evaluating = false
     private var observer: CFRunLoopObserver?
     private var timer: Timer?
     /// Main run-loop passes so far; `StoryContext.idle` counts them.
@@ -37,20 +45,30 @@ final class Waits {
         if let value = try check() { return value }
         let deadline = ContinuousClock.now + timeout * Self.scale
         return try await withCheckedThrowingContinuation { continuation in
-            let id = UUID()
+            let once = Once()
             waiters.append(Waiter(
-                id: id,
+                once: once,
                 attempt: {
+                    guard !once.done else { return true }
                     do {
                         guard let value = try check() else { return false }
+                        // The check may have turned the run loop, and the deadline ended it meanwhile.
+                        guard !once.done else { return true }
+                        once.done = true
                         continuation.resume(returning: value)
                     } catch {
+                        guard !once.done else { return true }
+                        once.done = true
                         continuation.resume(throwing: error)
                     }
                     return true
                 },
                 deadline: deadline,
-                expire: { continuation.resume(throwing: StoryFailure.timedOut(label)) }))
+                expire: {
+                    guard !once.done else { return }
+                    once.done = true
+                    continuation.resume(throwing: StoryFailure.timedOut(label))
+                }))
             start()
         }
     }
@@ -89,21 +107,23 @@ final class Waits {
         self.timer = timer
     }
 
-    private func evaluate() {
+    func evaluate() {
         passes += 1
         let pass = ContinuousClock.now
         if let lastPass { longestGap = max(longestGap, pass - lastPass) }
         lastPass = pass
-        guard !waiters.isEmpty else { return }
+        guard !waiters.isEmpty, !evaluating else { return }
+        evaluating = true
+        defer { evaluating = false }
         let now = ContinuousClock.now
-        // Resuming can add waiters (a step's next wait); check the ones that were here.
-        for waiter in waiters {
-            if waiter.attempt() {
-                waiters.removeAll { $0.id == waiter.id }
-            } else if now >= waiter.deadline {
-                waiters.removeAll { $0.id == waiter.id }
-                waiter.expire()
-            }
+        // Resuming can add waiters (a step's next wait); check the ones that were here and
+        // haven't ended since the pass began.
+        for waiter in waiters where !waiter.once.done {
+            if !waiter.attempt(), now >= waiter.deadline { waiter.expire() }
         }
+        waiters.removeAll { $0.once.done }
     }
+
+    /// Waits not ended yet.
+    var pending: Int { waiters.filter { !$0.once.done }.count }
 }

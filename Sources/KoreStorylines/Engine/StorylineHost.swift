@@ -29,6 +29,8 @@ package enum StorylineHost {
         // (OpenedChatLandsAtEndResized, 2026-11-24).
         KoreApplication.install()
         KoreApplication.reported = { Runner.exceptionReported($0) }
+        // A crash is a failed run, said in its report, never a crash dialog on the screen.
+        CrashTrap.install()
         AgentGrants.install()
         if options.list {
             for story in Runner.discover() {
