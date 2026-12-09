@@ -1562,11 +1562,14 @@ package final class HostConnection {
 
     /// The box's peer came online on the tailnet (the IPN bus): a link waiting to dial again
     /// dials now, from the shortest wait; one up over SSH moves to KoreNet.
-    package func peerOnline() {
+    /// `cameOnline`: the box's node went from offline to online (the bus says so). Only that is
+    /// news the hold on KoreNet didn't have; a status read listing a node that's still there (dead
+    /// or not) lifts nothing, so a link up over SSH tries KoreNet on the hold's steps, never on
+    /// every read (Edge Cases 0.3.13c, c07).
+    package func peerOnline(cameOnline: Bool = false) {
         guard users > 0 else { return }
-        // A node of the box online is news the hold on KoreNet (failed dials before it) didn't
-        // have: it's tried again now, not after `netRetryAfter`.
-        if netHeldOff {
+        // A node of the box come online: it's tried again now, not after `netRetryAfter`.
+        if cameOnline, netHeldOff {
             netHeldOff = false
             netRetry?.cancel()
             netRetry = nil
@@ -1587,7 +1590,9 @@ package final class HostConnection {
             // first refusal (Arsenal 0.3.13: refused, then 120 s on "Can't reach").
             onlineTries = Self.onlineWaits
             dial()
-        } else if case .ssh? = route, ready {
+        } else if case .ssh? = route, ready, !netHeldOff, !refusedOnNet, takeQuickDial() {
+            // Within the quick dials' cap: a tailnet that keeps listing the box never flips a
+            // working SSH link back and forth for as long as it does.
             preferNet()
         }
     }
