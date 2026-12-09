@@ -147,7 +147,9 @@ package final class HostConnection {
     package static var sshNet: (any NetRouter)?
     private var sshRouter: (any NetRouter)? { router ?? (makeTransport == nil ? Self.sshNet : nil) }
     /// Waits (the backoff, the handshake, probes, the unanswered check): a test's virtual clock.
-    @ObservationIgnored package var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// Run where it's called (no hop first), so a test's clock has the wait as soon as the task
+    /// that waits has run.
+    @ObservationIgnored package var sleep: nonisolated(nonsending) @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// How long a probe waits for any word from the box before the link counts as dead.
     @ObservationIgnored package var probeWait: Duration = .seconds(5)
     /// A command unanswered this long probes the link.

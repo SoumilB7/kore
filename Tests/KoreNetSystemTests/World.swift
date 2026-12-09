@@ -259,7 +259,10 @@ final class World {
                 // box's kore-host runs, the while is 5 s of the machine's time, not 30 quiet
                 // windows: a busy Mac's handshake takes longer than those.
                 let dials = mac.links.filter { $0.inUse && $0.phase == .connecting }
-                let toUp = dials.contains { link in boxes.contains { $0.alias == link.alias && $0.up } }
+                // A box's link is named by its device id once it's enrolled, not its SSH alias.
+                let toUp = dials.contains { link in
+                    boxes.contains { $0.up && ($0.alias == link.alias || HostConnection.current($0.alias) == link.alias) }
+                }
                 dialing = dials.isEmpty ? 0 : dialing + 1
                 if dials.isEmpty { dialSince = nil } else if dialSince == nil { dialSince = .now }
                 // 15 s: on a Mac busy with other builds, a dial's off-main work outran 5 s.
