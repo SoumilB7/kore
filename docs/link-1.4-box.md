@@ -1186,6 +1186,12 @@ Refusals before anything is taken:
 the box disarms its reminders first, the authority goes `legacy` under a new generation, and the
 held messages and asks stay on the box with their chats (`message` says so).
 
+A Mac keeps the box's layout in its own keys for 30 days after the latest switch it saw (by
+`generation`; `legacy` ends it). Then, while the box is linked, `active`, says `layout-authority`
+and asks no `refill`, those keys go under every name the box went by (S8): kept groups,
+reminders, forgotten Recents, and the box chats' openers and tiers kept there. The box's layout
+stays on the Mac as `layout-backup.json` in its copy of the box; a rollback works as before.
+
 ### Who lays out a box's windows
 
 Every snapshot, and a delta whenever it changes, carries `layout {mode, generation, by?, refill?,

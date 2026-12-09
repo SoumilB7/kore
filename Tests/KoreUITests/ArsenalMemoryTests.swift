@@ -1,4 +1,5 @@
 import Foundation
+import HostClient
 import KoreCore
 import Testing
 import src
@@ -70,6 +71,24 @@ struct ArsenalMemoryTests {
         for n in 0...ArsenalMemory.limit { ArsenalMemory.keep(.watch, under: "claude:\(n)") }
         #expect(ArsenalMemory.tier(key: "claude:0") == nil)
         #expect(ArsenalMemory.tier(key: "claude:\(ArsenalMemory.limit)") == .watch)
+    }
+
+    /// S8: once a box's copies here are gone, its chats' tiers and openers aren't kept here again.
+    @Test func aRetiredBoxsChatsKeepNothingHere() throws {
+        Self.fresh()
+        let defaults = ArsenalMemory.defaults
+        let keys = [BoxLayoutSwitch.cutoverPrefix + "mybox", "boxOpeners.mybox", "boxOpeners.other"]
+        for key in keys { defaults.removeObject(forKey: key) }
+        defer { for key in keys { defaults.removeObject(forKey: key) } }
+        let cutover = BoxLayoutSwitch.Cutover(generation: 2, at: Date(), retired: true)
+        defaults.set(try JSONEncoder().encode(cutover), forKey: BoxLayoutSwitch.cutoverPrefix + "mybox")
+        #expect(ArsenalMemory.keep(.own, under: "box:mybox:c1") == nil && ArsenalMemory.tier(key: "box:mybox:c1") == nil)
+        ArsenalMemory.keep(.own, under: "box:other:c1")
+        ArsenalMemory.keep(.own, under: "claude:s1")
+        #expect(ArsenalMemory.tier(key: "box:other:c1") == .own && ArsenalMemory.tier(key: "claude:s1") == .own)
+        BoxOpeners.keep(ArsenalOpener(by: "k-lead", turn: nil), id: "c1", alias: "mybox", defaults: defaults)
+        BoxOpeners.keep(ArsenalOpener(by: "k-lead", turn: nil), id: "c1", alias: "other", defaults: defaults)
+        #expect(BoxOpeners.all("mybox", defaults: defaults).isEmpty && BoxOpeners.all("other", defaults: defaults).count == 1)
     }
 
     /// The note is a text block of its own before the user's, and where blocks are read as one text

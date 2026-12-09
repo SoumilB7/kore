@@ -398,6 +398,24 @@ enum BoxChatStores {
         (defaults.array(forKey: tiersKey) as? [[String]] ?? []).filter { $0.count == 2 }
     }
 
+    /// S8: what the box's layout switch made only copies of, under `names`: kept groups and when
+    /// they changed, reminders, openers, forgotten Recents, tiers. Device ends, sync toggles and
+    /// what's owed stay.
+    static func retire(_ defaults: UserDefaults, names: Set<String>) {
+        for name in names {
+            for prefix in prefixes { defaults.removeObject(forKey: prefix + name) }
+            for prefix in [groupsPrefix, editedPrefix].map({ $0 + chatPrefix(name) }) {
+                for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) { defaults.removeObject(forKey: key) }
+            }
+        }
+        let tiers = tiers(defaults)
+        let kept = tiers.filter { entry in !names.contains { entry[0].hasPrefix(chatPrefix($0)) } }
+        if kept.count != tiers.count { defaults.set(kept, forKey: tiersKey) }
+    }
+
+    /// When this Mac last changed a box window's groups: `boxLayoutEdited.box:<key>:<folder>`.
+    static let editedPrefix = "boxLayoutEdited."
+
     /// `old`'s moved to `new`; nil drops them. What `new` holds already stays: its own value of a
     /// store wins, and its entries stay newest.
     static func move(_ defaults: UserDefaults, from old: String, to new: String?) {

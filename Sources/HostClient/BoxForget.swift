@@ -38,11 +38,13 @@ package struct BoxForget {
     }
 
     static let listedKey = "boxHosts"
-    static let prefixes = ["boxGrant.", "boxKoreHost.", "boxRecents.", BoxList.keysKey]
+    static let prefixes = ["boxGrant.", "boxKoreHost.", "boxRecents.", BoxList.keysKey, BoxLayoutSwitch.cutoverPrefix]
 
     /// Every key the box `key` names goes by: as given, the ids of its KoreNet entries and their
     /// SSH aliases (it's listed under one of them).
-    func names(_ key: String) -> (names: Set<String>, entries: [NodeDirectory.Entry]) {
+    func names(_ key: String) -> (names: Set<String>, entries: [NodeDirectory.Entry]) { Self.names(key, in: directory) }
+
+    static func names(_ key: String, in directory: NodeDirectory) -> (names: Set<String>, entries: [NodeDirectory.Entry]) {
         var names: Set<String> = [key]
         if NodeDirectory.isNodeKey(key) { names.insert(key.lowercased()) }
         var entries: [String: NodeDirectory.Entry] = [:]

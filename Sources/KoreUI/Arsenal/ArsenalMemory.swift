@@ -1,4 +1,5 @@
 import Foundation
+import HostClient
 import src
 
 /// Each chat's Arsenal tier, kept across closing its tab or window and across Kore's restarts
@@ -23,6 +24,12 @@ package enum ArsenalMemory {
     static func key(box alias: String, chat id: String) -> String { "box:" + alias + ":" + id }
 
     package static func key(cli: String, session: String) -> String { cli + ":" + session }
+
+    /// A box chat's key whose box keeps its tiers alone now (S8): kept here no more.
+    static func boxRetired(_ key: String) -> Bool {
+        guard key.hasPrefix("box:"), let end = key.lastIndex(of: ":"), end > key.index(key.startIndex, offsetBy: 3) else { return false }
+        return BoxLayoutSwitch.retired(String(key[key.index(key.startIndex, offsetBy: 4)..<end]), defaults: defaults)
+    }
 
     /// `[key, tier]` pairs, oldest first.
     private static var entries: [[String]] {
@@ -55,7 +62,7 @@ package enum ArsenalMemory {
     package static func keep(_ tier: ArsenalTier?, under key: String?, replacing old: String? = nil) -> String? {
         var all = entries.filter { $0[0] != key && $0[0] != old }
         defer { entries = all }
-        guard let key, let tier else { return nil }
+        guard let key, let tier, !boxRetired(key) else { return nil }
         all.append([key, tier.rawValue])
         if all.count > limit { all.removeFirst(all.count - limit) }
         return key

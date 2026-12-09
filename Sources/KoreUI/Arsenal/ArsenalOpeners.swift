@@ -144,6 +144,7 @@ enum BoxOpeners {
     /// Past the most, the oldest of chats no longer `open` on the box (closed, archived, gone) go;
     /// an open chat's never does (FC2-3), or a helper would lose its file guard and tidy rights.
     static func keep(_ opener: ArsenalOpener?, id: String, alias: String, open: (String) -> Bool = { _ in false }, defaults: UserDefaults = .standard) {
+        guard !BoxLayoutSwitch.retired(alias, defaults: defaults) else { return }
         var kept = all(alias, defaults: defaults).filter { $0.id != id }
         if let opener { kept.append(Kept(id: id, opener: opener)) }
         var over = kept.count - most
