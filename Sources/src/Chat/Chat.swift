@@ -164,6 +164,12 @@ package final class Chat: Identifiable {
     /// channel's (`arsenalReportSend`, `arsenalChat`): a box sets them on its own chats, so its
     /// chats' helpers report to them there.
     @ObservationIgnored package var reportHandoff: ((_ to: UUID, _ from: Chat, _ report: MessageSender) -> Void)?
+    /// A report whose sender isn't open (only its key is known): kept for it (`arsenalReportHold`).
+    @ObservationIgnored package var reportHold: ((_ key: String, _ report: MessageSender) -> Void)?
+    /// Its last report's sender key: kept for that sender if the id it went to isn't open now.
+    @ObservationIgnored package var arsenalReportKey: String?
+    /// Whether its agent takes reports now (its Arsenal on); none: always (`takesReportsNow`).
+    @ObservationIgnored package var takesReports: (() -> Bool)?
     @ObservationIgnored package var senderLookup: ((_ key: String) -> Chat?)?
     /// A sender by its key: the box's own lookup, else the channel's.
     func senderChat(_ key: String) -> Chat? { senderLookup.map { $0(key) } ?? Self.arsenalChat?(key) }
@@ -205,6 +211,8 @@ package final class Chat: Identifiable {
     @ObservationIgnored var arsenalOrigin: String?
     /// A wake for waiting reports is on its way (`arsenalWakeSoon`).
     @ObservationIgnored var arsenalWakeDue = false
+    /// Reports wait that its agent can't take yet (`arsenalReportsHeld`): its tab's dot.
+    var reportsHeld = false
     /// The chat whose agent opened this tab, and in which of its turns: its helper record
     /// (`ArsenalHelpers`), nil once the user takes it over. Its window keeps it with the tab
     /// (`onOpenerChanged`).
@@ -351,7 +359,14 @@ package final class Chat: Identifiable {
     /// What its CLI, and what runs under it, names this chat by on Kore's agent channel.
     package let agentPass = AgentPasses.make()
     /// Its Arsenal tier while on, and the one turning it on goes back to. Set through `Arsenal`.
-    package var arsenal: ArsenalTier?
+    package var arsenal: ArsenalTier? {
+        // On again: reports kept while it was off go now.
+        // After whatever turned it on has said so everywhere (the channel's grants).
+        didSet {
+            guard oldValue == nil, arsenal != nil else { return }
+            Task { @MainActor [weak self] in self?.arsenalReportsBack() }
+        }
+    }
     package var arsenalLast = ArsenalTier.watch
     /// The tier the agent was last told of (nil: off, as its launch instructions say until told).
     @ObservationIgnored package var arsenalTold: ArsenalTier?

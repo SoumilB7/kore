@@ -83,6 +83,8 @@ struct ArsenalMessagesTests {
         StorylineSeams.backend = { _, _ in backend }
         let summary = resume.map { SessionSummary(id: $0, agent: cli == "codex" ? .codex : .claude, title: "Past", updated: .now) }
         let chat = Chat(provider: try provider(cli), folder: Self.folder, resume: summary)
+        // A chat that takes its reports (its Arsenal on); one that can't: their own tests.
+        chat.takesReports = nil
         await chat.start()
         await settle()
         return chat
@@ -567,5 +569,75 @@ struct ArsenalMessagesTests {
         let wake = try #require(a.transcriptView.entries.first { $0.sentBy == .kore })
         a.rollBack(wake)
         #expect(a.transcriptView.entries.contains { $0.id == wake.id })
+    }
+
+    // MARK: Held for a sender that can't take them (0.3.14)
+
+    /// Its Arsenal off: the report waits with its tab's dot and wakes nothing; on again, it goes.
+    @Test(arguments: clis)
+    func aReportWaitsWhileItsArsenalIsOffThenGoes(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        let backend = Backend(session: "a-\(cli)")
+        let a = try await chat(cli, backend)
+        backend.sink.yield(.sessionIdentified("a-\(cli)"))
+        await settle()
+        a.takesReports = { [weak a] in a?.arsenal != nil }
+        a.arsenalQueueReport(Self.report("Chats"))
+        rig.tick()
+        await settle()
+        #expect(a.arsenalReportsHeld && backend.sent.isEmpty && a.pendingReports.count == 1)
+        #expect(ArsenalRecords.read("a-\(cli)")?.pending.map(\.name) == ["Chats"])
+        a.arsenal = .drive
+        #expect(await until { !rig.due.isEmpty })
+        rig.tick()
+        #expect(await until { backend.sent.count == 1 })
+        #expect(!a.arsenalReportsHeld && a.pendingReports.isEmpty && backend.sent.first?.contains("Chats") == true)
+    }
+
+    /// Closed when its report is due: kept in its record (by its key) and given when it's open
+    /// again; one kept a day or more goes nowhere.
+    @Test(arguments: clis)
+    func aClosedSendersReportWaitsForItToOpenADayAtMost(cli: String) async throws {
+        let rig = Rig()
+        defer { rig.finish() }
+        let first = Backend(session: "b-\(cli)")
+        let b = try await chat(cli, first)
+        first.sink.yield(.sessionIdentified("b-\(cli)"))
+        await settle()
+        _ = b.arsenalSend("build it", from: "x", sender: Self.lead, reportTo: UUID())
+        let (send, find, hold) = (Chat.arsenalReportSend, Chat.arsenalChat, Chat.arsenalReportHold)
+        defer { (Chat.arsenalReportSend, Chat.arsenalChat, Chat.arsenalReportHold) = (send, find, hold) }
+        // The sender closed: its key names no open chat, the id it sent from none either.
+        Chat.arsenalChat = { _ in nil }
+        Chat.arsenalReportSend = { _, from, report in
+            if let key = from.arsenalReportKey { Chat.arsenalReportHold?(key, report) }
+        }
+        var held: [(String, MessageSender)] = []
+        Chat.arsenalReportHold = { key, report in held.append((key, report)) }
+        first.sink.yield(.turnStarted("t1", origin: .user, at: .now))
+        first.sink.yield(.text("a1", .answer, "Built."))
+        first.sink.yield(.turnFinished("t1", .completed, duration: nil))
+        #expect(await until { held.count == 1 })
+        #expect(held.first?.0 == "lead-session" && held.first?.1.outcome == .endedTurn)
+
+        // Kept for it, as Kore keeps it: given once it's open again.
+        Chat.arsenalHoldReport(Self.report("Chats"), recordKey: "lead-\(cli)")
+        let backend = Backend(session: "lead-\(cli)", onStart: [.replayed([])])
+        let lead = try await chat(cli, backend, resume: "lead-\(cli)")
+        #expect(lead.pendingReports.count == 1)
+        rig.tick()
+        #expect(await until { backend.sent.count == 1 })
+        #expect(lead.pendingReports.isEmpty)
+
+        // A day on: dropped, nothing woken.
+        var stale = Self.report("Design")
+        stale.at = Date().addingTimeInterval(-Chat.arsenalReportKeep - 60)
+        Chat.arsenalHoldReport(stale, recordKey: "late-\(cli)")
+        let late = Backend(session: "late-\(cli)", onStart: [.replayed([])])
+        let opened = try await chat(cli, late, resume: "late-\(cli)")
+        rig.tick()
+        await settle()
+        #expect(late.sent.isEmpty && opened.pendingReports.isEmpty && !opened.arsenalReportsHeld)
     }
 }

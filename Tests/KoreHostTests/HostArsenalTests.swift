@@ -16,9 +16,16 @@ final class BusyStandIn: ChatBackend {
     init() { (events, sink) = AsyncStream.makeStream() }
     func start() async throws {}
     func noteNextTurn(_ note: String) {}
+    private(set) var lastTurn: String?
     func send(_ text: String, files: [Attachments.File], queued: String?, id: String?) async throws -> Bool {
+        lastTurn = "t-\(text)"
         sink.yield(.turnStarted("t-\(text)", origin: .user, at: .now))
         return true
+    }
+    /// Ends the turn its last message started, whatever Kore sent with it.
+    func finishLast(_ answer: String) {
+        sink.yield(.text("b-\(answer)", .answer, "done \(answer)"))
+        sink.yield(.turnFinished(lastTurn ?? "t-\(answer)", .completed, duration: .seconds(1)))
     }
     func finish(_ text: String) {
         sink.yield(.text("b-\(text)", .answer, "done \(text)"))
@@ -202,6 +209,52 @@ struct HostArsenalTests {
         working.finish("hello")
         try await until { hc.chat?.pendingReports.isEmpty == false }
         #expect(hc.chat?.pendingReports.first?.kind == .report)
+    }
+
+    /// A report for a box chat whose Arsenal is off waits with it (no wake) and goes once it's on
+    /// again; one for a box chat closed since it sent waits in its record for it to open again.
+    @Test func aReportWaitsForItsSenderToComeBack() async throws {
+        let made = Made()
+        let (rig, hc, target) = try rig(made)
+        // Records kept on disk, as `kore-host run` keeps them (process-wide: put back after).
+        let keptRoot = ArsenalRecords.root.value
+        HostDaemon.keepSenders(rig.paths)
+        defer {
+            ArsenalRecords.root.value = keptRoot
+            rig.finish()
+        }
+        func wait(_ what: String, _ check: () -> Bool) async throws {
+            do { try await until(check) } catch {
+                Issue.record("waited for: \(what)")
+                throw error
+            }
+        }
+        rig.host.arsenalSaid("drive", hc)
+        let me = try caller(rig, hc)
+        let socket = rig.paths.agentSocket.path
+        #expect(await ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(target.id), "text": "one"]).ok)
+        try await wait("target running") { target.running }
+        let working = try #require(made.all.last)
+
+        // Its Arsenal off as the work ends: kept, its dot, no wake.
+        rig.host.arsenalSaid(nil, hc)
+        working.finish("one")
+        try await wait("held") { hc.chat?.arsenalReportsHeld == true }
+        #expect(hc.chat?.pendingReports.count == 1)
+        // On again: it goes (its wake starts its CLI).
+        rig.host.arsenalSaid("drive", hc)
+        try await wait("released") { hc.chat?.pendingReports.isEmpty == true && hc.chat?.arsenalReportsHeld == false }
+
+        // Closed since it sent: kept under its session for when it opens again.
+        try await wait("caller CLI") { made.all.count >= 2 }
+        try #require(made.all.last).sink.yield(.sessionIdentified("s-lead"))
+        try await wait("session kept") { hc.record.session == "s-lead" }
+        #expect(await ask("kore_send", me, socket: socket, ["chat": AgentRefs.short(target.id), "text": "two"]).ok)
+        try await wait("sent again") { target.chat?.arsenalRecord.reportTo == hc.id && target.running }
+        rig.host.close(hc)
+        working.finishLast("two")
+        try await wait("kept in its record") { ArsenalRecords.read("s-lead")?.pending.isEmpty == false }
+        #expect(ArsenalRecords.read("s-lead")?.pending.first?.kind == .report)
     }
 
     @Test func archiveWithTheLinkDownFollowsTheTiers() async throws {

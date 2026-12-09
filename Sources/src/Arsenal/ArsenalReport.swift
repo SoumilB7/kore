@@ -9,6 +9,9 @@ extension Chat {
     /// Hands a report to the chat that sent the work (Kore's agent channel sets it): only to a
     /// chat that's open with its Arsenal on.
     @MainActor package static var arsenalReportSend: ((_ to: UUID, _ from: Chat, _ report: MessageSender) -> Void)?
+    /// Keeps a report for a sender that isn't open, by its sender key (Kore's agent channel sets
+    /// it): it goes when that chat is open again, for up to a day (`arsenalHoldReport`).
+    @MainActor package static var arsenalReportHold: ((_ key: String, _ report: MessageSender) -> Void)?
 
     /// One report's line (`MessageSender.reportLine`).
     package static func arsenalReportLine(title: String, short: String, outcome: MessageSender.Outcome, last: String? = nil) -> String {
@@ -197,25 +200,33 @@ extension Chat {
     private func arsenalReport(_ outcome: MessageSender.Outcome, after event: ChatEvent) {
         arsenalReportHeld = false
         // By its kept key first: the sender as it is now (its CLI restarted, its box relaunched,
-        // its `Chat` made again), the id it had when it sent only when no key was kept.
-        guard let to = arsenalRecord.reportTo.flatMap({ senderChat($0)?.id }) ?? arsenalReportTo else { return }
+        // its `Chat` made again), else the id it had when it sent. Neither open now (closed since
+        // it sent): kept for it by its key for when it's back (`arsenalReportKey`, `reportHold`).
+        let key = arsenalRecord.reportTo
+        arsenalReportKey = key
+        let to = key.flatMap({ senderChat($0)?.id }) ?? arsenalReportTo
+        guard to != nil || key != nil else { return }
         var report = asSender
         report.kind = .report
         report.outcome = outcome
         report.last = arsenalReportLast(event, outcome)
         if outcome == .waitingOnCard {
             if let card = arsenalCardToReport { arsenalCardsReported.insert(card.id) }
-            arsenalReportTo = to
+            if let to { arsenalReportTo = to }
         } else {
             // Remembered for a turn the chat starts by itself soon after (`arsenalRearm`); a
             // report such a turn earned doesn't move the window on.
-            if outcome == .endedTurn, !arsenalRearmed { arsenalReported = (to, Self.arsenalNow()) }
+            if outcome == .endedTurn, !arsenalRearmed, let to { arsenalReported = (to, Self.arsenalNow()) }
             arsenalReportTo = nil
             keepReportTo(nil)
         }
         // After this event has been taken in, not inside it.
         Task { @MainActor [weak self] in
             guard let self, !self.closed else { return }
+            guard let to else {
+                if let key, let hold = self.reportHold { hold(key, report) } else if let key { Self.arsenalReportHold?(key, report) }
+                return
+            }
             if let handoff = self.reportHandoff { handoff(to, self, report) } else { Self.arsenalReportSend?(to, self, report) }
         }
     }

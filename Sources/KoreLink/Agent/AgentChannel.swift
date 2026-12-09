@@ -139,10 +139,22 @@ package final class AgentChannel {
     /// Opens or closes the socket to match the switch and the grants.
     package static func sync() {
         // A chat's work for another ends: that chat told, open and with its Arsenal on (`arsenalReportDone`).
-        Chat.arsenalReportSend = { to, _, report in
-            let id = to.uuidString
-            guard AgentGrants.tier(chat: id) != .off, let sender = AgentReads.chatsByID()[id], sender.arsenal != nil else { return }
-            sender.arsenalQueueReport(report)
+        // One open with its Arsenal off keeps it (its tab's dot) until its Arsenal is on; one
+        // closed keeps it in its record until it's open again; a day at most (`arsenalHoldReport`).
+        Chat.arsenalReportSend = { to, from, report in
+            guard let sender = AgentReads.chatsByID()[to.uuidString] else {
+                if let key = from.arsenalReportKey { Chat.arsenalReportHold?(key, report) }
+                return
+            }
+            if AgentGrants.tier(chat: sender.id.uuidString) != .off, sender.takesReportsNow { sender.arsenalQueueReport(report) } else { sender.arsenalHoldReport(report) }
+        }
+        Chat.arsenalReportHold = { key, report in
+            if let sender = Chat.arsenalChat?(key) {
+                sender.arsenalHoldReport(report)
+                sender.arsenalReportsBack()
+            } else {
+                Chat.arsenalHoldReport(report, recordKey: key)
+            }
         }
         // A report's sender after a relaunch: the open chat its key names.
         Chat.arsenalChat = { key in AgentReads.chatsByID().values.first { ArsenalKeys.same($0.arsenalSenderKey, key) } }

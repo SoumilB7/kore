@@ -596,8 +596,11 @@ package final class HostDaemon {
         chat.stream.senderOf = { [weak chat] id in MainActor.assumeIsolated { chat?.chat?.arsenalRecord.sender(for: id) } }
         chat.heldChanged = { [weak self] hc in self?.broadcast(chats: [hc]) }
         chat.tierChanged = { [weak self] hc in
+            guard let self else { return }
+            // On again: reports kept for it while it was off go now.
+            if tier(hc) != .off { reportsBack(hc) }
             // Its agent's rules lapsed: the chats that follow them say so.
-            guard let self, AgentRules.lapse(byChat: hc.id, tier: hc.record.arsenal, home: paths.state) else { return }
+            guard AgentRules.lapse(byChat: hc.id, tier: hc.record.arsenal, home: paths.state) else { return }
             broadcast(chats: chats)
         }
         chat.agentRulesHome = paths.state
@@ -647,17 +650,46 @@ package final class HostDaemon {
             let kept = Set((chats + closedChats).map(\.id))
             boxArsenal.chatIds = boxArsenal.chatIds.filter { kept.contains($0.value) }
         }
-        chat.reportHandoff = { [weak self] to, _, report in self?.reportArrived(to, report) }
+        chat.reportHandoff = { [weak self] to, from, report in self?.reportArrived(to, report, key: from.arsenalReportKey) }
+        chat.reportHold = { [weak self] key, report in self?.reportHeld(key, report) }
+        chat.takesReports = { [weak self, weak hc] in hc.map { self?.tier($0) != .off } ?? false }
         chat.senderLookup = { [weak self] key in self?.senderChat(key) }
         return chat
     }
 
     /// A report for the box chat whose `Chat` was `to`: waiting for its agent's next tool result,
-    /// or one wake once it's idle (`Chat.arsenalQueueReport`); only while it's open here with its
-    /// Arsenal on.
-    func reportArrived(_ to: UUID, _ report: MessageSender) {
-        guard let id = boxArsenal.chatIds[to], let hc = chat(id), tier(hc) != .off, let sender = live(hc) else { return }
-        sender.arsenalQueueReport(report)
+    /// or one wake once it's idle (`Chat.arsenalQueueReport`), while it's open here with its
+    /// Arsenal on; else kept for it (`hold`).
+    func reportArrived(_ to: UUID, _ report: MessageSender, key: String? = nil) {
+        guard let id = boxArsenal.chatIds[to], let hc = chat(id) ?? closedChats.first(where: { $0.id == id }) else {
+            if let key { reportHeld(key, report) }
+            return
+        }
+        hold(hc, report)
+    }
+
+    /// A report for a box chat by its sender key (`Chat.arsenalSenderKey`), its `Chat` not live.
+    func reportHeld(_ key: String, _ report: MessageSender) {
+        let named: (HostChat) -> Bool = { $0.id == key || $0.record.session == key }
+        guard let hc = chats.first(where: named) ?? closedChats.last(where: named) else { return }
+        hold(hc, report)
+    }
+
+    /// Its agent takes it now (open, its Arsenal on), else it waits in its record for up to a day:
+    /// its Arsenal on again (`tierChanged`) or the chat opened again (its history read) sends it.
+    private func hold(_ hc: HostChat, _ report: MessageSender) {
+        if chat(hc.id) != nil, tier(hc) != .off, let sender = live(hc) { return sender.arsenalQueueReport(report) }
+        if let live = hc.chat { return live.arsenalHoldReport(report) }
+        if let key = hc.record.session { return Chat.arsenalHoldReport(report, recordKey: key) }
+        // No session to keep it under yet: open, its CLI started to keep it; closed, nowhere.
+        if chat(hc.id) != nil { live(hc)?.arsenalHoldReport(report) }
+    }
+
+    /// Reports kept for a chat whose Arsenal is on again: its CLI started for them if it rests.
+    func reportsBack(_ hc: HostChat) {
+        if let live = hc.chat { return live.arsenalReportsBack() }
+        guard let key = hc.record.session, ArsenalRecords.read(key)?.pending.isEmpty == false else { return }
+        live(hc)?.arsenalReportsBack()
     }
 
     /// An open box chat by its sender key (`Chat.arsenalSenderKey`), its CLI started for it.

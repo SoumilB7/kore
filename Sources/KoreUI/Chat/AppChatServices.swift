@@ -39,6 +39,8 @@ final class AppChatServices: ChatServices {
         StayAwake.register(chat)
         ResourceGuardApp.register(chat)
         chat.ownPopups()
+        // Reports for it go to its agent only while its Arsenal is on; else they wait, its tab's dot.
+        chat.takesReports = { [weak chat] in chat?.arsenal != nil }
         // Once it's in its window and its mode is restored: its Arsenal tier from before, if kept.
         Task { @MainActor [weak chat] in
             if let chat { Arsenal.shared.restore(chat) }

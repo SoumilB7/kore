@@ -201,11 +201,65 @@ extension Chat {
         arsenalWakeSoon()
     }
 
+    /// Whether its agent takes reports now: its Arsenal on (`takesReports`, set by Kore and a box).
+    package var takesReportsNow: Bool { takesReports?() ?? true }
+
+    /// How long a report waits for a sender that can't take it (closed, or its Arsenal off).
+    package static let arsenalReportKeep: TimeInterval = 24 * 3600
+
+    /// Reports wait here that its agent can't take yet (its Arsenal off): its tab's dot.
+    package var arsenalReportsHeld: Bool {
+        get { reportsHeld }
+        set { if reportsHeld != newValue { reportsHeld = newValue } }
+    }
+
+    /// A report for this chat while its agent can't take it: kept with its others, no wake, and
+    /// its tab's dot; it goes once its Arsenal is on (`arsenalReportsBack`), for up to a day.
+    package func arsenalHoldReport(_ report: MessageSender) {
+        changeArsenalRecord { record in
+            record.pending.append(report)
+            return true
+        }
+        arsenalReportsHeld = true
+    }
+
+    /// A report for a chat that isn't open: kept in its record (by `key`, its record's) for when
+    /// it opens again (`arsenalWakeIfDue` on its history), for up to a day.
+    @MainActor package static func arsenalHoldReport(_ report: MessageSender, recordKey key: String) {
+        var record = ArsenalRecords.read(key) ?? ArsenalRecord()
+        record.pending.removeAll { arsenalNow().timeIntervalSince($0.at) >= arsenalReportKeep }
+        record.pending.append(report)
+        ArsenalRecords.write(record, key: key)
+    }
+
+    /// The sender can take its reports again (opened, or its Arsenal on): those kept go now.
+    package func arsenalReportsBack() {
+        guard !arsenalRecord.pending.isEmpty else {
+            arsenalReportsHeld = false
+            return
+        }
+        arsenalWakeSoon()
+    }
+
+    /// Drops reports kept a day or more; says whether any are left.
+    @discardableResult func arsenalDropStaleReports() -> Bool {
+        let now = Self.arsenalNow()
+        if arsenalRecord.pending.contains(where: { now.timeIntervalSince($0.at) >= Self.arsenalReportKeep }) {
+            changeArsenalRecord { record in
+                record.pending.removeAll { now.timeIntervalSince($0.at) >= Self.arsenalReportKeep }
+                return true
+            }
+        }
+        if arsenalRecordKept.pending.isEmpty { arsenalReportsHeld = false }
+        return !arsenalRecordKept.pending.isEmpty
+    }
+
     /// The waiting reports, given to this chat's agent with a tool's result: each a chip here
     /// from now on, after the message before it (its CLI id), kept so it shows there again.
     package func arsenalTakeReports() -> [MessageSender] {
+        guard arsenalDropStaleReports() else { return [] }
         let reports = arsenalRecord.pending
-        guard !reports.isEmpty else { return [] }
+        arsenalReportsHeld = false
         let log = transcriptView.log
         let last = log.entries.last { $0.source != nil || $0.takenID != nil }
         let anchor = last?.source ?? last?.takenID
@@ -236,7 +290,15 @@ extension Chat {
 
     /// A wake soon, once, while reports wait: those that come meanwhile go with it.
     func arsenalWakeSoon() {
-        guard !arsenalWakeDue, !arsenalRecordKept.pending.isEmpty, arsenalIdle else { return }
+        guard !arsenalWakeDue, arsenalDropStaleReports() else { return }
+        // Its agent can't take them now (its Arsenal off): they wait, its tab says so.
+        guard takesReportsNow else {
+            arsenalReportsHeld = true
+            return
+        }
+        // Its agent takes them: with its next tool's result while it works, else this wake.
+        arsenalReportsHeld = false
+        guard arsenalIdle else { return }
         arsenalWakeDue = true
         Self.arsenalSchedule(Self.arsenalWakeWindow) { [weak self] in
             guard let self else { return }
@@ -250,7 +312,8 @@ extension Chat {
     /// leaves the chat's own report-to as it was.
     func arsenalWake() {
         let reports = arsenalRecord.pending
-        guard !reports.isEmpty, arsenalIdle else { return }
+        guard !reports.isEmpty, arsenalIdle, takesReportsNow else { return }
+        arsenalReportsHeld = false
         let text = MessageSender.wakeText(reports)
         let id = UUID().uuidString.lowercased()
         let (kept, keptKey, reported) = (arsenalReportTo, arsenalRecordKept.reportTo, arsenalReported)
@@ -277,7 +340,8 @@ extension Chat {
 
     /// After each event: a chat that has just gone idle with reports waiting is woken for them.
     func arsenalWakeIfDue(_ event: ChatEvent) {
-        guard !arsenalRecordKept.pending.isEmpty else { return }
+        // Its record read first: a chat opened again finds the reports kept for it (`.replayed`).
+        guard !arsenalRecord.pending.isEmpty else { return }
         switch event {
         case .turnFinished, .exited, .compacted, .compactionFailed, .compactionStopped, .replayed, .queuedMessage(_, .dropped):
             arsenalWakeSoon()

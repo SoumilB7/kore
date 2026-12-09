@@ -1587,6 +1587,7 @@ enum TabWork {
 /// File icon, agent avatar, provider mark, or Kore's muted mark for an empty tab. Work
 /// changes the owning tab's mark even when another tab is selected.
 private struct TabMark: View {
+    static let reportsHeldTip = "A report waits for Arsenal"
     let tab: ChatTab
     let active: Bool
     let story: StoryID
@@ -1656,6 +1657,12 @@ private struct TabMark: View {
                             Circle().fill(mark == .failed ? Theme.danger : Theme.accent).frame(width: Size.dot, height: Size.dot)
                                 .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
                                 .storyMark(story.part(mark == .waiting ? .needsYou : .done))
+                        } else if chat.arsenalReportsHeld {
+                            // A chat's report waits for it: its agent takes it once its Arsenal is on.
+                            Circle().fill(Theme.accent).frame(width: Size.dot, height: Size.dot)
+                                .offset(x: Size.chipBadge.width, y: Size.chipBadge.height)
+                                .tip(Self.reportsHeldTip)
+                                .storyMark(story.part(.reportsHeld))
                         }
                     }
             }

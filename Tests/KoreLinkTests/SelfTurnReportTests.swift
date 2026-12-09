@@ -92,6 +92,8 @@ extension AgentChannelTests.SendWakeTests {
         #expect(await settles { heard.of(b).count == 1 }, "\(reports())")
 
         let review = try #require(MessageSender.report(item: line(rig.caller, .endedTurn, last: "Looks good.")))
+        // A report reaches a chat whose Arsenal is on (off, it waits: `arsenalHoldReport`).
+        b.arsenal = .drive
         b.arsenalQueueReport(review)
         #expect(await settles { cliB.sent.contains { $0.hasPrefix(KoreReportWords.wakeHead) } }, "\(cliB.sent)")
         // The wake's turn, as the CLI starts it for Kore's message.
