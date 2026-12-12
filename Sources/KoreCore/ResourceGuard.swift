@@ -113,6 +113,10 @@ public struct GuardThresholds: Sendable, Equatable {
 }
 
 public struct GuardMargins: Sendable, Equatable, CustomStringConvertible {
+    static func bytes(_ value: Double) -> Int64 {
+        value.isFinite ? Int64(min(max(value, -9e18), 9e18)) : 0
+    }
+
     var pressuredFor: Double
     var growthPerMinute: Int64
     var recentPerMinute: Int64
@@ -188,7 +192,7 @@ public struct GuardSignature: Sendable {
         if let left = now.memoryLeft, let leftThen = then.memoryLeft {
             func perMinute(_ a: GuardReading, _ b: GuardReading) -> Int64 {
                 guard b.at > a.at, let x = a.memoryLeft, let y = b.memoryLeft else { return 0 }
-                return Int64(Double(x - y) * 60 / (b.at - a.at))
+                return GuardMargins.bytes(Double(x - y) * 60 / (b.at - a.at))
             }
             let using = Double(leftThen - left) / (now.at - then.at)
             return GuardMargins(
@@ -203,7 +207,7 @@ public struct GuardSignature: Sendable {
             guard seconds > 0 else { return 0 }
             let swap = (b.swapUsed + b.compressed) - (a.swapUsed + a.compressed)
             let room = a.diskFree - b.diskFree
-            return Int64(Double(max(swap, room)) * 60 / seconds)
+            return GuardMargins.bytes(Double(max(swap, room)) * 60 / seconds)
         }
         let growth = perMinute(then, now)
         let roomPerSecond = Double(then.diskFree - now.diskFree) / (now.at - then.at)

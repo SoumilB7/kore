@@ -2,6 +2,12 @@
 
 Notable changes to Kore, newest first. Versions follow [semver](https://semver.org).
 
+## [0.3.14.1] - 2026-12-18
+
+### Fixed
+- Kore no longer crashes when macOS reports an impossible memory or disk figure for a process: the
+  resource guard skips that reading instead of trapping.
+
 ## [0.3.14] - 2026-12-12
 
 ### Added

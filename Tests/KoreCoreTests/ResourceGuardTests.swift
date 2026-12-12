@@ -245,6 +245,16 @@ struct ResourceGuardTests {
         #expect(tree.allSatisfy { id in GuardDarwin.start(id.pid).map { abs($0 - id.start) > 0.001 } ?? true })
     }
 
+    @Test func aFootprintAboveInt64MaxNeverTraps() {
+        let bad: UInt64 = 0xe300000000000000
+        #expect(GuardDarwin.process(pid: 5, ppid: 1, start: 1, name: "x", footprint: bad, written: 0) == nil)
+        #expect(GuardDarwin.process(pid: 5, ppid: 1, start: 1, name: "x", footprint: 0, written: bad) == nil)
+        let odd = GuardDarwin.process(pid: 5, ppid: .max, start: 1, name: "x", footprint: 3 << 30, written: 7)
+        #expect(odd?.ppid == .max && odd?.footprint == 3 << 30 && odd?.written == 7)
+        #expect(GuardMargins.bytes(.infinity) == 0 && GuardMargins.bytes(.nan) == 0 && GuardMargins.bytes(1e30) == 9_000_000_000_000_000_000)
+        #expect(GuardDarwin.bytes(.max, 4096) == .max && GuardDarwin.bytes(bad, 1) == .max && GuardDarwin.bytes(10, 4096) == 40960)
+    }
+
     @Test func theMacsReadingsAreThere() {
         let r = GuardDarwin.reading(at: 0)
         #expect([1, 2, 4].contains(r.pressure) && (0...100).contains(r.freePercent) && r.diskFree > 0 && r.compressed >= 0)
